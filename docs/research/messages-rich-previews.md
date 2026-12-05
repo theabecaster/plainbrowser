@@ -1,490 +1,559 @@
 # Messages: rich previews (video and music cards)
 
-Status: research and design, revision 1, 2026-12-05, branch `msg-rich-previews` (from
+Status: research and design, revision 2, 2026-12-05, branch `msg-rich-previews` (from
 `messages`). No code. Companion to `docs/research/messages.md` (plan rev 3: §4 the card and
-opening a post, §6 platforms, §8 the app, §9 privacy, §14 proofs) and
-`docs/research/messages-placement.md` (strings and motion inventories).
+opening a post, §6 platforms, §8 the app, §9 privacy, §10 the lawyer's read, §14 proofs) and
+`docs/research/messages-placement.md` (strings and motion inventories). Revision 2 answers
+Codex round 1 (Review history).
 
 Owner's ask (2026-12-05): "add nice things like, in the message thread, show a preview of the
 video, or for music or Spotify a preview of the song with a player on the card."
 
 ## Bottom line
 
-- **Videos open; music plays in place.** A video card stays a still picture with a play glyph
-  (and its length where a documented source gives it). Tapping it opens the post, as now. No
-  platform offers a lawful moving preview Plain can show in a bubble, and an inline video player
-  in a bubble breaks YouTube's player rules on every phone and the owner's "YouTube opens its own
-  page" decision (§1).
-- **Apple Music songs get Plain's own mini player on the card:** play and pause, a 30-second
-  progress ring. The 30-second preview is Apple's, found with the keyless iTunes Lookup API at
-  the moment of the tap, streamed from Apple, never stored, with Apple's required attribution
-  and link (§2.1).
-- **Spotify songs play through Spotify's own small player, swapped into the card on tap.**
-  Spotify's Developer Policy forbids its preview clips in messaging products (V.2.2) and new apps
-  get no `preview_url` anyway; its embed (a "Widget") is allowed as Spotify draws it (§2.2).
-- **Everything else** (SoundCloud, YouTube Music, albums and playlists) is a card that opens the
-  post, as plan §4 already says (§2.3).
-- **Privacy is unchanged on display:** a card still shows only what the sender put in the
-  encrypted message. The platform is contacted only when the user taps play, and then without
-  cookies or account, as opening a post already does (§3).
-- **Audio:** a tapped preview is media the user asked for: it plays with the Silent switch on
-  (Apple's rule for user-started media), pauses the user's own music and hands it back when it
-  ends. One preview at a time; it stops when it leaves the screen or Plain leaves the
-  foreground (§4).
-- **No wire or storage change.** Everything the player needs comes from the card's URL and the
-  fields the protocol already has (§6).
+- **Videos open; songs play in place.** A video card stays a still picture with a play glyph,
+  and its length where a documented source gives it (Vimeo). Tapping it opens the post, as now.
+  No platform offers a documented moving preview, and the owner decided YouTube opens its own
+  page (§1).
+- **Apple Music songs get Plain's own mini player:** play, pause and a progress ring over the
+  30-second preview. The preview is Apple's, found with the keyless iTunes Lookup API at the
+  tap, streamed, never stored (§2.1).
+- **Spotify songs play in Spotify's own compact player,** swapped into the card at the tap.
+  Spotify forbids its preview clips in messaging products, so a native Spotify player is out;
+  its embed is drawn and played by Spotify (§2.2).
+- **Both players are designed now and switched on only after the lawyer's read** (plan §10)
+  names the license each rests on and its exact attribution. Until then, music cards are
+  ordinary cards that open the post, as plan §4 already says. Not in the alpha before that read.
+- **Everything else** (SoundCloud, YouTube Music, albums, playlists, podcasts) opens the post.
+- **Privacy on display is unchanged:** a card shows only what the sender put in the encrypted
+  message. The music service is contacted only at Play (§3).
+- **Audio:** a tapped preview plays with the Silent switch on (Apple's rule for user-started
+  media) and pauses the user's own music. One preview at a time; it stops when it leaves the
+  screen or Plain leaves the foreground (§4).
+- **No wire or storage change** (§6).
 
 ## 1. Video previews in the thread
 
-### What could be shown, and why each is out or in
+### What could be shown
 
 | Idea | Source | Verdict | Why |
 |---|---|---|---|
-| Still picture, play glyph | oEmbed `thumbnail_url` or Open Graph image, re-encoded and sent encrypted (plan §6) | **In (as now)** | Already the design. YouTube requires a playback thumbnail to be at least 120 × 70 px ([RMF](https://developers.google.com/youtube/terms/required-minimum-functionality)); every card picture is larger |
-| Length pill ("4:13") | Vimeo oEmbed `duration` (its reference page did not render for this lane: the card-build proof confirms the field); YouTube: none keyless; Instagram, TikTok: none | **In where documented** | YouTube's oEmbed has no duration; the Data API needs a key and quota; reading it from YouTube's page is scraping, which YouTube's policies forbid (III.E.6, III.D.7 "Undocumented Services", [policies](https://developers.google.com/youtube/terms/developer-policies)) |
-| YouTube storyboards or animated hover previews | Undocumented `storyboard_spec` and `an_webp` URLs in the player's own data | **Out** | Undocumented service and scraping (III.D.7, III.E.6). They also need a fetch on display |
-| Instagram or TikTok motion preview | Open Graph has no video (plan §6 table); TikTok oEmbed returns only the iframe ([TikTok](https://developers.tiktok.com/doc/embed-videos/)) | **Out** | No documented source. The video file exists only in the embed's private data, and Meta's terms forbid extracting it (plan §6 "What is not possible") |
-| A short silent clip made by the sender's phone | Recording the video | **Out** | Copying the platform's video (YouTube III.E.1 forbids storing audiovisual content; App Review 5.2.3 forbids downloading media from third-party sources without authorization, [guidelines](https://developer.apple.com/app-store/review/guidelines/)) |
-| Tap to play inline, in the bubble | The official embed in a web view inside the cell | **Out for video** | YouTube: a player needs a 200 × 200 px viewport and nothing may sit in front of it ([RMF](https://developers.google.com/youtube/terms/required-minimum-functionality)); a 16:9 player 200 high is 356 wide, wider than any bubble on a 375-pt phone (the proof card is at most 268 wide there), and the bubble's rounded mask would cover its corners. The owner decided YouTube opens `m.youtube.com` (plan §4). Instagram's embed is a tall post with a header, not a player, and may not be hidden in parts. TikTok's embed is a full player with its own chrome. A web view per video cell would also cost a WebContent process each (plan §14 "Embeds and memory") |
+| Still picture, play glyph | oEmbed `thumbnail_url` or Open Graph image, re-encoded and sent encrypted (plan §6) | **In (as now)** | Already the design. YouTube requires a playback thumbnail of at least 120 × 70 px ([RMF](https://developers.google.com/youtube/terms/required-minimum-functionality)); card pictures are larger |
+| Length ("4:13") | Vimeo oEmbed `duration` (its reference page did not render for this lane; the card-build proof confirms the field). YouTube, Instagram, TikTok: none keyless | **In where documented** | YouTube's oEmbed has no duration; the Data API needs a key; reading YouTube's page for it is scraping (developer policies III.E.6 and III.D.7, [policies](https://developers.google.com/youtube/terms/developer-policies)) |
+| YouTube storyboards, animated hover previews | Undocumented URLs in the player's own data | **Out** | Undocumented service and scraping (III.D.7, III.E.6); also a fetch on display |
+| Instagram or TikTok motion | Open Graph has no video (plan §6); TikTok's oEmbed returns only the iframe ([TikTok](https://developers.tiktok.com/doc/embed-videos/)) | **Out** | No documented source; the file exists only in the embed's private data, which Meta's terms forbid extracting (plan §6) |
+| A clip recorded by the sender's phone | Copying the video | **Out** | YouTube III.E.1 forbids storing audiovisual content; App Review 5.2.3 forbids saving media from third-party sources without authorization ([guidelines](https://developer.apple.com/app-store/review/guidelines/)) |
+| Tap to play inline in the bubble | The official embed in a web view in the cell | **Out, by product choice** | The owner decided YouTube opens `m.youtube.com` (plan §4). A YouTube player needs a 200 × 200 px viewport with nothing in front of it ([RMF](https://developers.google.com/youtube/terms/required-minimum-functionality)), so the bubble's rounded mask could not clip it; Instagram's embed is a tall post, not a player; TikTok's is a full player with its own chrome. Each live embed also counts toward the pool's two (plan §4). Phase 3's Reels-style paging is where moving video lives |
 
 ### Decision per platform
 
 | Platform | In the bubble | Tap |
 |---|---|---|
-| YouTube, Shorts | Picture (16:9, or 9:16 for `/shorts/`), play glyph, no length | `m.youtube.com` page in the child tab (owner, plan §4) |
-| Vimeo | Picture, play glyph, length from oEmbed `duration` | Post frame with Vimeo's embed |
+| YouTube, Shorts | Picture (16:9, or 9:16 for `/shorts/`), play glyph, no length | `m.youtube.com` in the child tab (owner, plan §4) |
+| Vimeo | Picture, play glyph, length | Post frame |
 | Instagram reels | Picture, play glyph (from the URL: `/reel/`, `/tv/`), no length | Post frame |
 | TikTok | Platform mark and author (from the URL); a poster only after the legal read (plan §6) | Post frame |
-| X, Threads, Bluesky video | As their text or picture card; play glyph only when the card data says `video` | Post frame |
+| X, Threads, Bluesky video | Their text or picture card; play glyph when the card says `video` | Post frame |
 
-The length pill is the existing one in the proof card (`PostCardView.durationLabel`). The card
-reserves its picture's place from its data, so nothing moves when the picture arrives (proofs,
-"Back after a relaunch").
+### Glyph and length on the picture
 
-Phase 3's Reels-style paging (plan §4) is where moving video lives: full screen, one post at a
-time, the official embed, after the user opens a post.
+The proof card (`PostCardView`) draws a white glyph and a fixed 12-pt length with shadows only.
+On a bright picture that fails. The production card:
+
+- **Play glyph:** `play.fill`, white, centered on a 44-pt circle of black at 45 % (a fixed dark
+  backing in both appearances, since it sits on a photo).
+- **Length:** caption 2, monospaced digits, white, in a capsule of black at 55 %, `Spacing.s` from
+  the picture's bottom trailing corner. It scales with Dynamic Type up to AX1 and stops there (it
+  sits on the picture). Under Increase Contrast both backings go to 70 %.
+- **Header:** the platform mark and the author stay on one line while they fit; when the author
+  would be cut below 8 characters, the author moves under the mark (two lines).
+- **VoiceOver:** the card's label gains "video" and the length in words: "YouTube, video, 4
+  minutes 13 seconds, <title>".
 
 ## 2. Music previews with a player on the card
 
 ### 2.1 Apple Music: Plain's native mini player
 
-**Allowed, with conditions.** The iTunes Search and Lookup API is keyless and returns
-`previewUrl`, "a URL referencing the 30-second preview file", with `trackName`, `artistName`,
-`collectionName`, `artworkUrl100` and `trackTimeMillis`
-([Apple](https://performance-partners.apple.com/search-api)). Its promotional content terms,
-which are also the Developer Program License Agreement's terms for previews (DPLA 3.3.6(F),
-[agreement](https://developer.apple.com/support/terms/apple-developer-program-license-agreement)),
-require that a song preview:
+**The source.** The iTunes Search and Lookup API is keyless and returns `previewUrl`, "a URL
+referencing the 30-second preview file", with `trackName`, `artistName`, `artworkUrl100` and
+`trackTimeMillis` ([Apple](https://performance-partners.apple.com/search-api)). Its
+promotional content terms require that a song preview:
 
 1. is placed only where it promotes that content;
-2. sits next to a badge that links to it in Apple Music or iTunes;
-3. carries attribution that it was "provided courtesy of" Apple (iTunes in the Search API's
-   text, Apple Music in the DPLA's);
+2. is "proximate to a 'Download on iTunes' or 'Download on App Store' badge (as approved by
+   Apple)";
+3. carries attribution that it is "provided courtesy of iTunes";
 4. "is streamed only, and not downloaded, saved, cached, or synchronized with video";
 5. "is not used for independent entertainment value apart from its promotional purpose".
 
-App Review 5.2.5 says the same: previews "may not be used for their entertainment value" and an
-app that provides them "must display a link to the corresponding music". A friend's song card
-with the song's preview and a link to it in Apple Music is the promotional use these terms
-describe (Apple's own Messages app does it). The lawyer's read (plan §10) confirms this before
-the Apple Music player is switched on in a public build; the alpha may use it.
+App Review 5.2.5 adds: previews "may not be used for their entertainment value" and an app that
+provides them "must display a link to the corresponding music in iTunes or Apple Music".
 
-**Not MusicKit.** The DPLA forbids calling MusicKit "for purposes unrelated to facilitating
+**Which license.** Two Apple texts cover previews in an app, with different badges and
+attribution: the Search API's promotional terms above, and DPLA 3.3.6(F) for the Apple Music
+Feed API ("provided courtesy of Apple Music", an Apple Music badge,
+[DPLA](https://developer.apple.com/support/terms/apple-developer-program-license-agreement)).
+This design uses the Lookup API, so the Search API terms apply. Their badge wording ("Download on
+iTunes") predates Apple Music, and "as approved by Apple" leaves the current badge open. **The
+lawyer's read decides the license, the badge and the attribution string before the player is
+switched on, in any build including TestFlight.** Apple's own Messages showing previews grants
+Plain nothing.
+
+**Not MusicKit.** DPLA 3.3.6(D) forbids calling MusicKit "for purposes unrelated to facilitating
 access to Your end users' Apple Music subscriptions" and requires full songs whenever MusicKit
-plays music (3.3.6(D)). A preview-only player for everyone, subscriber or not, is not that. So
-Plain uses the Lookup API, which needs no entitlement, key or account action.
+plays music. A preview player for everyone is neither.
+
+**No Apple page is read.** App Review 4.5.1 forbids scraping Apple's sites. Every Apple Music
+card, song or not, is built from the Lookup API, never from `music.apple.com`'s Open Graph tags,
+also when shared from a live Plain tab.
 
 **How it works.**
 
-- **Recognizer** (`BrowserCore`, pure): a `music.apple.com/<storefront>/album/<slug>/<albumId>?i=<songId>`
-  or `music.apple.com/<storefront>/song/<slug>/<songId>` URL is an Apple Music song with that
-  storefront and song id. Album, playlist, artist and video URLs are not songs: they get the
-  ordinary card and open the post frame with Apple's embed (plan §6 tier A).
-- **Sender, at card build** (plan §6 step 3): one Lookup request,
-  `https://itunes.apple.com/lookup?id=<songId>&country=<storefront>&entity=song`, on the card
-  fetcher's ephemeral session and limits. It fills `title` (track), `author` (artist), `caption`
-  (album) and the picture: `artworkUrl100`, or the page's Open Graph image when the card is
-  built from a live Plain tab and that image is square (±2 %) and larger. The preview URL is not
-  put in the card (§3).
-- **Recipient, on tap of Play only:** the same Lookup request, with the storefront from the URL
-  (never the recipient's own region, which would tell Apple something new). The first result
-  whose `kind` is `song` and whose `trackId` equals the URL's song id gives `previewUrl`.
-  It is accepted only if it is `https`, has no user info or port, and its host ends in
-  `.apple.com` or `.mzstatic.com` (`FixedChoices.musicPreviewHosts`). Anything else:
-  unavailable.
-- **Playback:** `AVPlayer` with an `AVURLAsset` made from that URL with no cookies
-  (`AVURLAssetHTTPCookiesKey` empty). Never a download task, never a file, never Plain's cache.
-  The item is dropped at stop. Plain writes nothing about the preview anywhere; whatever
-  AVFoundation keeps in memory while streaming is the system's.
-- **Attribution and link:** the card shows Apple Music's own icon, unmodified (the identity
-  guidelines allow the icon in apps "where the Apple Music badge does not fit",
-  [guidelines](https://marketing.services.apple/apple-music-identity-guidelines) §3), and the
-  line "Preview courtesy of Apple Music". The icon and line together are one control: Listen on
-  Apple Music, which opens the song's address (Plain's app-links handoff gives it to Apple Music
-  when installed).
-- **Rate limit:** the API allows about 20 calls a minute. Two calls per song (sender, then the
-  tap) stay far under it. A refusal is "unavailable" for that tap.
+- **Recognizer** (`BrowserCore`, pure): a URL on host `music.apple.com` exactly, path
+  `/<storefront>/album/<slug>/<albumId>` with a single query item `i=<songId>`, or
+  `/<storefront>/song/<slug>/<songId>`, is a song. `storefront` is two lowercase ASCII letters;
+  ids are 1 to 12 ASCII digits with no leading zero; a duplicate `i` or a non-digit is not a
+  song (the card is ordinary). Other query items are ignored and never forwarded. Album,
+  playlist and artist URLs are ordinary cards built from Lookup by their id.
+- **Lookup request, built only from those validated values:**
+  `https://itunes.apple.com/lookup?id=<songId>&country=<storefront>&entity=song`. On the card
+  fetcher's ephemeral session (no cookies, no cache) with its limits, plus: no redirect is
+  followed (a 3xx is a failure), the body is read to at most 64 KiB, 5 s total.
+- **Sender, at card build:** the first result with `kind` `song` and `trackId` equal to the
+  song id fills `title` (track), `author` (artist) and the picture (`artworkUrl100`, the size
+  the API documents; it is soft at 3×, and no larger size is documented). Album name and
+  duration are not sent. The preview URL is not put in the card (§3).
+- **Recipient, on Play only:** the same request, with the URL's storefront (never the
+  recipient's own region, which would tell Apple something new). The matching result's
+  `previewUrl` is accepted only if it is `https`, has no user info or port, and its host ends in
+  `.apple.com` or `.mzstatic.com` (`FixedChoices.musicPreviewHosts`).
+- **Streaming under Plain's control:** the `AVURLAsset` uses a private URL scheme whose
+  `AVAssetResourceLoader` delegate fetches the real URL on an ephemeral session. Every redirect
+  must stay `https` within `musicPreviewHosts`, or loading fails; at most 3 redirects; at most
+  4 MiB in all (30 s of AAC is about 1 MiB); 10 s without bytes fails. Bytes are handed to
+  AVFoundation from memory and never written to disk or a cache. The item and its loader are
+  dropped at stop. The sender controls only digits in the URL, never a host, so a sender cannot
+  make the recipient's phone fetch anything but Apple's Lookup.
+- **Rate limit:** the API allows about 20 calls a minute. Plain sends at most one Lookup per song
+  per 10 s and at most 10 a minute per device (`FixedChoices.musicLookupLimit`); beyond that,
+  Play is "Preview couldn't play." for that tap.
+- **Attribution and link:** the card's attribution row is the approved badge or icon and the
+  approved line (placeholder until the lawyer's read: Apple Music's icon at 16 pt and "Preview
+  courtesy of Apple Music"). The row is one control that opens the song's address (Plain's
+  app-links handoff gives it to Apple Music when installed).
 
 ### 2.2 Spotify: Spotify's own player, in the card
 
-**What is not allowed.**
+**Not allowed.**
 
-- **A native player for Spotify previews.** Spotify's Developer Policy (effective 15 May 2025,
-  [policy](https://developer.spotify.com/policy)) V.2.2: "Audio Preview Clips may only be used to
+- **A native player for Spotify previews.** Developer Policy V.2.2 (effective 15 May 2025,
+  [policy](https://developer.spotify.com/policy)): "Audio Preview Clips may only be used to
   promote the underlying content and not for personalization or messaging products, podcasts or
   similar products." Plain Messages is a messaging product.
-- **`preview_url` at all.** Since 27 November 2024, new Web API apps get no 30-second preview
-  URLs ([Spotify](https://developer.spotify.com/blog/2024-11-27-changes-to-the-web-api)). The
-  Web API would also need a client id shipped in the app.
-- **Playing a Spotify link with Apple's preview** (matching by title and artist). Apple's terms
-  require the Apple badge and a link to Apple Music next to the preview, so the card would
-  promote Apple Music for a friend's Spotify link; a title match can pick the wrong recording;
-  and the lookup tells Apple what the sender shared. A matching service (song.link, Odesli)
-  would see every shared song. Out, for all three reasons.
+- **`preview_url`.** New Web API apps get no 30-second preview URLs since 27 November 2024
+  ([Spotify](https://developer.spotify.com/blog/2024-11-27-changes-to-the-web-api)).
+- **A Spotify link played with Apple's preview** (matching by title and artist). Apple's terms
+  put an Apple badge next to the preview, so the card would promote another service for a
+  friend's Spotify link; a title match can pick the wrong recording; the lookup tells Apple what
+  was shared. A matching service (song.link, Odesli) would see every shared song. Out.
 
-**What is allowed.** Spotify's embed is a Widget. Widgets and preview clips may be shown to
-listeners without Premium "to the extent such functionality is available through the Spotify
-Platform" (policy IV.1). The Widget terms require the widget "in the form made available by
-Spotify, without alteration" and forbid obscuring it "in any way"
-([Widget terms](https://developer.spotify.com/documentation/embeds/terms) IV.3.a, IV.3.b). In
-the pool's embed configuration (non-persistent store, no cookies) the embed plays 30-second
-previews signed out (plan §6 table; unverified on the Duo, so a proof below).
+**Unresolved, so gated.** Spotify's embed is a Widget, governed by the Widget terms: shown "in
+the form made available by Spotify, without alteration", never obscured
+([Widget terms](https://developer.spotify.com/documentation/embeds/terms) IV.3.a, IV.3.b).
+Policy IV.1 lets Widgets and preview clips reach listeners without Premium. Whether V.2.2's
+messaging clause also reaches a Widget's own previews is not settled by the text. The same
+question already applies to the plan's post frame, which shows Spotify's embed in a messaging
+product (plan §6 tier A). The lawyer's read answers it for both; if it is no, Spotify cards open
+`open.spotify.com` in the child tab instead.
 
-**How it works.**
+**How it works (once cleared).**
 
-- **Recognizer:** `open.spotify.com/track/<id>` and `/episode/<id>` (also with an `/intl-xx/`
-  prefix) play in place. Albums, playlists, artists and shows get the ordinary card and open the
-  post frame with Spotify's 352-pt player.
-- **Sender:** keyless oEmbed as now: `title` and the picture (`thumbnail_url`). Spotify's oEmbed
-  has no artist field ([oEmbed](https://developer.spotify.com/documentation/embeds/reference/oembed));
-  the artist goes in `author` only when the card is built from a live Plain tab whose Open
-  Graph tags name it. No second fetch.
-- **Width rule:** Spotify's 152-pt compact player needs a container at least 280 wide
-  ([Spotify](https://developer.spotify.com/documentation/embeds/guides/creating-an-embed/)). A
-  card narrower than 280 (`FixedChoices.inlineMusicEmbedMinWidth`; the 375-pt phones, the Duo
-  inner screen's narrowest side pane) shows the ordinary card and opens the post frame. It never
-  squeezes the widget.
-- **On tap of Play:** the pool lends an embed web view (plan §6 configuration) with a host page
-  from a fixed `spotify-inline` template: one iframe,
-  `https://open.spotify.com/embed/<track|episode>/<id>`, 152 high and the card's width, nothing
-  over it. It fades in over the native card once loaded, and the card's corner radius becomes
-  12 pt, the radius Spotify's own embed code uses, so the mask cuts nothing off the widget.
-- **Who presses play.** Plan §6: "Plain never presses play; YouTube may use its IFrame API."
-  Spotify documents an iFrame API with `play()`, `pause()` and a `playback_update` event
+- **Recognizer:** host `open.spotify.com`, path `/track/<id>` with an optional `/intl-xx/`
+  prefix; `id` is 22 base-62 characters. Only tracks play in place. Episodes, albums, playlists,
+  artists and shows open the post frame (an episode's widget plays the episode, not a 30-second
+  song preview; deferred).
+- **Sender:** keyless oEmbed as now: `title` and the picture. Spotify's oEmbed has no artist
+  ([oEmbed](https://developer.spotify.com/documentation/embeds/reference/oembed)); `author` is
+  set only when the card is built from a live Plain tab whose Open Graph tags name the artist.
+- **Eligibility, checked at every layout:** the card is at least 280 pt wide (Spotify's compact
+  player needs it, [Spotify](https://developer.spotify.com/documentation/embeds/guides/creating-an-embed/);
+  `FixedChoices.inlineMusicEmbedMinWidth`) and the native card fits in 152 pt at the current
+  text size (§5). Otherwise the card's Play is absent and a tap opens the post frame.
+- **On Play:** a new embed web view (plan §6 configuration) with **a fresh non-persistent data
+  store of its own**, created for this play and discarded at release: nothing it holds survives
+  the play or is shared with tabs, posts or another play, and no cookie or login from the
+  browser is ever imported. Its host page (fixed `spotify-inline` template) holds one iframe,
+  `https://open.spotify.com/embed/track/<id>`, 152 high and the card's width, nothing over it, no
+  theme parameter. The widget fades in over the native card once the iframe has loaded; the
+  card's corner radius becomes 12 pt, the radius Spotify's own embed code uses, so the mask cuts
+  nothing off it.
+- **Who presses play.** Plan §6 says Plain never presses play and YouTube may use its IFrame API.
+  Spotify documents an iFrame API with `play()`, `pause()` and `playback_update`
   ([iFrame API](https://developer.spotify.com/documentation/embeds/references/iframe-api)). The
-  design is one tap: Plain's Play loads the widget and calls `play()` through that API (its
-  script loaded into the host page's page world after the tap; Plain's bridge lives in its own
-  content world, which the script cannot reach). The inline web view alone allows media without
-  a gesture inside the page, because it only exists after the user's tap. **If the Duo proof
-  shows `play()` does not start audio**, the fallback is two taps: the widget appears with
-  Spotify's play button where Plain's was (both trail the card's right edge), and the user taps
-  it; the API is then not loaded.
-- **Leaving:** the widget is released back to the pool (its process ends, so its audio ends)
-  when the card leaves the screen, the conversation closes, Plain leaves the foreground, another
-  preview starts, or a post opens (§4). The card returns to its idle look.
+  plan line becomes: "Plain never presses play itself; after the user's own tap it may start
+  playback through a platform's documented player API (YouTube's IFrame API, Spotify's iFrame
+  API)." Mode **one tap:** the API script is loaded into the host page's page world after the
+  tap (Plain's bridge lives in its own content world, which page scripts cannot reach); the
+  inline view alone allows media without an in-page gesture, since it exists only after the
+  user's tap; Plain calls `play()` once. Mode **two taps**, chosen by the Duo proof if `play()`
+  does not start audio: no API script; the widget appears and the user taps Spotify's own play
+  button, which sits where Plain's was (both at the card's trailing edge).
+- **Release** (the widget's audio ends with it): `pauseAllMediaPlayback`, then the web view is
+  removed and destroyed, never returned to a pool, and its data store dropped. Release happens
+  when the card has been off screen for the grace (§4), the conversation closes, a post opens on
+  any screen, Plain leaves the foreground, another preview starts, the card loses eligibility
+  after a resize or text size change, or the message is deleted or unsent. The card returns to
+  Idle at the same scroll anchor; Plain never navigates on its own.
+- **Budget:** the inline widget counts toward the pool's global two live embed web views (plan
+  §4). Since a post opening releases it, a widget and two post embeds never coexist.
 
-### 2.3 Other music platforms
+### 2.3 Other music
 
 | Platform | Decision | Why |
 |---|---|---|
-| YouTube Music | A YouTube card (same video id, canonical `youtube.com/watch?v=`); tap opens `m.youtube.com` (owner's YouTube rule); "Open on YouTube Music" in the long-press menu | YouTube forbids separating audio from video (III.I.7) and background players (III.I.9); an inline player in a bubble breaks the 200 × 200 rule (§1) |
-| SoundCloud | Card from oEmbed; tap opens the post frame with SoundCloud's 166-pt widget. Inline later, after a device check | Its widget tries `window.open` (plan §6) and is taller than the compact Spotify player. Its API needs a registered client id and forbids file saving and offline access ([terms](https://developers.soundcloud.com/docs/api/terms-of-use)); the widget is the only player |
-| Apple Music albums, playlists; Spotify albums, playlists, shows | Card; tap opens the post frame with the platform's full player | A tracklist is not a 30-second preview |
-| Bandcamp, Deezer, Tidal, Audiomack | Open Graph card; full site | Not worth a player before the main three are proven |
+| YouTube Music | A YouTube card for the same video id; tap opens `m.youtube.com` (owner's YouTube rule); "Open on YouTube Music" in the long-press menu | YouTube forbids separating audio from video (III.I.7) and background players (III.I.9) |
+| SoundCloud | Card from oEmbed; tap opens the post frame with SoundCloud's widget | Its widget tries `window.open` (plan §6) and is taller than Spotify's compact player. Its API needs a registered client id and forbids file saving and offline access ([terms](https://developers.soundcloud.com/docs/api/terms-of-use)). Inline later, after a device check |
+| Apple Music albums, playlists; Spotify albums, playlists, shows, episodes | Card; tap opens the post frame | A tracklist or an episode is not a 30-second song preview |
+| Bandcamp, Deezer, Tidal, Audiomack | Open Graph card; full site | Later, if ever |
 
 ## 3. Privacy
 
-| Who | When | What is fetched | Who learns what |
+| Who | When | Fetches | Who learns what |
 |---|---|---|---|
-| Sender's phone | Building the card (already in plan §6) | Apple Music: one iTunes Lookup. Spotify: oEmbed. On the ephemeral session, no cookies | The platform learns the sender's IP address and the song, as for any card |
-| Recipient's phone | Showing the card | **Nothing.** Title, artist, album and picture come from the encrypted message | No one |
-| Recipient's phone | Tapping Play on an Apple Music card | One Lookup, then the preview stream from Apple, no cookies, no account | Apple learns an IP address, the song id, the URL's storefront and the time. Not who sent it or that it came through Plain Messages beyond the app's user agent |
-| Recipient's phone | Tapping Play on a Spotify card | The Spotify widget in the non-persistent store | Spotify learns an IP address, the track and that it was embedded by `plainbrowser.com` (the host page's base URL), as for an opened post |
+| Sender's phone | Building the card (plan §6) | Apple Music: one Lookup. Spotify: oEmbed. Ephemeral session, no cookies | The service learns the sender's IP address and the item, as for any card |
+| Recipient's phone | Showing the card, scrolling, a touch that does not end in Play | **Nothing.** Title, artist and picture come from the encrypted message | No one |
+| Recipient's phone | Play on an Apple Music card | One Lookup, then the preview stream, from Apple's hosts only; no cookies, no account | Apple learns an IP address, the song id, the URL's storefront, the time and Plain's user agent |
+| Recipient's phone | Play on a Spotify card | Spotify's widget and whatever it loads, in a fresh store discarded after the play | Spotify (and services its player loads) learn an IP address, the track, that it was embedded under `plainbrowser.com`, and the time. Separate plays share no cookies or storage; Spotify can still correlate plays by IP address |
 
 Rules:
 
-- **No preloading holds.** Nothing about a preview is fetched on display, on scroll, on a touch
-  that does not end in Play, or ahead of the next card. Play counts as "the user opens that
-  post" (plan §4).
-- **The card never carries a preview URL.** A sender-chosen URL fetched by the recipient's phone
-  would let any sender learn when and from where a friend listened (a tracking pixel), and
-  Apple's preview URLs are Apple's to change. The recipient derives everything from the card's
-  address with its own recognizer and checks the result's host (§2.1).
-- **No third party** ever sees a shared song: no matching or unfurling service, no Plain server.
-- **The privacy text** (`docs/privacy.md`, when Messages lands) gains one sentence: "When you
-  play a song in a message, Plain gets the preview from that music service then, without your
-  account." It fits the promise of plan §3.1: link cards are built on the phone, and the server
-  learns nothing.
+- **No preloading holds.** Nothing about a preview is fetched before Play. Play counts as "the
+  user opens that post" (plan §4).
+- **The card never carries a preview URL.** A sender-chosen URL fetched by the recipient would
+  let any sender learn when and from where a friend listened. The recipient builds every request
+  from validated ids in the card's address (§2.1, §2.2).
+- **No matching or unfurling service** and no Plain server ever sees a shared song. The only
+  parties are the music service the link names and what its own player loads.
+- **Privacy text** (`docs/privacy.md`, when Messages ships): "When you play a song in a message,
+  Plain gets it from that music service then, without your account or cookies." It fits plan
+  §3.1.
 
 ## 4. Audio behavior
 
-One owner: `PreviewPlayer` (`FeatureUI`, main actor; it owns at most one preview, native or
-widget). It is the only code that touches the audio session for previews.
+One owner, `PreviewPlayer` (`FeatureUI`, main actor, UI state only). Audio session calls go
+through one serial `PreviewAudioSession` actor off the main thread. Every asynchronous result
+(Lookup, loader, session call, widget event) carries the message id and a play generation; a
+result whose generation is not current is dropped.
 
 ### Session
 
 | Rule | Value | Why |
 |---|---|---|
-| Category at Play | `.playback`, mode `.default`, no options | The user asked for this sound. Apple: "When a device is in silent mode, it plays only the audio that people explicitly initiate, like media playback" ([HIG, Playing audio](https://developer.apple.com/design/human-interface-guidelines/playing-audio)). `.playback` plays with the Silent switch set to silent ([Apple](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback)) |
-| Other audio | Interrupted, not ducked or mixed | Two songs at once is noise. Apple's Messages does the same for Apple Music bubbles |
-| Handing back | At end or stop: `setActive(false, options: .notifyOthersOnDeactivation)`, then the category back to `.ambient` | HIG: "Let other apps know when your app finishes playing temporary audio." `.ambient` is Plain's resting category (intro soundtrack, `docs/research/intro-sound.md`), whose guard reads it |
-| Paused | The session stays active for 10 s (`FixedChoices.previewPauseRelease`), then is handed back | A quick pause and play must not bounce the user's music on and off |
-| Widget (Spotify) | WebKit manages the session itself while the widget plays (`docs/research/media-playback.md`) | Plain sets nothing for it |
+| Category at Play (native) | `.playback`, mode `.default`, no options, then `setActive(true)` | User-started media. HIG: in silent mode the device "plays only the audio that people explicitly initiate, like media playback" ([HIG](https://developer.apple.com/design/human-interface-guidelines/playing-audio)); `.playback` plays with the Silent switch on ([Apple](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback)) |
+| Other apps' audio | Interrupted, not ducked or mixed | Two songs at once is noise |
+| Handing back | At End or Stop, and 10 s after a Pause (`FixedChoices.previewPauseRelease`): `setActive(false, options: .notifyOthersOnDeactivation)`, **only if** the generation is still current and no Plain web view has audible media (the pool's audible-media signal, the one the proofs use) | HIG: "Let other apps know when your app finishes playing temporary audio." Never deactivate under a page that is playing |
+| Category afterwards | Left as is; Plain does not restore `.ambient` | The soundtrack sets its own category before it starts (`intro-sound.md`), and intros run only at a calm startup with Messages closed |
+| Widget (Spotify) | WebKit manages the session while the widget plays (`media-playback.md`) | Plain sets nothing for it |
 
-The intro soundtrack's rule "never interrupt the user's audio" (`intro-sound.md`) is about
-sound Plain starts on its own. A preview is started by the user's tap, so it may.
+The intro's rule "never interrupt the user's audio" is about sound Plain starts by itself. A
+preview starts from the user's tap (open question 1).
+
+### Handoffs
+
+- **Native preview starts:** every live widget is released, and `pauseAllMediaPlayback` is
+  called on every web view the pool holds (tabs and posts).
+- **Any web view becomes audible** (the pool's signal): a native preview pauses (it does not rely
+  on an audio-session interruption between processes).
+- **Another card's Play:** the current preview stops (native: paused and dropped; widget:
+  released), then the new one starts.
 
 ### Events
 
-| Event | Behavior |
-|---|---|
-| Play on another card | The current preview stops (native: paused and dropped; widget: released); the new one starts |
-| A widget or post embed starts its own media | WebKit takes the session; the native preview is interrupted, shows Paused |
-| The native preview starts while a widget is live | The widget is released first |
-| Card fully off screen for 1 s (`FixedChoices.previewOffscreenGrace`) | Stop. The grace keeps a bounce or a quick scroll-and-return from stopping it |
-| Leaving the conversation, opening a post, opening the switcher | Stop. On the Duo's inner screen and iPad, where the conversation stays on screen beside a post, only the post's own media stops it (row above) |
-| Plain enters the background, the screen locks | Stop. Plain has the `audio` background mode for pages (`media-playback.md`); previews never use it |
-| App inactive (Control Center, a notification pulled down) | Keeps playing |
-| Session interrupted (call, Siri, alarm; iOS 27's `didBecomeInactiveNotification`, as `intro-sound.md`) | Paused. **No automatic resume**: a 30-second clip restarting after a call surprises; the user taps Play |
-| Headphones or AirPods removed (`oldDeviceUnavailable`) | Paused (HIG: "when disconnecting headphones, they expect playback to pause immediately") |
-| Headphones or AirPods connected | Keeps playing on the new route |
-| End of the preview | Ended: the ring finishes, the session is handed back |
-| Network lost or stalled 10 s (`FixedChoices.previewStallTimeout`) | Unavailable for this tap: "You're offline." when the path is unsatisfied, else "Preview not available" |
-| Fold, unfold, resize | Keeps playing if the card is still on screen after the new layout; else the off-screen rule |
+| Event | Native preview | Widget |
+|---|---|---|
+| Card off screen for 1 s (`FixedChoices.previewOffscreenGrace`) | Stop | Release |
+| Leaving the conversation, opening the switcher | Stop | Release |
+| Opening a post | Phones: Stop. Duo inner screen and iPad, conversation still visible: keeps playing until the post's media is audible | Release (every screen) |
+| Plain enters the background, the screen locks | Stop | Release |
+| App inactive (Control Center, a notification) | Keeps playing | Keeps playing |
+| Session interrupted (call, Siri, alarm; iOS 27's `didBecomeInactiveNotification`, as `intro-sound.md`) | Pause; **no automatic resume** | WebKit's behavior |
+| Headphones or AirPods removed (`oldDeviceUnavailable`) | Pause (HIG: "they expect playback to pause immediately") | WebKit's behavior |
+| Headphones connected | Keeps playing on the new route | the same |
+| Pause tapped while Loading | Cancel: Idle, nothing more fetched | — |
+| No bytes for 10 s (`FixedChoices.previewStallTimeout`) | Failed (§5) | — |
+| Widget not loaded 10 s after Play | — | Release, Failed |
+| Fold, unfold, resize, text size | Keeps playing if the card is on screen after layout | Release if the card lost eligibility; else keeps playing |
+| Message deleted or unsent | Stop | Release |
 
 ### Lock screen, Control Center, AirPods
 
-- While a native preview plays, it is published through `MPNowPlayingSession` with
-  `automaticallyPublishesNowPlayingInfo`: title, artist, artwork, 30 s. Only play, pause and
-  toggle commands are enabled, so AirPods' squeeze pauses it and Control Center shows what is
-  playing instead of a blank Plain. Skip and seek are disabled (HIG: "If your app doesn't
-  support certain controls, don't respond to them"). The session is cleared at stop.
-- The lock screen never shows it: locking stops the preview.
+- While a native preview plays it is published through `MPNowPlayingSession` with
+  `automaticallyPublishesNowPlayingInfo`: title, artist, artwork, the preview's length. Only
+  play, pause and toggle are enabled, so AirPods pause it and Control Center shows it. Skip and
+  seek are disabled (HIG: "If your app doesn't support certain controls, don't respond to
+  them"). Cleared at stop. The lock screen never shows it, since locking stops it.
 
-### Haptics, VoiceOver
+### Haptics
 
-- **Haptics:** none for Play or Pause: the result is on screen (`ui-reference.md` haptics rule
-  1). `failed` once when a tapped preview ends up unavailable (rule 2: an outcome after a wait).
-  Nothing when a preview ends or is stopped by scrolling.
-- **VoiceOver:** the card is one element. Label: "<title>, <artist>, song, Apple Music" (or
-  "Spotify"). Custom actions in order: "Play Preview" or "Pause Preview", "Listen on Apple Music"
-  (or "Open on Spotify"), then the card's existing ones (Copy Link, Reply, React). Value while
-  playing or paused: "<n> seconds left". Magic Tap (two-finger double tap) pauses or resumes the
-  current preview while one exists in the visible conversation; otherwise the system's default.
-  VoiceOver speech ducks the preview, as iOS does for all `.playback` audio.
+- None for Play, Pause or Stop: the result is on screen (`ui-reference.md` haptics rule 1).
+- `failed` once when a Play the user started ends in Failed after a wait, only if the card is
+  still on screen, Plain is in the foreground and the play was not cancelled; nothing from
+  keyboard or pointer actions (`Haptic.withoutFeedback`). A row in `docs/research/haptics.md`
+  and its check in `haptics-checklist.md`.
 
 ## 5. The design
 
-### Card layouts
+### Card layout
 
-Music cards use the card width already in the proofs: `min(320, (W − 32) × 0.78)`, where W is
-the conversation's width.
+Music cards use the proof card width, `min(320, (W − 32) × 0.78)` for a conversation W wide.
 
-| Layout | When | Content (leading to trailing) | Height at default text |
-|---|---|---|---|
-| **Wide** | card ≥ 280 pt | Art 128 × 128 (`Radius.medium`), then a column: title (headline, 2 lines), artist (subheadline, secondary, 1 line), album (footnote, tertiary, 1 line), and at the column's foot the player button (trailing) and the attribution row (leading). Padding `Spacing.m` | 152 pt, the Spotify compact player's height, so the widget replaces it with no reflow |
-| **Narrow** | card < 280 pt | Art 56 × 56 (`Radius.small`), title (2 lines), artist (1 line); player button trailing, vertically centered; attribution row under, full width | about 104 pt |
-| **Accessibility sizes** | AX1 and larger | Art 56 on the first row with the player button trailing; title, artist and attribution below at full width, unlimited lines | grows |
+```
+┌───────────────────────────────────────┐
+│ ┌──────┐  Title of the Song That       │
+│ │ art  │  Wraps to Two Lines           │
+│ │  64  │  Artist                       │
+│ └──────┘                               │
+│ [mark] Preview courtesy of …     ( ▶ ) │
+└───────────────────────────────────────┘
+```
 
-- **Player button:** a 36-pt circle in the card's accent (Lagoon), the glyph in paper, a 44-pt
-  hit area (`Metrics.tapTarget`). Its progress ring is 2 pt wide, 3 pt outside the circle, the
-  accent at full strength over a track at 20 %.
-- **Attribution row (Apple Music):** Apple Music's icon at 16 pt and "Preview courtesy of Apple
-  Music" (caption 2, secondary). One control, 44 pt tall with its padding: Listen on Apple Music.
-- **Spotify:** the Spotify mark at 16 pt and "Spotify" in the same row; the widget, once shown,
-  carries Spotify's own attribution.
-- Card body tap (outside the button and the attribution row): opens the post, as every card.
-  Long press: the card menu of plan §4, with "Listen on Apple Music" or "Open on Spotify" as its
-  "Open on <platform>".
-- Dark mode, Increase Contrast and right-to-left follow the card's existing rules; the ring runs
-  clockwise in both directions (it is a clock, not a reading direction).
+- **Top row:** art 64 × 64 (`Radius.medium`; 48 × 48 when the card is under 240 pt), then title
+  (headline, at most 2 lines) and artist (subheadline, secondary, 1 line). No album: it does not
+  earn the space.
+- **Bottom row, full width:** the attribution row leading (one control), the player button
+  trailing. 44 pt tall.
+- Padding `Spacing.m`, rows `Spacing.s` apart. At default text the card is 12 + 64 + 8 + 44 + 12
+  = 140 pt; with Spotify it is held at 152 pt, the compact widget's height, so the swap does not
+  reflow. Missing art: the platform's mark on a tinted square. Missing artist: the title alone.
+- **Stacked:** from the text size where the top row's text would need more than its two plus one
+  lines (in practice XXXL and the accessibility sizes) the art goes above the text at full width
+  up to 120 pt, and every line is unlimited. A stacked card is taller than 152 pt, so Spotify
+  cards are not eligible to play in place and open the post frame.
+- **Player button:** a 36-pt circle in the accent (Lagoon), the glyph in paper, a 44-pt hit area
+  (`Metrics.tapTarget`). Its ring is 2 pt wide, 3 pt outside the circle: the accent over a track
+  of the accent at 20 %.
+- **Direction:** art and attribution leading, the button trailing, mirrored in right-to-left.
+  The ring runs clockwise in both directions: it is a clock.
+- **Dark mode, Increase Contrast:** the card's existing colors; the ring's track rises to 35 %
+  under Increase Contrast. The Spotify widget keeps Spotify's own colors in both appearances.
+- **Taps:** the button plays or pauses; the attribution row opens the song on the service; the
+  rest of the card opens the post, as every card. Long press: the card menu of plan §4, whose
+  "Open on <platform>" is "Listen on Apple Music" or "Open on Spotify".
 
-### States
+### States (native player; the Spotify card's states before the widget shows)
 
-| State | Button glyph | Ring | Text | Enter by |
+| State | Glyph | Ring | Text row | Enter by |
 |---|---|---|---|---|
-| Idle | `play.fill` | hidden | attribution row | default; after Ended's fade |
-| Loading | `pause.fill` at once | track shown; after 0.4 s with no sound (`FixedChoices.previewSpinnerDelay`) a quarter arc turns (1 turn/s) | as idle | Play |
-| Playing | `pause.fill` | fills linearly over the preview's real length (Core Animation, driven by the player's time) | as idle | first audible frame |
-| Paused | `play.fill` | holds | as idle | Pause, interruption, route loss |
-| Ended | `play.fill` | full, then fades out over 0.3 s | as idle | end of the preview; Play restarts from 0 |
-| Unavailable | button hidden | hidden | "Preview not available" or "You're offline." in place of the attribution line for 4 s, then the attribution returns and the button with it | a failed Lookup, no `previewUrl`, a refused host, a player error, the stall timeout |
-| Widget (Spotify) | Spotify's | Spotify's | Spotify's | the widget's first load |
+| Idle | `play.fill` | hidden | attribution | default; after Ended |
+| Loading | `stop.fill` (tap cancels) | track; after 0.4 s with no sound (`FixedChoices.previewSpinnerDelay`) a quarter arc turns once a second | attribution | Play |
+| Playing | `pause.fill` | fills over the item's loaded duration, clockwise | attribution | the player's time first moves past 0 |
+| Buffering | `pause.fill` | progress holds; the quarter-arc runs over it after 0.4 s | attribution | the player waits for data after Playing |
+| Paused | `play.fill` | holds | attribution | Pause, interruption, route loss |
+| Ended | `play.fill` | full, fades out over 0.3 s, then Idle | attribution | end of the item; Play restarts at 0 |
+| Failed | `play.fill` (tap retries) | hidden | one line under the title row, kept until the next Play or the card leaves the screen: "No preview available." (no matching song, no `previewUrl`, not in this storefront), "You're offline." (no network path), "Preview couldn't play." (anything else) | any failure of §2 or §4 |
 
-Unavailable is per tap, never remembered: a later tap tries again.
+The attribution row and the card's destination never disappear. Failed is never remembered.
+In the Spotify card, once the widget has faded in, the widget's own controls and states are the
+player; Plain draws none over it.
 
 ### Motion
 
 | Change | How | Reduce Motion |
 |---|---|---|
-| Play ↔ Pause glyph | SF Symbols `.replace` content transition (system) | the same (system) |
+| Glyph change | SF Symbols `.replace` content transition | crossfade, `Motion.crossfadeDuration` |
 | Ring appears, disappears | opacity, `Motion.quick` (snappy 0.15) | the same |
-| Ring progress | linear, the preview's time; a `CABasicAnimation` on `strokeEnd` from the current fraction to 1 over the time left, with the layer's speed set to 0 on pause and re-aimed on resume, seek or stall. No per-frame main-thread work | the same (it is information) |
-| Loading arc | one turn a second, linear | opacity pulses between 40 % and 100 % instead |
-| Ended | ring fades over 0.3 s, `Motion.cardReflow` timing | crossfade `Motion.crossfadeDuration` |
-| Widget in | crossfade `Motion.crossfadeDuration` (0.2 s) once the iframe's load event arrives; the native card stays until then | the same |
-| Widget out (released) | the native card crossfades back, 0.2 s | the same |
-| Unavailable line | crossfade `Motion.quick` | the same |
+| Ring progress | linear in the item's time: a `CABasicAnimation` on `strokeEnd` from the current fraction to 1 over the time left; layer speed 0 on pause or buffering, re-aimed on resume. No per-frame main-thread work | the same (it is information) |
+| Loading or buffering arc | one turn a second | a still quarter arc |
+| Ended | ring fades over 0.3 s | crossfade, `Motion.crossfadeDuration` |
+| Widget in, widget out | crossfade, `Motion.crossfadeDuration` (0.2 s) | the same |
+| Failed line | crossfade, `Motion.quick`; the card grows by one line with `Motion.cardReflow`, anchored so the bubble's bottom edge stays put | crossfade, no growth animation |
 
-No bounce, no pulse on playing, no waveform. The ring is the only moving thing, and it means
+No bounce, no waveform, no pulse while playing. The ring is the only moving thing and it means
 time.
+
+### VoiceOver
+
+- **Native player:** the card is one element. Label: "<title>, <artist>, song, Apple Music".
+  Default activation opens the post, as every card. Custom actions in order: the state's action
+  ("Play Preview" in Idle, Paused, Ended and Failed; "Stop Preview" in Loading; "Pause Preview"
+  in Playing and Buffering), "Listen on Apple Music", then the card's own (Copy Link, Reply,
+  React). Value: "Loading", "<n> seconds left", "Paused, <n> seconds left", or the Failed line;
+  computed when read, never announced every second. A failure of a tap the user made is
+  announced once (`UIAccessibility.post(.announcement)`) if the card is on screen. Magic Tap
+  pauses or resumes the native preview that is playing or paused in the visible conversation.
+- **Spotify, before the widget:** the same, with "Spotify" and "Open on Spotify".
+- **Spotify, widget shown:** the card stops being one element: it becomes a container whose
+  children are the widget's own accessibility tree (WebKit exposes it) and one "Open on Spotify"
+  element. VoiceOver focus moves to the widget's first element when it fades in, and back to the
+  card when it is released. Magic Tap does nothing for a widget.
 
 ### Sizes on every screen (`docs/device-matrix.md`)
 
-| Row | Conversation width (pt) | Card width (pt) | Layout | Spotify in place |
+| Row | Conversation (pt) | Card (pt) | Art | Spotify in place |
 |---|---|---|---|---|
-| `se`, `mini` | 375 | 267.5 | Narrow | no: opens the post frame |
-| `17` | 402 | 288.6 | Wide | yes |
-| `air` | 420 | 302.6 | Wide | yes |
-| `max` | 440 | 318.2 | Wide | yes |
-| `duo-outer` | 466 | 320 | Wide | yes |
-| `duo-inner` side pane | 250 to its maximum | 170 to 320 | by width | only at ≥ 280 |
-| iPad (form or pane) | wider | 320 | Wide | yes |
-| `se-ax3`, `17-xxxl` | — | as above | Accessibility or as above | as above |
+| `se`, `mini` | 375 | 267.5 | 64 | no: under 280, post frame |
+| `17` | 402 | 288.6 | 64 | yes |
+| `air` | 420 | 302.6 | 64 | yes |
+| `max` | 440 | 318.2 | 64 | yes |
+| `duo-outer` | 466 | 320 | 64 | yes |
+| `duo-inner` side pane | 250 (`sidePaneMinimumWidth`) to its widest | 170 to 320 | 48 under 240 | at ≥ 280 only |
+| iPad, `ipad-pro-third`, `ipad-stage-small` | per window | up to 320 | 64 | by width |
+| `17-xxxl`, `se-ax3` | — | — | stacked | no |
 
-### Strings (new)
+### Strings (new; added to `messages-placement.md`'s inventory)
 
 | String | Where | Why it earns its place |
 |---|---|---|
-| "Preview courtesy of Apple Music" | Apple Music card | Required by Apple's terms (§2.1) |
-| "Preview not available" | card, for 4 s | Names what failed; the card still opens |
-| "Play Preview", "Pause Preview" | VoiceOver actions | The button's name |
-| "Listen on Apple Music" | card menu, VoiceOver | Apple's badge wording |
-| "<n> seconds left" | VoiceOver value | The ring, spoken |
+| Attribution line (placeholder "Preview courtesy of Apple Music") | Apple Music card | Required by Apple's terms; wording set by the lawyer's read |
+| "No preview available." | Failed | Names the cause; Play retries |
+| "Preview couldn't play." | Failed | The same |
+| "Play Preview", "Pause Preview", "Stop Preview" | VoiceOver actions | The button's name per state |
+| "Listen on Apple Music" | menu, VoiceOver | Apple's badge wording |
+| "<n> seconds left", "Paused, <n> seconds left", "Loading" | VoiceOver value | The ring, spoken |
 
-"You're offline." and "Open on <platform>" exist. Nothing announces or explains previews.
+"You're offline.", "Open on <platform>" exist. Nothing announces or explains previews.
 
 ### Signposts and budgets
 
 | Signpost (`PerfSignposts`) | Kind | Budget (`perf/budgets.json`) |
 |---|---|---|
-| `messages.preview.play` | interval: Play tap to first audible frame | `previewAudibleMs`: 800 on the Duo over Wi-Fi (Lookup and stream start); LTE measured and logged, not gated |
-| `messages.preview.feedback` | interval: Play tap to the glyph's first changed frame | within one frame (16 ms) |
-| `messages.preview.pause`, `.resume`, `.stop` (with the reason) | event | — |
-| `messages.preview.unavailable` (with the cause) | event | — |
-| `messages.inlineEmbed.shown` | interval: Play tap to the widget's crossfade start | `inlineEmbedShownMs`: 1,500 on Wi-Fi |
+| `messages.preview.feedback` | interval: Play's touch-up to the glyph's first changed frame (CA commit) | one frame; checked in UI tests |
+| `messages.preview.play` | interval: Play's touch-up to Playing (the player's time first past 0, a proxy for first sound) | `previewAudibleMs`: median of 10 plays ≤ 800 on the Duo over Wi-Fi; LTE logged, not gated |
+| `messages.inlineEmbed.shown` | interval: Play to the widget's crossfade start | `inlineEmbedShownMs`: median of 10 ≤ 1,500 on Wi-Fi |
+| `messages.preview.pause`, `.resume`, `.stop` (reason), `.failed` (cause) | event | — |
 
-- **Scrolling:** the existing hitch budgets in the 1,000-message conversation, run with a
-  preview playing and with a live widget on screen: no new hitches.
-- **Memory:** a native preview adds at most 10 MB to the app's footprint while it plays. The
-  Spotify widget is one of the pool's embed web views and counts toward "at most two live"
-  (plan §4); opening a post releases it first.
-- **Launch and conversation open:** unchanged; no player object exists until the first Play.
+- **Scrolling:** the perf gate's existing hitch metric over the 1,000-message conversation, five
+  runs each with a native preview playing and with a live widget on screen, against five runs
+  with neither: the hitch-time ratio stays within the existing budget, with no new hitch over
+  the gate's threshold.
+- **Memory:** app footprint while a native preview plays stays within 10 MB of the same
+  conversation idle (median of 3). The widget's WebContent process is measured as the "Embeds and
+  memory" proof does, from the Mac.
+- **Launch, conversation open:** unchanged; no player object exists before the first Play.
 
 ## 6. Changes to the plan and specs
 
 One line each; the lead applies them when merging.
 
-- **Plan §4 "The card":** add "A song from Apple Music plays its 30-second preview on the card
-  (Plain's player); a Spotify song plays in Spotify's own small player swapped into the card;
-  other music and every video open the post (`messages-rich-previews.md`)."
+- **Plan §4 "The card":** "An Apple Music song plays its 30-second preview on the card in Plain's
+  player; a Spotify song plays in Spotify's own compact player swapped into the card; both only
+  after the lawyer's read. Other music and every video open the post
+  (`messages-rich-previews.md`)."
 - **Plan §4 "No preloading":** add "Play on a music card counts as opening the post."
-- **Plan §6 step 3:** add "Apple Music songs: the keyless iTunes Lookup API by song id."
-- **Plan §6 table, Spotify, Apple Music, SoundCloud row:** replace "logged-out playback is
-  previews (unverified)" with "Spotify: widget only (Developer Policy V.2.2 forbids preview clips
-  in messaging; no `preview_url` for new apps). Apple Music songs: native preview via Lookup on
-  tap. SoundCloud: widget in the post frame."
-- **Plan §6 step 4** stays as written: cards hold no remote URL; the preview URL is found on tap.
-- **Plan §8 Performance:** add the budgets `previewAudibleMs` and `inlineEmbedShownMs`.
-- **Plan §8 Signposts:** add play, pause, stop and unavailable for previews, and the inline
-  embed.
-- **Plan §9 Privacy:** add "Playing a song's preview asks that music service for it at the tap,
-  without cookies or account."
-- **Plan §10, lawyer's read:** add Apple's preview terms (promotional placement, attribution,
-  streamed only) and Spotify's Widget terms in a messaging product.
-- **Plan §14:** add the proof "Music previews on the Duo" (§7).
-- **`docs/messages-protocol.md` §9 `card`:** no new member. Add a sentence: "For a music card,
-  `title` is the track, `author` the artist and `caption` the album; whether a card can play a
-  preview comes from the recipient's URL recognizer, never from the body. `duration_ms` is the
-  video's length and is not set for music."
-- **`docs/messages-api.md`:** no change.
-- **`docs/messages-storage.md`:** no change. Player state lives in memory only; nothing about
-  a preview is stored.
-- **`docs/state-rules.md`:** the Messages control table gains the player button (shown in Idle,
-  Loading, Playing, Paused, Ended; hidden in Unavailable and when the widget shows) and the
-  attribution control.
-- **`FixedChoices`:** `musicPreviewHosts`, `inlineMusicEmbedMinWidth` (280),
+- **Plan §6 "Real taps only":** "Plain never presses play itself; after the user's own tap it may
+  start playback through a platform's documented player API (YouTube's IFrame API, Spotify's
+  iFrame API)."
+- **Plan §6 step 3:** add "Apple Music items: the keyless iTunes Lookup API by id; never Apple's
+  pages (App Review 4.5.1)."
+- **Plan §6 table, the Spotify, Apple Music, SoundCloud row:** replace "logged-out playback is
+  previews (unverified)" with "Spotify: its widget only (Developer Policy V.2.2 forbids preview
+  clips in messaging; no `preview_url` for new apps). Apple Music songs: Plain's player, preview
+  found by Lookup at Play. SoundCloud: widget in the post frame."
+- **Plan §8 Performance:** add `previewAudibleMs` and `inlineEmbedShownMs`; **§8 Signposts:**
+  the preview and inline-embed signposts.
+- **Plan §9:** add "Playing a song's preview asks that music service for it at the tap, without
+  cookies or account."
+- **Plan §10, lawyer's read:** add "which Apple license covers in-app song previews (the Search
+  API's promotional terms or the Apple Music Feed API's) and its badge and attribution; whether
+  Spotify's Widget, in the post frame and in a card, is allowed in a messaging product."
+- **Plan §12 phase 1:** music cards open the post; the players switch on after the read.
+- **Plan §14:** add "Music previews on the Duo" (§7).
+- **`docs/messages-protocol.md` §9 `card`:** no new member. Add: "For a music card `title` is the
+  track and `author` the artist; whether a card plays a preview comes from the recipient's
+  recognizer, never from the body."
+- **`docs/messages-api.md`, `docs/messages-storage.md`:** no change. Player state is in memory
+  only.
+- **`docs/state-rules.md`:** the Messages control table gains the player button (per state, §5)
+  and the attribution control, each with its signpost.
+- **`FixedChoices`:** `musicPreviewHosts`, `musicLookupLimit`, `inlineMusicEmbedMinWidth` (280),
   `previewPauseRelease` (10 s), `previewOffscreenGrace` (1 s), `previewStallTimeout` (10 s),
-  `previewSpinnerDelay` (0.4 s), `previewUnavailableHold` (4 s), each with its reason from this
-  document.
+  `previewSpinnerDelay` (0.4 s), each with its reason from this document.
+- **`docs/research/haptics.md`, `haptics-checklist.md`:** the `failed` row of §4.
 - **`docs/privacy.md`:** the sentence of §3 when Messages ships.
 
 ## 7. Tests and proofs
 
 ### `swift test` (pure, no network)
 
-- Recognizer: Apple Music song URLs (`/album/…?i=`, `/song/…`, other storefronts, extra query
-  items), albums, playlists, artists, music videos; Spotify tracks and episodes with and without
-  `/intl-xx/`, albums, playlists, shows; YouTube Music to the YouTube id; lookalike hosts refused.
-- Lookup parser with fixtures: a song with `previewUrl`; no preview; a different `trackId`; a
-  `kind` other than `song`; `http` URL; a host outside `musicPreviewHosts`; a URL with user info
-  or port; an empty result; malformed JSON.
-- `PreviewPlayer` state machine with a scripted player, clock and session: every row of §4's
-  event table, two Plays on two cards, a Play while a widget is live, pause release after 10 s,
-  the off-screen grace, the stall timeout, an interruption during Loading.
-- Session policy on a fake session: the category, options and deactivation sequence for play,
-  end, stop, pause and release; `.ambient` restored.
-- Layout rule: Wide, Narrow and Accessibility chosen by width and text size; Spotify in place
-  only at ≥ 280.
+- Recognizer: Apple Music songs (`/album/…?i=`, `/song/…`), storefronts, extra and duplicate
+  query items, non-digit and over-long ids, lookalike hosts (`music.apple.com.evil`,
+  `xn--` forms, user info, ports); Spotify tracks with and without `/intl-xx/`, bad ids,
+  episodes, albums, playlists, shows; YouTube Music to the YouTube id.
+- Lookup parser fixtures: a match with `previewUrl`; no preview; another `trackId`; another
+  `kind`; `http`; a host outside `musicPreviewHosts`; user info or port; empty results; malformed
+  or over-64-KiB JSON.
+- Loader with a scripted session: a redirect inside the hosts (allowed), outside them, to
+  `http`, a fourth redirect, over 4 MiB, a 10-s stall, cancellation mid-stream.
+- `PreviewPlayer` with a scripted player, clock, session actor and pool: every row of §4's
+  tables, both handoffs, two Plays on two cards, a stale generation's result dropped, Pause
+  during Loading, the pause release blocked by an audible web view, the off-screen grace.
+- Layout rule: art size, stacked, Spotify eligibility by width and text size.
 
 ### UI tests (`-PlainTestMessages`, a scripted preview source, silent output)
 
-- Every state of §5 on the matrix's quick rows (`se`, `17`, `max`, `duo-outer`, `duo-inner`)
-  and `se-ax3`, `17-dark`, `17-motion`; read by the lead.
-- VoiceOver labels, actions and value; Magic Tap.
-- Scroll the card away while playing: Stop after the grace; scroll back: Idle.
+- Every state of §5 on `se`, `17`, `max`, `duo-outer`, `duo-inner` (side pane at 250 and at its
+  widest), `ipad-pro-third`, `17-xxxl`, `se-ax3`, `17-dark`, `17-contrast`, `17-motion`, and an
+  Arabic run on `17` (`-AppleLanguages (ar)`) for right-to-left; with long titles, missing art
+  and missing artist. Read by the lead.
+- A resize across 280 pt with a scripted live widget: released to Idle, scroll anchor kept.
+- VoiceOver labels, values, actions per state; the focus move into and out of a widget; Magic
+  Tap.
+- Scroll away while playing: Stop after the grace; back: Idle.
 
 ### Simulator
 
 The proofs' conversation (`ProofConversationViewController`) gains an Apple Music and a Spotify
-card: a real Lookup and preview stream, and the real widget, on the Mac's network. Records
-`previewAudibleMs`, `inlineEmbedShownMs` and whether the widget's `play()` started audio.
+card, used only in Debug for this proof: a real Lookup and stream and the real widget on the
+Mac's network; records both intervals and whether `play()` started the widget.
 
 ### On the Duo (lead's runs; proof "Music previews on the Duo")
 
 Pass when all hold:
 
-1. An Apple Music preview plays from one tap with the Silent switch on, over Wi-Fi under 800 ms;
-   LTE time logged.
-2. With Apple Music or Spotify (the apps) playing: the preview stops their music, and their
-   music resumes when the preview ends.
-3. Spotify's widget, signed out in the embed store, plays a 30-second preview with no login or
-   app prompt; `play()` from the iFrame API starts it after Plain's tap, or the two-tap fallback
-   is chosen.
-4. Starting the widget pauses a playing native preview, and the reverse.
-5. AirPods removed: paused. A call: paused, no resume. Lock: stopped.
-6. A preview playing while scrolling the 1,000-message conversation: no new hitches.
-7. A live widget with two post embeds requested: the widget is released first; the "Embeds and
-   memory" proof still passes.
+1. Apple Music: Play to Playing median of 10 ≤ 800 ms on Wi-Fi, Silent switch on, audible; LTE
+   logged.
+2. With the Music app playing: the preview stops it. After the preview ends, Plain's
+   deactivation notified others (logged). Whether the Music app resumes is recorded, not gated.
+3. Spotify widget, fresh store, signed out: a 30-second preview plays with no login or app
+   prompt; whether `play()` starts it decides one tap or two.
+4. A widget or a tab's video starting pauses a native preview; a native preview starting pauses
+   the widget and the tab.
+5. AirPods removed: paused. A call: paused, not resumed. Lock: stopped. Fold with the card still
+   on screen: playing.
+6. The hitch and memory conditions of §5.
+7. Network trace (Instruments, HTTP traffic): no request to Apple or Spotify while scrolling
+   cards; after release, no further widget request.
 
 ## 8. Things we will not do
 
 - Extract, record or cache any platform's audio or video.
 - Use YouTube storyboards, animated thumbnails, Spotify Canvas or any undocumented asset.
+- Read Apple's web pages for card data.
 - Play a Spotify link with another service's preview, or ask a matching service.
 - Preload a preview, a Lookup or a widget before Play.
 - Keep playing in the background or on the lock screen.
-- Add a setting for previews, autoplay, or "play in silent mode".
+- Add a setting for previews, autoplay, or silent-mode playback.
 
 ## Open questions for the owner
 
-1. **A tapped preview pauses the music the user is already playing** and hands it back when the
-   preview ends, as Apple's Messages does. This is the recommended behavior (§4); the
-   alternative, mixing the preview over their music, makes both unlistenable. Recorded here
-   because the intro's rule reads "never interrupt the user's audio".
+1. **A tapped preview pauses the user's own music** (Apple's Messages does the same). The
+   alternative, mixing over their music, makes both unlistenable. Recorded because the intro's
+   rule reads "never interrupt the user's audio".
 
 ## Sources
 
-- Spotify Developer Policy, effective 15 May 2025: https://developer.spotify.com/policy
+All read 2026-12-05.
+
+- Spotify Developer Policy (effective 15 May 2025): https://developer.spotify.com/policy
 - Spotify Widget terms: https://developer.spotify.com/documentation/embeds/terms
 - Spotify Web API changes, 27 November 2024: https://developer.spotify.com/blog/2024-11-27-changes-to-the-web-api
-- Spotify embeds (sizes): https://developer.spotify.com/documentation/embeds/guides/creating-an-embed/
+- Spotify embeds, sizes: https://developer.spotify.com/documentation/embeds/guides/creating-an-embed/
 - Spotify oEmbed: https://developer.spotify.com/documentation/embeds/reference/oembed
 - Spotify iFrame API: https://developer.spotify.com/documentation/embeds/references/iframe-api
-- iTunes Search API and promotional content terms: https://performance-partners.apple.com/search-api
-- Apple Developer Program License Agreement 3.3.6(D) MusicKit, 3.3.6(F) Apple Music Feed:
+- iTunes Search API and its promotional content terms: https://performance-partners.apple.com/search-api
+- Apple Developer Program License Agreement, 3.3.6(D) MusicKit and 3.3.6(F) Apple Music Feed API:
   https://developer.apple.com/support/terms/apple-developer-program-license-agreement
-- App Review Guidelines 4.5.2, 5.2.3, 5.2.5: https://developer.apple.com/app-store/review/guidelines/
+- App Review Guidelines 4.5.1, 4.5.2, 5.2.3, 5.2.5: https://developer.apple.com/app-store/review/guidelines/
 - Apple Music Identity Guidelines: https://marketing.services.apple/apple-music-identity-guidelines
 - HIG, Playing audio: https://developer.apple.com/design/human-interface-guidelines/playing-audio
 - AVAudioSession `.playback`: https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback
@@ -493,8 +562,8 @@ Pass when all hold:
 - TikTok embeds: https://developers.tiktok.com/doc/embed-videos/
 - SoundCloud API terms (effective 30 March 2024): https://developers.soundcloud.com/docs/api/terms-of-use
 
-All read 2026-12-05.
-
 ## Review history
 
-(Filled in after the Codex rounds.)
+| Round | Date | Blocking (adversarial, UX) | Polish | What changed |
+|---|---|---|---|---|
+| 1 | 2026-12-05 | 8, 7 | 3, 2 | Apple's two preview licenses told apart (Search API terms vs Apple Music Feed); both players gated on the lawyer's read, not in the alpha before it; no Apple page read (4.5.1); Spotify's Widget question marked unresolved and shared with the post frame. A fresh non-persistent store per widget play, discarded at release; requests built from validated ids; Lookup without redirects; the preview streamed through Plain's own loader with host checks on every redirect and size and time limits. Audio: a session actor off the main thread, play generations, deactivation only when no web view is audible, no category restore, explicit handoffs with the pool. Widgets destroyed, never pooled, released when a post opens on any screen or eligibility is lost. Layout: 64-pt art, no album, full-width bottom row, stacked from XXXL, Spotify eligibility by width and height. States: cancellable Loading (`stop.fill`), Buffering, Failed with Retry and three causes, attribution kept. VoiceOver per state and the widget's own tree. Video glyph and length on dark backings. Reduce Motion static arc. Haptic limits. Episodes deferred. Proof criteria made measurable; YouTube inline called a product choice |

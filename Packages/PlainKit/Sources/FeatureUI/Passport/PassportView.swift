@@ -310,7 +310,7 @@ private struct ScanRow: View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.s)) : AnyLayout(HStackLayout(spacing: Spacing.m))
         layout {
             HStack(spacing: Spacing.m) {
-                PassportAvatar(photo: nil, name: scan.from.shownName, size: 44)
+                PassportAvatar(photo: nil, name: scan.from.shownName, size: 44, accountID: scan.from.id)
                 Text("@\(scan.from.handle) scanned your code.")
                     .font(.body)
                     .foregroundStyle(Style.ink)
@@ -469,20 +469,13 @@ private struct InviteButton: View {
 
     var body: some View {
         Button {
-            Task {
-                guard let made = await home.invite() else { return }
-                anchor.share(made.link, title: "Plain", kind: "invite") { completed in
-                    Task { await home.inviteSheetClosed(made.invite, completed: completed) }
-                }
-            }
+            anchor.share(home.inviteLink, title: "Plain", kind: "invite")
         } label: {
             Label("Invite a Friend", systemImage: "person.badge.plus")
                 .font(.body.weight(.semibold))
-                .symbolEffect(.pulse, isActive: home.isMinting)
         }
         .foregroundStyle(Style.accent)
         .frame(minHeight: Metrics.tapTarget)
-        .disabled(!home.inviteEnabled)
         .background { PassportShareAnchorView(anchor: anchor) }
         .accessibilityIdentifier("foundInvite")
     }
@@ -550,41 +543,16 @@ struct AddFriendView: View {
                     .background { PassportShareAnchorView(anchor: linkAnchor) }
                     .accessibilityIdentifier("addFriendShareLink")
                 Button {
-                    Task {
-                        guard let made = await home.invite() else { return }
-                        inviteAnchor.share(made.link, title: "Plain", kind: "invite") { completed in
-                            Task { await home.inviteSheetClosed(made.invite, completed: completed) }
-                        }
-                    }
-                } label: {
-                    LabeledContent {
-                        if let value = home.inviteValue {
-                            Text(value).monospacedDigit().contentTransition(.numericText()).animation(Motion.quick, value: value)
-                        }
-                    } label: {
-                        Label {
-                            Text("Invite a Friend").foregroundStyle(Style.ink)
-                        } icon: {
-                            Image(systemName: "person.badge.plus").foregroundStyle(Style.accent)
-                                .symbolEffect(.pulse, isActive: home.isMinting)
-                        }
-                    }
-                }
-                .disabled(!home.inviteEnabled)
-                .background { PassportShareAnchorView(anchor: inviteAnchor) }
-                .accessibilityLabel(home.isMinting ? "Creating invite" : "Invite a Friend")
-                .accessibilityIdentifier("addFriendInvite")
-            } footer: {
-                if let footer = home.inviteFooter() {
-                    Text(footer).foregroundStyle(Style.inkSecondary).transition(.opacity)
-                }
+                    inviteAnchor.share(home.inviteLink, title: "Plain", kind: "invite")
+                } label: { label("Invite a Friend", "person.badge.plus") }
+                    .background { PassportShareAnchorView(anchor: inviteAnchor) }
+                    .accessibilityIdentifier("addFriendInvite")
             }
             .paperRows()
         }
         .tint(Style.ink)
         .paperSheet()
         .sheetTitle("Add a Friend")
-        .task { await home.loadAllowance() }
     }
 
     private func label(_ title: String, _ systemImage: String) -> some View {
@@ -628,7 +596,7 @@ struct RequestsView: View {
                     ForEach(coordinator.home.incomingRequests) { request in
                         VStack(alignment: .leading, spacing: Spacing.s) {
                             HStack(spacing: Spacing.m) {
-                                PassportAvatar(photo: nil, name: request.from.shownName, size: 40)
+                                PassportAvatar(photo: nil, name: request.from.shownName, size: 40, accountID: request.from.id)
                                 VStack(alignment: .leading, spacing: Spacing.xs) {
                                     Text(request.from.name ?? "@" + request.from.handle).font(.body.weight(.semibold))
                                     if request.from.name != nil { Text("@" + request.from.handle).font(.footnote).foregroundStyle(Style.inkSecondary) }
@@ -639,7 +607,7 @@ struct RequestsView: View {
                             }
                             HStack(spacing: Spacing.m) {
                                 Button("Delete") { Task { await coordinator.home.delete(request) } }
-                                    .passportSecondButton()
+                                    .passportSecondButton(role: .destructive)
                                     .controlSize(.regular)
                                     .accessibilityIdentifier("requestDelete")
                                 Button("Accept") {

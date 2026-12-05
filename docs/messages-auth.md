@@ -247,6 +247,10 @@ callback exists; until then the Services ID is simply not in any allowlist.
 
 ## 5. Passkeys (WebAuthn Level 3, platform authenticators)
 
+**Phase 2 (owner, 2026-12-05).** Continue with Apple is the only way in for now: the server and
+the engine keep this section's endpoints and calls, and no screen uses them (no Use a Passkey,
+no passkey reauthentication).
+
 ### 5.1 The app's requests
 
 - `ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: <RP id>)`.
@@ -543,6 +547,11 @@ An account still in `pending_handle` 30 days after creation is deleted by the §
 invite stays consumed). Signing in to it before then resumes the handle step (UX plan).
 
 ### 6.3 The invite gate and tombstones
+
+**Open sign-up (owner, 2026-12-05; decisions, "Messages: Apple only, open sign-up").** The gate
+is off in every environment (migration `0012`), so an unknown Apple `sub` creates its account at
+once and the app has no invite step. The mechanics below stay for a gate the owner turns back
+on; only the account cap answers `invite_required` while it is off.
 
 The gate's numbers are moderation's (§2). The mechanics here:
 

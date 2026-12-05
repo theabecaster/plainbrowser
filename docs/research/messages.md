@@ -524,9 +524,9 @@ service: Hobby allows 6 replicas, 48 GB RAM, 48 vCPU and **5 GB of volume storag
 5 GB volume: queue rows wait up to 30 days for offline devices, so a backlog of about 1,000
 devices offline for a month at 62 rows a day of about 2 KB is already about 3.7 GB. A full
 volume stops Postgres, which stops Messages. **Decision (lead, 2026-12-04, owner asked to plan for
-the worst case):** Hobby for the private alpha (the invite gate caps accounts at 200, far inside
-every limit); Pro before the first public build, when the invite gate lifts and growth is no
-longer controlled; earlier if any alert fires. Alerts, sent to the owner's phone by the service's
+the worst case):** Hobby for the private alpha (`max_accounts` caps accounts at 200, far inside
+every limit; the invite gate is off since 2026-12-05); Pro before the first public build, when
+the cap rises and growth is no longer controlled; earlier if any alert fires. Alerts, sent to the owner's phone by the service's
 own checks: Postgres volume at 60 % (upgrade now) and 80 % (page), memory over 70 % of the
 service's limit, the month's spend projection over the usage alert. The upgrade is a billing
 change, with no migration and no downtime. The hard usage limit stops services when reached, so
@@ -707,9 +707,10 @@ dropped push, an expired envelope, a key change, a revoked device. UI tests with
 ## 10. Safety and App Store
 
 **Version 1 is a private alpha** on TestFlight for the owner and friends, and the server enforces
-it: creating an account needs an invite code from an existing member (the owner seeds the first).
-A public build waits for everything in this section; the invite rule is lifted then, by the
-owner.
+it through the account cap (`max_accounts`). Sign-up is open and Apple only (owner, 2026-12-05:
+"why do we need passkey if we have the Apple login already, and what's the code I need to enter
+afterwards?"): no invite code; Invite a Friend shares the `/get` link. A public build waits for
+everything in this section.
 
 - **1.2 user content:** filter, report, block, a published contact, timely answers, a demo
   account for review.
@@ -779,14 +780,14 @@ build (phase 2).
 and link, requests; one-to-one and groups; text, cards for Instagram and YouTube first, then every
 tier A platform the legal read clears; the post frame; reply, reactions, edit, unsend, drafts,
 delivery states, retry; mute; push with inline reply; the Share extension; group admins (add,
-remove, leave); block, report with the owner's review by hand, the account ban, limits, the invite
-gate, Delete Account; the update intro mechanism (`update-intro.md`) and its Messages instance for
-people who finished the intro before Messages, built behind its ships flag until the invite gate
-lifts (`messages-update-intro.md`).
+remove, leave); block, report with the owner's review by hand, the account ban, limits, open
+sign-up with Continue with Apple (the invite gate off, 2026-12-05), Delete Account; the update
+intro mechanism (`update-intro.md`) and its Messages instance for people who finished the intro
+before Messages, built behind its ships flag (`messages-update-intro.md`).
 
 **Phase 2: the rest of tier 1, then the first public TestFlight.** Photos and videos, mentions,
 search, pins, mark unread, the moderation page and the rest of the sanctions, the external crypto review and the
-lawyer's read closed, the invite gate lifted.
+lawyer's read closed, passkeys as a second way in (the engine's seam is ready).
 
 **Phase 3: the feel.** Reels-style paging through a conversation's videos, voice notes,
 disappearing messages, motion polish.

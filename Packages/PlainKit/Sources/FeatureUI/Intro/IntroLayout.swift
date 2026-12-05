@@ -14,11 +14,15 @@ enum IntroLayout {
     /// The row's targets sit this far inside the window's top and trailing edges (owner's Duo,
     /// 2026-12-05: the glyphs sat tight against the window's top edge).
     static let rowInset: CGFloat = 8
-    /// Each trailing control's room on either side of what it shows, inside its 44 pt target:
-    /// the gaps between the speaker, the haptics glyph and Skip are all twice this, and Skip's
-    /// word sits `rowInset + controlPadding` from the window's edge, as far as the rings' first
-    /// dot from the leading edge.
-    static let controlPadding: CGFloat = 10
+    /// Each trailing control's room on either side of what it shows: the gaps between the
+    /// speaker, the haptics glyph and Skip are all twice this, and Skip's word sits
+    /// `rowInset + controlPadding` from the window's edge, as far as the rings' first dot from the
+    /// leading edge. Tight on purpose (owner, Duo inner landscape, 2026-12-05: the glyphs sat
+    /// too far apart); each control's tap area reaches `targetOutset` past what it draws, so every
+    /// target stays at least 44 pt without spreading the row.
+    static let controlPadding: CGFloat = 6
+    /// How far a top-row control's tap area reaches past its drawn frame (44 pt targets).
+    static let targetOutset: CGFloat = 8
     /// Between a band's sun and the top row's first trailing control.
     static let sunGap: CGFloat = 10
     /// The mark on the promise and default steps.

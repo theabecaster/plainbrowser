@@ -50,7 +50,7 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].waitForExistence(timeout: 10), "the update intro did not show")
         XCTAssertFalse(app.buttons["introSkip"].exists, "one slide has no Skip")
         XCTAssertTrue(app.buttons["introMessagesApple"].exists)
-        XCTAssertTrue(app.buttons["introMessagesPasskey"].exists)
+        XCTAssertFalse(app.buttons["introMessagesPasskey"].exists, "Apple is the only way in")
         pause(1.2)
         shot("update-messages-\(tag)")
         app.buttons["introNotNow"].tap()

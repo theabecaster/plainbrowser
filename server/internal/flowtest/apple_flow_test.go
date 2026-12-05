@@ -139,8 +139,31 @@ func TestAppleNonces(t *testing.T) {
 }
 
 // The gate-on Apple path: ticket, invite, one Apple sheet (I1).
+// Open sign-up (decisions 2026-12-05): a fresh database has the gate off,
+// so Sign in with Apple creates an account with no code and no ticket, and
+// the account cap still answers invite_required.
+func TestAppleSignUpOpenByDefault(t *testing.T) {
+	e := newEnv(t)
+	if e.count(`SELECT count(*) FROM settings WHERE NOT invite_gate`) != 1 {
+		t.Fatal("the invite gate is on in a fresh database")
+	}
+	r := e.want(e.call("POST", "/v1/auth/apple", "", e.appleBody("sign_in", subA, "", nil)), 201, "")
+	if r.Body["created"] != true || r.Body["signup_ticket"] != nil {
+		t.Fatalf("%v", r.Body)
+	}
+	if e.count(`SELECT count(*) FROM accounts WHERE invited_by IS NULL`) != 1 || e.count(`SELECT count(*) FROM signup_tickets`) != 0 {
+		t.Fatal("an open sign-up did not make one uninvited account")
+	}
+	e.exec(`UPDATE settings SET max_accounts = 1`)
+	r = e.want(e.call("POST", "/v1/auth/apple", "", e.appleBody("sign_in", subB, "", nil)), 403, "invite_required")
+	if r.Body["signup_ticket"] != nil || e.count(`SELECT count(*) FROM accounts`) != 1 {
+		t.Fatal("a sign-up past the cap made an account or a ticket")
+	}
+}
+
 func TestAppleSignUpWithInvite(t *testing.T) {
 	e := newEnv(t)
+	e.gateOn()
 	code := e.invite()
 	body := e.appleBody("sign_in", subA, "", nil)
 	r := e.want(e.call("POST", "/v1/auth/apple", "", body), 403, "invite_required")

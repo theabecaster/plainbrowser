@@ -7,19 +7,13 @@ import Observation
 import os
 import PerfSignposts
 
-/// The system sheets Passport needs: Sign in with Apple and passkeys
-/// (docs/messages-auth.md §4.1, §5.1). The app's is `PassportAuthorizer`; tests script one.
-/// A sheet the user closes throws `PassportFailure.cancelled`.
+/// The system sheet Passport needs: Sign in with Apple (docs/messages-auth.md §4.1). The app's
+/// is `PassportAuthorizer`; tests script one. A sheet the user closes throws
+/// `PassportFailure.cancelled`. Apple is the only way in (decisions, 2026-12-05): the engine
+/// keeps its passkey calls for phase 2, and no screen uses them.
 @MainActor
 public protocol PassportAuthorizing: AnyObject {
     func apple(nonce: String) async throws -> AppleCredential
-    /// - Parameter onlyLocal: only passkeys on this device (no "use a phone nearby" sheet).
-    func passkeyAssertion(_ challenge: PasskeyChallenge, onlyLocal: Bool) async throws -> PasskeyAssertion
-    func passkeyRegistration(_ challenge: PasskeyRegistrationChallenge) async throws -> PasskeyRegistration
-    /// The Passwords app shows the handle instead of "Plain". Failure is ignored.
-    func passkeyRenamed(relyingParty: String, userID: Data, handle: String)
-    /// A passkey the server does not know leaves the user's Keychain.
-    func passkeyUnknown(relyingParty: String, credentialID: Data)
 }
 
 /// The music of one Passport sign-up (docs/research/intro-sound.md §7): the offer, the handle,
@@ -60,8 +54,10 @@ nonisolated final class OSAllocatedUnfairLockBox<Value: Sendable>: @unchecked Se
     func set(_ new: Value) { lock.withLock { value = new } }
 }
 
-/// Signing in and signing up: the offer, the invite, the handle and the print
+/// Signing in and signing up: the offer, the handle and the print
 /// (docs/research/messages-placement.md §5, "Sign in or sign up"; docs/messages-auth.md).
+/// Continue with Apple is the one way in, and sign-up is open: no invite step (decisions,
+/// 2026-12-05).
 /// The screen is a function of `stage`; the engine's account state decides it, except the print,
 /// which this flow shows once after a new account's handle is set.
 @MainActor
@@ -69,10 +65,8 @@ nonisolated final class OSAllocatedUnfairLockBox<Value: Sendable>: @unchecked Se
 public final class PassportFlow {
     public enum Stage: Equatable, Sendable {
         case loading
-        /// Signed out: Continue with Apple, Use a Passkey.
+        /// Signed out: Continue with Apple.
         case offer
-        /// A new account behind the gate: the invite field.
-        case invite
         case handle
         /// Once, after sign-up.
         case print
@@ -82,7 +76,7 @@ public final class PassportFlow {
         case stopped(String)
     }
 
-    public enum Busy: Equatable, Sendable { case apple, passkey, development, invite, handle }
+    public enum Busy: Equatable, Sendable { case apple, development, handle }
 
     public enum HandleStatus: Equatable, Sendable {
         case empty
@@ -107,22 +101,10 @@ public final class PassportFlow {
         }
     }
 
-    /// What the invite belongs to, kept while the field is up.
-    private enum InviteContext { case apple(AppleCredential), passkey }
-
     public private(set) var stage: Stage = .loading
     public private(set) var busy: Busy?
     /// The line under the controls of the current stage.
     public private(set) var failure: PassportFailure?
-    /// "No passkey was used.": Create Passkey, Use Another Device, Cancel (auth §5.1).
-    public var asksAboutPasskey = false
-
-    // The invite.
-    public private(set) var inviteText = ""
-    /// "@ana invited you.", "This invite was already used." or "This invite has expired.", in
-    /// place of the offer's first line (share-plain §5, step 4a).
-    public private(set) var inviteLine: String?
-
     // The handle.
     public private(set) var handleText = ""
     public private(set) var handleStatus = HandleStatus.empty
@@ -130,9 +112,9 @@ public final class PassportFlow {
     /// The print's handle and numbers, kept for the card after the account is ready.
     public var account: MessagesAccount? { service.account.account }
 
-    /// A new account finished its print (the inviter's handle, when one is known): the host
-    /// opens Messages on a composer to them. An existing account signing in calls `onSignedIn`.
-    @ObservationIgnored public var onSignedUp: ((_ inviter: String?) -> Void)?
+    /// A new account finished its print: the host opens Messages. An existing account signing
+    /// in calls `onSignedIn`.
+    @ObservationIgnored public var onSignedUp: (() -> Void)?
     @ObservationIgnored public var onSignedIn: (() -> Void)?
 
     @ObservationIgnored let service: any PassportService
@@ -140,11 +122,6 @@ public final class PassportFlow {
     @ObservationIgnored let environment: PassportEnvironment
     @ObservationIgnored private let music: (any PassportMusic)?
     @ObservationIgnored private let isOnline: @Sendable () -> Bool
-    @ObservationIgnored private var inviteContext: InviteContext?
-    @ObservationIgnored private var pendingInvite: (code: String, generation: Int)?
-    @ObservationIgnored private var inviteGeneration = 0
-    @ObservationIgnored private var inviter: String?
-    @ObservationIgnored private var pendingInviter: String?
     /// The account whose print is showing; nil when none is.
     @ObservationIgnored private var printingAccount: String?
     /// The Passport closed: a sign-in still waiting on the network must not raise a system sheet.
@@ -152,9 +129,7 @@ public final class PassportFlow {
     @ObservationIgnored private var handleCheck: Task<Void, Never>?
     @ObservationIgnored private var handleCheckInterval: OSSignpostIntervalState?
     @ObservationIgnored private var suggestedHandle: String?
-    @ObservationIgnored private var passkeyUserID: Data?
     @ObservationIgnored private var musicStage: Stage?
-    @ObservationIgnored private var didSilentRetry = false
 
     public init(
         service: any PassportService, authorizer: any PassportAuthorizing, environment: PassportEnvironment = .current(),
@@ -188,8 +163,7 @@ public final class PassportFlow {
         let next: Stage
         switch service.account {
         case .loading: next = .loading
-        case .signedOut: next = inviteContext == nil ? .offer : .invite
-        case .signInAgain: next = inviteContext == nil ? .offer : .invite
+        case .signedOut, .signInAgain: next = .offer
         case .needsHandle: next = .handle
         case .settingUp(let account), .ready(let account): next = printingAccount == account.id ? .print : .home
         case .updateRequired: next = .stopped(PassportFailure.updateRequired.line ?? "")
@@ -200,14 +174,12 @@ public final class PassportFlow {
         guard next != stage else { return }
         stage = next
         if next == .handle { seedHandle() }
-        if next == .offer || next == .home { inviteContext = nil }
         cue(next)
     }
 
-    /// The offer's own line: the session ended, or who invited.
+    /// The offer's own line: the session ended, or what Messages is.
     public var offerLine: String {
-        if service.account == .signInAgain { return "Sign in again to get messages." }
-        return inviteLine ?? "For friends who use Plain."
+        service.account == .signInAgain ? "Sign in again to get messages." : "For friends who use Plain."
     }
 
     public var canUseDevelopmentSignIn: Bool { service.allowsDevelopmentSignIn }
@@ -215,7 +187,7 @@ public final class PassportFlow {
     private func cue(_ stage: Stage) {
         guard let music, stage != musicStage else { return }
         switch stage {
-        case .offer, .invite:
+        case .offer:
             if musicStage == nil || musicStage == .handle { music.offer() }
         case .handle: music.handle()
         case .print: music.print()
@@ -251,69 +223,12 @@ public final class PassportFlow {
 
     // MARK: The fields
 
-    /// The invite field's text: a code is grouped as it is typed; a pasted link stays whole.
-    public func setInviteText(_ typed: String) {
-        let shown = Self.inviteFieldText(typed)
-        guard shown != inviteText else { return }
-        inviteText = shown
-        if failure == .inviteInvalid { failure = nil }
-    }
-
     /// The handle field's text: lowercase, no `@`, no spaces, at most 20. Each change asks again.
     public func setHandleText(_ typed: String) {
         let normal = String(HandleRules.normalize(typed).prefix(FixedChoices.handleLength.upperBound))
         guard normal != handleText else { return }
         handleText = normal
         handleChanged()
-    }
-
-    // MARK: Invite links
-
-    static func inviteFieldText(_ typed: String) -> String {
-        // A pasted link stays as it is until it is read; a code is grouped as it is typed.
-        typed.contains("/") || typed.contains(":") ? typed : InviteCode.typing(typed)
-    }
-
-    /// An invite arrived (a link, the `/join` page's button): kept until it is used, and
-    /// previewed once so the offer can say who invited (share-plain §5). Never redeemed without
-    /// the user's tap on a sign-in button.
-    public func receiveInvite(_ code: String) {
-        guard let code = InviteCode.normalize(code) else { return }
-        inviteGeneration += 1
-        let generation = inviteGeneration
-        pendingInvite = (code, generation)
-        pendingInviter = nil
-        inviteLine = nil
-        if stage == .invite { setInviteText(InviteCode.display(code)) }
-        Task {
-            let preview = try? await service.previewInvite(code)
-            // A newer invite, or a sign-up that started meanwhile, owns the screen now.
-            guard pendingInvite?.generation == generation, busy == nil, service.account == .signedOut else { return }
-            switch preview {
-            case .valid(let handle)?:
-                inviteLine = handle.map { "@\($0) invited you." }
-                pendingInviter = handle
-            case .used?:
-                inviteLine = "This invite was already used."
-                pendingInvite = nil
-            case .expired?:
-                inviteLine = "This invite has expired."
-                pendingInvite = nil
-            case nil: break
-            }
-        }
-    }
-
-    /// A sign-in went through. The pending invite goes only if it is the one this attempt
-    /// started with (`generation`), or the attempt typed its own code (`typed`).
-    private func inviteWasUsed(_ generation: Int? = nil, typed: Bool = false) {
-        inviteText = ""
-        inviteContext = nil
-        guard typed || pendingInvite == nil || pendingInvite?.generation == generation else { return }
-        if pendingInvite != nil, !typed { inviter = pendingInviter }
-        pendingInviter = nil
-        pendingInvite = nil
-        inviteLine = nil
     }
 
     // MARK: Sign in
@@ -339,107 +254,11 @@ public final class PassportFlow {
 
     public func continueWithApple() async {
         await signIn(.apple, "apple") {
-            // The invite as it was at the tap: a newer link that arrives meanwhile is not this
-            // attempt's to spend or clear.
-            let invite = pendingInvite
             let nonce = try await service.appleNonce(.signIn)
             try stillOpen()
             let credential = try await authorizer.apple(nonce: nonce)
             suggestedHandle = HandleRules.suggestion(givenName: credential.givenName, familyName: credential.familyName)
-            do {
-                try await service.signInWithApple(credential, inviteCode: invite?.code)
-                inviteWasUsed(invite?.generation)
-            } catch MessagesError.inviteRequired {
-                askForInvite(.apple(credential), failed: false)
-            } catch MessagesError.inviteInvalid {
-                // The pending code did not work; it stays in the field (share-plain §5).
-                askForInvite(.apple(credential), failed: true)
-            }
-        }
-    }
-
-    private func askForInvite(_ context: InviteContext, failed: Bool) {
-        inviteContext = context
-        if let pending = pendingInvite { setInviteText(InviteCode.display(pending.code)) }
-        failure = failed ? .inviteInvalid : nil
-    }
-
-    public func usePasskey() async {
-        await signIn(.passkey, "passkey") {
-            do {
-                try await passkeySignIn(onlyLocal: true)
-            } catch PassportFailure.cancelled {
-                // iOS answers the same for "no passkey here" and a closed sheet, so the app never
-                // registers on that alone: one dialog asks (auth §5.1).
-                asksAboutPasskey = true
-            }
-        }
-    }
-
-    public func useAnotherDevice() async {
-        await signIn(.passkey, "passkey.other") { try await passkeySignIn(onlyLocal: false) }
-    }
-
-    private func passkeySignIn(onlyLocal: Bool) async throws {
-        let invite = pendingInvite
-        let challenge = try await service.passkeySignInBegin(.signIn)
-        try stillOpen()
-        let assertion = try await authorizer.passkeyAssertion(challenge, onlyLocal: onlyLocal)
-        do {
-            try await service.passkeySignInFinish(assertion)
-            inviteWasUsed(invite?.generation)
-        } catch MessagesError.server(let code) where code == "passkey_unknown" {
-            authorizer.passkeyUnknown(relyingParty: challenge.rpID, credentialID: assertion.credentialID)
-            throw PassportFailure.signIn
-        } catch MessagesError.server(let code) where code == "passkey_challenge" && !didSilentRetry {
-            // A sheet left open past the challenge's five minutes: once more, silently.
-            didSilentRetry = true
-            try await passkeySignIn(onlyLocal: onlyLocal)
-        }
-    }
-
-    public func createPasskey() async {
-        await signIn(.passkey, "passkey.create") {
-            do {
-                let invite = pendingInvite
-                try await registerPasskey(inviteCode: invite?.code, generation: invite?.generation)
-            } catch MessagesError.inviteRequired {
-                // The code comes before the passkey, so a refused code never leaves an orphan
-                // passkey in the user's Keychain (auth §5.3).
-                askForInvite(.passkey, failed: false)
-            } catch MessagesError.inviteInvalid {
-                askForInvite(.passkey, failed: true)
-            }
-        }
-    }
-
-    private func registerPasskey(inviteCode: String?, generation: Int? = nil, typed: Bool = false) async throws {
-        let challenge = try await service.passkeyRegisterBegin(inviteCode: inviteCode)
-        try stillOpen()
-        let registration = try await authorizer.passkeyRegistration(challenge)
-        do {
-            try await service.passkeyRegisterFinish(registration)
-        } catch MessagesError.server(let code) where code == "passkey_exists" {
-            // The server has it: that is a sign-in.
-            try await passkeySignIn(onlyLocal: true)
-            return
-        } catch let error as MessagesError where Self.refusesRegistration(error) {
-            authorizer.passkeyUnknown(relyingParty: challenge.rpID, credentialID: registration.credentialID)
-            throw error
-        }
-        passkeyUserID = challenge.userID
-        inviteWasUsed(generation, typed: typed)
-    }
-
-    /// The definitive refusals of a registration itself (auth §5.1): only these report the new
-    /// passkey unknown. A network failure or a 5xx keeps it: a stray passkey is better than a
-    /// destroyed one.
-    static func refusesRegistration(_ error: MessagesError) -> Bool {
-        switch error {
-        case .inviteInvalid, .inviteRequired, .banned: true
-        case .server(let code):
-            ["passkey_challenge", "passkey_malformed", "passkey_rp", "passkey_flags", "passkey_key", "passkey_origin"].contains(code)
-        default: false
+            try await service.signInWithApple(credential)
         }
     }
 
@@ -457,57 +276,6 @@ public final class PassportFlow {
         guard let index = arguments.firstIndex(of: "-PlainDevAccount"), arguments.indices.contains(index + 1),
               !arguments[index + 1].isEmpty else { return "Tester" }
         return arguments[index + 1]
-    }
-
-    // MARK: The invite step
-
-    public var canSubmitInvite: Bool {
-        busy == nil && InviteCode.extract(from: inviteText, environment: environment) != nil
-    }
-
-    public func submitInvite() async {
-        guard let context = inviteContext else { return }
-        guard let code = InviteCode.extract(from: inviteText, environment: environment) else {
-            failure = .inviteInvalid
-            Haptic.nothingThere.play()
-            return
-        }
-        setInviteText(InviteCode.display(code))
-        let interval = Signposts.signposter.beginInterval(Signposts.passportInvite)
-        await signIn(.invite, "invite") {
-            do {
-                switch context {
-                case .apple(let credential): try await service.signInWithApple(credential, inviteCode: code)
-                case .passkey: try await registerPasskey(inviteCode: code, typed: true)
-                }
-                // A typed code that is the pending one keeps its inviter.
-                if pendingInvite?.code == code { inviteWasUsed(pendingInvite?.generation) } else { inviteWasUsed(typed: true) }
-            } catch MessagesError.inviteInvalid, MessagesError.inviteRequired {
-                throw PassportFailure.inviteInvalid
-            } catch let error as MessagesError where Self.needsNewSheet(error) {
-                // Apple's code lives five minutes and is single use: a refused token here means
-                // the sheet again (auth §6.3). Back to the offer with its line.
-                if case .apple = context { inviteContext = nil }
-                throw error
-            }
-        }
-        Signposts.signposter.endInterval(Signposts.passportInvite, interval)
-    }
-
-    static func needsNewSheet(_ error: MessagesError) -> Bool {
-        switch error {
-        case .server(let code): code.hasPrefix("apple_")
-        case .notSignedIn: true
-        default: false
-        }
-    }
-
-    /// Back from the invite field to the offer.
-    public func cancelInvite() {
-        guard busy == nil else { return }
-        inviteContext = nil
-        failure = nil
-        sync()
     }
 
     // MARK: The handle step
@@ -573,7 +341,6 @@ public final class PassportFlow {
             // The print shows before the account state moves on, so the home never flashes.
             printingAccount = service.account.account?.id
             try await service.setHandle(handle)
-            if let passkeyUserID { authorizer.passkeyRenamed(relyingParty: environment.relyingParty, userID: passkeyUserID, handle: "@" + handle) }
         } catch {
             printingAccount = nil
             let failure = PassportFailure(error, isOnline: isOnline())
@@ -601,6 +368,6 @@ public final class PassportFlow {
         music?.resolve()
         musicStage = .home
         sync()
-        onSignedUp?(inviter)
+        onSignedUp?()
     }
 }

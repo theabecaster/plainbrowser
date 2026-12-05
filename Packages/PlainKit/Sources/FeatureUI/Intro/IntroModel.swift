@@ -200,7 +200,7 @@ final class IntroModel {
 
     // MARK: Messages
 
-    /// Continue with Apple or Use a Passkey: one trip at a time.
+    /// Continue with Apple: one trip at a time.
     func startPassport(_ method: PassportSignInMethod) {
         guard step == .messages, messagesPending == nil, !didFinish else { return }
         Signposts.signposter.emitEvent(Signposts.introMessagesAction, "\(method.rawValue, privacy: .public)")

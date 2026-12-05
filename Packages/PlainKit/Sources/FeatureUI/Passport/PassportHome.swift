@@ -267,9 +267,17 @@ public final class PassportHomeModel {
 
     public var incomingRequests: [FriendRequest] { service.requests.filter { $0.direction == .incoming } }
 
-    public func accept(_ request: FriendRequest) async {
+    /// True when the request was accepted.
+    @discardableResult
+    public func accept(_ request: FriendRequest) async -> Bool {
         Signposts.signposter.emitEvent(Signposts.passportRequest, "accept")
-        do { try await service.accept(request) } catch { Haptic.failed.play() }
+        do {
+            try await service.accept(request)
+            return true
+        } catch {
+            Haptic.failed.play()
+            return false
+        }
     }
 
     public func delete(_ request: FriendRequest) async {
@@ -390,6 +398,10 @@ public final class PassportFoundModel: Identifiable {
     public private(set) var isSlow = false
     public private(set) var isActing = false
     public private(set) var actionFailed = false
+    /// The card was closed: an action still on its way opens nothing.
+    @ObservationIgnored public private(set) var isDismissed = false
+
+    public func dismissed() { isDismissed = true }
 
     @ObservationIgnored let service: any PassportService
     @ObservationIgnored let isOnline: @Sendable () -> Bool
@@ -540,7 +552,8 @@ public final class PassportFoundModel: Identifiable {
                 return nil
             }
             // The number goes back only from a scan (a link never sends one).
-            return try await service.add(check, n: source == .scan ? n : nil)
+            let conversation = try await service.add(check, n: source == .scan ? n : nil)
+            return isDismissed ? nil : conversation
         } catch {
             actionFailed = true
             Haptic.failed.play()

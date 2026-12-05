@@ -493,3 +493,95 @@ final class RecordedMusic: PassportMusic {
         #expect(model.line == "Couldn't add @ben.")
     }
 }
+
+/// The fences the code review asked for.
+@MainActor
+@Suite struct PassportFlowFenceTests {
+    let service = PassportFixtureService()
+    let authorizer = ScriptedAuthorizer()
+
+    private func flow() -> PassportFlow {
+        PassportFlow(service: service, authorizer: authorizer, environment: .dev, isOnline: { true })
+    }
+
+    private func settle(_ condition: @MainActor () -> Bool) async {
+        for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    @Test func aClosedPassportRaisesNoSystemSheet() async {
+        service.script.delay = .milliseconds(40)
+        let flow = flow()
+        async let signIn: Void = flow.continueWithApple()
+        try? await Task.sleep(for: .milliseconds(10))
+        flow.closing()
+        await signIn
+        #expect(authorizer.log.isEmpty)
+        #expect(flow.failure == nil)
+        #expect(service.account == .signedOut)
+        // Open again: it works.
+        flow.opened()
+        service.script.delay = .zero
+        await flow.continueWithApple()
+        #expect(authorizer.log == ["apple"])
+    }
+
+    @Test func aNewerInviteSurvivesAnOlderAttempt() async {
+        service.script.delay = .milliseconds(40)
+        service.script.inviteCode = "PASSPART2026"
+        let flow = flow()
+        flow.receiveInvite("PASSPART2026")
+        async let signIn: Void = flow.continueWithApple()
+        try? await Task.sleep(for: .milliseconds(10))
+        // A second link arrives while the first attempt is on its way.
+        flow.receiveInvite("7KQ2M9XB4T01")
+        await signIn
+        #expect(flow.stage == .handle)
+        // The attempt spent the code it started with; the newer one is still there.
+        #expect(service.calls.contains("signInWithApple:PASSPART2026"))
+        service.script.delay = .zero
+        await service.signOut()
+        await settle { flow.stage == .offer }
+        service.script.inviteCode = "7KQ2M9XB4T01"
+        await flow.continueWithApple()
+        #expect(service.calls.contains("signInWithApple:7KQ2M9XB4T01"))
+    }
+
+    @Test func aPrintDoesNotOutliveItsSession() async {
+        service.script.inviteCode = nil
+        let flow = flow()
+        await flow.continueWithApple()
+        flow.setHandleText("zoe")
+        await settle { flow.handleStatus == .available }
+        await flow.setHandle()
+        #expect(flow.stage == .print)
+        // The session ends mid-print; an existing account then signs in.
+        await service.signOut()
+        await settle { flow.stage == .offer }
+        service.script.existingHandle = "abe"
+        var signedUp = false
+        flow.onSignedUp = { _ in signedUp = true }
+        await flow.continueWithApple()
+        #expect(flow.stage == .home)
+        flow.finishPrint()
+        #expect(!signedUp)
+    }
+
+    @Test func foundCardClosedMeansNoConversation() async {
+        let signedIn = PassportFixtureService.signedIn()
+        let model = PassportFoundModel(code: PassportCode(handle: "ben"), source: .link, service: signedIn, isOnline: { true })
+        await model.check()
+        signedIn.script.delay = .milliseconds(30)
+        async let result = model.act(n: nil)
+        try? await Task.sleep(for: .milliseconds(5))
+        model.dismissed()
+        #expect(await result == nil)
+    }
+
+    @Test func aFailedAcceptOpensNothing() async {
+        let signedIn = PassportFixtureService.signedIn()
+        let home = PassportHomeModel(service: signedIn, authorizer: authorizer, environment: .dev, isOnline: { true })
+        signedIn.script.nextFailure = .offline
+        #expect(await home.accept(home.incomingRequests[0]) == false)
+        #expect(await home.accept(home.incomingRequests[0]))
+    }
+}

@@ -317,7 +317,12 @@ final class PassportShareAnchor {
 
     /// Shows the share sheet for one link. `completion` gets whether something was chosen.
     func share(_ url: URL, title: String, kind: String, completion: (@MainActor (Bool) -> Void)? = nil) {
-        guard let view, let window = view.window, var presenter = window.rootViewController else {
+        // Only from the row that asked, while it is on screen in an active scene: a mint that
+        // answers after the sheet closed or the app left the foreground opens nothing (the code
+        // is kept, and the next tap shares it).
+        guard let view, let window = view.window, window.windowScene?.activationState == .foregroundActive,
+              var presenter = window.rootViewController
+        else {
             completion?(false)
             return
         }

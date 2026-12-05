@@ -51,6 +51,7 @@ public struct PassportView: View {
             PassportEntryHost(entry: entry).ignoresSafeArea()
         }
         .modifier(ScannerPresentation(coordinator: coordinator, isCompact: sizeClass == .compact))
+        .onAppear { coordinator.flow.opened() }
         .onDisappear { coordinator.flow.closing() }
         .accessibilityIdentifier("passport")
     }
@@ -418,6 +419,7 @@ struct FoundCardView: View {
             .sheetTitle(model.title, onDone: { dismiss() })
         }
         .presentationDetents([.height(height + 64)])
+        .onDisappear { model.dismissed() }
         .accessibilityIdentifier("foundCard")
     }
 
@@ -632,8 +634,7 @@ struct RequestsView: View {
                                     .accessibilityIdentifier("requestDelete")
                                 Button("Accept") {
                                     Task {
-                                        await coordinator.home.accept(request)
-                                        coordinator.open(conversation: request.id)
+                                        if await coordinator.home.accept(request) { coordinator.open(conversation: request.id) }
                                     }
                                 }
                                 .passportMainButton()
@@ -663,6 +664,7 @@ struct ProfileEditView: View {
     @State private var photo: Data?
     @State private var picked: PhotosPickerItem?
     @State private var isLoaded = false
+    @State private var photoLoad: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
 
     private var profile: MessagesProfile { coordinator.service.profile }
@@ -682,7 +684,13 @@ struct ProfileEditView: View {
                         }
                         .accessibilityIdentifier("profileChoosePhoto")
                         if photo != nil {
-                            Button("Remove") { photo = nil }.accessibilityIdentifier("profileRemovePhoto")
+                            Button("Remove") {
+                                // A photo still loading must not come back after this.
+                                photoLoad?.cancel()
+                                picked = nil
+                                photo = nil
+                            }
+                            .accessibilityIdentifier("profileRemovePhoto")
                         }
                     }
                     .font(.body.weight(.medium))
@@ -727,11 +735,15 @@ struct ProfileEditView: View {
             photo = profile.photoJPEG
         }
         .onChange(of: picked) { _, item in
+            photoLoad?.cancel()
             guard let item else { return }
-            Task {
-                guard let data = try? await item.loadTransferable(type: Data.self) else { return }
+            // Only the newest pick's photo is shown: an older load that finishes late is dropped.
+            photoLoad = Task {
+                guard let data = try? await item.loadTransferable(type: Data.self), !Task.isCancelled else { return }
                 // Decoded and scaled off the main thread.
-                photo = await Task.detached(priority: .userInitiated) { PassportPhoto.square(data) }.value ?? photo
+                let square = await Task.detached(priority: .userInitiated) { PassportPhoto.square(data) }.value
+                guard !Task.isCancelled, let square else { return }
+                photo = square
             }
         }
     }

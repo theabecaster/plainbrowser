@@ -47,8 +47,12 @@ public final class PassportHost {
     /// A conversation to open (Add, Message, Accept, the invited friend's first composer). The
     /// Passport has closed by the time this runs.
     public var onOpenConversation: ((String) -> Void)?
-    /// A new account finished its print: the inviter's handle, when one is known.
+    /// A new account finished its print: the inviter's handle, when one is known. When set, the
+    /// Passport closes first (the host lands in Messages); otherwise it stays on the card.
     public var onSignedUp: ((String?) -> Void)?
+    /// An existing account signed in: the Passport has closed, and the host shows its
+    /// conversations.
+    public var onSignedIn: (() -> Void)?
     /// Messages' privacy rows (blocked people, who can add me, read receipts), read each time
     /// the Passport opens.
     public var entries: () -> [PassportEntry] = { [] }
@@ -93,7 +97,13 @@ public final class PassportHost {
         coordinator.onOpenConversation = { [weak self] id in
             self?.dismiss { self?.onOpenConversation?(id) }
         }
-        coordinator.onSignedUp = { [weak self] inviter in self?.onSignedUp?(inviter) }
+        coordinator.onSignedUp = { [weak self] inviter in
+            guard let self, let onSignedUp = self.onSignedUp else { return }
+            self.dismiss { onSignedUp(inviter) }
+        }
+        coordinator.onSignedIn = { [weak self] in
+            self?.dismiss { self?.onSignedIn?() }
+        }
         let host = UIHostingController(rootView: PassportView(coordinator: coordinator) { [weak self] in self?.dismiss() })
         host.modalPresentationStyle = .formSheet
         host.view.accessibilityIdentifier = "passportSheet"
@@ -110,8 +120,10 @@ public final class PassportHost {
             completion?()
             return
         }
-        presented.dismiss(animated: true, completion: completion)
+        coordinator?.flow.closing()
         coordinator = nil
+        // The sheets over the Passport (a found card, the scanner) go with it.
+        (presented.presentingViewController ?? presented).dismiss(animated: true, completion: completion)
     }
 
     // MARK: Debug

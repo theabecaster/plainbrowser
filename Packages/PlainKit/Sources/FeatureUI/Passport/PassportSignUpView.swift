@@ -83,6 +83,7 @@ struct PassportSignUpView: View {
     var onDone: () -> Void
 
     @State private var print = PrintState()
+    @State private var printTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -128,8 +129,11 @@ struct PassportSignUpView: View {
             }
         }
         .onChange(of: flow.stage) { _, stage in
-            if stage == .print { Task { await runPrint() } }
+            // The print's motion lives and dies with its stage: nothing of it plays elsewhere.
+            printTask?.cancel()
+            printTask = stage == .print ? Task { await runPrint() } : nil
         }
+        .onDisappear { printTask?.cancel() }
         .confirmationDialog("No passkey was used.", isPresented: $flow.asksAboutPasskey, titleVisibility: .visible) {
             Button("Create Passkey") { Task { await flow.createPasskey() } }
             Button("Use Another Device") { Task { await flow.useAnotherDevice() } }
@@ -341,19 +345,20 @@ struct PassportSignUpView: View {
         }
         try? await Task.sleep(for: .seconds(FixedChoices.passportPrintRise))
         for count in 1...max(1, handle.count) {
-            guard !print.isDone else { return }
+            guard !print.isDone, !Task.isCancelled else { return }
             print.typed = count
             try? await Task.sleep(for: .seconds(FixedChoices.passportPrintLetter))
         }
-        guard !print.isDone else { return }
+        guard !print.isDone, !Task.isCancelled else { return }
         withAnimation(Motion.reflow) { print.showsDetails = true }
         try? await Task.sleep(for: .seconds(FixedChoices.passportPrintStampDelay))
-        guard !print.isDone else { return }
+        guard !print.isDone, !Task.isCancelled else { return }
         land()
     }
 
     /// The stamp comes down and is pressed in.
     private func land() {
+        guard flow.stage == .print else { return }
         print.isDone = true
         print.typed = .max
         withAnimation(reduceMotion ? IntroMotion.crossfade : .spring(duration: 0.32, bounce: 0.12)) {

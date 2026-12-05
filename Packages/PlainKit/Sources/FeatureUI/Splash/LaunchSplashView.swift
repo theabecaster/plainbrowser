@@ -27,8 +27,8 @@ final class SplashViewController: UIViewController {
     let splash: LaunchSplashView
     private let lightStatusBar: Bool
 
-    init(art: SplashArt) {
-        splash = LaunchSplashView(art: art)
+    init(art: SplashArt, fold: SplashFoldArt?) {
+        splash = LaunchSplashView(art: art, fold: fold)
         lightStatusBar = art.theme.statusBarIsLight
         super.init(nibName: nil, bundle: nil)
     }
@@ -51,6 +51,9 @@ final class SplashViewController: UIViewController {
 /// - `dawn`: the dawn in the window;
 /// - `depth`: the opening's shadow and lit rim (the iris only; `SplashIrisArt`);
 /// - `mark`: the ring, the stem and the fold, on the pixel grid.
+///
+/// On the first-run launch the fold's layers (`FoldLayers`) lie under `mark`, which waits hidden:
+/// the corner flat, then turning over (`playFold`), then `mark` in their place.
 final class LaunchSplashView: UIView {
     let art: SplashArt
     private(set) var layout: SplashLayout?
@@ -62,9 +65,66 @@ final class LaunchSplashView: UIView {
     private let dawn = CALayer()
     private let depth = CALayer()
     private let mark = CALayer()
+    /// The fold before the dive (the first-run launch only).
+    private let fold: FoldLayers?
 
-    init(art: SplashArt) {
+    /// The fold's layers: the mark without its fold, the fold's contact shadow, and the corner
+    /// turning about the crease, paper in front and coral behind (`SplashFoldArt`). In `group`, so
+    /// they go together the moment `mark` takes their place.
+    private final class FoldLayers {
+        let group = CALayer()
+        let base = CALayer()
+        let shadow = CALayer()
+        let flap = CATransformLayer()
+        let front = CALayer()
+        let back = CALayer()
+
+        init(_ art: SplashFoldArt) {
+            base.contents = art.base.image
+            shadow.contents = art.shadow.image
+            front.contents = art.front.image
+            back.contents = art.back.image
+            shadow.opacity = 0
+            for layer in [base, shadow, front, back] { layer.contentsGravity = .resize }
+            // The back shows through when the corner has turned past a quarter: double-sided, so
+            // its far side, mirrored over the crease, is the fold. The front is one-sided, just
+            // above it.
+            back.isDoubleSided = true
+            front.isDoubleSided = false
+            front.zPosition = 0.01
+            flap.addSublayer(back)
+            flap.addSublayer(front)
+            for layer in [base, shadow, flap] as [CALayer] { group.addSublayer(layer) }
+        }
+
+        func layout(_ layout: SplashLayout, scale: CGFloat) {
+            let tile = layout.tileRect, cap = SplashFoldArt.capFrame(scale: scale)
+            group.frame = CGRect(origin: .zero, size: layout.size)
+            base.frame = tile
+            shadow.frame = tile
+            // The flap turns about the crease: its anchor is on the crease, its layers where the
+            // corner lies flat.
+            let crease = SplashLayout.point(StemGeometry().creasePoint, from: layout.markRect.origin)
+            let corner = cap.offsetBy(dx: layout.markRect.minX, dy: layout.markRect.minY)
+            flap.bounds = CGRect(origin: .zero, size: layout.size)
+            flap.anchorPoint = CGPoint(x: crease.x / layout.size.width, y: crease.y / layout.size.height)
+            flap.position = crease
+            front.frame = corner
+            back.frame = corner
+        }
+
+        /// The flap turned `angle` about the crease, seen in perspective.
+        static func turn(_ angle: Double) -> CATransform3D {
+            let axis = StemGeometry().axis
+            var perspective = CATransform3DIdentity
+            perspective.m34 = -1 / CGFloat(SplashFold.eye)
+            return CATransform3DConcat(CATransform3DMakeRotation(CGFloat(angle), axis.x, axis.y, 0), perspective)
+        }
+    }
+
+    init(art: SplashArt, fold: SplashFoldArt?) {
         self.art = art
+        self.fold = fold.map(FoldLayers.init)
         super.init(frame: .zero)
         isUserInteractionEnabled = false
         isAccessibilityElement = false
@@ -74,10 +134,17 @@ final class LaunchSplashView: UIView {
         dawn.contents = art.view.image
         mark.contents = art.mark.image
         depth.opacity = 0
-        for layer in [field, dawn, depth, mark] {
+        for layer in [field, dawn, depth] {
             layer.contentsGravity = .resize
             cover.addSublayer(layer)
         }
+        if let fold = self.fold {
+            cover.addSublayer(fold.group)
+            // Hidden until the corner has landed.
+            mark.opacity = 0
+        }
+        mark.contentsGravity = .resize
+        cover.addSublayer(mark)
         layer.addSublayer(cover)
     }
 
@@ -102,7 +169,64 @@ final class LaunchSplashView: UIView {
         field.frame = bounds
         dawn.frame = next.viewRect
         mark.frame = next.tileRect
+        fold?.layout(next, scale: art.scale)
         CATransaction.commit()
+    }
+
+    var hasFold: Bool { fold != nil }
+
+    /// The fold, scheduled whole on the render server: the corner turns over from `start` on the
+    /// intro mark's curve, its contact shadow comes in as it nears the ring, and at the turn's end
+    /// `mark` (the same pixels, and the picture the renderer's first frame is) takes the fold's
+    /// place in one frame. `completion` runs on the main thread when it has landed.
+    func playFold(at start: CFTimeInterval, slow k: Double, completion: @escaping () -> Void) {
+        guard let fold, layout != nil else { return completion() }
+        let length = SplashFold.duration * k
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock(completion)
+
+        let turn = CAKeyframeAnimation(keyPath: "transform")
+        turn.values = SplashFold.angles.map { NSValue(caTransform3D: FoldLayers.turn($0)) }
+        let c = SplashFold.curve
+        turn.timingFunction = CAMediaTimingFunction(controlPoints: Float(c.x1), Float(c.y1), Float(c.x2), Float(c.y2))
+        turn.beginTime = start
+        turn.duration = length
+        turn.fillMode = .backwards
+        turn.preferredFrameRateRange = Self.frameRate
+        fold.flap.add(turn, forKey: "fold")
+        fold.flap.transform = FoldLayers.turn(.pi)
+
+        let shadow = CAKeyframeAnimation(keyPath: "opacity")
+        shadow.values = [0, 0, 1, 1]
+        shadow.keyTimes = [0, NSNumber(value: SplashFold.shadowFrom), NSNumber(value: SplashFold.landTime / SplashFold.duration), 1]
+        shadow.timingFunctions = [CAMediaTimingFunction(name: .linear), CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .linear)]
+        shadow.beginTime = start
+        shadow.duration = length
+        shadow.fillMode = .backwards
+        shadow.preferredFrameRateRange = Self.frameRate
+        fold.shadow.add(shadow, forKey: "fold")
+        fold.shadow.opacity = 1
+
+        // The swap: the fold's layers hold until the turn's end, the mark stays hidden until
+        // then. Both end at the same media time, so one frame has the one and the next the other.
+        let now = CACurrentMediaTime()
+        fold.group.add(hold("opacity", 1, from: now, until: start + length), forKey: "fold")
+        fold.group.opacity = 0
+        mark.add(hold("opacity", 0, from: now, until: start + length), forKey: "fold")
+        mark.opacity = 1
+        CATransaction.commit()
+    }
+
+    /// A value held from `from` until `until`, then the model value.
+    private func hold(_ key: String, _ value: CGFloat, from: CFTimeInterval, until: CFTimeInterval) -> CABasicAnimation {
+        let a = CABasicAnimation(keyPath: key)
+        a.fromValue = value
+        a.toValue = value
+        a.beginTime = from
+        a.duration = max(until - from, 0.001)
+        a.fillMode = .backwards
+        return a
     }
 
     /// The iris's own pictures, once drawn: the field with its hole (hidden under the ring, so

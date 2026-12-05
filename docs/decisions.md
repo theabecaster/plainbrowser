@@ -2714,11 +2714,86 @@ GPU mesh used for the sticker peel. We don't need a sticker peel." Rules in docs
   included (the dive opens onto the intro). Not on a return from the background, not for a
   second window, and not when a link, a widget, a shortcut, Spotlight or Handoff started the
   app: the page comes first. Reduce Motion: the splash, then a 0.2 s crossfade.
-- **No haptic, no sound:** it plays on every cold launch; a tick each time would wear.
+- **No haptic, no sound:** it plays on every cold launch; a tick each time would wear. (The
+  first-run launch alone has taps with its fold and dive: "Launch splash: the fold first".)
 - **Not done:** the icon's Liquid Glass lighting (the system adds it to the Home Screen icon;
   the splash is the flat art with its own soft shadows) and the tinted and clear icon
   appearances (the app cannot read which one the Home Screen uses; the splash shows the
   colorway's own art).
+## Launch splash: the fold first (2026-12-05)
+
+Owner: "In the intro animation or splash thing, we should have the logo animate the fold before
+the zoom in. Do this with no performance cost. I know the intro may take a bit longer, but that's
+fine; just keep it minimal while still being able to see the new animation. Also add haptics to
+that if you can: the fold being felt, and the zoom in being some sort of build-up of the haptics.
+Leave the start-up animation playing as it does now; don't force it anywhere." Numbers in
+`FixedChoices` ("Launch splash: the fold first"); code in `FeatureUI/Splash` (`SplashFold`,
+`SplashFoldArt`, `SplashHaptics`) and `Soundtrack/HapticCue.swift`.
+
+- **Only the first-run launch.** The intro is under the splash only on the first run, so that is
+  where it folds (`LaunchSplash(firstRun:)`, from the same `IntroGate` read the scene already
+  made, now read before the splash). Update intros never play a splash of their own (they come in
+  as an ordinary launch's splash ends), so they have no fold. Every other launch is the same code
+  path as before: no fold pictures drawn, no layers, no delay, no haptic engine.
+- **The motion.** The first frame shows the mark with its corner flat (the ring whole, the cut
+  corner cream paper past the crease). Where the dive would have started, the corner turns half
+  over about the crease, coral underside up, and lands as the icon's fold: 0.36 s on an even
+  ease in and out (0.33, 0, 0.67, 1), the roll round (5 pt) for three quarters of its travel and
+  then tightening to the crease, with the intro mark's perspective (eye 1500 canvas units). The
+  design review found the intro mark's own curve (0.5, 0, 0.2, 1) put the shape change in a few
+  frames, so the roll read as a flap appearing. The fold's contact shadow comes in over the
+  turn's last part. 0.1 s later the dive starts exactly as before. Added: 0.46 s.
+- **Drawn with Pteron's sticker peel, in the splash's own renderer** (owner, 2026-12-05: "for the
+  logo fold, use the same method Pteron uses; it's light, smooth and performant"). Pteron is the
+  owner's app (~/pteron, AGPL-3.0, compatible with Plain's AGPL-3.0-only); its
+  `StickerPeelShader.swift` is adapted, not linked: the corner is a 48 x 48 vertex mesh over its
+  picture; a cylinder rolls from the corner's tip toward the crease; points behind the fold line
+  wrap around it and past a half turn lie back over the ring as a straight tail, underside up;
+  two passes, the two-sided lit corner (paper in front, coral behind, darker deep in the roll)
+  and its shadow on the ring (none in the window, where the dawn is far behind). The roll's
+  radius tightens from 5 pt to nothing as the fold line reaches the crease, so the landed tail is
+  the icon's fold mirrored over the crease. Plain's renderer draws it (`splashFoldShaderSource`,
+  `SplashFoldKit`, `SplashRenderer.encodeFold`) on its own render thread, clocked by its
+  `CAMetalDisplayLink`: the main thread does nothing per frame and nothing is allocated per
+  frame. The fold's shaders and pictures are compiled and uploaded only on the first-run launch
+  (`SplashKit(fold:)`), so the dive's library, pipelines and the normal launch are untouched.
+  Under the corner, the splash's own still sheet draws the mark without its fold; the fold's
+  baked contact shadow comes in over the turn's last part. Once landed, the renderer draws the
+  mark's still frame (the same picture: `SplashFoldTests.theLandedFoldIsTheMark`), and the dive
+  follows 0.1 s later as before. To draw the fold, the renderer must be ready
+  `splashRendererLead` before the fold starts; it then draws the dive too.
+- **Fallback, as Pteron keeps one:** when the renderer is not ready in time or Metal fails, Core
+  Animation turns the corner as flat layers on a `CATransformLayer` (pre-drawn pictures, one
+  keyframed 3D turn scheduled whole on the render server); the renderer can still take the dive
+  once the corner has landed (by `splashRendererLead` before the dive, as on every other launch),
+  else Core Animation plays the iris. On a simulator's cold first launch the shaders took 1.4 s to
+  compile, so the fold often falls back there; the dive keeps its own later chance. The first frame
+  is the Core Animation splash in both cases, and never waits for the fold's pictures (drawn off
+  the main thread beside the splash's own): if they are not drawn in time, that launch has no
+  fold (`launch.splashFold` event "missed").
+- **Haptics.** One crisp tap as the corner lands (0.8 intensity, 0.7 sharpness); through the dive,
+  seven taps from its first movement to the opening clearing the screen, closer together (gaps
+  0.15 s down to 0.07 s) and rising in strength (0.3 to 1.0) and sharpness (0.3 to 0.9), the last
+  and strongest as the zoom completes; then nothing until the intro's mark lands with its own
+  tap. Transients only: never a buzz. Both cues keep the haptic music's spacing (60 ms) and duty
+  (20 % of 20 s) limits. They are scheduled on the animations' own clock: the fold's start and
+  the dive's actual start (`CACurrentMediaTime`, the host clock), mapped to the haptic engine's
+  clock as the companion maps it, and a tap whose moment has passed is dropped, never played late.
+- **Core Haptics here, against "No Core Haptics" for the UI.** That rule is about UI feedback on
+  every launch and every gesture. This is the intro's haptic music's territory: once per install,
+  on a figure no generator can play. It follows the music's rules exactly: the intro's one
+  glyph (its remembered choice; off means none), a Taptic Engine, not Low Power Mode, not a hot
+  phone, not while another app's audio plays, and none in isolated test runs. Its engine is set
+  up as the companion's (haptics only, no audio session), started off the main thread as the
+  fold is scheduled (0.3 s or more before the first tap), and released 0.3 s after the last tap,
+  or at once when a touch, a link or the app leaving ends the splash.
+- **Reduce Motion:** no fold, no taps; the folded mark and the crossfade, as before.
+- **Measured (simulator, 2026-12-05).** Normal launch, A/B against the branch point on macdesk
+  (5 rounds): first frame 730.5 vs 737.3 ms median (+0.4 ms mean, same), field focused 317.5 vs
+  317.5 ms (same). The fold on the GPU: CPU encode p50 0.07 ms (max 0.8), GPU p50 0.12 ms, no
+  frame late. Time Profiler over the 0.36 s fold: 0 and 6 main-thread samples in two traces
+  (1 kHz), none in the splash's code; the fold runs on the renderer's own thread.
+
 ## Duo inner screen: the sidebar, in both orientations (2026-11-27)
 
 Owner, on the Duo: "The Duo inner screen sidebars need some love and proper design, and I think we

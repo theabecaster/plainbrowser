@@ -447,8 +447,16 @@ public final class PassportFlow {
     public func signInForDevelopment() async {
         guard service.allowsDevelopmentSignIn else { return }
         await signIn(.development, "development") {
-            try await service.signInForDevelopment(name: "Tester")
+            try await service.signInForDevelopment(name: Self.developmentAccountName())
         }
+    }
+
+    /// The dev server's account is its name: `-PlainDevAccount <name>` picks one (a fresh name is
+    /// a new account, for a sign-up walk), "Tester" without it.
+    static func developmentAccountName(arguments: [String] = ProcessInfo.processInfo.arguments) -> String {
+        guard let index = arguments.firstIndex(of: "-PlainDevAccount"), arguments.indices.contains(index + 1),
+              !arguments[index + 1].isEmpty else { return "Tester" }
+        return arguments[index + 1]
     }
 
     // MARK: The invite step

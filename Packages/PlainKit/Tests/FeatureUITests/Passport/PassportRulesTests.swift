@@ -189,3 +189,23 @@ import Vision
 extension PassportQR.Rendered: Equatable {
     public static func == (a: Self, b: Self) -> Bool { a.image === b.image }
 }
+
+/// The Passport's environment follows the engine's server, and the dev sign-in's account name.
+@Suite struct PassportEnvironmentTests {
+    @Test func aDebugBuildOfTheReleaseIDIsDev() throws {
+        // Tests are Debug builds: the engine talks to dev whatever the bundle id, and so do the
+        // Passport's relying party, links and test sign-in.
+        #if DEBUG
+        #expect(PassportEnvironment.current(bundle: .main).isDev)
+        #endif
+        #expect(PassportEnvironment.dev.isDev)
+        #expect(!PassportEnvironment.prod.isDev)
+    }
+
+    @Test @MainActor func developmentAccountName() {
+        #expect(PassportFlow.developmentAccountName(arguments: ["Plain"]) == "Tester")
+        #expect(PassportFlow.developmentAccountName(arguments: ["Plain", "-PlainDevAccount"]) == "Tester")
+        #expect(PassportFlow.developmentAccountName(arguments: ["Plain", "-PlainDevAccount", ""]) == "Tester")
+        #expect(PassportFlow.developmentAccountName(arguments: ["Plain", "-PlainDevAccount", "walk1"]) == "walk1")
+    }
+}

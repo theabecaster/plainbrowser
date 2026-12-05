@@ -46,17 +46,22 @@ func (s *Service) planDelivery(ctx context.Context, tx pgx.Tx, c *conversation, 
 			others = append(others, a)
 		}
 	}
-	// Lock 5 for the whole set this bundle may write to, in id order, before
-	// the first row: state rows go to devices no envelope names.
-	if err := lockQueues(ctx, tx, accounts...); err != nil {
-		return nil, err
-	}
-	var err error
-	if d.blocked, err = blockedWith(ctx, tx, sender, others); err != nil {
-		return nil, err
-	}
 	states, err := memberRows(ctx, tx, c.ID)
 	if err != nil {
+		return nil, err
+	}
+	// Lock 5 for the whole set this bundle may write to, in id order, before
+	// the first row: state rows go to devices no envelope names, and a
+	// reply that accepts writes to the requester's devices, who may have
+	// left the conversation since.
+	queues := append([]ids.ID(nil), accounts...)
+	if own := states[sender]; own.State != "accepted" && own.RequestedBy != nil {
+		queues = append(queues, *own.RequestedBy)
+	}
+	if err := lockQueues(ctx, tx, queues...); err != nil {
+		return nil, err
+	}
+	if d.blocked, err = blockedWith(ctx, tx, sender, others); err != nil {
 		return nil, err
 	}
 	if b.class == protocol.ClassMessage {

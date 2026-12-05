@@ -40,6 +40,9 @@ type Config struct {
 	// Plain Dev's own scheme in dev, so a dev link never opens the
 	// TestFlight app.
 	Scheme string
+	// SupportEmail is the published contact on /support (moderation 11).
+	// Empty or not a plain address: the route answers 404.
+	SupportEmail string
 	// AASAApps are the app identifiers ("<TEAM_ID>.<bundle id>") of the
 	// app and its Share extension, for
 	// /.well-known/apple-app-site-association (auth §3). Empty: 404.
@@ -125,7 +128,7 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 {{if .Refresh}}<meta http-equiv="refresh" content="0; url=/get/go">
 {{end}}<style>{{.Style}}</style>
 </head>
-<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Unavailable}}<p>Plain isn't available yet.</p>{{else}}{{if .Link}}<a href="/get/go">Get Plain</a>{{end}}{{end}}{{if .Open}}<p id="t">Then come back here and tap Open in Plain.</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
+<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Unavailable}}<p>Plain isn't available yet.</p>{{else}}{{if .Link}}<a href="/get/go">Get Plain</a>{{end}}{{end}}{{if .Email}}<p>Questions, reports and appeals: <a href="mailto:{{.Email}}">{{.Email}}</a></p>{{end}}{{if .Open}}<p id="t">Then come back here and tap Open in Plain.</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
 </html>
 `))
 
@@ -139,6 +142,7 @@ type pageData struct {
 	Open        bool
 	Scheme      string
 	Handle      string
+	Email       string
 	Heading     string
 	Style       template.CSS
 	Script      template.JS
@@ -151,6 +155,7 @@ type Site struct {
 	get       []byte
 	goPage    []byte // /get/go's answer without a target
 	join      []byte
+	support   []byte // nil: no support address is configured
 	aasa      []byte
 	cspPlain  string
 	cspScript string
@@ -183,6 +188,12 @@ func New(cfg Config) *Site {
 	s.get = s.render(pageData{Description: "A web browser for iPhone.", Path: "/get", Heading: "Plain",
 		Refresh: cfg.Auto && s.target != "", Link: s.target != "", Unavailable: s.target == ""})
 	s.goPage = s.get
+	if supportAddress(cfg.SupportEmail) {
+		// The published contact (moderation 11): the App Store support URL
+		// and the address on the ban notice.
+		s.support = s.render(pageData{Description: "Help with Plain.", Path: "/support", Heading: "Plain support",
+			Link: false, Email: cfg.SupportEmail})
+	}
 	s.join = s.render(pageData{Description: "An invite to Messages.", Path: "/join", Heading: "You're invited to Plain.",
 		Link: s.target != "", Unavailable: s.target == "", Open: true})
 	return s
@@ -210,13 +221,14 @@ func (s *Site) TargetHost() string {
 
 // Route names for the request log: the template, never the path.
 const (
-	routeGet    = "/get"
-	routeGo     = "/get/go"
-	routeImage  = "/get.png"
-	routeJoin   = "/join"
-	routeHandle = "/@{handle}"
-	routeAASA   = "/.well-known/apple-app-site-association"
-	routeOther  = "web"
+	routeGet     = "/get"
+	routeGo      = "/get/go"
+	routeImage   = "/get.png"
+	routeJoin    = "/join"
+	routeHandle  = "/@{handle}"
+	routeAASA    = "/.well-known/apple-app-site-association"
+	routeSupport = "/support"
+	routeOther   = "web"
 )
 
 // ServeHTTP serves the web routes. It reads the path and the method only.
@@ -236,6 +248,8 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		route = routeHandle
 	case path == routeAASA && s.aasa != nil:
 		route = routeAASA
+	case path == routeSupport && s.support != nil:
+		route = routeSupport
 	}
 	r.Pattern = route // the request log's route
 	h := w.Header()
@@ -277,6 +291,8 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.write(w, r, getPNG)
 	case routeJoin:
 		s.page(w, r, s.join, s.cspScript, "public, max-age=300")
+	case routeSupport:
+		s.page(w, r, s.support, s.cspPlain, "public, max-age=300")
 	case routeAASA:
 		// Status 200, application/json, no redirect (auth §3).
 		h.Set("Content-Type", "application/json")
@@ -383,5 +399,19 @@ func (l *limiter) allow(addr netip.Addr) bool {
 		return false
 	}
 	b.tokens--
+	return true
+}
+
+// supportAddress reports whether v is a plain mailbox address: one "@",
+// no space, quote, angle bracket or control character, at most 254 bytes.
+func supportAddress(v string) bool {
+	if len(v) < 3 || len(v) > 254 || strings.Count(v, "@") != 1 || strings.HasPrefix(v, "@") || strings.HasSuffix(v, "@") {
+		return false
+	}
+	for _, r := range v {
+		if r <= ' ' || r >= 0x7f || strings.ContainsRune(`"'<>&?#,;:\/`, r) {
+			return false
+		}
+	}
 	return true
 }

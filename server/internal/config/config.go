@@ -76,6 +76,8 @@ type Config struct {
 	// APNs is the push provider key. KeyPEM empty: pushes are not sent (the
 	// jobs wait).
 	APNs APNs
+	// SupportEmail is PLAIN_SUPPORT_EMAIL: the address /support shows.
+	SupportEmail string
 	// RestoreID and DBMoved are PLAIN_RESTORE_ID and PLAIN_DB_MOVED
 	// (operations 7.3).
 	RestoreID string
@@ -212,6 +214,7 @@ func Load(get Getenv) (Config, error) {
 		errs = append(errs, "PLAIN_APNS_KEY_ID and PLAIN_APNS_PRIVATE_KEY go together, with a team id and a topic")
 	}
 	c.RestoreID, c.DBMoved = get("PLAIN_RESTORE_ID"), get("PLAIN_DB_MOVED")
+	c.SupportEmail = get("PLAIN_SUPPORT_EMAIL")
 	c.GetPlainURL = get("GET_PLAIN_URL")
 	c.GetPlainAuto = get("GET_PLAIN_AUTO") != "0"
 	key, err := decodeKey(get("PLAIN_RATE_KEY"))

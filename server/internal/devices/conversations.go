@@ -219,8 +219,11 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 		}
 		// Apply: the next seq, the head, the members.
 		if c == nil {
+			// A new conversation starts at the restore floor (operations 7.4
+			// step 7), so a DM made again after a restore is numbered above
+			// everything its members hold.
 			tag, err := tx.Exec(ctx, `INSERT INTO conversations (id, kind, membership_version, membership_hash, last_seq, created_at)
-				VALUES ($1, $2, 0, $3, 0, $4) ON CONFLICT DO NOTHING`, conv, kindNames[k.Kind], hash[:], now)
+				VALUES ($1, $2, 0, $3, coalesce((SELECT seq_floor FROM server_state), 0), $4) ON CONFLICT DO NOTHING`, conv, kindNames[k.Kind], hash[:], now)
 			if err != nil {
 				return err
 			}

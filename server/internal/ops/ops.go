@@ -1,0 +1,664 @@
+// Package ops is the plain-server command (operations 9.5, moderation
+// 6.2): the owner's review and switches, run inside the service container.
+// It is not reachable over HTTP. Every command that changes state appends
+// a row to ops_log, which holds no message text.
+package ops
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"plainbrowser.com/server/internal/auth"
+	"plainbrowser.com/server/internal/bucket"
+	"plainbrowser.com/server/internal/clock"
+	"plainbrowser.com/server/internal/devices"
+	"plainbrowser.com/server/internal/httpx"
+	"plainbrowser.com/server/internal/ids"
+)
+
+// Env is what a command runs against.
+type Env struct {
+	Pool   *pgxpool.Pool
+	Bucket bucket.Store
+	Clock  clock.Clock
+	Auth   *auth.Service
+	Out    io.Writer
+	// ReadOnly: the database is another one (--database): nothing is
+	// written anywhere.
+	ReadOnly bool
+	// Ready returns /readyz's codes of the running service, or an error
+	// when it cannot be asked.
+	Ready func(ctx context.Context) ([]string, error)
+}
+
+// Usage is the command list.
+const Usage = `plain-server [serve]
+plain-server status [--database <url>]
+plain-server reports list|show <id> [--database <url>]
+plain-server reports close <id> --outcome no_action|banned [--note <text>]
+plain-server reports hold <id> on|off --reason <text>
+plain-server ban <account_id|@handle> --rule <1-9> (--report <id> | --reason <text>)
+plain-server unban <account_id>
+plain-server invite mint [--count n] | invite hold <@handle> | invite release <@handle>
+plain-server away <RFC 3339 time>|off
+plain-server gate off
+plain-server moderators add|remove <@handle>
+`
+
+// ReadOnlyCommand reports whether args name a command that only reads.
+func ReadOnlyCommand(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	return args[0] == "status" || (args[0] == "reports" && len(args) > 1 && (args[1] == "list" || args[1] == "show"))
+}
+
+// parse splits args into positionals and --flag value pairs.
+func parse(args []string) (pos []string, flags map[string]string, err error) {
+	flags = map[string]string{}
+	for i := 0; i < len(args); i++ {
+		if name, ok := strings.CutPrefix(args[i], "--"); ok {
+			if i+1 >= len(args) {
+				return nil, nil, fmt.Errorf("--%s needs a value", name)
+			}
+			flags[name] = args[i+1]
+			i++
+			continue
+		}
+		pos = append(pos, args[i])
+	}
+	return pos, flags, nil
+}
+
+// Run runs one command. The error, if any, is what the owner reads.
+func (e *Env) Run(ctx context.Context, args []string) error {
+	pos, flags, err := parse(args)
+	if err != nil {
+		return err
+	}
+	if len(pos) == 0 {
+		return errors.New("no command")
+	}
+	if e.ReadOnly && !ReadOnlyCommand(pos) {
+		return errors.New("--database is for status, reports list and reports show only")
+	}
+	arg := func(i int) string {
+		if i < len(pos) {
+			return pos[i]
+		}
+		return ""
+	}
+	switch pos[0] {
+	case "status":
+		return e.status(ctx)
+	case "reports":
+		switch arg(1) {
+		case "list":
+			return e.reportsList(ctx)
+		case "show":
+			return e.reportsShow(ctx, arg(2))
+		case "close":
+			return e.reportsClose(ctx, arg(2), flags["outcome"], flags["note"])
+		case "hold":
+			return e.reportsHold(ctx, arg(2), arg(3), flags["reason"])
+		}
+	case "ban":
+		return e.ban(ctx, arg(1), flags)
+	case "unban":
+		return e.unban(ctx, arg(1))
+	case "invite":
+		switch arg(1) {
+		case "mint":
+			return e.inviteMint(ctx, flags["count"])
+		case "hold", "release":
+			return e.inviteHold(ctx, arg(2), arg(1) == "hold")
+		}
+	case "away":
+		return e.away(ctx, arg(1))
+	case "gate":
+		if arg(1) == "off" {
+			return e.gateOff(ctx)
+		}
+	case "moderators":
+		if arg(1) == "add" || arg(1) == "remove" {
+			return e.moderators(ctx, arg(2), arg(1) == "add")
+		}
+	}
+	return errors.New("unknown command\n" + Usage)
+}
+
+func (e *Env) printf(format string, args ...any) { fmt.Fprintf(e.Out, format, args...) }
+
+// account resolves an account id or an @handle. For a handle the account
+// must exist; an id may name a deleted account.
+func (e *Env) account(ctx context.Context, s string) (ids.ID, error) {
+	if h, ok := strings.CutPrefix(s, "@"); ok {
+		var id ids.ID
+		err := e.Pool.QueryRow(ctx, `SELECT id FROM accounts WHERE handle = $1`, strings.ToLower(h)).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return id, fmt.Errorf("no account has the handle @%s", devices.Safe(h))
+		}
+		return id, err
+	}
+	id, err := ids.Parse(s)
+	if err != nil {
+		return id, errors.New("an account id or an @handle is needed")
+	}
+	return id, nil
+}
+
+func (e *Env) handleOf(ctx context.Context, id ids.ID) string {
+	var h *string
+	if err := e.Pool.QueryRow(ctx, `SELECT handle FROM accounts WHERE id = $1`, id).Scan(&h); err != nil || h == nil {
+		return "deleted account"
+	}
+	return "@" + *h
+}
+
+func age(now, t time.Time) string {
+	d := now.Sub(t)
+	switch {
+	case d < time.Hour:
+		return strconv.Itoa(int(d/time.Minute)) + "m"
+	case d < 48*time.Hour:
+		return strconv.Itoa(int(d/time.Hour)) + "h"
+	}
+	return strconv.Itoa(int(d/(24*time.Hour))) + "d"
+}
+
+// reportRow is a stored report.
+type reportRow struct {
+	Reporter ids.ID
+	ID       ids.ID
+	State    string
+	Outcome  *string
+	Category int
+	Hold     bool
+	Received time.Time
+	Reported []ids.ID
+	Items    int
+	Request  []byte
+}
+
+const reportColumns = `reporter, report_id, state, outcome, category, hold, received_at, reported, items, request`
+
+func scanReport(row pgx.Row) (*reportRow, error) {
+	var r reportRow
+	err := row.Scan(&r.Reporter, &r.ID, &r.State, &r.Outcome, &r.Category, &r.Hold, &r.Received, &r.Reported, &r.Items, &r.Request)
+	return &r, err
+}
+
+func (e *Env) report(ctx context.Context, id string) (*reportRow, error) {
+	rid, err := ids.Parse(id)
+	if err != nil {
+		return nil, errors.New("a report id is needed")
+	}
+	r, err := scanReport(e.Pool.QueryRow(ctx, `SELECT `+reportColumns+` FROM reports WHERE report_id = $1`, rid))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errors.New("no such report")
+	}
+	return r, err
+}
+
+// reportsList prints every report that is open or on hold: category 1,
+// then 2, then the rest; oldest first inside each.
+func (e *Env) reportsList(ctx context.Context) error {
+	rows, err := e.Pool.Query(ctx, `SELECT `+reportColumns+` FROM reports WHERE state = 'open' OR hold
+		ORDER BY least(category, 3), received_at`)
+	if err != nil {
+		return err
+	}
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (*reportRow, error) { return scanReport(r) })
+	if err != nil {
+		return err
+	}
+	now := e.Clock.Now()
+	e.printf("%-36s  %-6s  %-4s  %-3s  %-20s  %-5s  %-4s  %s\n", "id", "state", "age", "cat", "reporter", "items", "hold", "reported")
+	for _, r := range list {
+		var names []string
+		for _, a := range r.Reported {
+			names = append(names, e.handleOf(ctx, a))
+		}
+		hold := ""
+		if r.Hold {
+			hold = "hold"
+		}
+		e.printf("%-36s  %-6s  %-4s  %-3d  %-20s  %-5d  %-4s  %s\n", r.ID, r.State, age(now, r.Received), r.Category,
+			e.handleOf(ctx, r.Reporter), r.Items, hold, strings.Join(names, " "))
+	}
+	e.printf("%d reports\n", len(list))
+	return nil
+}
+
+// reportsShow prints one report (moderation 6.3): only what the reporter's
+// device sent, plus facts the server already holds. Items are verified
+// each time, from the stored request and the list history. It writes no
+// file.
+func (e *Env) reportsShow(ctx context.Context, id string) error {
+	r, err := e.report(ctx, id)
+	if err != nil {
+		return err
+	}
+	var req devices.Report
+	if err := httpx.DecodeJSON(r.Request, &req); err != nil {
+		return errors.New("the stored request does not parse")
+	}
+	now := e.Clock.Now()
+	e.printf("Report %s  %s  category %d  received %s ago\n", r.ID, r.State, r.Category, age(now, r.Received))
+	if r.Outcome != nil {
+		e.printf("Outcome: %s\n", *r.Outcome)
+	}
+	if r.Hold {
+		e.printf("ON HOLD\n")
+	}
+	e.printf("Reporter: %s\n", e.handleOf(ctx, r.Reporter))
+	if req.Note != nil && *req.Note != "" {
+		e.printf("Note: %s\n", devices.Safe(*req.Note))
+	}
+	e.printf("Selected by the reporter. Messages may be missing.\n\n")
+	type shown struct {
+		view devices.ItemView
+		ts   uint64
+		n    int
+	}
+	var items []shown
+	for i, it := range req.Items {
+		v := devices.VerifyItem(ctx, e.Pool, it, r.Reporter, req.ConversationID)
+		s := shown{view: v, n: i}
+		if v.Header != nil {
+			s.ts = v.Header.SenderTS
+		}
+		items = append(items, s)
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].ts < items[j].ts })
+	for _, s := range items {
+		v := s.view
+		if !v.Verified {
+			e.printf("[%s] Could not be verified\n", v.Role)
+			continue
+		}
+		e.printf("[%s] %s  %s\n", v.Role, e.handleOf(ctx, v.Header.SenderAccount), time.UnixMilli(int64(v.Header.SenderTS)).UTC().Format(time.RFC3339))
+		for _, line := range v.Lines() {
+			e.printf("    %s\n", line)
+		}
+	}
+	e.printf("\n")
+	for _, a := range r.Reported {
+		var member int64
+		var created time.Time
+		var invited *ids.ID
+		var banned bool
+		err := e.Pool.QueryRow(ctx, `SELECT member_number, created_at, invited_by, banned_at IS NOT NULL FROM accounts WHERE id = $1`, a).
+			Scan(&member, &created, &invited, &banned)
+		if errors.Is(err, pgx.ErrNoRows) {
+			e.printf("Reported: %s (deleted account)\n", a)
+		} else if err != nil {
+			return err
+		} else {
+			by := "nobody"
+			if invited != nil {
+				by = e.handleOf(ctx, *invited)
+			}
+			e.printf("Reported: %s  %s  member %d  age %s  invited by %s  banned: %v\n", e.handleOf(ctx, a), a, member, age(now, created), by, banned)
+		}
+		rows, err := e.Pool.Query(ctx, `SELECT coalesce(outcome, state), count(*) FROM reports
+			WHERE reported @> ARRAY[$1]::uuid[] AND received_at > $2 GROUP BY 1 ORDER BY 1`, a, now.Add(-90*24*time.Hour))
+		if err != nil {
+			return err
+		}
+		var parts []string
+		var name string
+		var n int
+		if _, err := pgx.ForEachRow(rows, []any{&name, &n}, func() error {
+			parts = append(parts, fmt.Sprintf("%d %s", n, name))
+			return nil
+		}); err != nil {
+			return err
+		}
+		e.printf("    reports naming it in the last 90 days: %s\n", strings.Join(parts, ", "))
+	}
+	if e.ReadOnly {
+		return nil
+	}
+	return e.logRow(ctx, "reports show", nil, &r.ID, nil, "")
+}
+
+func (e *Env) logRow(ctx context.Context, command string, account, report *ids.ID, rule *int, note string) error {
+	var n *string
+	if note != "" {
+		n = &note
+	}
+	_, err := e.Pool.Exec(ctx, `INSERT INTO ops_log (at, command, account_id, report_id, rule, note) VALUES ($1, $2, $3, $4, $5, $6)`,
+		e.Clock.Now(), command, account, report, rule, n)
+	return err
+}
+
+// reportsClose records the owner's decision. --outcome banned is refused
+// unless at least one of the report's reported accounts is banned.
+func (e *Env) reportsClose(ctx context.Context, id, outcome, note string) error {
+	if outcome != "no_action" && outcome != "banned" {
+		return errors.New("--outcome is no_action or banned")
+	}
+	r, err := e.report(ctx, id)
+	if err != nil {
+		return err
+	}
+	if outcome == "banned" {
+		var banned int
+		if err := e.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM accounts WHERE id = ANY($1) AND banned_at IS NOT NULL)
+			+ (SELECT count(*) FROM tombstones WHERE account_id = ANY($1))`, r.Reported).Scan(&banned); err != nil {
+			return err
+		}
+		if banned == 0 {
+			return errors.New("refused: none of the report's accounts is banned")
+		}
+	}
+	var n *string
+	if note != "" {
+		n = &note
+	}
+	if _, err := e.Pool.Exec(ctx, `UPDATE reports SET state = 'closed', outcome = $2, note = $3, closed_at = $4 WHERE report_id = $1`,
+		r.ID, outcome, n, e.Clock.Now()); err != nil {
+		return err
+	}
+	e.printf("closed: %s\n", outcome)
+	return e.logRow(ctx, "reports close "+outcome, nil, &r.ID, nil, note)
+}
+
+// reportsHold sets or lifts the flag the retention job skips.
+func (e *Env) reportsHold(ctx context.Context, id, onOff, reason string) error {
+	if (onOff != "on" && onOff != "off") || reason == "" {
+		return errors.New("reports hold <id> on|off --reason <text>")
+	}
+	r, err := e.report(ctx, id)
+	if err != nil {
+		return err
+	}
+	now := e.Clock.Now()
+	if onOff == "on" {
+		_, err = e.Pool.Exec(ctx, `UPDATE reports SET hold = true, hold_reason = $2 WHERE report_id = $1`, r.ID, reason)
+	} else {
+		_, err = e.Pool.Exec(ctx, `UPDATE reports SET hold = false, hold_released_at = $2 WHERE report_id = $1 AND hold`, r.ID, now)
+	}
+	if err != nil {
+		return err
+	}
+	e.printf("hold %s\n", onOff)
+	return e.logRow(ctx, "reports hold "+onOff, nil, &r.ID, nil, reason)
+}
+
+// ban is moderation 7.1.
+func (e *Env) ban(ctx context.Context, who string, flags map[string]string) error {
+	rule, err := strconv.Atoi(flags["rule"])
+	if err != nil || rule < 1 || rule > 9 {
+		return errors.New("--rule <1-9> is needed")
+	}
+	report, reason := flags["report"], flags["reason"]
+	if (report == "") == (reason == "") {
+		return errors.New("exactly one of --report <id> and --reason <text> is needed")
+	}
+	id, err := e.account(ctx, who)
+	if err != nil {
+		return err
+	}
+	var reportID *ids.ID
+	if report != "" {
+		r, err := e.report(ctx, report)
+		if err != nil {
+			return err
+		}
+		var req devices.Report
+		if err := httpx.DecodeJSON(r.Request, &req); err != nil {
+			return errors.New("the stored request does not parse")
+		}
+		// The report must hold a chosen item that verifies and whose sender
+		// is that account.
+		if !devices.SupportsBan(ctx, e.Pool, &req, r.Reporter, id) {
+			return errors.New("refused: the report holds no chosen item that verifies and was sent by that account. Nothing changed")
+		}
+		reportID = &r.ID
+	} else {
+		var exists bool
+		if err := e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1)`, id).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return errors.New("refused: a deleted account needs --report")
+		}
+	}
+	result, err := e.Auth.Ban(ctx, id, rule, reportID)
+	if err != nil {
+		return err
+	}
+	e.printf("%s: %s (rule %d)\n", id, result, rule)
+	return e.logRow(ctx, "ban", &id, reportID, &rule, reason)
+}
+
+func (e *Env) unban(ctx context.Context, who string) error {
+	id, err := ids.Parse(who)
+	if err != nil {
+		return errors.New("an account id is needed")
+	}
+	if err := e.Auth.Unban(ctx, id); err != nil {
+		return err
+	}
+	e.printf("%s: unbanned. Its inviter's hold is not cleared (invite release).\n", id)
+	return e.logRow(ctx, "unban", &id, nil, nil, "")
+}
+
+// inviteMint mints codes with no inviter, for the first account and for
+// seeding. The codes are printed once; only their hashes are stored.
+func (e *Env) inviteMint(ctx context.Context, count string) error {
+	n := 1
+	if count != "" {
+		var err error
+		if n, err = strconv.Atoi(count); err != nil || n < 1 || n > 100 {
+			return errors.New("--count is 1 to 100")
+		}
+	}
+	for i := 0; i < n; i++ {
+		_, code, err := auth.MintInvite(ctx, e.Pool, nil, e.Clock.Now())
+		if err != nil {
+			return err
+		}
+		e.printf("%s-%s-%s\n", code[0:4], code[4:8], code[8:12])
+	}
+	return e.logRow(ctx, "invite mint", nil, nil, nil, strconv.Itoa(n))
+}
+
+func (e *Env) inviteHold(ctx context.Context, who string, hold bool) error {
+	if !strings.HasPrefix(who, "@") {
+		return errors.New("an @handle is needed")
+	}
+	id, err := e.account(ctx, who)
+	if err != nil {
+		return err
+	}
+	if _, err := e.Pool.Exec(ctx, `UPDATE accounts SET invite_hold = $2 WHERE id = $1`, id, hold); err != nil {
+		return err
+	}
+	name := "invite release"
+	if hold {
+		name = "invite hold"
+	}
+	e.printf("%s: invite_hold = %v\n", who, hold)
+	return e.logRow(ctx, name, &id, nil, nil, "")
+}
+
+// away sets or clears settings.away_until (moderation 7.4): while it is in
+// the future, invite redemption answers invite_required.
+func (e *Env) away(ctx context.Context, when string) error {
+	var until *time.Time
+	if when != "off" {
+		t, err := time.Parse(time.RFC3339, when)
+		if err != nil {
+			return errors.New("away <RFC 3339 time>|off")
+		}
+		until = &t
+	}
+	// The settings row is auth's lock 2: the UPDATE takes it.
+	if _, err := e.Pool.Exec(ctx, `UPDATE settings SET away_until = $1`, until); err != nil {
+		return err
+	}
+	e.printf("away: %s\n", when)
+	return e.logRow(ctx, "away", nil, nil, nil, when)
+}
+
+// gateOff lifts the invite gate. The server never lifts it by itself.
+func (e *Env) gateOff(ctx context.Context) error {
+	if _, err := e.Pool.Exec(ctx, `UPDATE settings SET invite_gate = false`); err != nil {
+		return err
+	}
+	e.printf("invite gate: off\n")
+	return e.logRow(ctx, "gate off", nil, nil, nil, "")
+}
+
+func (e *Env) moderators(ctx context.Context, who string, add bool) error {
+	if !strings.HasPrefix(who, "@") {
+		return errors.New("an @handle is needed")
+	}
+	id, err := e.account(ctx, who)
+	if err != nil {
+		return err
+	}
+	name := "moderators remove"
+	if add {
+		name = "moderators add"
+		_, err = e.Pool.Exec(ctx, `INSERT INTO moderators (account_id, since) VALUES ($1, $2) ON CONFLICT DO NOTHING`, id, e.Clock.Now())
+	} else {
+		_, err = e.Pool.Exec(ctx, `DELETE FROM moderators WHERE account_id = $1`, id)
+	}
+	if err != nil {
+		return err
+	}
+	e.printf("%s %s\n", name, who)
+	return e.logRow(ctx, name, &id, nil, nil, "")
+}
+
+// status is operations 9.5's status.
+func (e *Env) status(ctx context.Context) error {
+	if e.Ready != nil {
+		if codes, err := e.Ready(ctx); err != nil {
+			e.printf("readyz: not reachable from here\n")
+		} else if len(codes) == 0 {
+			e.printf("readyz: ok\n")
+		} else {
+			e.printf("readyz: fail %s\n", strings.Join(codes, " "))
+		}
+	}
+	rows, err := e.Pool.Query(ctx, `SELECT name, last_ok_at, coalesce(last_error, '') FROM job_runs ORDER BY name`)
+	if err != nil {
+		return err
+	}
+	var name, lastErr string
+	var ok *time.Time
+	e.printf("\njobs:\n")
+	if _, err := pgx.ForEachRow(rows, []any{&name, &ok, &lastErr}, func() error {
+		at := "never"
+		if ok != nil {
+			at = ok.UTC().Format(time.RFC3339)
+		}
+		e.printf("  %-22s last ok %s  %s\n", name, at, lastErr)
+		return nil
+	}); err != nil {
+		return err
+	}
+	var host string
+	var restoreID *ids.ID
+	var tick time.Time
+	var floor int64
+	err = e.Pool.QueryRow(ctx, `SELECT db_host, restore_id, tick, seq_floor FROM server_state`).Scan(&host, &restoreID, &tick, &floor)
+	if err == nil {
+		rid := "none"
+		if restoreID != nil {
+			rid = restoreID.String()
+		}
+		e.printf("\nserver_state: db_host %s  restore_id %s  tick %s  seq_floor %d\n", host, rid, tick.UTC().Format(time.RFC3339), floor)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	rows, err = e.Pool.Query(ctx, `SELECT restore_id, at, tick_before, k FROM restores ORDER BY at`)
+	if err != nil {
+		return err
+	}
+	var rid ids.ID
+	var at, before time.Time
+	var k int
+	if _, err := pgx.ForEachRow(rows, []any{&rid, &at, &before, &k}, func() error {
+		e.printf("  restore %s at %s (database's last minute %s, k %d)\n", rid, at.UTC().Format(time.RFC3339), before.UTC().Format(time.RFC3339), k)
+		return nil
+	}); err != nil {
+		return err
+	}
+	var accounts, open, held, failed int
+	if err := e.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM accounts), (SELECT count(*) FROM reports WHERE state = 'open'),
+		(SELECT count(*) FROM reports WHERE hold), (SELECT count(*) FROM attachments WHERE state = 'failed')`).Scan(&accounts, &open, &held, &failed); err != nil {
+		return err
+	}
+	e.printf("\naccounts %d  open reports %d  held reports %d  failed attachment rows %d\n", accounts, open, held, failed)
+
+	// The ban list against the database.
+	objects, err := e.Bucket.List(ctx, "banned/")
+	if err != nil {
+		e.printf("\nbans: the bucket did not answer\n")
+		return nil
+	}
+	hasObject := map[ids.ID]bool{}
+	problems := 0
+	for _, o := range objects {
+		id, err := ids.Parse(strings.TrimSuffix(strings.TrimPrefix(o.Key, "banned/"), ".json"))
+		if err != nil {
+			continue
+		}
+		hasObject[id] = true
+		var banned, exists bool
+		if err := e.Pool.QueryRow(ctx, `SELECT banned_at IS NOT NULL FROM accounts WHERE id = $1`, id).Scan(&banned); err == nil {
+			exists = true
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		var stones int
+		if err := e.Pool.QueryRow(ctx, `SELECT count(*) FROM tombstones WHERE account_id = $1`, id).Scan(&stones); err != nil {
+			return err
+		}
+		if (exists && !banned) || (!exists && stones == 0) {
+			problems++
+			e.printf("  banned/ object without a ban: %s (run ban again)\n", id)
+		}
+	}
+	rows, err = e.Pool.Query(ctx, `SELECT id FROM accounts WHERE banned_at IS NOT NULL UNION SELECT account_id FROM tombstones`)
+	if err != nil {
+		return err
+	}
+	bannedIDs, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
+	if err != nil {
+		return err
+	}
+	for _, id := range bannedIDs {
+		if !hasObject[id] {
+			problems++
+			e.printf("  ban or tombstone without a banned/ object: %s (run unban again)\n", id)
+		}
+	}
+	e.printf("\nbans: %d objects, %d problems\n", len(objects), problems)
+	return nil
+}
+
+// ReadyFrom reads /readyz's codes from a body.
+func ReadyFrom(body []byte) []string {
+	var v struct {
+		Codes []string `json:"codes"`
+	}
+	_ = json.Unmarshal(body, &v)
+	return v.Codes
+}

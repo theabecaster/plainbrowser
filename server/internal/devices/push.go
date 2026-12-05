@@ -101,14 +101,14 @@ func (s *Service) pushForBundle(ctx context.Context, tx pgx.Tx, c *conversation,
 	if len(targets) == 0 {
 		return nil
 	}
-	// A busy group: 20 or more messages in the trailing 10 minutes; it ends
-	// below 5.
+	// A busy group: 20 or more counted messages in the trailing 10 minutes;
+	// it ends below 5.
 	busy := false
 	if c.Kind == "group" && b.class == protocol.ClassMessage {
 		var was bool
 		var recent int
-		if err := tx.QueryRow(ctx, `SELECT busy, (SELECT count(*) FROM sent_bundles WHERE conversation_id = $1 AND class = $2 AND accepted_at > $3)
-			FROM conversations WHERE id = $1`, c.ID, int16(protocol.ClassMessage), now.Add(-busyGroupWindow)).Scan(&was, &recent); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT busy, (SELECT count(*) FROM sent_bundles WHERE conversation_id = $1 AND counted AND accepted_at > $2)
+			FROM conversations WHERE id = $1`, c.ID, now.Add(-busyGroupWindow)).Scan(&was, &recent); err != nil {
 			return err
 		}
 		busy = was
@@ -173,9 +173,13 @@ func (s *Service) pushForBundle(ctx context.Context, tx pgx.Tx, c *conversation,
 		if kind == "m" && busy {
 			// Updates of a busy group coalesce into one job per device, due
 			// 60 s after its first change, never postponed.
+			// The predicate is checked again on the row itself: a worker
+			// that claimed the job while this waited keeps its payload, and
+			// this message gets a job of its own.
 			tag, err := tx.Exec(ctx, `UPDATE push_jobs SET seq = $3, q = $4, sender = $5, quiet = quiet AND $6
 				WHERE id = (SELECT id FROM push_jobs WHERE device_id = $1 AND conversation_id = $2 AND kind = 'm'
-					AND done_at IS NULL AND claimed_at IS NULL ORDER BY id LIMIT 1)`, t.device, c.ID, jobSeq, t.q, sender, quiet)
+					AND done_at IS NULL AND claimed_at IS NULL ORDER BY id LIMIT 1)
+				AND done_at IS NULL AND claimed_at IS NULL`, t.device, c.ID, jobSeq, t.q, sender, quiet)
 			if err != nil {
 				return err
 			}
@@ -427,15 +431,21 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, now tim
 		// The sound: only on a first attempt, only when the row's gate
 		// allows it; the reservation is written here, before sending.
 		if j.Attempts == 0 && !j.Quiet {
+			// The row is created first and then locked, so two workers
+			// with two jobs of one row decide one after the other.
+			if _, err := tx.Exec(ctx, `INSERT INTO push_rows (device_id, conversation_id, row, seq, at) VALUES ($1, $2, $3, 0, 'epoch')
+				ON CONFLICT (device_id, conversation_id, row) DO NOTHING`, j.Device, conv, row); err != nil {
+				return nil, "", err
+			}
 			var lastSeq int64
 			var lastAt time.Time
 			err := tx.QueryRow(ctx, `SELECT seq, at FROM push_rows WHERE device_id = $1 AND conversation_id = $2 AND row = $3 FOR UPDATE`,
 				j.Device, conv, row).Scan(&lastSeq, &lastAt)
 			switch {
-			case errors.Is(err, pgx.ErrNoRows):
-				sound = true
 			case err != nil:
 				return nil, "", err
+			case lastSeq == 0:
+				sound = true // no reservation yet
 			case lastAt.After(now):
 				// The clock went back: never a second sound.
 			case now.Sub(lastAt) >= gate:
@@ -444,8 +454,8 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, now tim
 				sound = true // the account read past the last reserved seq
 			}
 			if sound {
-				if _, err := tx.Exec(ctx, `INSERT INTO push_rows (device_id, conversation_id, row, seq, at) VALUES ($1, $2, $3, $4, $5)
-					ON CONFLICT (device_id, conversation_id, row) DO UPDATE SET seq = $4, at = $5`, j.Device, conv, row, j.Seq, now); err != nil {
+				if _, err := tx.Exec(ctx, `UPDATE push_rows SET seq = $4, at = $5 WHERE device_id = $1 AND conversation_id = $2 AND row = $3`,
+					j.Device, conv, row, j.Seq, now); err != nil {
 					return nil, "", err
 				}
 			}

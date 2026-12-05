@@ -45,6 +45,8 @@ type Service struct {
 	Push           apns.Sender
 	PushTopic      string
 	pushAuthFailed atomic.Bool
+	// JoinBase is the web origin of invite links ("https://plainbrowser.com").
+	JoinBase string
 	// Bucket is the object store for attachments.
 	Bucket   bucket.Store
 	Hub      *Hub
@@ -714,9 +716,24 @@ func (s *Service) DevicesSignedOut(ctx context.Context, tx pgx.Tx, account ids.I
 	return s.endDevices(ctx, tx, devices, "signed_out_at", now)
 }
 
-// PreserveForReports implements auth.Hooks. Reports are a later milestone.
-func (s *Service) PreserveForReports(context.Context, pgx.Tx, ids.ID, [][]byte, string, time.Time) error {
-	return nil
+// PreserveForReports implements auth.Hooks (moderation 7.5): when an
+// account that an open report names deletes itself, its tombstone tags are
+// kept as a pending case, so a ban can still stand on that report.
+func (s *Service) PreserveForReports(ctx context.Context, tx pgx.Tx, account ids.ID, tags [][]byte, handle string, now time.Time) error {
+	var open bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM reports WHERE state = 'open' AND reported @> ARRAY[$1]::uuid[])`, account).Scan(&open); err != nil {
+		return err
+	}
+	if !open {
+		return nil
+	}
+	var h *string
+	if handle != "" {
+		h = &handle
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO pending_cases (account_id, tags, handle, created_at) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (account_id) DO UPDATE SET tags = $2, handle = $3`, account, tags, h, now)
+	return err
 }
 
 // DeleteAccountData implements auth.Hooks: operations 5.1's step for the

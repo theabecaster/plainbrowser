@@ -77,9 +77,12 @@ type App struct {
 	streamCtx    context.Context
 	streamCancel context.CancelFunc
 	bgCancel     context.CancelFunc
-	bg           sync.WaitGroup
-	closeOnce    sync.Once
-	closeErr     error
+	bgCtx        context.Context
+	// startCode is the readiness code that keeps the API closed, if any.
+	startCode atomic.Pointer[string]
+	bg        sync.WaitGroup
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // Start opens the listeners (health first, answering in every state),
@@ -142,9 +145,63 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	}
 
 	bgCtx, cancel := context.WithCancel(context.Background())
-	a.bgCancel = cancel
+	a.bgCancel, a.bgCtx = cancel, bgCtx
+	// The database is checked before anything serves (operations 7.3): a
+	// restore step runs here; another database without the runbook's id
+	// keeps the listener closed, and /readyz says why.
+	a.Health.Register(func(context.Context) []string {
+		if code := a.startCode.Load(); code != nil && *code != "" {
+			return []string{*code}
+		}
+		return nil
+	})
+	a.bg.Add(1)
+	go func() {
+		defer a.bg.Done()
+		a.Health.Run(bgCtx)
+	}()
+	code, err := a.checkDatabase(ctx)
+	if code == "" && err != nil {
+		_ = a.Close(context.Background())
+		return nil, err
+	}
+	if code != "" {
+		a.startCode.Store(&code)
+		a.Health.Evaluate(ctx)
+		deps.Log.Error("start", slog.String("kind", code))
+		if code == codeRestoreFail {
+			// Retried every 60 seconds; it never serves in between.
+			a.bg.Add(1)
+			go func() {
+				defer a.bg.Done()
+				for {
+					select {
+					case <-bgCtx.Done():
+						return
+					case <-time.After(restoreRetry):
+					}
+					code, _ := a.checkDatabase(bgCtx)
+					a.startCode.Store(&code)
+					if code == "" {
+						a.open(bgCtx)
+						a.Health.Evaluate(bgCtx)
+						return
+					}
+				}
+			}()
+		}
+		return a, nil
+	}
+	a.open(ctx)
+	return a, nil
+}
+
+// open starts the stream hub, opens the API and starts the jobs and the
+// push worker. It runs once the database is known to be the right one.
+func (a *App) open(ctx context.Context) {
+	cfg, deps, bgCtx := a.cfg, a.deps, a.bgCtx
 	a.Health.Register(a.Devs.Hub.HealthCheck())
-	a.bg.Add(3)
+	a.bg.Add(1)
 	go func() {
 		defer a.bg.Done()
 		a.Devs.Hub.Run(bgCtx)
@@ -170,17 +227,13 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 			a.Devs.RunPush(bgCtx)
 		}()
 	}
-	go func() {
-		defer a.bg.Done()
-		a.Health.Run(bgCtx)
-	}()
+	a.bg.Add(1)
 	go func() {
 		defer a.bg.Done()
 		if !deps.ManualJobs {
 			a.Jobs.Run(bgCtx)
 		}
 	}()
-	return a, nil
 }
 
 // Addr is the API listener's address (useful with port 0 in tests).
@@ -383,7 +436,7 @@ func (a *App) buildAuth() error {
 		deps.Push = client
 	}
 	a.Devs = &devices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, Shutdown: a.streamCtx,
-		Bucket: deps.Bucket, Push: deps.Push, PushTopic: cfg.APNs.Topic}
+		Bucket: deps.Bucket, Push: deps.Push, PushTopic: cfg.APNs.Topic, JoinBase: "https://" + cfg.WebHost}
 	// The hub's listening connection is its own, never one of the pool's.
 	a.Devs.Hub = devices.NewHub(func(ctx context.Context) (*pgx.Conn, error) {
 		return pgx.ConnectConfig(ctx, a.Pool.Config().ConnConfig.Copy())
@@ -396,6 +449,7 @@ func (a *App) buildAuth() error {
 		a.Jobs.Add(j)
 	}
 	a.Jobs.Add(jobs.Job{Name: "retire_prekeys", Interval: time.Minute, Run: a.Devs.RetirePrekeys})
+	a.Jobs.Add(jobs.Job{Name: "tick", Interval: time.Minute, Run: a.tick})
 	a.Jobs.Add(jobs.Job{Name: "attachments", Interval: time.Minute, Run: a.Devs.RunAttachments})
 	a.Jobs.Add(jobs.Job{Name: "sweep", Interval: 24 * time.Hour, Run: a.Devs.Sweep})
 	a.Jobs.Add(jobs.Job{Name: "expire_queue", Interval: 10 * time.Minute, Run: a.Devs.ExpireQueue})
@@ -417,6 +471,8 @@ func (a *App) buildAuth() error {
 		}
 		return a.Devs.ExpireVisible(ctx)
 	}})
+	a.Jobs.Add(jobs.Job{Name: "report_reminder", Interval: time.Hour, Run: a.Devs.RemindReports})
+	a.Jobs.Add(jobs.Job{Name: "expire_reports", Interval: 24 * time.Hour, Run: a.Devs.ExpireReports})
 	a.Jobs.Add(jobs.Job{Name: "expire_limits", Interval: time.Hour, Run: func(ctx context.Context) error {
 		if err := a.Devs.ExpireTyping(ctx); err != nil {
 			return err

@@ -471,8 +471,12 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 		return fail(err)
 	}
 	c.LastSeq = seq
-	if _, err := tx.Exec(ctx, `INSERT INTO sent_bundles (account_id, device_id, client_id, hash, conversation_id, seq, class, accepted_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, sender, device, b.ClientID, b.hash[:], c.ID, seq, int16(b.class), now); err != nil {
+	counted := false
+	for _, e := range b.Envelopes {
+		counted = counted || (e.Class == protocol.ClassMessage && (e.Notify == protocol.NotifyNormal || e.Notify == protocol.NotifyPing))
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO sent_bundles (account_id, device_id, client_id, hash, conversation_id, seq, class, accepted_at, counted)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, sender, device, b.ClientID, b.hash[:], c.ID, seq, int16(b.class), now, counted); err != nil {
 		return fail(err)
 	}
 	if err := plan.apply(ctx, tx, c, b, sender, seq, now); err != nil {

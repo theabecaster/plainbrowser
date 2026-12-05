@@ -489,3 +489,28 @@ func TestAASA(t *testing.T) {
 		t.Fatalf("unconfigured: %d", rec.Code)
 	}
 }
+
+// Moderation 11: the published contact on /support. Without a plain
+// address the route does not exist.
+func TestSupport(t *testing.T) {
+	s, _ := site(t, func(c *Config) { c.SupportEmail = "help@example.com" })
+	rec := do(s, "GET", "/support")
+	webHeaders(t, rec, false)
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.Contains(body, `<a href="mailto:help@example.com">help@example.com</a>`) ||
+		!strings.Contains(body, "<h1>Plain support</h1>") || strings.Contains(body, "<script") || strings.Contains(body, "/get/go") {
+		t.Fatalf("%d %s", rec.Code, body)
+	}
+	if rec := do(s, "HEAD", "/support"); rec.Code != 200 || rec.Body.Len() != 0 {
+		t.Fatalf("HEAD %d", rec.Code)
+	}
+	if rec := do(s, "POST", "/support"); rec.Code != 405 {
+		t.Fatalf("POST %d", rec.Code)
+	}
+	for _, bad := range []string{"", "nobody", "@x", "x@", "a b@example.com", `a"@example.com`, "a@b@c", "<a@example.com>", "a@example.com?subject=x"} {
+		s, _ := site(t, func(c *Config) { c.SupportEmail = bad })
+		if rec := do(s, "GET", "/support"); rec.Code != 404 {
+			t.Errorf("%q: %d", bad, rec.Code)
+		}
+	}
+}

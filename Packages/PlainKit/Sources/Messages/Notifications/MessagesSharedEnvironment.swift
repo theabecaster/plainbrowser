@@ -1,0 +1,200 @@
+import BrowserCore
+import Foundation
+import MessagesCore
+
+/// What the app and its two extensions agree on (docs/research/messages.md §8, "The app"): the
+/// Keychain groups, the App Group folder and the server. Every value comes from the process's own
+/// Info.plist, which project.yml fills for the app, `PlainNotifications` and `PlainShare` alike, so
+/// Plain and Plain Dev never share a group, a Keychain item or a server.
+public struct MessagesSharedEnvironment: Sendable {
+    public let keychain: KeychainConfiguration
+    /// The App Group's `Messages/` folder (docs/messages-storage.md §3).
+    public let files: MessagesSharedFiles
+    /// The server's base address, without `/v1`.
+    public let api: URL
+    /// `<bundle-prefix>`: the app's bundle id, which the extensions' ids extend.
+    public let bundlePrefix: String
+
+    public init(keychain: KeychainConfiguration, files: MessagesSharedFiles, api: URL, bundlePrefix: String) {
+        self.keychain = keychain
+        self.files = files
+        self.api = api
+        self.bundlePrefix = bundlePrefix
+    }
+
+    /// Info.plist keys. `PlainAppGroup` and `PlainKeychainGroup` are in the app's and both
+    /// extensions' Info.plists (project.yml: `PLAIN_APP_GROUP`, `PLAIN_KEYCHAIN_GROUP`). The
+    /// extensions also carry the app's bundle id and the server, which the app knows by itself.
+    public enum Key {
+        public static let appGroup = "PlainAppGroup"
+        public static let keychainGroup = "PlainKeychainGroup"
+        public static let api = "PlainMessagesAPI"
+        public static let bundlePrefix = "PlainAppBundleID"
+    }
+
+    /// Nil when the process is not signed with the groups (unit tests on macOS, an unsigned build):
+    /// Messages' extensions then fail closed. An isolated test run gets a folder of its own.
+    /// `api` and `bundlePrefix`: what the app passes (it owns the server choice and its own id);
+    /// an extension passes nothing and reads its Info.plist.
+    public static func current(bundle: Bundle = .main, api: URL? = nil, bundlePrefix: String? = nil) -> MessagesSharedEnvironment? {
+        func value(_ key: String) -> String? {
+            guard let s = bundle.object(forInfoDictionaryKey: key) as? String, !s.isEmpty else { return nil }
+            return s
+        }
+        guard let prefix = bundlePrefix ?? value(Key.bundlePrefix), let shared = value(Key.keychainGroup),
+              let api = api ?? value(Key.api).flatMap(URL.init(string:)), api.scheme == "https"
+        else { return nil }
+        let container: URL?
+        if TestIsolation.isActive {
+            container = TestIsolation.folder("AppGroup")
+        } else {
+            container = value(Key.appGroup).flatMap { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
+        }
+        guard let container else { return nil }
+        return MessagesSharedEnvironment(
+            keychain: KeychainConfiguration(bundlePrefix: prefix, appGroup: appKeychainGroup(shared: shared, bundlePrefix: prefix), sharedGroup: shared),
+            files: MessagesSharedFiles(container: container), api: api, bundlePrefix: prefix
+        )
+    }
+
+    /// The app's own (default) Keychain group: the team prefix of the shared group, then the
+    /// app's bundle id. Only the app uses it, for the account key.
+    static func appKeychainGroup(shared: String, bundlePrefix: String) -> String {
+        guard let dot = shared.firstIndex(of: ".") else { return bundlePrefix }
+        return String(shared[...dot]) + bundlePrefix
+    }
+
+    /// The Darwin notification the app posts after each snapshot write (protocol §14).
+    public var trustNotification: String { bundlePrefix + ".messages.trust" }
+    /// The Darwin notification the Share extension posts after it publishes a handoff record, so a
+    /// running app imports it at once (docs/decisions.md, "Messages: extensions").
+    public var handoffNotification: String { bundlePrefix + ".messages.handoff" }
+}
+
+/// The App Group files of docs/messages-storage.md §3. The app writes the snapshot, its avatars
+/// and the session file; the Share extension writes handoff records; the extensions read the rest.
+public struct MessagesSharedFiles: Sendable {
+    public let root: URL
+
+    public init(container: URL) { root = container.appending(path: "Messages", directoryHint: .isDirectory) }
+
+    public var trustSnapshot: URL { root.appending(path: "trust.snapshot") }
+    public var avatars: URL { root.appending(path: "avatars", directoryHint: .isDirectory) }
+    public var session: URL { root.appending(path: "session") }
+    public var handoff: URL { root.appending(path: "Handoff", directoryHint: .isDirectory) }
+
+    /// The snapshot, verified against the Keychain's snapshot key and the ids the session token
+    /// carries; nil fails closed (protocol §14).
+    public func snapshot(secrets: any SecretStore, session: MessagesSessionFile) -> TrustSnapshot? {
+        guard session.signedIn, let account = session.accountID, let device = session.deviceID,
+              let key = try? secrets.read(.snapshotKey), let file = try? Data(contentsOf: trustSnapshot)
+        else { return nil }
+        return TrustSnapshot.read(file: file, key: key, account: account, device: device)
+    }
+
+    /// An avatar's bytes, only when the file's name is the SHA-256 of its bytes (protocol §14).
+    public func avatar(named name: String?) -> Data? {
+        guard let name, !name.isEmpty, !name.contains("/"), let bytes = try? Data(contentsOf: avatars.appending(path: name)),
+              TrustSnapshot.isValidAvatar(name: name, bytes: bytes)
+        else { return nil }
+        return bytes
+    }
+}
+
+/// `Messages/session` (docs/messages-storage.md S11.6): signed in or out, a generation that grows
+/// at every sign-in and sign-out, and the ids this device is bound to (docs/messages-auth.md §7.6
+/// puts them with the token; the file is where an extension reads them without a Keychain query
+/// of attributes). UTF-8 JSON, published by durable rename, never written in place.
+public struct MessagesSessionFile: Equatable, Sendable {
+    public static let version: UInt64 = 1
+
+    public var signedIn: Bool
+    public var generation: UInt64
+    public var accountID: ID16?
+    public var deviceID: ID16?
+
+    public init(signedIn: Bool, generation: UInt64, accountID: ID16?, deviceID: ID16?) {
+        self.signedIn = signedIn
+        self.generation = generation
+        self.accountID = accountID
+        self.deviceID = deviceID
+    }
+
+    private struct File: Codable {
+        var v: UInt64
+        var signed_in: Bool
+        var generation: UInt64
+        var account_id: String?
+        var device_id: String?
+    }
+
+    /// Nil when the file is missing or unreadable: an extension treats that as signed out.
+    public static func read(_ url: URL) -> MessagesSessionFile? {
+        guard let data = try? Data(contentsOf: url), let f = try? JSONDecoder().decode(File.self, from: data), f.v == version
+        else { return nil }
+        return MessagesSessionFile(
+            signedIn: f.signed_in, generation: f.generation,
+            accountID: f.account_id.flatMap(ID16.init(uuidString:)), deviceID: f.device_id.flatMap(ID16.init(uuidString:))
+        )
+    }
+
+    public func write(to url: URL) throws {
+        let f = File(v: Self.version, signed_in: signedIn, generation: generation, account_id: accountID?.uuidString, device_id: deviceID?.uuidString)
+        let e = JSONEncoder()
+        e.outputFormatting = [.sortedKeys]
+        try DurableFile.publish(try e.encode(f), at: url)
+    }
+}
+
+/// Durable rename (docs/messages-storage.md S3.7): write under a temporary name, `fsync` the
+/// file, rename, `fsync` the parent directory. Protection: until first unlock (S3.2).
+public enum DurableFile {
+    public enum Failure: Error { case io(Int32) }
+
+    public static func publish(_ data: Data, at url: URL) throws {
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tmp = dir.appending(path: ".tmp-" + UUID().uuidString)
+        try write(data, to: tmp)
+        guard rename(tmp.path, url.path) == 0 else {
+            let code = errno
+            unlink(tmp.path)
+            throw Failure.io(code)
+        }
+        try sync(directory: dir)
+    }
+
+    /// Writes and `fsync`s one new file.
+    public static func write(_ data: Data, to url: URL) throws {
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard fd >= 0 else { throw Failure.io(errno) }
+        defer { close(fd) }
+        var failure: Int32 = 0
+        data.withUnsafeBytes { buffer in
+            var offset = 0
+            while offset < buffer.count {
+                let n = Foundation.write(fd, buffer.baseAddress! + offset, buffer.count - offset)
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    failure = errno
+                    return
+                }
+                offset += n
+            }
+        }
+        guard failure == 0 else { throw Failure.io(failure) }
+        guard fsync(fd) == 0 else { throw Failure.io(errno) }
+        #if os(iOS)
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path
+        )
+        #endif
+    }
+
+    public static func sync(directory: URL) throws {
+        let fd = open(directory.path, O_RDONLY)
+        guard fd >= 0 else { throw Failure.io(errno) }
+        defer { close(fd) }
+        guard fsync(fd) == 0 else { throw Failure.io(errno) }
+    }
+}

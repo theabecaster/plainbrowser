@@ -56,7 +56,7 @@ import Testing
             Issue.record("the first event is not started")
             return
         }
-        #expect(timeline.generation == 1 && !timeline.hasAudio && timeline.bpm == 96 && timeline.loopBeats == 32)
+        #expect(timeline.generation == 1 && !timeline.hasAudio && timeline.bpm == 96 && timeline.loopBeats == 64)
         #expect(timeline.beatZeroHostTime >= before)
         #expect(events[1] == .scene(generation: 1, scene: "messages", atBeat: 0))
 

@@ -25,6 +25,7 @@ import (
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/bucket"
 	"plainbrowser.com/server/internal/clock"
+	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
@@ -725,7 +726,14 @@ func (s *Service) PreserveForReports(ctx context.Context, tx pgx.Tx, account ids
 		return err
 	}
 	if !open {
-		return nil
+		// An open comment report naming the account counts the same.
+		var err error
+		if open, err = comments.OpenReportNames(ctx, tx, account); err != nil || !open {
+			return err
+		}
+	}
+	if tags == nil {
+		tags = [][]byte{} // an account without a sign-in method: an empty list, not NULL
 	}
 	var h *string
 	if handle != "" {
@@ -782,6 +790,11 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 	// at, so no queue number disappears.
 	if _, err := tx.Exec(ctx, `UPDATE queue_rows SET kind = 'void', body = '{}'::jsonb, conversation_id = NULL, seq = NULL, sender_account = NULL
 		WHERE sender_account = $1 AND kind = 'envelope'`, account); err != nil {
+		return err
+	}
+	// Site Comments (site-comments §11), after the wire's locks: its likes
+	// and replies go, and its roots go or lose their author.
+	if err := comments.DeleteAccountTx(ctx, tx, account); err != nil {
 		return err
 	}
 	for _, q := range []string{

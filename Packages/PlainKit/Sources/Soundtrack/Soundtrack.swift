@@ -27,14 +27,17 @@ public final class Soundtrack {
     }
     /// Runs on every change of `audibility` (the UI tests' log).
     @ObservationIgnored public var onAudibilityChange: ((SoundtrackAudibility) -> Void)?
-    /// The music glyph's choice: one for onboarding, every update intro and Passport, remembered.
+    /// The one saved choice (owner, 2026-12-05): every glyph (onboarding, update intros,
+    /// Passport) and Settings > Music > Sound change it, and it survives restarts.
     public private(set) var music: SoundtrackMusic
 
     /// Whether the music glyph shows: a run is on screen and the glyph can change what is heard.
     /// Not while the user's own audio or a page's sound has the run (it stays silent whatever
     /// the glyph says), nor once the sound is gone for the run (a failed engine, headphones
     /// pulled). Hidden then, never dimmed.
-    public var canChooseMusic: Bool {
+    public var canChooseMusic: Bool { Self.canChooseMusic(audibility) }
+
+    nonisolated static func canChooseMusic(_ audibility: SoundtrackAudibility) -> Bool {
         switch audibility {
         case .off, .silent(.otherAudio), .silent(.pageAudio), .silent(.failed), .silent(.routeLost): false
         case .playing, .silent(_): true
@@ -64,9 +67,9 @@ public final class Soundtrack {
         setMusic(music.next)
     }
 
-    /// Sets and remembers the choice. A run on screen follows at once: Off fades the sound out
-    /// and On fades it in (or starts it from bar 1 when the run had no sound), the clock and the
-    /// haptic music running on.
+    /// Sets and saves the choice (a glyph or Settings). A run on screen follows at once: Off
+    /// fades the sound out and On fades it in (or starts it from bar 1 when the run had no
+    /// sound), the clock and the haptic music running on.
     public func setMusic(_ music: SoundtrackMusic) {
         guard music != self.music else { return }
         self.music = music

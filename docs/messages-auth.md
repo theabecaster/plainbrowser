@@ -784,7 +784,8 @@ one system sheet. In one transaction, with the account counter (§6.6) and the a
    deleted. Without a 2xx answer within 3 seconds: roll back and answer `unavailable` (503); the
    grant is unspent and the app retries.
 1. Moderation's preservation, before any identity row goes: if the account is banned, its
-   tombstone already exists; if an `open` report names it in `reported_account_ids`, write
+   tombstone already exists; if an `open` report names it in `reported_account_ids`, or an
+   open Site Comments report names it as the reported comment's author, write
    moderation's pending case (§7.5 there) with the tags of §6.3 for every Apple identity and
    passkey, and the handle. This spec supplies the tags; moderation owns the row.
 2. For each Apple identity with a refresh token: insert an `apple_revocations` row (client id,

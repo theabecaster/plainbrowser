@@ -1,4 +1,4 @@
-#if os(iOS) && DEBUG
+#if os(iOS)
 import BrowserCore
 import DesignSystem
 import SwiftUI
@@ -174,7 +174,7 @@ public struct SiteCommentsView: View {
         }
         .padding(.horizontal, Spacing.l)
         .padding(.top, Spacing.m)
-        .frame(maxWidth: SiteCommentsChoices.readingWidth, alignment: .leading)
+        .frame(maxWidth: CGFloat(FixedChoices.commentReadingWidth), alignment: .leading)
         .frame(maxWidth: .infinity)
     }
 
@@ -232,7 +232,7 @@ struct SiteCommentThreadView: View {
             if !isLast {
                 Rectangle().fill(Style.hairline).frame(height: 0.5)
                     .padding(.horizontal, Spacing.l)
-                    .frame(maxWidth: SiteCommentsChoices.readingWidth)
+                    .frame(maxWidth: CGFloat(FixedChoices.commentReadingWidth))
                     .frame(maxWidth: .infinity)
             }
         }
@@ -241,9 +241,9 @@ struct SiteCommentThreadView: View {
     private func more(_ title: String) -> some View {
         Button(title) { model.moreReplies(of: thread.id) }
             .buttonStyle(SiteCommentActionStyle(color: Style.accent, alignment: .leading))
-            .padding(.leading, SiteCommentsChoices.replyIndent)
+            .padding(.leading, CGFloat(FixedChoices.commentReplyIndent))
             .padding(.horizontal, Spacing.l)
-            .frame(maxWidth: SiteCommentsChoices.readingWidth, alignment: .leading)
+            .frame(maxWidth: CGFloat(FixedChoices.commentReadingWidth), alignment: .leading)
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("siteComment.moreReplies")
     }

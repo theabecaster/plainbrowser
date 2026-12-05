@@ -24,6 +24,12 @@ public enum SoundtrackEvent: Sendable, Equatable {
     case ducked(generation: Int, Bool)
     /// The music glyph faded the sound out (true) or back in. The clock keeps running.
     case muted(generation: Int, Bool)
+    /// Beat 0's host time, read again from the audio engine's own clock (the players' position):
+    /// a late first buffer or a drift moved it. Followers take every later time from it.
+    case reanchored(generation: Int, beatZeroHostTime: UInt64)
+    /// The first buffer of a transport with sound was rendered, `milliseconds` after its start
+    /// was asked for: the fade-in's curve begins there (warm-up hidden in its quiet start).
+    case firstBuffer(generation: Int, milliseconds: Int)
     /// The route's output latency changed without a restart.
     case latency(generation: Int, seconds: TimeInterval)
     /// An ending was accepted.
@@ -59,14 +65,22 @@ actor SoundtrackPlayer {
         case prepare
         /// A new run: the player reads whether other audio is playing, then begins.
         case begin(run: Int, cue: SoundtrackCue, pageAudio: Bool)
-        /// Plain came back to the front: look again for the user's own audio.
+        /// Plain came back to the front, a quiet window after Plain's own change ended, or the
+        /// run is silent for the user's audio: look again whether another app plays.
         case recheckOtherAudio
+        /// The silence-secondary-audio hint: true at its begin, false at its end.
+        case otherAudioHint(Bool)
+        /// The one scheduled look at the user's own audio is due.
+        case pollOtherAudio
         case event(SoundtrackRules.Event)
         /// A stem's queued pass was taken by its player.
         case refill(stem: Int, generation: Int)
         case mediaServicesWereReset
         /// A new route that did not restart the engine can still have a new latency.
         case routeChanged
+        /// Read beat 0's place from the audio engine's clock again (after the first buffer, then
+        /// once a loop).
+        case anchorCheck(generation: Int)
     }
 
     private struct HandedOver: Error {}
@@ -80,6 +94,8 @@ actor SoundtrackPlayer {
         /// One-shots that may still sound: id, the frame they end at, and whether a stinger.
         var pending: [(id: Int, end: Int64, stinger: Bool)] = []
         var endInterval: OSSignpostIntervalState?
+        /// When the start was asked for; nil once the first buffer was reported.
+        var askedAt: ContinuousClock.Instant?
 
         var generation: Int { timeline.generation }
 
@@ -115,6 +131,8 @@ actor SoundtrackPlayer {
     /// Graphs fading out after a stop, until they are released.
     private var fading: [SoundtrackGraph] = []
     private var isTicking = false
+    /// A look at the user's own audio is on its way.
+    private var recheckScheduled = false
     private var nextOneShot = 0
     private var audibility = SoundtrackAudibility.off
     #if os(iOS)
@@ -151,6 +169,13 @@ actor SoundtrackPlayer {
                 handle(.begin(run: run, cue: cue, otherAudio: !pageAudio && otherAudioIsPlaying, pageAudio: pageAudio))
             case .recheckOtherAudio:
                 handle(.otherAudio(otherAudioIsPlaying))
+            case .pollOtherAudio:
+                // Only the scheduled look clears its flag: an immediate one (a return to the
+                // front) never starts a second chain.
+                recheckScheduled = false
+                handle(.otherAudio(otherAudioIsPlaying))
+            case let .otherAudioHint(begin):
+                otherAudioHint(begin)
             case let .event(event):
                 handle(event)
             case let .refill(stem, generation):
@@ -159,6 +184,8 @@ actor SoundtrackPlayer {
                 mediaServicesWereReset()
             case .routeChanged:
                 latencyMayHaveChanged()
+            case let .anchorCheck(generation):
+                checkAnchor(generation)
             }
         }
     }
@@ -171,9 +198,55 @@ actor SoundtrackPlayer {
         if !(wasIdle && rules.phase == .idle) || event == .cutAll { releaseAssetsIfIdle() }
         let now = rules.audibility
         if now != audibility {
+            SoundtrackTrace.log("audibility \(audibility) -> \(now) after \(event) \(sessionTrace)")
             audibility = now
             onAudibility(now)
         }
+        // Silent for the user's audio: ask now and then whether it still plays.
+        if now == .silent(.otherAudio) { scheduleRecheck(after: FixedChoices.soundtrackOtherAudioPoll) }
+    }
+
+    // MARK: The user's own audio
+
+    /// The hint can be Plain's own doing (its category, its engines): within the quiet window
+    /// after one of those it is only a reason to look again once the window is over. Otherwise it
+    /// is believed only when another app is playing.
+    private func otherAudioHint(_ begin: Bool) {
+        let decision = OtherAudioHint.decide(begin: begin, sinceOwnChange: OwnAudioChanges.secondsSinceLast)
+        SoundtrackTrace.log("hint \(begin ? "begin" : "end") -> \(decision) \(sessionTrace)")
+        switch decision {
+        case .began:
+            if otherAudioIsPlaying {
+                handle(.otherAudio(true))
+            } else {
+                scheduleRecheck(after: FixedChoices.soundtrackOwnChangeQuiet)
+            }
+        case let .recheck(after):
+            scheduleRecheck(after: after)
+        case .ended:
+            handle(.otherAudio(otherAudioIsPlaying))
+        }
+    }
+
+    private func scheduleRecheck(after seconds: Double) {
+        guard !recheckScheduled, rules.phase != .idle else { return }
+        recheckScheduled = true
+        Task { [inbox] in
+            try? await Task.sleep(for: .seconds(seconds))
+            inbox.yield(.pollOtherAudio)
+        }
+    }
+
+    /// The session as the trace shows it.
+    private var sessionTrace: String {
+        #if os(iOS) && DEBUG
+        guard SoundtrackTrace.isOn else { return "" }
+        let session = AVAudioSession.sharedInstance()
+        let route = session.currentRoute.outputs.map(\.portType.rawValue).joined(separator: ",")
+        return "hint=\(session.secondaryAudioShouldBeSilencedHint) other=\(session.isOtherAudioPlaying) category=\(session.category.rawValue) options=\(session.categoryOptions.rawValue) route=\(route)"
+        #else
+        return ""
+        #endif
     }
 
     // MARK: Preparing
@@ -227,6 +300,7 @@ actor SoundtrackPlayer {
 
     private func start(generation: Int, audio: Bool, cue: SoundtrackCue, ducked: Bool, music: SoundtrackMusic) {
         let interval = Signposts.signposter.beginInterval(Signposts.soundtrackStart, "\(audio ? "audio" : "clock", privacy: .public)")
+        let askedAt = ContinuousClock.now
         defer { Signposts.signposter.endInterval(Signposts.soundtrackStart, interval) }
         prepare()
         guard let score else {
@@ -246,10 +320,13 @@ actor SoundtrackPlayer {
                     onConfigurationChange: { [inbox] in inbox.yield(.event(.configurationChanged(generation: generation))) }
                 )
                 made.setScene(score.gains(for: cue), at: 0, over: 0)
-                made.setStemLevel(1, at: 0, over: frames(FixedChoices.soundtrackFadeIn))
+                // From the first rendered sample (frame 0 of the music clock), so a late first
+                // buffer only delays the quiet start of the curve: never a jump.
+                made.setStemLevel(1, at: 0, over: frames(FixedChoices.soundtrackFadeIn), curve: .equalPower)
                 made.setDuck(ducked ? 0 : 1, at: 0, over: 0)
                 made.setMute(music == .off ? 0 : 1, at: 0, over: 0)
                 // Beat 0 is set once the engine runs, a little ahead of that moment.
+                OwnAudioChanges.mark("engine start")
                 startHost = try made.start(lead: FixedChoices.soundtrackStartLead)
                 graph = made
             } catch is HandedOver {
@@ -265,7 +342,7 @@ actor SoundtrackPlayer {
             generation: generation, beatZeroHostTime: startHost, bpm: score.bpm, loopBeats: score.loopBeats,
             outputLatency: graph == nil ? 0 : outputLatency, hasAudio: graph != nil
         )
-        transport = Transport(timeline: timeline, graph: graph)
+        transport = Transport(timeline: timeline, graph: graph, askedAt: graph == nil ? nil : askedAt)
         hub.send(.started(timeline))
         hub.send(.scene(generation: generation, scene: cue.scene, atBeat: 0))
         if ducked { hub.send(.ducked(generation: generation, true)) }
@@ -325,16 +402,21 @@ actor SoundtrackPlayer {
     /// sound fades out or back in with the duck's fades while the clock runs on.
     private func setMusic(_ music: SoundtrackMusic) {
         guard let transport, let graph = transport.graph else { return }
-        do {
-            try takeSession(for: music)
-        } catch is HandedOver {
-            handle(.pageAudioBegan)
-            return
-        } catch {
-            // The category could not change: the level still does.
+        // Off only fades the level: the session is left as it is. (Touching it is what iOS can
+        // report back as other audio.)
+        if music != .off {
+            do {
+                try takeSession(for: music)
+            } catch is HandedOver {
+                SoundtrackTrace.log("music \(music): session handed over \(sessionTrace)")
+                handle(.pageAudioBegan)
+                return
+            } catch {
+                // The category could not change: the level still does.
+            }
         }
         let off = music == .off
-        graph.setMute(off ? 0 : 1, at: transport.frame, over: frames(off ? FixedChoices.soundtrackDuckFade : FixedChoices.soundtrackReturnFade))
+        graph.setMute(off ? 0 : 1, at: transport.frame, over: frames(off ? FixedChoices.soundtrackMuteFade : FixedChoices.soundtrackFadeIn))
         hub.send(.muted(generation: transport.generation, off))
         tick()
     }
@@ -391,13 +473,18 @@ actor SoundtrackPlayer {
         // The sound goes over the fade; then the engine is stopped and released. The session is
         // left as it is: an idle ambient session interrupts nobody, and a cleanup that touched it
         // could undo a session a page took in the meantime.
-        let seconds = fade == .cut ? FixedChoices.soundtrackCutFade : FixedChoices.soundtrackDuckFade
+        let seconds = switch fade {
+        case .cut: FixedChoices.soundtrackCutFade
+        case .quick: FixedChoices.soundtrackOtherAudioFade
+        case .takeover: FixedChoices.soundtrackTakeoverFade
+        }
         graph.setCut(0, at: now, over: frames(seconds))
         fading.append(graph)
         tick()
         let interval = transport.endInterval
         Task {
             try? await Task.sleep(for: .seconds(seconds + FixedChoices.soundtrackReleasePadding))
+            OwnAudioChanges.mark("engine stop")
             graph.stop()
             fading.removeAll { $0 === graph }
             if let interval { Signposts.signposter.endInterval(Signposts.soundtrackEnd, interval) }
@@ -427,7 +514,16 @@ actor SoundtrackPlayer {
         var moving = false
         // Each step is set for the middle of the time it will hold, which halves its error.
         let half = frames(FixedChoices.soundtrackLevelStep / 2)
-        if let transport, let graph = transport.graph { moving = graph.applyLevels(at: transport.frame + half) }
+        if let transport, let graph = transport.graph {
+            moving = graph.applyLevels(at: transport.frame + half)
+            if let askedAt = transport.askedAt, graph.currentFrame != nil {
+                self.transport?.askedAt = nil
+                let ms = Int(((ContinuousClock.now - askedAt) / .milliseconds(1)).rounded())
+                SoundtrackTrace.log("first buffer \(ms) ms after the start was asked; the fade-in begins there")
+                hub.send(.firstBuffer(generation: transport.generation, milliseconds: ms))
+                inbox.yield(.anchorCheck(generation: transport.generation))
+            }
+        }
         for graph in fading {
             if let frame = graph.currentFrame, graph.applyLevels(at: frame + half) { moving = true }
         }
@@ -447,21 +543,24 @@ actor SoundtrackPlayer {
         return min(FixedChoices.soundtrackCutFade, buffers + FixedChoices.soundtrackSchedulingMargin)
     }
 
+    /// From a buffer's render to the speaker: the route's latency and one I/O buffer. Read
+    /// again on every route change (AirPods add 150 to 250 ms).
     private var outputLatency: TimeInterval {
         #if os(iOS)
-        return AVAudioSession.sharedInstance().outputLatency
+        let session = AVAudioSession.sharedInstance()
+        return session.outputLatency + session.ioBufferDuration
         #else
         return 0
         #endif
     }
 
-    /// The user's own audio is playing: the run stays silent.
+    /// Another app is playing: the run stays silent. Only `isOtherAudioPlaying`, not the hint,
+    /// which can follow Plain's own changes (the hint's notification is only a reason to ask).
     private var otherAudioIsPlaying: Bool {
         #if os(iOS)
         // A run that makes no sound is never in anyone's way.
         guard !silent else { return false }
-        let session = AVAudioSession.sharedInstance()
-        return session.secondaryAudioShouldBeSilencedHint || session.isOtherAudioPlaying
+        return AVAudioSession.sharedInstance().isOtherAudioPlaying
         #else
         return false
         #endif
@@ -477,13 +576,19 @@ actor SoundtrackPlayer {
         let session = AVAudioSession.sharedInstance()
         let category: AVAudioSession.Category = music == .on ? .playback : .ambient
         let options: AVAudioSession.CategoryOptions = music == .on ? [.mixWithOthers] : []
-        // Category and options together: a page's `.playback` is not Plain's mixed one.
-        if let ours, session.category != ours.category || session.categoryOptions != ours.options { throw HandedOver() }
+        // Category and options together, as the session reported them after Plain set them (iOS
+        // reports options of its own: ambient reads back as mixing with others): a page's
+        // `.playback` is not Plain's mixed one.
+        if let ours, session.category != ours.category || session.categoryOptions != ours.options {
+            SoundtrackTrace.log("session not ours: had \(ours.category.rawValue)/\(ours.options.rawValue) \(sessionTrace)")
+            throw HandedOver()
+        }
         if session.category == .playAndRecord || session.category == .record { throw HandedOver() }
-        if session.category != category || session.categoryOptions != options {
+        if session.category != category || !session.categoryOptions.isSuperset(of: options) {
+            OwnAudioChanges.mark("category \(category.rawValue)")
             try session.setCategory(category, mode: .default, options: options)
         }
-        ours = (category, options)
+        ours = (session.category, session.categoryOptions)
         #endif
     }
 
@@ -495,10 +600,11 @@ actor SoundtrackPlayer {
                 if let message = body(notification) { inbox.yield(message) }
             })
         }
-        // The user's own audio began. (Its end is not waited for: see the rules.)
+        // The user's own audio began or ended (checked against Plain's own changes first).
         observe(AVAudioSession.silenceSecondaryAudioHintNotification) { notification in
             let raw = notification.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt
-            return raw.flatMap(AVAudioSession.SilenceSecondaryAudioHintType.init) == .begin ? .event(.otherAudio(true)) : nil
+            guard let type = raw.flatMap(AVAudioSession.SilenceSecondaryAudioHintType.init) else { return nil }
+            return .otherAudioHint(type == .begin)
         }
         // iOS 27's lifecycle: the system took the session (a call, Siri, an alarm) ...
         observe(AVAudioSession.didBecomeInactiveNotification) { notification in
@@ -517,6 +623,27 @@ actor SoundtrackPlayer {
             return raw.flatMap(AVAudioSession.RouteChangeReason.init) == .oldDeviceUnavailable ? .event(.routeLost) : .routeChanged
         }
         #endif
+    }
+
+    /// Where the players say beat 0 was rendered, against the timeline's: a difference over half
+    /// a millisecond moves the timeline (and every follower) to the engine's clock. Then again
+    /// in a loop's time, so nothing accumulates.
+    private func checkAnchor(_ generation: Int) {
+        guard var transport, transport.generation == generation, let graph = transport.graph else { return }
+        if let actual = graph.hostTime(ofFrame: 0) {
+            let difference = HostClock.seconds(forTicks: actual) - HostClock.seconds(forTicks: transport.timeline.beatZeroHostTime)
+            SoundtrackTrace.log(String(format: "anchor: beat 0 rendered %.2f ms from the timeline", difference * 1000))
+            if abs(difference) > 0.0005 {
+                transport.timeline.beatZeroHostTime = actual
+                self.transport = transport
+                hub.send(.reanchored(generation: generation, beatZeroHostTime: actual))
+            }
+        }
+        let loop = Double(transport.timeline.loopBeats) * 60 / transport.timeline.bpm
+        Task { [inbox] in
+            try? await Task.sleep(for: .seconds(loop))
+            inbox.yield(.anchorCheck(generation: generation))
+        }
     }
 
     private func mediaServicesWereReset() {

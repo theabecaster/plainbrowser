@@ -1,4 +1,5 @@
-#if os(iOS) && DEBUG
+#if os(iOS)
+import BrowserCore
 import DesignSystem
 import SwiftUI
 
@@ -34,7 +35,7 @@ struct SiteCommentsComposer: View {
         }
         .padding(.horizontal, Spacing.l)
         .padding(.vertical, Spacing.s)
-        .frame(maxWidth: SiteCommentsChoices.readingWidth)
+        .frame(maxWidth: CGFloat(FixedChoices.commentReadingWidth))
         .frame(maxWidth: .infinity)
         .background { PaperBackground().ignoresSafeArea(edges: [.bottom, .horizontal]) }
         .overlay(alignment: .top) { Rectangle().fill(Style.hairline).frame(height: 0.5) }
@@ -97,8 +98,8 @@ struct SiteCommentsComposer: View {
     /// Up to five lines, or a quarter of the sheet, whichever is less.
     private var lines: Int {
         let line = UIFont.preferredFont(forTextStyle: .body).lineHeight
-        let fit = Int((sheetHeight * SiteCommentsChoices.composerShare - 2 * Spacing.s) / line)
-        return max(1, min(SiteCommentsChoices.composerLines, fit))
+        let fit = Int((sheetHeight * CGFloat(FixedChoices.commentComposerShare) - 2 * Spacing.s) / line)
+        return max(1, min(FixedChoices.commentComposerLines, fit))
     }
 
     // MARK: Replying, and what went wrong

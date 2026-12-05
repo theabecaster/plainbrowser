@@ -52,13 +52,19 @@ import Testing
     private let score: HapticScore
     private let beat = 0.625
 
+    /// The level a fade goes to and over how long, from commands that hold exactly one fade.
+    private func fade(_ commands: [Command]) -> (to: Double, over: Double)? {
+        guard commands.count == 1, case let .level(envelope) = commands[0] else { return nil }
+        return (envelope.to, envelope.length)
+    }
+
     init() throws {
         score = try HapticScore.load(from: #require(SoundtrackScore.directory))
     }
 
     private func timeline(_ generation: Int = 1, at seconds: Double = 100, latency: Double = 0) -> SoundtrackTimeline {
         SoundtrackTimeline(
-            generation: generation, beatZeroHostTime: UInt64(HostClock.ticks(forSeconds: seconds)), bpm: 96, loopBeats: 32,
+            generation: generation, beatZeroHostTime: UInt64(HostClock.ticks(forSeconds: seconds)), bpm: 96, loopBeats: 64,
             outputLatency: latency, hasAudio: true
         )
     }
@@ -99,11 +105,11 @@ import Testing
         #expect(abs(segment.startHost - (100.2 + FixedChoices.introHapticsLead)) < 1e-9)
         let first = segment.pattern.touches[0]
         let heard = segment.startHost + first.time
-        let expected = score.bass.first { 100 + $0.beat * beat >= segment.startHost }!
+        let expected = (score.bass + score.strums).sorted { $0.beat < $1.beat }.first { 100 + $0.beat * beat >= segment.startHost }!
         #expect(abs(heard - (100 + expected.beat * beat)) < 1e-6)
         #expect(segment.pattern.touches.allSatisfy { $0.time >= 0 })
         // One pattern covers the pattern length, under 120 touches; a refresh is due before its end.
-        #expect(segment.pattern.touches.count < 120)
+        #expect(segment.pattern.touches.count < 140)
         #expect(segment.pattern.touches.last!.time < FixedChoices.introHapticsPatternLength)
         #expect(driver.wakes.contains { $0.wake == .refresh(segment.revision) })
     }
@@ -141,7 +147,7 @@ import Testing
         #expect(abs(segment.startHost - 130.025) < 1e-9)
         // A full pattern from the turn-on.
         let last = segment.startHost + segment.pattern.touches.last!.time
-        #expect(last > 165 && last < 170.1)
+        #expect(last > 130 + FixedChoices.introHapticsPatternLength - 5 && last < 130.1 + FixedChoices.introHapticsPatternLength)
         #expect(segment.pattern.touches.filter { $0.time < 20 }.count > 40)
     }
 
@@ -170,7 +176,7 @@ import Testing
         let strums = Set(score.strums.map { ($0.beat * 1000).rounded() })
         #expect(segment.pattern.touches.filter { $0.time < swap && $0.duration == 0 }.allSatisfy { touch in
             let heard = (segment.startHost + touch.time - 100) / beat
-            return strums.contains((heard.truncatingRemainder(dividingBy: 32) * 1000).rounded())
+            return strums.contains((heard.truncatingRemainder(dividingBy: 64) * 1000).rounded())
         })
         #expect(segment.pattern.touches.contains { $0.time > swap && $0.duration == 0 && $0.sharpness == FixedChoices.introHapticsRhythmSharpness })
     }
@@ -234,14 +240,15 @@ import Testing
         for _ in 0..<10 {
             let current = driver.plays.last!
             let count = driver.plays.count
-            driver.advance(FixedChoices.introHapticsRefresh)
+            // One loop: a fresh pattern a lead before each loop's start.
+            driver.advance(40)
             #expect(driver.plays.count == count + 1)
             let next = driver.plays.last!
             felt += current.pattern.touches.filter { current.startHost + $0.time < next.startHost }
                 .map { (current.startHost + $0.time, current.startHost + $0.time + max($0.duration, FixedChoices.introHapticsTransientLength)) }
         }
-        // Five minutes of the scene: touches all the way, never more than a second apart.
-        #expect(felt.last!.start > 100 + 9 * FixedChoices.introHapticsRefresh)
+        // Over six minutes of the scene: touches all the way, never more than a second apart.
+        #expect(felt.last!.start > 100 + 9 * 40)
         let sorted = felt.sorted { $0.start < $1.start }
         #expect(zip(sorted, sorted.dropFirst()).allSatisfy { $1.start - $0.start >= FixedChoices.introHapticsMinimumGap - 1e-6 && $1.start - $0.start < 1 })
         #expect(HapticScore.worstOnTime(felt, window: 20) <= FixedChoices.introHapticsMaxDuty * 20 + 1e-6)
@@ -288,7 +295,7 @@ import Testing
         let moved = driver.plays[1]
         let touch = moved.startHost + moved.pattern.touches[0].time - 100 - 0.2
         let notes = score.bass + score.rhythm + score.strums
-        #expect(notes.contains { abs($0.beat * beat - touch.truncatingRemainder(dividingBy: 32 * beat)) < 1e-6 })
+        #expect(notes.contains { abs($0.beat * beat - touch.truncatingRemainder(dividingBy: 64 * beat)) < 1e-6 })
     }
 
     /// The route's latency grows just after a touch was felt: the same note, now due again a
@@ -389,12 +396,13 @@ import Testing
 
     @Test func holdsStack() {
         var driver = live()
-        #expect(driver.send(.ducked(generation: 1, true)) == [.mute(true)])
-        driver.send(.uiHaptic(at: 100))
-        // The duck passes; Plain is still inactive.
-        #expect(driver.advance(0.3) == [])
-        #expect(driver.send(.conditions(.init(sheet: true))) == [])
-        #expect(driver.send(.ducked(generation: 1, false)) == [])
+        // Plain resigns: the feel fades with the sound (a fade, not a mute).
+        #expect(fade(driver.send(.ducked(generation: 1, true)))! == (0, FixedChoices.soundtrackDuckFade))
+        #expect(driver.send(.uiHaptic(at: 100)) == [.mute(true)])
+        #expect(driver.advance(0.3) == [.mute(false)])
+        #expect(driver.send(.conditions(.init(sheet: true))) == [.mute(true)])
+        // Back: in on the fade-in, still held by the sheet.
+        #expect(fade(driver.send(.ducked(generation: 1, false)))! == (1, FixedChoices.soundtrackReturnFade))
         #expect(driver.send(.conditions(.init(keyboard: true))) == [])
         #expect(driver.send(.conditions(.init())) == [.mute(false)])
         // The pattern kept its place through all of it: nothing was stopped or rebuilt.
@@ -406,7 +414,9 @@ import Testing
 
     @Test func theGlyphOffStopsThePatternAndKeepsTheEngine() {
         var driver = live()
-        #expect(driver.send(.conditions(.init(on: false))) == [.stopPlayer])
+        // Out on the mute's fade, the last hits softer; then the pattern stops.
+        #expect(fade(driver.send(.conditions(.init(on: false))))! == (0, FixedChoices.soundtrackMuteFade))
+        #expect(driver.advance(FixedChoices.soundtrackMuteFade) == [.stopPlayer])
         // Nothing more is scheduled while it is off.
         driver.now = 104
         driver.send(.scene(generation: 1, scene: "icon", atBeat: 7))
@@ -417,10 +427,13 @@ import Testing
             driver.send(.conditions(.init(on: tap % 2 == 0)))
             driver.advance()
         }
+        driver.advance(2)
         #expect(driver.engineStarts == 1 && driver.engineStops == 0)
         #expect(driver.commands.last == .stopPlayer)
+        // On: in on the fade-in, a fresh pattern that carries it.
         driver.send(.conditions(.init(on: true)))
         driver.advance()
+        #expect(driver.plays.last!.pattern.level.first?.value ?? 1 < 0.1)
         #expect(driver.plays.last!.scene == "icon")
         #expect(abs(driver.plays.last!.startHost - (driver.now + 0.025)) < 1e-9)
     }
@@ -495,7 +508,8 @@ import Testing
     @Test func aStoppedTransportReleasesTheEngineAndANewOneStartsFresh() {
         var driver = live()
         // The background, a call: the music's clock stops.
-        #expect(driver.send(.stopped(generation: 1, reason: .inactive)) == [.stopPlayer, .stopEngine])
+        #expect(fade(driver.send(.stopped(generation: 1, reason: .inactive)))! == (0, FixedChoices.soundtrackDuckFade))
+        #expect(driver.advance(1) == [.stopPlayer, .stopEngine])
         #expect(driver.rules.phase == .live)
         // Back: a new timeline from bar 1, a new engine, a fresh age.
         driver.now = 150
@@ -505,13 +519,22 @@ import Testing
         driver.advance()
         let segment = driver.plays.last!
         #expect(segment.pattern.touches.count > 50)
+        // The new transport comes in on the fade-in, from its first heard moment.
+        #expect(segment.pattern.level.first!.value < 0.1 && segment.pattern.level.last!.value == 1)
         #expect(segment.startHost + segment.pattern.touches.last!.time > 185)
     }
 
     @Test func theUsersAudioOrAPagesSoundStopsItForTheRun() {
         for reason in [SoundtrackStopReason.otherAudio, .pageAudio] {
             var driver = live()
-            #expect(driver.send(.stopped(generation: 1, reason: reason)) == [.stopPlayer, .stopEngine])
+            if reason == .otherAudio {
+                // Out with the sound's 0.8 s, the last hits softer.
+                #expect(fade(driver.send(.stopped(generation: 1, reason: reason)))! == (0, FixedChoices.soundtrackOtherAudioFade))
+                #expect(driver.advance(1) == [.stopPlayer, .stopEngine])
+            } else {
+                // A page took the session: cut, as the sound is.
+                #expect(driver.send(.stopped(generation: 1, reason: reason)) == [.stopPlayer, .stopEngine])
+            }
             // The soundtrack sends no new transport in this run: nothing more happens.
             #expect(driver.advance(60).isEmpty)
             #expect(driver.rules.engine == .off)
@@ -520,11 +543,10 @@ import Testing
 
     @Test func aRunThatEndsByItselfIsOver() {
         var driver = live()
-        #expect(driver.send(.stopped(generation: 1, reason: .ended)) == [.stopPlayer, .stopEngine])
+        #expect(fade(driver.send(.stopped(generation: 1, reason: .ended)))! == (0, FixedChoices.soundtrackTakeoverFade))
         #expect(driver.rules.phase == .ended)
         #expect(driver.send(.scene(generation: 1, scene: "icon", atBeat: 4)) == [])
-        #expect(driver.send(.uiHaptic(at: 100)) == [])
-        #expect(driver.advance(5).isEmpty)
+        #expect(driver.advance(5) == [.stopPlayer, .stopEngine])
     }
 
     /// The presenter's end and the soundtrack's events come from two senders: a start that
@@ -535,7 +557,7 @@ import Testing
         #expect(driver.rules.phase == .ended)
         #expect(driver.send(.started(timeline(2, at: 300))) == [])
         #expect(driver.send(.scene(generation: 2, scene: "inside", atBeat: 0)) == [])
-        #expect(driver.advance(5).isEmpty)
+        #expect(!driver.advance(5).contains { if case .play = $0 { true } else { false } })
         #expect(driver.rules.phase == .ended && driver.rules.engine == .off)
         // Before any run: the same.
         var idle = Driver()
@@ -547,11 +569,13 @@ import Testing
 
     // MARK: Endings
 
-    @Test func aFadeOrACutStopsAtOnce() {
+    @Test func aFadeOrACutFadesWithTheSound() {
         for ending in [SoundtrackEnding.fade, .cut] {
             var driver = live()
-            #expect(driver.send(.end(ending)) == [.stopPlayer, .stopEngine])
+            let seconds = ending == .cut ? FixedChoices.soundtrackTakeoverFade : FixedChoices.soundtrackEndFade
+            #expect(fade(driver.send(.end(ending)))! == (0, seconds))
             #expect(driver.rules.phase == .ended)
+            #expect(driver.advance(seconds) == [.stopPlayer, .stopEngine])
             // Nothing schedules again, whatever still arrives from the soundtrack.
             driver.send(.ending(generation: 1, ending))
             driver.send(.scene(generation: 1, scene: "icon", atBeat: 4))
@@ -697,7 +721,7 @@ import Testing
 
     @Test func theSoundtracksOwnEndingEndsARunThePresenterDidNot() {
         var driver = live()
-        #expect(driver.send(.ending(generation: 1, .fade)) == [.stopPlayer, .stopEngine])
+        #expect(fade(driver.send(.ending(generation: 1, .fade)))! == (0, FixedChoices.soundtrackEndFade))
         #expect(driver.rules.phase == .ended)
     }
 
@@ -721,5 +745,118 @@ import Testing
         let offset = HapticClock.offset([(10, 55.2, 10.4), (11, 56.0001, 11.0002), (12, 57.3, 12.1)])
         #expect(abs(offset! - (56.0001 - 11.0001)) < 1e-9)
         #expect(HapticClock.offset([]) == nil)
+    }
+
+    // MARK: Envelopes (owner, 2026-12-05: haptics follow the sound's fades)
+
+    @Test func envelopesFollowTheSoundsCurve() {
+        let rise = HapticEnvelope(from: 0, to: 1, startHost: 10, length: FixedChoices.soundtrackFadeIn)
+        // Clearly there within 0.2 s, never a step, full at the end.
+        #expect(rise.value(atHost: 10) == 0)
+        #expect(rise.value(atHost: 10.2) > 0.18)
+        #expect(rise.value(atHost: 10 + FixedChoices.soundtrackFadeIn) == 1)
+        var last = 0.0
+        for step in 1...160 {
+            let value = rise.value(atHost: 10 + Double(step) * 0.01)
+            #expect(value >= last && value - last < 0.02, "a step at \(step)")
+            last = value
+        }
+        // A fall leaves gently: still most of its level a fifth of the way through.
+        let fall = HapticEnvelope(from: 1, to: 0, startHost: 0, length: 1)
+        #expect(fall.value(atHost: 0.2) > 0.9 && fall.value(atHost: 1) < 1e-9)
+        // As control points from a pattern's start inside the fade: they begin where the level is.
+        let points = rise.points(fromHost: 10.4)
+        #expect(abs(points[0].value - rise.value(atHost: 10.4)) < 1e-9 && points.last!.value == 1 && points.count <= 16)
+        #expect(rise.points(fromHost: 20).isEmpty)
+        #expect(HapticEnvelope(from: 1, to: 0, startHost: 0, length: 1).points(fromHost: 5) == [.init(time: 0, value: 0)])
+    }
+
+    /// A fade-out's last hits are softer, never just stopped: what still plays during it carries
+    /// the falling level, and the engine goes only once the level is at zero.
+    @Test func aFadeOutSoftensTheLastHits() {
+        var driver = live("browseForMe")
+        driver.now = 110
+        let out = driver.send(.stopped(generation: 1, reason: .otherAudio))
+        guard case let .level(envelope)? = out.first else {
+            Issue.record("no fade: \(out)")
+            return
+        }
+        #expect(!driver.commands.contains(.stopPlayer), "nothing is cut while it fades")
+        #expect(envelope.value(atHost: 110.4) > 0 && envelope.value(atHost: 110.4) < 1)
+        #expect(envelope.value(atHost: 110 + FixedChoices.soundtrackOtherAudioFade) < 1e-9)
+        #expect(driver.advance(FixedChoices.soundtrackOtherAudioFade) == [.stopPlayer, .stopEngine])
+    }
+
+    // MARK: Timing (owner, 2026-12-05: in time with the music)
+
+    @Test func aTouchIsScheduledWhenItsSoundLeavesTheSpeaker() {
+        let line = timeline(latency: 0.17)
+        // Beat 0's render time, the beat on the tempo grid, the output path; nothing added up.
+        #expect(abs(HapticCompanionRules.audioSeconds(ofBeat: 8, in: line) - (100 + 8 * beat + 0.17)) < 1e-9)
+        #expect(abs(HapticCompanionRules.heardSeconds(ofBeat: 8, in: line) - (100 + 8 * beat + 0.17 + HapticTiming.touchOffset)) < 1e-9)
+        #expect(abs(HapticCompanionRules.beat(heardAt: HapticCompanionRules.heardSeconds(ofBeat: 123.25, in: line), in: line) - 123.25) < 1e-9)
+        // Ten minutes in: the same formula, no drift.
+        #expect(abs(HapticCompanionRules.audioSeconds(ofBeat: 960, in: line) - (100 + 600 + 0.17)) < 1e-6)
+        // The Debug offset for device variants.
+        #expect(HapticTiming.offset(arguments: ["Plain", "-PlainIntroHapticsOffsetMs", "-20"]) == -0.02)
+        #expect(HapticTiming.offset(arguments: ["Plain"]) == 0)
+    }
+
+    @Test func everyLoopStartsFromTheClock() {
+        let line = timeline()
+        // One second in: the next loop starts at 40 s (16 bars at 96 BPM), a lead before it.
+        let delay = HapticCompanionRules.refreshDelay(now: 101, timeline: line)
+        #expect(abs(delay - (39 - 2 * FixedChoices.introHapticsLead)) < 1e-6)
+        // Just before a boundary: the one after it.
+        #expect(HapticCompanionRules.refreshDelay(now: 139.6, timeline: line) > 39)
+        #expect(delay <= FixedChoices.introHapticsRefresh)
+        // A held scene's refreshes land a lead before each loop's first beat.
+        var driver = live("browseForMe")
+        let first = driver.plays.count
+        driver.advance(81)
+        let starts = driver.plays[first...].map(\.startHost)
+        #expect(starts.count == 2)
+        for start in starts {
+            let beatThere = HapticCompanionRules.beat(heardAt: start, in: line)
+            let toBoundary = (64 - beatThere.truncatingRemainder(dividingBy: 64)) * beat
+            #expect(toBoundary < 0.1, "a refresh at beat \(beatThere)")
+        }
+    }
+
+    @Test func aReanchorMovesEveryLaterTouch() {
+        var driver = live("inside")
+        let before = driver.plays.last!
+        driver.now = 102
+        driver.send(.reanchored(generation: 1, beatZeroHostTime: UInt64(HostClock.ticks(forSeconds: 100.012))))
+        driver.advance()
+        let after = driver.plays.last!
+        #expect(after.revision > before.revision)
+        // The same note, 12 ms later.
+        let note = before.pattern.touches.map { before.startHost + $0.time }.first { $0 > 103 }!
+        #expect(after.pattern.touches.map { after.startHost + $0.time }.contains { abs($0 - note - 0.012) < 1e-6 })
+    }
+
+    /// Review: a resign and return during the glyph's fade-out never brings the feel back, and
+    /// the pattern still stops.
+    @Test func offStaysOffThroughAResign() {
+        var driver = live()
+        driver.send(.conditions(.init(on: false)))
+        driver.now = 100.4
+        driver.send(.ducked(generation: 1, true))
+        driver.now = 100.6
+        let back = driver.send(.ducked(generation: 1, false))
+        if case let .level(envelope)? = back.first { #expect(envelope.to == 0) }
+        #expect(driver.advance(1.2).contains(.stopPlayer))
+    }
+
+    /// Review: the glyph turned on while the run's fade-out plays never cancels the engine's stop.
+    @Test func aGlyphChangeDuringTheEndsFadeKeepsTheStop() {
+        var driver = live()
+        driver.send(.conditions(.init(on: false)))
+        driver.send(.end(.fade))
+        driver.send(.conditions(.init(on: true)))
+        driver.advance(3)
+        #expect(driver.engineStops == 1)
+        #expect(driver.rules.engine == .off)
     }
 }

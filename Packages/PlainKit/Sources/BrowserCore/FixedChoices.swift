@@ -147,19 +147,32 @@ public enum FixedChoices {
     /// The user-defaults key of the music glyph's one remembered choice (onboarding, update
     /// intros, Passport): absent for Automatic, "on" or "off".
     public static let soundtrackMusicKey = "PlainIntroMusic"
-    /// The music never starts at full level: it comes in over this long, which is also time to
-    /// reach the volume buttons.
-    public static let soundtrackFadeIn: Double = 1.2
+    /// The music never starts at full level: it comes in over this long on an equal-power curve
+    /// (clearly there within 0.2 s), from its first rendered sample, so the engine's warm-up sits
+    /// in the quiet start of the curve. The same fade brings it back after a mute, a lock, a
+    /// return to the front, another app's audio ending or a call. Owner, 2026-12-05: longer than
+    /// expected, not so long it seems gone.
+    public static let soundtrackFadeIn: Double = 1.6
+    /// The glyph or Settings turning the music Off: out over this long, equal-power. Owner,
+    /// 2026-12-05: longer than expected, not so long it seems gone.
+    public static let soundtrackMuteFade: Double = 1.2
+    /// Another app's audio began: out over this long. Owner, 2026-12-05: longer than expected,
+    /// not so long it seems gone.
+    public static let soundtrackOtherAudioFade: Double = 0.8
+    /// A link or a page takes over (a command arrived, the intro's scene ended it): out over this
+    /// long instead of a cut. Owner, 2026-12-05.
+    public static let soundtrackTakeoverFade: Double = 0.3
     /// A slide change's mix moves over this long: it ends as the new step's parts settle
     /// (`IntroMotion.stepSettle`, 0.72 s).
     public static let soundtrackSceneFade: Double = 0.6
     /// The stems fade out over the step's lift (0.22 s) plus the dissolve (0.5 s): silent when
     /// the intro is gone.
     public static let soundtrackEndFade: Double = 0.7
-    /// Out when Plain is no longer in front (an alert, the app switcher), or the user's own audio
-    /// starts: faster out than back in.
-    public static let soundtrackDuckFade: Double = 0.4
-    public static let soundtrackReturnFade: Double = 0.6
+    /// Out when Plain is no longer in front (an alert, the app switcher, a lock: iOS may suspend
+    /// Plain before it ends, which is fine), back with the fade-in's length. Owner, 2026-12-05:
+    /// longer than expected, not so long it seems gone.
+    public static let soundtrackDuckFade: Double = 0.5
+    public static let soundtrackReturnFade: Double = soundtrackFadeIn
     /// "At once" for sound: short enough to read as a cut, long enough not to click. Also the
     /// least time before an ending chord, so a cleared stinger is gone before it lands.
     public static let soundtrackCutFade: Double = 0.06
@@ -172,6 +185,14 @@ public enum FixedChoices {
     /// Moving levels are stepped this often; the mixer smooths between steps (a 0.4 s ramp stays
     /// within -40 dB of the ideal one, SoundtrackGraphTests).
     public static let soundtrackLevelStep: Double = 0.005
+    /// Plain's own audio changes (the music glyph's category, the engines starting or stopping)
+    /// can reach Plain as "other audio" (the silence-secondary-audio hint): for this long after
+    /// one the hint is not believed, and only whether another app plays is asked afterwards
+    /// (owner's Duo, 2026-12-05: one tap on the glyph silenced the run for good).
+    public static let soundtrackOwnChangeQuiet: Double = 1.0
+    /// While the user's own audio keeps the run silent, Plain asks this often whether it still
+    /// plays (one property read), so the music and both glyphs come back when it stops.
+    public static let soundtrackOtherAudioPoll: Double = 2.0
     /// The engine is released this long after a fade has ended, so its last buffer is out.
     public static let soundtrackReleasePadding: Double = 0.03
     /// A slide change's figure is skipped when the last one began under this many beats before:
@@ -236,11 +257,12 @@ public enum FixedChoices {
     public static let introHapticsMinimumGap: TimeInterval = hapticMinimumGap
     /// The companion plays as long as the music plays on a slide (owner, on the Duo,
     /// 2026-12-05: "keep them going the whole time, it feels like it goes away"). One pattern
-    /// covers this far ahead; a fresh one replaces it after `introHapticsRefresh`, long before it
-    /// runs out, so the engine never holds an endless pattern and the duty and spacing hold
+    /// covers this far ahead (more than the 16-bar loop's 40 s); a fresh one replaces it a lead
+    /// before each loop's start, and never later than `introHapticsRefresh`, so the engine never
+    /// holds an endless pattern, every loop starts from the clock, and the duty and spacing hold
     /// across the swap.
-    public static let introHapticsPatternLength: Double = 40
-    public static let introHapticsRefresh: Double = 30
+    public static let introHapticsPatternLength: Double = 50
+    public static let introHapticsRefresh: Double = 45
     /// The bass note on each bar's first beat is the chord change (one chord a bar, the Rhodes
     /// lands there too): it is struck at the full motor and a little crisper, so the bar is felt.
     /// Owner, on the Duo, 2026-12-05: more of the music, every hit matching a note.
@@ -256,6 +278,11 @@ public enum FixedChoices {
     public static let introHapticsEndingWait: Double = 0.5
     /// A new pattern starts this far ahead, so its first touch is never asked for the past.
     public static let introHapticsLead: Double = 0.025
+    /// The Taptic Engine's own delay from a scheduled event to the felt hit, taken off every
+    /// touch's time. Source: Apple publishes no figure, and Core Haptics schedules on its own
+    /// engine clock, which already includes its output path; 0 until measured on the Duo with
+    /// `-PlainIntroHapticsOffsetMs` variants (owner, 2026-12-05: "not in time with the music").
+    public static let introHapticsTapticLatency: Double = 0
     /// The design target for felt against heard (judged on the device).
     public static let introHapticsSyncTarget: Double = 0.02
     /// One recovery of the haptic engine per run; after that the intro matters more.

@@ -221,7 +221,9 @@ final class MessagesCaptureTests: XCTestCase {
         shot("post-open")
         let back = app.buttons["back"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 10), "the post's tab has Back")
-        XCTAssertFalse(conversation.isHittable, "the tab covers the conversation")
+        // Beside the page (the side pane) the conversation stays where it is.
+        let beside = app.descendants(matching: .any)["sidePane"].firstMatch.exists
+        if !beside { XCTAssertFalse(conversation.isHittable, "the tab covers the conversation") }
         back.tap()
         pause(1.5)
         XCTAssertTrue(conversation.waitForExistence(timeout: 10) && conversation.isHittable, "Back returns to the conversation")

@@ -200,7 +200,8 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         openInterval = Signposts.signposter.beginInterval(Signposts.messagesOpen)
         Paper.apply(to: view)
         view.accessibilityIdentifier = "messages.list"
-        header.setTitle(MessagesWording.title)
+        // Beside the page the pane's own picker already says "Messages".
+        if host?.listShowsDone == true { header.setTitle(MessagesWording.title) }
         header.setLeading(symbol: "square.and.pencil", label: MessagesWording.newMessage, identifier: "messages.new") { [weak self] in
             self?.host?.listNewMessage()
         }

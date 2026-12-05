@@ -278,19 +278,25 @@ extension BrowserViewController {
         let index = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
         let conversations = model.conversations
         let conversation = conversations.indices.contains(index) ? conversations[index].id : nil
+        // Where Messages belongs on this screen: the pane beside the page, or the full screen.
+        let wide = currentRules().messagesInSidePane
+        func open(_ conversation: UUID?) {
+            if wide { showMessages(opening: conversation) } else { showMessagesSurface(opening: conversation, animated: false) }
+        }
+        var shown: MessagesViewController? { wide ? sidePaneUI.controller?.messages : messagesUI.surface }
         switch parts.first {
         case "conversation":
-            showMessagesSurface(opening: conversation, animated: false)
+            open(conversation)
         case "info":
-            showMessagesSurface(opening: conversation, animated: false)
-            messagesUI.surface?.showInfo()
+            open(conversation)
+            shown?.showInfo()
         case "new":
-            showMessagesSurface(opening: nil, animated: false)
-            messagesUI.surface?.showNewMessage()
+            open(nil)
+            shown?.showNewMessage()
         case "send":
             showSendInPlain(source: "launch")
         default:
-            showMessagesSurface(opening: nil, animated: false)
+            open(nil)
         }
     }
 

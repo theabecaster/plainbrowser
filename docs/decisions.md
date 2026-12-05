@@ -7246,7 +7246,7 @@ the app, with no question and no page first. Research, sources and measurements:
 
 - **Exit tests are macOS only.** `#expect(processExitsWith:)` does not exist on iOS, so the
   iOS package build (`xcodebuild test -scheme PlainKit-Package`) failed on `StorageTests` and
-  `PlainSQLiteTests`. The six exit tests sit in `#if os(macOS)`, the same per-platform guard the
+  `PlainSQLiteTests`. The seven exit tests sit in `#if os(macOS)`, the same per-platform guard the
   WebKit and widget tests use; `swift test` on macOS still runs every one.
 - **`FakeHistory` conforms in an extension.** Declared on the actor, Xcode's iOS build inferred
   `nonisolated` onto it from the `nonisolated` protocol `HistoryStoring` and refused it

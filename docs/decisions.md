@@ -7544,3 +7544,81 @@ instance, `messages-2026-12`). Decisions taken building it:
   launch's one slot); on wide screens the top row stays over the dawn window, as onboarding's
   does, rather than in ink over the words; when a slide does not fit, the picture goes, then the
   step scrolls with its buttons pinned, as onboarding's steps do.
+||||||| a61c69fd
+
+## Messages: test friends on the dev server (2026-12-05, msg-testers lane)
+
+So the owner has someone to talk to on the dev server, there are three test friends, `@plain.ana`,
+`@plain.robin` and `@plain.kai`. They are real accounts with real keys: every message to and from
+them is sealed and signed by protocol v1, the same as between two phones. Dev only.
+
+- **`plain-server testers [--invites n] [name ...]`** (`server/internal/ops/testers.go`) refuses
+  to run unless `PLAIN_ENV` is `dev`. It mints `n` owner invite codes (default 1) and makes each
+  friend's account: the account that the dev sign-in `friend_<name>` reaches (`auth/dev.go`),
+  holding the handle `plain.<name>`. Handles that start with `plain` are reserved (auth §6.4 rule 6),
+  so no real person can take one, and only this owner command can assign them. Running it again is
+  safe. It prints only the invite codes and the handles.
+- **Keys are made by the bot, not the command.** `tools/plain-friends` signs in with
+  `POST /v1/auth/dev`. It generates the account key, the device key and five prekey windows on its
+  own machine, then publishes them with `POST /v1/account/identity`, the app's own path. No private
+  key ever passes through the server or a terminal. If its session ends, it signs in again and
+  enrolls as a returning device (protocol §5).
+- **The bot is its own Go client of the protocol** (`tools/plain-friends/proto`), written from
+  the spec with Go's standard library: device lists and pins, prekeys, HPKE sign-then-seal,
+  opening, commits with the §10 validity table, and the bundle hash. A conformance test checks it
+  against `protocol-vectors.json` and the wire fixtures. It produces the same canonical bytes,
+  verifies every signature, opens every `ct` and refuses the tampered vectors.
+- **How a friend behaves:** it accepts every DM and group request, sends a read receipt, shows
+  typing, and replies in 3 to 5 s with short text in its own voice. About a third of the time it
+  reacts first. Sometimes it quotes your message. From its third reply on it shares post cards:
+  Instagram, YouTube, TikTok and X links from the proofs corpus, only the public ones. In each
+  conversation it misspells one message and then edits it, and later sends one "wrong chat"
+  message and unsends it. After two replies, ana starts the group "Saturday ☀️" with the owner,
+  robin and kai. Friends answer each other only once, to a group's first message, so they never
+  loop. In a group, ana always answers the owner. Each other friend answers half the time, a few
+  seconds apart.
+- **Where it runs: m6desk, under a LaunchAgent** (`com.plainbrowser.plain-friends`). m6desk is
+  always on, logs in by itself and restarts after a power cut. Its disk keeps each friend's keys
+  and queue position across restarts (state in `~/Library/Application Support/plain-friends`,
+  mode 0600). A Railway service would lose them on every deploy unless it had a volume. Then each
+  restart would show up as "Ana added a device." The dev sign-in secret lives only in m6desk's
+  login Keychain (`plain-dev-auth-secret`), and the bot reads it only to sign in.
+- **What it skips, on purpose:** attachments (`media`), resend requests, and queue-relative device
+  removal. It accepts a device key from any list it ever accepted. A friend accepts an identity
+  change or a fork by itself, as a person tapping Accept would, and logs it.
+## Messages: safety in the app (2026-12-05, msg-safety lane)
+
+Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §12, §14. Rules:
+`docs/state-rules.md`, "Messages safety". Code: `FeatureUI/MessagesSafety/`.
+
+- **No Settings > Messages (lead, 2026-12-05).** Placement §10 says "No Messages switch in
+  Settings" and the Passport holds the account. Blocked, Read Receipts and Notifications are
+  `MessagesPrivacyRows` for the Passport's list; Delete Account stays in the Passport's flow.
+- **No "who can add me" (lead approved).** Anyone with your handle or link can send one request,
+  and a group add by someone you have not accepted becomes a request. Requests never push and
+  Block is final, so a choice would add a setting without adding safety
+  (`FixedChoices.messagesRequestsFromAnyone`).
+- **What a report sends is computed and shown, not configured.** The first reported message is
+  the one long-pressed (a conversation: its latest message from someone else; a person: their
+  latest). Context is the 10 received messages each side of every reported one, nearest kept
+  when more than 40 qualify (`ReportSelection`). Only received messages with text are listed:
+  own messages could never verify (protocol §12), and the sheet shows exactly what goes, so the
+  preview is the confirmation. The sheet opens on the reported message; "Includes 10 Messages Around
+  lists the context in place, so nothing goes unseen and the long list never hides what was
+  long-pressed. A tap on a context message reports it too. Limits count items as the server
+  does: an edited message is one item plus one per edit (10 reported items from 5 people, 40
+  context items).
+- **Report and Block in one sheet.** A "Block @ana" switch while one person is reported; the
+  block runs after the report is stored, so the evidence is never lost to it. Over the daily
+  limit the switch becomes a Block button, as the spec's words promise ("You can still block.").
+- **The note is normalized on the phone** before signing: line breaks become spaces, the
+  characters the owner's tool would escape are dropped, the ends trimmed, cut to 280 scalars and
+  1,120 bytes (`ReportNote`), matching the server's check.
+- **Limit words** for the other limits name the wait from `retry_after_s`, rounded up ("in 12
+  minutes", "in 2 hours"); reports keep the spec's "tomorrow". Sends never show a limit: the
+  outbox waits.
+- **The ban notice** names the rule and its title from §3, links `plainbrowser.com/support`, and
+  offers only Sign Out and Delete Account. `GET /v1/account/status` now answers `since` as the
+  spec says (it was missing).
+- **The engine seam is a protocol** (`MessagesSafetyEngine`), which `MessagesService` meets, so
+  the sheet's model is tested against the preview engine with failures on demand.

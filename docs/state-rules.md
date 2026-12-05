@@ -646,6 +646,22 @@ one toast for the batch, nothing in private.
 | Settings → Tab Layout | Shown only where side tabs can show (width and height both regular) and only once side tabs are built. Elsewhere it would be a choice that changes nothing. |
 | Settings → App Icon, and the intro's icon step | Shown only where the icon can change (`AppIconSupport`: `supportsAlternateIcons`, and not an iPhone app on a Mac, whose Dock icon can't change). Elsewhere the row is not in Settings and the intro goes from What's inside straight to the blocking demo, its step rings one fewer. Decided from the capability, never the device model. |
 
+### Messages safety (2026-12-05, msg-safety lane)
+
+Rules: `docs/messages-moderation.md` §4.3, §5, §7.4; placement §5 and §8. Code: `FeatureUI/MessagesSafety/`.
+
+| What | Shows when | Never |
+|---|---|---|
+| Report… (message menu) | A message someone else sent, received on this device with text or a card, under 30 days old (its evidence is kept 30 days) | On own messages, unsent or unreadable ones, or older ones (nothing could be verified) |
+| Report sheet | Category (none picked at first), then the messages that go ("These messages are sent to Plain."): the reported ones with a filled check, then "Includes 10 Messages Around It", which lists the context (10 each side, 40 items at most, an edit counting as an item) in place, each with a plus (a tap reports it too). A tap on a context message reports it too; the last reported one can't be unchosen. Note (optional, 280). "Block @ana" switch while exactly one person is reported and not blocked. Send is enabled with a category. Sending: a spinner in Send's place, Cancel stays, swipe-down off | No step two, no second confirmation: the preview is the confirmation |
+| Report sent | "Sent to Plain." with a check that lands (`success`), or "Report will send when you're online." with a clock; the sheet closes after 0.9 s. A block sent with it that failed keeps the sheet up: "Couldn't block @ana." with Done and Block | A count, a status for later (phase 1 has none) |
+| Report over the limit | Send disabled, the footer says "You can send more reports tomorrow. You can still block.", and the switch becomes a Block button | Retry |
+| Report with nothing to send (a person with no reportable message) | "No messages to report." with Block | Send |
+| Block @ana (menus) | Confirmed: "Block @ana?" / "Their messages and invites stop. They aren't told." Then `success` once the server answers. Unblock (when blocked) acts at once | A toast; telling the blocked person |
+| Passport → privacy rows | Notifications (only once iOS has asked; "On", "Delivered Quietly" or "Off in Settings"; opens Plain's notification settings), Read Receipts (switch), Blocked ("None" or the count) | A "who can add me" choice (`FixedChoices.messagesRequestsFromAnyone`) |
+| Blocked list | People A to Z with Unblock (button and swipe). The row leaves at once; a refusal brings it back with "Couldn't unblock." Empty: "No one is blocked." | A confirmation for Unblock |
+| Ban notice | In place of all of Messages while `bannedRule` is set: "Your account was ended for breaking rule n.", the rule's title, "Questions and appeals: plainbrowser.com/support", Sign Out, Delete Account | Anything else of Messages |
+
 ### iCloud sync (2026-12-03, sync lane)
 
 No sync UI in any normal state: no switch, no status, no spinner. The system's iCloud switch for

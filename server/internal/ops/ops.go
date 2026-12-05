@@ -53,6 +53,7 @@ plain-server invite mint [--count n] | invite hold <@handle> | invite release <@
 plain-server away <RFC 3339 time>|off
 plain-server gate off
 plain-server moderators add|remove <@handle>
+plain-server testers [--invites n] [name ...]   (dev only: owner invites and the plain.<name> test friends)
 `
 
 // ReadOnlyCommand reports whether args name a command that only reads.
@@ -129,6 +130,8 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		if arg(1) == "off" {
 			return e.gateOff(ctx)
 		}
+	case "testers":
+		return e.testers(ctx, pos[1:], flags["invites"])
 	case "moderators":
 		if arg(1) == "add" || arg(1) == "remove" {
 			return e.moderators(ctx, arg(2), arg(1) == "add")

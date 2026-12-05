@@ -41,13 +41,6 @@ link", "Photo", "4 new". They are short and plain already.
 - **"Use a Pass…" truncation at accessibility sizes, and Skip beside Not Now:** these are
   msg-signup-simple's buttons. Passport still says "End-to-end encrypted.". It should use the
   intro's new line, so the two say the same thing.
-- **Share sheet errors:** every failed send reads as signed out, a failed Save for Later says
-  nothing, and a send to several conversations can stop partway. This is a behavior change in
-  `ShareSession` (protocol §14), logged for msg-core.
 - **Share search with no match:** the list goes blank, with no line saying so.
-- **The post limit's wait** ("in 4 min") does not count down. An absolute time ("at 12:45")
-  needs the failure to carry its date.
 - **The Share extension's strings are plain English, not `String(localized:)`**, as all of
   its strings were before this pass. Localizing the extension is one change for all of them.
-- **Two links to one site** read alike to VoiceOver ("Open nytimes.com"). A readable path
-  needs the link's title, which the client does not have.

@@ -8589,3 +8589,28 @@ make it all confusing." Every changed line and the reason for it: `docs/research
   kept, so it matches the sign-in sheet. Either way, no "End-to-end encrypted.".
 - **Site Comments names the site:** "Not run by nytimes.com." replaces "Not affiliated with
   this site." (the line keeps the owner's place and scroll).
+
+## Share sheet: one outcome per pick; Site Comments' wait counts down (2026-12-05, share-fixes lane)
+
+The UX pass (`docs/research/messages-ux-pass-rest.md`) found three Share sheet bugs and two
+Site Comments gaps.
+- **Every pick is sent or not, whole, and on its own.** `ShareSession.send` returns a
+  `ShareResult` (sent picks, failed picks with a `ShareFailure`) instead of throwing at the first
+  failure. Each record is still written by durable rename, so a failed pick leaves nothing
+  behind, and the sheet says done only after every record that went is durable.
+- **Three causes, each in its words:** signed out (or another account) since the sheet opened;
+  the conversation left the trust snapshot since then (read again right before writing; an
+  unreadable snapshot decides nothing, the app's import checks every record); the record could
+  not be written (a full phone, most often).
+- **Offline is not a failure here.** The extension never goes online in phase 1: the record
+  waits and the app sends it, so an offline Send succeeds with the usual line.
+- **After a partial send the sheet stays open** with a line above the link; a pick that can be
+  tried again stays picked, a gone chat leaves the list, the sent ones are not sent again. When
+  nothing is left to try and something went, that line is the outcome and the sheet closes
+  after 4 s (`ShareChoices.outcomeHoldMs`).
+- **A failed Save for Later says so** and offers Save for Later again.
+- **The post limit's wait counts down** once a second (`TimelineView`), from the end time the
+  model keeps (`limitEnds`). A clock time ("at 12:45") was not needed.
+- **Two links to one site** are named apart for VoiceOver by their path's last part as words
+  ("nytimes.com, gift cookies", up to `FixedChoices.commentLinkSpokenWords`), or by their place
+  ("nytimes.com 2") when that part has no letters or is the same. A single link keeps its host.

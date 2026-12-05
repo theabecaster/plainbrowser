@@ -108,7 +108,8 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     /// The shared comment is gone: one line above the thread says so.
     public private(set) var showsGoneNotice = false
     /// Bumped with the comment the list should scroll to (a new post, the shared comment):
-    /// `atTop` puts it at the list's top, else it is brought to the middle.
+    /// `atTop` puts it at the list's top (a comment opened from a card: its first line is never
+    /// above the header, however long it is), else it is brought to the middle.
     public private(set) var scrollTarget: (id: UUID, atTop: Bool, request: Int)?
     public var reporting: SiteComment?
 
@@ -351,7 +352,7 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
             }
         }
         // A shared reply shows with its parent: the parent at the top, the reply right under it.
-        if let (thread, reply) = position(of: id) { scroll(to: reply == nil ? id : threads[thread].id, atTop: reply != nil) }
+        if let (thread, reply) = position(of: id) { scroll(to: reply == nil ? id : threads[thread].id, atTop: true) }
         highlighted = id
         run { [weak self, tintHold] in
             try? await Task.sleep(for: tintHold)

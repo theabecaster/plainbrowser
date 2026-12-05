@@ -60,14 +60,17 @@ the design").
 5. **The composer** is part of the sheet (paper, a hairline), not glass. What its place holds
    follows the account: the field; "Sign In to Comment" in the field's shape; one quiet line
    when paused or banned.
+   A failed post keeps the draft with one line under the field; a limit dims Post until its
+   wait has passed. A like or delete that failed says so in a paper capsule over the list's
+   foot.
 6. **A thread that can't show** is one centered symbol and sentence, as every sheet's empty
    state; Try Again only for a failed read. Off states have no button, no composer.
 7. **Motion** uses values `Motion` already has (the table in `site-comments.md` section 8).
    Haptics: `selection` on a like, `success` when a post or a report is accepted and on Copy
    Text, `failed` when a post fails, `close` on delete; none for opening, expanding or links.
 8. **The card in Messages** is the post card's paper, corner and insets: the host's letter on
-   the site tile and the host, "Site Comments" as its kind (dropped for a long host), the
-   author, three lines of text.
+   the site tile and the host, "Site Comments" as its kind (beside the host, or under it when
+   both do not fit; the host wraps to two lines), the author, three lines of text.
 
 ## Accessibility
 
@@ -82,9 +85,12 @@ the design").
   liked; the sub-thread's button is "2 Replies", value "collapsed" or "expanded"; a pending
   comment reads "Sending"; the counter "30 characters left"; the header "Site Comments,
   nytimes.com" as a heading; the card "Site Comments, <host>, @handle, <text>", a button.
-- Reduce Motion: every move is the 0.2 s crossfade; the heart does not pop; Post and the toast
-  only fade. Reduce Transparency and Increase Contrast: the paper is flat (`Paper`), the toast's
-  glass is opaque (the system's), nothing else is translucent.
+- Reduce Motion: nothing moves. A change that would move rows applies at once inside one 0.2 s
+  crossfade of the sheet; the heart does not pop; Post and the toast only fade.
+- Reduce Transparency and Increase Contrast: the paper is flat (`Paper`); nothing in the sheet
+  is translucent (the toast is a paper capsule, not glass).
+- At the accessibility sizes the comment menu is the system's and scrolls; Try Again sits under
+  a post's failure sentence.
 
 ## Captures
 

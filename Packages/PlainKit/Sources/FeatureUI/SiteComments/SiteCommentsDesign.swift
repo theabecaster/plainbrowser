@@ -160,7 +160,14 @@ public enum SiteCommentsDesignScenario: String, CaseIterable, Sendable {
         case "delete":
             if let own = threads.first(where: { $0.root.isOwn && $0.root.replyCount == 0 }) { model.delete(own.root) }
         case "delete-parent":
-            if let own = threads.first(where: { $0.root.isOwn && $0.root.replyCount > 0 }) { model.delete(own.root) }
+            // Brought into view first, so the capture shows it change.
+            if let own = threads.first(where: { $0.root.isOwn && $0.root.replyCount > 0 }) {
+                model.scroll(to: own.id)
+                Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    model.delete(own.root)
+                }
+            }
         case "off": model.show(.failure(.off(.optedOut)))
         case "report":
             Task { _ = await model.sendReport(first.root, category: .spam, note: "") }

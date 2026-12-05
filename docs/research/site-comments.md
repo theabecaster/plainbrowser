@@ -1,7 +1,9 @@
 # Site Comments: research and design
 
 Status: design, draft 2 after three review rounds (2026-12-04), branch `site-comments` (based on `messages`). Planning only,
-nothing built. Owner's ask, 2026-12-04: "Let's call it Site Comments. Specific paths under the
+nothing built, except the interface: section 8 is designed as a Debug-only prototype on fake
+data (branch `comments-design`, `docs/research/site-comments-design.md`), and its sizes, colors
+and motion below are the prototype's. Owner's ask, 2026-12-04: "Let's call it Site Comments. Specific paths under the
 base URL don't get their own space; the base URL gets its own space, and subdomains get their own
 comment space too. It's like a comment list or thread, by base domain. I don't want to make it
 complicated. It's a tiny feature, supported by the same server as Messages." Owner additions the
@@ -313,7 +315,10 @@ again.
   Refusals keep the draft and name the cause with no Try Again: "This comment can't be posted.",
   "Links can be posted after your first week.", "You already posted this.", and for a limit, the
   real wait from `retry_after_s`: "You can post again in 4 min." (seconds under a minute,
-  hours over an hour).
+  hours over an hour). A limit dims Post until its wait has passed, then the line goes; any
+  other line goes when the draft is edited (it was about the words that were refused). Try
+  Again with the same words sends the same comment id, so a post whose answer was lost is never
+  stored twice. At the accessibility sizes Try Again sits under the sentence.
 - **What can act, one predicate per action** (`SiteCommentRules`, used by the buttons, the menu
   and VoiceOver alike): Reply and Like show when signed out (they lead to sign-in) or when signed
   in, not banned, the mode is `on` and the host is `open` or `slow`; otherwise they are left out.
@@ -337,8 +342,10 @@ again.
   elsewhere. VoiceOver reads a link as "Link, nytimes.com" and offers Open as its action. No
   haptic: the tab opening is the answer.
 - **Like and delete failures.** The heart and count, or the deleted row, go back to what they
-  were, and a toast says why in one line ("You're offline.", "Couldn't delete."). No Try Again: the
-  control itself is the retry. No haptic beyond the `selection` already played.
+  were, and a toast says why in one line ("You're offline.", "Couldn't like.", "Couldn't
+  delete."): a lifted paper capsule (`paperCard`, a hairline, a soft shadow; subheadline) over the
+  list's foot, above the composer, for `FixedChoices.toastDuration`. Not glass: over the sheet's
+  own paper glass has nothing to show. No Try Again: the control itself is the retry. No haptic beyond the `selection` already played.
 - **Signed out.** Reply, Like and Report stay visible (they are what the thread offers); a tap
   opens the Passport screen. After sign-in the sheet returns as it was: Like is done once, Reply
   focuses the field with its target, Report opens its categories. If the sign-in is cancelled,
@@ -352,15 +359,15 @@ again.
 |---|---|---|
 | Sheet opens | The system's sheet | None (a sheet opening plays nothing) |
 | Rows arrive | Fade in where they stand, `Motion.suggestionFade` (0.12 s, linear), as the address bar's rows; no stagger | None |
-| Post | The list makes room (`Motion.reflow`) and the new comment is at the top (its sub-thread for a reply) from the first frame, at 60 % with "Posting…" where its age will be, until the server answers; then full, `Motion.quick` | `success` when the server accepts (an outcome after a wait); `failed` with the post failures above |
+| Post | The list makes room (`Motion.reflow`) and the new comment is uncovered in it, at the top (its sub-thread for a reply), at 60 % with "Posting…" where its age will be, until the server answers; then full, `Motion.quick` | `success` when the server accepts (an outcome after a wait); `failed` with the post failures above |
 | Like | The heart fills at once and pops: to 1.22 in 0.08 s, back on `Motion.cardReturn`'s spring (0.32 s, bounce 0.12); the count rolls (`contentTransition(.numericText())`). Unlike: no pop | `selection` (a state changed in place) |
-| Expand, collapse replies | The list makes or closes room, `Motion.reflow` (`.snappy(0.3)`); the button's text crossfades | None |
-| Delete own | A row that goes: the list closes over it, `Motion.reflow`; a root with replies crossfades in place to "Deleted comment" (`Motion.crossfadeDuration`) and its replies stay | `close` |
+| Expand, collapse replies | The list makes or closes room, `Motion.reflow` (`.snappy(0.3)`), and the sub-thread is uncovered from its top edge (covered from its bottom) on the same animation, so no row's words show through another's; the button's text crossfades | None |
+| Delete own | A row that goes: the list closes over it (the row is covered from its bottom edge as the rows under it rise), `Motion.reflow`; a root with replies crossfades in place to "Deleted comment" (`Motion.crossfadeDuration`) and its replies stay | `close` |
 | Report sent | After the server accepts it, the report sheet closes and the list closes over the comment (`Motion.reflow`) | `success`, with the collapse |
 | Post and the reply capsule coming and going, the counter | `Motion.quick`, fade (Post also grows from 60 %) | None |
 | A state replacing another (a thread that turned off, a retry) | The old state fades out (`Motion.stepFadeOut`, 0.08 s), then the new one in (`Motion.suggestionFade`): two states' words never show at once, as the import screen's steps | None |
 | Opening at a shared comment | Scrolls to it; its ground holds the accent at 12 % for 1 s, then fades `.easeInOut(Motion.crossfadeDuration)` | None |
-| Reduce Motion | Every move becomes the `.easeInOut(0.2)` crossfade (`Motion.crossfadeDuration`); no pop; the tint holds and fades the same way | Unchanged |
+| Reduce Motion | Nothing moves: a change that would move rows (room made or closed, Post arriving, the heart) applies at once inside one crossfade of the sheet (`Motion.crossfadeDuration`, as `Motion.crossfade`); no pop; the tint holds and fades the same way | Unchanged |
 
 Every value is one `Motion` already has (design, 2026-12-04): Site Comments adds none.
 
@@ -387,6 +394,11 @@ Every string, all new:
 | Menu | "Reply", "Like", "Unlike", "Copy Text", "Send in Messages", "Report", "Block @ana", "Delete" |
 | Link menu | Plain's existing link items: "Open in New Tab", "Open in Private Tab", "Copy Link", "Share" |
 | Report categories | Moderation §3's five, unchanged |
+| Composer, more | "Posting…" (the field, and a pending comment's age), "Post", "Cancel Reply" (VoiceOver) |
+| Sub-thread, shared reply | "1 More Reply", "2 More Replies" (above a reply opened from a card) |
+| Report sheet | "Report", "Cancel", "Send", "Add a note (optional)", "Plain reads every report within 24 hours.", "Couldn't send the report." |
+| Banned | "Your account was ended for breaking rule 6." (moderation §7.4) |
+| Toasts | "You're offline.", "Couldn't like.", "Couldn't delete." |
 | Errors | "You're offline.", "Site Comments couldn't load.", "Couldn't post.", "Comments are off for this site.", "Site Comments are off right now.", "Commenting is paused right now.", "Links can be posted after your first week.", "This comment can't be posted.", "This link can't be posted.", "Only 2 links fit in a comment.", "You already posted this.", "You can post again in 4 min.", "This comment is no longer here." |
 | Card (in Messages) | the host · `@handle` · the comment's text, up to 3 lines |
 
@@ -414,7 +426,10 @@ first tap.
   card.
 - The recipient's own URL recognizer knows Plain's `/c` path, checks the fragment with section 4's
   rules and a UUID check (anything else is an ordinary link card), and draws a Site Comments card: the
-  host's first letter on Plain's site tile (no favicon fetch), `@handle`, the text up to 3 lines.
+  host's first letter on Plain's site tile (no favicon fetch) and the host, "Site Comments" as
+  the card's kind (footnote, ink secondary: beside the host where both fit, else under it, the
+  host on up to two lines), `@handle`, the text up to 3 lines; the post card's paper, 18 pt
+  corner, hairline and 12 pt insets.
 - A tap opens a child tab loading `https://<host>/` (as any card opens, plan §4) and the Site
   Comments sheet over it at that comment: one `one` request for the id, without an account. A
   shared reply shows under its parent alone, its sub-thread opened to it, with "2 More Replies"

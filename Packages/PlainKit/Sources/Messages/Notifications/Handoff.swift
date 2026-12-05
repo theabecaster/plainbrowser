@@ -267,13 +267,13 @@ public enum ShareTargets {
             switch c.kind {
             case .dm:
                 guard let peer = others.first, others.count == 1, !peer.blocked, peer.keyState != .changed else { return nil }
-                let name = peer.name.isEmpty ? peer.handle : peer.name
+                let name = ShownName.of(name: peer.name, handle: peer.handle)
                 return ShareTarget(
                     id: c.id, title: name, detail: "@" + peer.handle, avatar: peer.avatar ?? c.avatar, isGroup: false,
                     haystack: (name + " " + peer.handle).lowercased()
                 )
             case .group:
-                let names = others.map { $0.name.isEmpty ? $0.handle : $0.name }
+                let names = others.map { ShownName.of(name: $0.name, handle: $0.handle) }
                 let title = c.name ?? (names.isEmpty ? "Group" : names.prefix(3).joined(separator: ", "))
                 return ShareTarget(
                     id: c.id, title: title, detail: "\(c.members.count) people", avatar: c.avatar, isGroup: true,

@@ -41,7 +41,8 @@ final class MessagesServiceModel: MessagesUIModel {
     var me: ChatPerson {
         let account = service.account.account
         let handle = account?.handle ?? ""
-        return ChatPerson(id: account.flatMap { UUID(uuidString: $0.id) } ?? Self.nobody, name: handle, handle: handle)
+        let name = Friend(id: "", handle: handle, name: service.profile.name).shownName
+        return ChatPerson(id: account.flatMap { UUID(uuidString: $0.id) } ?? Self.nobody, name: name, handle: handle)
     }
 
     var conversations: [ChatSummary] {
@@ -282,12 +283,12 @@ final class MessagesServiceModel: MessagesUIModel {
     nonisolated static func string(_ id: UUID) -> String { id.uuidString.lowercased() }
 
     nonisolated static func person(_ friend: Friend) -> ChatPerson {
-        ChatPerson(id: UUID(uuidString: friend.id) ?? nobody, name: friend.name ?? friend.handle, handle: friend.handle)
+        ChatPerson(id: UUID(uuidString: friend.id) ?? nobody, name: friend.shownName, handle: friend.handle)
     }
 
     nonisolated static func person(_ sender: MessageItem.Sender) -> ChatPerson {
         let handle = sender.handle ?? ""
-        return ChatPerson(id: UUID(uuidString: sender.accountID) ?? nobody, name: sender.name ?? handle, handle: handle)
+        return ChatPerson(id: UUID(uuidString: sender.accountID) ?? nobody, name: sender.shownName, handle: handle)
     }
 
     nonisolated static func delivery(_ delivery: MessageItem.Delivery) -> ChatDelivery {

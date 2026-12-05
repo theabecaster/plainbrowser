@@ -289,6 +289,25 @@ public enum ShareTargets {
         return targets.filter { $0.haystack.contains(q) }
     }
 
+    /// What the sheet says after a send that did not go to every pick: what failed and what to
+    /// do, then who it still goes to. Names in full, as VoiceOver reads them.
+    public static func outcome(_ result: ShareResult) -> String {
+        func names(_ targets: [ShareTarget]) -> String { ListFormatter.localizedString(byJoining: targets.map(\.title)) }
+        let gone = result.failed.filter { $0.reason == .conversationGone }.map(\.target)
+        let unsaved = result.failed.filter { $0.reason == .notSaved }.map(\.target)
+        var lines: [String] = []
+        if !gone.isEmpty {
+            lines.append("Couldn't send to \(names(gone)): " + (gone.count == 1 ? "that chat is gone." : "those chats are gone."))
+        }
+        if !unsaved.isEmpty {
+            lines.append("Couldn't save it for \(names(unsaved)). Free up space on your iPhone, then tap Send again.")
+        }
+        if !result.sent.isEmpty {
+            lines.append("It sends to \(names(result.sent)) the next time you open Plain.")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     /// "Send to Ana", "Send to 2" (docs/research/messages-placement.md §4). A person by their first
     /// name; a group by its whole name, since its first word alone names something else.
     public static func sendTitle(_ picked: [ShareTarget]) -> String {
@@ -299,6 +318,43 @@ public enum ShareTargets {
         default: "Send to \(picked.count)"
         }
     }
+}
+
+/// Why a pick was not sent, in the words the sheet uses (docs/decisions.md, "Share sheet: one
+/// outcome per pick"). The extension never goes online, so being offline is not one of them: the
+/// record waits, and the app sends it when it can.
+public enum ShareFailure: Error, Equatable, Sendable {
+    /// Signed out, or another account signed in, since the sheet opened.
+    case signedOut
+    /// The conversation left the snapshot since the sheet opened: deleted, left or removed from.
+    case conversationGone
+    /// The record could not be written (the phone is full, most often). Nothing of it is left.
+    case notSaved
+}
+
+/// What one tap on Send did: each pick is sent or not, whole (its record is written durably or
+/// not at all), and the others are never held back by one that failed.
+public struct ShareResult: Equatable, Sendable {
+    public struct Failed: Equatable, Sendable {
+        public var target: ShareTarget
+        public var reason: ShareFailure
+
+        public init(target: ShareTarget, reason: ShareFailure) {
+            self.target = target
+            self.reason = reason
+        }
+    }
+
+    public var sent: [ShareTarget]
+    public var failed: [Failed]
+
+    public init(sent: [ShareTarget], failed: [Failed]) {
+        self.sent = sent
+        self.failed = failed
+    }
+
+    /// The session ended: nothing was written, and the sheet shows the signed-out state.
+    public var isSignedOut: Bool { sent.isEmpty && !failed.isEmpty && failed.allSatisfy { $0.reason == .signedOut } }
 }
 
 /// What the Share extension does, without its views.
@@ -329,22 +385,43 @@ public struct ShareSession: Sendable {
     }
 
     /// One record per recipient, each durable before this returns; then the app is told. Several
-    /// picks are separate sends and never make a group. Throws when the session ended meanwhile.
-    public func send(_ content: HandoffRecord.Content, to targets: [ShareTarget]) throws {
+    /// picks are separate sends and never make a group. Each pick is written whole or not at all,
+    /// and a pick that fails never stops the others.
+    public func send(_ content: HandoffRecord.Content, to targets: [ShareTarget]) -> ShareResult {
+        let store = HandoffStore(files: environment.files)
+        return send(content, to: targets) { try store.publish($0) }
+    }
+
+    /// `send`, with the write a test can fail.
+    func send(_ content: HandoffRecord.Content, to targets: [ShareTarget], publish: (HandoffRecord) throws -> Void) -> ShareResult {
         // Read again right before writing (protocol §14 "Generations and invalidation").
         // The picks were made under one session; a sign-out or another account since then ends them.
         guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn,
               targets.allSatisfy({ $0.session == session })
-        else { throw HandoffStore.Failure.sessionChanged }
-        let store = HandoffStore(files: environment.files)
+        else { return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: .signedOut) }) }
+        // A conversation that left the snapshot since the sheet opened is gone: a record for it
+        // would wait in the App Group for a conversation the app no longer lists. An unreadable
+        // snapshot decides nothing here: the app checks every record when it imports it.
+        let listed = environment.files.snapshot(secrets: secrets, session: session).map { Set($0.conversations.map(\.id)) }
         let now = UInt64(max(0, Date().timeIntervalSince1970 * 1000))
+        var result = ShareResult(sent: [], failed: [])
         for target in targets {
-            try store.publish(HandoffRecord(
-                clientID: Identifiers.makeClientID(nowMs: now), generation: session.generation, conversationID: target.id,
-                content: content, createdAt: now
-            ))
+            if let listed, !listed.contains(target.id) {
+                result.failed.append(.init(target: target, reason: .conversationGone))
+                continue
+            }
+            do {
+                try publish(HandoffRecord(
+                    clientID: Identifiers.makeClientID(nowMs: now), generation: session.generation, conversationID: target.id,
+                    content: content, createdAt: now
+                ))
+                result.sent.append(target)
+            } catch {
+                result.failed.append(.init(target: target, reason: .notSaved))
+            }
         }
-        DarwinNotification.post(environment.handoffNotification)
+        if !result.sent.isEmpty { DarwinNotification.post(environment.handoffNotification) }
+        return result
     }
 
     public func saveForLater(_ content: HandoffRecord.Content) throws {

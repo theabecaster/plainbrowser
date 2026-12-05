@@ -38,6 +38,8 @@ actor FakeHistory {
     }
 }
 
+// In an extension: declared on the actor, Xcode's iOS build inferred `nonisolated` onto it from
+// the nonisolated protocol and failed ("'nonisolated' on an actor's synchronous initializer").
 extension FakeHistory: HistoryStoring {}
 
 /// History whose next read waits until released, returning what was stored when it started.

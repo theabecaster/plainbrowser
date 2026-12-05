@@ -111,6 +111,10 @@ public enum PassportNotifications {
         }
     }
 
+    /// Runs once notifications are allowed: push registration (msg-push sets it to
+    /// `MessagesPush.registerIfAuthorized`). Until it is set, the system's own registration runs.
+    @MainActor public static var onAuthorized: (@MainActor () -> Void)?
+
     /// The one ask: call after a message was sent, while its conversation is on screen and the
     /// app is active. Does nothing once iOS has an answer. Returns whether they are allowed.
     @MainActor
@@ -122,7 +126,9 @@ public enum PassportNotifications {
             return await state() != .off
         }
         let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-        if granted { UIApplication.shared.registerForRemoteNotifications() }
+        if granted {
+            if let onAuthorized { onAuthorized() } else { UIApplication.shared.registerForRemoteNotifications() }
+        }
         return granted
     }
 }

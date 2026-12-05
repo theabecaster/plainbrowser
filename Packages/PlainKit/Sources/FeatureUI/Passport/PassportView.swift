@@ -1,6 +1,7 @@
 #if os(iOS)
 import BrowserCore
 import DesignSystem
+import ImageIO
 import Messages
 import PerfSignposts
 import PhotosUI

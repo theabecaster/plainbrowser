@@ -3,6 +3,7 @@
 import BrowserCore
 import DesignSystem
 import Messages
+import os
 import PerfSignposts
 import SwiftUI
 import UIKit
@@ -53,7 +54,7 @@ final class ScannerCameraView: UIView {
     }
 
     /// The metadata delegate's state, touched only on the scanner's queue.
-    private final class Reader: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
+    private nonisolated final class Reader: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
         var lastString: String?
         var lastSeen = Date.distantPast
         var handler: (@Sendable (String, AVMetadataMachineReadableCodeObject) -> Void)?
@@ -89,9 +90,11 @@ final class ScannerCameraView: UIView {
         openInterval = Signposts.signposter.beginInterval(Signposts.scannerOpen)
         reader.handler = { [weak self] string, object in
             DispatchQueue.main.async {
-                guard let self else { return }
-                let bounds = (self.preview.transformedMetadataObject(for: object) as? AVMetadataMachineReadableCodeObject)?.bounds
-                self.onCode?(string, bounds)
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let bounds = (self.preview.transformedMetadataObject(for: object) as? AVMetadataMachineReadableCodeObject)?.bounds
+                    self.onCode?(string, bounds)
+                }
             }
         }
     }
@@ -204,7 +207,7 @@ final class ScannerCameraView: UIView {
         applyRotation(coordinator.videoRotationAngleForHorizonLevelPreview)
         rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { [weak self] coordinator, _ in
             let angle = coordinator.videoRotationAngleForHorizonLevelPreview
-            DispatchQueue.main.async { self?.applyRotation(angle) }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.applyRotation(angle) } }
         }
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: AVCaptureSession.didStartRunningNotification, object: session, queue: .main) { [weak self] _ in

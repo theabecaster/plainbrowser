@@ -325,7 +325,7 @@ struct PassportCard: View {
         }
         .frame(width: size.width, height: size.height)
         .onTapGesture { flip() }
-        .gesture(SidewaysPan(onChange: dragged, onEnd: released), isEnabled: !reduceMotion)
+        .gesture(SidewaysPan(onChange: dragged, onEnd: released))
         .onChange(of: showsBack) { _, back in settle(to: back, flicked: false) }
         .onAppear { angle = showsBack ? 180 : 0 }
         .accessibilityElement(children: .ignore)
@@ -356,13 +356,15 @@ struct PassportCard: View {
 
     /// The angle tracks the finger 1:1: a card's width is half a turn.
     private func dragged(_ translation: CGFloat) {
+        // Reduce Motion: the tap only.
+        guard !reduceMotion else { return }
         let start = dragStart ?? angle
         dragStart = start
         let turned = Double(abs(translation) / width) * 180
         angle = max(0, min(180, start < 90 ? turned : 180 - turned))
         // Crossing the quarter turn is felt; coming back over it, lighter.
         let travelled = start < 90 ? angle : 180 - angle
-        latch.update(travelled)?.play()
+        latch.update(CGFloat(travelled))?.play()
     }
 
     /// Past the quarter turn, or a flick toward the other face, commits; else it returns.

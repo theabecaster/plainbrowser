@@ -131,6 +131,32 @@ final class PostFrameCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// A relaunch brings the tab back in its frame, from the stored post: not the full site.
+    func testCapture8FrameComesBackAfterRelaunch() throws {
+        var app = XCUIApplication.isolated()
+        app.launchArguments += [
+            IsolatedApplication.testStoreArgument, "-PlainResetStore", "-PlainIntroSeen", "YES",
+            "-PlainPostFrame", "https://www.instagram.com/p/BJBGjUSDf2T/", "-PlainPostFrameAuthor", "National Geographic",
+        ]
+        app.launch()
+        let frame = app.descendants(matching: .any)["postFrame"].firstMatch
+        XCTAssertTrue(frame.waitForExistence(timeout: 30))
+        pause(6)
+        // Home first: the tabs and the frame are saved as Plain leaves the screen.
+        XCUIDevice.shared.press(.home)
+        pause(3)
+        app.terminate()
+
+        app = XCUIApplication.isolated()
+        app.launchArguments += [IsolatedApplication.testStoreArgument, "-PlainIntroSeen", "YES"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["postFrame"].firstMatch.waitForExistence(timeout: 30), "the frame is the tab's page again")
+        pause(8)
+        shot("frame-after-relaunch")
+        XCTAssertTrue(app.buttons["postFrame.open"].firstMatch.exists)
+        app.terminate()
+    }
+
     // MARK: Pieces
 
     private func launch(_ address: String, author: String?, extra: [String] = []) -> XCUIApplication {

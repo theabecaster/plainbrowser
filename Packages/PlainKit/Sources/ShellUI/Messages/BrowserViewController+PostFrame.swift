@@ -101,6 +101,8 @@ extension BrowserViewController {
         }
         guard TestIsolation.isActive, let address = value(after: "-PlainPostFrame"), let url = URL(string: address) else { return }
         let card = PostCard(url: url, platform: SocialLink(url)?.platform, authorName: value(after: "-PlainPostFrameAuthor"))
+        // The launch's search field and its keyboard close: the post is the screen.
+        if isEditingAddress { endAddressEditing() }
         let tab = session.tabs.newTab(url: Self.postAddress(for: card))
         openPost(card, in: tab)
         show(tab)

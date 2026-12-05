@@ -415,6 +415,9 @@ extension BrowserViewController {
             while ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(50))
                 guard let self, let tab, self.currentTab === tab, cover?.superview != nil else { break }
+                // A post frame says itself when its embed is in (or will not come), also when
+                // that was before the zoom landed.
+                if tab.showsPostFrame, let phase = tab.postFrame?.phase, phase != .loading, phase != .idle { break }
                 if tab.isLoading {
                     sawLoading = true
                     continue

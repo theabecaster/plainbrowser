@@ -488,14 +488,10 @@ an author's delete: safety and removal work in every mode.
 - **Site owners:** a removal request for their host goes through the support address; answered
   within 7 days (owner decision 2) by adding the host to the global opted-out list
   (`comments optout <host> add`).
-- **The opted-out list is global and known to the app ahead of time** (owner, 2026-12-04). The app
-  keeps a copy of `GET /v1/comments/opted-out` (the whole list, fetched at most once a day and only
-  while Site Comments has been opened in the last 30 days; `ETag` makes an unchanged list a 304).
-  With the list, the page sheet's Site Comments row for an opted-out host reads "Off for this
-  site" in the secondary style and opens nothing, so no request names the host. Without a fresh
-  copy, the row works as usual and the server's `opted_out` answer shows "This site's owner turned
-  off Site Comments." in the sheet. The server is the authority either way: it refuses every read
-  and write for a listed host.
+- **The opted-out list is global and lives only on the server** (owner, 2026-12-04). The app keeps
+  no copy. When Site Comments is opened for a listed host, `POST /v1/comments/read` answers
+  `mode: opted_out` and nothing else, and the sheet shows "This site's owner turned off Site
+  Comments." with no button. The server refuses every read and write for a listed host.
 
 ### Before the first public build (in addition to moderation §14)
 
@@ -556,7 +552,6 @@ Delete Account and the ban remove or rewrite the rows explicitly (Transactions).
 
 | Method and path | Session | Body | Answer |
 |---|---|---|---|
-| `GET /v1/comments/opted-out` | none | none | `hosts` (the opted-out list, keys per section 4), `version`; `ETag`, `Cache-Control: public, max-age=86400`. The whole list, so asking for it reveals nothing about what the user browses |
 | `POST /v1/comments/read` | none | `host`, optional `cursor` | `mode` (`open`, `slow`, `off`, `opted_out`, `read_only`, `global_off`; with `opted_out` nothing else is returned), `comments` (30), `next` cursor, and on the first page `index` (base64url, 20-byte records: tag then id, section 5) |
 | `POST /v1/comments/replies` | none | `host`, `parent_id`, optional `cursor` | `replies` (20, oldest first), `next` |
 | `POST /v1/comments/get` | none | `host`, `ids`: exactly 8 distinct comment ids | the live top-level comments of that host among those ids, at most 8 |

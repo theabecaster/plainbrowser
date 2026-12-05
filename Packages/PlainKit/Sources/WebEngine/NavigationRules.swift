@@ -27,6 +27,79 @@ nonisolated enum NavigationRules {
         return .external
     }
 
+    /// How a custom-scheme link is treated (docs/research/app-links.md, 4.3).
+    enum ExternalScheme: Equatable {
+        /// Mail, Messages, phone, FaceTime: a real tap opens them at once.
+        case direct
+        /// Shortcuts: always asks.
+        case alwaysAsk
+        /// Any other app's scheme: asks.
+        case generic
+        /// Android's `intent:`: never handed to iOS; only its http(s) fallback loads.
+        case intent
+        /// Plain's own `plainbrowser:` links: handled inside Plain.
+        case own
+    }
+
+    static func externalScheme(of url: URL) -> ExternalScheme {
+        guard let scheme = url.scheme?.lowercased() else { return .generic }
+        if scheme == "intent" { return .intent }
+        if scheme == ownScheme || scheme.hasPrefix(ownScheme + ".") { return .own }
+        if EngineChoices.directSchemes.contains(scheme) { return .direct }
+        if EngineChoices.alwaysAskSchemes.contains(scheme) { return .alwaysAsk }
+        return .generic
+    }
+
+    /// `plainbrowser`, and `plainbrowser.dev` in Plain Dev (`PlainLink.scheme`).
+    static let ownScheme = "plainbrowser"
+
+    /// The web page an Android `intent:` link falls back to (`S.browser_fallback_url` in its
+    /// fragment), when that is an http or https address with a host. Nil otherwise.
+    static func intentFallback(_ url: URL) -> URL? {
+        guard url.scheme?.lowercased() == "intent" else { return nil }
+        let text = url.absoluteString
+        guard let hash = text.firstIndex(of: "#") else { return nil }
+        let key = "S.browser_fallback_url="
+        for part in text[text.index(after: hash)...].split(separator: ";") where part.hasPrefix(key) {
+            guard let address = String(part.dropFirst(key.count)).removingPercentEncoding,
+                  let fallback = URL(string: address), let scheme = fallback.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https", let host = fallback.host(), !host.isEmpty
+            else { return nil }
+            return fallback
+        }
+        return nil
+    }
+
+    /// What a custom-scheme navigation does.
+    enum ExternalAction: Equatable {
+        /// Open it now, with no question.
+        case open
+        /// "Open this link in another app?" (if the tab's gate and limit allow).
+        case ask
+        /// Load this web page in the tab instead (an `intent:` link's fallback).
+        case load(URL)
+        /// One of Plain's own links: the shell does what it says.
+        case own
+        case ignore
+    }
+
+    /// - Parameter tapped: a real tap started it (`AppLinkRules.isTapped`).
+    static func externalAction(for url: URL, tapped: Bool, isMainFrame: Bool) -> ExternalAction {
+        switch externalScheme(of: url) {
+        case .intent:
+            guard tapped, let fallback = intentFallback(url) else { return .ignore }
+            return .load(fallback)
+        case .own:
+            return tapped ? .own : .ignore
+        case .direct:
+            if tapped { return .open }
+            return isMainFrame ? .ask : .ignore
+        case .alwaysAsk, .generic:
+            // An iframe can't raise an app prompt without a tap.
+            return tapped || isMainFrame ? .ask : .ignore
+        }
+    }
+
     /// An `http://` address WebKit's HTTPS-first try can't help: a local or private host (an IP
     /// address, `localhost`, `.local`, `.localhost`, `.internal`, `.home.arpa`, or a one-word
     /// intranet name), or an explicit port other than 80. None of these has a public certificate,

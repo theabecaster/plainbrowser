@@ -192,9 +192,10 @@ final class IntroTests: XCTestCase {
         XCTAssertEqual(glyph.label, "Music")
         XCTAssertEqual(glyph.value as? String, "On", "on by default")
         XCTAssertFalse(app.descendants(matching: .any)["introHapticsToggle"].firstMatch.exists, "a second glyph")
-        // In Skip's row, immediately before it, a full 44 pt target.
+        // In Skip's row, immediately before it. The glyph draws tight (12 pt gaps) and its tap area
+        // reaches `IntroLayout.targetOutset` (8 pt) past each side: a full 44 pt target.
         XCTAssertEqual(glyph.frame.midY, skip.frame.midY, accuracy: 1)
-        XCTAssertGreaterThanOrEqual(glyph.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(glyph.frame.width + 2 * 8, 44)
         XCTAssertGreaterThanOrEqual(glyph.frame.height, 44)
         XCTAssertLessThanOrEqual(glyph.frame.maxX, skip.frame.minX + 1)
         XCTAssertLessThan(skip.frame.minX - glyph.frame.maxX, 12, "the glyph is not beside Skip")

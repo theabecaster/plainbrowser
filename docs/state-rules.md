@@ -486,6 +486,26 @@ Appearance setting. Every icon looks the same on a light and a dark Home Screen,
 does too: it is the picture in the icon picker. The intro's mark wears the same icon's colors,
 and the icon picked on the intro's icon step from then on.
 
+### Screens with music: the haptic music's glyph (2026-12-04)
+
+The first-run intro, the update intros and Passport's sign-up play the soundtrack, and it is also
+felt (docs/research/intro-haptics.md). One glyph turns the feel off and on
+(`HapticMusicToggle`; `apple.haptics.and.music.note`, with a slash when off).
+
+| State | The glyph | Why |
+|---|---|---|
+| A screen with music, on a phone with a Taptic Engine | Shown from the first step after the splash to the end: in the top row immediately before Skip (alone at the trailing edge where there is no Skip; in Passport's header before its close control). White on the dawn's sky, ink on paper | It acts on this screen only, so it lives here and not in Settings |
+| No Taptic Engine (every iPad, the simulator) | Not shown | Nothing to turn off |
+| Low Power Mode, or the phone is hot (thermal state serious or critical) | Not shown; the haptic music is off. Both come back by themselves | The user asked the phone to save power; decorative haptics are the first thing to drop |
+| The user's own audio is playing, or a page is playing sound | Not shown for the rest of that run | The soundtrack is silent for them, and a rhythm in the hand against another song is two songs at once |
+| The haptic engine failed twice in a run | Not shown for the rest of that run | The intro matters more |
+| Typing a handle (Passport), the keyboard up, a sheet of Plain's over the step, Plain not active, a slide held past 40 s | Shown, in its state; the haptic music is quiet and comes back by itself | Hiding it would make it jump on and off within one screen |
+| VoiceOver | Shown: a toggle button, "Haptic Music", "On" or "Off". The haptic music plays (the sound does not) | A felt rhythm does not compete with speech |
+| Off (the slash) | Stays off on every later step, update intro and Passport visit, and after a relaunch, until it is tapped again | One remembered choice (`FixedChoices.introHapticsOffKey`), on by default |
+
+Tapping it plays no haptic of its own: the answer is in the hand. It never moves Skip: the spacer
+before it takes the room.
+
 ### Tab gallery (Gallery mode, reachable with a card to show: `others ≥ 1`, or a page on screen)
 
 | Control | Rule | Why |

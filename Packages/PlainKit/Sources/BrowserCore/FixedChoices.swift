@@ -38,7 +38,9 @@ public enum FixedChoices {
     public static let cosmeticBlocklist = "blocklist-02"
     /// HTTPS is always tried first; nobody wants plain HTTP when HTTPS works.
     public static let httpsUpgradeAlwaysOn = true
-    /// Haptics follow the iOS system setting, so there is no second switch to find.
+    /// Haptics follow the iOS system setting, so there is no second switch to find. The one
+    /// exception is the intro's haptic music (`introHaptics…` below), decorative and with its own
+    /// glyph on the screens it plays on.
     public static let hapticsFollowSystem = true
     /// Text size follows Dynamic Type, which people already set once for every app.
     public static let textFollowsDynamicType = true

@@ -197,7 +197,13 @@ public final class HapticCompanion {
                 Task { @MainActor in self?.onLog?(line) }
             }
         }
-        let backend = backend ?? (mode == .fake ? HapticBackend.recording(HapticRecording(log: log)) : HapticBackend.engine(log: log))
+        var made = mode == .fake ? HapticBackend.recording(HapticRecording(log: log)) : HapticBackend.engine(log: log)
+        #if canImport(UIKit)
+        // The recorder stands in for a Taptic Engine only where a device has one: an iPad in a
+        // UI test shows no glyph, as a real one.
+        if mode == .fake, UIDevice.current.userInterfaceIdiom != .phone { made.supportsHaptics = { false } }
+        #endif
+        let backend = backend ?? made
         let player = HapticCompanionPlayer(backend: backend, inbox: continuation) { [weak self] canPlay in
             Task { @MainActor in
                 self?.canPlay = canPlay

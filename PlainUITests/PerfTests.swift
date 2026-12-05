@@ -56,7 +56,8 @@ final class PerfTests: XCTestCase {
 
     // MARK: The reference (not budgeted)
 
-    /// The first-run intro with its soundtrack running (the whole engine, output at zero): the
+    /// The first-run intro with its soundtrack running (the whole engine, output at zero) and its
+    /// haptic companion (docs/research/intro-haptics.md): the
     /// first frame, the splash and the step changes keep their timings with the music on. Not in
     /// the gate's plan: the intro shows by argument in Debug builds only. Run by hand for an A/B
     /// against a build without the soundtrack (docs/research/intro-sound.md §8).
@@ -67,7 +68,9 @@ final class PerfTests: XCTestCase {
         }
         measure(metrics: metrics, options: options) {
             let app = XCUIApplication.isolated()
-            app.launchArguments += ["-PlainShowIntro", "-PlainAlternateIcons", "on", "-PlainSoundtrack", "silent"]
+            // The haptic companion runs too, with a recorder in place of the Taptic Engine (the
+            // simulator has none): its rules, its patterns and the glyph are in the numbers.
+            app.launchArguments += ["-PlainShowIntro", "-PlainAlternateIcons", "on", "-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake"]
             app.launch()
             // Two step changes with the music playing: promise to inside, inside to icon.
             for step in ["inside", "icon"] {

@@ -44,9 +44,10 @@ public final class IntroViewController: UIViewController {
     private var aiCheck: Task<Void, Never>?
     private var foregroundObserver: (any NSObjectProtocol)?
     private var defaultBrowserObserver: (any NSObjectProtocol)?
-    /// The intro's music (docs/research/intro-sound.md). It follows the steps; nothing here
-    /// waits for it. Released without an end (the scene going away), it is cut.
-    private var music: SoundtrackRun?
+    /// The intro's music, heard and felt (docs/research/intro-sound.md, intro-haptics.md). It
+    /// follows the steps; nothing here waits for it. Released without an end (the scene going
+    /// away), it is cut.
+    private var music: IntroMusicRun?
 
     /// - Parameter aiAvailability: the model's availability, read once before the first step
     ///   (it decides whether the Browse for Me step shows) and again while that step needs it.
@@ -235,8 +236,9 @@ public final class IntroViewController: UIViewController {
     @objc private func firstFrameDidCommit(_ link: CADisplayLink) {
         link.invalidate()
         firstFrameCommitted = true
-        // The first frame is out: the music's files open now, off the main thread.
-        Soundtrack.shared.prepare()
+        // The first frame is out: the music's files open now, off the main thread, and whether
+        // this phone can play the haptic music is known before the first step.
+        IntroMusic.prepare()
         if !waitsForLaunchSplash { playSplash() }
     }
 
@@ -260,7 +262,7 @@ public final class IntroViewController: UIViewController {
         isSplashing = true
         splashInterval = Signposts.signposter.beginAnimationInterval(Signposts.introSplash)
         // One guitar fades in as the mark assembles. The splash never waits for it.
-        music = Soundtrack.shared.begin(.splash)
+        music = IntroMusic.begin(.splash)
         mark.isHidden = false
         mark.assemble(onLanded: { Haptic.tap.play() }, completion: { [weak self] in
             // Held: only a tap ends the splash (`holdsSplash`).

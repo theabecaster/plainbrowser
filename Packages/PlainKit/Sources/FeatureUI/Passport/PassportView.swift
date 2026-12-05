@@ -130,7 +130,8 @@ struct PassportHomeView: View {
                             showsBack: $showsBack, tilt: tilt
                         )
                     }
-                    if let scan = home.scan {
+                    // My Code shows the same row while it is up: one scan, one row.
+                    if let scan = home.scan, !coordinator.showsMyCode {
                         ScanRow(scan: scan, home: home).frame(width: cardWidth)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 12)))
                     }
@@ -157,9 +158,9 @@ struct PassportHomeView: View {
                 NavigationLink(value: PassportCoordinator.Route.profile) {
                     HStack(spacing: Spacing.m) {
                         PassportAvatar(photo: coordinator.service.profile.photoJPEG, name: displayName, size: 44)
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: Spacing.xs) {
                             Text(coordinator.service.profile.name.isEmpty ? "Name and Photo" : coordinator.service.profile.name)
-                            Text("Friends see this.").font(.footnote).foregroundStyle(.secondary)
+                            Text("Friends see this.").font(.footnote).foregroundStyle(Style.inkSecondary)
                         }
                     }
                 }
@@ -237,7 +238,7 @@ struct PassportHomeView: View {
                     Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
                 }
             } footer: {
-                if let line = home.leaveLine { Text(line).foregroundStyle(.secondary) }
+                if let line = home.leaveLine { Text(line).foregroundStyle(Style.inkSecondary) }
             }
             .paperRows()
             .disabled(home.leaving != nil)
@@ -512,7 +513,7 @@ struct AddFriendView: View {
 
             Section {
                 HStack(spacing: 2) {
-                    Text("@").foregroundStyle(.secondary)
+                    Text("@").foregroundStyle(Style.inkSecondary)
                     TextField("handle", text: $handle)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -573,7 +574,7 @@ struct AddFriendView: View {
                 .accessibilityIdentifier("addFriendInvite")
             } footer: {
                 if let footer = home.inviteFooter() {
-                    Text(footer).foregroundStyle(.secondary).transition(.opacity)
+                    Text(footer).foregroundStyle(Style.inkSecondary).transition(.opacity)
                 }
             }
             .paperRows()
@@ -626,13 +627,13 @@ struct RequestsView: View {
                         VStack(alignment: .leading, spacing: Spacing.s) {
                             HStack(spacing: Spacing.m) {
                                 PassportAvatar(photo: nil, name: request.from.name ?? request.from.handle, size: 40)
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: Spacing.xs) {
                                     Text(request.from.name ?? "@" + request.from.handle).font(.body.weight(.semibold))
-                                    if request.from.name != nil { Text("@" + request.from.handle).font(.footnote).foregroundStyle(.secondary) }
+                                    if request.from.name != nil { Text("@" + request.from.handle).font(.footnote).foregroundStyle(Style.inkSecondary) }
                                 }
                             }
                             if let preview = request.preview, !preview.isEmpty {
-                                Text(preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+                                Text(preview).font(.subheadline).foregroundStyle(Style.inkSecondary).lineLimit(3)
                             }
                             HStack(spacing: Spacing.m) {
                                 Button("Delete") { Task { await coordinator.home.delete(request) } }
@@ -716,7 +717,7 @@ struct ProfileEditView: View {
                     }
                     .accessibilityIdentifier("profileName")
             } footer: {
-                if let line = coordinator.home.profileFailure?.line { Text(line).foregroundStyle(.secondary) }
+                if let line = coordinator.home.profileFailure?.line { Text(line).foregroundStyle(Style.inkSecondary) }
             }
             .paperRows()
         }

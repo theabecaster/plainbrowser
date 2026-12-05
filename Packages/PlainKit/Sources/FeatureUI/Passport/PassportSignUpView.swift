@@ -32,11 +32,7 @@ extension View {
     /// The one main button of a Passport screen: the accent, a step deeper so its white label
     /// holds 4.5:1 (the intro's main button color), at the large control size.
     func passportMainButton() -> some View {
-        buttonStyle(.borderedProminent)
-            .tint(IntroStyle.action)
-            .foregroundStyle(.white)
-            .controlSize(.large)
-            .buttonBorderShape(.capsule)
+        modifier(PassportMainButton())
     }
 
     /// A second button of the same size beside it.
@@ -63,7 +59,7 @@ struct PassportLine: View {
     var body: some View {
         Text(text ?? " ")
             .font(.footnote)
-            .foregroundStyle(isProblem ? Style.destructive : Style.inkSecondary)
+            .foregroundStyle(isProblem ? problemInk : Style.inkSecondary)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             .opacity(text == nil ? 0 : 1)
@@ -71,6 +67,27 @@ struct PassportLine: View {
             .accessibilityHidden(text == nil)
     }
 }
+
+/// The main button's look. Disabled, its label takes the supporting ink: white on the muted
+/// fill cannot be read.
+private struct PassportMainButton: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        content
+            .buttonStyle(.borderedProminent)
+            .tint(IntroStyle.action)
+            .foregroundStyle(isEnabled ? Color.white : Style.inkSecondary)
+            .controlSize(.large)
+            .buttonBorderShape(.capsule)
+    }
+}
+
+/// A problem's words on paper: system red is 3.6:1 on the paper in light, so the light value is
+/// a step deeper (6:1). The ring and the symbol keep the system red.
+private let problemInk = Color(uiColor: UIColor { traits in
+    traits.userInterfaceStyle == .dark ? .systemRed : UIColor(red: 0.72, green: 0.11, blue: 0.10, alpha: 1)
+})
 
 // MARK: - Sign up
 
@@ -170,7 +187,8 @@ struct PassportSignUpView: View {
     private var face: PassportCardFace {
         switch flow.stage {
         case .handle:
-            return PassportCardFace(handle: flow.handleText, isWriting: true)
+            // The field below holds the caret; the card only shows what is written.
+            return PassportCardFace(handle: flow.handleText)
         case .print:
             let handle = flow.account?.handle ?? flow.handleText
             var face = PassportCardFace(handle: String(handle.prefix(print.typed)), stamp: print.stamp, isWriting: !print.showsDetails)
@@ -315,7 +333,8 @@ struct PassportSignUpView: View {
                 .disabled(!flow.canSetHandle)
                 .accessibilityIdentifier("passportHandleContinue")
             case .print:
-                Button { flow.finishPrint() } label: { PassportButtonLabel(title: "Done") }
+                // "Continue", not a second "Done": the header's Done closes the Passport, this goes on to it.
+                Button { flow.finishPrint() } label: { PassportButtonLabel(title: "Continue") }
                     .passportMainButton()
                     .accessibilityIdentifier("passportPrintDone")
             default:

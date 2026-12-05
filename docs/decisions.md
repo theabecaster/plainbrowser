@@ -7925,3 +7925,27 @@ wrappers over `Packages/PlainKit/Sources/Messages/Notifications/`. Specs:
 - Fixed values: `NotificationChoices`, `ShareChoices`, `ShareTargets.recentsLimit`,
   `HandoffStore`'s lifetimes, each with its reason in place.
 
+
+## Messages engine: groups and what the extensions read (2026-12-05, msg-core lane)
+
+- **Groups on the seam** (`MessagesService+Groups.swift`): create with a name and members, add,
+  remove, make or unmake an admin, leave, rename. Each membership change is one signed commit;
+  one that loses a race is built again on the new state, once. The name is a `group_meta`
+  control message tied to the commit it follows; a group without a name shows its members.
+- **A group request is from the person who added this account** (the creator, or the actor of
+  the commit that added it), kept in `conversation.added_by_contact_id` (`m3.groups`). Deleting
+  a group request leaves the group. Leaving removes the group from this device.
+- **Queue batches are processed one at a time**, in arrival order: the stream and a queue page
+  no longer interleave on the engine's suspension points.
+- **A message and its outbox row commit in one transaction**, under an id the caller gives.
+  That is the Share extension's import (`HandoffOutbox`, storage S6.21): idempotent by client
+  id against the messages and the replay records. A card with a picture is queued at once and
+  held up to `FixedChoices.messagesCardUploadWait` for the upload; after that it goes without.
+- **The session file and the trust snapshot** (storage S11.6, protocol §14) are written by the
+  engine into the App Group: the session file at enrollment, at launch and at sign-out (the
+  generation grows only when the state changes); the snapshot whenever the trust generation
+  moved, conversations most recently active first, then the Darwin notification. Avatars are
+  not written: phase 1 keeps no profile photos. Sign Out deletes the snapshot.
+- **`MessagesService.live` uses the extensions' Keychain configuration**
+  (`MessagesSharedEnvironment`), so the token, the device key and the push secret are the same
+  items the extensions read.

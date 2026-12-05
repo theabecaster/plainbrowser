@@ -390,7 +390,8 @@ extension MessagesService {
     @discardableResult
     public func importHandoff(environment: MessagesSharedEnvironment, outbox: (any HandoffOutbox)? = nil) async -> Int {
         guard case .ready = account, let session = MessagesSessionFile.read(environment.files.session), session.signedIn else { return 0 }
-        let outbox: any HandoffOutbox = outbox ?? ServiceHandoffOutbox(service: self)
+        // The engine imports under the record's own id, durably; the fixtures have no outbox.
+        let outbox: any HandoffOutbox = outbox ?? (backend as? any HandoffOutbox) ?? ServiceHandoffOutbox(service: self)
         return await HandoffStore(files: environment.files).importAll(
             generation: session.generation, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000))
         ) { record in

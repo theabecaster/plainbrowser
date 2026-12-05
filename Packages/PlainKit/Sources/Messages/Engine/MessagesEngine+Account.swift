@@ -381,6 +381,7 @@ extension MessagesEngine {
         saveSession()
         emitAccount()
         emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: head.list.accountKey)))
+        writeSessionFile(signedIn: true)
         await afterEnrollment()
         await publishAll()
     }
@@ -468,13 +469,7 @@ extension MessagesEngine {
         self.pushToken = (pushToken, sandbox)
         guard session?.enrolled == true, let token else { return }
         // The push secret keys the conversation references in push payloads (protocol §4).
-        var secret = (try? config.secrets.read(.pushSecret)).flatMap { $0 }
-        if secret == nil {
-            let made = Crypto.random32()
-            try? config.secrets.write(.pushSecret, made)
-            secret = made
-        }
-        guard let secret else { return }
+        guard let secret = try? PushSecret.ensure(in: config.secrets) else { return }
         do {
             try await api.run(
                 "PUT", "/v1/devices/me/push", token: token,
@@ -532,6 +527,7 @@ extension MessagesEngine {
         liveCodes = []
         signupTicket = nil
         saveSession()
+        writeSessionFile(signedIn: false)
         emitAccount()
         emit(.codeFingerprint(nil))
         emit(.profile(MessagesProfile()))

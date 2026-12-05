@@ -63,12 +63,14 @@ struct TestDevice: Sendable {
 
     static func make(
         transport: any MessagesTransport, baseURL: URL, secret: String?, secrets: InMemorySecretStore = InMemorySecretStore(),
-        directory: URL? = nil, sleep: (@Sendable (TimeInterval) async -> Void)? = nil, now: (@Sendable () -> UInt64)? = nil
+        directory: URL? = nil, sleep: (@Sendable (TimeInterval) async -> Void)? = nil, now: (@Sendable () -> UInt64)? = nil,
+        shared: MessagesSharedFiles? = nil
     ) async -> TestDevice {
         var config = MessagesEngineConfiguration(
             server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: secrets, transport: transport, devAuthSecret: secret
         )
         config.baseURL = baseURL
+        config.shared = shared
         if let sleep { config.sleep = sleep }
         if let now { config.now = now }
         let engine = MessagesEngine(config)
@@ -123,7 +125,7 @@ struct Pair {
 
     static let base = URL(string: "https://fake.invalid")!
 
-    static func make(activate: Bool = true) async throws -> Pair {
+    static func make(activate: Bool = true, shared: MessagesSharedFiles? = nil) async throws -> Pair {
         let server = FakeServer()
         let sleeps = Sleeps()
         let clock = TestClock()
@@ -133,7 +135,7 @@ struct Pair {
             clock.advance(seconds)
             try? await Task.sleep(for: .milliseconds(5))
         }
-        let ana = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: { clock.now })
+        let ana = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: { clock.now }, shared: shared)
         let ben = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: { clock.now })
         try await ana.signUp(name: "ana", handle: "ana")
         try await ben.signUp(name: "ben", handle: "ben")

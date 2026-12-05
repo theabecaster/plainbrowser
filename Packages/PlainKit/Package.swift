@@ -162,7 +162,8 @@ let package = Package(
             name: "FeatureUI",
             // BrowserImport: the import screen reads the picked files and runs the import.
             // Soundtrack: the intro's music.
-            dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport", "Soundtrack"],
+            // Messages: the engine seam (`MessagesService`) the Messages screens and their safety read.
+            dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport", "Soundtrack", "Messages"],
             // The app icon colorways' previews for the icon picker (Brand/tools/icon_previews.sh).
             // Read only when the intro or Settings > App Icon shows them.
             resources: [.copy("Resources/AppIcons")],

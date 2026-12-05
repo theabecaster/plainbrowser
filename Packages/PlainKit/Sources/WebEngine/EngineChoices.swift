@@ -115,6 +115,39 @@ nonisolated public enum EngineChoices {
     public static let externalAppLimit = 2
     public static let externalAppWindow: Duration = .seconds(10)
 
+    // MARK: Links that belong to an app (docs/research/app-links.md, section 6)
+
+    /// How long a link from another app waits for iOS to say whether an app takes it before its
+    /// tab shows, unloaded. A failure fallback only: in the simulator a "no app" answer took
+    /// 161 ms at worst and an "app opened" answer 385 ms, and a link must never be lost when the
+    /// system never answers.
+    public static let appLinkArrivalWait: Duration = .seconds(3)
+    /// Redirect hops of one outside load that Plain offers to an app. Trackers use one to three
+    /// hops; more is a loop or an ad bounce.
+    public static let appLinkRedirectChecks = 5
+    /// How long a host Plain handed to an app stays in Plain when the link comes back from
+    /// another app (no ping-pong). Long enough for "open in browser" in the app; short enough
+    /// that a later link tries the app again.
+    public static let appLinkReturnWindow: Duration = .seconds(60)
+    /// How recent a real tap (a touch that did not move, Return or Space) must be for a link
+    /// activation to count as tapped. WebKit reports a script's `click()` as a link activation
+    /// too; a navigation a second after the touch is the page's, not the user's.
+    public static let tapWindow: Duration = .seconds(1)
+    /// Finger travel that still counts as a tap, in points: UIKit's own tap allowance. Further
+    /// is a scroll or a drag, which never opens a link.
+    public static let tapSlop: CGFloat = 10
+    /// Schemes a real tap opens at once, with no question: mail, Messages, phone and FaceTime.
+    /// The tap is the intent, a composer can be cancelled, and iOS confirms a call itself (Chrome
+    /// and Firefox do the same).
+    public static let directSchemes: Set<String> = ["mailto", "sms", "tel", "telprompt", "facetime", "facetime-audio"]
+    /// Schemes that always ask, tapped or not: they run automations (Chrome's rule).
+    public static let alwaysAskSchemes: Set<String> = ["shortcuts", "workflow"]
+    /// The load bar's fill while a tab waits for a late app check with nothing loading: WebKit's
+    /// own first step, so the bar reads as "started", as it does when a load begins.
+    public static let heldLoadProgress = 0.1
+    /// Plain's own domain: its links are handled inside Plain, never offered to an app.
+    public static let plainHost = "plainbrowser.com"
+
     // MARK: Crash recovery (docs/plan.md, "Engine rules" 5)
 
     /// Automatic reloads after a web content crash within `crashWindow`. One more crash shows the

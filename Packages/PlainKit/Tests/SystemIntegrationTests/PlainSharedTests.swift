@@ -15,7 +15,10 @@ import Testing
 
     @Test func webLinksOpen() {
         let page = URL(string: "https://example.com")!
-        #expect(PlainLink.command(from: page) == .open(page))
+        // A web link is another app's: it may go to the app that claims it. A Plain link's page is
+        // the user's ask for Plain.
+        #expect(PlainLink.command(from: page) == .open(page, from: .otherApp))
+        #expect(PlainLink.command(from: PlainLink.url(for: .open(page, from: .otherApp))) == .open(page, from: .system))
         #expect(PlainLink.command(from: URL(string: "HTTP://example.com")!) != nil)
     }
 

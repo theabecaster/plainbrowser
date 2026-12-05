@@ -8,7 +8,8 @@ app, with no question and no page flashing first. That covers links arriving fro
 Comments. Links in Site Comments open in a new tab. Custom schemes (`spotify:`) may keep a
 confirmation, as in Safari. Other apps linking into Plain is out of scope.
 
-Status: plan, for the lead's review. Nothing here is built yet.
+Status: built on branch `app-links` (2026-12-04), simulator gates passed; section 12 says what
+was built and what differs from the plan. The device checks in section 9 are open.
 
 ## 1. Bottom line
 
@@ -387,9 +388,19 @@ card's long press (this plan); (B) the app when installed, the frame otherwise.
 6. `tel:` tapped: only iOS's call confirmation. `maps:` and `itms-apps:` tapped in Safari: does
    Safari ask? Match it.
 7. `appLink.check` latency on the Duo with many apps installed.
-8. VoiceOver double tap on a `mailto:` link: opens Mail with no Plain question.
+8. VoiceOver double tap on a `mailto:` link: one Plain question, then Mail (section 12). If
+   the double tap does reach the web view as a touch, it opens at once; either is correct.
 9. "Open in browser" from an app that answers on another host, or after a minute: does it bounce
    back to the app? (The return list is a bounded loop guard, not full parity.)
+10. A hardware keyboard (iPad or the Duo with one): Tab to a `mailto:` link, Return. Mail opens
+    with no Plain question (the recognizer's key path could not be driven in the simulator).
+11. Scroll a page with a flick that starts on a `mailto:` link, and pinch on one: no composer
+    and no question (a scroll or a pinch is not a tap).
+12. A tracker link whose chain passes through an http address that upgrades to https
+    (HTTPS-first): the app still opens, and the extra hop does not show as a delay.
+13. Two windows (iPad or the Duo's inner screen): a link from another app while the other window
+    is in front lands in the window iOS brought forward; closing that window within the
+    3 s wait moves the link to the window left.
 
 ## 10. Implementation plan (next round)
 
@@ -441,3 +452,47 @@ the "tapped" rule and on the device list (check 8).
 
 
 **Owner decision (2026-12-04):** tapping a Messages post card opens Plain's post frame, as the Messages plan says, even when the platform's app is installed. The card's long press offers "Open in <App>". Links that leave the frame try the app first.
+
+## 12. As built (2026-12-04)
+
+Files: `WebEngine/AppLinkRules.swift` (pure rules), `WebEngine/WebViewPool+AppLinks.swift`
+(real taps, redirect window, held tab, custom schemes), `ShellUI/AppLinks.swift`
+(`AppLinkCenter`: the check, the arrival queue, the return list),
+`ShellUI/BrowserViewController+AppLinks.swift` (`open(externalURL:source:)`,
+`openLink(_:from:)`, the engine's questions). Tests: `AppLinkRulesTests`, `AppLinkEngineTests`,
+`AppLinkTests` (UI).
+
+Differences from the plan:
+
+- **Simulator links.** The simulator's default browser is Safari, so `simctl openurl` of a web
+  link never reaches Plain. UI tests hand Plain a link through a Debug-only form of Plain's own
+  link (`plainbrowser://open?url=…&from=app`), which takes the same path as a web link from
+  another app; a cold launch uses `XCUIApplication.open`.
+- **`.chat` takes ids, not a tab.** The conversation is not a tab on `dev`. `openLink` opens a
+  new tab after the one on screen and returns it (`OpenedLink.tab`); the Messages lane makes
+  the conversation its Back target.
+- **A link leaving a post frame** is its own source, `.frameExit(tab:)`.
+- **The tab before.** A tab made for an outside link is added at the end of the list, so when
+  an app takes it Plain shows the tab that was on screen before (remembered per tab in
+  `AppLinkCenter`), not the list neighbour.
+- **Accessibility activation** is "VoiceOver or Switch Control is running and WebKit reports a
+  link activation": their activation has no touch on the web view to see. It counts as tapped
+  for asking only (an iframe may ask, a Cancel does not silence it); a mail or call link then
+  asks instead of opening at once, because a script's click looks the same (code review).
+  Device check 8 now expects one question.
+- **The 3 s wait starts when the link arrives**, not when the check starts, so a scene that
+  never becomes active cannot hold the links after it; a scene that disconnects answers false
+  and the link goes to the window the user is in.
+- **A finger coming down** ends the redirect window (not only a finished tap), and a check that
+  has not reached iOS when its window ends opens nothing.
+- **`intent:` and Plain's own links need a real tap**, also with VoiceOver running (their
+  fallback replaces the page, so an unverified activation does nothing).
+- **Logged, not fixed (review round 2, polish):** a check waiting for a scene that never
+  becomes active keeps its observers until the scene activates or disconnects.
+- **One tap, one direct open.** A real tap is spent when it opens a mail, message or call link,
+  which closes the "script click within a second of a tap" hole for repeats.
+- **`-PlainAppLinkAnswer never`** (Debug) makes the check silent, to test the 3 s fallback.
+- **POST hops** are covered by the unit tests only: a load Plain starts is a GET, so a POST
+  hop inside its navigation cannot be made from a test page.
+
+Added to the owner's at-home list (section 9): checks 10 to 13.

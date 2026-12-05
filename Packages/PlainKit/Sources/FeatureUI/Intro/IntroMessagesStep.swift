@@ -191,9 +191,10 @@ struct MessagesButtons: View {
         ZStack {
             Label(title, systemImage: symbol)
                 .font(.headline)
-                // Wraps at the large sizes rather than cut to "Use a Pass…".
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+                // One line that shrinks to fit at the large sizes, not cut to "Use a Pass…": the
+                // glass capsule keeps its height, so a second line would spill out of it.
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .opacity(model.messagesPending == method ? 0 : 1)
             if model.messagesPending == method {
                 ProgressView().tint(color)

@@ -215,7 +215,7 @@ does not match.
 | `memoryMB` | `testMemoryWithTenTabs`: `XCTMemoryMetric`'s absolute physical footprint of the app process with ten local pages in tabs, after the gallery shows them. WebKit's processes are not counted. |
 | `heavyHitchMsPerS` | `testHeavyPageScrollHitches`: `XCTHitchMetric` while scrolling TestServer `/big` (6,300 elements, 4,000 rules) with Appearance set to Dark, so dark pages darken it. Device only. |
 
-- **Simulator (default):** runs on the `plain-perf-duo` simulator (iPhone Duo; `PLAIN_SIM_PREFIX`
+- **Simulator (default):** trend only since 2026-12-04; the gate is the A/B below. Runs on the `plain-perf-duo` simulator (iPhone Duo; `PLAIN_SIM_PREFIX`
   renames it), shut down afterwards and deleted when the run created it. Fails on a test failure or on a regression of more than 20%
   (`simRegressionTolerance` in `perf/budgets.json`) against the previous `sim` row for the same
   metric. Simulator numbers are not comparable to the device budgets.
@@ -252,6 +252,42 @@ them, with the keyboard-start parts of focus and New Tab, under "report only"
 (docs/research/perf-pass-3.md). Without the variable they skip.
 
 Exit codes: 0 pass, 1 budget breach, regression or test failure, 2 device not ready.
+
+## Perf A/B (the gate while the Duo is away)
+
+Since 2026-12-04 the perf gate before `dev` is `scripts/perf-ab.sh`; `perf-gate.sh --device` runs
+once at the end, in the device pass (`docs/device-matrix.md`). Why and how it decides:
+`docs/research/sim-accuracy.md`.
+
+```sh
+scripts/perf-ab.sh origin/dev                       # HEAD against dev, every simulator metric
+scripts/perf-ab.sh origin/dev HEAD --host macdesk   # pin the test Mac (default auto, picked once)
+scripts/perf-ab.sh origin/dev --tests testLaunch,testKeystrokeToSuggestions --rounds 4
+```
+
+- Run it from this Mac (it only ships trees and waits) or any checkout with both refs; it never
+  measures here or on the device. Commit first: the candidate is a ref, not the working tree.
+- It goes through the shared job queue of the test Mac it picks (`/tmp/plain-sim-{1,2}.lock` and
+  the priority marks, like `plain-remote.zsh`), builds both refs in Release there in
+  `~/plain-lanes/<lane>-ab-<stamp>`, then holds both of that Mac's slots while it measures on one
+  `plain-<lane>-ab-<stamp>` simulator. The lane is `PLAIN_LANE` (default the checkout's folder
+  name). Every step has a time limit, the whole job `simAb.deadlineSeconds` (2.5 h).
+- A full A/B takes 70 to 80 min (about 10 min per round of each build); `--tests` narrows it to
+  what a change can touch (two tests: about 20 min).
+- Rounds alternate the order (base first, then candidate first). Defaults and limits are in
+  `perf/budgets.json` under `simAb`: 3 rounds, up to 8 for inconclusive metrics (their tests
+  only), margin max(slack, 5% of the base), a 95% t interval over the rounds' differences, load
+  under 0.75 per core, at most 40 min
+  waiting for the other slot and 10 min for the load. `PLAIN_AB_WAIT` (seconds, default 3600)
+  bounds the wait for a first slot.
+- Output: a table per metric (base median, candidate median, difference, interval, margin,
+  verdict: better, same, worse or inconclusive), `build/perf-ab/<stamp>/` (report, samples, logs),
+  and two `sim-ab` rows in `docs/perf-log.md` (`--no-log` skips them). It removes its simulator
+  and its folder on the test Mac when it ends.
+- Exit codes: 0 nothing worse, 1 a metric worse or a test the candidate failed and the base passed,
+  2 build or setup failure, 3 the host stayed busy (refused, try again or the other Mac) or the
+  deadline passed, 4 a metric still inconclusive after the last round or a test the base failed.
+  1 and 4 block a merge to `dev`.
 
 ## Simulators
 

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +36,9 @@ type Config struct {
 	LogLevel string
 	// ShutdownGrace is how long in-flight requests get at shutdown.
 	ShutdownGrace time.Duration
+	// GetURL is where GET /get redirects: the public beta link today, the
+	// App Store later. Empty: /get answers 404.
+	GetURL string
 	// DBVolumeBytes is PLAIN_DB_VOLUME_BYTES for the disk check (operations 9.2).
 	DBVolumeBytes int64
 }
@@ -90,6 +94,14 @@ func Load(get Getenv) (Config, error) {
 			errs = append(errs, "PLAIN_DB_VOLUME_BYTES must be a byte count")
 		} else {
 			c.DBVolumeBytes = n
+		}
+	}
+	if v := get("PLAIN_GET_URL"); v != "" {
+		u, err := url.Parse(v)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			errs = append(errs, "PLAIN_GET_URL must be an https URL")
+		} else {
+			c.GetURL = u.String()
 		}
 	}
 	key, err := decodeKey(get("PLAIN_RATE_KEY"))

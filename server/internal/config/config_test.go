@@ -41,6 +41,7 @@ func TestLoadRefusals(t *testing.T) {
 		"PLAIN_DB_MAX_CONNS":     {"PLAIN_DB_MAX_CONNS": "1"},
 		"PLAIN_SHUTDOWN_GRACE_S": {"PLAIN_SHUTDOWN_GRACE_S": "-1"},
 		"PLAIN_DB_VOLUME_BYTES":  {"PLAIN_DB_VOLUME_BYTES": "big"},
+		"PLAIN_GET_URL":          {"PLAIN_GET_URL": "http://example.com/x"},
 	}
 	for want, over := range cases {
 		m := map[string]string{}

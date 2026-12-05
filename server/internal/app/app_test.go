@@ -238,3 +238,33 @@ func (s *syncBuffer) String() string {
 	defer s.mu.Unlock()
 	return s.b.String()
 }
+
+func TestGetRedirect(t *testing.T) {
+	var logs syncBuffer
+	cfg := testConfig(t)
+	cfg.GetURL = "https://example.com/join/abc"
+	a := start(t, cfg, &logs)
+	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, _ := http.NewRequest("GET", "http://"+a.Addr()+"/get?src=SENTINEL55", nil)
+	req.Header.Set("Cookie", "id=SENTINEL55")
+	req.Header.Set("Referer", "https://SENTINEL55.example/")
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 302 || resp.Header.Get("Location") != cfg.GetURL {
+		t.Fatalf("%d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if len(resp.Cookies()) != 0 || resp.Header.Get("Set-Cookie") != "" {
+		t.Fatal("a cookie was set")
+	}
+	if strings.Contains(logs.String(), "SENTINEL55") || !strings.Contains(logs.String(), `"route":"/get"`) {
+		t.Fatalf("log: %s", logs.String())
+	}
+	// Without a configured URL the route does not exist.
+	b := start(t, testConfig(t), nil)
+	if code, _, _ := get(t, c, "http://"+b.Addr()+"/get"); code != 404 {
+		t.Fatalf("unconfigured /get: %d", code)
+	}
+}

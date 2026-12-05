@@ -239,26 +239,55 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-// EmailCodeMessage is the sign-in email (auth §4A): the code first, in the
-// subject and the first line, so iOS offers it above the keyboard; a short
-// body; and the domain-bound last line ("@plainbrowser.com #123456"), the
-// format iOS and browsers read to offer a code only on that domain. domain
-// empty leaves that line out.
+// EmailCodeMessage is the sign-in email (auth §4A), dressed as Plain: the
+// paper ground and ink of the app (DesignSystem Palette.background and
+// Palette.ink, light and dark), Plain's mark from the web host, the code in
+// the serif face, large and spaced. The code leads the subject and the
+// first line, so iOS offers it above the keyboard; the text part ends with
+// the domain-bound line ("@plainbrowser.com #123456"), the format iOS reads
+// to offer a code only on that domain. domain empty leaves the line and the
+// mark out.
 func EmailCodeMessage(to, code, domain string) mail.Message {
 	text := "Your Plain code is " + code + "\n\n" +
-		"Enter it in Plain to continue. It works for 10 minutes.\n\n" +
-		"If you didn't ask for this code, you can ignore this email. No one can sign in without it.\n"
-	html := `<!doctype html><html><body style="margin:0;padding:24px;background:#f6f4ef;font-family:-apple-system,Helvetica,Arial,sans-serif;color:#1c1b19">` +
-		`<p style="margin:0 0 16px;font-size:16px">Your Plain code is</p>` +
-		`<p style="margin:0 0 24px;font-size:34px;font-weight:700;letter-spacing:6px;font-family:Menlo,monospace">` + code + `</p>` +
-		`<p style="margin:0 0 16px;font-size:16px">Enter it in Plain to continue. It works for 10 minutes.</p>` +
-		`<p style="margin:0;font-size:14px;color:#6b6760">If you didn't ask for this code, you can ignore this email. No one can sign in without it.</p>`
+		"It expires in 10 minutes.\n\n" +
+		"If you didn't ask for this, ignore this email.\n\n" +
+		"Plain · plainbrowser.com\n"
 	if domain != "" {
 		text += "\n@" + domain + " #" + code + "\n"
-		html += `<p style="margin:24px 0 0;font-size:12px;color:#8a867e">@` + domain + ` #` + code + `</p>`
 	}
-	html += `</body></html>`
-	return mail.Message{To: to, Subject: code + " is your Plain code", Text: text, HTML: html}
+	return mail.Message{To: to, Subject: code + " is your Plain code", Text: text, HTML: emailCodeHTML(code, domain)}
+}
+
+// emailCodeHTML is table-based and inline-styled for Apple Mail, Gmail and
+// Outlook; the <style> block only adds dark mode where the client reads it.
+// The serif is Apple's New York (ui-serif), Georgia elsewhere; the code's
+// fallbacks skip Georgia (old-style figures) for faces with lining digits.
+// Colors: paper #FFF6E6 and ink #0A2133 by day, the reverse by night; the
+// supporting ink is the ink at 72% (#4E5D68) and 76% (#C6C3BC).
+func emailCodeHTML(code, domain string) string {
+	mark := ""
+	if domain != "" {
+		host := strings.TrimPrefix(domain, "api.")
+		mark = `<tr><td style="padding:0 0 28px 0"><img src="https://` + host + `/brand/mark@2x.png" width="44" height="44" alt="Plain" style="display:block;border:0;border-radius:10px"></td></tr>`
+	}
+	return `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
+		`<meta name="viewport" content="width=device-width,initial-scale=1">` +
+		`<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">` +
+		`<title>Your Plain code</title>` +
+		`<style>@media (prefers-color-scheme: dark){` +
+		`.pl-bg{background:#0A2133!important}.pl-ink{color:#FFF6E6!important}.pl-soft{color:#C6C3BC!important}.pl-rule{border-color:#2A3F52!important}}` +
+		`</style></head>` +
+		`<body class="pl-bg" style="margin:0;padding:0;background:#FFF6E6">` +
+		`<table role="presentation" class="pl-bg" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#FFF6E6">` +
+		`<tr><td align="center" style="padding:40px 24px">` +
+		`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:420px">` +
+		mark +
+		`<tr><td class="pl-ink" style="font-family:ui-serif,'New York',Georgia,'Times New Roman',serif;font-size:22px;line-height:28px;color:#0A2133;padding:0 0 20px 0">Your Plain code</td></tr>` +
+		`<tr><td class="pl-ink" style="font-family:ui-serif,'New York',Charter,'Bitstream Charter','Times New Roman',Times,serif;font-size:44px;line-height:52px;font-weight:bold;letter-spacing:8px;font-variant-numeric:lining-nums tabular-nums;font-feature-settings:'lnum' 1,'tnum' 1;color:#0A2133;padding:0 0 20px 0">` + code + `</td></tr>` +
+		`<tr><td class="pl-soft" style="font-family:-apple-system,'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#4E5D68;padding:0 0 8px 0">It expires in 10 minutes.</td></tr>` +
+		`<tr><td class="pl-soft" style="font-family:-apple-system,'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#4E5D68;padding:0 0 32px 0">If you didn&#8217;t ask for this, ignore this email.</td></tr>` +
+		`<tr><td class="pl-soft pl-rule" style="font-family:-apple-system,'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:#4E5D68;border-top:1px solid #E7DCCB;padding:16px 0 0 0">Plain &#183; plainbrowser.com</td></tr>` +
+		`</table></td></tr></table></body></html>`
 }
 
 type emailFinishRequest struct {

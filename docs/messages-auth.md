@@ -282,12 +282,15 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
 - **Mail:** `PLAIN_MAIL` is `resend` (Resend's API, `PLAIN_RESEND_API_KEY`, from
   `PLAIN_MAIL_FROM`, default `Plain <signin@plainbrowser.com>`), `log` (dev only: the log holds
   the codes) or `off`. Default: `resend` when the key is set, else `log` in dev and `off` in
-  prod. `PLAIN_MAIL=resend` without a key refuses to start. The email (`auth.EmailCodeMessage`, text and simple HTML): subject "123456 is your Plain code";
-  first line "Your Plain code is 123456"; "Enter it in Plain to continue. It works for 10
-  minutes."; "If you didn't ask for this code, you can ignore this email. No one can sign in
-  without it."; and a last line `@plainbrowser.com #123456` (the web host: `dev.plainbrowser.com`
-  on dev), the domain-bound one-time-code format. The code in the subject and first line lets iOS
-  offer it above the keyboard from Mail.
+  prod. `PLAIN_MAIL=resend` without a key refuses to start. The email (`auth.EmailCodeMessage`), dressed as Plain (owner, 2026-12-05): subject "123456 is
+  your Plain code"; HTML on the app's paper (#FFF6E6) in its ink (#0A2133), reversed in dark mode
+  (`prefers-color-scheme`), Plain's mark from the web host (`/brand/mark@2x.png`, 112 px, no other
+  remote content), "Your Plain code" and the code in the serif face (New York, then Georgia) with
+  lining figures, large and spaced; "It expires in 10 minutes."; "If you didn't ask for this,
+  ignore this email."; a quiet footer "Plain · plainbrowser.com". Table-based and inline-styled
+  for Apple Mail, Gmail and Outlook. The text part says the same, the code first, and ends with
+  `@plainbrowser.com #123456` (the web host: `dev.plainbrowser.com` on dev), the domain-bound
+  one-time-code format.
 - **Dev:** `POST /v1/dev/email-code {"secret", "email"}` (dev route and secret, like
   `/v1/auth/dev`) answers `{"code"}`, the last code sent to the address by this process, so tests
   and the simulator can finish without a mailbox.

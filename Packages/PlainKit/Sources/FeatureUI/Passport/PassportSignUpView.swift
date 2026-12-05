@@ -136,6 +136,9 @@ struct PassportSignUpView: View {
                         .padding(.horizontal, Spacing.xl)
                         .padding(.top, isShort ? Spacing.l : Spacing.xl)
                         .passportColumn()
+                    // A form's buttons follow its fields, so the keyboard never puts one over a
+                    // line on a short screen; the offer's stay pinned at the foot.
+                    if !pinsFooter { footer.padding(.top, Spacing.s) }
                     if flow.stage == .print { Spacer(minLength: 0) }
                 }
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .top)
@@ -145,7 +148,7 @@ struct PassportSignUpView: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if pinsFooter { footer } }
         .paperSheet()
         .sheetTitle(title) { leading } trailing: {
             HStack(spacing: 0) {
@@ -177,6 +180,14 @@ struct PassportSignUpView: View {
     private var title: String {
         // The email steps carry their own heading ("Continue with Email", "Check Your Email").
         flow.stage == .handle ? "Your Profile" : ""
+    }
+
+    /// The offer's buttons sit at the foot, in one hand's reach; the forms' follow their fields.
+    private var pinsFooter: Bool {
+        switch flow.stage {
+        case .email, .handle: false
+        default: true
+        }
     }
 
     @ViewBuilder private var leading: some View {

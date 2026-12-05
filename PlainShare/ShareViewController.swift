@@ -47,6 +47,10 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     private let search = UISearchBar()
     let table = UITableView(frame: .zero, style: .plain)
     let status = StatusView()
+    /// What the last Send could not do, above the link, while the sheet stays open for the rest.
+    let notice = NoticeView()
+    /// Save for Later failed: the signed-out state says so and offers it again.
+    private(set) var saveFailed = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -151,7 +155,8 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
             search.leadingAnchor.constraint(equalTo: searchHolder.leadingAnchor, constant: -Spacing.s),
             search.trailingAnchor.constraint(equalTo: searchHolder.trailingAnchor, constant: Spacing.s),
         ])
-        let top = UIStackView(arrangedSubviews: [preview, note, searchHolder])
+        notice.isHidden = true
+        let top = UIStackView(arrangedSubviews: [notice, preview, note, searchHolder])
         top.axis = .vertical
         top.spacing = Spacing.s
         top.isLayoutMarginsRelativeArrangement = true
@@ -234,21 +239,30 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         sendButton.configuration?.title = ShareTargets.sendTitle(picked)
         sendButton.isEnabled = !picked.isEmpty && !sending
         table.allowsSelection = !sending
+        // The full names, which the button's short title may cut.
         sendButton.accessibilityLabel = picked.count > 1
             ? "Send separately to " + ListFormatter.localizedString(byJoining: picked.map(\.title))
-            : nil
+            : picked.first.map { "Send to " + $0.title }
         switch phase {
         case .loading:
             status.show(nil)
+        case .signedOut where saveFailed:
+            status.show(.init(
+                symbol: "exclamationmark.circle", text: "Couldn't save this. Free up space on your iPhone, then try again.",
+                action: ("Save for Later", { [weak self] in self?.saveForLater() })
+            ))
         case .signedOut:
             status.show(.init(
-                symbol: "person.crop.circle", text: "Sign in to Messages in Plain first.",
+                symbol: "person.crop.circle", text: "Open Plain and sign in to Messages to send this.",
                 action: empty ? nil : ("Save for Later", { [weak self] in self?.saveForLater() })
             ))
         case .ready where empty:
             status.show(.init(symbol: "link", text: "Plain can send links and text.", action: nil))
+        case .ready where targets.isEmpty && !notice.isHidden:
+            // Every chat left the list: the failure is the whole story, with Cancel to leave.
+            status.show(.init(symbol: "exclamationmark.circle", text: notice.label.text ?? "", action: nil))
         case .ready where targets.isEmpty:
-            status.show(.init(symbol: "bubble.left.and.bubble.right", text: "No conversations yet. Start one in Plain.", action: nil))
+            status.show(.init(symbol: "bubble.left.and.bubble.right", text: "No conversations yet. Start one in Plain, then share this again.", action: nil))
         case .ready:
             status.show(nil)
         case .done:
@@ -277,47 +291,77 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         let targets = picked
         let outgoing = message
         sendTask = Task { [weak self] in
-            let sent = await Task.detached(priority: .userInitiated) { (try? source.send(outgoing, to: targets)) != nil }.value
+            let result = await Task.detached(priority: .userInitiated) { source.send(outgoing, to: targets) }.value
             Signposts.signposter.endInterval(Signposts.messagesShareSend, interval)
-            guard let self else { return }
-            self.sending = false
-            if sent {
-                self.finish(symbol: "checkmark.circle.fill", text: "Sends when you open Plain")
-            } else {
-                // The session ended while the sheet was open.
-                self.picked = []
-                self.phase = .signedOut
-                self.render()
-            }
+            self?.sending = false
+            self?.show(result)
         }
+    }
+
+    /// The outcome of one Send. Every pick sent: the sheet says so and closes. The session ended:
+    /// the signed-out state. Otherwise the sheet names what failed and why: a pick that can be
+    /// tried again stays picked, a gone chat leaves the list, and the sent ones are not sent again.
+    private func show(_ result: ShareResult) {
+        if result.failed.isEmpty {
+            return finish(symbol: "checkmark.circle.fill", text: "It sends the next time you open Plain.")
+        }
+        if result.isSignedOut {
+            picked = []
+            phase = .signedOut
+            notice.show(nil)
+            return render()
+        }
+        let text = ShareTargets.outcome(result)
+        let gone = Set(result.failed.filter { $0.reason == .conversationGone }.map(\.target.id))
+        picked = result.failed.filter { $0.reason == .notSaved }.map(\.target)
+        if picked.isEmpty, !result.sent.isEmpty {
+            // Nothing left to try again: the outcome stands alone, as a full send's does.
+            return finish(symbol: "exclamationmark.circle.fill", text: text, tinted: false)
+        }
+        targets.removeAll { gone.contains($0.id) }
+        shown.removeAll { gone.contains($0.id) }
+        notice.show(text)
+        table.reloadData()
+        table.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: !UIAccessibility.isReduceMotionEnabled)
+        render()
+        UIAccessibility.post(notification: .announcement, argument: text)
     }
 
     /// The send in flight, for a test to wait on.
     private(set) var sendTask: Task<Void, Never>?
     private var sending = false
 
-    private func saveForLater() {
+    func saveForLater() {
         guard let source, !sending else { return }
         sending = true
         let content = content
         sendTask = Task { [weak self] in
             let saved = await Task.detached(priority: .userInitiated) { (try? source.saveForLater(content)) != nil }.value
-            self?.sending = false
-            if saved { self?.finish(symbol: "tray.and.arrow.down.fill", text: "Saved for later") }
+            guard let self else { return }
+            self.sending = false
+            if saved { return self.finish(symbol: "tray.and.arrow.down.fill", text: "Saved for later") }
+            // The record could not be written; nothing of it is left. Say so, and offer it again.
+            self.saveFailed = true
+            self.render()
+            UIAccessibility.post(notification: .announcement, argument: "Couldn't save this. Free up space on your iPhone, then try again.")
         }
     }
 
     /// Says what happened, once, and closes. It never promises a delivery time.
-    private func finish(symbol: String, text: String) {
+    private func finish(symbol: String, text: String, tinted: Bool = true) {
         phase = .done
         view.endEditing(true)
         table.isHidden = true
         sendButton.isHidden = true
         cancelButton.isHidden = true
-        status.show(.init(symbol: symbol, text: text, action: nil), tinted: true)
+        notice.show(nil)
+        status.show(.init(symbol: symbol, text: text, action: nil), tinted: tinted)
         UIAccessibility.post(notification: .announcement, argument: text)
         Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(ShareChoices.doneHoldMs))
+            let hold = UIAccessibility.isVoiceOverRunning
+                ? tinted ? ShareChoices.doneHoldVoiceOverMs : ShareChoices.outcomeHoldVoiceOverMs
+                : tinted ? ShareChoices.doneHoldMs : ShareChoices.outcomeHoldMs
+            try? await Task.sleep(for: .milliseconds(hold))
             self?.close(true)
         }
     }
@@ -385,7 +429,7 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
 /// What the sheet needs from Messages: `ShareSession` in the extension, a fake in tests.
 protocol ShareSource: Sendable {
     func state() -> ShareSession.State
-    func send(_ content: HandoffRecord.Content, to targets: [ShareTarget]) throws
+    func send(_ content: HandoffRecord.Content, to targets: [ShareTarget]) -> ShareResult
     func saveForLater(_ content: HandoffRecord.Content) throws
     func avatar(named name: String) -> Data?
 }
@@ -396,9 +440,15 @@ extension ShareSession: ShareSource {
 
 /// The values the Share extension fixes.
 enum ShareChoices {
-    /// How long the outcome stays before the sheet closes: long enough to read its five words
-    /// (0.9 s was too short for "Sends when you open Plain": design review, 2026-12-05).
-    static let doneHoldMs = 1600
+    /// How long the outcome stays before the sheet closes: long enough to read its line
+    /// (0.9 s was too short: design review, 2026-12-05; the line grew to say when it sends).
+    static let doneHoldMs = 2200
+    /// A send that reached only some picks: two sentences to read, what failed and who it still goes to.
+    static let outcomeHoldMs = 4000
+    /// The same under VoiceOver: two sentences with full names take longer to hear.
+    static let outcomeHoldVoiceOverMs = 9000
+    /// Under VoiceOver: long enough for the announcement to be heard in full.
+    static let doneHoldVoiceOverMs = 4500
     /// A shared text is cut here (the protocol's text limit is 4,000 scalars; a note may join it).
     static let maxTextScalars = 3000
     static let avatarSize: CGFloat = 40

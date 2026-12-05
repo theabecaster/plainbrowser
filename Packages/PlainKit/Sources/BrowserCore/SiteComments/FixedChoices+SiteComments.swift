@@ -31,6 +31,9 @@ extension FixedChoices {
     public static let commentComposerShare = 0.25
     /// A link shows as its host and this much of its path.
     public static let commentLinkPathLength = 24
+    /// Two links to one site are told apart for VoiceOver by their path's last part, read as
+    /// words, up to this many: enough to name an article, short enough to hear in passing.
+    public static let commentLinkSpokenWords = 6
     /// A comment opened from a card keeps the accent on its ground for this long, at this strength.
     public static let commentSharedTintHold = Duration.seconds(1)
     public static let commentSharedTintOpacity = 0.12

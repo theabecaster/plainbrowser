@@ -317,7 +317,7 @@ import Testing
         model.accountChanged(.banned(rule: nil))
         #expect(model.replyTarget == nil)
         #expect(!model.canReply(ana) && !model.canReport(ana))
-        #expect(SiteCommentsWording.banned(rule: 6) == "Your account was ended for breaking rule 6.")
+        #expect(SiteCommentsWording.banned(rule: 6) == "Your account was closed for breaking a rule: Spam and scams.")
         model.accountChanged(.signedOut)
         #expect(model.offersWriting && model.canReport(ana))
         model.close()
@@ -329,6 +329,46 @@ import Testing
         #expect(SiteCommentsWording.message(SiteCommentsOff.everywhere) == "Site Comments are off right now.")
         #expect(SiteCommentsWording.message(SiteCommentsPostFailure.limited(seconds: 240)) == "You can post again in 4 min.")
         #expect(SiteCommentsWording.message(SiteCommentsPostFailure.limited(seconds: 40)) == "You can post again in 40 s.")
+    }
+
+    @Test func aLimitCountsDownToItsEnd() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        client.postFailure = .limited(seconds: 240)
+        let model = model(client)
+        await model.load()
+        model.draft = "hello"
+        let before = Date()
+        model.post()
+        await until { model.postFailure != nil }
+        let end = model.limitEnds
+        #expect(model.isLimited && !model.canPost)
+        #expect(end.map { abs($0.timeIntervalSince(before) - 240) < 5 } == true)
+        // Answering a comment keeps the limit: Post stays held.
+        model.reply(to: model.threads[0].root)
+        #expect(model.isLimited && !model.canPost)
+        model.close()
+
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let limit = start.addingTimeInterval(240)
+        #expect(SiteCommentsWording.limitLine(until: limit, now: start) == "You can post again in 4 min.")
+        #expect(SiteCommentsWording.limitLine(until: limit, now: start.addingTimeInterval(61)) == "You can post again in 3 min.")
+        #expect(SiteCommentsWording.limitLine(until: limit, now: start.addingTimeInterval(200)) == "You can post again in 40 s.")
+        // Past the end, before Post is back: never "0 s".
+        #expect(SiteCommentsWording.limitLine(until: limit, now: start.addingTimeInterval(241)) == "You can post again in 1 s.")
+    }
+
+    @Test func twoLinksToOneSiteAreSpokenApart() {
+        func names(_ body: String) -> [String] { SiteCommentText.spokenNames(CommentLinks.links(in: body)) }
+        #expect(names("see https://nytimes.com/a/gift-cookies.html and https://example.com") == ["nytimes.com", "example.com"])
+        #expect(names("https://www.nytimes.com/2026/12/04/gift-cookies.html or https://nytimes.com/2026/pie_crust")
+            == ["nytimes.com, gift cookies", "nytimes.com, pie crust"])
+        // No words to tell them apart (ids, the same slug, no path): their place among them.
+        #expect(names("https://nytimes.com/123 https://nytimes.com/456") == ["nytimes.com 1", "nytimes.com 2"])
+        #expect(names("https://nytimes.com https://nytimes.com/cooking https://nytimes.com/x/cooking")
+            == ["nytimes.com 1", "nytimes.com 2", "nytimes.com 3"])
+        #expect(SiteCommentText.spoken("a https://nytimes.com/1 b https://nytimes.com/2")
+            == "a Link, nytimes.com 1 b Link, nytimes.com 2")
     }
 
     @Test func aFreshCommentIsSpokenAsNow() {

@@ -23,9 +23,8 @@ struct SiteCommentReportView: View {
                 Section {
                     VStack(alignment: .leading, spacing: Spacing.xxs) {
                         Text("@\(comment.handle ?? "")").font(.footnote.weight(.semibold))
-                        // Three lines as a preview; whole at the accessibility sizes, where three
-                        // lines are a few words of what is being reported.
-                        Text(comment.body).font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                        // In full: what is reported is checked before Send.
+                        Text(comment.body).font(.subheadline)
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -45,6 +44,9 @@ struct SiteCommentReportView: View {
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(category == item ? .isSelected : [])
                     }
+                } header: {
+                    // Send stays dimmed until a reason is picked: the question says what to do.
+                    Text(String(localized: "Why are you reporting this?"))
                 }
                 .paperRows()
                 Section {

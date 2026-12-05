@@ -333,6 +333,10 @@ func (e *env) count(sql string, args ...any) int {
 
 func (e *env) gateOff() { e.exec(`UPDATE settings SET invite_gate = false`) }
 
+// gateOn turns the invite gate back on: sign-up is open by default
+// (migration 0012), and these tests cover the gate the owner can restore.
+func (e *env) gateOn() { e.exec(`UPDATE settings SET invite_gate = true`) }
+
 // invite mints an owner code.
 func (e *env) invite() string {
 	e.t.Helper()

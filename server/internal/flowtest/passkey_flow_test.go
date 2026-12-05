@@ -77,6 +77,7 @@ func TestV5RegistersV6SignsInEndToEnd(t *testing.T) {
 
 func TestPasskeySignUpAndSignIn(t *testing.T) {
 	e := newEnv(t)
+	e.gateOn()
 	code := e.invite()
 	// The gate asks for the code before any challenge exists.
 	e.want(e.passkeyRegisterBegin("sign_up", "", ""), 403, "invite_required")

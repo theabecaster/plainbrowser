@@ -169,6 +169,12 @@ list removes it; the phone returns as a new device and drops its old entry in it
 | `POST /v1/conversations/{id}/accept` | — | 204. Ends this account's `request` state (§8) |
 | `DELETE /v1/conversations/{id}/request` | — | 204. DM requests only (§8) |
 
+**Names.** A conversation's `kind` is `dm` or `group`. A member's `role` is `member` or `admin`
+(the commit's role 1 and 2, protocol §10). A member's `state`, and the `state` of `GET
+/v1/conversations`, is that account's own state in the conversation: `accepted`, `request` or
+`deleted` (§8; the same strings as the `conversation_state` row, §6). `GET /v1/conversations/{id}`
+also carries `generation` (§8): the current DM request generation, or null.
+
 **Commits.** A commit with `pred_version` 0 creates the conversation: 409 `exists` (with the
 existing version 1 commit) if the id is taken, and a DM's id must be the DM id of its two members
 (protocol §4). Idempotency: the server keeps every applied commit's hash with the hash of its companion
@@ -619,6 +625,19 @@ alerts; 0 otherwise), `apns-topic` (the environment's bundle id).
 | 5xx | `internal`, `unavailable` | any | Retry with the backoff of §6 |
 
 Auth's endpoints answer with auth §10's codes (a malformed body there is `bad_request`).
+
+**Detail members.** The error bodies that carry state name it at the top level, beside `error`
+and `message`. These shapes are the contract (the app's `Wire.ErrorBody` decodes exactly them):
+
+| `error` | Members |
+|---|---|
+| `membership_stale` | `membership_version` (the head's), `commits`: [{`seq`, `commit`, `sig`}] |
+| `devices_changed` | `accounts`: [{`account_id`, `list` {`dl`, `sig`}, `devices`}], one entry per differing account; `devices` as in §4's `GET …/devices` answer |
+| `prekey_stale` | `devices`: [{`device_id`, `dormant`, `prekeys`: [{`pk`, `sig`}]}], the named devices' current prekeys, each entry as in §4's `devices` |
+| `id_reused` | `seq` (the bundle first accepted with this client id) |
+| `version_conflict` | `list` {`dl`, `sig`} (the account's current list) |
+| `exists` | `commit`, `sig` (the conversation's existing version 1 commit) |
+| `rate_limited`, `quota` | `retry_after_s`, and the `Retry-After` header |
 
 **Reseal rule.** A client reseals a bundle only after a 4xx above that proves nothing was accepted
 (every 4xx except `id_reused`). After no answer, a timeout or a 5xx it resends the identical stored

@@ -1,0 +1,331 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/ids"
+)
+
+// Session is an authenticated request's session (auth §7).
+type Session struct {
+	ID          ids.ID
+	Account     ids.ID
+	Device      *ids.ID // nil: unbound
+	AuthMethod  string
+	State       string // the account's state
+	Banned      bool
+	BanRule     int
+	ExpiresAt   time.Time
+	TokenHash   []byte
+	AuthVersion int
+}
+
+// Bound reports whether the session is bound to a device.
+func (s *Session) Bound() bool { return s.Device != nil }
+
+// bearer returns SHA-256 of the 32 token bytes of the Authorization
+// header, or nil when the header is missing or not a 43-character
+// base64url token.
+func bearer(r *http.Request) []byte {
+	h := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if !strings.HasPrefix(h, prefix) {
+		return nil
+	}
+	tok := h[len(prefix):]
+	if len(tok) != 43 {
+		return nil
+	}
+	raw, err := b64.DecodeString(tok)
+	if err != nil || len(raw) != 32 {
+		return nil
+	}
+	return sha(raw)
+}
+
+// Need says which sessions an endpoint serves (auth §7.2, §7.3).
+type Need struct {
+	Unbound bool // an unbound session may call it
+	Pending bool // an account in pending_handle may call it
+	Banned  bool // a banned account may call it
+}
+
+// The endpoint classes.
+var (
+	// NeedAccount: account, handle, methods, sign-out, delete, enrollment.
+	NeedAccount = Need{Unbound: true, Pending: true}
+	// NeedBanOK: the endpoints a banned account still reaches (§7.3).
+	NeedBanOK = Need{Unbound: true, Pending: true, Banned: true}
+	// NeedEnroll: the protocol's enrollment endpoints and own-list reads.
+	NeedEnroll = Need{Unbound: true}
+	// NeedBound: everything else.
+	NeedBound = Need{}
+)
+
+// Authenticate finds the request's session with one query (auth §7.3): by
+// token hash, joined to its account, with expires_at > now. It slides a
+// bound session's expiry when last_seen_at is over 24 hours old. No cache:
+// a revocation takes effect on the next request.
+func (s *Service) Authenticate(ctx context.Context, r *http.Request, need Need) (*Session, error) {
+	hash := bearer(r)
+	if hash == nil {
+		return nil, errSessionInvalid
+	}
+	return s.authenticateHash(ctx, hash, need)
+}
+
+func (s *Service) authenticateHash(ctx context.Context, hash []byte, need Need) (*Session, error) {
+	now := s.now()
+	sess := &Session{TokenHash: hash}
+	var lastSeen time.Time
+	err := s.Pool.QueryRow(ctx, `SELECT s.id, s.account_id, s.device_id, s.auth_method, s.last_seen_at,
+			s.expires_at, a.state, a.banned_at IS NOT NULL, coalesce(a.ban_rule, 0), a.auth_version
+		FROM sessions s JOIN accounts a ON a.id = s.account_id
+		WHERE s.token_hash = $1 AND s.expires_at > $2`, hash, now).Scan(&sess.ID, &sess.Account,
+		&sess.Device, &sess.AuthMethod, &lastSeen, &sess.ExpiresAt, &sess.State, &sess.Banned,
+		&sess.BanRule, &sess.AuthVersion)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errSessionInvalid
+	}
+	if err != nil {
+		return nil, err
+	}
+	if now.Sub(lastSeen) > slideAfter {
+		// A bound session slides to 90 days; an unbound one keeps its 24
+		// hours from creation and only records the use.
+		if sess.Bound() {
+			exp := now.Add(boundLife)
+			tag, err := s.Pool.Exec(ctx, `UPDATE sessions SET last_seen_at = $2, expires_at = $3
+				WHERE id = $1 AND last_seen_at < $4`, sess.ID, now, exp, now.Add(-slideAfter))
+			if err != nil {
+				return nil, err
+			}
+			if tag.RowsAffected() == 1 {
+				sess.ExpiresAt = exp
+			}
+		}
+	}
+	if sess.Banned && !need.Banned {
+		return nil, errAccountBanned
+	}
+	if sess.State == "pending_handle" && !need.Pending {
+		return nil, errHandleRequired
+	}
+	if !sess.Bound() && !need.Unbound {
+		return nil, errDeviceRequired
+	}
+	return sess, nil
+}
+
+// sessionLive rechecks, inside a transaction that holds the account lock,
+// that the session still exists and has not expired (auth §6.6).
+func sessionLive(ctx context.Context, tx pgx.Tx, id ids.ID, now time.Time) (bool, error) {
+	var ok bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND expires_at > $2)`, id, now).Scan(&ok)
+	return ok, err
+}
+
+// newSession inserts an unbound session for account, which the caller has
+// locked. At most 10 sessions per account: the 11th deletes the least
+// recently used unbound one; if all are bound, session_limit (auth §7.2).
+func (s *Service) newSession(ctx context.Context, tx pgx.Tx, account ids.ID, method string, now time.Time) (token string, expires time.Time, err error) {
+	if _, err = s.endSessions(ctx, tx, account, now, `expires_at <= $2`, now); err != nil {
+		return "", time.Time{}, err
+	}
+	var n int
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM sessions WHERE account_id = $1`, account).Scan(&n); err != nil {
+		return "", time.Time{}, err
+	}
+	for ; n >= maxSessions; n-- {
+		var lru ids.ID
+		err := tx.QueryRow(ctx, `SELECT id FROM sessions WHERE account_id = $1 AND device_id IS NULL
+			ORDER BY last_seen_at, created_at, id LIMIT 1`, account).Scan(&lru)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", time.Time{}, errSessionLimit
+		}
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		if _, err := s.endSessions(ctx, tx, account, now, `id = $2`, lru); err != nil {
+			return "", time.Time{}, err
+		}
+	}
+	raw := randomBytes(32)
+	expires = now.Add(unboundLife)
+	if _, err = tx.Exec(ctx, `INSERT INTO sessions (id, token_hash, account_id, auth_method, created_at, last_seen_at, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $5, $6)`, ids.NewV4(), sha(raw), account, method, now, expires); err != nil {
+		return "", time.Time{}, err
+	}
+	return b64.EncodeToString(raw), expires, nil
+}
+
+// endSessions deletes the account's sessions matching where (a SQL
+// condition over the sessions row; $1 is the account id, further
+// parameters follow), in the caller's transaction. For each it sends
+// NOTIFY session_revoked (auth §7.3) and, when it was bound, marks its
+// device signed out (auth §7.5: a session's end is its device's end).
+func (s *Service) endSessions(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time, where string, args ...any) (int, error) {
+	params := append([]any{account}, args...)
+	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE account_id = $1 AND (`+where+`) RETURNING id, device_id`, params...)
+	if err != nil {
+		return 0, err
+	}
+	type ended struct {
+		id     ids.ID
+		device *ids.ID
+	}
+	var gone []ended
+	for rows.Next() {
+		var e ended
+		if err := rows.Scan(&e.id, &e.device); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		gone = append(gone, e)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	var devices []ids.ID
+	for _, e := range gone {
+		if _, err := tx.Exec(ctx, `DELETE FROM auth_challenges WHERE session_id = $1`, e.id); err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_notify('session_revoked', $1)`, e.id.String()); err != nil {
+			return 0, err
+		}
+		if e.device != nil {
+			devices = append(devices, *e.device)
+		}
+	}
+	if len(devices) > 0 {
+		if err := s.Hooks.DevicesSignedOut(ctx, tx, account, devices, now); err != nil {
+			return 0, err
+		}
+	}
+	return len(gone), nil
+}
+
+// consumeReauth spends the session's re-authentication grant (auth §5.5):
+// fresh within 5 minutes and earned under the account's current
+// auth_version. One grant allows one guarded action.
+func consumeReauth(ctx context.Context, tx pgx.Tx, session, account ids.ID, now time.Time) error {
+	tag, err := tx.Exec(ctx, `UPDATE sessions SET reauth_at = NULL, reauth_version = NULL
+		WHERE id = $1 AND account_id = $2 AND expires_at > $3 AND reauth_at > $4
+		  AND reauth_version = (SELECT auth_version FROM accounts WHERE id = $2)`,
+		session, account, now, now.Add(-reauthLife))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errReauthRequired
+	}
+	return nil
+}
+
+// BindSession binds an unbound session to a device (auth §7.2), in the
+// enrolling transaction. Zero rows means it is already bound. A bound
+// session lives 90 days, sliding.
+func BindSession(ctx context.Context, tx pgx.Tx, session, device ids.ID, now time.Time) error {
+	tag, err := tx.Exec(ctx, `UPDATE sessions SET device_id = $2, last_seen_at = $3, expires_at = $4
+		WHERE id = $1 AND device_id IS NULL AND expires_at > $3`, session, device, now, now.Add(boundLife))
+	if err != nil {
+		if db.IsUnique(err, "") {
+			return errSessionBound // the device already has a session
+		}
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errSessionBound
+	}
+	return nil
+}
+
+// passkeyMethod is a session's auth_method for a passkey row.
+func passkeyMethod(rowID int64) string { return "passkey:" + strconv.FormatInt(rowID, 10) }
+
+// The devices layer (wire §4) runs inside auth's rules through these.
+
+// ConsumeReauth spends the session's re-authentication grant in tx, which
+// holds the account lock (auth §5.5). No fresh grant: reauth_required.
+func ConsumeReauth(ctx context.Context, tx pgx.Tx, session, account ids.ID, now time.Time) error {
+	return consumeReauth(ctx, tx, session, account, now)
+}
+
+// LockAccount takes auth's account lock (auth §6.6) and reports whether
+// the account exists.
+func LockAccount(ctx context.Context, tx pgx.Tx, account ids.ID) (bool, error) {
+	a, err := lockAccount(ctx, tx, account)
+	return a != nil, err
+}
+
+// SessionStillLive rechecks a session under a transaction's locks (wire
+// §3 "Recheck under the locks"): the row exists, has not expired, and is
+// still bound to the device the request was authenticated with (nil:
+// still unbound). Otherwise session_invalid.
+func SessionStillLive(ctx context.Context, tx pgx.Tx, s *Session, now time.Time) error {
+	var device *ids.ID
+	err := tx.QueryRow(ctx, `SELECT device_id FROM sessions WHERE id = $1 AND expires_at > $2`, s.ID, now).Scan(&device)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errSessionInvalid
+	}
+	if err != nil {
+		return err
+	}
+	if (device == nil) != (s.Device == nil) || (device != nil && *device != *s.Device) {
+		return errSessionInvalid
+	}
+	return nil
+}
+
+// MoveSession rebinds a bound session to a new device id in the
+// transaction that ends its old device (auth §7.2: account-key
+// replacement, and an enrollment whose list removes the session's own
+// device).
+func MoveSession(ctx context.Context, tx pgx.Tx, session, device ids.ID, now time.Time) error {
+	tag, err := tx.Exec(ctx, `UPDATE sessions SET device_id = $2, last_seen_at = $3, expires_at = $4
+		WHERE id = $1 AND device_id IS NOT NULL AND expires_at > $3`, session, device, now, now.Add(boundLife))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errSessionInvalid
+	}
+	return nil
+}
+
+// EndDeviceSessions deletes the sessions bound to devices that a list
+// removed (auth §7.5), except keep. The list removal already ended those
+// devices, so no device hook runs. Each ended session is announced with
+// NOTIFY session_revoked.
+func EndDeviceSessions(ctx context.Context, tx pgx.Tx, devices []ids.ID, keep ids.ID) error {
+	if len(devices) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE device_id = ANY($1) AND id <> $2 RETURNING id`, devices, keep)
+	if err != nil {
+		return err
+	}
+	gone, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
+	if err != nil {
+		return err
+	}
+	for _, id := range gone {
+		if _, err := tx.Exec(ctx, `DELETE FROM auth_challenges WHERE session_id = $1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_notify('session_revoked', $1)`, id.String()); err != nil {
+			return err
+		}
+	}
+	return nil
+}

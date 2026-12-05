@@ -1,0 +1,91 @@
+package app
+
+import (
+	"net"
+	"net/http"
+	"strings"
+
+	"plainbrowser.com/server/internal/httpx"
+	"plainbrowser.com/server/internal/web"
+)
+
+// routes builds the API mux. Every pattern names its method, so the log's
+// route is the template and never the raw path.
+func (a *App) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", httpx.NotFound)
+	// app wraps an endpoint the Plain app calls: it needs Plain-Client.
+	app := func(pattern string, h httpx.Handler) { mux.Handle(pattern, httpx.RequireClient(h)) }
+	au := a.Auth
+	app("POST /v1/auth/apple/nonce", au.HandleAppleNonce)
+	app("POST /v1/auth/apple", au.HandleApple)
+	app("POST /v1/auth/signup", au.HandleSignup)
+	app("POST /v1/auth/passkey/sign-in/begin", au.HandlePasskeySignInBegin)
+	app("POST /v1/auth/passkey/sign-in/finish", au.HandlePasskeySignInFinish)
+	app("POST /v1/auth/passkey/register/begin", au.HandlePasskeyRegisterBegin)
+	app("POST /v1/auth/passkey/register/finish", au.HandlePasskeyRegisterFinish)
+	app("GET /v1/auth/methods", au.HandleMethods)
+	app("DELETE /v1/auth/methods/apple", au.HandleRemoveApple)
+	app("DELETE /v1/auth/methods/passkeys/{id}", au.HandleRemovePasskey)
+	app("POST /v1/auth/sign-out", au.HandleSignOut)
+	app("GET /v1/account", au.HandleAccount)
+	app("GET /v1/account/status", au.HandleAccountStatus)
+	app("POST /v1/account/handle/check", au.HandleHandleCheck)
+	app("PUT /v1/account/handle", au.HandleHandleSet)
+	app("POST /v1/account/delete", au.HandleDelete)
+	app("POST /v1/invites/preview", au.HandleInvitePreview)
+	dv := a.Devs
+	app("POST /v1/account/identity", dv.HandleIdentity)
+	app("POST /v1/account/identity/replace", dv.HandleReplace)
+	app("POST /v1/devices", dv.HandleEnroll)
+	app("PUT /v1/account/devices", dv.HandlePutDevices)
+	app("GET /v1/accounts/{account_id}/devices", dv.HandleGetDevices)
+	app("GET /v1/accounts/{account_id}/devices/history", dv.HandleListHistory)
+	app("POST /v1/devices/me/prekeys", dv.HandlePrekeys)
+	app("PUT /v1/devices/me/push", dv.HandlePutPush)
+	app("DELETE /v1/devices/me/push", dv.HandleDeletePush)
+	app("GET /v1/handles/{handle}", dv.HandleHandleLookup)
+	app("GET /v1/queue", dv.HandleQueue)
+	app("GET /v1/queue/rows/{q}", dv.HandleQueueRow)
+	app("POST /v1/queue/ack", dv.HandleAck)
+	app("GET /v1/conversations", dv.HandleConversations)
+	app("GET /v1/conversations/{id}", dv.HandleConversation)
+	app("GET /v1/conversations/{id}/commits", dv.HandleCommits)
+	app("POST /v1/conversations/{id}/commits", dv.HandleCommit)
+	app("POST /v1/bundles", dv.HandleBundle)
+	// Apple calls this one: no Plain-Client header.
+	mux.Handle("POST /v1/auth/apple/notifications", httpx.Handler(au.HandleAppleNotice))
+	a.Web = web.New(web.Config{Host: a.cfg.WebHost, Target: a.cfg.GetPlainURL, Auto: a.cfg.GetPlainAuto,
+		Scheme: a.cfg.AppScheme, AASAApps: a.cfg.AASAApps, RateKey: a.cfg.RateKey, Now: a.deps.Clock.Now, Log: a.deps.Log})
+	return a.byHost(mux, a.Web)
+}
+
+// byHost routes by exact Host (share-plain §4.1): the API host serves /v1
+// and no web route, the web host only the web routes, and any other Host
+// gets 421 with an empty body. With routing off (local runs) /v1 goes to
+// the API and everything else to the web routes.
+func (a *App) byHost(api, site http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !a.cfg.HostRouting {
+			if strings.HasPrefix(r.URL.Path, "/v1/") {
+				api.ServeHTTP(w, r)
+			} else {
+				site.ServeHTTP(w, r)
+			}
+			return
+		}
+		host := strings.ToLower(r.Host)
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		switch host {
+		case a.cfg.APIHost:
+			api.ServeHTTP(w, r)
+		case a.cfg.WebHost:
+			site.ServeHTTP(w, r)
+		default:
+			r.Pattern = "misdirected"
+			w.WriteHeader(http.StatusMisdirectedRequest)
+		}
+	})
+}

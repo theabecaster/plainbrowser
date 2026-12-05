@@ -49,7 +49,7 @@ final class ProofsController {
     let runStamp = ProofLog.stamp()
     weak var hub: UINavigationController?
     /// The own-page proof's panel, while it is over the browser.
-    var ownPages: OwnPageProofViewController?
+    weak var ownPages: OwnPageProofViewController?
 
     static func value(after argument: String) -> String? {
         let arguments = ProcessInfo.processInfo.arguments

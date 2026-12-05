@@ -115,8 +115,11 @@ page plays signed out with no wall or app prompt.
   or consent page, another site, the App Store), load time, the first tap, tap to WebKit
   reporting media playing with sound, playing before any tap (a tab holds only sound for a
   touch; recorded, not a failure), full screen. Nothing runs in the page.
-- An app prompt drawn in the page reads from here like a video that did not start
-  (`unclassified`): the link's screenshot (`ownpage-<n>`) decides.
+- Sound in the tab is all the screen can tell: an advertisement makes it too, and an app prompt
+  may be drawn over the page. So the summary holds a `played` link at LOOK until its
+  screenshot (`ownpage-<n>`) has been read and the link's address is written to the run's own
+  `read-ownpages.txt` (one a line, then `scripts/lib/proofs-report.zsh <out>` again), as for
+  Instagram's notices. Fewer than the corpus' links with a verdict is INCOMPLETE.
 
 ### TikTok variants
 

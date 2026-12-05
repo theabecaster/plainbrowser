@@ -166,12 +166,29 @@ own_counts = {False: {"PASS": 0, "FAIL": 0, "LOOK": 0}, True: {"PASS": 0, "FAIL"
 own_pages = []
 for path in files("ownpages-*.json"):
     own_pages = load(path, [])
+# The own pages of this run whose screenshot a person has read (one address a line), as
+# read-notices.txt: never carried to another run.
+READ_OWN_PAGES = set()
+try:
+    with open(os.path.join(out, "read-ownpages.txt")) as f:
+        READ_OWN_PAGES = {line.strip() for line in f if line.strip()}
+except OSError:
+    pass
+# The corpus' links per group (ProofCorpus.ownPages, ownPageCandidates): fewer results with a
+# verdict is a partial walk, never a pass.
+OWN_EXPECTED = {False: 4, True: 4}
 for result in own_pages:
     verdict = result.get("verdict") or result.get("autoVerdict") or "none"
     if verdict == "played" and result.get("taps", 0) > 1:
         status, why = "LOOK", f"played after {result.get('taps')} taps"
     elif verdict == "played":
-        status, why = "PASS", "played inline" + (" before any tap" if result.get("playedBeforeTap") else "")
+        # Sound in the tab is all the screen can tell: an advertisement makes it too, and a
+        # prompt may be drawn over the page. A pass needs this run's screenshot read.
+        how = "played inline" + (" before any tap" if result.get("playedBeforeTap") else "")
+        if result.get("url", "") in READ_OWN_PAGES:
+            status, why = "PASS", how + " (this run's screenshot read)"
+        else:
+            status, why = "LOOK", how + "; read the screenshot (the post's video, no prompt), then list it in read-ownpages.txt"
     elif verdict in ("wall", "played-fullscreen", "fallback"):
         status, why = "FAIL", verdict + (f" ({result.get('wall')[:60]})" if result.get("wall") else "")
     else:
@@ -193,8 +210,9 @@ def own_line(candidate):
     if not total:
         return f"not run ({outcome('testOwnPages')})"
     status = "FAIL" if c["FAIL"] else ("LOOK" if c["LOOK"] else "PASS")
-    if outcome("testOwnPages") != "Passed" and status != "FAIL":
-        status = f"INCOMPLETE (driver {outcome('testOwnPages')})"
+    judged = {r.get("url") for r in own_pages if bool(r.get("candidate")) == candidate and r.get("verdict")}
+    if status != "FAIL" and (outcome("testOwnPages") != "Passed" or len(judged) < OWN_EXPECTED[candidate]):
+        status = f"INCOMPLETE (driver {outcome('testOwnPages')}, {len(judged)}/{OWN_EXPECTED[candidate]} links with a verdict)"
     look = f", {c['LOOK']} need a look at the screenshot" if c["LOOK"] else ""
     return f"{status}: {c['PASS']}/{total} pass, {c['FAIL']} fail{look}"
 
@@ -233,12 +251,15 @@ if cards:
         # The card is ready when its text is; an older result has no text time, and its pass
         # was for the whole card with its picture.
         text = b.get("textMs")
-        if text is None and "textMs" not in b and b.get("failure") is None and "pictureMs" not in b:
+        # (A build of today without a failure always has its text time: Swift leaves out only nil.)
+        legacy = "textMs" not in b and b.get("failure") is None
+        build["_legacy"] = legacy
+        if legacy:
             text = (b.get("fetchMs") or 0) + (b.get("parseMs") or 0)
         ok = b.get("failure") is None and text is not None and text < 1500
         build["_text"], build["_ok"] = text, ok
         picture = ms(b.get("pictureMs")) if b.get("pictureMs") is not None else (
-            ms(b.get("totalMs")) if "pictureMs" not in b and b.get("imageMs") else (b.get("pictureFailure") or "none"))
+            ms(b.get("totalMs")) if legacy and b.get("imageMs") else (b.get("pictureFailure") or "none"))
         card_rows.append(
             f"| {build.get('platform')} | {build.get('url')} | {ms(text)} | {ms(b.get('fetchMs'))} "
             f"| {ms(b.get('parseMs'))} | {picture} | {b.get('failure') or '-'} | {mark(ok)} |"
@@ -247,7 +268,7 @@ if cards:
     pictures = sorted(
         b.get("build", {}).get("pictureMs") or b.get("build", {}).get("totalMs", 0)
         for b in builds if b.get("build", {}).get("pictureMs") is not None
-        or ("pictureMs" not in b.get("build", {}) and b.get("build", {}).get("imageMs"))
+        or (b["_legacy"] and b.get("build", {}).get("imageMs"))
     )
     passed = sum(1 for b in builds if b["_ok"])
     card_ok = bool(builds) and passed == len(builds)

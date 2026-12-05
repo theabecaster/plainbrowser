@@ -16,9 +16,10 @@ nonisolated struct OwnPageProofResult: Codable, Sendable {
     /// Whether the plan opens this platform's own page (YouTube), or this is a look at a
     /// platform that still has the post frame (TikTok): a candidate, never part of §14's pass.
     var candidate: Bool
-    /// played (inline, with sound, no wall), played-fullscreen, wall, fallback (the page never
-    /// loaded), unclassified (the screenshot decides: an app prompt drawn in the page reads the
-    /// same from here as a video that did not start).
+    /// played (inline, with sound, no wall seen in the tab's addresses), played-fullscreen, wall,
+    /// fallback (the page never loaded), unclassified. `played` is what the screen can tell: the
+    /// sound may be an advertisement's and a prompt may be drawn over the page, so the summary
+    /// passes a link only once its screenshot has been read (`read-ownpages.txt`).
     var verdict: String?
     var verdictSource: String?
     var autoVerdict = "none"
@@ -142,7 +143,10 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
     private func show(_ next: Int) {
         guard let browser, links.indices.contains(next) else { return }
         watch?.cancel()
-        closeTab()
+        // The last link's tab closes once the new one shows: closing the tab on screen would
+        // have the browser pick the next one itself.
+        let previous = tabID
+        tabID = nil
         index = next
         let (link, candidate) = links[next]
         header.text = "\(next + 1)/\(links.count) · \(link.platform.displayName) · own page\(candidate ? " (candidate)" : "") · \(link.url.absoluteString)"
@@ -155,6 +159,7 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
         browser.show(tab)
         if tab.url == nil { tab.load(link.url) }
         tabID = tab.id
+        if let previous, let old = browser.session.tabs.existingTab(previous) { browser.closeTab(old, offer: .undoOnly) }
         shownAt = ContinuousClock.now
         Signposts.signposter.emitEvent(Signposts.proofOpen, "ownpage \(link.platform.rawValue)")
         browser.view.bringSubviewToFront(view)
@@ -212,7 +217,9 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
 
     @objc private func tapped(_ tap: UITapGestureRecognizer) {
         // Only taps on the page: not on the panel, and not on Plain's bars.
-        guard let browser, result != nil, let stage = stageFrame(), stage.contains(tap.location(in: nil)),
+        let point = tap.location(in: browser?.view)
+        guard let browser, result != nil, let stage = stageFrame(), browser.view.convert(stage, from: nil).contains(point),
+              browser.view.hitTest(point, with: nil)?.isDescendant(of: view) != true,
               browser.presentedViewController == nil else { return }
         result?.taps += 1
         if result?.firstTapMs == nil {

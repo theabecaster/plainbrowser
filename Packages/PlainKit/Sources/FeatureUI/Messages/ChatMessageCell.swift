@@ -246,6 +246,7 @@ final class ChatMessageCell: UICollectionViewCell {
             reactions.text = layout.reactionText
             reactions.layer.cornerRadius = frame.height / 2
         }
+        footerLabel.numberOfLines = 0
         footerLabel.isHidden = layout.footer == nil
         if let frame = layout.footer {
             footerLabel.frame = placed(frame)
@@ -254,8 +255,9 @@ final class ChatMessageCell: UICollectionViewCell {
         }
         // A message that did not leave is dimmed: it is not in the conversation yet.
         let failed = bubble.status == .failed
-        bubbleView.alpha = failed ? 0.55 : 1
-        if hasCardView { cardView.alpha = failed ? 0.55 : 1 }
+        // Lightly: its text keeps its contrast, and the red line under it says what happened.
+        bubbleView.alpha = failed ? 0.82 : 1
+        if hasCardView { cardView.alpha = failed ? 0.7 : 1 }
 
         timeLabel.text = layout.time
         timeLabel.sizeToFit()
@@ -419,10 +421,13 @@ final class ChatCollectionLayout: UICollectionViewLayout {
 
     func frame(at index: Int) -> CGRect? {
         guard heights.indices.contains(index) else { return nil }
-        return CGRect(x: 0, y: tops[index], width: width, height: heights[index])
+        return CGRect(x: originX, y: tops[index], width: width, height: heights[index])
     }
 
-    override var collectionViewContentSize: CGSize { CGSize(width: width, height: total) }
+    /// The column is centered where the view is wider than it.
+    private var originX: CGFloat { max(0, (((collectionView?.bounds.width ?? width) - width) / 2).rounded()) }
+
+    override var collectionViewContentSize: CGSize { CGSize(width: max(width, collectionView?.bounds.width ?? width), height: total) }
 
     override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
         guard !heights.isEmpty else { return [] }
@@ -435,9 +440,10 @@ final class ChatCollectionLayout: UICollectionViewLayout {
         }
         var attributes: [UICollectionViewLayoutAttributes] = []
         var index = low
+        let originX = originX
         while index < heights.count, tops[index] <= rect.maxY {
             let item = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: index, section: 0))
-            item.frame = CGRect(x: 0, y: tops[index], width: width, height: heights[index])
+            item.frame = CGRect(x: originX, y: tops[index], width: width, height: heights[index])
             attributes.append(item)
             index += 1
         }
@@ -451,6 +457,9 @@ final class ChatCollectionLayout: UICollectionViewLayout {
         return item
     }
 
-    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool { false }
+    /// Only a new width moves the rows (the column is centered in it).
+    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+        newBounds.width != collectionView?.bounds.width
+    }
 }
 #endif

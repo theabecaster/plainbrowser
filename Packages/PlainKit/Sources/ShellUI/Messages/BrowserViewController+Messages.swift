@@ -136,8 +136,9 @@ extension BrowserViewController {
             MessagesEntry.hasToldFirstSend = true
             MessagesEntry.afterFirstSend?()
         }
-        if let addFriend = MessagesEntry.addFriend {
-            controller.onAddFriend = { [weak controller] in controller.map(addFriend) }
+        controller.onAddFriend = { [weak controller] in
+            guard let controller else { return }
+            MessagesEntry.addFriend?(controller)
         }
         // Safety's menu items (Report, Block), where the engine is the real one.
         if let adapter = model as? MessagesServiceModel {
@@ -273,6 +274,7 @@ extension BrowserViewController {
     func startMessagesIfNeeded() {
         guard hasMessages else { return }
         loadMessagesOpeners()
+        connectPassport()
         guard let request = MessagesEntry.openRequest, let model = messagesModel else { return }
         let parts = request.split(separator: ":")
         let index = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
@@ -672,6 +674,31 @@ extension BrowserViewController {
             }
         )
         presenter.present(host, animated: true)
+    }
+
+    /// The Passport and Site Comments meet Messages here, once per window, when the app gave a
+    /// service: the Passport behind the chip while signed out, its friends and requests screens
+    /// behind the list's rows, its one notification ask after the first send, a conversation it
+    /// opens, and Site Comments' Send in Messages. A hook the app already set is left alone.
+    private func connectPassport() {
+        guard MessagesEntry.designScenario == nil, let service = MessagesEntry.service else { return }
+        if !PassportHost.shared.isInstalled { installPassport(messages: service) }
+        let passport: (UIViewController) -> Void = { _ in _ = PassportHost.shared.present() }
+        if MessagesEntry.showPassport == nil { MessagesEntry.showPassport = passport }
+        if MessagesEntry.addFriend == nil { MessagesEntry.addFriend = passport }
+        if MessagesEntry.showRequests == nil { MessagesEntry.showRequests = passport }
+        if MessagesEntry.afterFirstSend == nil {
+            MessagesEntry.afterFirstSend = { Task { await PassportNotifications.askAfterFirstSend() } }
+        }
+        if PassportHost.shared.onOpenConversation == nil {
+            PassportHost.shared.onOpenConversation = { [weak self] id in self?.openMessages(conversationID: id) }
+        }
+        var hooks = siteCommentsHooks
+        if hooks.sendInMessages == nil {
+            hooks.sendInMessages = { [weak self] card, over in self?.sendInMessages(card: card, from: over) }
+            if hooks.messages == nil { hooks.messages = service }
+            siteCommentsHooks = hooks
+        }
     }
 
     /// The Send in Plain sheet for the page on screen.

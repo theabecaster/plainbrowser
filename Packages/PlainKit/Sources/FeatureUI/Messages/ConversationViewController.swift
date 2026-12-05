@@ -130,6 +130,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
+        let composerWidth = composer.widthAnchor.constraint(equalTo: view.widthAnchor)
+        composerWidth.priority = .defaultHigh
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: view.topAnchor),
             header.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -138,8 +140,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             collectionView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             collectionView.bottomAnchor.constraint(equalTo: composer.topAnchor),
-            composer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            composer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            composer.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            composer.widthAnchor.constraint(lessThanOrEqualToConstant: CGFloat(FixedChoices.messagesColumnMaxWidth)),
+            composerWidth,
             composer.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             jumpButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -Spacing.m),
             jumpButton.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -Spacing.m),
@@ -195,7 +198,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let width = collectionView.bounds.width
+        let width = columnWidth
         if width > 0, width != measuredWidth {
             measure(model.messages(in: conversationID), width: width)
         }
@@ -231,12 +234,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
         }
         guard isViewLoaded, collectionView.bounds.width > 0, messages != measuredMessages else { return }
-        measure(messages, width: collectionView.bounds.width)
+        measure(messages, width: columnWidth)
     }
 
     /// Measures the history and shows it. The first time, the newest window is measured here and
     /// now so the conversation opens on its bubbles; everything else is measured off the main
     /// thread and swapped in when ready.
+    /// The messages' column: the view's width, capped on a wide screen.
+    private var columnWidth: CGFloat { min(collectionView.bounds.width, CGFloat(FixedChoices.messagesColumnMaxWidth)) }
+
     private func measure(_ messages: [ChatMessage], width: CGFloat) {
         measuredWidth = width
         measuredMessages = messages
@@ -832,7 +838,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// What zooms with the card (the history) and what fades (the header, the composer).
     var postTransitionContent: [UIView] { [collectionView, header, composer, jumpButton] }
-    var postCardWidth: CGFloat { ChatMeasurer.cardWidth(in: collectionView.bounds.width) }
+    var postCardWidth: CGFloat { ChatMeasurer.cardWidth(in: columnWidth) }
 
     /// The row count on screen, for tests.
     var rowCount: Int { rows.count }

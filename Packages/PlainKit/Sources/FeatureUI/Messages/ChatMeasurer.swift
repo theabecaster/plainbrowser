@@ -80,6 +80,15 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
     }
 
     init(card: PostCard, width: CGFloat, fonts: ChatFonts) {
+        var width = width
+        // A tall picture narrows its card (never under 200 pt) so the picture keeps its shape.
+        if let aspect = card.imageAspect, !card.isFallback || card.imageData != nil {
+            let clamped = min(max(aspect, Self.aspects.lowerBound), Self.aspects.upperBound)
+            let limit = CGFloat(FixedChoices.messagesCardPictureMaxHeight)
+            if (width - Self.padding * 2) / clamped > limit {
+                width = min(width, max(200, (limit * clamped).rounded() + Self.padding * 2))
+            }
+        }
         let inner = width - Self.padding * 2
         var y = Self.padding
         let headerHeight = ceil(max(fonts.cardAuthor.lineHeight, fonts.cardMeta.lineHeight))
@@ -331,7 +340,10 @@ nonisolated enum ChatMeasurer {
         if !footerParts.isEmpty {
             let text = footerParts.joined(separator: " · ")
             let size = (text as NSString).size(withAttributes: [.font: fonts.footerStrong])
-            let footerSize = CGSize(width: min(ceil(size.width) + 12, width - leading - margin), height: ceil(size.height))
+            let room = width - leading - margin
+            // Too long for one line (large text): it wraps. An action is never cut.
+            let footerHeight = size.width + 12 > room ? height(of: text, font: fonts.footerStrong, width: room) : ceil(size.height)
+            let footerSize = CGSize(width: min(ceil(size.width) + 12, room), height: footerHeight)
             var frame = place(footerSize, at: y + 3)
             if !own { frame.origin.x += insets.left }
             layout.footer = frame

@@ -212,7 +212,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     func listAddFriend() { onAddFriend?() }
     func listShowRequests() { onShowRequests?() }
     var listShowsDone: Bool { style == .fullScreen }
-    var listCanAddFriend: Bool { onAddFriend != nil }
+    var listCanAddFriend: Bool { true }
 
     // MARK: ConversationHost
 

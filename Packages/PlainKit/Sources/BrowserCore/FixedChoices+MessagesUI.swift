@@ -10,6 +10,12 @@ extension FixedChoices {
     public static let messagesBubbleMaxWidth = 420.0
     /// A card's width on wide screens: a post reads at the size it has in a phone's conversation.
     public static let messagesCardMaxWidth = 300.0
+    /// A card's picture is never taller than this: a tall video narrows its card instead, so one
+    /// post does not take the whole conversation and what was said about it stays on screen.
+    public static let messagesCardPictureMaxHeight = 340.0
+    /// The conversation's column on a wide screen: messages and the composer share its edges,
+    /// centered, so neither side's messages sit a screen away from the other's.
+    public static let messagesColumnMaxWidth = 680.0
     /// The bubble's corner. Rounder than Plain's controls (6 to 10 pt), as every messenger's
     /// bubbles are: the shape says "a message", not "a button".
     public static let messagesBubbleRadius = 18.0

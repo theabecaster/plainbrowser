@@ -249,6 +249,22 @@ actor PreviewBackend: MessagesBackend {
         signIn()
     }
 
+    /// The fixtures' code is always 123456.
+    func emailSignInStart(email: String) throws {}
+
+    func emailSignInFinish(email: String, code: String) throws {
+        guard code == "123456" else { throw MessagesError.server(code: "email_code_wrong") }
+        method = .email
+        signIn()
+    }
+
+    func emailReauthStart() throws {}
+    func emailReauthFinish(code: String) throws {
+        guard code == "123456" else { throw MessagesError.server(code: "email_code_wrong") }
+    }
+
+    func developmentEmailCode(email: String) throws -> String { "123456" }
+
     private func signIn() {
         account = .needsHandle(MessagesAccount(id: Self.me.id, handle: nil, memberNumber: Self.me.memberNumber, createdAt: start))
         emit(.account(account))

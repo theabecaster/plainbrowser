@@ -271,7 +271,7 @@ public final class PassportHomeModel {
             // Apple linked; otherwise the server refuses and the line says so.
             let nonce = try await service.appleNonce(.reauth)
             try await service.reauthenticateWithApple(try await authorizer.apple(nonce: nonce))
-        case .development?, nil:
+        case .email?, .development?, nil:
             throw PassportFailure.signIn
         }
     }

@@ -852,3 +852,39 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
     open (first run, iPhone) the search sheet took the tap from Private Tab, Reopen Closed Tab and
     Archived Tabs, and private tabs could not be reached from the start screen → a touch on a
     control (or the spinnable mark) is the control's; only the start screen's paper opens search.
+
+## Messages: the interface (msg-ui lane, 2026-12-05)
+
+Each row names its signpost (`Signposts+MessagesUI.swift`).
+
+| Control | Shows when | Signpost |
+|---|---|---|
+| Messages chip (page sheet, first of the places) | The app has Messages (`MessagesEntry`), in every mode. Second line "2 new" while something is unread | `messages.open` |
+| Messages section (side pane, fourth segment) | The side pane can show and the app has Messages | `messages.open` |
+| Send in Plain (page sheet row) | A regular page that can be shared, not private, with at least one conversation | `messages.sendPage`, `messages.sendPage.sent` |
+| Done (list) | Full screen only; the pane has its own close | `messages.close` |
+| New Message | Always on the list | `messages.new` |
+| Search row | The list has a conversation or a request | `messages.search` |
+| Connection line | Offline, cellular off for Plain, or the server unreachable; names how many wait to send | none (a state) |
+| Requests row | A request waits, and not while searching | none (opens the Passport's screen) |
+| Pinned avatars | A conversation is pinned; rows instead at accessibility sizes and while searching | `messages.openConversation` |
+| Row swipes and menu: Pin, Mark Unread | The data can do it (`ChatCapabilities`); Mark Read whenever unread | `messages.listAction` |
+| Row swipes and menu: Mute, Delete | Always. Mute asks how long; Delete asks first | `messages.listAction` |
+| Add a Friend (empty list) | The Passport's flow is connected | none (the Passport's) |
+| Back (conversation) | Full screen and pane | `messages.leaveConversation` |
+| Title (avatar, name) | Always; opens Info | `messages.info` |
+| Send | The field has text, or a link's card is ready | `messages.send` |
+| Reply line, Editing line (above the field) | A reply or an edit is under way; × ends it | `messages.reply`, `messages.edit` |
+| Card preview (above the field) | The text holds a link that has sat 0.35 s; × sends the link as text | `messages.composerCard` |
+| Jump to latest | The newest message is more than 320 pt below; counts what arrived meanwhile | `messages.jumpToLatest` |
+| Message menu: reactions, Reply | A message that left | `messages.react`, `messages.reply` |
+| Message menu: Open, Open on <platform>, Copy Link | The message has a card | `messages.openPost`, `messages.copy` |
+| Message menu: Copy | The message has text | `messages.copy` |
+| Message menu: Edit, Unsend | The engine says the window is open | `messages.edit`, `messages.unsend` |
+| Message menu: Retry, Delete; "Not sent · Retry" line | The message did not leave | `messages.retry` |
+| Swipe a bubble toward the trailing edge | Reply (arms at 56 pt, `threshold` haptic; `selection` crossing back) | `messages.reply` |
+| Pull the history toward the leading edge | Each message's time | `messages.timestamps` |
+| A quote in a bubble | Tap jumps to the original, or says it is not available | `messages.jumpToQuote` |
+| Info: group name, Add People, Remove, Leave Group | A group, the data can manage groups, and (name, add, remove) the user is its admin | `messages.info` |
+| Info: Mute, Delete Conversation | Always (Delete for a DM) | `messages.info` |
+| Back on a post tab's first page | The tab was opened from a card: zooms back into the card, fades when the card is gone, lands on the list when the conversation is gone | `messages.backToConversation` |

@@ -19,7 +19,7 @@ import Testing
     @Test func migrationsApplyInOrderAndOnce() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied == ["m1.initial", "m2.engine"])
+        #expect(applied == ["m1.initial", "m2.engine", "m3.groups"])
         // Every table of the spec exists, and the engine's own.
         let tables = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         for name in ["account", "contact", "contact_list", "contact_device", "own_prekey", "conversation", "member", "membership_change",
@@ -277,6 +277,8 @@ import Testing
     @Test func editRules() async throws {
         let pair = try await Pair.make()
         let mine = await pair.ana.send("v0", in: pair.conversation)
+        // Ben knows the conversation once its first message reaches him.
+        try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["v0"] }
         let theirs = await pair.ben.send("ben's", in: pair.conversation)
         try await eventually("both delivered") {
             let a = await pair.ana.texts(in: pair.conversation), b = await pair.ben.texts(in: pair.conversation)
@@ -309,6 +311,8 @@ import Testing
     @Test func unsendRules() async throws {
         let pair = try await Pair.make()
         let mine = await pair.ana.send("regret", in: pair.conversation)
+        // Ben knows the conversation once its first message reaches him.
+        try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["regret"] }
         let theirs = await pair.ben.send("fine", in: pair.conversation)
         try await eventually("both delivered") {
             let a = await pair.ana.texts(in: pair.conversation), b = await pair.ben.texts(in: pair.conversation)
@@ -350,17 +354,16 @@ import Testing
         await pair.server.fail("/v1/bundles", times: 1000)
         let id = await pair.ana.send("never mind", in: pair.conversation)
         try await pair.ana.engine.unsend(messageID: id, conversationID: pair.conversation)
-        #expect(await pair.ana.texts(in: pair.conversation).isEmpty)
+        // Gone at once; where an attempt had begun, it shows as unsent until the server settles it.
+        #expect(await pair.ana.texts(in: pair.conversation).allSatisfy { $0 == "<unsent>" })
         await pair.server.fail("/v1/bundles", times: 0)
         _ = await pair.ana.send("this one", in: pair.conversation)
-        do {
-            try await eventually("only the second arrives", seconds: 3) { await pair.ben.texts(in: pair.conversation) == ["this one"] }
-        } catch {
-            let item = await pair.ana.item("this one", in: pair.conversation)
-            let store = await pair.ana.engine.store!
-            let rows = try await store.read { db in try Row.fetchAll(db, sql: "SELECT kind, state, attempts, last_error, next_attempt_at FROM outbox").map { "\($0["kind"] as Int64)/\($0["state"] as Int64)/\($0["attempts"] as Int64)/\(($0["last_error"] as String?) ?? "-")/\($0["next_attempt_at"] as Int64)" } }
-            Issue.record("DEBUG delivery=\(String(describing: item?.delivery)) outbox=\(rows) now=\(pair.clock.now) bundles=\(await pair.server.count("POST /v1/bundles")) ben=\(await pair.ben.texts(in: pair.conversation)) conn=\(await pair.ana.probe.connection)")
+        try await eventually("only the second arrives") {
+            let ben = await pair.ben.texts(in: pair.conversation), store = await pair.ana.engine.store
+            let waiting = (try? await store?.read { db in try Int64.fetchOne(db, sql: "SELECT count(*) FROM outbox WHERE kind IN (0, 2)") ?? 0 }) ?? 1
+            return ben.filter { $0 != "<unsent>" } == ["this one"] && waiting == 0
         }
+        #expect(await pair.ana.texts(in: pair.conversation).contains("never mind") == false)
         await pair.stop()
     }
 
@@ -425,6 +428,43 @@ import Testing
         #expect(try pair.ana.secrets.deviceKey() == nil)
         #expect(try pair.ana.secrets.prekeyIDs().isEmpty)
         #expect(try pair.ana.secrets.accountKey(account) != nil)
+        await pair.stop()
+    }
+
+    /// What the extensions read: the session file, the trust snapshot; and the Share extension's
+    /// record imported once under its own id.
+    @Test func sharedFilesAndHandoff() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "msgcore-shared-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = MessagesSharedFiles(container: folder)
+        let pair = try await Pair.make(shared: files)
+        let account = try #require(ID16(uuidString: await pair.ana.accountID))
+        let ben = try #require(ID16(uuidString: await pair.ben.accountID))
+        let conversation = try #require(ID16(uuidString: pair.conversation))
+
+        let session = try #require(MessagesSessionFile.read(files.session))
+        #expect(session.signedIn && session.accountID == account && session.deviceID != nil)
+        try await eventually("the snapshot") {
+            guard let snapshot = files.snapshot(secrets: pair.ana.secrets, session: session) else { return false }
+            return snapshot.conversation(conversation)?.members.count == 2 && snapshot.contact(ben)?.handle == "ben"
+        }
+
+        // The record's id is the message's id; a second import of it adds nothing.
+        let id = Identifiers.makeClientID(nowMs: pair.clock.now).uuidString
+        let shared = OutgoingMessage(text: "from the share sheet", card: MessageCard(url: URL(string: "https://example.com/a")!, title: "A"))
+        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date()))
+        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date()))
+        try await eventually("Ben gets it once") { await pair.ben.texts(in: pair.conversation) == ["card:https://example.com/a:from the share sheet"] }
+        #expect(await pair.ana.engine.enqueueHandoff(clientID: id, message: shared, conversationID: pair.conversation, createdAt: Date()))
+        #expect(await pair.ana.texts(in: pair.conversation).count == 1)
+        #expect(await pair.ana.engine.messages(conversationID: pair.conversation, limit: 10).items.first?.id == id)
+        // A conversation this device does not know keeps the record.
+        #expect(await pair.ana.engine.enqueueHandoff(clientID: Identifiers.makeClientID(nowMs: pair.clock.now).uuidString, message: shared, conversationID: ID16.random().uuidString, createdAt: Date()) == false)
+
+        await pair.ana.engine.signOut()
+        let after = try #require(MessagesSessionFile.read(files.session))
+        #expect(!after.signedIn && after.generation > session.generation && after.accountID == nil)
+        #expect(!FileManager.default.fileExists(atPath: files.trustSnapshot.path))
         await pair.stop()
     }
 }

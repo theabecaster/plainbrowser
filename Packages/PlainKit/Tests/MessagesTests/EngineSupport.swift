@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import PlainSQLite
 @testable import Messages
 import MessagesCore
 import Testing
@@ -63,12 +64,14 @@ struct TestDevice: Sendable {
 
     static func make(
         transport: any MessagesTransport, baseURL: URL, secret: String?, secrets: InMemorySecretStore = InMemorySecretStore(),
-        directory: URL? = nil, sleep: (@Sendable (TimeInterval) async -> Void)? = nil, now: (@Sendable () -> UInt64)? = nil
+        directory: URL? = nil, sleep: (@Sendable (TimeInterval) async -> Void)? = nil, now: (@Sendable () -> UInt64)? = nil,
+        shared: MessagesSharedFiles? = nil
     ) async -> TestDevice {
         var config = MessagesEngineConfiguration(
             server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: secrets, transport: transport, devAuthSecret: secret
         )
         config.baseURL = baseURL
+        config.shared = shared
         if let sleep { config.sleep = sleep }
         if let now { config.now = now }
         let engine = MessagesEngine(config)
@@ -123,7 +126,7 @@ struct Pair {
 
     static let base = URL(string: "https://fake.invalid")!
 
-    static func make(activate: Bool = true) async throws -> Pair {
+    static func make(activate: Bool = true, shared: MessagesSharedFiles? = nil) async throws -> Pair {
         let server = FakeServer()
         let sleeps = Sleeps()
         let clock = TestClock()
@@ -133,7 +136,7 @@ struct Pair {
             clock.advance(seconds)
             try? await Task.sleep(for: .milliseconds(5))
         }
-        let ana = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: { clock.now })
+        let ana = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: { clock.now }, shared: shared)
         let ben = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: { clock.now })
         try await ana.signUp(name: "ana", handle: "ana")
         try await ben.signUp(name: "ben", handle: "ben")
@@ -148,6 +151,21 @@ struct Pair {
         let friend = try await ana.engine.lookUp(handle: "ben")
         let conversation = try await ana.engine.openConversation(withAccount: friend.id)
         return Pair(server: server, ana: ana, ben: ben, conversation: conversation, sleeps: sleeps, clock: clock)
+    }
+
+    /// What a stalled test needs to see.
+    func dump() async -> String {
+        var out = "now=\(clock.now) sleeps=\(sleeps.all.suffix(12)) "
+        for (name, d) in [("ana", ana), ("ben", ben)] {
+            let store = await d.engine.store
+            let rows = (try? await store?.read { db in
+                try Row.fetchAll(db, sql: "SELECT kind, state, attempts, last_error, next_attempt_at, created_at FROM outbox").map {
+                    "\($0["kind"] as Int64)/\($0["state"] as Int64)/\($0["attempts"] as Int64)/\(($0["last_error"] as String?) ?? "-")/\($0["next_attempt_at"] as Int64)/\($0["created_at"] as Int64)"
+                }
+            }) ?? []
+            out += "\(name): conn=\(await d.probe.connection) outbox=\(rows) texts=\(await d.texts(in: conversation)) "
+        }
+        return out + "bundles=\(await server.count("POST /v1/bundles"))"
     }
 
     func stop() async {

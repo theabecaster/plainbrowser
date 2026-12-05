@@ -140,6 +140,7 @@ extension MessagesEngine {
         emit(.blocked(lists.blocked))
         emit(.unsentCount(lists.unsent))
         if let key = trust[own.account]?.pinnedKey { emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: key))) }
+        await writeTrustSnapshotIfNeeded()
     }
 
     func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {

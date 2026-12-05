@@ -270,7 +270,7 @@ func VerifyIdentityToken(ctx context.Context, keys KeySource, token string, audi
 // §4.5): checks 1 to 8 and 11 with `aud` equal to the client id used, the
 // same `sub`, and, when present, the same nonce as the first token.
 func VerifyExchangeToken(ctx context.Context, keys KeySource, token, clientID, sub, nonce string, now time.Time) error {
-	t, err := ParseAndVerify(ctx, keys, token, 2*MaxIdentityToken)
+	t, err := ParseAndVerify(ctx, keys, token, MaxIdentityToken)
 	if err != nil {
 		return err
 	}

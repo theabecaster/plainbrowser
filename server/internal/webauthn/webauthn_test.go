@@ -238,9 +238,15 @@ func TestCOSE(t *testing.T) {
 		"not a map":       unhex(t, "8102"),
 		"empty":           {},
 	}
+	malformed := map[string]bool{"duplicate label": true, "text label": true, "array value": true, "x is text": true,
+		"trailing byte": true, "not a map": true, "empty": true}
 	for name, b := range bad {
-		if _, err := ParseCOSEKey(b); code(err) != Key {
-			t.Errorf("%s: %v", name, err)
+		want := Key
+		if malformed[name] {
+			want = Malformed // structure: auth §5.7's "every refusal is passkey_malformed"
+		}
+		if _, err := ParseCOSEKey(b); code(err) != want {
+			t.Errorf("%s: got %v, want %s", name, err, want)
 		}
 	}
 }
@@ -372,6 +378,10 @@ func TestRegistrationChecks(t *testing.T) {
 		{"key alg", prod, cred, cd(v5ClientData), mutate(55+20+4, 0x25), Key},
 		{"ED set, no extensions", prod, cred, cd(v5ClientData), mutate(32, 0xdd), Malformed},
 		{"bytes after the key", prod, cred, cd(v5ClientData), att(append(v5AuthData(t), 0)), Malformed},
+		{"key is a scalar", prod, cred, cd(v5ClientData), att(append(v5AuthData(t)[:55+20], 0x01)), Malformed},
+		{"key is an array", prod, cred, cd(v5ClientData), att(append(v5AuthData(t)[:55+20], 0x81, 0x01)), Malformed},
+		{"key has a text label", prod, cred, cd(v5ClientData), att(append(v5AuthData(t)[:55+20], 0xa1, 0x61, 0x61, 0x01)), Malformed},
+		{"key lacks labels", prod, cred, cd(v5ClientData), att(append(v5AuthData(t)[:55+20], 0xa1, 0x01, 0x02)), Key},
 	}
 	for _, c := range cases {
 		_, err := VerifyRegistration(c.p, h, c.cred, c.clientData, c.att)

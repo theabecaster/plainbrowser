@@ -98,8 +98,8 @@ func Load(get Getenv) (Config, error) {
 	}
 	if v := get("PLAIN_DB_MAX_CONNS"); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 2 || n > 500 {
-			errs = append(errs, "PLAIN_DB_MAX_CONNS must be 2 to 500")
+		if err != nil || n < 4 || n > 500 {
+			errs = append(errs, "PLAIN_DB_MAX_CONNS must be 4 to 500")
 		} else {
 			c.DBMaxConns = int32(n)
 		}

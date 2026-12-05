@@ -57,13 +57,6 @@ func (s *Service) applyNotice(ctx context.Context, n *apple.Notice) error {
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		deleted = false
 		isDelete := n.Type == "account-delete" || n.Type == "account-deleted"
-		if isDelete {
-			// A delete may remove the account: the counter comes first in
-			// the lock order (auth §6.6).
-			if _, err := tx.Exec(ctx, `SELECT 1 FROM account_counter FOR UPDATE`); err != nil {
-				return err
-			}
-		}
 		var accountID ids.ID
 		err := tx.QueryRow(ctx, `SELECT account_id FROM apple_identities WHERE sub = $1`, n.Sub).Scan(&accountID)
 		known := err == nil
@@ -73,7 +66,14 @@ func (s *Service) applyNotice(ctx context.Context, n *apple.Notice) error {
 		var a *account
 		var authorizedAt time.Time
 		if known {
-			if a, err = lockAccount(ctx, tx, accountID); err != nil {
+			// A delete may remove the account: it takes a deletion's lock
+			// set (the counter first, auth §6.6).
+			if isDelete {
+				a, err = lockForDelete(ctx, tx, accountID)
+			} else {
+				a, err = lockAccount(ctx, tx, accountID)
+			}
+			if err != nil {
 				return err
 			}
 			if a != nil {
@@ -98,45 +98,47 @@ func (s *Service) applyNotice(ctx context.Context, n *apple.Notice) error {
 		if n.EventTime.Before(authorizedAt) {
 			return nil
 		}
-		switch {
-		case n.Type == "consent-revoked":
-			// Apple revoked the refresh token already.
-			if _, err := tx.Exec(ctx, `UPDATE apple_identities SET refresh_token = NULL WHERE account_id = $1`, a.ID); err != nil {
-				return err
-			}
-		case isDelete:
-			// A method removal: its removed/ object first.
+		if n.Type != "consent-revoked" && !isDelete {
+			return nil // email-disabled, email-enabled, unknown types
+		}
+		if isDelete {
+			// A method removal: its removed/ object first. If Apple is the
+			// account's only method nothing can ever sign in again, so the
+			// account goes too: its deleted/ object is written now as well,
+			// before anything is deleted, and the deletion runs while the
+			// identity still exists, so moderation's preservation gets its
+			// tag (auth §8 steps 0 and 1).
 			if err := s.putRemoved(ctx, a.ID, s.appleTag(n.Sub), now); err != nil {
 				return err
 			}
-			if err := s.dropAppleIdentity(ctx, tx, a.ID, false, now); err != nil {
-				return err
-			}
-		default:
-			return nil // email-disabled, email-enabled, unknown types
-		}
-		if _, err := tx.Exec(ctx, `UPDATE accounts SET auth_version = auth_version + 1 WHERE id = $1`, a.ID); err != nil {
-			return err
-		}
-		if _, err := s.endSessions(ctx, tx, a.ID, now, `auth_method = 'apple'`); err != nil {
-			return err
-		}
-		if isDelete {
-			// With no method left nothing can ever sign in: delete it.
-			left, err := methodCount(ctx, tx, a.ID)
+			methods, err := methodCount(ctx, tx, a.ID)
 			if err != nil {
 				return err
 			}
-			if left == 0 {
+			if methods <= 1 {
 				if err := s.putObject(ctx, deletedKey(a.ID), map[string]any{
 					"v": 1, "account_id": a.ID, "at": now.UnixMilli(), "token_hash": nil}); err != nil {
+					return err
+				}
+				// Apple already ended the authorization: nothing to revoke.
+				if _, err := tx.Exec(ctx, `UPDATE apple_identities SET refresh_token = NULL WHERE account_id = $1`, a.ID); err != nil {
 					return err
 				}
 				deleted = true
 				return s.deleteAccountTx(ctx, tx, a, nil, now)
 			}
+			if err := s.dropAppleIdentity(ctx, tx, a.ID, false, now); err != nil {
+				return err
+			}
+		} else if _, err := tx.Exec(ctx, `UPDATE apple_identities SET refresh_token = NULL WHERE account_id = $1`, a.ID); err != nil {
+			// consent-revoked: Apple revoked the refresh token already.
+			return err
 		}
-		return nil
+		if _, err := tx.Exec(ctx, `UPDATE accounts SET auth_version = auth_version + 1 WHERE id = $1`, a.ID); err != nil {
+			return err
+		}
+		_, err = s.endSessions(ctx, tx, a.ID, now, `auth_method = 'apple'`)
+		return err
 	})
 	if err == nil && deleted {
 		s.afterDelete()

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"plainbrowser.com/server/internal/bucket"
 	"plainbrowser.com/server/internal/db"
@@ -58,13 +59,13 @@ func (s *Service) RunRevocations(ctx context.Context) error {
 }
 
 func (s *Service) revokeOne(ctx context.Context, id int64, sub string) error {
-	return s.withSubLock(ctx, sub, func() error {
+	return s.withSubLock(ctx, sub, func(conn *pgxpool.Conn) error {
 		now := s.now()
 		var clientID, token string
 		var attempts int
 		var live bool
 		// Read again under the lock: an adoption may have superseded it.
-		err := s.Pool.QueryRow(ctx, `SELECT client_id, token, attempts,
+		err := conn.QueryRow(ctx, `SELECT client_id, token, attempts,
 			EXISTS (SELECT 1 FROM apple_identities WHERE sub = $2)
 			FROM apple_revocations WHERE id = $1 AND due_at <= $3`, id, sub, now).Scan(&clientID, &token, &attempts, &live)
 		if err == pgx.ErrNoRows {
@@ -76,21 +77,21 @@ func (s *Service) revokeOne(ctx context.Context, id int64, sub string) error {
 		if live {
 			// A due row meets a live identity: revoking could end the live
 			// authorization. Drop the row without calling Apple.
-			_, err := s.Pool.Exec(ctx, `DELETE FROM apple_revocations WHERE id = $1`, id)
+			_, err := conn.Exec(ctx, `DELETE FROM apple_revocations WHERE id = $1`, id)
 			return err
 		}
 		if s.Apple.Revoke(ctx, clientID, token) == nil {
-			_, err := s.Pool.Exec(ctx, `DELETE FROM apple_revocations WHERE id = $1`, id)
+			_, err := conn.Exec(ctx, `DELETE FROM apple_revocations WHERE id = $1`, id)
 			return err
 		}
 		attempts++
 		wait, again := revokeBackoff(attempts)
 		if !again {
 			s.Log.Error("apple_revoke_gave_up") // no token, no sub
-			_, err := s.Pool.Exec(ctx, `DELETE FROM apple_revocations WHERE id = $1`, id)
+			_, err := conn.Exec(ctx, `DELETE FROM apple_revocations WHERE id = $1`, id)
 			return err
 		}
-		_, err = s.Pool.Exec(ctx, `UPDATE apple_revocations SET state = 'due', attempts = $2, due_at = $3 WHERE id = $1`, id, attempts, now.Add(wait))
+		_, err = conn.Exec(ctx, `UPDATE apple_revocations SET state = 'due', attempts = $2, due_at = $3 WHERE id = $1`, id, attempts, now.Add(wait))
 		return err
 	})
 }
@@ -220,7 +221,10 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			if stale {
 				// Under the account lock, so no removal of this method can
 				// be writing the object at the same time.
-				return s.Bucket.Delete(ctx, o.Key)
+				// Bounded like every bucket call made under a lock.
+				dctx, cancel := context.WithTimeout(ctx, bucketTimeout)
+				defer cancel()
+				return s.Bucket.Delete(dctx, o.Key)
 			}
 			return nil
 		})
@@ -241,6 +245,40 @@ func deletedID(o bucket.Object) (ids.ID, bool) {
 	return id, err == nil
 }
 
+// deletionListLife is the deletion list's retention: 35 days (operations
+// 6.3, 11).
+const deletionListLife = 35 * 24 * time.Hour
+
+// ExpireDeletionList removes deletion_list rows after 35 days (operations
+// 5.4, expire_keys) and deleted/ and removed/ objects once their
+// LastModified is more than 35 days old (operations 6.3, the sweep). The
+// restore step refuses a database older than 34 days, so no restore can
+// need an entry that has expired.
+func (s *Service) ExpireDeletionList(ctx context.Context) error {
+	now := s.now()
+	if _, err := s.Pool.Exec(ctx, `DELETE FROM deletion_list WHERE deleted_at < $1`, now.Add(-deletionListLife)); err != nil {
+		return err
+	}
+	for _, prefix := range []string{"deleted/", "removed/"} {
+		objects, err := s.Bucket.List(ctx, prefix)
+		if err != nil {
+			return err
+		}
+		for _, o := range objects {
+			if now.Sub(o.LastModified) <= deletionListLife {
+				continue
+			}
+			dctx, cancel := context.WithTimeout(ctx, bucketTimeout)
+			err := s.Bucket.Delete(dctx, o.Key)
+			cancel()
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // Jobs returns auth's jobs for the runner.
 func (s *Service) Jobs() []jobs.Job {
 	return []jobs.Job{
@@ -248,5 +286,6 @@ func (s *Service) Jobs() []jobs.Job {
 		{Name: "expire_challenges", Interval: 10 * time.Minute, Run: s.ExpireChallenges},
 		{Name: "expire_auth", Interval: time.Hour, Run: s.ExpireAuth},
 		{Name: "finish_deletes", Interval: 10 * time.Minute, Run: s.Reconcile},
+		{Name: "expire_deletion_list", Interval: 24 * time.Hour, Run: s.ExpireDeletionList},
 	}
 }

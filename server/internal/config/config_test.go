@@ -38,7 +38,7 @@ func TestLoadRefusals(t *testing.T) {
 		"PLAIN_ENV":              {"PLAIN_ENV": "staging"},
 		"PORT":                   {"PORT": "http"},
 		"PLAIN_LOG_LEVEL":        {"PLAIN_LOG_LEVEL": "loud"},
-		"PLAIN_DB_MAX_CONNS":     {"PLAIN_DB_MAX_CONNS": "1"},
+		"PLAIN_DB_MAX_CONNS":     {"PLAIN_DB_MAX_CONNS": "3"},
 		"PLAIN_SHUTDOWN_GRACE_S": {"PLAIN_SHUTDOWN_GRACE_S": "-1"},
 		"PLAIN_DB_VOLUME_BYTES":  {"PLAIN_DB_VOLUME_BYTES": "big"},
 		"PLAIN_API_HOST":         {"PLAIN_API_HOST": "x.example", "PLAIN_WEB_HOST": "X.example"},

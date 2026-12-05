@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -66,6 +67,16 @@ func (s *Service) finishGuard(ctx context.Context, r *http.Request) error {
 		return err
 	}
 	return s.hit(ctx, key, limFinishMin)
+}
+
+// finishOutcome counts a refused finish against the address's "failures
+// only" bucket: every 4xx refusal, whatever its status, except a request
+// a rate limit already refused.
+func (s *Service) finishOutcome(ctx context.Context, r *http.Request, err error) {
+	var he *httpx.Error
+	if errors.As(err, &he) && he.Status >= 400 && he.Status < 500 && he.Status != http.StatusTooManyRequests {
+		s.finishFailed(ctx, r)
+	}
 }
 
 // finishFailed counts a failed finish for the address.

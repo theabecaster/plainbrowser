@@ -248,3 +248,80 @@ func BindSession(ctx context.Context, tx pgx.Tx, session, device ids.ID, now tim
 
 // passkeyMethod is a session's auth_method for a passkey row.
 func passkeyMethod(rowID int64) string { return "passkey:" + strconv.FormatInt(rowID, 10) }
+
+// The devices layer (wire §4) runs inside auth's rules through these.
+
+// ConsumeReauth spends the session's re-authentication grant in tx, which
+// holds the account lock (auth §5.5). No fresh grant: reauth_required.
+func ConsumeReauth(ctx context.Context, tx pgx.Tx, session, account ids.ID, now time.Time) error {
+	return consumeReauth(ctx, tx, session, account, now)
+}
+
+// LockAccount takes auth's account lock (auth §6.6) and reports whether
+// the account exists.
+func LockAccount(ctx context.Context, tx pgx.Tx, account ids.ID) (bool, error) {
+	a, err := lockAccount(ctx, tx, account)
+	return a != nil, err
+}
+
+// SessionStillLive rechecks a session under a transaction's locks (wire
+// §3 "Recheck under the locks"): the row exists, has not expired, and is
+// still bound to the device the request was authenticated with (nil:
+// still unbound). Otherwise session_invalid.
+func SessionStillLive(ctx context.Context, tx pgx.Tx, s *Session, now time.Time) error {
+	var device *ids.ID
+	err := tx.QueryRow(ctx, `SELECT device_id FROM sessions WHERE id = $1 AND expires_at > $2`, s.ID, now).Scan(&device)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errSessionInvalid
+	}
+	if err != nil {
+		return err
+	}
+	if (device == nil) != (s.Device == nil) || (device != nil && *device != *s.Device) {
+		return errSessionInvalid
+	}
+	return nil
+}
+
+// MoveSession rebinds a bound session to a new device id in the
+// transaction that ends its old device (auth §7.2: account-key
+// replacement, and an enrollment whose list removes the session's own
+// device).
+func MoveSession(ctx context.Context, tx pgx.Tx, session, device ids.ID, now time.Time) error {
+	tag, err := tx.Exec(ctx, `UPDATE sessions SET device_id = $2, last_seen_at = $3, expires_at = $4
+		WHERE id = $1 AND device_id IS NOT NULL AND expires_at > $3`, session, device, now, now.Add(boundLife))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errSessionInvalid
+	}
+	return nil
+}
+
+// EndDeviceSessions deletes the sessions bound to devices that a list
+// removed (auth §7.5), except keep. The list removal already ended those
+// devices, so no device hook runs. Each ended session is announced with
+// NOTIFY session_revoked.
+func EndDeviceSessions(ctx context.Context, tx pgx.Tx, devices []ids.ID, keep ids.ID) error {
+	if len(devices) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE device_id = ANY($1) AND id <> $2 RETURNING id`, devices, keep)
+	if err != nil {
+		return err
+	}
+	gone, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
+	if err != nil {
+		return err
+	}
+	for _, id := range gone {
+		if _, err := tx.Exec(ctx, `DELETE FROM auth_challenges WHERE session_id = $1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_notify('session_revoked', $1)`, id.String()); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/ratelimit"
 )
 
 // creation describes one account creation (auth §6.2).
@@ -16,6 +17,9 @@ type creation struct {
 	// challenge is the passkey challenge that reserved the code, nil on the
 	// Apple path.
 	challenge []byte
+	// addrKey is the source address's key, for the "accounts created"
+	// limits.
+	addrKey []byte
 	// tag is the new method's tombstone tag.
 	tag []byte
 	// userID is the WebAuthn user handle; nil makes a new one.
@@ -46,6 +50,16 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, c creation, now 
 			return nil, err
 		}
 	}
+	// The "accounts created" limits (auth §11) are counted here, in the
+	// creating transaction: two creations cannot both pass a limit (the
+	// counter row serializes them), and a creation that rolls back counts
+	// nothing.
+	if err := ratelimit.HitAll(ctx, tx, now, c.addrKey, limCreatedAddr); err != nil {
+		return nil, err
+	}
+	if err := ratelimit.HitAll(ctx, tx, now, serviceKey, limCreatedAll); err != nil {
+		return nil, err
+	}
 	if banned, err := tombstoned(ctx, tx, c.tag); err != nil {
 		return nil, err
 	} else if banned {
@@ -74,16 +88,12 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, c creation, now 
 	return &signedIn{SessionToken: token, SessionExpiresAt: expires.UnixMilli(), Created: true, Account: a.json()}, nil
 }
 
-// creationAllowed checks the "accounts created" limits (auth §11): 5 a day
-// per address, 50 a day for the whole service.
+// creationAllowed is the early look at the "accounts created" limits (auth
+// §11: 5 a day per address, 50 a day for the whole service), before any
+// expensive work. createAccount enforces them.
 func (s *Service) creationAllowed(ctx context.Context, addrKey []byte) error {
 	if err := s.check(ctx, limCreatedAddr, addrKey); err != nil {
 		return err
 	}
 	return s.check(ctx, limCreatedAll, serviceKey)
-}
-
-func (s *Service) creationCounted(ctx context.Context, addrKey []byte) {
-	s.fail(ctx, limCreatedAddr, addrKey)
-	s.fail(ctx, limCreatedAll, serviceKey)
 }

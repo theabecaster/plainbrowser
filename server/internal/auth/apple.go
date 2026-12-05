@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"plainbrowser.com/server/internal/apple"
 	"plainbrowser.com/server/internal/db"
@@ -144,7 +145,7 @@ func (s *Service) HandleApple(w http.ResponseWriter, r *http.Request) error {
 	if err := body(w, r, &req); err != nil {
 		return err
 	}
-	if len(req.AuthorizationCode) > 512 || req.IdentityToken == "" {
+	if len(req.AuthorizationCode) > 512 {
 		return errBadRequest
 	}
 	if req.Purpose != "sign_in" && req.Purpose != "reauth" && req.Purpose != "link" {
@@ -155,10 +156,7 @@ func (s *Service) HandleApple(w http.ResponseWriter, r *http.Request) error {
 	}
 	out, status, err := s.apple(ctx, r, &req)
 	if err != nil {
-		var he *httpx.Error
-		if errors.As(err, &he) && he.Status == http.StatusUnauthorized {
-			s.finishFailed(ctx, r)
-		}
+		s.finishOutcome(ctx, r, err)
 		return err
 	}
 	if out == nil {
@@ -197,6 +195,13 @@ func (s *Service) apple(ctx context.Context, r *http.Request, req *appleRequest)
 		if sess == nil {
 			return nil, 0, e401("apple_nonce")
 		}
+		// The attempt counts once the ceremony names its session, before
+		// any verification work.
+		if c.Purpose == "reauth" {
+			if err := s.hit(ctx, accountKey(sess.Account), limReauth); err != nil {
+				return nil, 0, err
+			}
+		}
 	}
 	id, err := apple.VerifyIdentityToken(ctx, s.Keys, req.IdentityToken, s.Cfg.AppleAudiences, req.Nonce, now)
 	if err != nil {
@@ -224,7 +229,7 @@ func (s *Service) appleSignIn(ctx context.Context, r *http.Request, id *apple.Id
 		if err := s.creationAllowed(ctx, s.addrKey(r)); err != nil {
 			return nil, 0, err
 		}
-		if err := s.busy(ctx, id.Sub, now); err != nil {
+		if err := s.busy(ctx, s.Pool, id.Sub, now); err != nil {
 			return nil, 0, err
 		}
 		g, err := readGate(ctx, s.Pool, now, false)
@@ -249,12 +254,11 @@ func (s *Service) appleSignIn(ctx context.Context, r *http.Request, id *apple.Id
 			return nil, 0, errInviteRequired
 		}
 	}
-	out, err := s.appleAdopt(ctx, id.Sub, id.Audience, id.Nonce, id.IssuedAt, code, nil, allowCreate, now)
+	out, err := s.appleAdopt(ctx, id.Sub, id.Audience, id.Nonce, id.IssuedAt, code, nil, s.addrKey(r), allowCreate, now)
 	if err != nil {
 		return nil, 0, err
 	}
 	if out.Created {
-		s.creationCounted(ctx, s.addrKey(r))
 		return out, http.StatusCreated, nil
 	}
 	return out, http.StatusOK, nil
@@ -268,8 +272,8 @@ func (s *Service) subKnown(ctx context.Context, sub string) (bool, error) {
 
 // busy answers apple_busy while a due revocation exists for a sub with no
 // identity, and moves that row's due_at to now (auth §4.5).
-func (s *Service) busy(ctx context.Context, sub string, now time.Time) error {
-	tag, err := s.Pool.Exec(ctx, `UPDATE apple_revocations SET due_at = $2, state = 'due'
+func (s *Service) busy(ctx context.Context, q db.Querier, sub string, now time.Time) error {
+	tag, err := q.Exec(ctx, `UPDATE apple_revocations SET due_at = $2, state = 'due'
 		WHERE sub = $1 AND (state = 'due' OR due_at <= $2)
 		  AND NOT EXISTS (SELECT 1 FROM apple_identities WHERE sub = $1)`, sub, now)
 	if err != nil {
@@ -287,7 +291,11 @@ func (s *Service) busy(ctx context.Context, sub string, now time.Time) error {
 // withSubLock runs fn while holding the session-level advisory lock of one
 // Apple subject on a dedicated pooled connection (auth §4.5), so an
 // exchange with its adoption and a revocation for one sub never overlap.
-func (s *Service) withSubLock(ctx context.Context, sub string, fn func() error) error {
+//
+// fn gets that connection and does all its database work on it, so one
+// Apple operation never needs a second connection from the pool: a small
+// pool cannot deadlock on it.
+func (s *Service) withSubLock(ctx context.Context, sub string, fn func(conn *pgxpool.Conn) error) error {
 	h := sha([]byte("apple-sub\x00" + s.Cfg.Env + "\x00" + sub))
 	key := int64(binary.BigEndian.Uint64(h[:8]))
 	conn, err := s.Pool.Acquire(ctx)
@@ -304,14 +312,14 @@ func (s *Service) withSubLock(ctx context.Context, sub string, fn func() error) 
 			_ = conn.Conn().Close(context.WithoutCancel(ctx))
 		}
 	}()
-	return fn()
+	return fn(conn)
 }
 
 // exchange trades the code and checks the answer's id_token (auth §4.5).
 // On success the refresh token is first written, committed, as a held
 // revocation due in 10 minutes; the account transaction that adopts it
 // deletes that row. It returns "" when the exchange failed.
-func (s *Service) exchange(ctx context.Context, sub, aud, nonce, code string, now time.Time) string {
+func (s *Service) exchange(ctx context.Context, conn *pgxpool.Conn, sub, aud, nonce, code string, now time.Time) string {
 	if code == "" {
 		return ""
 	}
@@ -320,7 +328,7 @@ func (s *Service) exchange(ctx context.Context, sub, aud, nonce, code string, no
 		return ""
 	}
 	// Whatever the id_token says, the token exists now and must be tracked.
-	if _, err := s.Pool.Exec(context.WithoutCancel(ctx), `INSERT INTO apple_revocations (sub, client_id, token, state, due_at, created_at)
+	if _, err := conn.Exec(context.WithoutCancel(ctx), `INSERT INTO apple_revocations (sub, client_id, token, state, due_at, created_at)
 		VALUES ($1, $2, $3, 'held', $4, $5)`, sub, aud, ex.RefreshToken, now.Add(10*time.Minute), now); err != nil {
 		s.Log.Error("apple held row write failed")
 		return ""
@@ -335,14 +343,21 @@ func (s *Service) exchange(ctx context.Context, sub, aud, nonce, code string, no
 // session: under the per-sub lock it exchanges the code, then signs in to
 // the subject's account or creates one. inviteHash is the redeemed code on
 // the signup path.
-func (s *Service) appleAdopt(ctx context.Context, sub, aud, nonce string, iat time.Time, code string, inviteHash []byte, allowCreate bool, now time.Time) (*signedIn, error) {
+func (s *Service) appleAdopt(ctx context.Context, sub, aud, nonce string, iat time.Time, code string, inviteHash, addrKey []byte, allowCreate bool, now time.Time) (*signedIn, error) {
 	var out *signedIn
-	err := s.withSubLock(ctx, sub, func() error {
-		refresh := s.exchange(ctx, sub, aud, nonce, code, now)
+	err := s.withSubLock(ctx, sub, func(conn *pgxpool.Conn) error {
+		// Under the lock: a subject whose identity is gone and whose old
+		// token still waits for revocation must wait (auth §4.5). Checked
+		// here, not only before the lock, so a removal that committed in
+		// between is seen.
+		if err := s.busy(ctx, conn, sub, now); err != nil {
+			return err
+		}
+		refresh := s.exchange(ctx, conn, sub, aud, nonce, code, now)
 		for attempt := 0; ; attempt++ {
-			err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			err := db.Tx(ctx, conn, pgx.TxOptions{}, func(tx pgx.Tx) error {
 				var err error
-				out, err = s.appleAdoptTx(ctx, tx, sub, aud, iat, refresh, inviteHash, allowCreate, now)
+				out, err = s.appleAdoptTx(ctx, tx, sub, aud, iat, refresh, inviteHash, addrKey, allowCreate, now)
 				return err
 			})
 			// Two first sign-ins racing: the loser retries once as a
@@ -356,7 +371,7 @@ func (s *Service) appleAdopt(ctx context.Context, sub, aud, nonce string, iat ti
 	return out, err
 }
 
-func (s *Service) appleAdoptTx(ctx context.Context, tx pgx.Tx, sub, aud string, iat time.Time, refresh string, inviteHash []byte, allowCreate bool, now time.Time) (*signedIn, error) {
+func (s *Service) appleAdoptTx(ctx context.Context, tx pgx.Tx, sub, aud string, iat time.Time, refresh string, inviteHash, addrKey []byte, allowCreate bool, now time.Time) (*signedIn, error) {
 	var accountID ids.ID
 	err := tx.QueryRow(ctx, `SELECT account_id FROM apple_identities WHERE sub = $1`, sub).Scan(&accountID)
 	switch {
@@ -404,8 +419,18 @@ func (s *Service) appleAdoptTx(ctx context.Context, tx pgx.Tx, sub, aud string, 
 	if refresh == "" {
 		return nil, errAppleUnavailable()
 	}
+	// A deletion or removal that committed since the check under the lock
+	// left a due revocation: the new identity must wait for it.
+	var due bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM apple_revocations WHERE sub = $1 AND state = 'due')`, sub).Scan(&due); err != nil {
+		return nil, err
+	}
+	if due {
+		return nil, errAppleBusy()
+	}
 	return s.createAccount(ctx, tx, creation{
 		inviteHash: inviteHash,
+		addrKey:    addrKey,
 		tag:        s.appleTag(sub),
 		method: func(ctx context.Context, tx pgx.Tx, account ids.ID) (string, error) {
 			if _, err := tx.Exec(ctx, `INSERT INTO apple_identities (account_id, sub, client_id, refresh_token, authorized_at, created_at)
@@ -446,6 +471,7 @@ func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 		s.finishFailed(ctx, r)
 		return e401("apple_expired") // start again with the Apple sheet
 	}
+	// (Every later refusal is counted by finishOutcome or inviteFailed.)
 	if err != nil {
 		return err
 	}
@@ -469,21 +495,19 @@ func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 	}
 	if !ok {
 		s.inviteFailed(ctx, addr, sub)
+		s.finishFailed(ctx, r)
 		return errInviteInvalid
 	}
-	if err := s.busy(ctx, sub, now); err != nil {
-		return err
-	}
-	out, err := s.appleAdopt(ctx, sub, aud, nonce, iat, code, InviteHash(normal), true, now)
+	out, err := s.appleAdopt(ctx, sub, aud, nonce, iat, code, InviteHash(normal), addr, true, now)
 	if err != nil {
 		if err == errInviteInvalid {
 			s.inviteFailed(ctx, addr, sub)
 		}
+		s.finishOutcome(ctx, r, err)
 		return err
 	}
 	status := http.StatusOK
 	if out.Created {
-		s.creationCounted(ctx, addr)
 		status = http.StatusCreated
 	}
 	httpx.WriteJSON(w, status, out)
@@ -493,9 +517,6 @@ func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 // appleReauth marks the session re-authenticated when the token's sub is
 // the account's Apple identity (auth §5.5).
 func (s *Service) appleReauth(ctx context.Context, sess *Session, id *apple.Identity, now time.Time) error {
-	if err := s.hit(ctx, accountKey(sess.Account), limReauth); err != nil {
-		return err
-	}
 	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		a, err := lockAccount(ctx, tx, sess.Account)
 		if err != nil {
@@ -537,15 +558,15 @@ func (s *Service) appleLink(ctx context.Context, sess *Session, c *claimed, id *
 	} else if known {
 		return e409("identity_in_use")
 	}
-	if err := s.busy(ctx, id.Sub, now); err != nil {
-		return err
-	}
-	return s.withSubLock(ctx, id.Sub, func() error {
-		refresh := s.exchange(ctx, id.Sub, id.Audience, id.Nonce, code, now)
+	return s.withSubLock(ctx, id.Sub, func(conn *pgxpool.Conn) error {
+		if err := s.busy(ctx, conn, id.Sub, now); err != nil {
+			return err
+		}
+		refresh := s.exchange(ctx, conn, id.Sub, id.Audience, id.Nonce, code, now)
 		if refresh == "" {
 			return errAppleUnavailable()
 		}
-		err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		err := db.Tx(ctx, conn, pgx.TxOptions{}, func(tx pgx.Tx) error {
 			a, err := lockAccount(ctx, tx, sess.Account)
 			if err != nil {
 				return err

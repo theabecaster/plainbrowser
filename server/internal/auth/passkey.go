@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/binary"
 	"errors"
 	"net/http"
 	"time"
@@ -18,7 +19,20 @@ import (
 // storeChallenge creates one challenge (auth §5.2): 32 random bytes with an
 // opaque 16-byte id, 5 minutes. At most 20 unconsumed challenges per
 // source address: one more evicts that address's oldest.
+//
+// The eviction and the insert run in one transaction under a per-address
+// advisory lock, so concurrent begins cannot pass the cap together. q is
+// a transaction, or the pool (a transaction is then made for it).
 func (s *Service) storeChallenge(ctx context.Context, q db.Querier, id, challenge []byte, kind, purpose string, session *ids.ID, userID []byte, authVersion *int, addr []byte, now time.Time) error {
+	if _, inTx := q.(pgx.Tx); !inTx {
+		return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			return s.storeChallenge(ctx, tx, id, challenge, kind, purpose, session, userID, authVersion, addr, now)
+		})
+	}
+	h := sha(append([]byte("challenge-address\x00"), addr...))
+	if _, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(binary.BigEndian.Uint64(h[:8]))); err != nil {
+		return err
+	}
 	if _, err := q.Exec(ctx, `DELETE FROM auth_challenges WHERE id IN (
 		SELECT id FROM auth_challenges WHERE address_key = $1 AND kind <> 'apple' AND expires_at > $2
 		ORDER BY created_at DESC, id OFFSET $3)`, addr, now, maxChallengesAddr-1); err != nil {
@@ -82,6 +96,21 @@ func (s *Service) HandlePasskeySignInBegin(w http.ResponseWriter, r *http.Reques
 	return nil
 }
 
+// credentialKey is the rate-limit key of a credential id: a hash, so an
+// unknown credential id is never stored.
+func credentialKey(id []byte) []byte { return sha(append([]byte("cred\x00"), id...)) }
+
+// credentialOutcome counts a refused passkey finish against the address
+// and against the credential (auth §11: 10 failures an hour per
+// credential, for both finish endpoints).
+func (s *Service) credentialOutcome(ctx context.Context, r *http.Request, credKey []byte, err error) {
+	var he *httpx.Error
+	if errors.As(err, &he) && he.Status >= 400 && he.Status < 500 && he.Status != http.StatusTooManyRequests {
+		s.finishFailed(ctx, r)
+		s.fail(ctx, limCredFail, credKey)
+	}
+}
+
 type storedPasskey struct {
 	RowID   int64
 	Account ids.ID
@@ -108,17 +137,13 @@ func (s *Service) HandlePasskeySignInFinish(w http.ResponseWriter, r *http.Reque
 	if err := s.finishGuard(ctx, r); err != nil {
 		return err
 	}
-	credKey := sha(append([]byte("cred\x00"), req.CredentialID...))
+	credKey := credentialKey(req.CredentialID)
 	if err := s.check(ctx, limCredFail, credKey); err != nil {
 		return err
 	}
 	out, err := s.passkeySignIn(ctx, r, req.ChallengeID, req.CredentialID, req.ClientDataJSON, req.AuthenticatorData, req.Signature, req.UserHandle)
 	if err != nil {
-		var he *httpx.Error
-		if errors.As(err, &he) && he.Status == http.StatusUnauthorized {
-			s.finishFailed(ctx, r)
-			s.fail(ctx, limCredFail, credKey)
-		}
+		s.credentialOutcome(ctx, r, credKey, err)
 		return err
 	}
 	if out == nil {
@@ -151,6 +176,13 @@ func (s *Service) passkeySignIn(ctx context.Context, r *http.Request, challengeI
 		if sess == nil {
 			return nil, e401("passkey_challenge")
 		}
+		// The attempt counts once the ceremony names its session, before
+		// any verification.
+		if c.Purpose == "reauth" {
+			if err := s.hit(ctx, accountKey(sess.Account), limReauth); err != nil {
+				return nil, err
+			}
+		}
 	}
 	// 3, 4. clientDataJSON and origin.
 	var hash [32]byte
@@ -179,9 +211,6 @@ func (s *Service) passkeySignIn(ctx context.Context, r *http.Request, challengeI
 		}
 		if userHandle != nil && len(*userHandle) > 0 && subtle.ConstantTimeCompare(*userHandle, pk.UserID) != 1 {
 			return nil, e401("passkey_mismatch")
-		}
-		if err := s.hit(ctx, accountKey(sess.Account), limReauth); err != nil {
-			return nil, err
 		}
 	}
 	// 6a, 7. Authenticator data, flags and the signature.
@@ -356,19 +385,19 @@ func (s *Service) HandlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Req
 	if err := s.finishGuard(ctx, r); err != nil {
 		return err
 	}
+	credKey := credentialKey(req.CredentialID)
+	if err := s.check(ctx, limCredFail, credKey); err != nil {
+		return err
+	}
 	out, err := s.passkeyRegister(ctx, r, req.ChallengeID, req.CredentialID, req.ClientDataJSON, req.AttestationObject)
 	if err != nil {
-		var he *httpx.Error
-		if errors.As(err, &he) && he.Status == http.StatusUnauthorized {
-			s.finishFailed(ctx, r)
-		}
+		s.credentialOutcome(ctx, r, credKey, err)
 		return err
 	}
 	if out == nil {
 		noContent(w)
 		return nil
 	}
-	s.creationCounted(ctx, s.addrKey(r))
 	httpx.WriteJSON(w, http.StatusCreated, out)
 	return nil
 }
@@ -443,7 +472,7 @@ func (s *Service) passkeyRegisterClaimed(ctx context.Context, r *http.Request, c
 			}
 			var err2 error
 			out, err2 = s.createAccount(ctx, tx, creation{inviteHash: inviteHash, challenge: challengeID,
-				tag: tag, userID: c.UserID, method: insert}, now)
+				addrKey: s.addrKey(r), tag: tag, userID: c.UserID, method: insert}, now)
 			return err2
 		}
 		// Link: under the account lock, only if the session is the one that

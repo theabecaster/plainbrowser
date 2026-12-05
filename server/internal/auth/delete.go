@@ -44,11 +44,7 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 	}
 	now := s.now()
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		// The account counter first (auth §6.6, lock 1), then the account.
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM account_counter FOR UPDATE`); err != nil {
-			return err
-		}
-		a, err := lockAccount(ctx, tx, sess.Account)
+		a, err := lockForDelete(ctx, tx, sess.Account)
 		if err != nil {
 			return err
 		}
@@ -81,6 +77,25 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 	s.afterDelete()
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{})
 	return nil
+}
+
+// lockForDelete takes the locks of a deletion in auth §6.6's order: the
+// account counter (1), then every account row the deletion writes, in
+// ascending id order (3): the account itself and the accounts it invited,
+// whose invited_by it clears. The set cannot grow in between: invited_by
+// is set only at account creation, which waits on the counter.
+func lockForDelete(ctx context.Context, tx pgx.Tx, id ids.ID) (*account, error) {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM account_counter FOR UPDATE`); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `SELECT id FROM accounts WHERE id = $1 OR invited_by = $1 ORDER BY id FOR UPDATE`, id)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID]); err != nil {
+		return nil, err
+	}
+	return lockAccount(ctx, tx, id)
 }
 
 func (s *Service) afterDelete() {
@@ -182,10 +197,7 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 func (s *Service) DeleteWithoutSession(ctx context.Context, id ids.ID, writeObject bool, tokenHash []byte, onlyIf func(*account) bool) error {
 	now := s.now()
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM account_counter FOR UPDATE`); err != nil {
-			return err
-		}
-		a, err := lockAccount(ctx, tx, id)
+		a, err := lockForDelete(ctx, tx, id)
 		if err != nil || a == nil {
 			return err
 		}

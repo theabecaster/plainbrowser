@@ -69,8 +69,10 @@ func ParseAuthData(b []byte) (AuthData, error) {
 		}
 		a.CredentialID = rest[:l]
 		rest = rest[l:]
-		_, n, err := DecodeCBOR(rest)
-		if err != nil {
+		// The credential public key is one CBOR map with integer labels and
+		// no arrays (auth §5.7, §5.9); any other structure is malformed.
+		key, n, err := DecodeCBOR(rest)
+		if err != nil || !coseShape(key) {
 			return a, Malformed
 		}
 		a.COSEKey = rest[:n]
@@ -89,17 +91,28 @@ func ParseAuthData(b []byte) (AuthData, error) {
 	return a, nil
 }
 
-// ParseCOSEKey checks a credential public key (auth §5.9): an ES256 key on
-// P-256 whose point is on the curve.
-func ParseCOSEKey(b []byte) (*ecdsa.PublicKey, error) {
-	v, err := DecodeCBORExact(b)
-	if err != nil || v.Kind != KindMap {
-		return nil, Key
+// coseShape reports the structure a COSE key must have: a map whose labels
+// are integers and whose values hold no array.
+func coseShape(v Value) bool {
+	if v.Kind != KindMap {
+		return false
 	}
 	for _, e := range v.Map {
 		if e.Key.Kind == KindText || hasArray(e.Value) {
-			return nil, Key
+			return false
 		}
+	}
+	return true
+}
+
+// ParseCOSEKey checks a credential public key (auth §5.9): an ES256 key on
+// P-256 whose point is on the curve. A key that is not a CBOR map of
+// integer labels is Malformed; a well-formed map with the wrong or missing
+// parameters, or a point off the curve, is Key.
+func ParseCOSEKey(b []byte) (*ecdsa.PublicKey, error) {
+	v, err := DecodeCBORExact(b)
+	if err != nil || !coseShape(v) {
+		return nil, Malformed
 	}
 	want := func(label, value int64) bool {
 		got, ok := v.label(label)
@@ -219,7 +232,7 @@ func VerifyRegistration(p Params, challengeHash [32]byte, credentialID, clientDa
 		return nil, Malformed
 	}
 	if _, err := ParseCOSEKey(ad.COSEKey); err != nil {
-		return nil, Key
+		return nil, err
 	}
 	return &Registration{
 		CredentialID: append([]byte(nil), ad.CredentialID...),
@@ -253,7 +266,7 @@ func VerifyAssertion(p Params, coseKey []byte, storedBE bool, clientData, authDa
 	}
 	pub, err := ParseCOSEKey(coseKey)
 	if err != nil {
-		return nil, Key
+		return nil, Key // the stored key was checked at registration
 	}
 	if _, _, err := ParseDERSignature(signature); err != nil {
 		return nil, Signature

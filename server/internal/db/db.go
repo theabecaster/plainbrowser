@@ -61,6 +61,13 @@ func scrub(err error) error {
 	return errors.New("connection failed")
 }
 
+// Beginner starts a transaction: a pool, or one connection of it (a caller
+// that already holds a connection runs its transaction there, so it never
+// needs a second one from the pool).
+type Beginner interface {
+	BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error)
+}
+
 // ErrRetriesExhausted is returned by Tx after the third failed retry of a
 // deadlock or serialization failure. The API answers it with 503
 // unavailable (wire §5, "Locks").
@@ -80,7 +87,7 @@ const MaxRetries = 3
 // serialization failure is retried up to 3 times; fn must therefore be safe
 // to run again from the start. fn's own error rolls back and is returned as
 // is.
-func Tx(ctx context.Context, pool *pgxpool.Pool, opts pgx.TxOptions, fn func(pgx.Tx) error) error {
+func Tx(ctx context.Context, pool Beginner, opts pgx.TxOptions, fn func(pgx.Tx) error) error {
 	for attempt := 0; ; attempt++ {
 		err := runTx(ctx, pool, opts, fn)
 		if err == nil || !Retryable(err) {
@@ -98,7 +105,7 @@ func Tx(ctx context.Context, pool *pgxpool.Pool, opts pgx.TxOptions, fn func(pgx
 	}
 }
 
-func runTx(ctx context.Context, pool *pgxpool.Pool, opts pgx.TxOptions, fn func(pgx.Tx) error) (err error) {
+func runTx(ctx context.Context, pool Beginner, opts pgx.TxOptions, fn func(pgx.Tx) error) (err error) {
 	tx, err := pool.BeginTx(ctx, opts)
 	if err != nil {
 		return err

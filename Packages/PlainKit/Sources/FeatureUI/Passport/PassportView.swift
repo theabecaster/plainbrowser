@@ -116,7 +116,6 @@ struct PassportHomeView: View {
     @State private var confirmsDelete = false
     @State private var cardWidth: CGFloat = 354
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var home: PassportHomeModel { coordinator.home }
@@ -265,9 +264,11 @@ struct PassportHomeView: View {
             tilt.stop()
             if showsBack { home.codeDisappeared() }
         }
-        .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
-            await coordinator.refreshNotifications()
+        // On showing and on coming back from the Settings app. The app's own notification: a
+        // presented sheet in a hosting controller does not get a dependable `scenePhase`.
+        .task { await coordinator.refreshNotifications() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { await coordinator.refreshNotifications() }
         }
     }
 

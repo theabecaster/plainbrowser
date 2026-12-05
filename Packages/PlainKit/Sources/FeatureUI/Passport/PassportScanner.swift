@@ -351,11 +351,13 @@ struct PassportScannerView: View {
     @State private var showsMyCode = false
     @State private var foundInterval: OSSignpostIntervalState?
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var scenePhase
+    /// Whether the app is in front. Read from the app's own notifications: a presented cover in a
+    /// hosting controller does not get a dependable `scenePhase`.
+    @State private var isActive = UIApplication.shared.applicationState != .background
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isRunning: Bool {
-        isAllowed && found == nil && !showsMyCode && scenePhase == .active
+        isAllowed && found == nil && !showsMyCode && isActive
     }
 
     var body: some View {
@@ -410,6 +412,8 @@ struct PassportScannerView: View {
         }
         .sheet(isPresented: $showsMyCode) { MyCodeView(coordinator: coordinator) }
         .task { await askForCamera() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in isActive = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in isActive = false }
         .accessibilityIdentifier("scanner")
     }
 

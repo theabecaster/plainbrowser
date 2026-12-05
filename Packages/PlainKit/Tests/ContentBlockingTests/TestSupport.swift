@@ -17,6 +17,14 @@ actor MemoryAllowListStore: SiteAllowListStore {
         self.sites = sites
         saveCount += 1
     }
+
+    private(set) var openedPages: Set<String> = []
+
+    func loadOpenedPages() async throws -> Set<String> { openedPages }
+
+    func saveOpenedPages(_ sites: Set<String>) async throws {
+        openedPages = sites
+    }
 }
 
 /// A fresh, empty rule-list store in a temporary folder. Delete it with `removeStore`.

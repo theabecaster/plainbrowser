@@ -3,7 +3,7 @@ import Foundation
 /// Why a page couldn't load, in the user's terms, and Plain's one sentence for it
 /// (docs/ui-reference.md, "Wording": Plain writes error messages from known cases, never WebKit's
 /// or the server's text). The error page shows the sentence and one button, Try Again (for
-/// `blockedByPlain`, Turn Off for This Site).
+/// `blockedByPlain`, Go Back and Open Anyway).
 public enum LoadFailure: Equatable, Sendable {
     /// No network: Wi-Fi and cellular are off, or the connection dropped.
     case offline
@@ -130,7 +130,7 @@ public enum LoadFailure: Equatable, Sendable {
         case .badResponse: "The site sent something Plain can't show."
         case .blockedPort: "Plain doesn't open pages on this port."
         case .restricted: "This site is restricted on this iPhone."
-        case .blockedByPlain: "Plain blocked this page."
+        case .blockedByPlain: "Plain blocked this page: it's on a list of ad and tracker sites."
         case .other: "Plain couldn't open this page."
         }
     }

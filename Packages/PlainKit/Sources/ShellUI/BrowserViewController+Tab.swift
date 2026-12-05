@@ -800,16 +800,28 @@ extension BrowserViewController {
                     action: { Self.openSettings() }, secondary: ("Try Again", tryAgain)
                 ))
             } else if error.failure == .blockedByPlain, let retry, let host = retry.host(),
-                      session.isBlockingEnabled(for: retry, isPrivate: tab.isPrivate) {
-                // Plain's own rule blocked the page: trying again fails the same way, so the
-                // button is the one way through, Content Blocking off for the site (as in Site
-                // Settings), then the page again.
+                      !session.blocker.isPageOpenedAnyway(retry, isPrivate: tab.isPrivate) {
+                // A `$document` rule of Plain's pages list blocked the page: trying again fails the
+                // same way. Go Back leaves; Open Anyway opens it and remembers the site, with its
+                // ads and trackers still blocked (docs/decisions.md, "Content blocking lists").
                 let isPrivate = tab.isPrivate
-                state.show(.init(message: PageStateView.message(for: error), button: "Turn Off for This Site") { [weak self, weak tab] in
-                    Signposts.signposter.emitEvent(Signposts.pageStateAction, "blocking off")
-                    self?.session.blocker.setBlockingEnabled(false, forHost: host, isPrivate: isPrivate)
+                let openAnyway = { [weak self, weak tab] in
+                    Signposts.signposter.emitEvent(Signposts.pageStateAction, "open anyway")
+                    self?.session.blocker.openPageAnyway(host: host, isPrivate: isPrivate)
                     tab?.load(retry)
-                })
+                }
+                if tab.canGoBack {
+                    state.show(.init(
+                        message: PageStateView.message(for: error), button: "Go Back",
+                        action: { [weak tab] in
+                            Signposts.signposter.emitEvent(Signposts.pageStateAction, "go back")
+                            tab?.goBack()
+                        },
+                        secondary: ("Open Anyway", openAnyway)
+                    ))
+                } else {
+                    state.show(.init(message: PageStateView.message(for: error), button: "Open Anyway", action: openAnyway))
+                }
             } else {
                 state.show(.init(message: PageStateView.message(for: error), button: "Try Again", action: tryAgain))
             }
@@ -1019,8 +1031,26 @@ extension BrowserViewController {
             tab?.reload()
         }
         toggle.accessibilityIdentifier = "menu.blocking"
-        return [desktop, toggle] + privacyReportMenuItems(for: tab, blocking: blocking) + cookies
+        return [desktop, toggle] + openedPageMenuItems(for: tab, url: url, host: host, blocking: blocking)
+            + privacyReportMenuItems(for: tab, blocking: blocking) + cookies
             + darkPagesMenuItems(for: tab, shown: darkPages)
+    }
+
+    /// "Open Blocked Pages", checked, under Content Blocking, only on a site where the user chose
+    /// Open Anyway on a page Plain blocked (state rules §4): a tap forgets it, and the page loads
+    /// again under the full lists.
+    private func openedPageMenuItems(for tab: Tab, url: URL, host: String, blocking: Bool) -> [UIMenuElement] {
+        let isPrivate = tab.isPrivate
+        guard blocking, session.blocker.isPageOpenedAnyway(url, isPrivate: isPrivate) else { return [] }
+        let item = UIAction(
+            title: "Open Blocked Pages", image: UIImage(systemName: "hand.raised.slash"), state: .on
+        ) { [weak self, weak tab] _ in
+            Haptic.selection.play(in: self?.view)
+            self?.session.blocker.forgetOpenedPage(host: host, isPrivate: isPrivate)
+            tab?.reload()
+        }
+        item.accessibilityIdentifier = "menu.openedPages"
+        return [item]
     }
 
     /// "Privacy Report", under Content Blocking, once Plain blocked a tracker on this page (state

@@ -13,6 +13,10 @@ public struct RuleListManifest: Codable, Sendable {
         case blocking
         /// The EasyList Cookie List's hiding and blocking: off where Cookie Banner Blocking is off.
         case cookieBanners
+        /// The block rules for pages only (`$document`): off where Content Blocking is off, and on
+        /// a site where the user chose Open Anyway on a page it blocked
+        /// (`ContentBlocker.openPageAnyway`), while the blocking lists stay on there.
+        case pages
     }
 
     public struct List: Codable, Sendable, Equatable {

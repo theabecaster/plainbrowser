@@ -6,9 +6,11 @@ import WebKit
 
 /// Ad, tracker and cookie-banner blocking. Always on; the page menu turns it off per site.
 ///
-/// Two kinds of list (`RuleListManifest.Kind`): the blocking lists follow Content Blocking's
+/// Three kinds of list (`RuleListManifest.Kind`): the blocking lists follow Content Blocking's
 /// per-site switch, the cookie lists (the EasyList Cookie List) follow Cookie Banner Blocking's,
-/// which the caller passes to `apply` for each navigation. Private tabs have their own choices,
+/// which the caller passes to `apply` for each navigation, and the pages list (block rules for
+/// pages only, `$document`) follows Content Blocking too, but stays off on a site where the user
+/// chose Open Anyway on a page it blocked (`openPageAnyway`), while the others stay on there. Private tabs have their own choices,
 /// kept in memory for the private session only and layered over the regular ones (as cookie
 /// banners' are): a site a private tab has not decided follows the regular choice.
 ///
@@ -81,6 +83,12 @@ public final class ContentBlocker {
     /// Each bundled list's kind, by identifier. A stand-in from an older version counts as blocking.
     private var listKinds: [String: RuleListManifest.Kind] = [:]
     private var allowListLoaded = false
+    /// Sites where the user chose Open Anyway (`openPageAnyway`), as `SiteKey` entries; saved.
+    private var openedSites: Set<String> = []
+    /// Private tabs' Open Anyway choices, in the order made, replayed over `openedSites`. Memory
+    /// only, gone with the private session.
+    private var privateOpenedEdits: [(site: String, opened: Bool)] = []
+    private var openedSaveTask: Task<Void, Never>?
     /// Allow-list edits made before the stored list finished loading, replayed on top of it.
     private var editsBeforeLoad: [(inout Set<String>) -> Void] = []
     private var prepareTask: Task<PrepareReport, Never>?
@@ -340,11 +348,11 @@ public final class ContentBlocker {
 
     private func sync(_ controller: WKUserContentController, _ state: ControllerState) {
         let blocking = isBlockingEnabled(for: state.mainFrameURL, isPrivate: state.isPrivate)
+        let opened = isPageOpenedAnyway(state.mainFrameURL, isPrivate: state.isPrivate)
         let wanted = ruleLists.filter { list in
-            switch list.identifier.flatMap({ listKinds[$0] }) ?? .blocking {
-            case .blocking: blocking
-            case .cookieBanners: !state.cookieBannersOff
-            }
+            Self.attaches(
+                list.identifier.flatMap({ listKinds[$0] }) ?? .blocking, blocking: blocking, pageOpened: opened,
+                cookieBannersOff: state.cookieBannersOff)
         }
         for list in state.attached where !wanted.contains(where: { $0 === list }) {
             controller.remove(list)
@@ -377,6 +385,77 @@ public final class ContentBlocker {
     private func syncAllControllers() {
         for case let controller as WKUserContentController in controllers.keyEnumerator().allObjects {
             if let state = controllers.object(forKey: controller) { sync(controller, state) }
+        }
+    }
+
+    /// Whether a list of `kind` belongs on a page: blocking on or off for its site, the user chose
+    /// Open Anyway there, Cookie Banner Blocking off there.
+    nonisolated static func attaches(
+        _ kind: RuleListManifest.Kind, blocking: Bool, pageOpened: Bool, cookieBannersOff: Bool
+    ) -> Bool {
+        switch kind {
+        case .blocking: blocking
+        case .pages: blocking && !pageOpened
+        case .cookieBanners: !cookieBannersOff
+        }
+    }
+
+    // MARK: - Open Anyway
+
+    /// True when the user chose Open Anyway on this URL's site (a subdomain of a chosen site
+    /// too; `SiteKey`): the pages list stays off there. In a private tab, the private session's
+    /// choices over the regular ones.
+    public func isPageOpenedAnyway(_ url: URL?, isPrivate: Bool = false) -> Bool {
+        SiteKey.host(url?.host(), isIn: isPrivate ? privateOpenedSites : openedSites)
+    }
+
+    /// Open Anyway on a page the pages list blocked (WebKit error 104): the pages list stays off
+    /// on the site of `host` from now on, and every other list stays on, so its ads and trackers
+    /// are still blocked. Takes effect at once; load the page again to see it. From a private tab
+    /// the choice holds for the private session only, never saved.
+    public func openPageAnyway(host: String, isPrivate: Bool = false) {
+        setPageOpened(true, host: host, isPrivate: isPrivate)
+    }
+
+    /// Forgets Open Anyway for the site of `host` (Site Settings): the pages list blocks there
+    /// again. Removes an entry for a parent domain that covered `host` too.
+    public func forgetOpenedPage(host: String, isPrivate: Bool = false) {
+        setPageOpened(false, host: host, isPrivate: isPrivate)
+    }
+
+    private func setPageOpened(_ opened: Bool, host: String, isPrivate: Bool) {
+        guard let site = SiteKey.site(forHost: host) else { return }
+        let signpost = Signposts.signposter.beginInterval(Signposts.openPageAnyway)
+        defer { Signposts.signposter.endInterval(Signposts.openPageAnyway, signpost) }
+        if isPrivate {
+            privateOpenedEdits.append((site, opened))
+        } else {
+            Self.applyChoice(!opened, site: site, to: &openedSites)
+            persistOpenedSites()
+        }
+        syncAllControllers()
+    }
+
+    /// `openedSites` with the private session's choices applied.
+    private var privateOpenedSites: Set<String> {
+        var sites = openedSites
+        for edit in privateOpenedEdits { Self.applyChoice(!edit.opened, site: edit.site, to: &sites) }
+        return sites
+    }
+
+    /// Saves the current set after any save already running, so saves land in order.
+    private func persistOpenedSites() {
+        let snapshot = openedSites
+        let previous = openedSaveTask
+        let store = allowListStore
+        let logger = logger
+        openedSaveTask = Task {
+            await previous?.value
+            do {
+                try await store.saveOpenedPages(snapshot)
+            } catch {
+                logger.error("Saving the pages opened anyway failed: \(error)")
+            }
         }
     }
 
@@ -418,9 +497,10 @@ public final class ContentBlocker {
 
     /// The private session ended: its choices go with it.
     public func endPrivateSession() {
-        guard !privateEdits.isEmpty else { return }
+        guard !privateEdits.isEmpty || !privateOpenedEdits.isEmpty else { return }
         privateEdits = []
         privateAllowedSites = []
+        privateOpenedEdits = []
         syncAllControllers()
     }
 
@@ -431,6 +511,9 @@ public final class ContentBlocker {
         allowedSites = []
         privateEdits = []
         privateAllowedSites = []
+        openedSites = []
+        privateOpenedEdits = []
+        persistOpenedSites()
         if allowListLoaded {
             persistAllowList()
         } else {
@@ -465,6 +548,7 @@ public final class ContentBlocker {
     public func waitForPendingSaves() async {
         await ensureAllowListLoaded()
         await saveTask?.value
+        await openedSaveTask?.value
     }
 
     private func ensureAllowListLoaded() async {
@@ -480,6 +564,12 @@ public final class ContentBlocker {
         } catch {
             logger.error("Loading the allow-list failed: \(error)")
             allowedSites = []
+        }
+        do {
+            // Choices made before the load (rare: a page blocked before prepare) stay on top.
+            openedSites.formUnion(try await allowListStore.loadOpenedPages())
+        } catch {
+            logger.error("Loading the pages opened anyway failed: \(error)")
         }
         for edit in editsBeforeLoad { edit(&allowedSites) }
         let hadEdits = !editsBeforeLoad.isEmpty

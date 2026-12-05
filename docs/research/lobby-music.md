@@ -1,7 +1,8 @@
 # Lobby music: Plain's own screens, heard and felt
 
-Status: design, revision 3 (2026-12-05, branch `lobby-music`, based on `messages`), after Codex
-rounds 1 and 2 (§16). No code yet.
+Status: built (2026-12-05, branch `lobby-music-build`): see "As built" at the end, which says
+where the code follows the later rules of the intro's music instead of this design. The design
+below is revision 3 (branch `lobby-music`), after Codex rounds 1 and 2 (§16).
 
 Owner, 2026-12-05: "add music and haptics for when users go in our menus too, like lobby music in
 Settings, and anywhere else when users are within our app, never in a website."
@@ -625,3 +626,47 @@ No owner check list: the lead listens once on the Duo and tunes the `lobby…` v
 | 2 (adversarial + UX) | 2026-12-05 | 6 + 2 | 1 + 3 | One table for every way the lobby goes quiet (hold or end, fade, return with or without dwell, deadline); hold limit 60 s; system UI over any window as a rule of its own; other-audio check every beat and for feel-only runs too, the ~1 s overlap stated and put in owner decision 3, "your audio" dropped from the promises; UI-haptic priority guaranteed for touches and best effort for outcome haptics, with a fallback; scroll phase required from every place, unknown holds; call observer made at the first dwell, not at launch; the simulator A/B as the gate before `dev`; Music on restores Sound Automatic when both outputs were off; menu checks update at once; Low Power footer for both outputs. The round limit (2) was reached: these fixes were not reviewed again |
 
 **Owner decisions (2026-12-05):** (1) yes, music plays over a page dimmed behind a full Settings-type sheet; (2) the Messages list plays, conversations stay quiet; (3) on by default (Sound Automatic, Haptic Music on), the UX dissent noted.
+
+## As built (2026-12-05, branch `lobby-music-build`)
+
+The owner's three decisions stand. Where this design and the later rules of the intro's music
+disagree (`intro-sound.md` "Conditions", "The music glyph", "Fades"; `docs/decisions.md`, "Intro
+music: always recoverable, one saved choice, fades, timing"), the later rules were built.
+
+| Design (above) | Built | Why |
+|---|---|---|
+| Fade-in 3 s; return 0.6 s | Every way in is the soundtrack's 1.6 s equal-power fade-in | Fades, never cuts; one set of fades |
+| Other audio, a lock, the background, an interruption end the run | The soundtrack silences the run and brings it back by itself (0.8 s, 0.5 s, from bar 1 on return) | Everything recovers |
+| A Music master switch in Settings; "Turn Off Music" in the glyph's menu | Not built. Settings > Music keeps Sound and Haptic Music | One saved choice; the fewest settings |
+| The glyph hides when nothing plays by choice | Shown whenever a run exists, `speaker.slash` for Off | A glyph never hides for a choice |
+| The glyph is a menu | A tap cycles the sound as the intro's glyph does; a long press opens the menu (Sound, Haptic Music) | One tap brings it back |
+| A step every 2 passes of a 20 s loop | Every pass of the 40 s loop (the quartet's 16 bars) | The same 40 s |
+| Each place reports its lists' scroll phases | One touch recognizer per window, and a look at the sheet's scroll views every 0.2 s after a touch until they are still | No hook per list; nothing can forget to report |
+| `LobbyPresence` in the shell computes "a page shows" | The place's own sheet says whether it is a full sheet; any other foreground window of Plain's without a place counts as a page | Every place is a sheet today; the shell needs no new state |
+| Page media: paused, and unknown since the last navigation | Playing (heard or muted), picture in picture, fullscreen, capture | The engine does not know a paused player |
+| System UI over a place holds (rule 8); a hearing-device route is quiet; a duck under Plain's sounds | Not built | Listed in `docs/decisions.md` |
+
+Pieces:
+
+| Piece | Where |
+|---|---|
+| `LobbyRules` (pure): snapshot, dwell, holds, grace, idle rest, the feel's pause | `Soundtrack/LobbyRules.swift` |
+| `SoundtrackCue.lobby`, `LobbyArrangement`, the run's `hold`/`rejoin`, owned preparation, the beat-rate look for other audio, the arrangement's steps | `Soundtrack/Soundtrack*.swift` |
+| `HapticProfile.lobby`, the touch condition, the hold's envelope | `Soundtrack/HapticCompanion*.swift` |
+| `PageMediaPresence` | `WebEngine/PageMediaPresence.swift` |
+| `LobbyMusic` (the owner), `.lobbyPlace(_:)` and its probe, `LobbyGlyph` | `FeatureUI/Lobby/` |
+| The arbiter | `FeatureUI/Intro/IntroMusic.swift` (`holdsMusic`) |
+| The shell's hand-over of page media | `ShellUI/LobbySetup.swift` |
+| The lobby scenes and their loudness check | `score.json`, `scripts/soundtrack.swift` (`lobby`, `check`) |
+
+For Messages and Passport: `LobbyMusic.enter(.messagesList, in: window)` once the list is in
+front and no page shows, `LobbyMusic.leave(.messagesList)` the instant it starts to go or a
+conversation opens, and `LobbyGlyph()` in the header before Done (`.passport` the same).
+
+Tests: `LobbyRulesTests`, `LobbySoundtrackTests`, the lobby cases of `HapticCompanionRulesTests`
+(SoundtrackTests); `PageMediaPresenceTests` (WebEngineTests); `LobbyPlaceTests` (FeatureUITests);
+`LobbyMusicTests` (UI: Settings plays after the dwell and shows the glyph, Off stays shown, a
+pushed page is the same place, Done holds at once, a quick trip stays quiet, History plays and
+its keyboard holds).
+
+Left for the device pass: L1 to L7 above, and tuning the `lobby…` values by ear and hand.

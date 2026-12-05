@@ -3,6 +3,7 @@ import BrowserCore
 import CallKit
 import DesignSystem
 import Observation
+import os
 import PerfSignposts
 import Soundtrack
 import UIKit
@@ -225,10 +226,10 @@ public final class LobbyMusic {
         }
     }
 
-    private func endDwell(_ outcome: StaticString) {
+    private func endDwell(_ outcome: String) {
         guard let dwellInterval else { return }
         self.dwellInterval = nil
-        Signposts.signposter.endInterval(Signposts.lobbyDwell, dwellInterval, outcome)
+        Signposts.signposter.endInterval(Signposts.lobbyDwell, dwellInterval, "\(outcome, privacy: .public)")
     }
 
     private func dropRun() {

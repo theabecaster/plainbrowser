@@ -18,7 +18,13 @@ public struct LobbyGlyph: View {
     @State private var hasHaptics = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init() {}
+    private let alignment: Alignment
+
+    /// - Parameter alignment: where the symbol sits in its 44 pt slot: centered before Done,
+    ///   trailing where it is the header's last control.
+    public init(alignment: Alignment = .center) {
+        self.alignment = alignment
+    }
 
     public var body: some View {
         let shown = LobbyMusic.shared.glyphShown
@@ -52,7 +58,7 @@ public struct LobbyGlyph: View {
             withAnimation(Motion.quick) { soundtrack.cycleMusic() }
         }
         .menuStyle(.button)
-        .buttonStyle(SheetHeaderButtonStyle(font: .body.weight(.semibold)))
+        .buttonStyle(SheetHeaderButtonStyle(font: .body.weight(.semibold), alignment: alignment))
         .accessibilityIdentifier(Self.identifier)
         .accessibilityLabel("Music")
         .accessibilityValue(Self.value(sound: soundtrack.music, haptics: hasHaptics ? companion.isOn : nil))
@@ -70,10 +76,13 @@ public struct LobbyGlyph: View {
 /// A place header's room for the glyph: there only inside a place (`.lobbyPlace`), so other
 /// sheets' titles keep their width.
 struct LobbyGlyphSlot: View {
+    /// Nothing follows it (a pushed page has no Done): the symbol lines up with the cards' edge,
+    /// as Done's text does.
+    var isAlone = false
     @Environment(\.lobbyPlace) private var place
 
     var body: some View {
-        if place != nil { LobbyGlyph() }
+        if place != nil { LobbyGlyph(alignment: isAlone ? .trailing : .center) }
     }
 }
 #endif

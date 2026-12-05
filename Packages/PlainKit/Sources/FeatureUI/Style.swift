@@ -157,7 +157,7 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
             // In one of Plain's places: the music's glyph, immediately before Done (or alone
             // on a pushed page). Its slot is kept while it is hidden, so nothing moves.
             side(HStack(spacing: 0) {
-                LobbyGlyphSlot()
+                LobbyGlyphSlot(isAlone: Trailing.self == EmptyView.self)
                 trailing
             })
         }

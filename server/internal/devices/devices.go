@@ -336,8 +336,9 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 		keep = p.sess.ID
 	}
 	if !(p.kind == publishUpdate && removesOwn) {
-		// A device that removes itself keeps its session until its Sign Out
-		// call ends it; auth's sign-out then finds the device already gone.
+		// A device that removes itself (Sign Out with the account key) is
+		// revoked at once like any removed device, its own session
+		// included: its Sign Out call then finds the session gone.
 		keep = p.sess.ID
 	}
 	if err := auth.EndDeviceSessions(ctx, tx, removed, keep); err != nil {

@@ -214,6 +214,7 @@ func TestPasskeyChallenges(t *testing.T) {
 		if i == 0 {
 			first = r
 		}
+		e.clock.Advance(time.Millisecond) // "oldest" is by creation time
 	}
 	e.want(e.passkeyFinish(p, first, "", nil), 401, "passkey_challenge")
 }

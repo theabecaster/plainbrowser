@@ -56,13 +56,13 @@ extension MessagesEngine {
     func pin(of account: ID16) async -> ContactTrust? {
         if let t = trust[account] { return t }
         guard let store else { return nil }
-        let loaded = try? await store.read { db -> (lists: [Data], keyState: Int64, deleted: Bool)? in
-            guard let row = try Row.fetchOne(db, sql: "SELECT id, key_state, state FROM contact WHERE account_id = ?", arguments: [account.uuidString])
+        let loaded = try? await store.read { db -> (lists: [Data], keyState: Int64, deleted: Bool, candidate: Data?)? in
+            guard let row = try Row.fetchOne(db, sql: "SELECT id, key_state, state, candidate_list FROM contact WHERE account_id = ?", arguments: [account.uuidString])
             else { return nil }
             let lists = try Data.fetchAll(
                 db, sql: "SELECT list FROM contact_list WHERE contact_id = ? AND current_chain = 1 ORDER BY version", arguments: [row["id"] as Int64]
             )
-            return (lists, row["key_state"], (row["state"] as Int64) == 3)
+            return (lists, row["key_state"], (row["state"] as Int64) == 3, row["candidate_list"])
         }
         guard let loaded = loaded ?? nil else { return nil }
         let chain = loaded.lists.compactMap { blob -> SignedDeviceList? in
@@ -72,6 +72,14 @@ extension MessagesEngine {
         guard let first = chain.first, var t = try? ContactTrust(firstContact: first) else { return nil }
         if chain.count > 1 { _ = t.offer(Array(chain.dropFirst()), source: .outOfBand(nowMs: 0)) }
         if loaded.keyState == 1 { t.markVerified() }
+        if loaded.keyState == 2 {
+            // An identity change the user has not accepted stays a change across a relaunch:
+            // the candidate is offered again, and without it the pin is held until a list is.
+            if let blob = loaded.candidate, let (dl, sig) = SignedBlob.decode(blob), let list = try? SignedDeviceList(dl: dl, sig: sig) {
+                _ = t.offer([list], source: .outOfBand(nowMs: 0))
+            }
+            if t.state != .changed { t.holdAsChanged() }
+        }
         if loaded.deleted { t.markDeleted() }
         trust[account] = t
         return t

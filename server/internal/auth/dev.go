@@ -103,6 +103,17 @@ func (s *Service) devAdoptTx(ctx context.Context, tx pgx.Tx, sub string, now tim
 		if err != nil {
 			return nil, err
 		}
+		// The secret is the proof of the account, as a fresh Apple reauth is: a
+		// reinstalled test device can replace its identity, and a test account can
+		// be deleted, without a second step this route has no way to do.
+		raw, err := b64.DecodeString(token)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE sessions SET reauth_at = $2, reauth_version = $3
+			WHERE token_hash = $1 AND account_id = $4`, sha(raw), now, a.AuthVersion, accountID); err != nil {
+			return nil, err
+		}
 		return &signedIn{SessionToken: token, SessionExpiresAt: expires.UnixMilli(), Account: a.json()}, nil
 	case errors.Is(err, pgx.ErrNoRows):
 	default:

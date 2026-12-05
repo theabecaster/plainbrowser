@@ -118,6 +118,11 @@ extension MessagesEngine {
                 .map { (id: $0["id"] as Int64, kind: $0["kind"] as Int64, generation: $0["request_generation"] as Int64?) }
         }
         guard let row else { throw MessagesError.notFound }
+        if row.kind == 1 {
+            // Deleting a group request is leaving the group (api §8).
+            try await changeGroup(conversationID: requestID, change: .leave)
+            return
+        }
         do {
             // The generation fences a delayed delete against a newer request (api §8).
             var generation = row.generation.map { UInt64($0) }
@@ -177,13 +182,20 @@ extension MessagesEngine {
     // MARK: Sending
 
     func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async {
+        _ = await store(message, id: id, conversationID: conversationID)
+    }
+
+    /// Stores a message and its outbox row in one transaction, under the id given. True once
+    /// both are durable, or when this device already holds a message with that id.
+    @discardableResult
+    func store(_ message: OutgoingMessage, id: String, conversationID: String) async -> Bool {
         guard let store, let own, let client = ID16(uuidString: id), let conversation = ID16(uuidString: conversationID),
               let senderTs = Identifiers.clientIDTimestamp(client)
-        else { return }
+        else { return false }
         let now = nowMs
         let limit = MessagesRules.maxTextScalars
         let text = String(String.UnicodeScalarView(BodyEncoder.clean(message.text).unicodeScalars.prefix(limit)))
-        guard !text.isEmpty || message.card != nil else { return }
+        guard !text.isEmpty || message.card != nil else { return false }
 
         // Mentions: `@handle` of a member pings that member (protocol §8).
         let members = (await chain(of: conversation))?.sendState.members.map(\.account) ?? []
@@ -200,32 +212,47 @@ extension MessagesEngine {
             }
         }
 
-        var cardBody: BodyEncoder.Card?
-        var extras: StoredCardData?
-        if let card = message.card {
-            cardBody = BodyEncoder.Card(
-                url: card.url.absoluteString, title: card.title, caption: card.caption, author: card.authorName, handle: card.handle,
-                video: card.isVideo ? true : nil, durationMs: card.durationSeconds.map { UInt64($0) * 1000 }
+        var card: BodyEncoder.Card?
+        var extras: Data?
+        if let c = message.card {
+            card = BodyEncoder.Card(
+                url: c.url.absoluteString, title: c.title, caption: c.caption, author: c.authorName, handle: c.handle,
+                video: c.isVideo ? true : nil, durationMs: c.durationSeconds.map { UInt64($0) * 1000 }
             )
-            extras = StoredCardData(
-                handle: card.handle, video: card.isVideo ? true : nil, durationMs: card.durationSeconds.map { UInt64($0) * 1000 },
-                imageAspect: card.imageAspect, thumb: card.imageThumb
+            extras = try? JSONEncoder().encode(StoredCardData(
+                handle: c.handle, video: c.isVideo ? true : nil, durationMs: c.durationSeconds.map { UInt64($0) * 1000 },
+                imageAspect: c.imageAspect, thumb: c.imageThumb
+            ))
+        }
+        let firstCard = card
+        let cardExtras = extras
+        let mentioned = pings
+        let hasPicture = card != nil && message.cardImage != nil
+        @Sendable func content(_ card: BodyEncoder.Card?, reply: (ID16, ID16)?) -> OutboxContent {
+            OutboxContent(
+                body: card.map { BodyEncoder.card($0, text: text) } ?? BodyEncoder.text(text, mentions: mentioned),
+                envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone, replyClientID: reply?.0.uuidString,
+                replyAuthor: reply?.1.uuidString, pingAccounts: mentioned.map(\.uuidString)
             )
         }
 
-        let firstCard = cardBody
-        let cardExtras = extras.flatMap { try? JSONEncoder().encode($0) }
-        // The bubble is stored first, so it survives a quit before anything is sent.
-        let stored = try? await store.write { db -> (conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?)? in
-            guard let conversationRow = try db.conversationRowID(conversation) else { return nil }
+        enum Stored { case unknownConversation, exists, new(conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?) }
+        // The bubble and its outbox row commit together, so a quit can neither lose the send nor
+        // leave a bubble that never goes.
+        let stored = try? await store.write { db -> Stored in
+            guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
             let me = try db.contactID(own.account, nowMs: now)
+            // The id was used before (a handoff record imported twice, a message already consumed).
+            if try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationRow, me, client.bytes]) != nil
+                || db.int("SELECT 1 FROM replay WHERE sender_account = ? AND client_id = ?", [own.account.uuidString, client.bytes]) != nil
+            { return .exists }
             var reply: (client: ID16, author: ID16, row: Int64, authorContact: Int64)?
             if let target = message.replyTo, let ref = try Self.messageRef(target, conversation: conversation, in: db) {
                 reply = (ref.clientID, ref.author, ref.rowID, ref.authorContact)
             }
             try db.execute(
                 sql: """
-                    INSERT OR IGNORE INTO message (conversation_id, author_id, client_id, sort_key, membership_version, sent_at, kind, state, body,
+                    INSERT INTO message (conversation_id, author_id, client_id, sort_key, membership_version, sent_at, kind, state, body,
                       card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id)
                     VALUES (?, ?, ?, 0, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
@@ -235,36 +262,48 @@ extension MessagesEngine {
                     cardExtras, reply?.row, reply?.authorContact, reply?.client.bytes,
                 ]
             )
-            guard db.changesCount > 0 else { return nil }
             let messageID = db.lastInsertedRowID
             // Until the server gives it a `seq`, it sorts after every ordered message (S5).
             try db.execute(sql: "UPDATE message SET sort_key = ? WHERE id = ?", arguments: [(Int64(1) << 62) + messageID, messageID])
             try db.execute(sql: "UPDATE conversation SET last_activity_at = max(last_activity_at, ?) WHERE id = ?", arguments: [Int64(now), conversationRow])
             try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [conversationRow])
-            return (conversationRow, messageID, reply.map { ($0.client, $0.author) })
+            let replyTarget = reply.map { ($0.client, $0.author) }
+            try Self.enqueue(content(firstCard, reply: replyTarget), kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
+            if hasPicture {
+                // The picture goes up first; if the app dies meanwhile, the card goes without it
+                // once this wait ends.
+                try db.execute(
+                    sql: "UPDATE outbox SET next_attempt_at = ? WHERE client_id = ?",
+                    arguments: [Int64(now + UInt64(FixedChoices.messagesCardUploadWait * 1000)), client.bytes]
+                )
+            }
+            return .new(conversationRow: conversationRow, messageID: messageID, reply: replyTarget)
         }
-        guard let stored = stored ?? nil else { return }
+        guard let stored else { return false }
+        guard case .new(_, let messageID, let reply) = stored else {
+            if case .exists = stored { return true }
+            return false
+        }
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
 
-        // The card's picture goes up encrypted first; without it the card still goes.
-        if var card = cardBody, let jpeg = message.cardImage {
-            if let ref = await uploadCardImage(jpeg, conversation: conversation, messageID: stored.messageID) {
-                card.imageRef = ref
-                cardBody = card
+        if hasPicture, var withPicture = card, let jpeg = message.cardImage {
+            // Encrypted and uploaded; then the stored body gains the picture's ref and goes.
+            if let ref = await uploadCardImage(jpeg, conversation: conversation, messageID: messageID) { withPicture.imageRef = ref }
+            let final = content(withPicture, reply: reply)
+            let after = nowMs
+            _ = try? await store.write { db in
+                try db.execute(
+                    sql: "UPDATE outbox SET content = ?, next_attempt_at = ? WHERE client_id = ? AND state = 1",
+                    arguments: [try JSONEncoder().encode(final), Int64(after), client.bytes]
+                )
             }
-        }
-        let body = cardBody.map { BodyEncoder.card($0, text: text) } ?? BodyEncoder.text(text, mentions: pings)
-        let content = OutboxContent(
-            body: body, envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone,
-            replyClientID: stored.reply?.0.uuidString, replyAuthor: stored.reply?.1.uuidString, pingAccounts: pings.map(\.uuidString)
-        )
-        _ = try? await store.write { db in
-            try Self.enqueue(content, kind: .message, clientID: client, conversationRow: stored.conversationRow, messageID: stored.messageID, nowMs: now, in: db)
+            emit(.messagesChanged(conversationID: conversationID))
         }
         await sendProfileIfNeeded(conversation)
         await publishUnsent()
         wakeOutbox()
+        return true
     }
 
     func retry(messageID: String, conversationID: String) async {
@@ -275,7 +314,7 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE message SET state = 0 WHERE id = ?", arguments: [ref.rowID])
             // The same client id: a bundle the server did take answers `duplicate` (api §5).
             try db.execute(
-                sql: "UPDATE outbox SET state = 1, attempts = 0, next_attempt_at = ?, created_at = ?, last_error = NULL WHERE message_id = ? AND state = 3",
+                sql: "UPDATE outbox SET state = CASE WHEN bundle IS NULL THEN 1 ELSE 2 END, attempts = 0, next_attempt_at = ?, created_at = ?, last_error = NULL WHERE message_id = ? AND state = 3",
                 arguments: [Int64(now), Int64(now), ref.rowID]
             )
         }
@@ -320,6 +359,13 @@ extension MessagesEngine {
             guard ref.author == own.account, ref.state != .unsent else { return .notAllowed }
             guard now - min(now, ref.sentAt) <= MessagesRules.unsendWindowMs else { return .tooLate }
             guard let seq = ref.seq else {
+                if try db.int("SELECT 1 FROM outbox WHERE message_id = ? AND kind = 0 AND state = 2", [ref.rowID]) != nil {
+                    // A sealed bundle may have reached the server, or be on its way: the text
+                    // goes now, and the unsend follows when the message has its `seq`.
+                    try Self.eraseMessage(ref.rowID, in: db)
+                    try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind IN (1, 3)", arguments: [ref.rowID])
+                    return nil
+                }
                 // It never left this device: it simply goes.
                 try db.execute(sql: "DELETE FROM outbox WHERE message_id = ?", arguments: [ref.rowID])
                 try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [ref.rowID])
@@ -335,6 +381,7 @@ extension MessagesEngine {
             return nil
         }
         if let outcome { throw outcome }
+        await sweepAttachmentFiles()
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
         wakeOutbox()

@@ -528,6 +528,14 @@ func TestDevAuth(t *testing.T) {
 	if got := e.accountID(e.secret(r.str("session_token"))); got != first {
 		t.Fatalf("second sign-in reached %v, want %v", got, first)
 	}
+	// A sign-in to an existing account counts as re-authenticated, once; the
+	// session that made the account does not.
+	again := e.secret(r.str("session_token"))
+	e.want(e.call("POST", "/v1/auth/apple/nonce", token, map[string]any{"purpose": "link"}), 403, "reauth_required")
+	e.want(e.call("POST", "/v1/account/delete", token, map[string]any{}), 403, "reauth_required")
+	if r := e.call("POST", "/v1/account/delete", again, map[string]any{}); r.Status == 403 {
+		t.Fatalf("delete after a dev sign-in: %d %v", r.Status, r.Body)
+	}
 	// Another name is another account.
 	r = e.call("POST", "/v1/auth/dev", "", map[string]any{"secret": secret, "name": "ben_1"})
 	if r.Status != 201 || e.accountID(e.secret(r.str("session_token"))) == first {

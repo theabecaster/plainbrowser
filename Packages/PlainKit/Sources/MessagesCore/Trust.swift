@@ -189,6 +189,10 @@ public struct ContactTrust: Equatable, Sendable {
 
     public mutating func markDeleted() { deleted = true }
 
+    /// A pin rebuilt from storage whose identity change was never accepted: it stays `changed`
+    /// (nothing from the account is trusted) until a list is offered and accepted again.
+    public mutating func holdAsChanged() { state = .changed }
+
     private func held(version: UInt64) -> SignedDeviceList? {
         chain.first { $0.list.version == version } ?? history.first { $0.list.version == version }
     }

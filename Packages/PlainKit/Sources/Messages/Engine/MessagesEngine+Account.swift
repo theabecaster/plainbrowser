@@ -352,8 +352,12 @@ extension MessagesEngine {
                 arguments: [account.uuidString, device.uuidString, keyHash, contact, handle, memberNumber, Int64(head.list.version), Int64(now)]
             )
             try db.execute(sql: "UPDATE contact SET handle = ?, state = 1 WHERE id = ?", arguments: [handle, contact])
-            // A returning device's earlier prekeys belong to a device id that is gone.
+            // A returning device's earlier prekeys belong to a device id that is gone; so do
+            // bundles sealed by it (sealed again by this one) and envelopes held at its queue.
             try db.execute(sql: "DELETE FROM own_prekey")
+            try db.execute(sql: "UPDATE outbox SET bundle = NULL, state = 1 WHERE state = 2")
+            try db.execute(sql: "UPDATE outbox SET bundle = NULL WHERE bundle IS NOT NULL")
+            try db.execute(sql: "DELETE FROM held_envelope")
             for p in prekeys {
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO own_prekey (prekey_id, public_key, not_before, not_after, state, delete_by) VALUES (?, ?, ?, ?, 0, ?)",
@@ -381,6 +385,7 @@ extension MessagesEngine {
         saveSession()
         emitAccount()
         emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: head.list.accountKey)))
+        writeSessionFile(signedIn: true)
         await afterEnrollment()
         await publishAll()
     }
@@ -468,13 +473,7 @@ extension MessagesEngine {
         self.pushToken = (pushToken, sandbox)
         guard session?.enrolled == true, let token else { return }
         // The push secret keys the conversation references in push payloads (protocol §4).
-        var secret = (try? config.secrets.read(.pushSecret)).flatMap { $0 }
-        if secret == nil {
-            let made = Crypto.random32()
-            try? config.secrets.write(.pushSecret, made)
-            secret = made
-        }
-        guard let secret else { return }
+        guard let secret = try? PushSecret.ensure(in: config.secrets) else { return }
         do {
             try await api.run(
                 "PUT", "/v1/devices/me/push", token: token,
@@ -501,9 +500,9 @@ extension MessagesEngine {
             try await authed { token throws(APIError) in
                 try await self.api.run("POST", "/v1/account/delete", token: token, body: MessagesAPI.Empty())
             }
-        } catch let error as APIError {
-            // The session ending is what a finished deletion looks like on a retry.
-            guard error.code == "session_invalid" else { throw surfaced(error) }
+        } catch {
+            // Only the server's yes deletes the account key: an ended session proves nothing.
+            throw surfaced(error)
         }
         await eraseLocal(deleteAccountKey: true)
     }
@@ -532,6 +531,7 @@ extension MessagesEngine {
         liveCodes = []
         signupTicket = nil
         saveSession()
+        writeSessionFile(signedIn: false)
         emitAccount()
         emit(.codeFingerprint(nil))
         emit(.profile(MessagesProfile()))

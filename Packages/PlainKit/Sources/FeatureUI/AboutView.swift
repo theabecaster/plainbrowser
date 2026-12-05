@@ -24,6 +24,8 @@ public struct AboutView: View {
             }
 
             Section {
+                // Sharing acts on the app, and About is the app's own page (share-plain §2).
+                SharePlainRow()
                 Link(destination: info.sourceURL) {
                     LabeledContent("Source Code") {
                         Image(systemName: "arrow.up.right").foregroundStyle(.secondary)

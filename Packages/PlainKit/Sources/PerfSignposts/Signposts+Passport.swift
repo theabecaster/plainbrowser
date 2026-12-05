@@ -1,0 +1,46 @@
+/// Passport's signposts (docs/research/messages-share-profile.md §11, and the account screens).
+extension Signposts {
+    /// Interval: Passport asked for, until its first frame.
+    public static let passportOpen: StaticString = "passport.open"
+    /// Interval: Continue with Apple, Use a Passkey or the test sign-in tapped, until the account
+    /// state is known (message: the method and the outcome).
+    public static let passportSignIn: StaticString = "passport.signIn"
+    /// Interval: an invite code submitted, until the server's answer.
+    public static let passportInvite: StaticString = "passport.invite"
+    /// Interval: a handle typed, until its availability shows.
+    public static let passportHandleCheck: StaticString = "passport.handleCheck"
+    /// Interval: Continue on the handle step, until the handle is set.
+    public static let passportHandleSet: StaticString = "passport.handleSet"
+    /// Animation interval: the print, from the card's rise to the stamp.
+    public static let passportPrint: StaticString = "passport.print"
+    /// Animation interval: a tap or a drag's release, until the card is at rest.
+    public static let passportFlip: StaticString = "passport.flip"
+    /// Interval: My Code tapped, until the card's first frame.
+    public static let passportMyCode: StaticString = "passport.myCode"
+    /// Interval: one QR render, on a utility queue.
+    public static let passportCodeRender: StaticString = "passport.codeRender"
+    /// Event: Share My Link, Share Plain or Invite a Friend opened the share sheet (message: which).
+    public static let passportShare: StaticString = "passport.share"
+    /// Interval: Invite a Friend tapped, until the share sheet or the failure line.
+    public static let passportInviteMint: StaticString = "passport.inviteMint"
+    /// Interval: the profile saved.
+    public static let passportProfileSave: StaticString = "passport.profileSave"
+    /// Interval: Sign Out or Delete Account confirmed, until the signed-out screen.
+    public static let passportLeave: StaticString = "passport.leave"
+    /// Event: a request accepted or deleted from the Passport (message: which).
+    public static let passportRequest: StaticString = "passport.request"
+    /// Event: a Plain link arrived (message: add or join).
+    public static let passportLink: StaticString = "passport.link"
+    /// Interval: Scan a Code tapped, until the first camera frame shows.
+    public static let scannerOpen: StaticString = "scanner.open"
+    /// Interval: a code decoded, until the found card's first frame.
+    public static let scannerFound: StaticString = "scanner.found"
+    /// Interval: found, until the verdict.
+    public static let scannerCheck: StaticString = "scanner.check"
+    /// Interval: Add, Message or Accept tapped, until the scanner has gone.
+    public static let scannerAction: StaticString = "scanner.action"
+    /// Interval: Done, until the camera runs again or the scanner has gone.
+    public static let scannerDismiss: StaticString = "scanner.dismiss"
+    /// Event: this phone matched a one-time number someone's scan sent back.
+    public static let metMatched: StaticString = "met.matched"
+}

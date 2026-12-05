@@ -10,8 +10,8 @@ extension MessagesService {
     /// Nothing runs until the first observer reads it and `setActive(true)` is called: no disk,
     /// no Keychain and no network at launch. Make one per process, after the first frame.
     ///
-    /// - `keychainGroup`: the shared Keychain access group, the Info.plist value
-    ///   `PlainKeychainGroup` (`<TeamID>.dev.abrahamgonzalez.plainbrowser[.dev].shared`).
+    /// - The Keychain groups and the App Group folder come from the Info.plist
+    ///   (`PlainKeychainGroup`, `PlainAppGroup`), as for the extensions.
     /// - In a test-isolated run the Keychain is replaced by memory and the files live under
     ///   `TestIsolation`'s folder, so a UI test never touches the owner's account.
     public static func live(bundle: Bundle = .main) -> MessagesService {
@@ -22,6 +22,7 @@ extension MessagesService {
         #endif
         let server = FixedChoices.MessagesServer.resolve(bundleID: bundle.bundleIdentifier, isDebugBuild: debug)
         let bundleID = bundle.bundleIdentifier ?? "dev.abrahamgonzalez.plainbrowser"
+        let shared = MessagesSharedEnvironment.current(bundle: bundle, api: server.apiBaseURL, bundlePrefix: bundleID)
         let secrets = liveSecretStore(bundle: bundle, server: server)
         let root: URL
         if TestIsolation.isActive {
@@ -35,11 +36,14 @@ extension MessagesService {
         // Debug builds only carry the dev sign-in secret (project.yml, PlainDevAuthSecret).
         let secret = ProcessInfo.processInfo.environment["PLAIN_DEV_AUTH_SECRET"]
             ?? bundle.object(forInfoDictionaryKey: "PlainDevAuthSecret") as? String
-        let engine = MessagesEngine(MessagesEngineConfiguration(
+        var configuration = MessagesEngineConfiguration(
             server: server, directory: root.appending(path: server.storeName, directoryHint: .isDirectory),
             clientHeader: "ios/\(build)/\(MessagesRules.protocolVersion)", secrets: secrets, transport: URLSessionTransport(),
             devAuthSecret: server == .dev ? secret.flatMap { $0.isEmpty ? nil : $0 } : nil
-        ))
+        )
+        configuration.shared = shared?.files
+        configuration.trustNotification = shared?.trustNotification
+        let engine = MessagesEngine(configuration)
         return MessagesService(backend: engine)
     }
 
@@ -47,17 +51,14 @@ extension MessagesService {
     /// from, for readers that need no engine (the update intro's check). Making it touches nothing.
     nonisolated static func liveSecretStore(bundle: Bundle, server: FixedChoices.MessagesServer) -> any SecretStore {
         let bundleID = bundle.bundleIdentifier ?? "dev.abrahamgonzalez.plainbrowser"
-        let group = bundle.object(forInfoDictionaryKey: "PlainKeychainGroup") as? String ?? ""
-        // The team prefix of the shared group also names the app's own group (its application
-        // identifier), which holds the account key where no extension can read it.
-        let prefix = group.split(separator: ".", maxSplits: 1).first.map { String($0) + "." } ?? ""
-        return KeychainSecretStore.make(
-            configuration: KeychainConfiguration(
-                // One Keychain service per server, so a dev account never touches prod's items.
-                bundlePrefix: bundleID + (server == .dev && !bundleID.hasSuffix(".dev") ? ".devserver" : ""),
-                appGroup: prefix + bundleID, sharedGroup: group
-            ),
-            process: .app
+        // The same Keychain groups, service and App Group folder as the extensions use
+        // (`MessagesSharedEnvironment`), so they read this app's token, keys and snapshot; the
+        // update intro's eligibility check reads through this same store.
+        let shared = MessagesSharedEnvironment.current(bundle: bundle, api: server.apiBaseURL, bundlePrefix: bundleID)
+        let group = bundle.object(forInfoDictionaryKey: MessagesSharedEnvironment.Key.keychainGroup) as? String ?? ""
+        let keychain = shared?.keychain ?? KeychainConfiguration(
+            bundlePrefix: bundleID, appGroup: MessagesSharedEnvironment.appKeychainGroup(shared: group, bundlePrefix: bundleID), sharedGroup: group
         )
+        return KeychainSecretStore.make(configuration: keychain, process: .app)
     }
 }

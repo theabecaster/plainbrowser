@@ -921,6 +921,22 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
     Archived Tabs, and private tabs could not be reached from the start screen → a touch on a
     control (or the spinnable mark) is the control's; only the start screen's paper opens search.
 
+## Passport (2026-12-05, msg-passport lane)
+
+| Control | Shows when | Otherwise |
+|---|---|---|
+| Continue with Apple, Use a Passkey | Signed out, or the session ended ("Sign in again to get messages.") | Not shown |
+| Test Sign-In | Debug builds of Plain Dev, or the fixtures | Not in the build's UI |
+| Music glyphs in the Passport's header | A sign-up's music can be heard or felt (`Soundtrack.canChooseMusic`); once per launch | Hidden, never dimmed |
+| Invite field's Continue | The text is a code or this build's invite link | Disabled |
+| Handle's Continue | The server said the handle is available | Disabled |
+| Scan a Code (row, tile) | The device has a back camera | Left out |
+| Requests row | At least one incoming request | Left out |
+| Notifications row | Notifications are off or delivered quietly | Left out |
+| Invite a Friend | The account may mint, or holds an unshared code | Disabled, with the reason and date in the footer |
+| "@ana scanned your code." row | A scan matched a code that is on screen now | Not shown; the request is an ordinary one |
+| Found card's button | The check gave an action (Add, Message, Accept, Unblock) | A line in its place; Try Again for a failure that can pass (at most 3) |
+| Share Plain (Settings > About) | Always | — |
 ## Site Comments (2026-12-05, site-comments lane)
 
 Spec: `docs/research/site-comments.md`, section 8. One predicate each, tested.

@@ -82,3 +82,10 @@ extension FixedChoices {
     /// Live codes kept at once; a fifth drops the oldest (share-profile §5.1).
     public static let messagesCodesMax = 4
 }
+
+extension FixedChoices {
+    /// How long a card waits for its picture's upload before it goes without it (the app quit
+    /// or lost the network mid-upload): a card picture is a few hundred KB, a minute covers a
+    /// slow link, and a person never waits longer to see their own message leave.
+    public static let messagesCardUploadWait: TimeInterval = 60
+}

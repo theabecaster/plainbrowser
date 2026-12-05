@@ -16,6 +16,10 @@ struct MessagesEngineConfiguration: Sendable {
     var clientHeader: String
     var secrets: any SecretStore
     var transport: any MessagesTransport
+    /// The App Group's files the extensions read (the session file, the trust snapshot), and
+    /// the Darwin notification posted after each snapshot write. Nil: no extensions (tests).
+    var shared: MessagesSharedFiles?
+    var trustNotification: String?
     /// The dev server's sign-in secret, in Debug builds and tests only.
     var devAuthSecret: String?
     /// Unix milliseconds.
@@ -79,6 +83,8 @@ actor MessagesEngine: MessagesBackend {
     var visibleConversation: ID16?
     var connection: MessagesConnection = .offline
     var pushToken: (token: Data, sandbox: Bool)?
+    /// The trust generation of the last snapshot written for the extensions.
+    var snapshotGeneration: Int64 = -1
     /// The queue batch being processed; the next waits for it.
     var processGate: Task<Void, Never>?
     /// Delivered receipts waiting for the end of a queue batch: (conversation, sender) to client ids.
@@ -221,6 +227,7 @@ actor MessagesEngine: MessagesBackend {
             self.store = store
             deviceKey = key
             own = OwnIdentity(account: account, device: device, handle: session.handle)
+            writeSessionFile(signedIn: true)
         } catch {
             Self.log.error("store open failed: \(String(describing: error), privacy: .public)")
             self.session?.enrolled = false
@@ -321,6 +328,9 @@ actor MessagesEngine: MessagesBackend {
     func authed<T: Sendable>(_ body: @Sendable (String) async throws(APIError) -> T) async throws(APIError) -> T {
         guard let token else { throw .http(status: 401, code: "session_invalid", body: Data(), retryAfter: nil) }
         do { return try await body(token) } catch {
+            // An answer for a session this device no longer holds says nothing about the
+            // current one: it is reported as no answer.
+            guard self.token == token else { throw .transport }
             handleSessionError(error)
             throw error
         }

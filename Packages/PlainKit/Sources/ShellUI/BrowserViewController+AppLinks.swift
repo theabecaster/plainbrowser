@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
+import FeatureUI
 import DesignSystem
 import Foundation
 import PerfSignposts
@@ -223,6 +224,8 @@ extension BrowserViewController {
     /// A tapped `plainbrowser:` link in a page does what a widget's does. Another build's scheme
     /// (Plain Dev's in the TestFlight app) is not this app's and does nothing.
     public func tab(_ tab: Tab, openPlainLink url: URL) {
+        // The `/@handle` and `/join` pages' Open in Plain button.
+        if PassportLinkCenter.shared.take(url) { return }
         guard let command = PlainLink.command(from: url) else { return }
         perform(command)
     }

@@ -1,0 +1,378 @@
+#if os(iOS)
+import AVFoundation
+import BrowserCore
+import DesignSystem
+import LinkPresentation
+import Messages
+import Observation
+import PerfSignposts
+import SwiftUI
+import UserNotifications
+
+/// A row another lane puts in the Passport: Messages' privacy entries live here, never in
+/// Settings (docs/research/messages-placement.md §10). The Passport shows the row and presents
+/// the screen; it knows nothing else about it.
+public struct PassportEntry: Identifiable {
+    public let id: String
+    public var title: String
+    public var systemImage: String
+    /// The row's value ("On", "3"), read each time the Passport shows.
+    public var value: (@MainActor () -> String?)?
+    public var makeViewController: @MainActor () -> UIViewController
+
+    public init(
+        id: String, title: String, systemImage: String, value: (@MainActor () -> String?)? = nil,
+        makeViewController: @escaping @MainActor () -> UIViewController
+    ) {
+        self.id = id
+        self.title = title
+        self.systemImage = systemImage
+        self.value = value
+        self.makeViewController = makeViewController
+    }
+}
+
+/// A short line over the Passport with at most one button: the camera is off, or restricted.
+struct PassportToast: Equatable, Identifiable {
+    var message: String
+    var opensSettings = false
+    var id: String { message }
+}
+
+/// What iOS lets the scanner do (docs/research/messages-share-profile.md §7.1).
+enum PassportCamera {
+    /// Debug's `-PlainScanFixture <code>`: the scanner runs with no camera and reads this string
+    /// a moment after it opens (the simulator has no camera).
+    static var fixture: String? {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-PlainScanFixture"), index + 1 < arguments.count else { return nil }
+        return arguments[index + 1]
+        #else
+        return nil
+        #endif
+    }
+
+    /// No back camera (an iPhone app on a Mac): the scan controls are left out.
+    static var exists: Bool {
+        fixture != nil || AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) != nil
+    }
+
+    static var access: SystemAccess {
+        #if DEBUG
+        // `-PlainSystemAccess camera=denied`, as the site-camera tests set it.
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "-PlainSystemAccess"), index + 1 < arguments.count {
+            for pair in arguments[index + 1].split(separator: ",") {
+                let parts = pair.split(separator: "=")
+                if parts.count == 2, parts[0] == "camera", let access = SystemAccess(rawValue: String(parts[1])) { return access }
+            }
+        }
+        if fixture != nil { return .allowed }
+        #endif
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: return .allowed
+        case .denied: return .denied
+        case .restricted: return .restricted
+        case .notDetermined: return .notDetermined
+        @unknown default: return .notDetermined
+        }
+    }
+}
+
+/// Notifications, as the Passport shows them and as Messages asks for them
+/// (docs/research/messages-placement.md §8): asked once, after a send, while that conversation
+/// is on screen; never a pre-prompt, nothing after a no. Later the Passport has one row.
+public enum PassportNotifications {
+    public enum State: Equatable, Sendable {
+        case notAsked, on
+        /// Allowed with alerts off: "Delivered Quietly".
+        case quiet
+        /// "Off in Settings".
+        case off
+    }
+
+    public static func state() async -> State {
+        guard !TestIsolation.isActive else { return .on }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        switch settings.authorizationStatus {
+        case .notDetermined: return .notAsked
+        case .denied: return .off
+        default: return settings.alertSetting == .enabled ? .on : .quiet
+        }
+    }
+
+    /// The row's value; nil when the row is not needed.
+    public static func rowValue(_ state: State) -> String? {
+        switch state {
+        case .off: "Off in Settings"
+        case .quiet: "Delivered Quietly"
+        case .notAsked, .on: nil
+        }
+    }
+
+    /// Runs once notifications are allowed: push registration (msg-push sets it to
+    /// `MessagesPush.registerIfAuthorized`). Until it is set, the system's own registration runs.
+    @MainActor public static var onAuthorized: (@MainActor () -> Void)?
+
+    /// The one ask: call after a message was sent, while its conversation is on screen and the
+    /// app is active. Does nothing once iOS has an answer. Returns whether they are allowed.
+    @MainActor
+    @discardableResult
+    public static func askAfterFirstSend() async -> Bool {
+        guard !TestIsolation.isActive, UIApplication.shared.applicationState == .active else { return false }
+        let center = UNUserNotificationCenter.current()
+        guard await center.notificationSettings().authorizationStatus == .notDetermined else {
+            return await state() != .off
+        }
+        let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        if granted {
+            if let onAuthorized { onAuthorized() } else { UIApplication.shared.registerForRemoteNotifications() }
+        }
+        return granted
+    }
+}
+
+/// The Passport as one object: the sign-up flow, the signed-in screen, the sheets over it and
+/// the links that arrive from outside. One per presented Passport.
+@MainActor
+@Observable
+public final class PassportCoordinator {
+    enum Route: Hashable { case addFriend, profile, requests }
+
+    public let flow: PassportFlow
+    public let home: PassportHomeModel
+    let service: any PassportService
+    let environment: PassportEnvironment
+    public var entries: [PassportEntry]
+
+    var path: [Route] = []
+    /// A link's or a typed handle's found card.
+    var found: PassportFoundModel?
+    var showsScanner = false
+    var showsMyCode = false
+    var entry: PassportEntry?
+    var toast: PassportToast?
+    var notifications = PassportNotifications.State.on
+
+    /// A conversation to open: the host closes the Passport and shows it.
+    @ObservationIgnored public var onOpenConversation: ((String) -> Void)?
+    /// A new account finished its print; the inviter's handle when one is known.
+    @ObservationIgnored public var onSignedUp: ((String?) -> Void)?
+    /// An existing account signed in.
+    @ObservationIgnored public var onSignedIn: (() -> Void)?
+
+    @ObservationIgnored private var pendingAdd: PassportCode?
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
+
+    public init(
+        service: any PassportService, authorizer: any PassportAuthorizing, environment: PassportEnvironment = .current(),
+        music: (any PassportMusic)? = nil, entries: [PassportEntry] = []
+    ) {
+        self.service = service
+        self.environment = environment
+        self.entries = entries
+        flow = PassportFlow(service: service, authorizer: authorizer, environment: environment, music: music)
+        home = PassportHomeModel(service: service, authorizer: authorizer, environment: environment)
+        flow.onSignedIn = { [weak self] in
+            guard let self else { return }
+            // A link that waited for the sign-in comes first; else the host takes over.
+            if !self.resumePendingAdd() { self.onSignedIn?() }
+        }
+        flow.onSignedUp = { [weak self] inviter in
+            guard let self else { return }
+            if !self.resumePendingAdd() { self.onSignedUp?(inviter) }
+        }
+        home.onOpenConversation = { [weak self] id in self?.onOpenConversation?(id) }
+    }
+
+    // MARK: Links
+
+    /// A Passport link arrived, from anywhere (share-profile §5.3, share-plain §5). Signed in,
+    /// an add link opens its found card; signed out, it waits in memory for the sign-in. An
+    /// invite goes to the sign-up and is never redeemed without the user's tap.
+    public func receive(_ link: PassportLink) {
+        switch link {
+        case .invite(let code):
+            Signposts.signposter.emitEvent(Signposts.passportLink, "join")
+            if service.account.account == nil { flow.receiveInvite(code) }
+        case .add(let code):
+            Signposts.signposter.emitEvent(Signposts.passportLink, "add")
+            if service.account.account?.handle != nil {
+                showFound(code, source: .link)
+            } else {
+                pendingAdd = code
+            }
+        }
+    }
+
+    private func resumePendingAdd() -> Bool {
+        guard let code = pendingAdd else { return false }
+        pendingAdd = nil
+        showFound(code, source: .link)
+        return true
+    }
+
+    func showFound(_ code: PassportCode, source: PassportFoundModel.Source) {
+        let model = PassportFoundModel(code: code, source: source, service: service)
+        found = model
+        Task { await model.check() }
+    }
+
+    /// A handle typed in Add a Friend: exact match only.
+    func search(_ typed: String) {
+        let handle = HandleRules.normalize(typed)
+        guard !handle.isEmpty else { return }
+        showFound(PassportCode(handle: handle), source: .search)
+    }
+
+    // MARK: The scanner
+
+    /// Scan a Code (share-profile §7.1): iOS asks at this tap the first time; after a no, one
+    /// line with Settings, every time, since the tap is the user's own.
+    func scanTapped() {
+        switch PassportCamera.access {
+        case .allowed, .notDetermined:
+            showsScanner = true
+        case .restricted:
+            show(PassportToast(message: "Camera is restricted"))
+        case .denied, .servicesOff:
+            show(PassportToast(message: "Camera is off for Plain", opensSettings: true))
+        }
+    }
+
+    func show(_ toast: PassportToast) {
+        self.toast = toast
+        UIAccessibility.post(notification: .announcement, argument: toast.message)
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: FixedChoices.toastDuration)
+            guard !Task.isCancelled else { return }
+            self?.toast = nil
+        }
+    }
+
+    func openSettings() {
+        toast = nil
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    func refreshNotifications() async {
+        notifications = await PassportNotifications.state()
+    }
+
+    /// A found card or the scanner's row led to a conversation.
+    func open(conversation id: String) {
+        found = nil
+        showsScanner = false
+        showsMyCode = false
+        onOpenConversation?(id)
+    }
+}
+
+// MARK: - Sharing
+
+/// One link in the share sheet, with its title and Plain's icon in the sheet's header, so the
+/// header needs no fetch (docs/research/share-plain.md §3). The link alone: no prefilled words.
+final class PassportLinkItem: NSObject, UIActivityItemSource {
+    let url: URL
+    let title: String
+
+    init(url: URL, title: String) {
+        self.url = url
+        self.title = title
+    }
+
+    func activityViewControllerPlaceholderItem(_ controller: UIActivityViewController) -> Any { url }
+
+    func activityViewController(_ controller: UIActivityViewController, itemForActivityType type: UIActivity.ActivityType?) -> Any? { url }
+
+    func activityViewControllerLinkMetadata(_ controller: UIActivityViewController) -> LPLinkMetadata? {
+        let metadata = LPLinkMetadata()
+        metadata.originalURL = url
+        metadata.url = url
+        metadata.title = title
+        if let icon = Bundle.main.icon { metadata.iconProvider = NSItemProvider(object: icon) }
+        return metadata
+    }
+}
+
+private extension Bundle {
+    /// The app's icon as the Home Screen shows it.
+    var icon: UIImage? {
+        guard let icons = infoDictionary?["CFBundleIcons"] as? [String: Any],
+              let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+              let files = primary["CFBundleIconFiles"] as? [String], let name = files.last
+        else { return nil }
+        return UIImage(named: name)
+    }
+}
+
+/// Where a share sheet comes from: a view in the row that asked, so the sheet is a popover from
+/// it on wide screens and a sheet on phones.
+@MainActor
+final class PassportShareAnchor {
+    weak var view: UIView?
+
+    /// Shows the share sheet for one link. `completion` gets whether something was chosen.
+    func share(_ url: URL, title: String, kind: String, completion: (@MainActor (Bool) -> Void)? = nil) {
+        // Only from the row that asked, while it is on screen in an active scene: a mint that
+        // answers after the sheet closed or the app left the foreground opens nothing (the code
+        // is kept, and the next tap shares it).
+        guard let view, let window = view.window, window.windowScene?.activationState == .foregroundActive,
+              var presenter = window.rootViewController
+        else {
+            completion?(false)
+            return
+        }
+        while let presented = presenter.presentedViewController, !presented.isBeingDismissed { presenter = presented }
+        Signposts.signposter.emitEvent(Signposts.passportShare, "\(kind, privacy: .public)")
+        let sheet = UIActivityViewController(activityItems: [PassportLinkItem(url: url, title: title)], applicationActivities: nil)
+        sheet.completionWithItemsHandler = { _, completed, _, _ in
+            Task { @MainActor in completion?(completed) }
+        }
+        sheet.popoverPresentationController?.sourceView = view
+        sheet.popoverPresentationController?.sourceRect = view.bounds
+        presenter.present(sheet, animated: true)
+    }
+}
+
+/// Puts the anchor's view behind a row.
+struct PassportShareAnchorView: UIViewRepresentable {
+    let anchor: PassportShareAnchor
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        anchor.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { anchor.view = view }
+}
+
+/// Share Plain (docs/research/share-plain.md §2): Settings > About's row. It shares one fixed
+/// link, uses no account and makes no request.
+public struct SharePlainRow: View {
+    @State private var anchor = PassportShareAnchor()
+    private let environment: PassportEnvironment
+
+    public init(environment: PassportEnvironment = .current()) {
+        self.environment = environment
+    }
+
+    public var body: some View {
+        Button {
+            anchor.share(environment.sharePlainURL, title: "Plain", kind: "plain")
+        } label: {
+            LabeledContent("Share Plain") {
+                Image(systemName: "square.and.arrow.up").foregroundStyle(.secondary)
+            }
+        }
+        .tint(.primary)
+        .background { PassportShareAnchorView(anchor: anchor) }
+        .accessibilityIdentifier("sharePlain")
+    }
+}
+#endif

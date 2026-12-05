@@ -2758,8 +2758,8 @@ Leave the start-up animation playing as it does now; don't force it anywhere." N
   Under the corner, the splash's own still sheet draws the mark without its fold; the fold's
   baked contact shadow comes in over the turn's last part. Once landed, the renderer draws the
   mark's still frame (the same picture: `SplashFoldTests.theLandedFoldIsTheMark`), and the dive
-  follows 0.1 s later as before. Whoever draws the dive draws the fold, so the renderer must be
-  ready before the fold starts (`splashRendererLead` before it, not before the dive).
+  follows 0.1 s later as before. To draw the fold, the renderer must be ready
+  `splashRendererLead` before the fold starts; it then draws the dive too.
 - **Fallback, as Pteron keeps one:** when the renderer is not ready in time or Metal fails, Core
   Animation turns the corner as flat layers on a `CATransformLayer` (pre-drawn pictures, one
   keyframed 3D turn scheduled whole on the render server); the renderer can still take the dive

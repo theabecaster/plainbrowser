@@ -90,7 +90,7 @@ struct StepView: View {
         .frame(height: IntroLayout.topRow)
         // Exactly the window's width (which stops at its widest on wide screens, the Duo's inner
         // screen): the controls are inset from the window's edges, not the screen's.
-        .frame(maxWidth: IntroLayout.windowMaxWidth)
+        .frame(maxWidth: IntroLayout.windowWidthLimit(model.mode))
         .padding(.horizontal, IntroLayout.windowInset)
         // Below the window's top edge by `rowInset` (centered on a band).
         .padding(.top, IntroLayout.rowTop(step, safeHeight: model.safeHeight, wide: model.mode.isWide))

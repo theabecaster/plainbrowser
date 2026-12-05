@@ -8589,3 +8589,34 @@ make it all confusing." Every changed line and the reason for it: `docs/research
   kept, so it matches the sign-in sheet. Either way, no "End-to-end encrypted.".
 - **Site Comments names the site:** "Not run by nytimes.com." replaces "Not affiliated with
   this site." (the line keeps the owner's place and scroll).
+
+## Intro on wide screens: one composed spread (2026-12-05, intro-wide lane)
+
+Owner, on the Duo: "layouts on the open screen are a bit weird". The UX pass
+(docs/research/messages-ux-pass-rest.md) traced it to the two-column layout every intro step
+shares (onboarding, the Messages step, the update intros): the headline was centered on its own,
+the picture on its own, the buttons pinned to the other column's foot and the top row only over
+the picture, so the parts read as scattered. This replaces the two-column part of "Intro on wide
+screens" (2026-12-03); the phone layout is untouched.
+
+- **A book's spread, art first.** The art (the dawn window, the mark, the step's picture) leads;
+  the headline, its line and the buttons follow in the trailing column, the buttons at its foot,
+  under the right thumb (mirrored in a right-to-left language). The 2026-12-03 entry put the
+  words first for the reading position; the owner's ask is a reading order of art, headline,
+  line, buttons, which is the phone's own order.
+- **One center line.** The headline group sits on the center line of the room under the window,
+  the same line the picture is centered on; it rises only to keep 24 pt over the buttons
+  (`CenteredAboveFoot`), and scrolls above them only where it can't fit.
+- **One top row.** The rings sit on the window's sky at its leading edge, as on the phone; the
+  music's glyph and Skip sit on the paper over the words, in ink, on the same center line, Skip's
+  word on the spread's trailing edge. The window was 12 pt inside its column; it now spans the
+  column, so the window and Skip mark the spread's two outer edges.
+- **Margins and size.** The spread keeps the phone's 24 pt margin from the safe edges
+  (`introWideMargin`), including the top where the screen has no status bar (the Duo's inner
+  screen in landscape), and stops at 760 pt tall (`introWideMaxHeight`), centered: an iPad Pro
+  shows one 1000 x 760 composition, not parts spread over 1032 pt.
+- **Only where it is wider than tall** (`IntroRules.columns` takes the safe height): an upright
+  iPad mini (756 pt) or iPad Pro (1032 pt) was wide enough for two columns and showed two narrow
+  columns on a tall page. It now gets the one-column layout, like the Duo's inner screen upright.
+- **One column, aligned:** the window is the column's width (440 pt, `windowWidthLimit`) instead
+  of 520, so the window, the sheets and the demos share their edges.

@@ -37,6 +37,14 @@ enum IntroLayout {
     static let windowCorner: CGFloat = 30
     static let bandCorner: CGFloat = 22
     static let windowMaxWidth: CGFloat = 520
+
+    /// The widest the window gets in a layout. In the regular one-column layout it is the
+    /// column's own width (`IntroStyle.contentWidth`), so the window, the sheets and the demos
+    /// share their edges; the phone keeps its margin's width, up to `windowMaxWidth` (a phone on
+    /// its side).
+    static func windowWidthLimit(_ mode: Mode) -> CGFloat {
+        mode == .regular ? IntroStyle.contentWidth : windowMaxWidth
+    }
     /// The tallest a step grows in a regular-by-regular window (an iPad): the dawn window, the
     /// headline and the button stay together instead of spreading over a 1000 pt screen. Compact
     /// windows and the Duo's screens are shorter than this, or not regular, and fill their height.
@@ -167,7 +175,7 @@ enum IntroLayout {
     /// - Parameter trailingControls: the width the top row's glyph and Skip take at the window's
     ///   right edge (0 with no glyph, and in a right-to-left layout, where they are on the left).
     static func scene(_ step: IntroModel.Step, safe: CGRect, mode: Mode = .phone, trailingControls: CGFloat = 0) -> DawnView.Scene {
-        var width = min(safe.width - 2 * windowInset, windowMaxWidth)
+        var width = min(safe.width - 2 * windowInset, windowWidthLimit(mode))
         var midX = safe.midX
         if case let .wide(_, picture) = mode {
             // The art column's whole width: its edges are the spread's (the margin and the gutter).

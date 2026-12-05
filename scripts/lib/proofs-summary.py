@@ -111,7 +111,7 @@ def embed_status(result):
         return ("LOOK" if verdict in ("unclassified", "none") else "FAIL"), verdict
     if verdict == "shown" and result.get("notice"):
         # Instagram's own notice over a video it does not play in an embed: the post shows.
-        return "PASS", "shown (Instagram's notice over the video)"
+        return "PASS", "shown (Instagram's notice, no player)"
     if verdict in ("played", "shown", "fallback"):
         return "PASS", verdict
     if verdict in ("wall", "played-fullscreen"):
@@ -121,7 +121,9 @@ def embed_status(result):
 
 rows = []
 counts = {}
-for index, result in enumerate(embeds):
+for position, result in enumerate(embeds):
+    # The link's place in the corpus (a walk may start part way); older results have none.
+    index = result.get("index", position)
     status, why = embed_status(result)
     platform = result.get("platform", "?")
     group = "instagram" if platform == "instagram" else "tiktok-youtube"
@@ -220,12 +222,16 @@ for path in files("memory-*.json"):
         continue
     memory = load(path, None)
 abnormal = files("memory-abnormal-*.json")
-if memory:
+if memory and "liveSeconds" not in memory and "taps" not in memory:
+    # An older harness: its playing signal read true for a video that never started.
+    memory_ok = False
+    memory_line = "INCONCLUSIVE: a result from an older harness, whose playing signal was not reliable; run it again"
+    memory_detail = "-"
+elif memory:
     killed = sorted(memory.get("killedEmbeds", []))
     replayed = sorted(memory.get("replayedEmbeds", []))
     both = memory.get("bothPlayingSeconds", 0)
-    # Older results have no liveSeconds: there both-playing was the measure.
-    live = memory.get("liveSeconds", both)
+    live = memory.get("liveSeconds") or 0
     untapped = memory.get("playedUntapped") or []
     checks = {
         "no jetsam": not abnormal,

@@ -195,6 +195,9 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
             tabsOpened: tabsOpened, seconds: 0, bothPlayingSeconds: 0, peakFootprintMB: 0, minAvailableMB: .infinity,
             kills: [], recoveries: [], context: proofs.context()
         )
+        // Written from the start, so a result always says it was measured this way.
+        summary?.liveSeconds = 0
+        summary?.taps = [0, 0]
         let header = "t,footprintMB,availableMB,playingA,playingB,liveTabWebViews,liveEmbeds,tapsA,tapsB,stateA,stateB,audioA,audioB"
         let name = name
         sampler = Task { [weak self, log = proofs.log] in

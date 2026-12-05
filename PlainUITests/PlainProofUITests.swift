@@ -177,9 +177,12 @@ final class PlainProofUITests: XCTestCase {
         let inside = stage.insetBy(dx: 12, dy: 12)
         var target = CGPoint(x: stage.midX, y: stage.minY + stage.height * 0.45)
         let play = playButton(app)
+        // The button's frame is in the screen; the stage and the taps are in the window.
+        let origin = app.windows.firstMatch.frame.origin
+        func frame() -> CGRect { play.frame.offsetBy(dx: -origin.x, dy: -origin.y) }
         if play.exists {
             for _ in 0..<4 {
-                let middle = CGPoint(x: play.frame.midX, y: play.frame.midY)
+                let middle = CGPoint(x: frame().midX, y: frame().midY)
                 if inside.contains(middle) { break }
                 // Up or down by what is missing, at most most of the stage per drag, slowly (no fling).
                 let reach = stage.height - 80
@@ -192,12 +195,12 @@ final class PlainProofUITests: XCTestCase {
                 )
                 pause(0.4)
             }
-            let shown = play.frame.intersection(inside)
+            let shown = frame().intersection(inside)
             if !shown.isNull, shown.width >= 16, shown.height >= 16 {
                 target = CGPoint(x: shown.midX, y: shown.midY)
             }
         }
-        print("PLAYTAP button=\(play.exists ? "\(play.frame)" : "-") stage=\(stage) at=\(target)")
+        print("PLAYTAP button=\(play.exists ? "\(frame())" : "-") stage=\(stage) at=\(target)")
         point(app, target).tap()
     }
 

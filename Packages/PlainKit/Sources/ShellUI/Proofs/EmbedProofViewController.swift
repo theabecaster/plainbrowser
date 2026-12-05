@@ -42,6 +42,11 @@ nonisolated struct EmbedProofResult: Codable, Sendable {
     var processTerminated = false
     var failure: String?
     var fullSiteOpened = false
+    /// The link's place in the corpus (a walk may start part way: `-PlainProofEmbedStart`).
+    var index: Int? = nil
+    /// WebKit's playback state when last asked after the tap (`ProofPlayback.state`): `none`
+    /// means the embed holds no media at all.
+    var playbackState: String? = nil
     /// Why a video counts as shown, not played (Instagram's own notice over it).
     var notice: String?
     var context: ProofContext
@@ -173,7 +178,7 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         result = EmbedProofResult(
             url: link.url.absoluteString, platform: link.platform.rawValue, expectedKind: link.kind.rawValue,
             verdict: proofs.embedResults[index]?.verdict, verdictSource: proofs.embedResults[index]?.verdictSource,
-            autoVerdict: "none", context: proofs.context()
+            autoVerdict: "none", index: index, context: proofs.context()
         )
         guard let social = SocialLink(link.url), let page = EmbedHostPage(social) else {
             result?.failure = "not an embeddable link"
@@ -292,6 +297,7 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
                 let playback = await webView.proofPlayback()
                 // Another link may be on screen by now: its result is not this one's.
                 guard !Task.isCancelled, webView === self.webView else { return }
+                result?.playbackState = playback.state
                 if playback.isPlaying {
                     let duration = ContinuousClock.now - tapAt
                     result?.tapToPlayMs = Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
@@ -371,9 +377,11 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         // off) loads but never sends its height.
         if result.platform == SocialLink.Platform.instagram.rawValue, result.iframeLoadMs != nil, result.measuredHeight == nil,
            ms() - (result.iframeLoadMs ?? 0) > 3000 { return "fallback" }
-        // Instagram's own notice over a video it does not play in an embed ("Watch on Instagram"):
-        // the post shows, and every tap on it asks for the post's own page on Instagram.
-        if expectsVideo, result.measuredHeight != nil, result.firstTapMs != nil, asksForOwnPost(result) { return "shown" }
+        // Instagram's own notice in place of a video it does not play in an embed: the post shows
+        // (it sent its height), the embed holds no media at all (WebKit's state is `none`, so no
+        // tap could have missed a player), and every tap asks for the post's own page on Instagram.
+        if expectsVideo, result.measuredHeight != nil, result.firstTapMs != nil, result.playbackState == "none",
+           asksForOwnPost(result) { return "shown" }
         // Nothing came in 15 s: the card stays (Plain's fallback for an embed that never loads).
         if result.iframeLoadMs == nil, ms() > 15000 { return "fallback" }
         if expectsVideo, result.firstTapMs != nil, result.iframeLoadMs != nil { return "unclassified" }
@@ -397,7 +405,7 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         guard var result else { return }
         result.autoVerdict = autoVerdict()
         result.notice = result.autoVerdict == "shown" && (links[safe: proofs.embedIndex]?.expectsVideo ?? false)
-            ? "Instagram's own notice over the video: a tap opens the post on Instagram" : nil
+            ? "Instagram shows its own notice, no player: a tap opens the post on Instagram" : nil
         self.result = result
         func value(_ number: Double?) -> String { number.map { String(Int($0)) } ?? "-" }
         metrics.text = """
@@ -440,8 +448,9 @@ nonisolated struct ProofPlayback: Sendable {
     var audio: Bool?
 
     /// Media is really playing: not paused, and the page makes sound. Without the sound signal
-    /// the public state stands alone.
-    var isPlaying: Bool { state == "playing" && (audio ?? true) }
+    /// nothing counts as playing (the public state alone is the false positive above): the link
+    /// stays unclassified and its screenshot decides.
+    var isPlaying: Bool { state == "playing" && audio == true }
 }
 
 extension WKWebView {

@@ -385,7 +385,7 @@ extension BrowserViewController {
         view.bringSubviewToFront(controller.view)
         let top = session.pool.obscuredTop(for: tab)
         let picture = controller.postPicture(for: post.message)
-        let snapshot = messagesPostPicture(picture, size: webContainer.bounds.size, top: top)
+        let snapshot = messagesPostPicture(picture, for: tab, size: webContainer.bounds.size, top: top)
         // The bar starts gone (Messages covered it) and arrives as the page lands.
         setChromeGalleryProgress(1)
         state.zoomGeneration += 1
@@ -423,7 +423,7 @@ extension BrowserViewController {
             surface.view.isHidden = true
             if let tab, tab === currentTab {
                 holdMessagesPostPicture(
-                    messagesPostPicture(picture, size: webContainer.bounds.size, top: session.pool.obscuredTop(for: tab)), over: tab
+                    messagesPostPicture(picture, for: tab, size: webContainer.bounds.size, top: session.pool.obscuredTop(for: tab)), over: tab
                 )
             }
         case .gallery:
@@ -476,8 +476,13 @@ extension BrowserViewController {
     }
 
     /// The post as its card shows it, sized like the page: the card's picture under the strip a
-    /// floating bar covers, on the page's ground. The moving page's stand-in until it paints.
-    private func messagesPostPicture(_ image: UIImage?, size: CGSize, top: CGFloat) -> UIView {
+    /// floating bar covers, on the page's ground. The moving page's stand-in until it paints. A
+    /// post that opens in Plain's post frame gets the frame's own stand-in (its header, its
+    /// ground), so the zoom lands on what stays.
+    private func messagesPostPicture(_ image: UIImage?, for tab: Tab, size: CGSize, top: CGFloat) -> UIView {
+        if tab.showsPostFrame, let post = tab.postFrame?.post {
+            return PostFrameView.standIn(for: post, picture: image, size: size, top: top)
+        }
         let picture = UIView(frame: CGRect(origin: .zero, size: size))
         picture.backgroundColor = Palette.surface
         picture.clipsToBounds = true

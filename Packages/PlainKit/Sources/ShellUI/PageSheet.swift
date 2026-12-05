@@ -429,7 +429,12 @@ final class PageSheetController: UIViewController {
                     ]))
                 } else {
                     button.configuration?.image = action.image
+                    // A grid's size, as the address row's buttons: the glyphs stay with the row.
+                    button.configuration?.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
+                        font: Self.gridFont(.body), scale: .large
+                    )
                     button.accessibilityLabel = action.title
+                    Self.showLarge(button, title: action.title, image: action.image)
                 }
                 button.configuration?.baseForegroundColor = Palette.ink
                 if action.image == nil {
@@ -465,7 +470,9 @@ final class PageSheetController: UIViewController {
         configuration.background.strokeWidth = 1 / max(1, traitCollection.displayScale)
         configuration.image = image
         configuration.imagePadding = Spacing.m
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
+        // The words grow with the text size; the symbol keeps the grids' size, as Settings' row
+        // icons do, so a row's glyph never outgrows the sheet's other symbols.
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(font: Self.gridFont(.body))
         configuration.attributedTitle = AttributedString(title, attributes: AttributeContainer([
             .font: UIFont.preferredFont(forTextStyle: .body), .foregroundColor: Palette.ink,
         ]))

@@ -350,6 +350,7 @@ public struct SendPageView: View {
     @State private var picked: [UUID] = []
     @State private var text = ""
     @State private var query = ""
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The card is ready and stays as it is (a Site Comment's): nothing is fetched for it.
     private let isCardFixed: Bool
@@ -383,6 +384,11 @@ public struct SendPageView: View {
         host.modalPresentationStyle = .pageSheet
         if let presentation = host.sheetPresentationController {
             presentation.detents = [.medium(), .large()]
+            // At the accessibility text sizes half the screen holds the card and little else:
+            // the sheet opens tall, so who to send to is on screen from the start.
+            if UITraitCollection.current.preferredContentSizeCategory.isAccessibilityCategory {
+                presentation.selectedDetentIdentifier = .large
+            }
             presentation.prefersGrabberVisible = true
         }
         return host
@@ -400,7 +406,7 @@ public struct SendPageView: View {
                 SendCardPreview(card: card)
                     .listRowInsets(EdgeInsets(top: Spacing.s, leading: Spacing.m, bottom: Spacing.s, trailing: Spacing.m))
                 TextField(MessagesWording.addMessage, text: $text, axis: .vertical)
-                    .lineLimit(1...5)
+                    .lineLimit(typeSize.isAccessibilitySize ? 1...3 : 1...5)
                     .accessibilityIdentifier("sendPage.message")
             }
             .paperRows()
@@ -443,6 +449,8 @@ public struct SendPageView: View {
             }
         }
         .listStyle(.insetGrouped)
+        // One tight gap between the card, the recents and the list: the list starts higher.
+        .listSectionSpacing(Spacing.l)
         .overlay {
             if model.conversations.isEmpty {
                 PaperEmptyState(message: MessagesWording.emptyList, systemImage: "bubble.left.and.bubble.right")
@@ -523,6 +531,7 @@ public struct SendPageView: View {
 private struct SendCardPreview: View {
     let card: PostCard
     @State private var picture: UIImage?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: Spacing.m) {
@@ -537,14 +546,17 @@ private struct SendCardPreview: View {
             .frame(width: 52, height: 52)
             .clipShape(RoundedRectangle(cornerRadius: Radius.large, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
+                // At the accessibility sizes the card is one line: the picker is what matters.
                 Text(card.authorName ?? card.title ?? ChatCardLayout.cardKind(card))
                     .font(.subheadline.weight(.semibold))
-                    .lineLimit(2)
-                Text(ChatCardLayout.addressText(card.url))
-                    .font(.footnote)
-                    .foregroundStyle(Style.inkSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
+                if !typeSize.isAccessibilitySize {
+                    Text(ChatCardLayout.addressText(card.url))
+                        .font(.footnote)
+                        .foregroundStyle(Style.inkSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
             Spacer(minLength: 0)
         }

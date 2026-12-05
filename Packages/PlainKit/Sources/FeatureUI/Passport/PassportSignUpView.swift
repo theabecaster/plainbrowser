@@ -141,7 +141,7 @@ struct PassportSignUpView: View {
         .paperSheet()
         .sheetTitle(title) { leading } trailing: {
             HStack(spacing: 0) {
-                IntroMusicGlyphs(on: .paper)
+                MusicToggle(on: .paper)
                 SheetDone(onDone: onDone)
             }
         }

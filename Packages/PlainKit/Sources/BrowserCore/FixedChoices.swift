@@ -140,13 +140,11 @@ public enum FixedChoices {
     // MARK: Intro soundtrack (docs/research/intro-sound.md)
 
     /// The first-run intro (and later the update intros and Passport's sign-up) play a quiet
-    /// bossa under their slides (the owner's ask, 2026-12-04). By default the Silent switch
-    /// silences it and the volume buttons set its level; a glyph beside the haptics glyph turns it
-    /// on (heard even on Silent) or off (owner, on the Duo, 2026-12-05).
+    /// bossa under their slides (the owner's ask, 2026-12-04). It plays whether the ringer is on
+    /// or off, the volume buttons set its level, and one glyph turns it and the haptic music off
+    /// or back on for the app's session, never saved (owner, 2026-12-05: "by default play unless
+    /// user toggles it, and it shouldn't save its state on restart").
     public static let soundtrackEnabled = true
-    /// The user-defaults key of the music glyph's one remembered choice (onboarding, update
-    /// intros, Passport): absent for Automatic, "on" or "off".
-    public static let soundtrackMusicKey = "PlainIntroMusic"
     /// The music never starts at full level: it comes in over this long on an equal-power curve
     /// (clearly there within 0.2 s), from its first rendered sample, so the engine's warm-up sits
     /// in the quiet start of the curve. The same fade brings it back after a mute, a lock, a
@@ -198,20 +196,13 @@ public enum FixedChoices {
     /// A slide change's figure is skipped when the last one began under this many beats before:
     /// tapping Next quickly gives a moving mix, not a pile of figures.
     public static let soundtrackStingerGapBeats: Double = 2
-    /// VoiceOver speaks every step: no music under it unless the user turned it on with the
-    /// glyph (then it is their choice, and the glyph turns it off again).
-    public static let soundtrackSilentUnderVoiceOver = true
 
     // MARK: Intro haptic music (docs/research/intro-haptics.md)
 
     /// The intro's music is also felt: a haptic companion made from the soundtrack's own notes
-    /// (the owner's ask, 2026-12-04). It plays whenever the music's clock runs, Silent or not.
+    /// (the owner's ask, 2026-12-04). It plays whenever the music's clock runs, and the music's
+    /// one glyph turns it off and on with the sound.
     public static let introHapticsEnabled = true
-    /// On until the glyph turns it off: it is the point of these screens with the phone on
-    /// Silent, and the glyph that stops it is in view from the first step.
-    public static let introHapticsDefaultOn = true
-    /// The user-defaults key of the one remembered choice (onboarding, update intros, Passport).
-    public static let introHapticsOffKey = "PlainIntroHapticsOff"
     /// The haptic music's strength and definition: owner, on the Duo, 2026-12-05: stronger,
     /// better felt and defined. Every hit is crisp, not mushy; the limits below (spacing, motor
     /// duty, UI haptics first, nothing under the keyboard) are unchanged.

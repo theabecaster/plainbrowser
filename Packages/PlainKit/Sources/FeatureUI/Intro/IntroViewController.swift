@@ -377,17 +377,17 @@ public final class IntroViewController: UIViewController {
         IntroLayout.scene(step, safe: contentFrame, mode: model.mode, trailingControls: trailingControls)
     }
 
-    /// The room the music's glyphs and Skip take at the dawn window's right edge, so a band's
+    /// The room the music's glyph and Skip take at the dawn window's right edge, so a band's
     /// sun rises beside them, not under them. 0 where there is no glyph (the sun was always clear
     /// of Skip alone) and in a right-to-left layout (they are on the left).
     private var trailingControls: CGFloat {
-        let glyphs = (HapticCompanion.shared.isAvailable ? 1 : 0) + (Soundtrack.shared.canChooseMusic ? 1 : 0)
-        guard glyphs > 0, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
-        // Skip's inset and width (which grows with the text size), then each glyph's target. An
+        let shown = HapticCompanion.shared.isAvailable || Soundtrack.shared.canChooseMusic
+        guard shown, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
+        // Skip's inset and width (which grows with the text size), then the glyph's target. An
         // update intro's last slide has no Skip: the inset alone.
         let skip = model.showsSkip ? max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: 33) + 2 * IntroLayout.controlPadding) : 0
         let glyph = max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: 22) + 2 * IntroLayout.controlPadding)
-        return IntroLayout.rowInset + skip + CGFloat(glyphs) * glyph
+        return IntroLayout.rowInset + skip + glyph
     }
 
     private func stepChanged(to step: IntroModel.Step?) {

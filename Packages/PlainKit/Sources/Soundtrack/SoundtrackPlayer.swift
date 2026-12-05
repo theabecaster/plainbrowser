@@ -342,7 +342,7 @@ actor SoundtrackPlayer {
         if audio {
             do {
                 guard assetsReady else { throw CocoaError(.fileReadUnknown) }
-                try takeSession(for: music)
+                try takeSession()
                 let made = try SoundtrackGraph(
                     sources: sources, clips: clips, silent: silent,
                     onPassConsumed: { [inbox] stem in inbox.yield(.refill(stem: stem, generation: generation)) },
@@ -490,23 +490,11 @@ actor SoundtrackPlayer {
         tick()
     }
 
-    /// The music glyph changed while the sound runs: the session follows the choice, and the
-    /// sound fades out or back in with the duck's fades while the clock runs on.
+    /// The music glyph changed while the sound runs: the sound fades out or back in while the
+    /// clock runs on. Only the level moves: the session is left as it is (touching it is what
+    /// iOS can report back as other audio).
     private func setMusic(_ music: SoundtrackMusic) {
         guard let transport, let graph = transport.graph else { return }
-        // Off only fades the level: the session is left as it is. (Touching it is what iOS can
-        // report back as other audio.)
-        if music != .off {
-            do {
-                try takeSession(for: music)
-            } catch is HandedOver {
-                SoundtrackTrace.log("music \(music): session handed over \(sessionTrace)")
-                handle(.pageAudioBegan)
-                return
-            } catch {
-                // The category could not change: the level still does.
-            }
-        }
         let off = music == .off
         graph.setMute(off ? 0 : 1, at: transport.frame, over: frames(off ? FixedChoices.soundtrackMuteFade : FixedChoices.soundtrackFadeIn))
         hub.send(.muted(generation: transport.generation, off))
@@ -658,19 +646,18 @@ actor SoundtrackPlayer {
         #endif
     }
 
-    /// Automatic (and off): ambient, so the Silent switch mutes it. On: playback mixed with
-    /// others, so the Silent switch does not. Either way it mixes with the user's audio and never
-    /// interrupts or ducks it. Starting the engine activates the session. Plain never deactivates
-    /// it and never puts a category back. If someone else has changed the category since Plain
-    /// set it (a page playing, dictation), the session is theirs.
-    private func takeSession(for music: SoundtrackMusic) throws {
+    /// Playback mixed with others, always (owner, 2026-12-05: the ringer does not matter): heard
+    /// whether the ringer is on or off, mixed with the user's audio, never interrupting or ducking
+    /// it. Starting the engine activates the session. Plain never deactivates it and never puts
+    /// a category back. If someone else has changed the category since Plain set it (a page
+    /// playing, dictation), the session is theirs.
+    private func takeSession() throws {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        let category: AVAudioSession.Category = music == .on ? .playback : .ambient
-        let options: AVAudioSession.CategoryOptions = music == .on ? [.mixWithOthers] : []
-        // Category and options together, as the session reported them after Plain set them (iOS
-        // reports options of its own: ambient reads back as mixing with others): a page's
-        // `.playback` is not Plain's mixed one.
+        let category = AVAudioSession.Category.playback
+        let options: AVAudioSession.CategoryOptions = [.mixWithOthers]
+        // Category and options together, as the session reported them after Plain set them: a
+        // page's `.playback` (not mixed) is not Plain's mixed one.
         if let ours, session.category != ours.category || session.categoryOptions != ours.options {
             SoundtrackTrace.log("session not ours: had \(ours.category.rawValue)/\(ours.options.rawValue) \(sessionTrace)")
             throw HandedOver()

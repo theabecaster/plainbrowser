@@ -1,49 +1,46 @@
 # Site Comments: the design
 
-Status: designed, 2026-12-04 (branch `comments-design`, on `messages`). A Debug-only prototype
-in Plain's own components, on fake data. The spec is `site-comments.md` (section 8 carries the
-exact sizes, colors and motion this design settled); this file says how to see the design, what
-it chose and where every capture is.
+Status: built, 2026-12-05 (branch `site-comments`). The design below was made on 2026-12-04 as
+a Debug-only prototype on fake data; the prototype's files are now the shipping feature
+(`FeatureUI/SiteComments/`, out of `DEBUG`) and its `-PlainDesign` launch flag and list of
+states are gone. The spec is `site-comments.md` (section 8 carries the exact sizes, colors and
+motion this design settled); this file says how to see each state, what the design chose and
+where every capture is.
 
 ## See it
 
-Plain Dev (a Debug build), with a launch argument. Nothing of it is compiled into Release.
+In Plain: the page sheet's "Site Comments" row on any page with a thread. Each state on a
+scripted client, in a Debug build (`docs/development.md`, "Site Comments"):
 
 | Argument | Shows |
 |---|---|
-| `-PlainDesign comments` | The list of states. Three fingers held anywhere bring it back. Every page's page sheet has the "Site Comments" row, which opens the loaded thread |
-| `-PlainDesign comments:<state>` | That state at launch |
-| `-PlainDesign card` | The comment card as a Messages chat shows it |
-| `-PlainDesign row` | Only the page sheet's row |
-| `-PlainDesignHost <host>` | The host the row and the sheet name (default: the page's) |
-| `-PlainDesignPlay <motion>` | Runs one motion on the open thread (`-PlainDesignPlayAfter <s>`): `like`, `like-own`, `expand`, `collapse`, `post`, `reply`, `delete`, `delete-parent`, `off`, `report` |
+| `-PlainTestComments <state>` | The page sheet's row opens that state, on fake data, with no network |
+| `-PlainTestCommentsOpen` | The state opens by itself once a page has loaded |
+| `-PlainTestCommentsHost <host>` | The host the row and the sheet name (default `nytimes.com`) |
 
-States (`SiteCommentsDesignScenario`): `loaded`, `expanded`, `more-replies`, `loading`, `empty`,
+States (`SiteCommentsFixture`): `loaded`, `expanded`, `more-replies`, `loading`, `empty`,
 `empty-signed-out`, `signed-out`, `offline`, `failed`, `host-off`, `opted-out`, `global-off`,
 `read-only`, `banned`, `replying`, `counter`, `over-limit`, `pending`, `post-offline`,
 `post-refused`, `post-limit`, `toast`, `shared`, `shared-reply`, `shared-gone`, `report`.
-Signed out, a tap on Reply, the heart, Report or "Sign In to Comment" opens a stand-in for the
-Passport screen; Sign In brings the sheet back as it was and does the action once.
 
 ## Code
 
 | File | What |
 |---|---|
-| `FeatureUI/SiteComments/SiteComment.swift` | The types, `SiteCommentsChoices` (moves to `FixedChoices`), `SiteCommentsMotion` (every value from `Motion`), `SiteCommentsWording` (every string) |
-| `SiteCommentsModel.swift` | The sheet's `@Observable` model, `SiteCommentsClient` (the protocol phase 1b's network client conforms to), the action predicates |
+| `FeatureUI/SiteComments/SiteComment.swift` | The types, `SiteCommentsMotion` (every value from `Motion`), `SiteCommentsWording` (every string) |
+| `SiteCommentsModel.swift` | The sheet's `@Observable` model, `SiteCommentsClient` (what the sheet asks of a client), the action predicates |
 | `SiteCommentsView.swift` | The sheet: header, the thread, the states, the toast |
 | `SiteCommentRow.swift` | A comment: who and when, the text, the action line, the menu |
 | `SiteCommentsComposer.swift` | The field, Post, the reply capsule, the counter, the failure line; Sign In; the paused and banned lines |
 | `SiteCommentReportView.swift` | The report sheet |
 | `SiteCommentCard.swift` | The card in Messages |
-| `SiteCommentText.swift` | Links shown as host and path (a stand-in for the shared parser) |
-| `SiteCommentsDesign.swift` | The states, the fake thread, the scripted client |
-| `ShellUI/Design/BrowserViewController+Design.swift` | `-PlainDesign`, the list, the page sheet's row, presenting the sheet |
-| `PlainUITests/SiteCommentsDesignCaptureTests.swift` | The captures (with `PLAIN_CAPTURE=1`) and the VoiceOver labels |
+| `SiteCommentText.swift` | Links shown as host and path (`BrowserCore.CommentLinks`) |
+| `SiteCommentsFixtures.swift` | Debug only: the states, the fake thread, the scripted client |
+| `ShellUI/SiteComments/` | The page sheet's row, presenting the sheet, the live client, the app's hooks |
+| `BrowserCore/SiteComments/`, `Messages/SiteComments/` | The key, links, ranking; the calls, the friends lookup, the liked hearts |
+| `PlainUITests/SiteCommentsCaptureTests.swift` | The captures (with `PLAIN_CAPTURE=1`) and the VoiceOver labels |
 
-All under `#if DEBUG`. Phase 1b drops the condition from the `FeatureUI` files, replaces the
-scripted client, and adds what the prototype stands in for (docs/decisions.md, "Site Comments:
-the design").
+What was built beyond the design: `docs/decisions.md`, "Site Comments: the shipping feature".
 
 ## What the design chose
 

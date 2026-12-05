@@ -413,6 +413,13 @@ private final class FakeHost: UpdateIntroHost {
         #expect(await eligibility(online: false).check() == .notNow("offline"))
     }
 
+    /// The live reads answer true, false or nil (unreadable).
+    @Test func presenceFromAKeychainRead() {
+        #expect(MessagesPresence(true) == .present)
+        #expect(MessagesPresence(false) == .absent)
+        #expect(MessagesPresence(nil) == .unavailable)
+    }
+
     @MainActor @Test func stillDueUntilASignIn() {
         #expect(eligibility().stillDue())
         #expect(!eligibility(signedIn: true).stillDue())

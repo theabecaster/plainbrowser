@@ -75,9 +75,9 @@ type hooks struct {
 	deleted   []ids.ID
 }
 
-func (h *hooks) DeviceSignedOut(_ context.Context, _ pgx.Tx, _, device ids.ID, _ time.Time) error {
+func (h *hooks) DevicesSignedOut(_ context.Context, _ pgx.Tx, _ ids.ID, devices []ids.ID, _ time.Time) error {
 	h.mu.Lock()
-	h.signedOut = append(h.signedOut, device)
+	h.signedOut = append(h.signedOut, devices...)
 	h.mu.Unlock()
 	return nil
 }

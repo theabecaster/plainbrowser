@@ -45,7 +45,9 @@ type Config struct {
 type Hooks interface {
 	// DeviceSignedOut marks a device signed out (wire §4) in the
 	// transaction that ended its bound session.
-	DeviceSignedOut(ctx context.Context, tx pgx.Tx, account, device ids.ID, now time.Time) error
+	// All the devices one operation ends come in one call, so the hook
+	// can take its locks once, in order.
+	DevicesSignedOut(ctx context.Context, tx pgx.Tx, account ids.ID, devices []ids.ID, now time.Time) error
 	// DeleteAccountData is operations 5.1's step: devices, queues, sent
 	// rows, attachments. Auth inserts the deletion_list row itself.
 	DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) error
@@ -57,7 +59,9 @@ type Hooks interface {
 // NoHooks is the Hooks that does nothing.
 type NoHooks struct{}
 
-func (NoHooks) DeviceSignedOut(context.Context, pgx.Tx, ids.ID, ids.ID, time.Time) error { return nil }
+func (NoHooks) DevicesSignedOut(context.Context, pgx.Tx, ids.ID, []ids.ID, time.Time) error {
+	return nil
+}
 func (NoHooks) DeleteAccountData(context.Context, pgx.Tx, ids.ID, time.Time) error       { return nil }
 func (NoHooks) PreserveForReports(context.Context, pgx.Tx, ids.ID, [][]byte, string, time.Time) error {
 	return nil

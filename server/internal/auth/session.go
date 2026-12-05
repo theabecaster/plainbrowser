@@ -195,6 +195,7 @@ func (s *Service) endSessions(ctx context.Context, tx pgx.Tx, account ids.ID, no
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
+	var devices []ids.ID
 	for _, e := range gone {
 		if _, err := tx.Exec(ctx, `DELETE FROM auth_challenges WHERE session_id = $1`, e.id); err != nil {
 			return 0, err
@@ -203,9 +204,12 @@ func (s *Service) endSessions(ctx context.Context, tx pgx.Tx, account ids.ID, no
 			return 0, err
 		}
 		if e.device != nil {
-			if err := s.Hooks.DeviceSignedOut(ctx, tx, account, *e.device, now); err != nil {
-				return 0, err
-			}
+			devices = append(devices, *e.device)
+		}
+	}
+	if len(devices) > 0 {
+		if err := s.Hooks.DevicesSignedOut(ctx, tx, account, devices, now); err != nil {
+			return 0, err
 		}
 	}
 	return len(gone), nil

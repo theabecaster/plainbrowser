@@ -147,14 +147,13 @@ func (s *Service) HandleApple(w http.ResponseWriter, r *http.Request) error {
 	}
 	// A body without a nonce has nothing to claim. An empty identity token
 	// is left to the verifier, after the nonce claim (auth §4.2, §4.3).
-	if len(req.AuthorizationCode) > 512 || req.Nonce == "" {
-		return errBadRequest
-	}
-	if req.Purpose != "sign_in" && req.Purpose != "reauth" && req.Purpose != "link" {
-		return errBadRequest
-	}
 	if err := s.finishGuard(ctx, r); err != nil {
 		return err
+	}
+	if len(req.AuthorizationCode) > 512 || req.Nonce == "" ||
+		(req.Purpose != "sign_in" && req.Purpose != "reauth" && req.Purpose != "link") {
+		s.finishFailed(ctx, r) // a refused finish counts, whatever the reason
+		return errBadRequest
 	}
 	out, status, err := s.apple(ctx, r, &req)
 	if err != nil {
@@ -586,6 +585,16 @@ func (s *Service) appleLink(ctx context.Context, sess *Session, c *claimed, id *
 			}
 			if c.AuthVersion == nil || *c.AuthVersion != a.AuthVersion {
 				return errReauthRequired
+			}
+			// An identity removed since the check under the subject lock
+			// left a due revocation: the link must wait for it, as a new
+			// account does (auth §4.5).
+			var due bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM apple_revocations WHERE sub = $1 AND state = 'due')`, id.Sub).Scan(&due); err != nil {
+				return err
+			}
+			if due {
+				return errAppleBusy()
 			}
 			if banned, err := tombstoned(ctx, tx, s.appleTag(id.Sub)); err != nil {
 				return err

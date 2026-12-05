@@ -662,16 +662,18 @@ func (s *Service) Enqueue(ctx context.Context, tx pgx.Tx, devices []ids.ID, row 
 	return nil
 }
 
-// DeviceSignedOut implements auth.Hooks: the wire's "device signed out"
+// DevicesSignedOut implements auth.Hooks: the wire's "device signed out"
 // (§4), in the transaction that ended the device's bound session. Its
 // prekeys are retired, it is dormant for good, its push token and queue
 // are deleted. The device id stays in the list until a list removes it.
-func (s *Service) DeviceSignedOut(ctx context.Context, tx pgx.Tx, account, device ids.ID, now time.Time) error {
+func (s *Service) DevicesSignedOut(ctx context.Context, tx pgx.Tx, account ids.ID, devices []ids.ID, now time.Time) error {
 	// Lock 3 first, in the wire's order.
 	if _, err := lockIdentity(ctx, tx, account, true); err != nil {
 		return err
 	}
-	return s.endDevices(ctx, tx, []ids.ID{device}, "signed_out_at", now)
+	// endDevices takes lock 4 for the whole set, then lock 5 for the whole
+	// set, each sorted.
+	return s.endDevices(ctx, tx, devices, "signed_out_at", now)
 }
 
 // PreserveForReports implements auth.Hooks. Reports are a later milestone.

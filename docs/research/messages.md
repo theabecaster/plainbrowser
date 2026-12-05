@@ -41,10 +41,13 @@ Direct messages and group chats between people who use Plain.
 Recommended answers first. Owner answers of 2026-12-04 are marked **Decided**.
 
 1. **Privacy promise.** `docs/privacy.md:3` says Plain has "no account ... and no server of its
-   own". Messages ends both claims. New promise: "Plain has a server only for Messages. Your
-   messages are end-to-end encrypted: the server cannot read them, except a conversation you
-   choose to report. Link cards are built on your phone. Plain never tells its server which
-   pages you visit." **Decided (2026-12-04): yes, this text.**
+   own". Messages ends both claims. New promise: "Plain has a server only for Messages and Site
+   Comments. Your messages are end-to-end encrypted: the server cannot read them, except a
+   conversation you choose to report. Link cards are built on your phone. Plain never tells its
+   server which pages you visit. When you open Site Comments, Plain asks for that site's comments
+   by the site's name only, without your account, and keeps no record of the request."
+   **Decided (2026-12-04): yes, this text.** The Site Comments sentences were added the same day
+   (owner; `docs/research/site-comments.md` §5).
 2. **Site chat.** Decided (owner, 2026-12-04): Messages is its evolution; site chat may never
    ship and constrains nothing here. (Section 11.)
 3. **End-to-end encryption in version 1**, in the per-device design of section 8, with an
@@ -647,6 +650,8 @@ dropped push, an expired envelope, a key change, a revoked device. UI tests with
 ## 9. Privacy
 
 - No request on navigation, ever. The server learns nothing about browsing.
+  Site Comments sends a site's name only on a tap, without the account
+  (`docs/research/site-comments.md` §5).
 - The sender's phone fetches a shared link once, to build its card. Recipients fetch nothing
   until they open the post, and then only the embed, with no cookies.
 - Bodies, cards, attachments, reactions, edits, read receipts and typing are end-to-end

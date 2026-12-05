@@ -5,7 +5,8 @@ package ops
 //
 //	plain-server testers [--invites n] [name ...]
 //
-// It mints n owner invite codes (default 1), then, for each name (default
+// It mints n owner invite codes (default 0: sign-up is open, so codes are
+// only for a gate the owner turned back on), then, for each name (default
 // ana, robin, kai), makes sure an account exists that POST /v1/auth/dev
 // with the name "friend_<name>" signs in to (an apple_identities row with
 // sub "dev:friend_<name>", as auth/dev.go makes; the prefix keeps other
@@ -64,7 +65,7 @@ type TestersResult struct {
 }
 
 func (e *Env) testers(ctx context.Context, names []string, invites string) error {
-	n := 1
+	n := 0
 	if invites != "" {
 		var err error
 		if n, err = strconv.Atoi(invites); err != nil {
@@ -161,7 +162,7 @@ func HandleTesters(e *Env) httpx.Handler {
 		if subtle.ConstantTimeCompare([]byte(req.Secret), []byte(e.Auth.Cfg.DevAuthSecret)) != 1 {
 			return httpx.ErrNotFound
 		}
-		n := 1
+		n := 0
 		if req.Invites != nil {
 			n = *req.Invites
 		}

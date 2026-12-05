@@ -8,7 +8,6 @@ import Testing
 @MainActor
 final class ScriptedAuthorizer: PassportAuthorizing {
     var appleCancels = false
-    var passkeyExistsLocally = false
     var name: (String?, String?) = ("Abraham", "Gonzalez")
     private(set) var log: [String] = []
 
@@ -18,22 +17,6 @@ final class ScriptedAuthorizer: PassportAuthorizing {
         return AppleCredential(identityToken: "token", authorizationCode: "code", nonce: nonce, givenName: name.0, familyName: name.1)
     }
 
-    func passkeyAssertion(_ challenge: PasskeyChallenge, onlyLocal: Bool) async throws -> PasskeyAssertion {
-        log.append("assert:\(onlyLocal ? "local" : "any")")
-        guard passkeyExistsLocally || !onlyLocal else { throw PassportFailure.cancelled }
-        return PasskeyAssertion(
-            challengeID: challenge.challengeID, credentialID: Data([1]), clientDataJSON: Data(), authenticatorData: Data(),
-            signature: Data(), userHandle: nil
-        )
-    }
-
-    func passkeyRegistration(_ challenge: PasskeyRegistrationChallenge) async throws -> PasskeyRegistration {
-        log.append("register")
-        return PasskeyRegistration(challengeID: challenge.challengeID, credentialID: Data([2]), clientDataJSON: Data(), attestationObject: Data())
-    }
-
-    func passkeyRenamed(relyingParty: String, userID: Data, handle: String) { log.append("renamed:\(handle)") }
-    func passkeyUnknown(relyingParty: String, credentialID: Data) { log.append("unknown") }
 }
 
 @MainActor
@@ -61,41 +44,29 @@ final class RecordedMusic: PassportMusic {
         for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
-    @Test func newAccountWithApple_inviteThenHandleThenPrint() async {
+    @Test func newAccountWithApple_handleThenPrint() async {
         let flow = flow()
         #expect(flow.stage == .offer)
         #expect(flow.offerLine == "For friends who use Plain.")
         await flow.continueWithApple()
-        // The gate is on: one Apple sheet, then the invite field.
-        #expect(flow.stage == .invite)
-        #expect(flow.failure == nil)
-        flow.setInviteText("wrong-code-00")
-        #expect(!flow.canSubmitInvite)
-        flow.setInviteText("0000-0000-0000")
-        await flow.submitInvite()
-        #expect(flow.stage == .invite)
-        #expect(flow.failure == .inviteInvalid)
-        // Typing clears the line.
-        flow.setInviteText("passpart2026")
-        #expect(flow.failure == nil)
-        #expect(flow.inviteText == "PASS-PART-2026")
-        await flow.submitInvite()
+        // Sign-up is open: one Apple sheet, then the handle.
         #expect(flow.stage == .handle)
+        #expect(flow.failure == nil)
         // The Apple name seeds the handle and is never sent.
         #expect(flow.handleText == "abraham")
         await settle { flow.handleStatus == .available }
         #expect(flow.handleStatus == .available)
-        var signedUp: String?? = nil
-        flow.onSignedUp = { signedUp = .some($0) }
+        var signedUp = false
+        flow.onSignedUp = { signedUp = true }
         await flow.setHandle()
         #expect(flow.stage == .print)
         flow.stamped()
         flow.finishPrint()
         #expect(flow.stage == .home)
-        #expect(signedUp == .some(nil))
+        #expect(signedUp)
         #expect(music.cues == ["offer", "handle", "print", "stamp", "resolve"])
         #expect(authorizer.log == ["apple"])
-        #expect(service.calls.filter { $0.hasPrefix("signInWithApple") } == ["signInWithApple:-", "signInWithApple:000000000000", "signInWithApple:PASSPART2026"])
+        #expect(service.calls.filter { $0.hasPrefix("signInWithApple") } == ["signInWithApple"])
     }
 
     @Test func existingAccountGoesStraightIn() async {
@@ -134,40 +105,15 @@ final class RecordedMusic: PassportMusic {
         service.script.nextFailure = .rateLimited(retryAfter: 30)
         await online.continueWithApple()
         #expect(online.failure?.line == "Try again later.")
-    }
-
-    @Test func pendingInviteNamesTheInviterAndGoesWithTheSignUp() async {
-        let flow = flow()
-        flow.receiveInvite("pass-part-2026")
-        await settle { flow.inviteLine != nil }
-        #expect(flow.offerLine == "@ana invited you.")
-        var inviter: String?
-        flow.onSignedUp = { inviter = $0 }
-        await flow.continueWithApple()
-        // No invite field: the tap on the sign-in button was the consent.
-        #expect(flow.stage == .handle)
-        flow.setHandleText("Abe G")
-        #expect(flow.handleText == "abeg")
-        await settle { flow.handleStatus == .available }
-        await flow.setHandle()
-        flow.finishPrint()
-        #expect(inviter == "ana")
-    }
-
-    @Test func aDeadPendingInviteStaysInTheField() async {
-        service.script.inviteCode = "ZZZZZZZZZZZZ"
-        let flow = flow()
-        flow.receiveInvite("PASSPART2026")
-        await flow.continueWithApple()
-        #expect(flow.stage == .invite)
-        #expect(flow.failure == .inviteInvalid)
-        #expect(flow.inviteText == "PASS-PART-2026")
-        flow.cancelInvite()
-        #expect(flow.stage == .offer)
+        // The server's account cap: no code to ask for, one plain line.
+        service.script.signUpsClosed = true
+        await online.continueWithApple()
+        #expect(online.stage == .offer)
+        #expect(online.failure == .signUpsClosed)
+        #expect(online.failure?.line == "Messages isn't taking new accounts right now.")
     }
 
     @Test func handleFieldStates() async {
-        service.script.inviteCode = nil
         authorizer.name = (nil, nil)
         let flow = flow()
         await flow.continueWithApple()
@@ -196,7 +142,6 @@ final class RecordedMusic: PassportMusic {
     }
 
     @Test func aHandleLostToARaceTurnsTheFieldRed() async {
-        service.script.inviteCode = nil
         let flow = flow()
         await flow.continueWithApple()
         flow.setHandleText("zoe")
@@ -205,49 +150,6 @@ final class RecordedMusic: PassportMusic {
         await flow.setHandle()
         #expect(flow.stage == .handle)
         #expect(flow.handleStatus == .problem(.unavailable))
-    }
-
-    @Test func passkey_noneHereAsksBeforeCreating() async {
-        let flow = flow()
-        await flow.usePasskey()
-        #expect(flow.asksAboutPasskey)
-        #expect(flow.stage == .offer)
-        flow.asksAboutPasskey = false
-        // Create Passkey: the code comes before the passkey exists.
-        await flow.createPasskey()
-        #expect(flow.stage == .invite)
-        #expect(!authorizer.log.contains("register"))
-        flow.setInviteText("PASSPART2026")
-        await flow.submitInvite()
-        #expect(flow.stage == .handle)
-        flow.setHandleText("abe")
-        await settle { flow.handleStatus == .available }
-        await flow.setHandle()
-        #expect(authorizer.log == ["assert:local", "register", "renamed:@abe"])
-    }
-
-    @Test func passkey_unknownIsReportedAndRefused() async {
-        authorizer.passkeyExistsLocally = true
-        let flow = flow()
-        await flow.usePasskey()
-        #expect(flow.failure == .signIn)
-        #expect(authorizer.log == ["assert:local", "unknown"])
-    }
-
-    @Test func passkey_signsInAnExistingAccount() async {
-        authorizer.passkeyExistsLocally = true
-        service.script.passkeyExists = true
-        let flow = flow()
-        await flow.usePasskey()
-        #expect(flow.stage == .home)
-    }
-
-    @Test func registrationRefusals() {
-        #expect(PassportFlow.refusesRegistration(.inviteInvalid))
-        #expect(PassportFlow.refusesRegistration(.server(code: "passkey_origin")))
-        #expect(!PassportFlow.refusesRegistration(.offline))
-        #expect(!PassportFlow.refusesRegistration(.rateLimited(retryAfter: 1)))
-        #expect(!PassportFlow.refusesRegistration(.server(code: "passkey_exists")))
     }
 
     @Test func closingFadesTheMusic() async {
@@ -311,47 +213,8 @@ final class RecordedMusic: PassportMusic {
         #expect(home.scan == nil)
     }
 
-    @Test func inviteRowStates() async {
-        let home = home()
-        #expect(home.inviteValue == nil)
-        #expect(home.inviteEnabled)
-        await home.loadAllowance()
-        #expect(home.inviteValue == "2 left")
-        let now = PassportFixtureService.created
-        service.script.allowance = InviteAllowance(validCount: 3, canMint: false, nextAt: now.addingTimeInterval(8 * 24 * 3600), reason: .limit)
-        await home.loadAllowance()
-        #expect(home.inviteValue == "None left")
-        #expect(!home.inviteEnabled)
-        #expect(home.inviteFooter(now: now)?.hasPrefix("You can invite again on ") == true)
-        service.script.allowance = InviteAllowance(validCount: 0, canMint: false, nextAt: now.addingTimeInterval(6 * 24 * 3600), reason: .new)
-        await home.loadAllowance()
-        #expect(home.inviteFooter(now: now)?.hasPrefix("You can invite friends from ") == true)
-        service.script.allowance = InviteAllowance(validCount: 0, canMint: false, reason: .hold)
-        await home.loadAllowance()
-        #expect(home.inviteFooter(now: now) == "You can't invite friends right now.")
-    }
-
-    @Test func mintOnce_reuseUntilShared() async throws {
-        let home = home()
-        let first = try #require(await home.invite())
-        #expect(first.link.absoluteString == "https://dev.plainbrowser.com/join#\(first.invite.code)")
-        #expect(home.inviteValue == "1 ready")
-        // Cancelling the sheet costs nothing: the same code is shared again.
-        await home.inviteSheetClosed(first.invite, completed: false)
-        let again = try #require(await home.invite())
-        #expect(again.invite == first.invite)
-        await home.inviteSheetClosed(first.invite, completed: true)
-        let next = try #require(await home.invite())
-        #expect(next.invite != first.invite)
-        #expect(service.calls.filter { $0 == "mintInvite" }.count == 2)
-    }
-
-    @Test func mintFailureSaysWhy() async {
-        let home = home()
-        service.script.nextFailure = .offline
-        #expect(await home.invite() == nil)
-        #expect(home.inviteFooter() == "Messages can't be reached right now.")
-        #expect(!home.isMinting)
+    @Test func inviteAFriendSharesTheDownloadLink() {
+        #expect(home().inviteLink == PassportEnvironment.dev.sharePlainURL)
     }
 
     @Test func signOutNamesTheLoss() async {
@@ -525,29 +388,7 @@ final class RecordedMusic: PassportMusic {
         #expect(authorizer.log == ["apple"])
     }
 
-    @Test func aNewerInviteSurvivesAnOlderAttempt() async {
-        service.script.delay = .milliseconds(40)
-        service.script.inviteCode = "PASSPART2026"
-        let flow = flow()
-        flow.receiveInvite("PASSPART2026")
-        async let signIn: Void = flow.continueWithApple()
-        try? await Task.sleep(for: .milliseconds(10))
-        // A second link arrives while the first attempt is on its way.
-        flow.receiveInvite("7KQ2M9XB4T01")
-        await signIn
-        #expect(flow.stage == .handle)
-        // The attempt spent the code it started with; the newer one is still there.
-        #expect(service.calls.contains("signInWithApple:PASSPART2026"))
-        service.script.delay = .zero
-        await service.signOut()
-        await settle { flow.stage == .offer }
-        service.script.inviteCode = "7KQ2M9XB4T01"
-        await flow.continueWithApple()
-        #expect(service.calls.contains("signInWithApple:7KQ2M9XB4T01"))
-    }
-
     @Test func aPrintDoesNotOutliveItsSession() async {
-        service.script.inviteCode = nil
         let flow = flow()
         await flow.continueWithApple()
         flow.setHandleText("zoe")
@@ -559,7 +400,7 @@ final class RecordedMusic: PassportMusic {
         await settle { flow.stage == .offer }
         service.script.existingHandle = "abe"
         var signedUp = false
-        flow.onSignedUp = { _ in signedUp = true }
+        flow.onSignedUp = { signedUp = true }
         await flow.continueWithApple()
         #expect(flow.stage == .home)
         flow.finishPrint()

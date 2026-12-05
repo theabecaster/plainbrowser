@@ -28,24 +28,6 @@ public nonisolated struct AppleCredential: Sendable, Equatable {
     }
 }
 
-/// A passkey assertion, as the system sheet returns it (docs/messages-auth.md §5.4).
-public nonisolated struct PasskeyAssertion: Sendable, Equatable {
-    public var challengeID: String
-    public var credentialID: Data
-    public var clientDataJSON: Data
-    public var authenticatorData: Data
-    public var signature: Data
-    public var userHandle: Data?
-}
-
-/// A new passkey, as the system sheet returns it (docs/messages-auth.md §5.3).
-public nonisolated struct PasskeyRegistration: Sendable, Equatable {
-    public var challengeID: String
-    public var credentialID: Data
-    public var clientDataJSON: Data
-    public var attestationObject: Data
-}
-
 /// A scanned or linked code after its check (docs/research/messages-share-profile.md §3): who it
 /// is, whether the seal shows, and which action the found card offers.
 public nonisolated struct PassportCheck: Sendable, Equatable {
@@ -88,15 +70,15 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
     case rateLimited
     /// A refused token, credential or challenge: "Couldn't sign in."
     case signIn
-    case inviteRequired
-    case inviteInvalid
+    /// The server is not taking new accounts (the account cap, or a gate the owner turned back
+    /// on: the engine's `inviteRequired` and `inviteInvalid`). Sign-up is open otherwise.
+    case signUpsClosed
     case banned
     case updateRequired
     case reauthRequired
     case handle(HandleProblem)
     case notFound
     case notAllowed
-    case inviteLimit
     /// The user closed the system sheet. Nothing is shown.
     case cancelled
 
@@ -107,12 +89,10 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
         case .unreachable: "Messages can't be reached right now."
         case .rateLimited: "Try again later."
         case .signIn, .reauthRequired, .notAllowed, .notFound: "Couldn't sign in."
-        case .inviteRequired: nil
-        case .inviteInvalid: "That invite code doesn't work."
+        case .signUpsClosed: "Messages isn't taking new accounts right now."
         case .banned: "This account can't use Messages."
         case .updateRequired: "Update Plain to use Messages."
         case .handle(let problem): problem.line
-        case .inviteLimit: "You can't invite friends right now."
         case .cancelled: nil
         }
     }
@@ -131,15 +111,13 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
         switch error {
         case .offline: self = isOnline ? .unreachable : .offline
         case .handleUnavailable(let reason): self = .handle(HandleProblem(reason))
-        case .inviteRequired: self = .inviteRequired
-        case .inviteInvalid: self = .inviteInvalid
+        case .inviteRequired, .inviteInvalid: self = .signUpsClosed
         case .notFound: self = .notFound
         case .notAllowed: self = .notAllowed
         case .rateLimited: self = .rateLimited
         case .updateRequired: self = .updateRequired
         case .banned: self = .banned
         case .reauthRequired: self = .reauthRequired
-        case .server(let code) where code == "invite_limit": self = .inviteLimit
         case .notSignedIn, .tooLate, .tooLong, .server: self = .signIn
         }
     }
@@ -176,22 +154,13 @@ public protocol PassportService: AnyObject, Observable {
     var allowsDevelopmentSignIn: Bool { get }
 
     func appleNonce(_ purpose: AuthPurpose) async throws -> String
-    /// Throws `.inviteRequired` for a new account behind the gate: call again with the code.
-    func signInWithApple(_ credential: AppleCredential, inviteCode: String?) async throws
+    /// Signs in, or makes the account when the Apple ID has none: one call for both.
+    func signInWithApple(_ credential: AppleCredential) async throws
     func reauthenticateWithApple(_ credential: AppleCredential) async throws
     func signInForDevelopment(name: String) async throws
 
-    func passkeySignInBegin(_ purpose: AuthPurpose) async throws -> PasskeyChallenge
-    func passkeySignInFinish(_ assertion: PasskeyAssertion) async throws
-    func passkeyRegisterBegin(inviteCode: String?) async throws -> PasskeyRegistrationChallenge
-    func passkeyRegisterFinish(_ registration: PasskeyRegistration) async throws
-
     func checkHandle(_ handle: String) async throws -> HandleAvailability
     func setHandle(_ handle: String) async throws
-
-    func previewInvite(_ code: String) async throws -> InvitePreview
-    func inviteAllowance() async throws -> InviteAllowance
-    func mintInvite() async throws -> Invite
 
     func setProfile(_ profile: MessagesProfile) async throws
 
@@ -220,9 +189,8 @@ public protocol PassportService: AnyObject, Observable {
 public final class PassportFixtureService: PassportService {
     /// What the fixture answers. Change it before or between calls.
     public struct Script {
-        /// A new account needs this code (nil: the gate is off).
-        public var inviteCode: String? = "PASSPART2026"
-        public var inviter: String? = "ana"
+        /// New accounts are refused (the server's cap).
+        public var signUpsClosed = false
         public var takenHandles: Set<String> = ["ana", "ben", "leo", "admin"]
         /// Thrown by the next call of any kind, once.
         public var nextFailure: MessagesError?
@@ -230,12 +198,10 @@ public final class PassportFixtureService: PassportService {
         public var delay: Duration = .zero
         /// The sign-in is an existing account's: it comes back with its handle.
         public var existingHandle: String?
-        public var allowance = InviteAllowance(validCount: 1, canMint: true)
         /// People a check finds, by handle.
         public var people: [String: PassportCheck] = [:]
         /// Delete Account asks for a fresh sign-in first.
         public var needsReauth = true
-        public var passkeyExists = false
         public init() {}
     }
 
@@ -252,7 +218,6 @@ public final class PassportFixtureService: PassportService {
 
     @ObservationIgnored private var scanContinuations: [AsyncStream<PassportScan>.Continuation] = []
     @ObservationIgnored private var nonces = 0
-    @ObservationIgnored private var minted = 0
 
     public static let fingerprint = "q83vEjRWeJCrze8SNFZ4kA"
     public static let created = Date(timeIntervalSince1970: 1_796_378_400)
@@ -301,12 +266,9 @@ public final class PassportFixtureService: PassportService {
         }
     }
 
-    private func signIn(_ method: SignInMethod, inviteCode: String?) throws {
+    private func signIn(_ method: SignInMethod) throws {
         let handle = script.existingHandle
-        if handle == nil, let needed = script.inviteCode {
-            guard let inviteCode else { throw MessagesError.inviteRequired }
-            guard InviteCode.normalize(inviteCode) == needed else { throw MessagesError.inviteInvalid }
-        }
+        if handle == nil, script.signUpsClosed { throw MessagesError.inviteRequired }
         let account = MessagesAccount(id: "00000000-0000-7000-8000-000000000001", handle: handle, memberNumber: 4213, createdAt: Self.created)
         signInMethod = method
         if handle == nil {
@@ -322,9 +284,9 @@ public final class PassportFixtureService: PassportService {
         return "fixture-nonce"
     }
 
-    public func signInWithApple(_ credential: AppleCredential, inviteCode: String?) async throws {
-        try await step("signInWithApple:\(inviteCode ?? "-")")
-        try signIn(.apple, inviteCode: inviteCode)
+    public func signInWithApple(_ credential: AppleCredential) async throws {
+        try await step("signInWithApple")
+        try signIn(.apple)
     }
 
     public func reauthenticateWithApple(_ credential: AppleCredential) async throws {
@@ -334,40 +296,7 @@ public final class PassportFixtureService: PassportService {
 
     public func signInForDevelopment(name: String) async throws {
         try await step("signInForDevelopment")
-        try signIn(.development, inviteCode: script.inviteCode)
-    }
-
-    public func passkeySignInBegin(_ purpose: AuthPurpose) async throws -> PasskeyChallenge {
-        try await step("passkeySignInBegin:\(purpose.rawValue)")
-        return PasskeyChallenge(challengeID: "c1", challenge: Data(repeating: 1, count: 32), rpID: PassportEnvironment.dev.relyingParty)
-    }
-
-    public func passkeySignInFinish(_ assertion: PasskeyAssertion) async throws {
-        try await step("passkeySignInFinish")
-        if assertion.challengeID == "reauth" || signInMethod != nil {
-            script.needsReauth = false
-            return
-        }
-        guard script.passkeyExists else { throw MessagesError.server(code: "passkey_unknown") }
-        if script.existingHandle == nil { script.existingHandle = "abe" }
-        try signIn(.passkey, inviteCode: nil)
-    }
-
-    public func passkeyRegisterBegin(inviteCode: String?) async throws -> PasskeyRegistrationChallenge {
-        try await step("passkeyRegisterBegin:\(inviteCode ?? "-")")
-        if let needed = script.inviteCode {
-            guard let inviteCode else { throw MessagesError.inviteRequired }
-            guard InviteCode.normalize(inviteCode) == needed else { throw MessagesError.inviteInvalid }
-        }
-        return PasskeyRegistrationChallenge(
-            challengeID: "r1", challenge: Data(repeating: 2, count: 32), rpID: PassportEnvironment.dev.relyingParty,
-            userID: Data(repeating: 3, count: 16), userName: "Plain"
-        )
-    }
-
-    public func passkeyRegisterFinish(_ registration: PasskeyRegistration) async throws {
-        try await step("passkeyRegisterFinish")
-        try signIn(.passkey, inviteCode: script.inviteCode)
+        try signIn(.development)
     }
 
     public func checkHandle(_ handle: String) async throws -> HandleAvailability {
@@ -384,24 +313,6 @@ public final class PassportFixtureService: PassportService {
         account.handle = handle
         self.account = .ready(account)
         codeFingerprint = Self.fingerprint
-    }
-
-    public func previewInvite(_ code: String) async throws -> InvitePreview {
-        try await step("previewInvite")
-        guard InviteCode.normalize(code) == script.inviteCode else { throw MessagesError.notFound }
-        return .valid(inviterHandle: script.inviter)
-    }
-
-    public func inviteAllowance() async throws -> InviteAllowance {
-        try await step("inviteAllowance")
-        return script.allowance
-    }
-
-    public func mintInvite() async throws -> Invite {
-        try await step("mintInvite")
-        guard script.allowance.canMint else { throw MessagesError.server(code: "invite_limit") }
-        minted += 1
-        return Invite(id: "invite-\(minted)", code: "7KQ2M9XB4T0\(minted % 10)", url: nil, expiresAt: Date().addingTimeInterval(7 * 24 * 3600))
     }
 
     public func setProfile(_ profile: MessagesProfile) async throws {

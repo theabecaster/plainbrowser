@@ -513,6 +513,7 @@ func TestDevAuth(t *testing.T) {
 	e.want(e.call("POST", "/v1/auth/dev", "", map[string]any{"secret": strings.Repeat("x", 40), "name": "ana_1"}), 404, "not_found")
 	e.want(e.call("POST", "/v1/auth/dev", "", map[string]any{"secret": secret, "name": "Ana!"}), 400, "bad_request")
 	// The gate is on: the secret stands in for the invite.
+	e.gateOn()
 	r := e.call("POST", "/v1/auth/dev", "", body)
 	if r.Status != 201 || r.Body["created"] != true || r.str("account", "state") != "pending_handle" {
 		t.Fatalf("create: %d %v", r.Status, r.Body)

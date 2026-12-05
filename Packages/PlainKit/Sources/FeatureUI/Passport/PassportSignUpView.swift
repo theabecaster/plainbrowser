@@ -35,13 +35,11 @@ extension View {
         modifier(PassportMainButton())
     }
 
-    /// A second button of the same size beside it; a destructive one (a request's Delete) in the
-    /// red every Delete in Plain wears.
-    func passportSecondButton(role: ButtonRole? = nil) -> some View {
-        let color = role == .destructive ? Style.destructive : Style.ink
-        return buttonStyle(.bordered)
-            .tint(color)
-            .foregroundStyle(color)
+    /// A second button of the same size beside it.
+    func passportSecondButton() -> some View {
+        buttonStyle(.bordered)
+            .tint(Style.ink)
+            .foregroundStyle(Style.ink)
             .controlSize(.large)
             .buttonBorderShape(.capsule)
     }
@@ -103,8 +101,6 @@ struct PassportSignUpView: View {
 
     @State private var print = PrintState()
     @State private var printTask: Task<Void, Never>?
-    /// The passkey button's height as drawn: Apple's button beside it takes it too.
-    @State private var buttonHeight: CGFloat = 50
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -155,35 +151,18 @@ struct PassportSignUpView: View {
             printTask = stage == .print ? Task { await runPrint() } : nil
         }
         .onDisappear { printTask?.cancel() }
-        .confirmationDialog("No passkey was used.", isPresented: $flow.asksAboutPasskey, titleVisibility: .visible) {
-            Button("Create Passkey") { Task { await flow.createPasskey() } }
-            Button("Use Another Device") { Task { await flow.useAnotherDevice() } }
-            Button("Cancel", role: .cancel) {}
-        }
     }
 
     private var title: String {
-        switch flow.stage {
-        case .invite: "Invite"
-        case .handle: "Handle"
-        default: "Passport"
-        }
+        flow.stage == .handle ? "Handle" : "Passport"
     }
 
-    @ViewBuilder private var leading: some View {
-        if flow.stage == .invite {
-            Button { flow.cancelInvite() } label: {
-                Label("Back", systemImage: "chevron.backward").labelStyle(.iconOnly)
-            }
-            .buttonStyle(SheetHeaderButtonStyle(font: .body.weight(.semibold), alignment: .leading))
-            .accessibilityIdentifier("passportInviteBack")
-        }
-    }
+    private var leading: some View { EmptyView() }
 
     /// The card is smaller while a keyboard is up, so the field and its button stay above it.
     private func cardScale(isShort: Bool) -> CGFloat {
         switch flow.stage {
-        case .invite, .handle: isShort ? 0.6 : 0.78
+        case .handle: isShort ? 0.6 : 0.78
         default: isShort ? 0.8 : 1
         }
     }
@@ -219,7 +198,6 @@ struct PassportSignUpView: View {
     @ViewBuilder private var panel: some View {
         switch flow.stage {
         case .offer: offer.transition(.opacity)
-        case .invite: invite.transition(.opacity)
         case .handle: handle.transition(.opacity)
         case .stopped(let line):
             Text(line).font(.body).foregroundStyle(Style.ink).multilineTextAlignment(.center).transition(.opacity)
@@ -245,31 +223,6 @@ struct PassportSignUpView: View {
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
-    }
-
-    private var invite: some View {
-        VStack(spacing: Spacing.m) {
-            HStack(spacing: Spacing.s) {
-                TextField("Invite link or code", text: Binding(get: { flow.inviteText }, set: { flow.setInviteText($0) }))
-                    .font(.system(.title3, design: .monospaced).weight(.medium))
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .keyboardType(.asciiCapable)
-                    .submitLabel(.continue)
-                    .onSubmit { Task { await flow.submitInvite() } }
-                    .accessibilityIdentifier("passportInviteField")
-                // The system's paste control: no prompt, and it takes the whole link or the code.
-                PasteButton(payloadType: String.self) { strings in
-                    guard let first = strings.first else { return }
-                    Task { @MainActor in flow.setInviteText(first) }
-                }
-                .labelStyle(.iconOnly)
-                .buttonBorderShape(.capsule)
-                .tint(IntroStyle.action)
-            }
-            .passportField(ring: flow.failure == .inviteInvalid ? .problem : .rest)
-            PassportLine(text: flow.failure?.line, isProblem: flow.failure == .inviteInvalid)
-        }
     }
 
     private var handle: some View {
@@ -300,19 +253,16 @@ struct PassportSignUpView: View {
             switch flow.stage {
             case .offer:
                 PassportLine(text: flow.failure?.line)
-                // Apple's own control, as the intro's Messages step shows it (black by day, white
-                // by night), as tall as the passkey button under it.
-                AppleContinueButton(busy: flow.busy == .apple, identifier: "passportContinueWithApple") {
-                    Task { await flow.continueWithApple() }
+                Button { Task { await flow.continueWithApple() } } label: {
+                    PassportButtonLabel(title: "Continue with Apple", systemImage: "apple.logo", isBusy: flow.busy == .apple)
                 }
-                .frame(maxWidth: .infinity, minHeight: buttonHeight, maxHeight: buttonHeight)
-                Button { Task { await flow.usePasskey() } } label: {
-                    PassportButtonLabel(title: "Use a Passkey", systemImage: "person.badge.key.fill", isBusy: flow.busy == .passkey)
-                }
-                // The intro's Messages step offers the same two ways in the same looks.
-                .passportMainButton()
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { buttonHeight = $0 })
-                .accessibilityIdentifier("passportUsePasskey")
+                // Apple's own look for it: the ink of the appearance, its label the ground's.
+                .buttonStyle(.borderedProminent)
+                .tint(Style.ink)
+                .foregroundStyle(Color(uiColor: Palette.background))
+                .controlSize(.large)
+                .buttonBorderShape(.capsule)
+                .accessibilityIdentifier("passportContinueWithApple")
                 if flow.canUseDevelopmentSignIn {
                     Button("Test Sign-In") { Task { await flow.signInForDevelopment() } }
                         .font(.footnote)
@@ -320,13 +270,6 @@ struct PassportSignUpView: View {
                         .frame(minHeight: Metrics.tapTarget)
                         .accessibilityIdentifier("passportTestSignIn")
                 }
-            case .invite:
-                Button { Task { await flow.submitInvite() } } label: {
-                    PassportButtonLabel(title: "Continue", isBusy: flow.busy == .invite)
-                }
-                .passportMainButton()
-                .disabled(!flow.canSubmitInvite)
-                .accessibilityIdentifier("passportInviteContinue")
             case .handle:
                 Button { Task { await flow.setHandle() } } label: {
                     PassportButtonLabel(title: "Continue", isBusy: flow.busy == .handle)
@@ -348,9 +291,6 @@ struct PassportSignUpView: View {
         .padding(.top, Spacing.s)
         .padding(.bottom, Spacing.m)
         .passportColumn()
-        // Paper under the buttons: at the large text sizes the words above scroll beneath
-        // them, and must not show through (as the conversation's composer does).
-        .background { PaperBackground().ignoresSafeArea(edges: .bottom) }
         .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: flow.stage)
     }
 

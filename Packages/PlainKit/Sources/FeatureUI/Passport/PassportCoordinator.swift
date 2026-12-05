@@ -157,8 +157,8 @@ public final class PassportCoordinator {
 
     /// A conversation to open: the host closes the Passport and shows it.
     @ObservationIgnored public var onOpenConversation: ((String) -> Void)?
-    /// A new account finished its print; the inviter's handle when one is known.
-    @ObservationIgnored public var onSignedUp: ((String?) -> Void)?
+    /// A new account finished its print.
+    @ObservationIgnored public var onSignedUp: (() -> Void)?
     /// An existing account signed in.
     @ObservationIgnored public var onSignedIn: (() -> Void)?
 
@@ -179,9 +179,9 @@ public final class PassportCoordinator {
             // A link that waited for the sign-in comes first; else the host takes over.
             if !self.resumePendingAdd() { self.onSignedIn?() }
         }
-        flow.onSignedUp = { [weak self] inviter in
+        flow.onSignedUp = { [weak self] in
             guard let self else { return }
-            if !self.resumePendingAdd() { self.onSignedUp?(inviter) }
+            if !self.resumePendingAdd() { self.onSignedUp?() }
         }
         home.onOpenConversation = { [weak self] id in self?.onOpenConversation?(id) }
     }
@@ -190,12 +190,12 @@ public final class PassportCoordinator {
 
     /// A Passport link arrived, from anywhere (share-profile §5.3, share-plain §5). Signed in,
     /// an add link opens its found card; signed out, it waits in memory for the sign-in. An
-    /// invite goes to the sign-up and is never redeemed without the user's tap.
+    /// invite link from before sign-up opened (decisions, 2026-12-05) only opens the Passport:
+    /// its code is not needed.
     public func receive(_ link: PassportLink) {
         switch link {
-        case .invite(let code):
+        case .invite:
             Signposts.signposter.emitEvent(Signposts.passportLink, "join")
-            if service.account.account == nil { flow.receiveInvite(code) }
         case .add(let code):
             Signposts.signposter.emitEvent(Signposts.passportLink, "add")
             if service.account.account?.handle != nil {

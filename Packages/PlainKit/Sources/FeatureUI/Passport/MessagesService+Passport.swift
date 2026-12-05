@@ -37,10 +37,10 @@ public final class MessagesPassportService: PassportService {
         try await messages.appleNonce(purpose: purpose)
     }
 
-    public func signInWithApple(_ credential: AppleCredential, inviteCode: String?) async throws {
+    public func signInWithApple(_ credential: AppleCredential) async throws {
         try await messages.signInWithApple(
             identityToken: credential.identityToken, authorizationCode: credential.authorizationCode, nonce: credential.nonce,
-            inviteCode: inviteCode
+            inviteCode: nil
         )
     }
 
@@ -52,34 +52,8 @@ public final class MessagesPassportService: PassportService {
 
     public func signInForDevelopment(name: String) async throws { try await messages.signInForDevelopment(name: name) }
 
-    public func passkeySignInBegin(_ purpose: AuthPurpose) async throws -> PasskeyChallenge {
-        try await messages.passkeySignInBegin(purpose: purpose)
-    }
-
-    public func passkeySignInFinish(_ assertion: PasskeyAssertion) async throws {
-        try await messages.passkeySignInFinish(
-            challengeID: assertion.challengeID, credentialID: assertion.credentialID, clientDataJSON: assertion.clientDataJSON,
-            authenticatorData: assertion.authenticatorData, signature: assertion.signature, userHandle: assertion.userHandle
-        )
-    }
-
-    public func passkeyRegisterBegin(inviteCode: String?) async throws -> PasskeyRegistrationChallenge {
-        try await messages.passkeyRegisterBegin(inviteCode: inviteCode)
-    }
-
-    public func passkeyRegisterFinish(_ registration: PasskeyRegistration) async throws {
-        try await messages.passkeyRegisterFinish(
-            challengeID: registration.challengeID, credentialID: registration.credentialID,
-            clientDataJSON: registration.clientDataJSON, attestationObject: registration.attestationObject
-        )
-    }
-
     public func checkHandle(_ handle: String) async throws -> HandleAvailability { try await messages.checkHandle(handle) }
     public func setHandle(_ handle: String) async throws { try await messages.setHandle(handle) }
-
-    public func previewInvite(_ code: String) async throws -> InvitePreview { try await messages.previewInvite(code: code) }
-    public func inviteAllowance() async throws -> InviteAllowance { try await messages.invites() }
-    public func mintInvite() async throws -> Invite { try await messages.mintInvite() }
 
     public func setProfile(_ profile: MessagesProfile) async throws {
         try await messages.setProfile(name: profile.name, photoJPEG: profile.photoJPEG)

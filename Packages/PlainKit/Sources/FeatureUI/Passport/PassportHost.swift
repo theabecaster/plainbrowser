@@ -73,12 +73,12 @@ private final class IntroPassportMusic: PassportMusic {
 public final class PassportHost {
     public static let shared = PassportHost()
 
-    /// A conversation to open (Add, Message, Accept, the invited friend's first composer). The
+    /// A conversation to open (Add, Message, Accept). The
     /// Passport has closed by the time this runs.
     public var onOpenConversation: ((String) -> Void)?
-    /// A new account finished its print: the inviter's handle, when one is known. When set, the
-    /// Passport closes first (the host lands in Messages); otherwise it stays on the card.
-    public var onSignedUp: ((String?) -> Void)?
+    /// A new account finished its print. When set, the Passport closes first (the host lands
+    /// in Messages); otherwise it stays on the card.
+    public var onSignedUp: (() -> Void)?
     /// An existing account signed in: the Passport has closed, and the host shows its
     /// conversations.
     public var onSignedIn: (() -> Void)?
@@ -136,11 +136,11 @@ public final class PassportHost {
         coordinator.onOpenConversation = { [weak self] id in
             self?.dismiss { self?.onOpenConversation?(id) }
         }
-        coordinator.onSignedUp = { [weak self] inviter in
+        coordinator.onSignedUp = { [weak self] in
             guard let self else { return }
             if onClosed != nil { return self.dismiss() }
             guard let onSignedUp = self.onSignedUp else { return }
-            self.dismiss { onSignedUp(inviter) }
+            self.dismiss { onSignedUp() }
         }
         coordinator.onSignedIn = { [weak self] in
             guard let self else { return }
@@ -165,8 +165,8 @@ public final class PassportHost {
 
     /// One trip into Passport from the intro's Messages step, onboarding's and the update
     /// intro's (docs/research/messages-update-intro.md §2.1): the system's sheet comes up over
-    /// the intro itself, and the Passport's sheet only for what follows it (the invite, the
-    /// handle, the print, the passkey question). The intro's own music plays Passport's cues.
+    /// the intro itself, and the Passport's sheet only for what follows it (the handle and the
+    /// print). The intro's own music plays Passport's cues.
     ///
     /// Works before `install`: onboarding runs before any browser window exists.
     public func signIn(_ request: PassportSignInRequest, messages: MessagesService) {
@@ -191,14 +191,13 @@ public final class PassportHost {
             if flow.stage == .offer {
                 switch request.method {
                 case .apple: await flow.continueWithApple()
-                case .passkey: await flow.usePasskey()
                 }
             }
             // The step was left meanwhile: a session a late answer made is kept, and the chip's
             // Passport resumes it. Nothing is drawn.
             guard request.isCurrent() else { return flow.closing() }
             switch flow.stage {
-            case .offer where !flow.asksAboutPasskey:
+            case .offer:
                 // Apple's sheet closed, or a failure: back to the step, with the failure's line.
                 flow.closing()
                 request.complete(.offer(line: flow.failure?.line))
@@ -211,7 +210,7 @@ public final class PassportHost {
             case .loading:
                 flow.closing()
                 request.complete(.offer(line: messagesUnreachableLine))
-            case .offer, .invite, .handle, .print:
+            case .handle, .print:
                 var top = request.presenter
                 while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
                 request.music?.setSheetUp(true)
@@ -245,7 +244,7 @@ public final class PassportHost {
     /// `-PlainPassport <scenario>` (Debug builds): the Passport on a scripted account, with no
     /// server and no system sheets, for captures and UI work.
     ///
-    /// `offer`, `offer-invited`, `invite`, `handle`, `handle-taken`, `print`, `home`, `code`,
+    /// `offer`, `offer-closed`, `handle`, `handle-taken`, `print`, `home`, `code`,
     /// `scanned`, `add`, `mycode`, `profile`, `requests`, `scanner`, `found:<handle>`,
     /// `link:<handle>`, `search:<handle>`, `camera-off`, `live` (the engine's own service,
     /// installed by the shell).
@@ -266,20 +265,18 @@ public final class PassportHost {
         let parts = scenario.split(separator: ":", maxSplits: 1).map(String.init)
         let name = parts[0]
         let argument = parts.count > 1 ? parts[1] : "ben"
-        let signedOut = ["offer", "offer-invited", "invite", "handle", "handle-taken", "print"].contains(name)
+        let signedOut = ["offer", "offer-closed", "handle", "handle-taken", "print"].contains(name)
         let service = signedOut ? PassportFixtureService() : PassportFixtureService.signedIn()
         install(service: service, authorizer: PassportFixtureAuthorizer(), presenter: presenter)
         guard let coordinator = present() else { return }
         let flow = coordinator.flow
         Task {
             switch name {
-            case "offer-invited":
-                flow.receiveInvite("PASSPART2026")
-            case "invite":
+            case "offer-closed":
+                // The server's cap: the offer's failure line.
+                service.script.signUpsClosed = true
                 await flow.continueWithApple()
-                flow.setInviteText("PASS-PA")
             case "handle", "handle-taken", "print":
-                service.script.inviteCode = nil
                 await flow.continueWithApple()
                 flow.setHandleText(name == "handle-taken" ? "ana" : "abe")
                 guard name == "print" else { return }

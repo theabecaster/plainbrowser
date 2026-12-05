@@ -124,7 +124,9 @@ public nonisolated enum HandleRules {
 
 // MARK: - Invite codes
 
-/// An invite code (docs/messages-auth.md §6.3): 12 Crockford base32 characters.
+/// An invite code (docs/messages-auth.md §6.3): 12 Crockford base32 characters. Sign-up is open
+/// (decisions, 2026-12-05), so codes are only read from invite links shared before: such a link
+/// still opens the Passport.
 public nonisolated enum InviteCode {
     static let alphabet = Set("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
     public static let length = 12
@@ -146,34 +148,6 @@ public nonisolated enum InviteCode {
         return out.count == length ? out : nil
     }
 
-    /// As shown: `XXXX-XXXX-XXXX`.
-    public static func display(_ code: String) -> String {
-        stride(from: 0, to: code.count, by: 4).map { offset in
-            let start = code.index(code.startIndex, offsetBy: offset)
-            return String(code[start..<(code.index(start, offsetBy: 4, limitedBy: code.endIndex) ?? code.endIndex)])
-        }.joined(separator: "-")
-    }
-
-    /// The field's text while typing: what can be part of a code, grouped in fours.
-    public static func typing(_ typed: String) -> String {
-        let kept = typed.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(length)
-        return display(String(kept))
-    }
-
-    /// The link Invite a Friend shares: the code in the fragment, which never reaches a server
-    /// or a log (docs/research/share-plain.md).
-    public static func link(_ code: String, environment: PassportEnvironment) -> URL {
-        URL(string: "https://\(environment.webHost)/join#\(code)")!
-    }
-
-    /// The code in what was pasted or typed: a bare code, or an invite link of this build's own
-    /// web host or scheme (share-plain §5, step 4b). Anything else is refused.
-    public static func extract(from text: String, environment: PassportEnvironment) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let code = normalize(trimmed) { return code }
-        guard let url = URL(string: trimmed), case .invite(let code)? = PassportLink.parse(url, environment: environment) else { return nil }
-        return code
-    }
 }
 
 // MARK: - The Passport code

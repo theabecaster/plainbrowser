@@ -12,7 +12,7 @@ import UIKit
 
 /// The way into Passport the step's buttons take.
 public nonisolated enum PassportSignInMethod: String, Sendable {
-    case apple, passkey
+    case apple
 }
 
 /// How a trip into Passport from the step ended.
@@ -117,41 +117,35 @@ struct MessagesConversation: View {
         .accessibilityHidden(true)
     }
 
-    /// Drawn with the conversation's own tokens (`MessagesDesign`), so the promise looks like
-    /// the product: the user's bubble in ink, the friend's a paper card with its hairline.
     private func bubble(_ text: String, mine: Bool) -> some View {
-        let insets = ChatMetrics.bubbleInsets
-        return Text(text)
+        Text(text)
             .font(.body)
-            .foregroundStyle(Color(uiColor: mine ? MessagesDesign.ownText : MessagesDesign.theirText))
-            .padding(.horizontal, insets.left)
-            .padding(.vertical, insets.top)
+            .foregroundStyle(mine ? Color.white : IntroStyle.text)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
             .background {
-                let shape = RoundedRectangle(cornerRadius: MessagesDesign.bubbleRadius, style: .continuous)
+                let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
                 if mine {
-                    shape.fill(Color(uiColor: MessagesDesign.ownBubble))
+                    shape.fill(IntroStyle.action)
                 } else {
-                    shape.fill(Color(uiColor: MessagesDesign.theirBubble))
-                        .overlay { shape.strokeBorder(Color(uiColor: Palette.paperHairline), lineWidth: 0.5) }
+                    shape.fill(Color(uiColor: IntroPaper.sheet))
+                        .overlay { shape.strokeBorder(IntroStyle.text.opacity(0.12), lineWidth: 1) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }
 }
 
-/// Continue with Apple, Use a Passkey and Not Now, all full width and the same height; the
-/// failure's line above them.
+/// Continue with Apple and Not Now, full width and the same height; the failure's line above
+/// them.
 /// While a trip into Passport is out, its button shows it is busy and neither starts another;
 /// Not Now always works.
 struct MessagesButtons: View {
     @Bindable var model: IntroModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The large glass button's height as drawn: Apple's button and Not Now take it too, so the
-    /// three are the same height at every text size.
-    @State private var buttonHeight: CGFloat = MessagesButtons.height
-
-    /// The buttons' height before the glass button is measured.
+    /// The buttons' height: the intro's large button's. Not Now grows past it with the text size.
     static let height: CGFloat = 52
+    private var buttonHeight: CGFloat { Self.height }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -167,12 +161,6 @@ struct MessagesButtons: View {
             // Apple's own control (black on light, white on dark), as its guidelines ask.
             AppleContinueButton(busy: model.messagesPending == .apple) { model.startPassport(.apple) }
                 .frame(maxWidth: .infinity, minHeight: buttonHeight, maxHeight: buttonHeight)
-            Button { model.startPassport(.passkey) } label: {
-                label("Use a Passkey", symbol: "person.badge.key.fill", method: .passkey, color: .white)
-            }
-            .introPrimaryButton()
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { buttonHeight = $0 })
-            .accessibilityIdentifier("introMessagesPasskey")
             // The intro's quiet Not Now, as wide and tall as the buttons above it.
             Button { model.messagesNotNow() } label: {
                 Text("Not Now")
@@ -186,41 +174,17 @@ struct MessagesButtons: View {
         .animation(reduceMotion ? IntroMotion.crossfade : Motion.quick, value: model.messagesLine)
         .animation(reduceMotion ? IntroMotion.crossfade : Motion.quick, value: model.messagesPending)
     }
-
-    private func label(_ title: String, symbol: String, method: PassportSignInMethod, color: Color) -> some View {
-        ZStack {
-            Label(title, systemImage: symbol)
-                .font(.headline)
-                // One line that shrinks to fit at the large sizes, not cut to "Use a Pass…": the
-                // glass capsule keeps its height, so a second line would spill out of it.
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .opacity(model.messagesPending == method ? 0 : 1)
-            if model.messagesPending == method {
-                ProgressView().tint(color)
-            }
-        }
-        .foregroundStyle(color)
-        .frame(maxWidth: .infinity, minHeight: 36)
-        .accessibilityValue(model.messagesPending == method ? "In progress" : "")
-    }
 }
 #endif
 
 #if os(iOS)
 /// Apple's "Continue with Apple" button (`ASAuthorizationAppleIDButton`), as a plain control: the
 /// tap goes to the step, and Passport makes the request. Its style follows light and dark; a
-/// spinner covers it while the trip is out. The Passport's offer uses the same control, so the
-/// two ways in look the same wherever they are offered.
-struct AppleContinueButton: UIViewRepresentable {
+/// spinner covers it while the trip is out.
+private struct AppleContinueButton: UIViewRepresentable {
     let busy: Bool
-    /// The button's identifier (UI tests): the intro's by default.
-    var identifier = "introMessagesApple"
     let action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
-    /// A `.disabled` around it (the Passport's footer while another way in runs) reaches the
-    /// UIKit button: it dims and VoiceOver says so.
-    @Environment(\.isEnabled) private var isEnabled
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -244,8 +208,8 @@ struct AppleContinueButton: UIViewRepresentable {
         context.coordinator.action = action
         if context.coordinator.scheme != colorScheme { install(in: host, context: context) }
         guard let button = context.coordinator.button, let spinner = context.coordinator.spinner else { return }
-        button.isEnabled = isEnabled && !busy
-        button.alpha = button.isEnabled ? 1 : 0.35
+        button.isEnabled = !busy
+        button.alpha = busy ? 0.35 : 1
         spinner.color = colorScheme == .dark ? .white : .black
         if busy { spinner.startAnimating() } else { spinner.stopAnimating() }
         button.accessibilityValue = busy ? "In progress" : nil
@@ -260,7 +224,7 @@ struct AppleContinueButton: UIViewRepresentable {
         button.cornerRadius = 100
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addTarget(context.coordinator, action: #selector(Coordinator.tapped), for: .touchUpInside)
-        button.accessibilityIdentifier = identifier
+        button.accessibilityIdentifier = "introMessagesApple"
         host.insertSubview(button, at: 0)
         NSLayoutConstraint.activate([
             button.leadingAnchor.constraint(equalTo: host.leadingAnchor),

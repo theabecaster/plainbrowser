@@ -469,20 +469,13 @@ private struct InviteButton: View {
 
     var body: some View {
         Button {
-            Task {
-                guard let made = await home.invite() else { return }
-                anchor.share(made.link, title: "Plain", kind: "invite") { completed in
-                    Task { await home.inviteSheetClosed(made.invite, completed: completed) }
-                }
-            }
+            anchor.share(home.inviteLink, title: "Plain", kind: "invite")
         } label: {
             Label("Invite a Friend", systemImage: "person.badge.plus")
                 .font(.body.weight(.semibold))
-                .symbolEffect(.pulse, isActive: home.isMinting)
         }
         .foregroundStyle(Style.accent)
         .frame(minHeight: Metrics.tapTarget)
-        .disabled(!home.inviteEnabled)
         .background { PassportShareAnchorView(anchor: anchor) }
         .accessibilityIdentifier("foundInvite")
     }
@@ -550,41 +543,16 @@ struct AddFriendView: View {
                     .background { PassportShareAnchorView(anchor: linkAnchor) }
                     .accessibilityIdentifier("addFriendShareLink")
                 Button {
-                    Task {
-                        guard let made = await home.invite() else { return }
-                        inviteAnchor.share(made.link, title: "Plain", kind: "invite") { completed in
-                            Task { await home.inviteSheetClosed(made.invite, completed: completed) }
-                        }
-                    }
-                } label: {
-                    LabeledContent {
-                        if let value = home.inviteValue {
-                            Text(value).monospacedDigit().contentTransition(.numericText()).animation(Motion.quick, value: value)
-                        }
-                    } label: {
-                        Label {
-                            Text("Invite a Friend").foregroundStyle(Style.ink)
-                        } icon: {
-                            Image(systemName: "person.badge.plus").foregroundStyle(Style.accent)
-                                .symbolEffect(.pulse, isActive: home.isMinting)
-                        }
-                    }
-                }
-                .disabled(!home.inviteEnabled)
-                .background { PassportShareAnchorView(anchor: inviteAnchor) }
-                .accessibilityLabel(home.isMinting ? "Creating invite" : "Invite a Friend")
-                .accessibilityIdentifier("addFriendInvite")
-            } footer: {
-                if let footer = home.inviteFooter() {
-                    Text(footer).foregroundStyle(Style.inkSecondary).transition(.opacity)
-                }
+                    inviteAnchor.share(home.inviteLink, title: "Plain", kind: "invite")
+                } label: { label("Invite a Friend", "person.badge.plus") }
+                    .background { PassportShareAnchorView(anchor: inviteAnchor) }
+                    .accessibilityIdentifier("addFriendInvite")
             }
             .paperRows()
         }
         .tint(Style.ink)
         .paperSheet()
         .sheetTitle("Add a Friend")
-        .task { await home.loadAllowance() }
     }
 
     private func label(_ title: String, _ systemImage: String) -> some View {

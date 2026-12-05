@@ -8,6 +8,36 @@ import Soundtrack
 public enum IntroMusic {
     /// A run began in this launch: the companion exists.
     private static var everBegan = false
+    /// Intro runs that began and have not ended.
+    private static var liveRuns = 0
+    /// An intro run ended with a fade or its chord, which may still sound.
+    private static var ringing = false
+
+    /// An intro's music is live or still ringing out. The lobby's music waits for it: one owner
+    /// of the soundtrack and the companion at a time, the intro first (lobby-music.md §5.3).
+    @MainActor
+    static var holdsMusic: Bool {
+        if liveRuns > 0 { return true }
+        guard ringing else { return false }
+        if Soundtrack.shared.audibility == .off { ringing = false }
+        return ringing
+    }
+
+    /// The lobby began a run of its own: `commandArrived` must reach the companion too.
+    @MainActor
+    static func lobbyBegan() {
+        everBegan = true
+        ringing = false
+    }
+
+    @MainActor
+    fileprivate static func runEnded(_ ending: SoundtrackEnding?) {
+        liveRuns = max(0, liveRuns - 1)
+        ringing = ending == .resolve || ending == .fade
+        #if os(iOS)
+        LobbyMusic.existing?.musicOwnerChanged()
+        #endif
+    }
 
     /// Call once the screen's first frame is out: the music's files open off the main thread, and
     /// whether this device can play the haptic music is known before the first slide shows.
@@ -22,6 +52,11 @@ public enum IntroMusic {
     @MainActor
     public static func begin(_ cue: SoundtrackCue, pageAudioPlaying: Bool = false) -> IntroMusicRun {
         everBegan = true
+        // The intro first: a lobby run ends, and its pending work does nothing, before this begins.
+        liveRuns += 1
+        #if os(iOS)
+        LobbyMusic.existing?.musicOwnerChanged()
+        #endif
         // The companion first, so it is listening when the music's clock starts.
         let felt = HapticCompanion.shared.begin()
         return IntroMusicRun(Soundtrack.shared.begin(cue, pageAudioPlaying: pageAudioPlaying), felt: felt)
@@ -33,11 +68,18 @@ public enum IntroMusic {
     public static func commandArrived() {
         Soundtrack.shared.cut()
         if everBegan { HapticCompanion.shared.end(.cut) }
+        #if os(iOS)
+        LobbyMusic.existing?.musicWasCut()
+        #endif
     }
 
     /// The scene that showed the intro went away: its music goes with it, a ringing end included.
     @MainActor
     public static func introSceneDisconnected() {
+        #if os(iOS)
+        // A lobby run is not the intro's to cut: its own window's places report their leaving.
+        if !holdsMusic, LobbyMusic.existing?.hasRun == true { return }
+        #endif
         Soundtrack.shared.cut()
         if everBegan { HapticCompanion.shared.end(.cut) }
     }
@@ -69,7 +111,10 @@ public final class IntroMusicRun {
         // Its own token: a newer run's observer stays.
         if let observer { Haptic.removeObserver(observer) }
         // Released without an end: cut, as its music is.
-        if !ended { HapticCompanion.shared.end(.cut, run: felt) }
+        if !ended {
+            HapticCompanion.shared.end(.cut, run: felt)
+            IntroMusic.runEnded(nil)
+        }
     }
 
     /// A slide change: the mix moves at once, its figure lands on the next eighth note, and the
@@ -92,6 +137,7 @@ public final class IntroMusicRun {
         // On the same line as the music's end: what is felt stops at once. Only upward after
         // that: a cut retires a resolve's pluck.
         if !ended || ending == .cut { HapticCompanion.shared.end(ending, run: felt) }
+        if !ended { IntroMusic.runEnded(ending) }
         ended = true
         // After a resolve the ending's pluck still makes room for Let's Go's success; the
         // observer goes with the run.

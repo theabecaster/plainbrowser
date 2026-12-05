@@ -219,6 +219,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         _ = services.database
         // The haptic timing from FixedChoices (docs/research/haptics.md §3.2). Once is enough; it is cheap.
         HapticSetup.configure()
+        LobbySetup.configure()
         let arguments = ProcessInfo.processInfo.arguments
         #if DEBUG
         Self.debugWindowSize(windowScene, arguments: arguments)

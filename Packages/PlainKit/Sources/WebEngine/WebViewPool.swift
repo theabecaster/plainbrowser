@@ -855,6 +855,8 @@ public final class WebViewPool {
         tab.restoration = nil
         tab.tier = .discarded
         tab.pool = nil
+        // A closed tab has no media, whatever its last report said.
+        PageMediaPresence.shared.update(tab.id, hasMedia: false)
         if keep {
             thumbnails.forget(tab.id)
         } else {

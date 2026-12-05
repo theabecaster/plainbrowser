@@ -8153,3 +8153,73 @@ One round, twelve findings, eleven fixed:
   device enrolls again (storage S11.1 asks for a journaled rebind that keeps the history). In
   phase 1 this is a restore onto another phone or a wiped Keychain; the history is on the
   server's queue only for what was not acknowledged.
+
+## Lobby music: Plain's places, heard and felt (2026-12-05, lobby-music lane)
+
+Owner: "add music and haptics for when users go in our menus too, like lobby music in Settings,
+and anywhere else when users are within our app, never in a website." Design and the owner's three
+decisions: `docs/research/lobby-music.md` (a page dimmed behind a full sheet counts as in the app;
+the Messages list plays and conversations stay quiet; on by default). What was built, and where
+the later rules of the intro's music replaced the design's:
+
+- **One engine, one piece.** The lobby is a cue of the intro's soundtrack (`SoundtrackCue.lobby`)
+  on the same stems: four scenes with fewer players (`lobby-a` to `lobby-d`: guitar and bass
+  always, the Rhodes, the brushes or the tune low), each placed at -26 LUFS, about 6 dB under the
+  intro. The scenes are data in `score.json`; `scripts/soundtrack.swift lobby` measures the
+  shipped stems and writes them (no re-render), `render` writes them too, and `check` holds them
+  to -27 to -25 LUFS. No figures and no ending chord: a place has no steps and no finish.
+- **It steps by itself.** The arrangement moves through a, b, a, d, b, c, one step per pass of
+  the loop, from the bar line, over 1.2 s. The design said every two passes of a 20 s loop; the
+  loop is 40 s since the quartet was recorded, so one pass keeps the 40 s. A new visit starts on
+  the step after the last one played.
+- **Pure rules, a thin owner.** `LobbyRules` (Soundtrack) decides everything from one snapshot
+  the owner hands over on every change and before every timer: a place in front, no page showing,
+  no page media, no call, no keyboard, no intro, not Low Power, not hot, not Guided Access. An
+  input nobody reported blocks. `LobbyMusic` (FeatureUI) reads the inputs, runs the timers and
+  owns the run. Nothing exists until a place first shows.
+- **Dwell, cut, grace.** The music begins 3 s after a place is in front. A page showing is a
+  60 ms cut the instant the dismissal starts, with the clock kept for 15 s; a return in that time
+  rejoins after a new 3 s dwell (a cancelled swipe rejoins at once). The keyboard is a 0.25 s
+  hold, ended after 60 s. Five minutes with no touch ends it until the next touch.
+- **The intro's later rules win where the design differed** (owner, 2026-12-05, "Intro music:
+  always recoverable, one saved choice, fades, timing"):
+  - *Fades:* every way back is the soundtrack's 1.6 s equal-power fade-in, not the design's 3 s
+    fade-in and 0.6 s return. Mute 1.2 s, other audio 0.8 s, a lock 0.5 s are the soundtrack's own.
+  - *Recoverable:* another app's audio, a lock, the background and an interruption do not end a
+    lobby run as the design said; the soundtrack silences it and brings it back by itself. Only
+    page media, a call, an intro, Low Power, heat and Guided Access end it, and its return is a
+    new dwell.
+  - *One saved choice, and no master switch.* The design added a Music switch above Sound and
+    Haptic Music. Settings > Music keeps its two rows: Sound Off with Haptic Music off is off.
+    Why: one saved choice everywhere, and the fewest settings.
+  - *The glyph never hides for a choice.* It shows once a run exists, also with everything off
+    (`speaker.slash`), so one tap brings the music back. It hides only for an outside cause
+    (another app's audio, a failed engine). A tap cycles the sound as the intro's glyph does; a
+    long press opens a menu with Sound and Haptic Music. The design's menu-only glyph and its
+    "Turn Off Music" item are not built.
+- **Felt, a step lighter, hands off.** The companion plays with the lobby's caps (0.75, the bar's
+  first note 0.85; `HapticProfile.lobby`), follows a hold's fade, and is quiet while a finger is
+  down or a list still moves, until 1 s after. One recognizer per window sees touches and takes
+  none; after a touch the sheet's scroll views are looked at every 0.2 s until they are still, so
+  no screen reports its own scroll phases. Rejected: per-list scroll reporting in every place (a
+  hook in every list, and a place that forgot one would feel wrong).
+- **What a place is, on screen.** A sheet's root view carries `.lobbyPlace(_:)`. A child view
+  controller with nothing to show tells the dismissal's start (Done, a row, the swipe's first
+  movement) and a cancelled swipe, and counts the sheet as a place only when it was presented as
+  a full sheet: the same screen in the side pane, a popover or a medium detent stays quiet and
+  has no glyph. A page shows in any other foreground window of Plain's that has no place over it.
+  The Messages list and Passport call `LobbyMusic.enter(_:in:)` and `LobbyMusic.leave(_:)`
+  themselves and show `LobbyGlyph()`.
+- **The arbiter is two lines in `IntroMusic`.** An intro's run, or its ending still ringing,
+  forbids the lobby; an intro that begins ends a lobby run first. A link arriving cuts either.
+- **Page media, one answer.** `PageMediaPresence` (WebEngine) follows each tab's own flags:
+  playing (heard or muted), picture in picture, fullscreen, camera or microphone. The shell hands
+  the answer to `LobbyMusic`. Paused media and "unknown since the last navigation" are not
+  counted: the engine does not know a paused player, and nothing of the page's is heard.
+- **Other apps' mixable audio** is looked for once a beat (0.625 s) while a lobby transport
+  runs: iOS reports only audio that does not mix.
+- **Not built, noted:** system UI over a place (the share sheet, a document picker) as a hold of
+  its own; History or Messages in the side pane at Full Width as a place; quiet on hearing-device
+  routes; a duck under Plain's own UI sounds (there are none).
+- No dependency added: CallKit's `CXCallObserver` is a system framework, made at the first place.
+||||||| 217715a2

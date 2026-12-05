@@ -22,6 +22,8 @@ public struct SettingsView: View {
     private let importModel: ImportModel?
     /// Whether the Haptic Music row shows: asked off the main thread when Settings opens.
     @State private var hasHaptics = false
+    /// Low Power Mode pauses the music: the Music footer says so while it is on.
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     /// - Parameter showsAppIcon: whether the icon can change here; the system's answer unless a
     ///   caller (a preview, a test) says otherwise.
@@ -134,7 +136,7 @@ public struct SettingsView: View {
                     } header: {
                         Text("Music")
                     } footer: {
-                        SettingsFooter(Wording.musicFooter)
+                        SettingsFooter(lowPower ? Wording.musicFooter + " " + Wording.musicLowPowerFooter : Wording.musicFooter)
                     }
 
                     // Above Clear History and Data: what comes in, then what goes.
@@ -206,9 +208,13 @@ public struct SettingsView: View {
             }
         }
         .tint(Style.accent)
+        .lobbyPlace(.settings)
         .task { await model.load() }
         .task { await privacyReport?.load() }
         .task { hasHaptics = await Task.detached { HapticCompanion.deviceSupportsHaptics }.value }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
         // Clear History and Data empties the report too.
         .onChange(of: model.isClearing) { _, clearing in
             if !clearing { Task { await privacyReport?.load() } }

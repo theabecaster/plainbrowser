@@ -60,6 +60,7 @@ public struct HistoryView: View {
                     if !isEmptyHistory { clearMenu.menuStyle(.button).buttonStyle(SheetHeaderButtonStyle(alignment: .leading)) }
                 }
         }
+        .lobbyPlace(.history)
     }
 
     /// The side pane: no bar (the pane's picker says where you are, its x closes it), one compact

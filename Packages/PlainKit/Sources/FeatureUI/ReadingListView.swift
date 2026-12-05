@@ -54,6 +54,7 @@ public struct ReadingListView: View {
             }
         }
         .tint(Style.accent)
+        .lobbyPlace(.readingList)
         .task { await model.load() }
     }
 

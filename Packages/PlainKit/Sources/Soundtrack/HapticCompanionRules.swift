@@ -15,6 +15,24 @@ struct HapticSegment: Sendable, Equatable {
     var revision: Int
 }
 
+/// How strong a run's haptic music may be: the intro's own strengths, or the lobby's caps
+/// (docs/research/lobby-music.md §4.1: a step lighter, because it runs longer and is calmer).
+public struct HapticProfile: Sendable, Equatable {
+    /// The most any touch of the loop is felt at.
+    public var loopCap: Double
+    /// The most a bar's first bass note is felt at.
+    public var downbeat: Double
+
+    public static let intro = HapticProfile(loopCap: FixedChoices.introHapticsPeakIntensity, downbeat: FixedChoices.introHapticsPeakIntensity)
+    public static let lobby = HapticProfile(loopCap: FixedChoices.lobbyHapticsLoopCap, downbeat: FixedChoices.lobbyHapticsDownbeat)
+
+    func capped(_ note: HapticNote) -> HapticNote {
+        var note = note
+        note.intensity = min(note.intensity, note.anchorsBar ? downbeat : loopCap)
+        return note
+    }
+}
+
 /// The haptic companion's decisions (docs/research/intro-haptics.md), with no engine and no
 /// clock in it: events and the time in, commands out. The player owns one and does what it says.
 ///
@@ -55,6 +73,9 @@ struct HapticCompanionRules: Sendable {
         /// A sheet of Plain's is over the step.
         var sheet = false
         var keyboard = false
+        /// A finger is on the glass or a list is still moving (the lobby: UI first), until
+        /// `lobbyTouchQuiet` after.
+        var touching = false
     }
 
     enum Wake: Sendable, Equatable {
@@ -74,6 +95,8 @@ struct HapticCompanionRules: Sendable {
     enum Event: Sendable, Equatable {
         /// A new run of music begins.
         case begin
+        /// The run's strengths (after `begin`, which puts the intro's back).
+        case profile(HapticProfile)
         /// Whether the device has a Taptic Engine and the score could be read.
         case capable(Bool)
         case conditions(Conditions)
@@ -119,12 +142,16 @@ struct HapticCompanionRules: Sendable {
     private(set) var arrangement = HapticArrangement()
     private(set) var muted = false
     private(set) var revision = 0
+    private(set) var profile = HapticProfile.intro
 
     var score: HapticScore?
 
     private var engineGeneration = 0
     private var restarts = 0
     private var inactive = false
+    /// The run's owner holds the music (a lobby left for a page, the keyboard up): nothing
+    /// brings the feel back up until it lets go.
+    private var heldBySound = false
     /// The music's fades (owner, 2026-12-05: haptics follow the sound's envelopes).
     private(set) var envelope = HapticEnvelope.full
     /// The fade-out before the engine stops; any stop or newer one makes an older wake do nothing.
@@ -182,7 +209,7 @@ struct HapticCompanionRules: Sendable {
         var commands = decide(event, now: now)
         // The level first, so a pattern made by this event starts under it.
         // Plain not active is a fade (the envelope), not a mute.
-        var wantsMute = conditions.sheet || conditions.keyboard || now < duckUntil
+        var wantsMute = conditions.sheet || conditions.keyboard || conditions.touching || now < duckUntil
         // Never back in the middle of a pluck (it would be felt half-way through, off the note):
         // the level comes back when the pluck under way has died, so the next thing felt is an onset.
         if !wantsMute, muted, let sounding = handedOver.first(where: { $0.length > 0 && $0.host <= now && now < $0.host + $0.length }) {
@@ -205,6 +232,11 @@ struct HapticCompanionRules: Sendable {
         case .begin:
             return begin()
 
+        case let .profile(new):
+            guard new != profile else { return [] }
+            profile = new
+            return phase == .live && hasPlayer ? askRebuild() : []
+
         case let .capable(value):
             capable = value
             return reconcile()
@@ -222,7 +254,7 @@ struct HapticCompanionRules: Sendable {
                 glyphToken += 1
                 commands += [.level(envelope), .wake(.glyphFadedOut(glyphToken), after: FixedChoices.soundtrackMuteFade)]
             } else if turnedOn, phase == .live, isReady {
-                envelope = envelope.moving(to: 1, at: now, over: FixedChoices.soundtrackFadeIn)
+                envelope = envelope.moving(to: heldBySound || inactive ? 0 : 1, at: now, over: FixedChoices.soundtrackFadeIn)
                 glyphToken += 1
                 commands += [.level(envelope)] + askRebuild()
             } else if turnedOn, phase == .live {
@@ -309,6 +341,8 @@ struct HapticCompanionRules: Sendable {
         endingClip = nil
         endingToken += 1
         envelope = .full
+        profile = .intro
+        heldBySound = false
         return commands
     }
 
@@ -322,6 +356,8 @@ struct HapticCompanionRules: Sendable {
             timeline = new
             arrangement = HapticArrangement()
             inactive = false
+            // A transport that starts under a hold says so right after.
+            heldBySound = false
             // In with the sound's fade-in, from its first heard moment.
             envelope = HapticEnvelope(from: 0, to: 1, startHost: Self.heardSeconds(ofBeat: 0, in: new), length: FixedChoices.soundtrackFadeIn)
             return commands + reconcile()
@@ -367,8 +403,16 @@ struct HapticCompanionRules: Sendable {
             inactive = value
             // Out with the sound when Plain resigns, back on the fade-in, never above what the
             // glyph allows (off stays off; its pending stop still comes).
-            let target: Double = value || !conditions.on ? 0 : 1
+            let target: Double = value || !conditions.on || heldBySound ? 0 : 1
             envelope = envelope.moving(to: target, at: now, over: value ? FixedChoices.soundtrackDuckFade : FixedChoices.soundtrackReturnFade)
+            return hasPlayer ? [.level(envelope)] : []
+
+        case let .held(generation, value, fade):
+            guard let timeline, timeline.generation == generation else { return [] }
+            heldBySound = value
+            // Out and back with the sound, never above what the glyph or Plain resigning allows.
+            let target: Double = value || inactive || !conditions.on ? 0 : 1
+            envelope = envelope.moving(to: target, at: now, over: fade)
             return hasPlayer ? [.level(envelope)] : []
 
         case let .latency(generation, seconds):
@@ -529,6 +573,7 @@ struct HapticCompanionRules: Sendable {
         // timeline as it is now, so the spacing and the duty hold across the swap.
         let history = handedOver.filter { $0.host < start && $0.host > start - FixedChoices.introHapticsDutyWindow }
         let notes = score.touches(arrangement, from: from, history: history.map { (Self.beat(heardAt: $0.host, in: timeline), $0.length) })
+            .map(profile.capped)
         // Nothing left to feel (a rest, a quiet scene) and nothing playing: nothing to do.
         guard !notes.isEmpty || hasPlayer else { return [] }
         revision += 1

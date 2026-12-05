@@ -227,6 +227,26 @@ import Testing
         #expect(other.advance(0.1) == [.end(.cut)])
     }
 
+    @Test func aHoldPastItsDeadlineNeverRejoins() {
+        // Plain was suspended through the grace: its timer has not fired when the place is back.
+        var driver = playing()
+        driver.set { $0.placeInFront = false; $0.pageShows = true }
+        driver.now += 40
+        #expect(driver.set { $0.placeInFront = true; $0.pageShows = false } == [.end(.cut), .prepare(visit: 2)])
+        #expect(driver.rules.phase == .dwelling(since: driver.now))
+        #expect(driver.advance(FixedChoices.lobbyDwell) == [.begin])
+        // The same for a keyboard left up past its limit.
+        driver.set { $0.keyboard = true }
+        driver.now += 90
+        #expect(driver.set { $0.keyboard = false } == [.end(.cut), .prepare(visit: 3)])
+        // And a cancelled swipe after the grace is a new visit too, not a rejoin.
+        var other = playing()
+        other.set { $0.placeInFront = false; $0.pageShows = true }
+        other.now += 16
+        other.send(.dismissalCancelled)
+        #expect(other.set { $0.placeInFront = true; $0.pageShows = false } == [.end(.cut), .prepare(visit: 2)])
+    }
+
     @Test func aCancelledSwipeRejoinsWithNoDwell() {
         var driver = playing()
         #expect(driver.set { $0.placeInFront = false; $0.pageShows = true } == [.hold(fade: FixedChoices.lobbyLeaveCut), .gate(.page)])

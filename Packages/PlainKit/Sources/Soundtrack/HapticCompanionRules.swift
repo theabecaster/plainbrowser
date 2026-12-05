@@ -149,6 +149,9 @@ struct HapticCompanionRules: Sendable {
     private var engineGeneration = 0
     private var restarts = 0
     private var inactive = false
+    /// The run's owner holds the music (a lobby left for a page, the keyboard up): nothing
+    /// brings the feel back up until it lets go.
+    private var heldBySound = false
     /// The music's fades (owner, 2026-12-05: haptics follow the sound's envelopes).
     private(set) var envelope = HapticEnvelope.full
     /// The fade-out before the engine stops; any stop or newer one makes an older wake do nothing.
@@ -251,7 +254,7 @@ struct HapticCompanionRules: Sendable {
                 glyphToken += 1
                 commands += [.level(envelope), .wake(.glyphFadedOut(glyphToken), after: FixedChoices.soundtrackMuteFade)]
             } else if turnedOn, phase == .live, isReady {
-                envelope = envelope.moving(to: 1, at: now, over: FixedChoices.soundtrackFadeIn)
+                envelope = envelope.moving(to: heldBySound || inactive ? 0 : 1, at: now, over: FixedChoices.soundtrackFadeIn)
                 glyphToken += 1
                 commands += [.level(envelope)] + askRebuild()
             } else if turnedOn, phase == .live {
@@ -339,6 +342,7 @@ struct HapticCompanionRules: Sendable {
         endingToken += 1
         envelope = .full
         profile = .intro
+        heldBySound = false
         return commands
     }
 
@@ -352,6 +356,8 @@ struct HapticCompanionRules: Sendable {
             timeline = new
             arrangement = HapticArrangement()
             inactive = false
+            // A transport that starts under a hold says so right after.
+            heldBySound = false
             // In with the sound's fade-in, from its first heard moment.
             envelope = HapticEnvelope(from: 0, to: 1, startHost: Self.heardSeconds(ofBeat: 0, in: new), length: FixedChoices.soundtrackFadeIn)
             return commands + reconcile()
@@ -397,12 +403,13 @@ struct HapticCompanionRules: Sendable {
             inactive = value
             // Out with the sound when Plain resigns, back on the fade-in, never above what the
             // glyph allows (off stays off; its pending stop still comes).
-            let target: Double = value || !conditions.on ? 0 : 1
+            let target: Double = value || !conditions.on || heldBySound ? 0 : 1
             envelope = envelope.moving(to: target, at: now, over: value ? FixedChoices.soundtrackDuckFade : FixedChoices.soundtrackReturnFade)
             return hasPlayer ? [.level(envelope)] : []
 
         case let .held(generation, value, fade):
             guard let timeline, timeline.generation == generation else { return [] }
+            heldBySound = value
             // Out and back with the sound, never above what the glyph or Plain resigning allows.
             let target: Double = value || inactive || !conditions.on ? 0 : 1
             envelope = envelope.moving(to: target, at: now, over: fade)

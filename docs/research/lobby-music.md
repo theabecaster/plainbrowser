@@ -669,4 +669,16 @@ Tests: `LobbyRulesTests`, `LobbySoundtrackTests`, the lobby cases of `HapticComp
 pushed page is the same place, Done holds at once, a quick trip stays quiet, History plays and
 its keyboard holds).
 
-Left for the device pass: L1 to L7 above, and tuning the `lobby…` values by ear and hand.
+Code review (Codex, one round, 2026-12-05): five should-fix findings, all fixed. A hold past its
+deadline whose timer had not fired (Plain suspended) could rejoin: now it ends and the return is a
+new visit. A first place shown during an intro's ring-out was never woken: the owner follows the
+soundtrack from its first place. A held lobby's feel could come back over a page after Control
+Center or a Haptic Music change: the companion remembers the hold. Two windows overwrote each
+other's touch and scroll state: touches are counted over every window and each window has its own
+scroll look. A gate's cut left the feel's 0.3 s fade: the feel is muted first. Its note on the UI
+test stands: "Done holds at once" is checked from the engine's log, not from the output's timing
+(L2 measures that on the device).
+
+Left for the device pass: L1 to L7 above, and tuning the `lobby…` values by ear and hand. Also
+for the matrix: a place header now keeps 44 pt for the glyph beside Done, so a long title has
+less room on the narrowest screens (it scales, then truncates, as before).

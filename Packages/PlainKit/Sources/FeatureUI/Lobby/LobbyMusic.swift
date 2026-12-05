@@ -84,9 +84,12 @@ public final class LobbyMusic {
     @ObservationIgnored private var callDelegate: CallWatch?
     @ObservationIgnored private var keyboardUp = false
     @ObservationIgnored private var touchWatches: [ObjectIdentifier: LobbyTouchWatch] = [:]
-    @ObservationIgnored private var scrollPoll: Task<Void, Never>?
+    /// The windows with a list still moving after the finger left, and each one's look-again loop.
+    @ObservationIgnored private var scrollPolls: [ObjectIdentifier: Task<Void, Never>] = [:]
     @ObservationIgnored private var dwellInterval: OSSignpostIntervalState?
     @ObservationIgnored private let enabled: Bool
+    /// Lobby music exists in this launch.
+    var isEnabled: Bool { enabled }
     /// Follows the soundtrack's audibility and the companion's availability (the glyph, and an
     /// intro's ring-out ending).
     @ObservationIgnored private var tracking = false
@@ -102,6 +105,9 @@ public final class LobbyMusic {
     func enter(_ place: LobbyPlace, key: AnyHashable, window: UIWindow?, cancelledDismissal: Bool) {
         guard enabled else { return }
         observeApp()
+        // From the first place, before any rule is read: an intro's ring-out ending while a
+        // place waits must wake the rules.
+        track()
         places[key] = (place, window)
         if let window { watchTouches(in: window) }
         if cancelledDismissal { handle(.dismissalCancelled) }
@@ -201,10 +207,14 @@ public final class LobbyMusic {
         case let .end(fade):
             switch fade {
             case .cut:
-                // Silent in 60 ms, then gone.
+                // Silent in 60 ms, then gone. The feel is muted first, on the companion's own
+                // ordered stream, so its fade-out is never felt over what took the music's place.
                 run?.hold(fade: FixedChoices.lobbyLeaveCut)
                 run?.end(.cut)
-                if let felt { HapticCompanion.shared.end(.cut, run: felt) }
+                if let felt {
+                    HapticCompanion.shared.setTouching(true, run: felt)
+                    HapticCompanion.shared.end(.cut, run: felt)
+                }
             case .rest:
                 run?.end(.fade)
                 if let felt { HapticCompanion.shared.end(.fade, run: felt) }
@@ -304,7 +314,7 @@ public final class LobbyMusic {
         guard touchWatches[id] == nil else { return }
         let watch = LobbyTouchWatch { [weak self, weak window] down in
             guard let self else { return }
-            self.handle(.touch(down))
+            self.touchesChanged()
             if !down, let window { self.watchScrolling(in: window) }
         }
         window.addGestureRecognizer(watch)
@@ -312,28 +322,37 @@ public final class LobbyMusic {
     }
 
     private func unwatchTouches(in window: UIWindow) {
-        guard let watch = touchWatches.removeValue(forKey: ObjectIdentifier(window)) else { return }
+        let id = ObjectIdentifier(window)
+        guard let watch = touchWatches.removeValue(forKey: id) else { return }
         window.removeGestureRecognizer(watch)
-        if watch.isDown { handle(.touch(touchWatches.values.contains { $0.isDown })) }
+        touchesChanged()
+        if let poll = scrollPolls.removeValue(forKey: id) {
+            poll.cancel()
+            if scrollPolls.isEmpty { handle(.listMoving(false)) }
+        }
+    }
+
+    /// A finger is down while any window of Plain's has one.
+    private func touchesChanged() {
+        let down = touchWatches.values.contains { $0.isDown }
+        if down != rules.fingerDown { handle(.touch(down)) }
     }
 
     /// The finger left: a list it flicked may still move. One walk of the window's scroll views
-    /// now and every `lobbyScrollPoll` until all are still; nothing per frame.
+    /// now and every `lobbyScrollPoll` until all are still; nothing per frame. Each window has
+    /// its own loop, and the lists count as still only when every window's are.
     private func watchScrolling(in window: UIWindow) {
-        scrollPoll?.cancel()
-        guard Self.hasMovingList(in: window) else {
-            if rules.listMoving { handle(.listMoving(false)) }
-            return
-        }
-        handle(.listMoving(true))
-        scrollPoll = Task { [weak self, weak window] in
+        let id = ObjectIdentifier(window)
+        guard scrollPolls[id] == nil, Self.hasMovingList(in: window) else { return }
+        if scrollPolls.isEmpty { handle(.listMoving(true)) }
+        scrollPolls[id] = Task { [weak self, weak window] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(FixedChoices.lobbyScrollPoll))
                 guard !Task.isCancelled, let self else { return }
-                guard let window, Self.hasMovingList(in: window) else {
-                    self.handle(.listMoving(false))
-                    return
-                }
+                if let window, Self.hasMovingList(in: window) { continue }
+                self.scrollPolls[id] = nil
+                if self.scrollPolls.isEmpty { self.handle(.listMoving(false)) }
+                return
             }
         }
     }

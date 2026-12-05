@@ -446,6 +446,30 @@ import Testing
         #expect(driver.send(.held(generation: 9, true, fade: 0.06)) == [])
     }
 
+    @Test func nothingBringsAHeldLobbysFeelBackButTheRejoin() {
+        var driver = live("lobby-a")
+        driver.now = 104
+        driver.send(.held(generation: 1, true, fade: FixedChoices.lobbyLeaveCut))
+        // Control Center over the page and away again: still held.
+        driver.now = 105
+        #expect(fade(driver.send(.ducked(generation: 1, true)))!.to == 0)
+        driver.now = 106
+        #expect(fade(driver.send(.ducked(generation: 1, false)))!.to == 0)
+        // Haptic Music off and on from Settings: still held.
+        var conditions = HapticCompanionRules.Conditions()
+        conditions.on = false
+        driver.send(.conditions(conditions))
+        driver.advance(2)
+        conditions.on = true
+        let made = driver.send(.conditions(conditions))
+        #expect(made.allSatisfy { if case let .level(envelope) = $0 { envelope.to == 0 } else { true } })
+        #expect(driver.rules.envelope.to == 0)
+        // The rejoin brings it back.
+        driver.now = 112
+        driver.send(.held(generation: 1, false, fade: FixedChoices.lobbyReturnFade))
+        #expect(driver.rules.envelope.to == 1 && driver.rules.envelope.length == FixedChoices.lobbyReturnFade)
+    }
+
     @Test func holdsStack() {
         var driver = live()
         // Plain resigns: the feel fades with the sound (a fade, not a mute).

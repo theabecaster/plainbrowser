@@ -112,7 +112,9 @@ final class LobbyProbeController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        let full = isFullSheet
+        // Where lobby music does not exist (an isolated test run without its flags), no header
+        // keeps room for a glyph that can never show.
+        let full = isFullSheet && LobbyMusic.shared.isEnabled
         qualified(full)
         guard full else { return }
         LobbyMusic.shared.enter(place, key: key, window: view.window, cancelledDismissal: leftForDismissal)

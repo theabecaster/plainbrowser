@@ -232,6 +232,9 @@ public struct LobbyRules: Sendable {
             if let forbidding { return end(for: forbidding) }
             guard inPlace else { return [] }
             lastGate = nil
+            // Back after the grace ran out with its timer not yet fired (Plain was suspended):
+            // the run is over, and this is a new visit.
+            if now >= until { return end(.cut) + reconcile(now: now) }
             if keyboard {
                 graceToken += 1
                 return holdForKeyboard(now: now, silent: true)
@@ -262,8 +265,10 @@ public struct LobbyRules: Sendable {
             }
             return []
 
-        case .heldForKeyboard:
+        case let .heldForKeyboard(until):
             if let forbidding { return end(for: forbidding) }
+            // Past its limit with the timer not yet fired: over, whatever comes next.
+            if now >= until { return end(.cut) + reconcile(now: now) }
             if !inPlace {
                 holdToken += 1
                 graceToken += 1

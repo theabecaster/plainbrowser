@@ -263,7 +263,12 @@ final class NewTabTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertEqual(card.label, "New Tab")
         XCTAssertTrue(card.isSelected)
-        XCTAssertEqual(card.frame.midX, gallery.frame.midX, accuracy: 2, "the lone card rests centred")
+        // Centred over the switcher's bar, which sits in the screen's safe area: on the Duo's
+        // outer screen the window runs under the status column beside it, so the gallery's own
+        // frame is wider than the space the card centres in.
+        let menu = app.buttons["galleryMenu"], done = app.buttons["galleryDone"]
+        XCTAssertTrue(menu.exists && done.exists, "the switcher's bar")
+        XCTAssertEqual(card.frame.midX, (menu.frame.minX + done.frame.maxX) / 2, accuracy: 2, "the lone card rests centred")
         card.tap()
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
         XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3))

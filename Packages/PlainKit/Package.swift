@@ -116,6 +116,11 @@ let package = Package(
         // card builder of the proofs (docs/research/messages-proofs.md): it compiles to nothing in
         // Release. Engine layer: Foundation and ImageIO, no UIKit, no WebKit.
         .target(name: "Messages", dependencies: ["BrowserCore", "PerfSignposts"]),
+        // Messages' protocol core (docs/messages-protocol.md, docs/messages-api.md): keys, canonical
+        // bytes, seal and open, device lists, membership and the wire models, as pure code.
+        // Foundation and CryptoKit only: no UIKit, no WebKit, no Storage. Networking and storage
+        // plug in later through protocols.
+        .target(name: "MessagesCore"),
 
         // Layer 3: UI.
         .target(
@@ -159,6 +164,9 @@ let package = Package(
 
         .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore"]),
         .testTarget(name: "MessagesTests", dependencies: ["Messages", "BrowserCore"]),
+        // The protocol vectors and wire fixtures of docs/messages-fixtures as golden tests, read
+        // from the repo; state and property tests of the protocol's rules. macOS.
+        .testTarget(name: "MessagesCoreTests", dependencies: ["MessagesCore"]),
         // Record mapping and every sync rule against a fake transport (no iCloud), on macOS.
         .testTarget(
             name: "CloudSyncTests",

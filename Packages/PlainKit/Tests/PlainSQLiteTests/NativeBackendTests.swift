@@ -158,6 +158,8 @@ import Testing
 
     // MARK: Main thread (P1)
 
+    // An exit test: macOS only, Swift Testing has none on iOS.
+    #if os(macOS)
     /// Debug builds trap when a file database's bootstrap runs on the main thread.
     @Test func bootstrapOnTheMainThreadTrapsForAPool() async {
         await #expect(processExitsWith: .failure) {
@@ -171,6 +173,7 @@ import Testing
             }
         }
     }
+    #endif
 
     /// In-memory databases are exempt: previews and the in-memory mode build them on main.
     @MainActor @Test func inMemoryBootstrapRunsOnTheMainThread() throws {

@@ -530,6 +530,14 @@ public enum Signposts {
     /// Event: another app opened a web link in Plain (as the default browser); its tab's open is
     /// the `tab.open` interval that follows.
     public static let linkFromOtherApp: StaticString = "link.fromOtherApp"
+    /// Interval: Plain asked iOS to open a link in the app that claims it (universal links only),
+    /// from the call to the answer. Message: `<source> opened|web|late` (source: otherApp,
+    /// redirect, chat, comments, card, frameExit; late: the answer came after the arrival wait).
+    public static let appLinkCheck: StaticString = "appLink.check"
+    /// Event: a link came back from an app within the return window and loaded in Plain.
+    public static let appLinkReturn: StaticString = "appLink.return"
+    /// Event: an app took a redirect hop and the tab Plain made for the link closed.
+    public static let appLinkTabClosed: StaticString = "appLink.tabClosed"
     /// Event: Shortcuts, Siri, a widget, a control or a Spotlight result asked for a command
     /// (search, a tab, the tab switcher); the message names it. Its tab or gallery interval follows.
     public static let systemCommand: StaticString = "system.command"

@@ -50,6 +50,11 @@ import UIKit
 ///   page may and otherwise says "Your browser doesn't support full screen" (the owner saw this on
 ///   the Duo's inner screen with the desktop site); the mobile one opens the video's own
 ///   fullscreen, the native player. `site` says which player it is.
+/// - `/to-maps`, `/hop-maps`, `/hop-b`: redirects (302), for links that end in an app: to a
+///   Maps link (`https://maps.apple.com/?q=Paris`, which the simulator's Maps claims), to
+///   `/to-maps` (a two-hop chain), and to `/b` (a tracker that ends on a plain page).
+/// - `/schemes`: links to other apps' schemes (`spotify:`, `shortcuts:`, `mailto:`), and buttons
+///   whose script clicks one a moment later with no touch (AppLinkTests).
 /// - `/held`: a page whose answer waits until the test calls `releaseHeld()` (at most
 ///   `heldLimit`): it stays loading for as long as the test needs, however slow the steps before.
 /// - `/downloads`: links to every kind of download (`serveDownload`): an attachment, files WebKit
@@ -120,6 +125,11 @@ final class TestServer: @unchecked Sendable {
                 self.serveDownload(connection, path: path)
                 return
             }
+            if let location = Self.redirects[path] {
+                let header = "HTTP/1.1 302 Found\r\nLocation: \(location)\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+                connection.send(content: Data(header.utf8), completion: .contentProcessed { _ in connection.cancel() })
+                return
+            }
             let agent = request.split(separator: "\r\n")
                 .first { $0.lowercased().hasPrefix("user-agent:") }.map(String.init) ?? ""
             self.cacheHeaders = request.split(separator: "\r\n")
@@ -164,6 +174,10 @@ final class TestServer: @unchecked Sendable {
             self.queue.asyncAfter(deadline: .now() + delay, execute: send)
         }
     }
+
+    /// A link the simulator's Maps claims (docs/research/app-links.md, section 3).
+    static let mapsLink = "https://maps.apple.com/?q=Paris"
+    private static let redirects = ["/to-maps": mapsLink, "/hop-maps": "/to-maps", "/hop-b": "/b"]
 
     /// Sends every `/held` answer waiting so far.
     func releaseHeld() {
@@ -398,6 +412,16 @@ final class TestServer: @unchecked Sendable {
                 + "<p><a id=\"plain\" href=\"/long\">Read the long page</a></p>" + paragraphs.joined()))
         case "/b":
             return ("200 OK", html("Plain Test B", "<h1>Page B</h1>"))
+        case "/schemes":
+            let later = { (id: String) in "setTimeout(() => document.getElementById('\(id)').click(), 2500)" }
+            return ("200 OK", html("Plain Schemes", """
+                <h1>Schemes</h1>
+                <p><a id="app" href="spotify:track:1">Open in Spotify</a></p>
+                <p><a id="run" href="shortcuts://run-shortcut?name=Plain">Run a shortcut</a></p>
+                <p><a id="mail" href="mailto:someone@example.com">Send mail</a></p>
+                <p><button id="laterApp" style="font-size:20px;padding:10px" onclick="\(later("app"))">Script app later</button></p>
+                <p><button id="laterMail" style="font-size:20px;padding:10px" onclick="\(later("mail"))">Script mail later</button></p>
+                """))
         case "/closer-opener":
             // A link to a page that closes itself (TabCloseTests: `window.close()` is a close).
             return ("200 OK", html("Plain Closer Opener", "<h1>Closer Opener</h1>"

@@ -368,7 +368,12 @@ BrowserCore's `SystemAccess.swift`).
    `interactionState`. `pool.detach(tab)` stores a thumbnail and applies the tier limits.
 2. **Navigate:** `tab.load(url)`, `goBack()`, `reload()`. `TabWebViewHandler.decidePolicyFor`
    handles downloads, external schemes, desktop/mobile (pane size or the site's override), content
-   rules (`UserContentRules.apply` on the tab's own controller). Universal links are WebKit's.
+   rules (`UserContentRules.apply` on the tab's own controller). A tapped universal link is
+   WebKit's. Links Plain loads itself from outside (another app, a chat, a comment) are offered
+   to their app first: `AppLinkCenter` (ShellUI) asks iOS before a tab exists, and
+   `Tab.loadFromOutside` offers the load's redirect hops until the page commits
+   (`WebViewPool+AppLinks.swift`; pure rules in `AppLinkRules.swift`). Messages and Site Comments
+   call `BrowserViewController.openLink(_:from:)`.
 3. **State out:** `Tab` properties (`@Observable`), progress through `tab.onProgress`, thumbnails
    through `pool.thumbnail(for:)` when `tab.thumbnailRevision` changes.
 4. **Session restore:** pass Storage's `TabStateStore` to the pool. It writes each tab after

@@ -9,7 +9,8 @@ import CoreSpotlight
 public enum SystemActivity {
     public static func command(from activity: NSUserActivity) -> PlainCommand? {
         if activity.activityType == NSUserActivityTypeBrowsingWeb, let url = activity.webpageURL {
-            return PlainLink.command(from: url).flatMap { if case .open = $0 { $0 } else { nil } }
+            // Handoff: the user asked for Plain, so the page is never offered to an app.
+            return PlainLink.command(from: url).flatMap { if case .open(let page, _) = $0 { .open(page) } else { nil } }
         }
         #if canImport(CoreSpotlight)
         if activity.activityType == CSSearchableItemActionType,

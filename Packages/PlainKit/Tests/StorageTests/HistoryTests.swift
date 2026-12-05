@@ -330,6 +330,8 @@ struct SteppedMigration {
         #expect(found == (1, true, 1))
     }
 
+    // Exit tests (`processExitsWith:`) run only on macOS: Swift Testing has none on iOS.
+    #if os(macOS)
     @Test func theRankedWalkTrapsOnTextInFrecency() async {
         await #expect(processExitsWith: .failure) {
             let database = try await Self.database(breaking: Self.textFrecency)
@@ -362,6 +364,8 @@ struct SteppedMigration {
         }
     }
 
+    #endif
+
     /// `siteMatch`'s row, read from a cursor on `sql` (url, title, frecency).
     static func siteCandidate(_ sql: String) async throws -> PageCandidate? {
         try await AppDatabase.inMemory().writer.read { db in
@@ -385,11 +389,13 @@ struct SteppedMigration {
         #expect(try await Self.siteCandidate("SELECT '', 5, 'abc'") == nil)
     }
 
+    #if os(macOS)
     @Test func theSiteMatchTrapsOnAURLThatIsNotText() async {
         await #expect(processExitsWith: .failure) {
             _ = try await Self.siteCandidate("SELECT 5, 'GitHub', 2")
         }
     }
+    #endif
 
     /// The scan read rows on its cursor before too: text reads as SQLite converts it, 0.
     @Test func theLeadWalksScanStillReadsTextInFrecencyAsZero() async throws {

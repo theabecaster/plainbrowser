@@ -106,3 +106,7 @@ since, and it passes alone). Gallery tab reads ~1.5 s against ~0.6 s for the gal
 | 2026-12-04 19:15 | 8b89379 | sim | 748.7 | 330.3 | n/a | 299.8 | 292.3 | 561.3 | 487 | 4.7 | 52 | 301.6 | 487 | 52.5 | n/a | iOS 27.2 (24B91016s) | pass |
 | 2026-12-04 20:55 | 6a68f25c | sim-ab | 691.4 | 311.7 | n/a | 299.8 | 298.9 | 493.7 | 468.4 | 5 | 53 | 302.1 | 482.1 | 52.2 | n/a | iOS 27.2 (24B91016s) | A/B base for 6a68f25c (scripts/perf-ab.sh, 6 rounds on one test Mac, load 2.50-7.49) |
 | 2026-12-04 20:55 | 6a68f25c | sim-ab | 696.5 | 312.3 | n/a | 299.8 | 291.5 | 490 | 468.9 | 4.5 | 54 | 302.6 | 479.8 | 52.2 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 6 rounds on one test Mac, load 2.50-7.49) |
+| 2026-12-04 22:32 | e9615190 | device | 240.5 | 189.1 | 0 | 324.4 | 310.3 | 245.3 | 526.2 | 4.2 | 58 | 310 | 521.2 | 69.4 | 0 | iOS 27.3 (24C5049f) | FAIL |
+| 2026-12-04 23:05 | e9615190 | sim-ab | 516.5 | 247.1 | n/a | — | — | 356.1 | — | — | 50 | — | — | — | n/a | iOS 27.2 (24B91016s) | A/B base for aee5f94d (scripts/perf-ab.sh, 5 rounds on one test Mac, load 4.35-8.02) |
+| 2026-12-04 23:05 | aee5f94d | sim-ab | 513 | 242.6 | n/a | — | — | 353.2 | — | — | 50 | — | — | — | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 5 rounds on one test Mac, load 4.35-8.02) |
+| 2026-12-04 23:56 | ef5b3ef7 | device | 230.4 | 188.9 | 0 | 324.5 | 310.4 | 239.2 | 549.5 | 4.5 | 59 | 308.9 | 537 | 70.1 | 0 | iOS 27.3 (24C5049f) | FAIL |

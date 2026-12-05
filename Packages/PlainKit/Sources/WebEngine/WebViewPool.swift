@@ -174,7 +174,7 @@ public final class WebViewPool {
     private var useClock: UInt64 = 0
     private var popupLimiter = RateLimiter(limit: EngineChoices.popupLimit, window: EngineChoices.popupWindow)
     private var dialogLimiter = RateLimiter(limit: EngineChoices.dialogLimit, window: EngineChoices.dialogWindow)
-    private var externalLimiter = RateLimiter(
+    var externalLimiter = RateLimiter(
         limit: EngineChoices.externalAppLimit, window: EngineChoices.externalAppWindow
     )
     private var crashLimiter = RateLimiter(limit: EngineChoices.crashReloadLimit, window: EngineChoices.crashWindow)
@@ -839,6 +839,7 @@ public final class WebViewPool {
     ///   Private tabs keep nothing.
     public func close(_ tab: Tab, keepingSavedState: Bool = false) {
         let keep = keepingSavedState && !tab.isPrivate && tabStates != nil
+        tab.appLinkHold = nil
         if let slot = slots.removeValue(forKey: tab.id) {
             // A saved file still being read holds more than the web view does: leave it as it is.
             if keep, !tab.readsSavedState, let tabStates {
@@ -1069,6 +1070,7 @@ public final class WebViewPool {
     // MARK: - Commands from Tab
 
     func load(_ url: URL, in tab: Tab) {
+        userNavigated(in: tab)
         perform(in: tab) { $0.load(URLRequest(url: url)) }
     }
 
@@ -1542,6 +1544,8 @@ public final class WebViewPool {
 
     private func tearDown(_ slot: Slot) {
         let tab = slot.tab
+        // WebKit must get its answer before the web view goes.
+        endAppLinkWindow(slot)
         slot.pendingSave?.cancel()
         cancelSwitch(slot)
         forgetPlace(of: slot)
@@ -1716,11 +1720,6 @@ public final class WebViewPool {
         isAttached(tab) && dialogLimiter.allow(tab.id)
     }
 
-    func openExternally(_ url: URL, from tab: Tab) {
-        guard isAttached(tab), let host, externalLimiter.allow(tab.id) else { return }
-        Task { _ = await Signposts.prompt("external") { await host.tab(tab, openExternally: url) } }
-    }
-
     /// The content mode for a navigation starting now: the site's remembered choice, otherwise
     /// the pane's size.
     func contentMode(for url: URL, in tab: Tab) -> ContentMode {
@@ -1882,6 +1881,8 @@ extension WebViewPool {
         var pendingNavigationIsPDF = false
         /// Desktop or mobile: the mode in flight and a switch in progress.
         var contentMode = SlotContentMode()
+        /// Real taps, the app prompt's gate and the redirect window (`WebViewPool+AppLinks`).
+        var appLinks = SlotAppLinks()
         /// Translate Page on the current document.
         var translation = SlotTranslation()
         /// What each frame's media script last reported, by the frame's own id.
@@ -1909,6 +1910,7 @@ extension WebViewPool {
             )
             setWatchesAccess(!pool.accessWatch.isEmpty)
             observe()
+            pool.installTapWatch(on: self)
         }
 
         /// Whether the page world's `AccessRequestWatch` handler is on this tab's controller: only
@@ -2282,6 +2284,8 @@ extension WebViewPool {
         func invalidate() {
             observations.forEach { $0.invalidate() }
             observations = []
+            if let recognizer = appLinks.recognizer { webView.removeGestureRecognizer(recognizer) }
+            appLinks.recognizer = nil
             endRestoreInterval()
             // The tab may get a new slot; nothing this one asked for may reach it.
             mediaGeneration += 1

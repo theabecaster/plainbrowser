@@ -124,11 +124,21 @@ extension BrowserViewController: EngineHost {
 
     // MARK: ExternalAppPresenter
 
-    public func tab(_ tab: Tab, openExternally url: URL) async -> Bool {
-        let open = await ask("Open this link in another app?", message: nil, cancel: "Cancel", confirm: "Open")
-        guard open else { return false }
-        return await UIApplication.shared.open(url)
+    /// A custom-scheme link (docs/research/app-links.md, 4.3). The question names no app: any
+    /// app may register a scheme, and Plain cannot learn which one would open.
+    public func tab(_ tab: Tab, openExternally url: URL, asking: Bool) async -> ExternalOpenResult {
+        await openExternally(url, asking: asking)
     }
+
+    func openExternally(_ url: URL, asking: Bool) async -> ExternalOpenResult {
+        if asking {
+            let open = await ask(Self.openInAnotherAppQuestion, message: nil, cancel: "Cancel", confirm: "Open")
+            guard open else { return .declined }
+        }
+        return await UIApplication.shared.open(url) ? .opened : .failed
+    }
+
+    static let openInAnotherAppQuestion = "Open this link in another app?"
 
     // MARK: PermissionPresenter
 

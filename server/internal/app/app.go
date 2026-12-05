@@ -367,8 +367,12 @@ func (a *App) buildAuth() error {
 		if _, err := a.Pool.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < $1`, deps.Clock.Now().Add(-24*time.Hour)); err != nil {
 			return err
 		}
+		if err := a.Devs.ExpireUnread(ctx); err != nil {
+			return err
+		}
 		return a.Devs.ExpireDedup(ctx)
 	}})
+	a.Jobs.Add(jobs.Job{Name: "expire_push", Interval: time.Hour, Run: a.Devs.ExpireVisible})
 	a.Jobs.Add(jobs.Job{Name: "expire_limits", Interval: time.Hour, Run: func(ctx context.Context) error {
 		if err := a.Devs.ExpireTyping(ctx); err != nil {
 			return err

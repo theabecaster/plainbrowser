@@ -32,13 +32,18 @@ type typingEnvelope struct {
 }
 
 type typingRequest struct {
-	MembershipVersion uint64           `json:"membership_version"`
-	Envelopes         []typingEnvelope `json:"envelopes"`
+	MembershipVersion uint64 `json:"membership_version"`
+	// MembershipHash is optional: when present it must be the head's.
+	MembershipHash *B64             `json:"membership_hash"`
+	Envelopes      []typingEnvelope `json:"envelopes"`
 }
 
 // check is the shape check of a typing request.
 func (t *typingRequest) check() error {
 	if len(t.Envelopes) < 1 || len(t.Envelopes) > protocol.MaxEnvelopes || t.MembershipVersion < 1 || t.MembershipVersion > httpx.MaxSafeInt {
+		return httpx.ErrMalformed
+	}
+	if t.MembershipHash != nil && len(*t.MembershipHash) != 32 {
 		return httpx.ErrMalformed
 	}
 	seen := map[ids.ID]bool{}
@@ -99,7 +104,8 @@ func (s *Service) HandleTyping(w http.ResponseWriter, r *http.Request) error {
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
 		var version int64
-		err := tx.QueryRow(ctx, `SELECT membership_version FROM conversations WHERE id = $1 FOR SHARE`, conv).Scan(&version)
+		var head []byte
+		err := tx.QueryRow(ctx, `SELECT membership_version, membership_hash FROM conversations WHERE id = $1 FOR SHARE`, conv).Scan(&version, &head)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return httpx.ErrNotFound
 		}
@@ -133,7 +139,7 @@ func (s *Service) HandleTyping(w http.ResponseWriter, r *http.Request) error {
 		if !senderLive {
 			return httpx.ErrSessionInvalid
 		}
-		if req.MembershipVersion != uint64(version) {
+		if req.MembershipVersion != uint64(version) || (req.MembershipHash != nil && string(*req.MembershipHash) != string(head)) {
 			return membershipStale(ctx, tx, &conversation{ID: conv, Version: uint64(version)}, req.MembershipVersion)
 		}
 		// Every target is a current, non-revoked device of a current member.
@@ -200,10 +206,4 @@ func (s *Service) HandleTyping(w http.ResponseWriter, r *http.Request) error {
 func (s *Service) ExpireTyping(ctx context.Context) error {
 	_, err := s.Pool.Exec(ctx, `DELETE FROM typing_marks WHERE at < $1`, s.now().Add(-time.Minute))
 	return err
-}
-
-// blockedBetweenSQL is a boolean SQL expression: one of the two accounts
-// blocked the other (wire §8).
-func blockedBetweenSQL(a, b string) string {
-	return "(" + a + " IS NULL AND " + b + "::uuid IS NULL)"
 }

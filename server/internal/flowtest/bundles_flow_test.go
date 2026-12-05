@@ -134,6 +134,7 @@ func TestBundles(t *testing.T) {
 	bd := ben.first(btok)
 	cat, _, ctok := e.signUp("cat")
 	cd := cat.first(ctok)
+	e.friends(ana, ben, cat)
 	conv, hash := e.dm(ana, ad, ben)
 
 	// Both members' devices got the commit row.
@@ -378,6 +379,7 @@ func TestPingCap(t *testing.T) {
 	ad := ana.first(atok)
 	ben, _, btok := e.signUp("ben")
 	ben.first(btok)
+	e.friends(ana, ben)
 	conv, hash := e.dm(ana, ad, ben)
 	to := append(e.targets(atok, ana.account), e.targets(atok, ben.account)...)
 	e.clock.Set(time.Date(2026, 12, 6, 9, 0, 1, 0, time.UTC))
@@ -406,6 +408,7 @@ func TestGroupCommits(t *testing.T) {
 	bd := ben.first(btok)
 	cat, _, ctok := e.signUp("cat")
 	cat.first(ctok)
+	e.friends(ana, ben, cat)
 	conv := ids.NewV4()
 	path := "/v1/conversations/" + conv.String() + "/commits"
 
@@ -555,6 +558,8 @@ func TestBundleFixtureEndToEnd(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
 	e.clock.Set(at)
+	// Ben accepted Ana: the fixture's message is no request (wire §8).
+	e.exec(`INSERT INTO accepted (a, b, at) VALUES ($1, $2, $3), ($2, $1, $3)`, ben, ana, at)
 	// The fixture fixes every id, so its state is placed in the tables: two
 	// accounts, a device each with the prekey the envelope names, the DM at
 	// version 1 with seq 41, Ben's queue at 17.

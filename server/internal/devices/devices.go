@@ -736,6 +736,19 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		return err
 	}
 	for _, q := range []string{
+		// Its read positions, counting rows, mutes, visible signals, blocks
+		// and accepted pairs in both directions, and its requests; and the
+		// counting rows and pending request messages of what it sent.
+		`DELETE FROM device_reads WHERE device_id IN (SELECT device_id FROM devices WHERE account_id = $1)`,
+		`DELETE FROM account_reads WHERE account_id = $1`,
+		`DELETE FROM unread_items WHERE account_id = $1 OR sender = $1`,
+		`DELETE FROM visible WHERE account_id = $1`,
+		`DELETE FROM blocks WHERE blocker = $1 OR blocked = $1`,
+		`DELETE FROM accepted WHERE a = $1 OR b = $1`,
+		`DELETE FROM request_messages WHERE sender = $1`,
+		`UPDATE conversation_members SET muted_until = NULL, state = 'accepted', requested_by = NULL WHERE account_id = $1`,
+		`DELETE FROM typing_marks WHERE device_id IN (SELECT device_id FROM devices WHERE account_id = $1)`,
+		`DELETE FROM rate_counters WHERE account_id = $1`,
 		`DELETE FROM prekeys WHERE account_id = $1`,
 		`DELETE FROM idempotency_keys WHERE account_id = $1`,
 		`DELETE FROM sent_bundles WHERE account_id = $1`,

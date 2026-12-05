@@ -207,6 +207,7 @@ func TestStreamRowsAndResume(t *testing.T) {
 	ad := ana.first(atok)
 	ben, _, btok := e.signUp("ben")
 	bd := ben.first(btok)
+	e.friends(ana, ben)
 	conv, hash := e.dm(ana, ad, ben) // one commit row each
 
 	s := e.open(btok, -1, false)
@@ -526,7 +527,7 @@ func TestTyping(t *testing.T) {
 	bd := ben.first(btok)
 	cat, _, ctok := e.signUp("cat")
 	cd := cat.first(ctok)
-	conv, _ := e.dm(ana, ad, ben)
+	conv, head := e.dm(ana, ad, ben)
 	path := "/v1/conversations/" + conv.String() + "/typing"
 	env := func(device ids.ID) map[string]any {
 		return map[string]any{"device_id": device, "prekey_id": b(make([]byte, 16)), "class": "ephemeral", "notify": "none",
@@ -596,6 +597,12 @@ func TestTyping(t *testing.T) {
 		t.Fatalf("%v", r.Body)
 	}
 	e.want(e.call("POST", path, atok, body(0, env(bd.id))), 400, "malformed")
+	// membership_hash is optional; when sent it must be the head's.
+	withHash := body(1, env(bd.id))
+	withHash["membership_hash"] = b(make([]byte, 32))
+	e.want(e.call("POST", path, atok, withHash), 409, "membership_stale")
+	withHash["membership_hash"] = b(make([]byte, 31))
+	e.want(e.call("POST", path, atok, withHash), 400, "malformed")
 	e.want(e.call("POST", path, atok, body(1)), 400, "malformed")
 	e.want(e.call("POST", path, atok, body(1, env(bd.id), env(bd.id))), 400, "malformed") // one per device
 	wrong := env(bd.id)
@@ -617,7 +624,8 @@ func TestTyping(t *testing.T) {
 	big["pad"] = strings.Repeat("x", 256<<10)
 	e.want(e.call("POST", path, atok, body(1, big)), 413, "too_large")
 	bs.quiet(100 * time.Millisecond)
-	e.want(e.call("POST", path, atok, body(1, env(bd.id))), 202, "")
+	withHash["membership_hash"] = b(head[:])
+	e.want(e.call("POST", path, atok, withHash), 202, "")
 	bs.want("typing")
 	// A queued bundle may not carry the ephemeral class.
 	// A signed-out device is no target.

@@ -86,6 +86,9 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
+		if err := checkSanction(ctx, tx, sess.Account); err != nil {
+			return err
+		}
 		// Lock 2.
 		c, err := lockConversation(ctx, tx, conv)
 		if err != nil {
@@ -206,6 +209,14 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 				return httpx.ErrNotFound
 			}
 		}
+		// Blocks, request limits and moderation's limits for a group
+		// create or add.
+		requests := map[ids.ID]bool{}
+		if k.Kind == protocol.KindGroup && (k.Op == protocol.OpCreate || k.Op == protocol.OpAdd) {
+			if requests, err = checkAdds(ctx, tx, sess.Account, k.Op == protocol.OpCreate, added, now); err != nil {
+				return err
+			}
+		}
 		// Apply: the next seq, the head, the members.
 		if c == nil {
 			tag, err := tx.Exec(ctx, `INSERT INTO conversations (id, kind, membership_version, membership_hash, last_seq, created_at)
@@ -228,9 +239,25 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		for _, m := range k.Members {
-			if _, err := tx.Exec(ctx, `INSERT INTO conversation_members (conversation_id, account_id, role) VALUES ($1, $2, $3)
-				ON CONFLICT (conversation_id, account_id) DO UPDATE SET role = $3`, conv, m.Account, roleNames[m.Role]); err != nil {
+			// A member added by someone it has not accepted starts as a
+			// request (wire §8). An existing member keeps its state.
+			state, by := "accepted", (*ids.ID)(nil)
+			if requests[m.Account] {
+				state, by = "request", &sess.Account
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO conversation_members (conversation_id, account_id, role, state, requested_by) VALUES ($1, $2, $3, $4, $5)
+				ON CONFLICT (conversation_id, account_id) DO UPDATE SET role = $3`, conv, m.Account, roleNames[m.Role], state, by); err != nil {
 				return err
+			}
+		}
+		if k.Kind == protocol.KindDM && k.Op == protocol.OpCreate {
+			// Creating a DM with someone accepts them.
+			for _, m := range k.Members {
+				if m.Account != sess.Account {
+					if err := setAccepted(ctx, tx, sess.Account, m.Account, now); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		// Who left: they may still read the chain through this commit.
@@ -240,6 +267,16 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 		}
 		for _, m := range old {
 			if !inNew[m.Account] {
+				// Its counting rows, request message and visible signals go
+				// with its membership.
+				for _, q := range []string{
+					`DELETE FROM unread_items WHERE conversation_id = $1 AND account_id = $2`,
+					`DELETE FROM visible WHERE conversation_id = $1 AND account_id = $2`,
+				} {
+					if _, err := tx.Exec(ctx, q, conv, m.Account); err != nil {
+						return err
+					}
+				}
 				if _, err := tx.Exec(ctx, `INSERT INTO former_members (conversation_id, account_id, through_version) VALUES ($1, $2, $3)
 					ON CONFLICT (conversation_id, account_id) DO UPDATE SET through_version = $3`, conv, m.Account, int64(k.NewVersion)); err != nil {
 					return err
@@ -353,10 +390,10 @@ func (s *Service) HandleConversation(w http.ResponseWriter, r *http.Request) err
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var kind string
 		var version, lastSeq int64
-		var muted *int64
-		err := tx.QueryRow(ctx, `SELECT c.kind, c.membership_version, c.last_seq, m.muted_until
+		var muted, generation *int64
+		err := tx.QueryRow(ctx, `SELECT c.kind, c.membership_version, c.last_seq, m.muted_until, m.generation
 			FROM conversations c JOIN conversation_members m ON m.conversation_id = c.id AND m.account_id = $2
-			WHERE c.id = $1`, conv, sess.Account).Scan(&kind, &version, &lastSeq, &muted)
+			WHERE c.id = $1`, conv, sess.Account).Scan(&kind, &version, &lastSeq, &muted, &generation)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return httpx.ErrNotFound
 		}
@@ -377,7 +414,7 @@ func (s *Service) HandleConversation(w http.ResponseWriter, r *http.Request) err
 			return err
 		}
 		out = map[string]any{"id": conv, "kind": kind, "membership_version": version, "last_seq": lastSeq,
-			"members": members, "muted_until": muted, "generation": nil}
+			"members": members, "muted_until": muted, "generation": generation}
 		return nil
 	})
 	if err != nil {

@@ -531,7 +531,8 @@ devices may be addressed (no coverage rule), but every target MUST be a current,
 device of a current member; a request naming any other device is 403 `forbidden`. Targets
 between blocked accounts are dropped.
 A typing envelope has the bundle envelope's members; `notify` is optional and, when present,
-`none`. The check, the limit and the fan-out are one transaction under locks 2 and 3 (`FOR SHARE`).
+`none`. The body may also carry `membership_hash`; when present it must be the head's (409
+`membership_stale`). The check, the limit and the fan-out are one transaction under locks 2 and 3 (`FOR SHARE`).
 Nothing is stored or retried. A device without an open stream gets nothing.
 
 ## 11. Invites

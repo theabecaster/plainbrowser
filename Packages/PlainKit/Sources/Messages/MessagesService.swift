@@ -1,0 +1,273 @@
+import Foundation
+import MessagesCore
+import Observation
+
+/// The seam between Messages' engine and its UI (docs/research/messages.md §8, "The app").
+///
+/// The UI reads the observable properties and calls the methods; it never sees the store, the
+/// network or a key. Everything below this class runs off the main thread and hands over whole
+/// values. There is no typing indicator in phase 1.
+///
+/// One instance per app process: `MessagesService.live(…)` in the app, `MessagesService.preview()`
+/// for UI work and UI tests (`-PlainMessagesFixtures`).
+@Observable
+@MainActor
+public final class MessagesService {
+    /// The launch argument that makes the app use `preview()`.
+    public static let fixturesArgument = "-PlainMessagesFixtures"
+    public static var wantsFixtures: Bool { ProcessInfo.processInfo.arguments.contains(fixturesArgument) }
+
+    // MARK: State
+
+    public private(set) var account: MessagesAccountState = .loading
+    public private(set) var connection: MessagesConnection = .offline
+    /// Accepted conversations, newest activity first. Requests are in `requests`, not here.
+    public private(set) var conversations: [ConversationSummary] = []
+    /// Incoming requests first, then the ones this account sent that still wait.
+    public private(set) var requests: [FriendRequest] = []
+    /// The people this account has an accepted DM with, by handle.
+    public private(set) var friends: [Friend] = []
+    /// Unread messages across accepted conversations: the chip's "2 new" and the app badge.
+    public private(set) var unreadCount = 0
+
+    @ObservationIgnored private let backend: any MessagesBackend
+    @ObservationIgnored private var threads: [String: WeakThread] = [:]
+    @ObservationIgnored private var pump: Task<Void, Never>?
+
+    init(backend: any MessagesBackend) {
+        self.backend = backend
+        let events = backend.events()
+        pump = Task { [weak self] in
+            for await event in events {
+                guard let self else { return }
+                self.apply(event)
+            }
+        }
+    }
+
+    isolated deinit { pump?.cancel() }
+
+    private func apply(_ event: MessagesBackendEvent) {
+        switch event {
+        case .account(let state):
+            if account != state { account = state }
+        case .connection(let state):
+            if connection != state { connection = state }
+        case .conversations(let list):
+            if conversations != list { conversations = list }
+            let unread = list.reduce(0) { $0 + $1.unreadCount }
+            if unreadCount != unread { unreadCount = unread }
+        case .requests(let list):
+            if requests != list { requests = list }
+        case .friends(let list):
+            if friends != list { friends = list }
+        case .messagesChanged(let id):
+            threads[id]?.thread?.reload()
+        }
+    }
+
+    // MARK: Lifecycle
+
+    /// Call when the app becomes active and when it leaves the foreground. The event stream is
+    /// held only while active (docs/messages-api.md §6, client rule 1). Nothing runs at launch
+    /// before this.
+    public func setActive(_ active: Bool) {
+        Task { await backend.setActive(active) }
+    }
+
+    /// The APNs device token, from `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`.
+    public func registerPushToken(_ token: Data, sandbox: Bool) {
+        Task { await backend.registerPushToken(token, sandbox: sandbox) }
+    }
+
+    // MARK: Account
+
+    /// The nonce for `ASAuthorizationAppleIDRequest.nonce` (docs/messages-auth.md §4.2). Hash it
+    /// with SHA-256 for the request as Apple requires; pass this raw value back to `signInWithApple`.
+    public func appleNonce() async throws -> String { try await backend.appleNonce() }
+
+    /// Finishes Sign in with Apple. Throws `.inviteRequired` for a new account behind the invite
+    /// gate: show the code field and call again with `inviteCode` (the same token and nonce).
+    public func signInWithApple(identityToken: String, authorizationCode: String, nonce: String, inviteCode: String? = nil) async throws {
+        try await backend.signInWithApple(identityToken: identityToken, authorizationCode: authorizationCode, nonce: nonce, inviteCode: inviteCode)
+    }
+
+    /// Plain Dev against the dev server only: an account without Apple, for tests and the
+    /// simulator (docs/decisions.md, "Messages: dev sign-in"). Throws `.notAllowed` elsewhere.
+    public func signInForDevelopment(name: String) async throws { try await backend.signInForDevelopment(name: name) }
+
+    public func checkHandle(_ handle: String) async throws -> HandleAvailability { try await backend.checkHandle(handle) }
+    public func setHandle(_ handle: String) async throws { try await backend.setHandle(handle) }
+
+    /// Signs out and removes Messages' data and keys from this device.
+    public func signOut() async { await backend.signOut() }
+
+    // MARK: People and requests
+
+    /// Exact match only (docs/messages-api.md §4). Throws `.notFound`.
+    public func lookUp(handle: String) async throws -> Friend { try await backend.lookUp(handle: handle) }
+
+    /// The DM with this person, created if this device has none. The first message sent into a
+    /// new one is the request the other side sees.
+    public func openConversation(with friend: Friend) async throws -> String {
+        try await backend.openConversation(withAccount: friend.id)
+    }
+
+    public func accept(_ request: FriendRequest) async throws { try await backend.accept(requestID: request.id) }
+    public func delete(_ request: FriendRequest) async throws { try await backend.delete(requestID: request.id) }
+    public func block(accountID: String) async throws { try await backend.setBlocked(true, accountID: accountID) }
+    public func unblock(accountID: String) async throws { try await backend.setBlocked(false, accountID: accountID) }
+
+    // MARK: One conversation
+
+    /// The conversation's messages, paged. One shared instance per conversation while anything
+    /// holds it; it loads its first window at once.
+    public func thread(for conversationID: String) -> MessagesThread {
+        if let thread = threads[conversationID]?.thread { return thread }
+        let thread = MessagesThread(conversationID: conversationID, backend: backend)
+        threads = threads.filter { $0.value.thread != nil }
+        threads[conversationID] = WeakThread(thread: thread)
+        thread.reload()
+        return thread
+    }
+
+    /// Sends. The bubble is in the thread before this returns (`sendMs`, optimistic); the outbox
+    /// delivers it and retries by itself. Returns the message's id.
+    @discardableResult
+    public func send(_ message: OutgoingMessage, in conversationID: String) -> String {
+        let now = Date()
+        let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString
+        if let me = account.account {
+            let thread = threads[conversationID]?.thread
+            thread?.insertOptimistic(
+                MessageItem(
+                    id: id, conversationID: conversationID,
+                    sender: .init(accountID: me.id, handle: me.handle, isMe: true), sentAt: now,
+                    content: message.card.map { .card($0, text: message.text.isEmpty ? nil : message.text) } ?? .text(message.text),
+                    reply: message.replyTo.flatMap { target in thread?.quote(of: target) }, delivery: .sending
+                )
+            )
+        }
+        Task { await backend.send(message, id: id, sentAt: now, conversationID: conversationID) }
+        return id
+    }
+
+    /// Tries a "Not Delivered" message again.
+    public func retry(_ message: MessageItem) {
+        Task { await backend.retry(messageID: message.id, conversationID: message.conversationID) }
+    }
+
+    /// Throws `.tooLate` outside the 15 minutes or after 5 edits, `.tooLong` over the text limit.
+    public func edit(_ message: MessageItem, text: String) async throws {
+        try await backend.edit(messageID: message.id, conversationID: message.conversationID, text: text)
+    }
+
+    /// Throws `.tooLate` after 24 hours.
+    public func unsend(_ message: MessageItem) async throws {
+        try await backend.unsend(messageID: message.id, conversationID: message.conversationID)
+    }
+
+    /// Sets this account's reaction on a message; nil removes it. One reaction per person.
+    public func react(_ emoji: String?, to message: MessageItem) async throws {
+        try await backend.react(emoji: emoji, messageID: message.id, conversationID: message.conversationID)
+    }
+
+    /// Removes a message from this device only.
+    public func deleteLocally(_ message: MessageItem) {
+        Task { await backend.deleteLocally(messageID: message.id, conversationID: message.conversationID) }
+    }
+
+    // MARK: Conversation state
+
+    public func draft(for conversationID: String) async -> String { await backend.draft(conversationID: conversationID) }
+
+    /// Kept on this device. The empty string clears it.
+    public func setDraft(_ text: String, for conversationID: String) {
+        Task { await backend.setDraft(text, conversationID: conversationID) }
+    }
+
+    /// Call when a conversation comes on screen and when it leaves. While visible, what arrives
+    /// is read at once and the server holds its pushes.
+    public func setVisible(_ visible: Bool, conversationID: String) {
+        Task { await backend.setVisible(visible, conversationID: conversationID) }
+    }
+
+    public func markRead(_ conversationID: String) {
+        Task { await backend.markRead(conversationID: conversationID) }
+    }
+
+    /// `until` nil unmutes; `.distantFuture` mutes always.
+    public func setMuted(until: Date?, conversationID: String) async throws {
+        try await backend.setMuted(until: until, conversationID: conversationID)
+    }
+
+    /// Removes the conversation from this account's devices. Others keep theirs.
+    public func deleteConversation(_ conversationID: String) async throws {
+        try await backend.deleteConversation(conversationID: conversationID)
+    }
+
+    private struct WeakThread { weak var thread: MessagesThread? }
+}
+
+/// One conversation's messages, a window at a time: the newest `pageSize` first, older ones on
+/// `loadEarlier()`. Get it from `MessagesService.thread(for:)` and keep it while the conversation
+/// is open.
+@Observable
+@MainActor
+public final class MessagesThread {
+    public static let pageSize = 60
+
+    public let conversationID: String
+    /// Oldest first. Ids are stable from the send tap on, so one batched diff per update works.
+    public private(set) var messages: [MessageItem] = []
+    public private(set) var hasEarlier = false
+    /// False until the first window has been read from the store.
+    public private(set) var isLoaded = false
+
+    @ObservationIgnored private let backend: any MessagesBackend
+    @ObservationIgnored private var limit = MessagesThread.pageSize
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var optimistic: [MessageItem] = []
+
+    init(conversationID: String, backend: any MessagesBackend) {
+        self.conversationID = conversationID
+        self.backend = backend
+    }
+
+    /// Reads one more page of older messages. Returns when they are in `messages`.
+    public func loadEarlier() async {
+        guard hasEarlier else { return }
+        limit += Self.pageSize
+        await load()
+    }
+
+    public func message(_ id: String) -> MessageItem? { messages.first { $0.id == id } }
+
+    func reload() {
+        Task { await load() }
+    }
+
+    func insertOptimistic(_ item: MessageItem) {
+        optimistic.append(item)
+        messages.append(item)
+    }
+
+    func quote(of id: String) -> MessageItem.ReplyQuote? {
+        message(id).map { .init(messageID: id, sender: $0.sender, text: $0.text) }
+    }
+
+    private func load() async {
+        generation += 1
+        let mine = generation
+        let page = await backend.messages(conversationID: conversationID, limit: limit)
+        // A newer read started meanwhile: its answer wins.
+        guard mine == generation else { return }
+        // An optimistic bubble stays until the store has it.
+        let stored = Set(page.items.map(\.id))
+        optimistic.removeAll { stored.contains($0.id) }
+        let merged = page.items + optimistic
+        if messages != merged { messages = merged }
+        if hasEarlier != page.hasEarlier { hasEarlier = page.hasEarlier }
+        if !isLoaded { isLoaded = true }
+    }
+}

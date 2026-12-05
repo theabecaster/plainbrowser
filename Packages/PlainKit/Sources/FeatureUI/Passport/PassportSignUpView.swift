@@ -163,6 +163,14 @@ struct PassportSignUpView: View {
                 UIAccessibility.post(notification: .announcement, argument: "Code sent to \(sentTo)")
             }
         }
+        .onChange(of: flow.failure) { _, failure in
+            // Every failure is spoken: a VoiceOver user hears what happened and what to do.
+            if let line = failure?.line { UIAccessibility.post(notification: .announcement, argument: line) }
+        }
+        .onChange(of: flow.busy) { _, busy in
+            if busy == .code { UIAccessibility.post(notification: .announcement, argument: "Checking code") }
+            if busy == .email { UIAccessibility.post(notification: .announcement, argument: "Sending code") }
+        }
         .onDisappear { printTask?.cancel() }
     }
 
@@ -297,19 +305,16 @@ struct PassportSignUpView: View {
                 VStack(spacing: 2) {
                     Text("Enter the 6-digit code we sent to")
                         .foregroundStyle(Style.inkSecondary)
-                    HStack(spacing: Spacing.s) {
-                        Text(flow.sentTo ?? flow.emailText)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(Style.ink)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.8)
-                        Button("Change") { flow.changeEmail() }
-                            .fontWeight(.semibold)
-                            .foregroundStyle(Style.accent)
-                            .frame(minHeight: Metrics.tapTarget)
-                            .accessibilityLabel("Change Email")
-                            .accessibilityIdentifier("passportChangeEmail")
-                    }
+                    // The whole address, never shrunk: the place to spot a typo.
+                    Text(flow.sentTo ?? flow.emailText)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Style.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Change Email") { flow.changeEmail() }
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Style.accent)
+                        .frame(minHeight: Metrics.tapTarget)
+                        .accessibilityIdentifier("passportChangeEmail")
                 }
                 .font(.body)
                 .multilineTextAlignment(.center)
@@ -326,7 +331,9 @@ struct PassportSignUpView: View {
 
     private var codeLine: String {
         if let line = flow.failure?.line { return line }
-        return flow.codeResent ? "New code sent." : "No email? Check your spam folder, or resend the code."
+        return flow.codeResent
+            ? "New code sent. Use the code from the newest email."
+            : "No email? Check your spam folder, or resend the code."
     }
 
     private var profile: some View {
@@ -349,11 +356,18 @@ struct PassportSignUpView: View {
             .font(.system(.title3, design: .serif).weight(.semibold))
             .passportField(ring: handleRing)
             PassportLine(
-                text: flow.handleStatus.line ?? flow.failure?.line ?? "People you message see your name and username.",
+                text: flow.handleStatus.line ?? flow.failure?.line
+                    ?? (flow.handleText.isEmpty ? "Choose a username so friends can find you." : "People you message see your name and username."),
                 isProblem: flow.handleStatus.isUnavailable || flow.failure != nil
             )
-            .onTapGesture { if case .failed = flow.handleStatus { flow.retryHandleCheck() } }
             .accessibilityIdentifier("passportHandleLine")
+            if case .failed = flow.handleStatus {
+                Button("Try Again") { flow.retryHandleCheck() }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Style.accent)
+                    .frame(minHeight: Metrics.tapTarget)
+                    .accessibilityIdentifier("passportHandleRetry")
+            }
         }
     }
 
@@ -499,11 +513,12 @@ private struct OpenMailButton: View {
                 Button {
                     if apps.count == 1 { open(apps[0]) } else { choosing = true }
                 } label: {
-                    PassportButtonLabel(title: "Open Mail", systemImage: "envelope.open")
+                    // One app is named ("Open Gmail"); several are a choice.
+                    PassportButtonLabel(title: apps.count == 1 ? "Open \(apps[0].name)" : "Open Email App", systemImage: "envelope.open")
                 }
                 .passportSecondButton()
                 .accessibilityIdentifier("passportOpenMail")
-                .confirmationDialog("Open Mail", isPresented: $choosing, titleVisibility: .hidden) {
+                .confirmationDialog("Open Email App", isPresented: $choosing, titleVisibility: .hidden) {
                     ForEach(apps) { app in Button(app.name) { open(app) } }
                 }
             }
@@ -515,7 +530,11 @@ private struct OpenMailButton: View {
 
     private func open(_ app: EmailRules.MailApp) {
         Signposts.signposter.emitEvent(Signposts.passportOpenMail)
-        UIApplication.shared.open(app.url)
+        UIApplication.shared.open(app.url) { opened in
+            if !opened {
+                UIAccessibility.post(notification: .announcement, argument: "Couldn't open \(app.name). Open your email app to get the code.")
+            }
+        }
     }
 }
 
@@ -573,7 +592,7 @@ private struct HandleField: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        TextField("handle", text: $text)
+        TextField("username", text: $text)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .keyboardType(.asciiCapable)

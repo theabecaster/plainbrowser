@@ -197,7 +197,7 @@ final class RecordedMusic: PassportMusic {
         service.script.nextFailure = .offline
         await offline.continueWithApple()
         #expect(offline.failure == .offline)
-        #expect(offline.failure?.line == "You're offline.")
+        #expect(offline.failure?.line == "You're offline. Check your connection, then try again.")
         let online = flow()
         service.script.nextFailure = .offline
         await online.continueWithApple()

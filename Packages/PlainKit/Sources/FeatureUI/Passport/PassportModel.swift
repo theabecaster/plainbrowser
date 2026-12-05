@@ -90,13 +90,13 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
     /// The one line shown where it happened; nil shows nothing.
     public var line: String? {
         switch self {
-        case .offline: "You're offline."
+        case .offline: "You're offline. Check your connection, then try again."
         case .unreachable: "Messages can't be reached right now."
         case .rateLimited: "Too many tries. Try again in a few minutes."
         case .signIn, .reauthRequired, .notAllowed, .notFound: "Couldn't sign in. Try again."
         case .signUpsClosed: "New accounts are paused for now."
         case .emailInvalid: "Enter a full email address, like name@example.com."
-        case .codeWrong: "That code doesn't match. Enter the 6-digit code from the email."
+        case .codeWrong: "That code doesn't match. Check the newest email from Plain and try again."
         case .codeExpired: "That code has expired. Tap Resend Code for a new one."
         case .codeNotSent: "We couldn't send your code. Try again in a moment."
         case .banned: "This account can't use Messages."

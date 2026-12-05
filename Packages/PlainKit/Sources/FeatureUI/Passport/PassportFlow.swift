@@ -199,7 +199,7 @@ public final class PassportFlow {
 
     /// The offer's own line: the session ended, or what Messages is.
     public var offerLine: String {
-        service.account == .signInAgain ? "Sign in again to get your messages." : "Message friends who use Plain."
+        service.account == .signInAgain ? "Sign in again to use Messages." : "Message friends who use Plain."
     }
 
     public var canUseDevelopmentSignIn: Bool { service.allowsDevelopmentSignIn }
@@ -277,7 +277,8 @@ public final class PassportFlow {
 
     /// The code field: digits only, at most 6. The sixth digit sends it.
     public func setCodeText(_ typed: String) {
-        let digits = String(typed.filter(\.isASCII).filter(\.isNumber).prefix(6))
+        // A code pasted over a full field lands after the old digits: the newest six count.
+        let digits = String(typed.filter(\.isASCII).filter(\.isNumber).suffix(6))
         guard digits != codeText else { return }
         codeText = digits
         codeResent = false

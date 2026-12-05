@@ -30,17 +30,20 @@ slow network, may use VoiceOver or large text, and may be holding the phone in o
 
 Where: the Messages chip's sheet, and the intro's Messages step.
 
-- Title: **Messages**
-- Line: **Message friends who use Plain.**
-- Small line with a lock: **Only you and your friends can read them.**
-- **Continue with Apple** (Apple's own button, full width)
-- **Continue with Email** (full width, the same height, a bordered button: an equal choice, not
-  a fallback)
+- Title: **Messages**, with a small lock line: **Only you and your friends can read them.**
+- **Continue with Apple**: Apple's own button (`ASAuthorizationAppleIDButton`, type `.continue`),
+  full width, the one main action. No words around it that make it read as sign-up only: it
+  signs in and signs up alike.
+- **Continue with Email**: under it, a quieter text button with an envelope (owner, 2026-12-05).
+- One line under both: **Message friends who use Plain.** (or, after the server ended the
+  session, **Sign in again to get your messages.**). A failure takes this line's place.
 - In the intro only: **Not Now**
 
-Continue with Apple raises Apple's sheet (name only, never the email). Then a new account goes to
-screen 3, a returning one closes the sheet and opens Messages. Continue with Email goes to
-screen 2.
+Continue with Apple raises Apple's sheet (name only, never the email). A cancel there returns
+calmly to this screen: no line, no haptic. Then a new account goes to screen 3 with whatever
+Apple gave (Plain asks for the name only, never the email; with no name, Name stays empty and optional); a returning one
+closes the sheet and opens Messages.
+Continue with Email goes to screen 2.
 
 ### 2. Email (only after Continue with Email)
 
@@ -51,9 +54,16 @@ Step A, one field:
 - Button: **Send Code** (on only when the text looks like an email)
 - Line under it: **We'll email you a 6-digit code. No password needed.**
 
-Step B, same screen, the field becomes the code:
+Under the field, a likely typo in a common provider's domain offers its fix: **Did you mean
+ana@gmail.com?** (one tap). Never for a domain that is real (mail.com, uol.com...).
 
-- Line: **Enter the code we sent to ana@example.com.**
+Step B, **Check Your Email**, same screen:
+
+- Line: **Enter the 6-digit code we sent to** / **ana@example.com** **Change**
+- **Open Mail**: the mail apps on this phone (Mail, Gmail, Outlook, Spark, Yahoo Mail, Proton
+  Mail, Fastmail, each listed in `LSApplicationQueriesSchemes` so `canOpenURL` can see it). One
+  app opens at once; several are offered in a menu; none hides the button. Coming back to Plain
+  finds this step waiting, with iOS's "From Mail" code above the keyboard.
 - Field: 6 digits (number pad, one-time-code autofill from Mail). Six digits sign in at once
   ("Checking code" is announced; a second submit is ignored). **Continue** is there too, for
   VoiceOver and paste. After a failure the digits stay, selected, to fix.
@@ -153,6 +163,32 @@ goes and the field and button stay visible. Checked on every screen of docs/devi
   messages-auth.md §4A and messages-api.md.
 - Open sign-up: no invite gate (decisions, 2026-12-05).
 
+## Research (2026-12-05)
+
+- **AutoFill from Mail.** iOS 17 and later offer a code received in Mail above the keyboard in
+  one-time-code fields, as they do for Messages ("From Mail"). The field needs
+  `textContentType(.oneTimeCode)`; the code should lead the subject and the first line.
+  Sources: Apple Developer Forums, "Autofill verification codes received in Mail"
+  (https://developer.apple.com/forums/thread/738690); Cult of Mac, "iOS 17 autofill
+  verification codes" (https://www.cultofmac.com/819421/ios-17-autofill-verification-codes-safari-mail-app/).
+- **Domain-bound codes.** Apple: "The last line of your message needs your DNS domain name,
+  prefixed by an at sign (@), and the one-time code, prefixed by a hash symbol (#)", and AutoFill
+  suggests it in an app "if the bound domain in the message is one of the app's associated
+  domains" (https://developer.apple.com/documentation/security/enabling-autofill-for-domain-bound-sms-codes).
+  The format is written for SMS; Plain's email ends with the same line (`@plainbrowser.com
+  #123456`, `dev.plainbrowser.com` on dev), which matches the apps' `webcredentials` domains and
+  costs nothing where Mail ignores it. One-time codes overview:
+  https://developer.apple.com/documentation/security/one-time-codes.
+- **Sign in with Apple.** Apple's HIG asks that the Apple button be no less prominent than other
+  sign-in options and use Apple's titles ("Continue with Apple"); the name comes only on the
+  first authorization, so the app keeps what it got and never asks Apple for more than it needs
+  (https://developer.apple.com/design/human-interface-guidelines/sign-in-with-apple). Plain uses
+  Apple's own button as the main action and email under it, quieter.
+- **Email-code sign-in in other apps.** Slack: "enter your email address and click Sign in with
+  email; Check your email for a confirmation code from Slack and enter it"
+  (https://slack.com/help/articles/212681477); common advice when it does not arrive is the spam
+  folder, which Plain's code step says.
+
 ## Review
 
 Codex UX review (2026-12-05, one round, as a first-time non-technical user, a VoiceOver user, a
@@ -163,3 +199,15 @@ weight for email; VoiceOver focus and spoken states; errors that name the next s
 a line on Start asking returning users to pick the same method (it adds words for everyone;
 the sign-in-again line covers the returning case), Contact Support and Update buttons on the
 banned and update lines (out of this flow's scope).
+
+Codex UX review, round 2 (2026-12-05, the Apple path, Check Your Email and Open Mail). Taken:
+"Sign in again to use Messages." (history stays on the old phone); every failure and "Checking
+code" spoken to VoiceOver; the whole address shown, never shrunk, with Change Email under it;
+"New code sent. Use the code from the newest email." and a wrong-code line that points at the
+newest email; "You're offline. Check your connection, then try again."; a real Try Again button
+for a failed username check; Open Mail named for the one app ("Open Gmail") or "Open Email App";
+a pasted code replaces the old digits; "username" in the field and "Choose a username so friends
+can find you." when it is empty. Not taken: a "Used Messages before? Continue the same way"
+line (more words for everyone; linking the two ways in is phase 2), keeping the code step across
+a relaunch (the draft lives while Plain runs; after a relaunch Send Code again is one tap),
+Update and support buttons on the stopped lines (outside this flow).

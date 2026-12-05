@@ -240,7 +240,10 @@ enum SiteCommentsWording {
     }
 
     /// The same for VoiceOver: "4 hours ago".
+    /// The server's clock can run a little ahead of the phone's: a fresh comment says "now", as
+    /// it reads, never "in 0 seconds".
     static func spokenAge(of date: Date, now: Date) -> String {
+        if now.timeIntervalSince(date) < 60 { return String(localized: "now") }
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
         return formatter.localizedString(for: date, relativeTo: now)

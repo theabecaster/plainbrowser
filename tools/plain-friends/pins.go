@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -99,7 +100,67 @@ func (f *Friend) deviceKey(ctx context.Context, account, device proto.ID) ([]byt
 	if k, ok := f.st.Keys[account.String()+"/"+device.String()]; ok {
 		return k, nil
 	}
+	// A device of an earlier list (a commit's actor that has since left,
+	// protocol §10 rule 1): walk the account's chain from version 1.
+	if err := f.learnHistory(ctx, account); err != nil {
+		return nil, err
+	}
+	if k, ok := f.st.Keys[account.String()+"/"+device.String()]; ok {
+		return k, nil
+	}
 	return nil, errors.New("unverified: device not in the list")
+}
+
+// learnHistory verifies an account's list chain from version 1, link by
+// link (each list under its own key; a key change is a replacement), and
+// remembers every device it held. It does not move the pin.
+func (f *Friend) learnHistory(ctx context.Context, account proto.ID) error {
+	var lists []proto.SignedList
+	for after := uint64(0); ; {
+		page, err := f.c.History(ctx, account, after)
+		if err != nil {
+			return err
+		}
+		if len(page) == 0 {
+			break
+		}
+		lists = append(lists, page...)
+		l, err := page[len(page)-1].Open()
+		if err != nil {
+			return err
+		}
+		after = l.Version
+		if len(page) < 100 {
+			break
+		}
+	}
+	if len(lists) == 0 {
+		return errors.New("unverified: no list history")
+	}
+	walk, err := proto.NewPin(lists[0])
+	if err != nil {
+		return err
+	}
+	if walk.Parsed.Version != 1 || walk.Parsed.AccountID != account {
+		return errors.New("unverified: history does not start at version 1")
+	}
+	f.remember(account, walk.Parsed)
+	for _, l := range lists[1:] {
+		err := walk.Accept(l)
+		if errors.Is(err, proto.ErrKey) {
+			// A replacement links by prev_hash under the new key (§6).
+			next, oerr := l.Open()
+			if oerr != nil || next.Version != walk.Parsed.Version+1 || !bytes.Equal(next.PrevHash, walk.List.Hash()) {
+				return errors.New("unverified: history does not link")
+			}
+			err = walk.Replace(l)
+		}
+		if err != nil {
+			return err
+		}
+		f.remember(account, walk.Parsed)
+	}
+	return nil
 }
 
 // recipients are the current, non-dormant devices of an account, each

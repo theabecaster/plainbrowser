@@ -100,6 +100,7 @@ func (f *Friend) publishIdentity(ctx context.Context) error {
 	pin, _ := proto.NewPin(signed)
 	f.st.Pins[f.st.AccountID] = pin
 	f.st.Bound = true
+	f.markUploaded()
 	f.logf("published identity, device %s", f.st.DeviceID)
 	return f.st.save()
 }
@@ -144,6 +145,7 @@ func (f *Friend) enroll(ctx context.Context, cur proto.SignedList) error {
 	}
 	f.st.Pins[f.st.AccountID] = pin
 	f.st.Bound = true
+	f.markUploaded()
 	f.logf("enrolled device %s (list v%d)", f.st.DeviceID, next.Version)
 	return f.st.save()
 }
@@ -152,6 +154,7 @@ func (f *Friend) newDevice() {
 	f.st.DeviceID = proto.NewV4()
 	f.st.DeviceKeySeed = seed()
 	f.st.Prekeys = nil
+	f.st.LastQ = 0 // a new device has a new queue, numbered from 1
 }
 
 // makePrekeys signs n more consecutive 7-day windows after the last one
@@ -172,14 +175,17 @@ func (f *Friend) makePrekeys(n int) ([]proto.SignedPrekey, error) {
 			NotBefore: start, NotAfter: start + proto.PrekeyWindow}
 		pk := p.Encode()
 		out = append(out, proto.SignedPrekey{PK: pk, Sig: ed25519.Sign(f.st.deviceKey(), pk)})
-		f.st.Prekeys = append(f.st.Prekeys, Prekey{ID: proto.PrekeyID(pub), Priv: priv.Bytes(), NotBefore: p.NotBefore, NotAfter: p.NotAfter})
+		f.st.Prekeys = append(f.st.Prekeys, Prekey{ID: proto.PrekeyID(pub), Priv: priv.Bytes(), NotBefore: p.NotBefore, NotAfter: p.NotAfter,
+			Signed: out[len(out)-1]})
 		start = p.NotAfter
 	}
 	return out, nil
 }
 
 // topUp keeps 5 windows ahead (protocol §7 rule 1) and deletes private
-// prekeys past the hard limit (rule 6).
+// prekeys past the hard limit (rule 6). A window whose upload had no
+// answer is sent again with the same bytes (identical prekeys are a no-op
+// on the server).
 func (f *Friend) topUp(ctx context.Context) error {
 	now := uint64(time.Now().UnixMilli())
 	keep := f.st.Prekeys[:0]
@@ -194,21 +200,41 @@ func (f *Friend) topUp(ctx context.Context) error {
 		}
 	}
 	f.st.Prekeys = keep
-	if ahead >= prekeyWindowsAhead {
-		return nil
+	if ahead < prekeyWindowsAhead {
+		if _, err := f.makePrekeys(prekeyWindowsAhead - ahead); err != nil {
+			return err
+		}
+		if err := f.st.save(); err != nil {
+			return err
+		}
 	}
-	pks, err := f.makePrekeys(prekeyWindowsAhead - ahead)
-	if err != nil {
-		return err
+	var pending []proto.SignedPrekey
+	var idx []int
+	for i, p := range f.st.Prekeys {
+		if !p.Uploaded && p.Signed.PK != nil && p.NotAfter > now {
+			pending = append(pending, p.Signed)
+			idx = append(idx, i)
+		}
 	}
-	if err := f.st.save(); err != nil {
-		return err
+	for len(pending) > 0 {
+		n := min(len(pending), 10)
+		if err := f.c.UploadPrekeys(ctx, pending[:n]); err != nil {
+			return fmt.Errorf("upload prekeys: %w", err)
+		}
+		for _, i := range idx[:n] {
+			f.st.Prekeys[i].Uploaded = true
+		}
+		f.logf("uploaded %d prekeys", n)
+		pending, idx = pending[n:], idx[n:]
 	}
-	if err := f.c.UploadPrekeys(ctx, pks); err != nil {
-		return fmt.Errorf("upload prekeys: %w", err)
+	return f.st.save()
+}
+
+// markUploaded records that enrollment published every held prekey.
+func (f *Friend) markUploaded() {
+	for i := range f.st.Prekeys {
+		f.st.Prekeys[i].Uploaded = true
 	}
-	f.logf("uploaded %d prekeys", len(pks))
-	return nil
 }
 
 func (f *Friend) prekeyPriv(id proto.ID) []byte {

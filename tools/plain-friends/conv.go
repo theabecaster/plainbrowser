@@ -25,7 +25,7 @@ func (f *Friend) conv(id proto.ID) *ConvState {
 // applyCommit validates one commit against the receive chain (protocol
 // §10): bootstrap from version 1 when the chain is empty, gaps filled by
 // fetching, the actor's signature checked, the table rules applied.
-func (f *Friend) applyCommit(ctx context.Context, convID proto.ID, cb, sig []byte) error {
+func (f *Friend) applyCommit(ctx context.Context, convID proto.ID, cb, sig []byte, seq int64) error {
 	c, err := proto.ParseCommit(cb)
 	if err != nil {
 		return err
@@ -37,10 +37,13 @@ func (f *Friend) applyCommit(ctx context.Context, convID proto.ID, cb, sig []byt
 	hash := proto.CommitHash(cb, sig)
 	if s := cs.At(c.NewVersion); s != nil {
 		if bytes.Equal(s.Hash, hash) {
+			if seq != 0 && cs.Seqs[c.NewVersion-1] == 0 {
+				cs.Seqs[c.NewVersion-1] = seq
+			}
 			return nil // already in the chain
 		}
 		if c.Kind == proto.KindDM && c.Op == proto.OpCreate {
-			cs.Chain = nil // rule 9: a DM's create commit may be replaced
+			cs.Chain, cs.Seqs = nil, nil // rule 9: a DM's create commit may be replaced
 		} else {
 			return errors.New("membership_fork")
 		}
@@ -66,6 +69,7 @@ func (f *Friend) applyCommit(ctx context.Context, convID proto.ID, cb, sig []byt
 		return err
 	}
 	cs.Chain = append(cs.Chain, *next)
+	cs.Seqs = append(cs.Seqs, seq)
 	cs.Kind, cs.Members = next.Kind, next.Members
 	return nil
 }
@@ -77,7 +81,7 @@ func (f *Friend) fetchCommits(ctx context.Context, conv proto.ID, after, through
 		return err
 	}
 	for _, e := range list {
-		if err := f.applyCommit(ctx, conv, e.Commit, e.Sig); err != nil {
+		if err := f.applyCommit(ctx, conv, e.Commit, e.Sig, e.Seq); err != nil {
 			return err
 		}
 	}
@@ -135,7 +139,7 @@ func (f *Friend) catchUp(ctx context.Context, conv proto.ID, err error) error {
 		json.Unmarshal(e.Body, &body)
 	}
 	for _, c := range body.Commits {
-		if err := f.applyCommit(ctx, conv, c.Commit, c.Sig); err != nil {
+		if err := f.applyCommit(ctx, conv, c.Commit, c.Sig, c.Seq); err != nil {
 			return err
 		}
 	}
@@ -247,17 +251,19 @@ func (f *Friend) createGroup(ctx context.Context, name string, others []proto.ID
 	if err != nil {
 		return id, err
 	}
-	cs.Chain, cs.Kind, cs.Members, cs.Accepted = []proto.State{*next}, next.Kind, next.Members, true
+	cs.Chain, cs.Seqs, cs.Kind, cs.Members, cs.Accepted = []proto.State{*next}, []int64{0}, next.Kind, next.Members, true
 	meta, _ := json.Marshal(map[string]any{"t": "group_meta", "commit": proto.B64(next.Hash), "name": name})
-	b, err := f.seal(ctx, cs, proto.NewV7(time.Now()), Send{Conv: id, Body: meta, Class: proto.ClassControl})
+	b, err := f.seal(ctx, cs, proto.NewV7(time.Now()), Send{Conv: id, Body: meta, Class: proto.ClassControl, SelfCopy: true})
 	if err != nil {
 		delete(f.st.Convs, id)
 		return id, err
 	}
-	if _, err := f.c.PostCommit(ctx, id, cb, sig, b); err != nil {
+	seq, err := f.c.PostCommit(ctx, id, cb, sig, b)
+	if err != nil {
 		delete(f.st.Convs, id)
 		return id, err
 	}
+	cs.Seqs[0] = seq
 	return id, nil
 }
 
@@ -275,7 +281,8 @@ func (f *Friend) createDM(ctx context.Context, other proto.ID) (proto.ID, error)
 		return id, err
 	}
 	cs := f.conv(id)
-	cs.Chain, cs.Kind, cs.Members = []proto.State{*next}, next.Kind, next.Members
-	_, err = f.c.PostCommit(ctx, id, cb, sig, nil)
+	cs.Chain, cs.Seqs, cs.Kind, cs.Members = []proto.State{*next}, []int64{0}, next.Kind, next.Members
+	seq, err := f.c.PostCommit(ctx, id, cb, sig, nil)
+	cs.Seqs[0] = seq
 	return id, err
 }

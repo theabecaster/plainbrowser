@@ -37,9 +37,20 @@ func (f *Friend) process(ctx context.Context, r api.Row) error {
 		}
 		f.onEnvelope(ctx, in)
 	case "commit":
-		if err := f.applyCommit(ctx, r.ConversationID, r.Commit, r.Sig); err != nil {
+		cs := f.conv(r.ConversationID)
+		if r.Seq <= cs.LastSeq {
+			// Only a commit already in the chain may come again (a
+			// returning device gets the head commit at enrollment).
+			if c, err := proto.ParseCommit(r.Commit); err != nil || cs.At(c.NewVersion) == nil ||
+				!bytes.Equal(cs.At(c.NewVersion).Hash, proto.CommitHash(r.Commit, r.Sig)) {
+				return skip("malformed: seq does not increase")
+			}
+			return nil
+		}
+		if err := f.applyCommit(ctx, r.ConversationID, r.Commit, r.Sig, r.Seq); err != nil {
 			return err
 		}
+		cs.LastSeq = r.Seq
 		f.onCommit(ctx, rowCommit{conv: r.ConversationID, commit: r.Commit})
 	case "device_list":
 		if r.List != nil {
@@ -106,6 +117,9 @@ func (f *Friend) open(ctx context.Context, r api.Row) (*Incoming, error) {
 		return nil, skip("malformed: self from another account")
 	}
 	cs := f.conv(h.ConversationID)
+	if r.Seq <= cs.LastSeq {
+		return nil, skip("malformed: seq does not increase")
+	}
 	if head := cs.Head(); head == nil || head.Version < h.MembershipVersion {
 		var after uint64
 		if head != nil {
@@ -118,6 +132,10 @@ func (f *Friend) open(ctx context.Context, r api.Row) (*Incoming, error) {
 			return nil, skip("not_member: " + err.Error())
 		}
 	}
+	// The version that covers the row's seq (protocol §10 rule 3).
+	if v := cs.Covering(r.Seq); v != 0 && v != h.MembershipVersion {
+		return nil, skip("not_member: not the covering version")
+	}
 	at := cs.At(h.MembershipVersion)
 	if at == nil || !bytes.Equal(at.Hash, h.MembershipHash) {
 		return nil, skip("membership_fork")
@@ -125,10 +143,14 @@ func (f *Friend) open(ctx context.Context, r api.Row) (*Incoming, error) {
 	if !at.IsMember(h.SenderAccount) {
 		return nil, skip("not_member")
 	}
-	f.st.Replay[rk] = int64(now)
-	if r.Seq > cs.LastSeq {
-		cs.LastSeq = r.Seq
+	if err := checkBody(class, h.Notify, body); err != nil {
+		return nil, skip("malformed: " + err.Error())
 	}
+	if body.T == "group_meta" && !bytes.Equal(body.Commit, h.MembershipHash) {
+		return nil, skip("malformed: group_meta names another commit")
+	}
+	f.st.Replay[rk] = int64(now)
+	cs.LastSeq = r.Seq
 	return &Incoming{Row: r, Header: h, Body: body}, nil
 }
 

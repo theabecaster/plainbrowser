@@ -126,6 +126,9 @@ func readHeader(r *Reader) *Header {
 	}
 	h.BodyLen = r.U32()
 	h.BodyHash = r.Hash()
+	if h.BodyLen < 1 || h.BodyLen > MaxResendBody {
+		r.Fail()
+	}
 	if h.Class < ClassMessage || h.Class > ClassEphemeral || h.Notify > NotifyRetract {
 		r.Fail()
 	}

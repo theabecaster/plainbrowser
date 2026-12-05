@@ -129,6 +129,31 @@ func TestE2E(t *testing.T) {
 		}
 		time.Sleep(time.Second)
 	}
+	// The person's session ends; it signs in again as a returning device
+	// (protocol §5) and still gets answers.
+	if err := me.c.SignOut(ctx); err != nil {
+		t.Fatal("sign-out:", err)
+	}
+	me.dropDeadSession(&api.Error{Status: 401, Code: "session_invalid"})
+	if err := me.ready(ctx); err != nil {
+		t.Fatal("return:", err)
+	}
+	mu.Lock()
+	before := got["text"]
+	mu.Unlock()
+	if _, _, err := me.sayText(ctx, dm, "back again", nil); err != nil {
+		t.Fatal("say after return:", err)
+	}
+	returned := false
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end) && !returned; time.Sleep(time.Second) {
+		me.poll(ctx)
+		mu.Lock()
+		returned = got["text"] > before
+		mu.Unlock()
+	}
+	if !returned {
+		t.Error("no answer after the person returned as a new device")
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	t.Logf("received: %v, conversations: %d", got, len(convs))

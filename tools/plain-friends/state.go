@@ -18,6 +18,8 @@ type Prekey struct {
 	Priv      []byte
 	NotBefore uint64
 	NotAfter  uint64
+	Signed    proto.SignedPrekey
+	Uploaded  bool
 }
 
 // ConvState is what a friend knows of one conversation: its membership
@@ -25,6 +27,7 @@ type Prekey struct {
 type ConvState struct {
 	Kind     uint8
 	Chain    []proto.State // versions 1..head, in order
+	Seqs     []int64       // the conversation seq of each commit in Chain (0: not yet known)
 	Members  []proto.Member
 	Accepted bool
 	Profiled bool // our profile body was sent here
@@ -51,6 +54,18 @@ func (c *ConvState) Head() *proto.State {
 		return nil
 	}
 	return &c.Chain[len(c.Chain)-1]
+}
+
+// Covering is the version whose commit seq is the highest below seq
+// (protocol §10 "covers"), or 0 when none is known.
+func (c *ConvState) Covering(seq int64) uint64 {
+	var v uint64
+	for i, s := range c.Seqs {
+		if s != 0 && s < seq {
+			v = uint64(i + 1)
+		}
+	}
+	return v
 }
 
 // At is the state at version v, or nil.

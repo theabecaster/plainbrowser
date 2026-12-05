@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,16 +36,19 @@ func (e *Error) Error() string { return fmt.Sprintf("%d %s", e.Status, e.Code) }
 // Transient reports whether a retry later may succeed: no answer, 5xx,
 // 429, or 409 idempotency_in_progress.
 func Transient(err error) bool {
-	e, ok := err.(*Error)
-	if !ok {
-		return err != nil
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Status >= 500 || e.Status == 429 || e.Code == "idempotency_in_progress"
 	}
-	return e.Status >= 500 || e.Status == 429 || e.Code == "idempotency_in_progress"
+	// No answer: a network failure or a timeout.
+	var ue *url.Error
+	return errors.As(err, &ue)
 }
 
 // Code is the error code of err, or "".
 func Code(err error) string {
-	if e, ok := err.(*Error); ok {
+	var e *Error
+	if errors.As(err, &e) {
 		return e.Code
 	}
 	return ""
@@ -317,4 +321,9 @@ func (c *Client) Read(ctx context.Context, conv proto.ID, seq int64) error {
 // SetHandle is PUT /v1/account/handle.
 func (c *Client) SetHandle(ctx context.Context, handle string) error {
 	return c.do(ctx, "PUT", "/v1/account/handle", map[string]string{"handle": handle}, nil, false)
+}
+
+// SignOut is POST /v1/auth/sign-out.
+func (c *Client) SignOut(ctx context.Context) error {
+	return c.do(ctx, "POST", "/v1/auth/sign-out", map[string]any{}, nil, false)
 }

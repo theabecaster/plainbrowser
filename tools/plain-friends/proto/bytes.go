@@ -46,9 +46,11 @@ type Reader struct {
 func NewReader(b []byte) *Reader { return &Reader{b: b} }
 
 func (r *Reader) take(n int) []byte {
-	if r.bad || len(r.b) < n {
+	if r.bad || n < 0 || len(r.b) < n {
 		r.bad = true
-		return make([]byte, n)
+		// Never allocate what the input does not hold: callers read at
+		// most 32 bytes of a failed field.
+		return make([]byte, min(max(n, 0), 64))
 	}
 	out := r.b[:n]
 	r.b = r.b[n:]
@@ -60,15 +62,21 @@ func (r *Reader) Label(s string) {
 		r.bad = true
 	}
 }
-func (r *Reader) U8() uint8          { return r.take(1)[0] }
-func (r *Reader) U16() uint16        { return binary.BigEndian.Uint16(r.take(2)) }
-func (r *Reader) U32() uint32        { return binary.BigEndian.Uint32(r.take(4)) }
-func (r *Reader) U64() uint64        { return binary.BigEndian.Uint64(r.take(8)) }
-func (r *Reader) ID() (v ID)         { copy(v[:], r.take(16)); return }
-func (r *Reader) Key() []byte        { return append([]byte(nil), r.take(32)...) }
-func (r *Reader) Hash() []byte       { return append([]byte(nil), r.take(32)...) }
-func (r *Reader) Bytes(n int) []byte { return append([]byte(nil), r.take(n)...) }
-func (r *Reader) Fail()              { r.bad = true }
+func (r *Reader) U8() uint8    { return r.take(1)[0] }
+func (r *Reader) U16() uint16  { return binary.BigEndian.Uint16(r.take(2)) }
+func (r *Reader) U32() uint32  { return binary.BigEndian.Uint32(r.take(4)) }
+func (r *Reader) U64() uint64  { return binary.BigEndian.Uint64(r.take(8)) }
+func (r *Reader) ID() (v ID)   { copy(v[:], r.take(16)); return }
+func (r *Reader) Key() []byte  { return append([]byte(nil), r.take(32)...) }
+func (r *Reader) Hash() []byte { return append([]byte(nil), r.take(32)...) }
+func (r *Reader) Bytes(n int) []byte {
+	b := r.take(n)
+	if r.bad {
+		return nil
+	}
+	return append([]byte(nil), b...)
+}
+func (r *Reader) Fail() { r.bad = true }
 
 // Done reports ErrMalformed for any earlier failure or trailing bytes.
 func (r *Reader) Done() error {

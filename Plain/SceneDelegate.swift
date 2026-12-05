@@ -184,6 +184,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var updateIntroWindow: UIWindow?
     var updateIntroController: IntroViewController?
     var replayObserver: (any NSObjectProtocol)?
+    var showedUpdateIntro = false
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
@@ -211,6 +212,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // one gives way (docs/research/update-intro.md §3.4, "Any scene's command ends it").
         if newWindowRequest != nil || !options.urlContexts.isEmpty || !options.userActivities.isEmpty {
             UpdateIntroAttempt.shared.commandArrived()
+            IntroMusic.commandArrived()
         }
         // A window an isolated test run asks for is marked, so the owner never sees it.
         SceneState.sessionDidConnect(session, isNewWindow: newWindowRequest != nil)
@@ -471,6 +473,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private func receiveBrowserData(_ activity: NSUserActivity, in scene: UIScene) -> Bool {
         guard let token = Self.importToken(in: activity) else { return false }
         UpdateIntroAttempt.shared.commandArrived()
+        IntroMusic.commandArrived()
         launchSplash?.end()
         if let browser, browser.viewIfLoaded?.window != nil {
             browser.receiveBrowserData(token: token)
@@ -601,7 +604,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// Intents wait in the inbox for the next window.
     func sceneDidDisconnect(_ scene: UIScene) {
         launchSplash?.sceneDidLeave()
-        if showedIntro { IntroMusic.introSceneDisconnected() }
+        if showedIntro || showedUpdateIntro { IntroMusic.introSceneDisconnected() }
         UpdateIntroAttempt.shared.sceneDisconnected(self)
         if let replayObserver { NotificationCenter.default.removeObserver(replayObserver) }
         CommandInbox.shared.handler = nil

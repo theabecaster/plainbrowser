@@ -72,6 +72,8 @@ extension SceneDelegate: UpdateIntroHost {
         TestIsolationMarker.install(in: introWindow)
         updateIntroWindow = introWindow
         updateIntroController = controller
+        // Its music (and the ending's ring) is this scene's to cut if the scene goes.
+        showedUpdateIntro = true
     }
 
     func dismissUpdateIntro(_ reason: UpdateIntroCloseReason, restoreFocus: Bool, generation: Int) {
@@ -92,7 +94,8 @@ extension SceneDelegate: UpdateIntroHost {
         // Focus first, at the dissolve's start, so the keyboard rises under it.
         window?.makeKey()
         if restoreFocus { browser?.restoreLaunchSearchFocus() }
-        releaseUpdateIntroHold(reload: restoreFocus)
+        // A field still focused (typing reached it, say) gets its keyboard back either way.
+        releaseUpdateIntroHold(reload: true)
         controller.dissolve { [weak self] in
             self?.removeUpdateIntroWindow(introWindow)
             UpdateIntroAttempt.shared.closed(generation: generation)

@@ -74,7 +74,8 @@ public protocol UpdateIntroHost: AnyObject {
     /// Step 7: builds the intro's window and makes it key and visible.
     func presentUpdateIntro(_ intro: UpdateIntro, generation: Int)
     /// Takes the window down: an ordinary close dissolves it (focus first, when `restoreFocus`), a
-    /// command or a disconnection removes it at once. Releases the hold, and calls
+    /// command or a disconnection removes it at once. Releases the hold (reloading the keyboard
+    /// unless the close is abrupt), and calls
     /// `UpdateIntroAttempt.closed(generation:)` once the window is gone.
     func dismissUpdateIntro(_ reason: UpdateIntroCloseReason, restoreFocus: Bool, generation: Int)
 }
@@ -178,8 +179,8 @@ public final class UpdateIntroAttempt {
         NotificationCenter.default.post(name: DefaultBrowserPrompts.changed, object: nil)
     }
 
-    /// The one exit from `pending`: idempotent. The hold goes; the keyboard comes back only when
-    /// the launch search is unchanged and nothing else (a command, the scene leaving) is the change.
+    /// The one exit from `pending`: idempotent. The hold goes; a still-focused field gets its
+    /// keyboard back unless a command (its page) or the scene leaving is the change.
     public func abandon(_ reason: String) {
         guard phase == .pending else { return }
         phase = .abandoned
@@ -189,7 +190,7 @@ public final class UpdateIntroAttempt {
         Signposts.signposter.emitEvent(Signposts.updateIntroDecide, "\(id, privacy: .public) \(reason, privacy: .public)")
         guard let host else { return }
         let abrupt = reason == "command" || reason == "disconnected"
-        host.releaseUpdateIntroHold(reload: !abrupt && host.updateIntroSearchUnchanged)
+        host.releaseUpdateIntroHold(reload: !abrupt)
     }
 
     /// A shown intro closes: the first call moves it to `closing`; a later one can only make it

@@ -286,12 +286,16 @@ private final class FakeHost: UpdateIntroHost {
         }
     }
 
-    /// The keyboard comes back on an abandon only when the search is as it was.
-    @Test func abandonRestoresOnlyAnUnchangedSearch() {
+    /// An abandon gives a still-focused field its keyboard back, typed into or not; only a
+    /// command or the scene leaving keeps it down.
+    @Test func abandonReloadsUnlessAbrupt() {
         let (attempt, host, _) = pending(override: .show)
         host.searchUnchanged = false
         attempt.splashEnded("skipped")
-        #expect(host.releases == [false])
+        #expect(host.releases == [true])
+        let (gone, goneHost, _) = pending(override: .show)
+        gone.sceneDisconnected(goneHost)
+        #expect(goneHost.releases == [false])
     }
 
     @Test func commands() {

@@ -8434,6 +8434,41 @@ page. What was decided where the spec is silent:
   keep growing, as Settings' row icons do (ui-reference, the grids' rule).
 
 
+## Messages design pass: one look across every surface (2026-12-05, msg-design-pass)
+
+Fresh captures of the integrated Messages (list, conversation, composer, group and Info, Send in
+Plain, the post frame, Passport, safety, Site Comments, the intro's step and the update intro) on
+the iPhone 17 light and dark, an SE at accessibility XL text and the Duo's outer and inner
+screens, read together and reviewed by Codex for consistency. What changed, all in shared
+tokens or components:
+
+- **One title type.** A conversation's name in its header is New York at the headline size
+  (`MessagesDesign.titleFont`), as the list's "Messages" and every sheet's title; it was a small
+  sans semibold, so the person read as a caption, not the screen's title.
+- **One avatar.** The initial is New York semibold everywhere (`MessagesDesign.avatarInitialFont`;
+  Plain's monogram, as a site without an icon), and the Passport's friends (requests, a scan) get
+  the same wash Messages gives them (`avatarTint(forAccount:)`). The user's own profile keeps the
+  neutral fill with its edge: Passport has no account id for it.
+- **One main button.** The empty list's Add a Friend, the Passport offer's Use a Passkey and the
+  post fallback's Open in <platform> are the Passport's main button (Lagoon a step deeper,
+  headline type, a capsule). The Passport offer uses Apple's own Continue with Apple control, as
+  the intro's Messages step does: the two places offer the same two ways in with the same looks
+  (before: ink + gray in Passport, black + Lagoon in the intro).
+- **The intro's sample bubbles are the product's**: the user's in ink, the friend's a paper card
+  with its hairline, the conversation's radius and insets (`MessagesDesign`). They were Lagoon and
+  white, a look Messages does not have.
+- **The list's search field is the sheets' flat capsule** (`SheetSearchRow` in UIKit), not the
+  system's lifted glass field no other Plain sheet shows.
+- **Two pinned conversations sit together**, each at a third of the width and centered, not at the
+  screen's two ends.
+- **Destructive rows are red on paper**: Info's Leave Group and Delete Conversation and a
+  request's Delete set `Style.destructive`, as the Passport's Delete Account and Settings' Clear
+  History and Data do (the paper sheet's ink otherwise takes the role's red).
+- **Title Case labels**: "2 Requests", "Send To".
+- **Send has a 44 pt target** around its 30 pt circle (`ChatSendButton`).
+- **Large text**: paper under the Passport sign-up's buttons, so the words above scroll beneath
+  them instead of showing through; the intro's Use a Passkey wraps instead of "Use a Pass…"; a
+  reported comment shows whole at the accessibility sizes.
 ## Messages: Apple only, open sign-up (2026-12-05, msg-signup-simple lane)
 
 The owner, after testing sign-up on the Duo: "log in confusing, why do we need passkey if we have

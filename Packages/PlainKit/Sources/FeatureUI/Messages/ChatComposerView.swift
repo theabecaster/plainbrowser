@@ -20,7 +20,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     let textView = UITextView()
     private let placeholder = UILabel()
     private let field = UIView()
-    private let sendButton = UIButton(type: .system)
+    private let sendButton = ChatSendButton(type: .system)
     private let stack = UIStackView()
     private let contextRow = ComposerContextRow()
     private let cardRow = ComposerCardRow()
@@ -463,6 +463,17 @@ final class ComposerCardRow: UIView {
                 self.picture.image = image
             }
         }
+    }
+}
+
+/// Send: a 30 pt circle drawn, a larger target to press, taken only from room the field gives it
+/// for nothing: the 4 pt gap before it (never the text), the 5 pt rim after and under it, and
+/// up to `Metrics.tapTarget` above it, where the text view never reaches.
+final class ChatSendButton: UIButton {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let above = max(0, Metrics.tapTarget - bounds.height)
+        let target = bounds.inset(by: UIEdgeInsets(top: -above, left: -Spacing.xs, bottom: -5, right: -5))
+        return target.contains(point)
     }
 }
 #endif

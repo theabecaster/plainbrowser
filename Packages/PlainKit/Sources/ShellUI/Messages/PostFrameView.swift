@@ -108,6 +108,14 @@ final class PostFrameView: UIView, PostFrameSurface {
         fallbackLabel.text = String(localized: "\(platform) can't show this post here.")
         fallbackOpen.configuration?.title = openTitle
         fallbackOpen.configuration?.cornerStyle = .capsule
+        // The main button of Messages' screens (the Passport's, the empty list's): headline
+        // type and room around it, so it reads as the way out, not a tag.
+        fallbackOpen.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = UIFont.preferredFont(forTextStyle: .headline)
+            return attributes
+        }
+        fallbackOpen.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 28, bottom: 14, trailing: 28)
         // White words on a filled button: the deeper step of Lagoon keeps them 4.5:1 or more.
         fallbackOpen.tintColor = Palette.accentFill
         fallbackOpen.accessibilityIdentifier = "postFrame.fallback.open"

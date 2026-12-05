@@ -15,8 +15,7 @@ struct HapticSegment: Sendable, Equatable {
     var revision: Int
 }
 
-/// How strong a run's haptic music may be: the intro's own strengths, or the lobby's caps
-/// (docs/research/lobby-music.md §4.1: a step lighter, because it runs longer and is calmer).
+/// How strong a run's haptic music may be: the intro's own strengths.
 public struct HapticProfile: Sendable, Equatable {
     /// The most any touch of the loop is felt at.
     public var loopCap: Double
@@ -24,7 +23,6 @@ public struct HapticProfile: Sendable, Equatable {
     public var downbeat: Double
 
     public static let intro = HapticProfile(loopCap: FixedChoices.introHapticsPeakIntensity, downbeat: FixedChoices.introHapticsPeakIntensity)
-    public static let lobby = HapticProfile(loopCap: FixedChoices.lobbyHapticsLoopCap, downbeat: FixedChoices.lobbyHapticsDownbeat)
 
     func capped(_ note: HapticNote) -> HapticNote {
         var note = note
@@ -73,9 +71,6 @@ struct HapticCompanionRules: Sendable {
         /// A sheet of Plain's is over the step.
         var sheet = false
         var keyboard = false
-        /// A finger is on the glass or a list is still moving (the lobby: UI first), until
-        /// `lobbyTouchQuiet` after.
-        var touching = false
     }
 
     enum Wake: Sendable, Equatable {
@@ -149,7 +144,7 @@ struct HapticCompanionRules: Sendable {
     private var engineGeneration = 0
     private var restarts = 0
     private var inactive = false
-    /// The run's owner holds the music (a lobby left for a page, the keyboard up): nothing
+    /// The run's owner holds the music (silent, the clock running on): nothing
     /// brings the feel back up until it lets go.
     private var heldBySound = false
     /// The music's fades (owner, 2026-12-05: haptics follow the sound's envelopes).
@@ -209,7 +204,7 @@ struct HapticCompanionRules: Sendable {
         var commands = decide(event, now: now)
         // The level first, so a pattern made by this event starts under it.
         // Plain not active is a fade (the envelope), not a mute.
-        var wantsMute = conditions.sheet || conditions.keyboard || conditions.touching || now < duckUntil
+        var wantsMute = conditions.sheet || conditions.keyboard || now < duckUntil
         // Never back in the middle of a pluck (it would be felt half-way through, off the note):
         // the level comes back when the pluck under way has died, so the next thing felt is an onset.
         if !wantsMute, muted, let sounding = handedOver.first(where: { $0.length > 0 && $0.host <= now && now < $0.host + $0.length }) {
@@ -522,7 +517,7 @@ struct HapticCompanionRules: Sendable {
         case .otherAudio: FixedChoices.soundtrackOtherAudioFade
         case .ended: FixedChoices.soundtrackTakeoverFade
         case .inactive: FixedChoices.soundtrackDuckFade
-        case .replaced, .voiceOver, .interrupted, .routeLost, .pageAudio, .failed, .routeChanged, .music: nil
+        case .replaced, .interrupted, .routeLost, .pageAudio, .failed, .routeChanged, .music: nil
         }
     }
 

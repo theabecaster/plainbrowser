@@ -125,37 +125,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
             for case let controller as ConversationViewController in navigation.viewControllers {
                 controller.isSurfaceShown = isShown
             }
-            // Going (Done, a post's tab): the music is told before the surface moves a frame.
-            if !isShown { isInFront = false }
-            updateLobby()
         }
-    }
-
-    // MARK: Lobby music
-
-    /// The full-screen list is one of Plain's places (docs/research/lobby-music.md): the music
-    /// may play while the list is the screen and no page shows. A conversation stays quiet, and
-    /// so does Messages beside a page (the pane).
-    private var isInFront = false
-    private var isInLobby = false
-
-    /// The shell says the surface has finished coming up over the page.
-    public func didComeToFront() {
-        isInFront = true
-        updateLobby()
-    }
-
-    /// - Parameter top: the screen the navigation is moving to, when it has just begun to.
-    private func updateLobby(top: UIViewController? = nil) {
-        let inLobby = style == .fullScreen && isShown && isInFront && (top ?? navigation.topViewController) === list
-        guard inLobby != isInLobby else { return }
-        isInLobby = inLobby
-        if inLobby { LobbyMusic.enter(.messagesList, in: view.window) } else { LobbyMusic.leave(.messagesList) }
-    }
-
-    public func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
-        // A conversation opens: quiet from its first frame. Back to the list waits for `didShow`.
-        if viewController !== list { updateLobby(top: viewController) }
     }
 
     public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -164,7 +134,6 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     public func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
         if viewController === list { Signposts.signposter.emitEvent(Signposts.messagesLeaveConversation) }
-        updateLobby()
     }
 
     // MARK: Navigation

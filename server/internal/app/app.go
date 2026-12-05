@@ -29,6 +29,7 @@ import (
 	"plainbrowser.com/server/internal/health"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/jobs"
+	"plainbrowser.com/server/internal/mail"
 	"plainbrowser.com/server/internal/ratelimit"
 	"plainbrowser.com/server/internal/web"
 	"plainbrowser.com/server/internal/webauthn"
@@ -54,6 +55,9 @@ type Deps struct {
 	ManualJobs bool
 	// Hooks are the devices layer's parts of auth's transactions.
 	Hooks auth.Hooks
+	// Mail sends email sign-in codes. Nil: from the config (Resend, the
+	// log, or off). Tests pass a mail.Recorder.
+	Mail mail.Sender
 }
 
 // App is a running server.
@@ -409,14 +413,25 @@ func (a *App) buildAuth() error {
 	if deps.Hooks == nil {
 		deps.Hooks = auth.NoHooks{}
 	}
+	if deps.Mail == nil {
+		switch cfg.Mail {
+		case "resend":
+			deps.Mail = mail.Resend{APIKey: cfg.ResendAPIKey, From: cfg.MailFrom}
+		case "log":
+			deps.Mail = mail.Log{Log: deps.Log}
+		default:
+			deps.Mail = mail.Off{}
+		}
+	}
 	a.Jobs = jobs.New(a.Pool, deps.Clock, deps.Log)
 	a.Auth = &auth.Service{
 		Pool: a.Pool, Clock: deps.Clock, Log: deps.Log,
 		Cfg: auth.Config{Env: cfg.Env, AppleAudiences: cfg.AppleAudiences,
 			Passkey:      webauthn.Params{RPID: cfg.PasskeyRPID, Origin: cfg.PasskeyOrigin},
-			TombstoneKey: cfg.TombstoneKey, RateKey: cfg.RateKey, DevAuthSecret: cfg.DevAuthSecret},
+			TombstoneKey: cfg.TombstoneKey, RateKey: cfg.RateKey, DevAuthSecret: cfg.DevAuthSecret,
+			MailDomain: mailDomain(cfg)},
 		Keys: apple.NewKeyCache(deps.AppleKeys, deps.Clock.Now), Apple: deps.Apple,
-		Bucket: deps.Bucket, Hooks: deps.Hooks,
+		Bucket: deps.Bucket, Hooks: deps.Hooks, Mail: deps.Mail,
 		Sleep: func(ctx context.Context, d time.Duration) {
 			select {
 			case <-ctx.Done():
@@ -488,4 +503,16 @@ func (a *App) buildAuth() error {
 	}})
 	a.deps = deps
 	return nil
+}
+
+// mailDomain is the host the sign-in email's code is bound to: the web
+// host when routing by host, else the environment's own.
+func mailDomain(cfg config.Config) string {
+	if cfg.WebHost != "" {
+		return cfg.WebHost
+	}
+	if cfg.Env == "dev" {
+		return "dev.plainbrowser.com"
+	}
+	return "plainbrowser.com"
 }

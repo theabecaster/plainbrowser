@@ -101,7 +101,6 @@ public struct FavoritesEditor: View {
             }
         }
         .tint(Style.accent)
-        .lobbyPlace(.favorites)
         .task { await model.load() }
     }
 

@@ -8154,7 +8154,20 @@ One round, twelve findings, eleven fixed:
   phase 1 this is a restore onto another phone or a wiped Keychain; the history is on the
   server's queue only for what was not acknowledged.
 
-## Lobby music: Plain's places, heard and felt (2026-12-05, lobby-music lane)
+## Lobby music withdrawn (2026-12-05, msg-ux-rest lane)
+
+Owner, 2026-12-05, reversing it the same day: "the music and the haptics that go along with it can
+be kept to intros, not in any other screen, that can get annoying".
+Removed, not switched off: the places' hooks (`.lobbyPlace`, `LobbyMusic.enter`/`leave`, the
+glyph before Done), `FeatureUI/Lobby/`, `LobbyRules`, `SoundtrackCue.lobby` and its arrangement,
+the four `lobby-*` scenes in score.json and the render script, `HapticProfile.lobby`, the lobby's
+FixedChoices and signposts, the touch and scroll watch (`setTouching`), and `PageMediaPresence`
+(only the lobby read it). No clip was lobby-only: the scenes were gains on the intro's stems, so
+the bundle loses only score.json rows. The engine keeps its generic hold (the rules use it when a
+run begins held). Music and haptics now play only in the onboarding intro and the update intros;
+Passport's sign-up has music only when one of them leads there.
+
+## Lobby music: Plain's places, heard and felt (2026-12-05, lobby-music lane; withdrawn the same day)
 
 Owner: "add music and haptics for when users go in our menus too, like lobby music in Settings,
 and anywhere else when users are within our app, never in a website." Design and the owner's three
@@ -8496,3 +8509,67 @@ the Apple login already, and what's the code I need to enter afterwards?"
 - Open for the owner: `FixedChoices.updateIntroMessagesShips` kept Messages' intro steps to Plain
   Dev "until the invite gate lifts". The gate is off now; whether TestFlight gets them is a release
   call, so the value is unchanged.
+
+## Messages sign-in, from the user's side (2026-12-05, msg-signup-simple lane)
+
+The owner: "this whole sign-in flow needs to be thought about to be user friendly to all users,
+that was the point, not to stick to rules that in the end make it all confusing." The flow is
+docs/research/messages-signin-flow.md (researched, two Codex UX rounds); where older specs
+disagree, it wins.
+
+- **Two ways in, each both signs in and signs up:** Apple's own Continue with Apple button, the
+  main action, and a quieter Continue with Email under it (owner: "leave sign in with Apple
+  neatly"). One line under both: "Message friends who use Plain."
+- **Email sign-in** (auth §4A, wire §3A): a 6-digit code, no password. Server: `email_identities`,
+  `email_codes` (keyed HMAC, 10 minutes, 5 tries, one live code per address, 30 s between sends),
+  Resend through `PLAIN_RESEND_API_KEY` and `PLAIN_MAIL_FROM`, `PLAIN_MAIL=log` on dev without a
+  key, `POST /v1/dev/email-code` behind the dev secret. Reason for a code over a magic link: the
+  person stays in Plain, and iOS offers the code from Mail above the keyboard.
+- **Check Your Email:** the whole address with Change Email, Open Mail (the installed mail apps
+  through `LSApplicationQueriesSchemes`: Mail, Gmail, Outlook, Spark, Yahoo Mail, Proton Mail,
+  Fastmail; one is named, several are a menu), one-time-code AutoFill, the sixth digit sends,
+  paste replaces, Resend after 30 s. A closed Passport reopens on this step while the code
+  works. A likely typo in a common domain offers its fix ("Did you mean ana@gmail.com?").
+- **The email:** the code leads the subject and the first line; the last line binds it to the web
+  host (`@plainbrowser.com #123456`), Apple's domain-bound one-time-code format.
+- **One profile screen for new accounts:** Name (optional, prefilled from Apple) and Username
+  (prefilled from the name, never from the email address), then Start Messaging. "Username" on
+  screen, never "handle"; no "passport" in the flow's words.
+- **The card's print costs no tap:** the stamp lands, the card holds 0.9 s
+  (`FixedChoices.passportPrintHold`), then Messages.
+- **Errors say what to do next**, every one spoken to VoiceOver ("Checking code" too).
+- Delete Account for an email account confirms with a fresh code in an alert.
+- Not done: linking Apple and email to one account (phase 2); keeping the code step across a
+  relaunch.
+## Intro music: one glyph, on at every launch, never saved; the ringer does not matter (2026-12-05, ringer-fade lane)
+
+The owner, testing on the Duo: "by default play unless user toggles it, and it shouldn't save its
+state on restart; this simplifies the music thing", then "music and haptics mute should be one
+button, not two separate controls." This replaces the same day's three-choice music glyph
+(Automatic, On, Off), the haptic music's own glyph and Settings > Music.
+
+- **`.playback` with `.mixWithOthers`, always.** Heard whether the ringer is on or off; the
+  category never changes after the first start, so the category switch and its own hand-over
+  check in `setMusic` are gone. The guard that finds a page's session before a start stays.
+  An earlier answer in this lane (a timed silent system sound to fade the music in when Silent
+  mode turns off; no public API reads Silent mode) was dropped unshipped: the ringer no longer
+  matters.
+- **One glyph, two states** (`MusicToggle`: `speaker.wave.2` / `speaker.slash`, "Music",
+  On/Off, a toggle) immediately before Skip and Passport's close control. Off fades the music
+  out over 1.2 s and the haptic music with it on the music's envelope; On fades both in over
+  1.6 s. `HapticCompanion` follows `Soundtrack.music` and has no choice of its own. With no
+  Taptic Engine the glyph is the music's alone.
+- **Session only.** `Soundtrack.music` starts On at every launch and is never written. The keys
+  earlier builds saved (`PlainIntroMusic`, `PlainIntroHapticsOff`) are deleted the first time
+  the soundtrack is made. `FixedChoices.soundtrackMusicKey`, `introHapticsOffKey` and
+  `introHapticsDefaultOn` are gone.
+- **Settings > Music removed** (its rows, footer and UI test): nothing to set when nothing is
+  kept.
+- **VoiceOver no longer silences the music.** That rule belonged to Automatic (On was always
+  heard under VoiceOver); with On the default it would have been a glyph saying On over silence.
+  `FixedChoices.soundtrackSilentUnderVoiceOver` and the VoiceOver condition are gone; the glyph
+  is in the top row for anyone who wants it off.
+- **Kept:** the user's own audio wins (silent while it plays, the fade-in when it ends), recovery
+  after a lock or an interruption, a page's audio taking over.
+- **The lobby** is being removed by another lane; its glyph was only kept compiling (one tap
+  toggles the same choice).

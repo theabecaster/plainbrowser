@@ -154,6 +154,25 @@ enum AuthWire {
         let name: String
     }
 
+    /// `POST /v1/auth/email/start` and `/finish` (auth §4A). `purpose` nil is a sign-in.
+    struct EmailStart: Codable, Sendable {
+        let email: String?
+        let purpose: String?
+    }
+
+    struct EmailFinish: Codable, Sendable {
+        let email: String?
+        let code: String
+        let purpose: String?
+    }
+
+    struct DevEmailCode: Codable, Sendable {
+        let secret: String
+        let email: String
+    }
+
+    struct Code: Codable, Sendable { let code: String }
+
     struct Handle: Codable, Sendable { let handle: String }
     struct HandleCheck: Codable, Sendable {
         let status: String

@@ -4,7 +4,7 @@ import os
 @testable import Soundtrack
 import Testing
 
-/// The music glyph's choice: Automatic by default, the tap's cycle, one remembered choice.
+/// The music glyph's choice: on at every launch, a toggle, never saved (owner, 2026-12-05).
 @MainActor
 @Suite struct SoundtrackMusicTests {
     private func defaults() -> UserDefaults {
@@ -14,31 +14,37 @@ import Testing
         return defaults
     }
 
-    /// One saved choice (owner, 2026-12-05): a glyph tap and Settings change the same value, and
-    /// it survives a relaunch.
-    @Test func oneSavedChoice() {
+    /// On by default, a tap toggles, and a relaunch starts on again with nothing stored.
+    @Test func onEveryLaunchNeverSaved() {
         let store = defaults()
         let first = Soundtrack(mode: .off, defaults: store)
-        #expect(first.music == .automatic)
-        #expect(store.object(forKey: FixedChoices.soundtrackMusicKey) == nil)
-        first.cycleMusic()
-        #expect(first.music == .off)
-        #expect(Soundtrack(mode: .off, defaults: store).music == .off)
-        first.cycleMusic()
         #expect(first.music == .on)
-        #expect(Soundtrack(mode: .off, defaults: store).music == .on)
-        // Settings' row sets any of the three, Automatic included.
-        first.setMusic(.automatic)
-        #expect(store.object(forKey: FixedChoices.soundtrackMusicKey) == nil)
+        first.toggleMusic()
+        #expect(first.music == .off)
         _ = first.begin(.splash)
-        #expect(first.music == .automatic)
+        #expect(first.music == .off, "the session keeps it")
+        #expect(Soundtrack(mode: .off, defaults: store).music == .on)
+        first.toggleMusic()
+        #expect(first.music == .on)
+        #expect(store.dictionaryRepresentation().keys.allSatisfy { !Soundtrack.retiredKeys.contains($0) })
+    }
+
+    /// What an earlier build saved (the music's Off or On, the haptic music's Off) is deleted.
+    @Test func earlierSavedChoicesAreDeleted() {
+        let store = defaults()
+        store.set("off", forKey: "PlainIntroMusic")
+        store.set(true, forKey: "PlainIntroHapticsOff")
+        let soundtrack = Soundtrack(mode: .off, defaults: store)
+        #expect(soundtrack.music == .on)
+        #expect(store.object(forKey: "PlainIntroMusic") == nil)
+        #expect(store.object(forKey: "PlainIntroHapticsOff") == nil)
     }
 
     @Test func theGlyphShowsOnlyWhileAChoiceCanBeHeard() {
         let soundtrack = Soundtrack(mode: .off, defaults: defaults())
         #expect(!soundtrack.canChooseMusic, "no run")
-        // Every state the user can come back from keeps it: Off, a lock, a call, VoiceOver.
-        for shown in [SoundtrackAudibility.playing, .silent(.muted), .silent(.inactive), .silent(.interrupted), .silent(.voiceOver)] {
+        // Every state the user can come back from keeps it: Off, a lock, a call.
+        for shown in [SoundtrackAudibility.playing, .silent(.muted), .silent(.inactive), .silent(.interrupted)] {
             #expect(Soundtrack.canChooseMusic(shown), "\(shown)")
         }
         for hidden in [SoundtrackAudibility.off, .silent(.otherAudio), .silent(.pageAudio), .silent(.failed), .silent(.routeLost)] {
@@ -47,7 +53,7 @@ import Testing
     }
 
     /// The owner's Duo: a run that begins with the music Off was silent, still and had no
-    /// glyphs. It is a live clock run: the follower gets the clock and the scene, and the
+    /// glyph. It is a live clock run: the follower gets the clock and the scene, and the
     /// audibility (muted) keeps the music glyph and the haptic music.
     @Test nonisolated func offAtTheStartRunsTheClockAndKeepsTheGlyphs() async throws {
         let hub = SoundtrackEventHub()

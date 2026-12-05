@@ -79,17 +79,26 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
     case handle(HandleProblem)
     case notFound
     case notAllowed
+    /// Email sign-in (docs/research/messages-signin-flow.md, "Words for what goes wrong").
+    case emailInvalid
+    case codeWrong
+    case codeExpired
+    case codeNotSent
     /// The user closed the system sheet. Nothing is shown.
     case cancelled
 
     /// The one line shown where it happened; nil shows nothing.
     public var line: String? {
         switch self {
-        case .offline: "You're offline."
+        case .offline: "You're offline. Check your connection, then try again."
         case .unreachable: "Messages can't be reached right now."
-        case .rateLimited: "Try again later."
-        case .signIn, .reauthRequired, .notAllowed, .notFound: "Couldn't sign in."
-        case .signUpsClosed: "Messages isn't taking new accounts right now."
+        case .rateLimited: "Too many tries. Try again in a few minutes."
+        case .signIn, .reauthRequired, .notAllowed, .notFound: "Couldn't sign in. Try again."
+        case .signUpsClosed: "New accounts are paused for now."
+        case .emailInvalid: "Enter a full email address, like name@example.com."
+        case .codeWrong: "That code doesn't match. Check the newest email from Plain and try again."
+        case .codeExpired: "That code has expired. Tap Resend Code for a new one."
+        case .codeNotSent: "We couldn't send your code. Try again in a moment."
         case .banned: "This account can't use Messages."
         case .updateRequired: "Update Plain to use Messages."
         case .handle(let problem): problem.line
@@ -118,6 +127,10 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
         case .updateRequired: self = .updateRequired
         case .banned: self = .banned
         case .reauthRequired: self = .reauthRequired
+        case .server(let code) where code == "email_invalid": self = .emailInvalid
+        case .server(let code) where code == "email_code_wrong": self = .codeWrong
+        case .server(let code) where code == "email_code_expired": self = .codeExpired
+        case .server(let code) where code == "email_send_failed" || code == "email_unavailable": self = .codeNotSent
         case .notSignedIn, .tooLate, .tooLong, .server: self = .signIn
         }
     }
@@ -159,6 +172,15 @@ public protocol PassportService: AnyObject, Observable {
     func reauthenticateWithApple(_ credential: AppleCredential) async throws
     func signInForDevelopment(name: String) async throws
 
+    /// Email sign-in (docs/messages-auth.md §4A): a code to the address, then the code signs in
+    /// or makes the account.
+    func emailSignInStart(email: String) async throws
+    func emailSignInFinish(email: String, code: String) async throws
+    func emailReauthStart() async throws
+    func emailReauthFinish(code: String) async throws
+    /// Plain Dev against the dev server: the code the server just sent, for the simulator.
+    func developmentEmailCode(email: String) async throws -> String
+
     func checkHandle(_ handle: String) async throws -> HandleAvailability
     func setHandle(_ handle: String) async throws
 
@@ -191,6 +213,8 @@ public final class PassportFixtureService: PassportService {
     public struct Script {
         /// New accounts are refused (the server's cap).
         public var signUpsClosed = false
+        /// The email code the fixture accepts.
+        public var emailCode = "123456"
         public var takenHandles: Set<String> = ["ana", "ben", "leo", "admin"]
         /// Thrown by the next call of any kind, once.
         public var nextFailure: MessagesError?
@@ -298,6 +322,26 @@ public final class PassportFixtureService: PassportService {
         try await step("signInForDevelopment")
         try signIn(.development)
     }
+
+    public func emailSignInStart(email: String) async throws {
+        try await step("emailSignInStart:\(email)")
+    }
+
+    public func emailSignInFinish(email: String, code: String) async throws {
+        try await step("emailSignInFinish:\(code)")
+        guard code == script.emailCode else { throw MessagesError.server(code: "email_code_wrong") }
+        try signIn(.email)
+    }
+
+    public func emailReauthStart() async throws { try await step("emailReauthStart") }
+
+    public func emailReauthFinish(code: String) async throws {
+        try await step("emailReauthFinish:\(code)")
+        guard code == script.emailCode else { throw MessagesError.server(code: "email_code_wrong") }
+        script.needsReauth = false
+    }
+
+    public func developmentEmailCode(email: String) async throws -> String { script.emailCode }
 
     public func checkHandle(_ handle: String) async throws -> HandleAvailability {
         try await step("checkHandle:\(handle)")

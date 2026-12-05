@@ -1,8 +1,14 @@
 # Lobby music: Plain's own screens, heard and felt
 
-Status: built (2026-12-05, branch `lobby-music-build`): see "As built" at the end, which says
-where the code follows the later rules of the intro's music instead of this design. The design
-below is revision 3 (branch `lobby-music`), after Codex rounds 1 and 2 (§16).
+Status: **withdrawn** (2026-12-05). Owner, 2026-12-05, reversing it the same day: "the music and the haptics that go along with it can
+be kept to intros, not in any other screen, that can get annoying".
+The code is removed (lane `msg-ux-rest`): `FeatureUI/Lobby/`, `LobbyRules`, the lobby cue, its
+arrangement and scenes, `HapticProfile.lobby`, `PageMediaPresence`, the touch and scroll watch,
+and the place hooks. Music and haptics play only in the onboarding intro and the update intros,
+and in Passport's sign-up only when an intro leads there. This document is kept as a record.
+
+Before: built (2026-12-05, branch `lobby-music-build`); the design below is revision 3 (branch
+`lobby-music`), after Codex rounds 1 and 2 (§16).
 
 Owner, 2026-12-05: "add music and haptics for when users go in our menus too, like lobby music in
 Settings, and anywhere else when users are within our app, never in a website."

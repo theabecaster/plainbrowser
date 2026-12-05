@@ -11,7 +11,7 @@ public enum AuthPurpose: String, Hashable, Sendable {
 
 /// How this device signed in.
 public enum SignInMethod: String, Hashable, Sendable {
-    case apple, passkey, development
+    case apple, email, passkey, development
 }
 
 /// `POST /v1/auth/passkey/sign-in/begin`'s answer.
@@ -103,6 +103,28 @@ public struct CodeScan: Hashable, Sendable {
 }
 
 extension MessagesService {
+    // MARK: Email (docs/messages-auth.md §4A)
+
+    /// Sends a 6-digit code to `email`. Throws `.server(code:)` with "email_invalid",
+    /// "email_send_failed" or "email_unavailable", or `.rateLimited` (a resend within 30 s).
+    public func emailSignInStart(email: String) async throws { try await backend.emailSignInStart(email: email) }
+
+    /// Signs in with the code, or makes the account when the address has none. Throws
+    /// `.server(code:)` with "email_code_wrong" or "email_code_expired".
+    public func emailSignInFinish(email: String, code: String) async throws {
+        try await backend.emailSignInFinish(email: email, code: code)
+    }
+
+    /// Delete Account's fresh sign-in for an email account: a code to the account's address.
+    public func emailReauthStart() async throws { try await backend.emailReauthStart() }
+    public func emailReauthFinish(code: String) async throws { try await backend.emailReauthFinish(code: code) }
+
+    /// Plain Dev against the dev server: the last code the server sent to `email`, so the
+    /// simulator can finish without a mailbox. Throws `.notAllowed` elsewhere.
+    public func developmentEmailCode(email: String) async throws -> String {
+        try await backend.developmentEmailCode(email: email)
+    }
+
     // MARK: Passkeys (docs/messages-auth.md §5)
 
     public func passkeySignInBegin(purpose: AuthPurpose = .signIn) async throws -> PasskeyChallenge {

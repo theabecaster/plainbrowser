@@ -140,13 +140,11 @@ public enum FixedChoices {
     // MARK: Intro soundtrack (docs/research/intro-sound.md)
 
     /// The first-run intro (and later the update intros and Passport's sign-up) play a quiet
-    /// bossa under their slides (the owner's ask, 2026-12-04). By default the Silent switch
-    /// silences it and the volume buttons set its level; a glyph beside the haptics glyph turns it
-    /// on (heard even on Silent) or off (owner, on the Duo, 2026-12-05).
+    /// bossa under their slides (the owner's ask, 2026-12-04). It plays whether the ringer is on
+    /// or off, the volume buttons set its level, and one glyph turns it and the haptic music off
+    /// or back on for the app's session, never saved (owner, 2026-12-05: "by default play unless
+    /// user toggles it, and it shouldn't save its state on restart").
     public static let soundtrackEnabled = true
-    /// The user-defaults key of the music glyph's one remembered choice (onboarding, update
-    /// intros, Passport): absent for Automatic, "on" or "off".
-    public static let soundtrackMusicKey = "PlainIntroMusic"
     /// The music never starts at full level: it comes in over this long on an equal-power curve
     /// (clearly there within 0.2 s), from its first rendered sample, so the engine's warm-up sits
     /// in the quiet start of the curve. The same fade brings it back after a mute, a lock, a
@@ -198,20 +196,13 @@ public enum FixedChoices {
     /// A slide change's figure is skipped when the last one began under this many beats before:
     /// tapping Next quickly gives a moving mix, not a pile of figures.
     public static let soundtrackStingerGapBeats: Double = 2
-    /// VoiceOver speaks every step: no music under it unless the user turned it on with the
-    /// glyph (then it is their choice, and the glyph turns it off again).
-    public static let soundtrackSilentUnderVoiceOver = true
 
     // MARK: Intro haptic music (docs/research/intro-haptics.md)
 
     /// The intro's music is also felt: a haptic companion made from the soundtrack's own notes
-    /// (the owner's ask, 2026-12-04). It plays whenever the music's clock runs, Silent or not.
+    /// (the owner's ask, 2026-12-04). It plays whenever the music's clock runs, and the music's
+    /// one glyph turns it off and on with the sound.
     public static let introHapticsEnabled = true
-    /// On until the glyph turns it off: it is the point of these screens with the phone on
-    /// Silent, and the glyph that stops it is in view from the first step.
-    public static let introHapticsDefaultOn = true
-    /// The user-defaults key of the one remembered choice (onboarding, update intros, Passport).
-    public static let introHapticsOffKey = "PlainIntroHapticsOff"
     /// The haptic music's strength and definition: owner, on the Duo, 2026-12-05: stronger,
     /// better felt and defined. Every hit is crisp, not mushy; the limits below (spacing, motor
     /// duty, UI haptics first, nothing under the keyboard) are unchanged.
@@ -298,65 +289,6 @@ public enum FixedChoices {
     /// own key haptics, which Plain cannot observe).
     /// The splash is the guitar alone, and the mark's landing `tap` is its haptic.
     public static let introHapticsQuietScenes: Set<String> = ["passportHandle", "splash"]
-
-    // MARK: Lobby music (docs/research/lobby-music.md)
-
-    /// Plain's own places (Settings and its pages, History, Favorites, Reading List, Archived
-    /// Tabs, Downloads, Import, Passport, the Messages list) play the intro's piece, calmer, heard
-    /// and felt (the owner's ask, 2026-12-05: "lobby music in Settings ... never in a website").
-    /// On by default (owner decision 3): Sound Automatic, Haptic Music on, the intro's saved choices.
-    public static let lobbyMusicEnabled = true
-    /// A place must be in front this long before the music begins: one toggle or one picked row
-    /// takes 1 to 2.5 s (open, tap, Done), so quick trips stay quiet.
-    public static let lobbyDwell: Double = 3.0
-    /// The instant a page shows (Done, a row that opens a page, a swipe-down's start): gone
-    /// before the dismissing sheet moves. The soundtrack's cut, the least time with no click.
-    public static let lobbyLeaveCut: Double = soundtrackCutFade
-    /// The keyboard came up: out of the way of typing and dictation, quicker than a mute.
-    public static let lobbyKeyboardFade: Double = 0.25
-    /// Back after a hold (the keyboard down, a cancelled swipe, a return within the grace): the
-    /// soundtrack's own fade-in, audible within 0.2 s (owner, 2026-12-05: fades, never cuts).
-    public static let lobbyReturnFade: Double = soundtrackFadeIn
-    /// An arrangement step's mix moves over this long, from a bar line: slower than a slide's
-    /// change, because nothing on screen moves with it.
-    public static let lobbySceneFade: Double = 1.2
-    /// The arrangement steps once per pass of the loop (16 bars, 40 s): its colour changes
-    /// before the tune is heard twice the same way.
-    public static let lobbyArrangementPasses = 1
-    /// The steps, in order, by scene name in score.json: calm first, the tune rarely.
-    public static let lobbyArrangement = ["lobby-a", "lobby-b", "lobby-a", "lobby-d", "lobby-b", "lobby-c"]
-    /// After leaving for a page the band keeps playing (silent) this long, so a return rejoins
-    /// the same clock; then the engines are released.
-    public static let lobbyGrace: Double = 15
-    /// A keyboard left up does not keep an engine running silent for longer than this.
-    public static let lobbyHoldLimit: Double = 60
-    /// No touch in Plain for this long: nobody is there. The music fades and the run ends; the
-    /// next touch starts a new dwell.
-    public static let lobbyIdleRest: Double = 300
-    /// The fade of the idle rest, and of Low Power Mode or heat arriving: the mute's.
-    public static let lobbyRestFade: Double = soundtrackMuteFade
-    /// While a lobby run sounds, another app's audio is looked for this often (one property
-    /// read): mixable audio starting mid-visit is not reported by iOS. A beat of the piece.
-    public static let lobbyOtherAudioCheck: Double = 0.625
-    /// The haptic music is felt only while hands are off and lists are still: it comes back this
-    /// long after the last touch ended and the last list stopped, on the next note.
-    public static let lobbyTouchQuiet: Double = 1.0
-    /// How often a list still moving after the finger left is looked at again (one walk of the
-    /// sheet's scroll views), until it is still.
-    public static let lobbyScrollPoll: Double = 0.2
-    /// The lobby's haptic music is a step under the intro's (0.95 and 1.0): it runs longer and
-    /// the arrangement is calmer. Still crisp: the sharpness is the intro's.
-    public static let lobbyHapticsLoopCap: Double = 0.75
-    public static let lobbyHapticsDownbeat: Double = 0.85
-    /// A page dimmed behind a full place sheet counts as in the app (owner decision 1).
-    public static let lobbyOverDimmedPage = true
-    /// Off in Low Power Mode and at thermal `.serious` and above: decorative sound and feel go first.
-    public static let lobbyOffInLowPower = true
-    public static let lobbyOffAtSeriousThermal = true
-    /// Guided Access: a locked session does not gain music whose control may be out of reach.
-    public static let lobbyQuietUnderGuidedAccess = true
-    /// The place glyph comes and goes over this long, never moving Done or the title.
-    public static let lobbyGlyphFade: Double = 0.3
 
     /// The intro's default-browser step and the empty-tab "Set as Default Browser" card. On since
     /// Apple granted Plain the default-browser entitlement (`com.apple.developer.web-browser`,

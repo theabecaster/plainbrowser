@@ -357,15 +357,7 @@ public final class Tab: Identifiable {
     func set<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<Tab, Value>, _ value: Value) {
         guard self[keyPath: keyPath] != value else { return }
         self[keyPath: keyPath] = value
-        // The app-wide answer to "does any page have media" follows the tab's own flags.
-        if Value.self == Bool.self, Self.mediaKeyPaths.contains(keyPath) {
-            PageMediaPresence.shared.update(id, hasMedia: hasPageMedia)
-        }
     }
-
-    private static let mediaKeyPaths: Set<AnyKeyPath> = [
-        \Tab.isPlayingMedia, \Tab.isPlayingAudibly, \Tab.isInPictureInPicture, \Tab.isFullscreen, \Tab.isCapturingMedia,
-    ]
 
     func resetMediaState() {
         set(\.isPlayingMedia, false)

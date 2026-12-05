@@ -19,6 +19,8 @@ extension Signposts {
     public static let passportCodeRender: StaticString = "passport.codeRender"
     /// Event: Share My Link, Share Plain or Invite a Friend opened the share sheet (message: which).
     public static let passportShare: StaticString = "passport.share"
+    /// Event: Open Mail opened a mail app from the email code step.
+    public static let passportOpenMail: StaticString = "passport.openMail"
     /// Interval: the profile saved.
     public static let passportProfileSave: StaticString = "passport.profileSave"
     /// Interval: Sign Out or Delete Account confirmed, until the signed-out screen.

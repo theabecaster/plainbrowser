@@ -14,13 +14,14 @@ final class PassportCaptureTests: XCTestCase {
 
     /// Sign-up, the card, add friend, scan, a found person, requests and the profile.
     func testCapture1Passport() throws {
-        let scenes = ["offer", "invite", "handle", "handle-taken", "print", "home", "mycode", "scanned",
-                      "add", "search:ben", "found:ben", "requests", "profile", "camera-off"]
+        let scenes = ["offer", "offer-closed", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken",
+                      "print", "home", "mycode", "scanned", "add", "search:ben", "found:ben", "requests", "profile", "camera-off"]
         for scene in scenes {
             let app = XCUIApplication.introSeen()
             app.launchArguments += ["-PlainPassport", scene]
             app.launch()
-            pause(scene == "scanned" || scene == "print" ? 6 : 4)
+            // The print goes on to the card by itself: caught as its stamp lands.
+            pause(scene == "scanned" ? 6 : scene == "print" ? 2.2 : 4)
             shot("passport-\(scene.replacingOccurrences(of: ":", with: "-"))")
             if scene == "camera-off" { answerCameraPrompt() }
             app.terminate()
@@ -52,16 +53,14 @@ final class PassportCaptureTests: XCTestCase {
         }
     }
 
-    /// The music glyph in the Messages list after the dwell (the engine runs silent).
-    func testCapture3LobbyGlyph() throws {
-        let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake",
-                                "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
+    /// The intro's Messages step: Continue with Apple, Continue with Email, Not Now.
+    func testCapture4IntroMessages() throws {
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages"]
         app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
-        _ = app.buttons["lobbyMusicGlyph"].waitForExistence(timeout: 8)
-        pause(1)
-        shot("messages-list-glyph")
+        _ = app.buttons["introMessagesApple"].waitForExistence(timeout: 20)
+        pause(2.5)
+        shot("intro-messages")
         app.terminate()
     }
 

@@ -245,6 +245,56 @@ the web callback endpoint, and a token whose `aud` is a bundle id only on `POST
 Android work starts. The Services ID is created then. Test A4 covers the separation once the
 callback exists; until then the Services ID is simply not in any allowlist.
 
+## 4A. Email sign-in (owner, 2026-12-05)
+
+For people who do not want Apple: an email address and a 6-digit code, no password
+(docs/research/messages-signin-flow.md is the flow). The address is a sign-in method beside Apple
+(`email_identities`, one per account, one account per address). Server: `auth/email.go`,
+`mail/`, migration `0013_email.sql`.
+
+- **Normalising:** trimmed and lowercased; one `@`, a local part, a domain with a dot and no
+  empty label, no spaces, control characters or `<>,;"\`, at most 254 bytes. Provider forms
+  (dots, `+tags`) are not rewritten. Stored only so, and only to sign in.
+- **`POST /v1/auth/email/start`** `{"email"}`, no session: makes a new code and sends it; 204. A
+  new code replaces the address's last one (`email_codes`, one row per address), so only the
+  newest works. The code is six uniform decimal digits, stored as HMAC-SHA256 under the rate key
+  (`plain-email-code-v1\0 email \0 code`), live 10 minutes, at most 5 tries. A second start
+  within 30 seconds of the last is 429 `rate_limited` with `retry_after_s`. Limits: 20 starts an
+  hour per source address, 5 an hour per address mailed. A send that fails deletes the code
+  and answers 502 `email_send_failed`; no mailer answers 503 `email_unavailable`. A malformed
+  address is 400 `email_invalid`.
+- **`POST /v1/auth/email/finish`** `{"email", "code"}`: SignedIn like Apple (§9), 201 when the
+  account was created, 200 for an existing one. The code row is locked, checked and deleted in
+  the account's transaction, so a code signs in once. Wrong: 401 `email_code_wrong`, counted on
+  the row (the fifth ends the code) and against the address (15 failures an hour) and the
+  source address (§11's finish limits). Missing, expired, used up, or issued for another purpose:
+  401 `email_code_expired`. New accounts go through §6.2 (cap, limits, tombstones; the tag is
+  `plain-tombstone-v1\0email\0<address>`). Sessions carry `auth_method = 'email'`.
+- **Reauthentication** (Delete Account, §5.5's rules): `start` with `{"purpose": "reauth"}` and
+  the session's bearer sends a code to the account's own address; `finish` with
+  `{"purpose": "reauth", "code"}` and the bearer marks the session re-authenticated (204). A
+  reauth code never signs in; an account without an address gets 403 `email_no_method`.
+- **Deletion:** the address goes with the account (§8 step 3); a code still out is left to
+  expire (10 minutes at most), so deletion never takes a code's row lock after the account's
+  (finish takes them the other way). A used code stays as a dead row until the sweep, keeping the
+  30-second resend wait. A restore deletes every code. A restore's removed method list (§8)
+  matches the email tag too.
+- **Mail:** `PLAIN_MAIL` is `resend` (Resend's API, `PLAIN_RESEND_API_KEY`, from
+  `PLAIN_MAIL_FROM`, default `Plain <signin@plainbrowser.com>`), `log` (dev only: the log holds
+  the codes) or `off`. Default: `resend` when the key is set, else `log` in dev and `off` in
+  prod. `PLAIN_MAIL=resend` without a key refuses to start. The email (`auth.EmailCodeMessage`), dressed as Plain (owner, 2026-12-05): subject "123456 is
+  your Plain code"; HTML on the app's paper (#FFF6E6) in its ink (#0A2133), reversed in dark mode
+  (`prefers-color-scheme`), Plain's mark from the web host (`/brand/mark@2x.png`, 112 px, no other
+  remote content), "Your Plain code" and the code in the serif face (New York, then Georgia) with
+  lining figures, large and spaced; "It expires in 10 minutes."; "If you didn't ask for this,
+  ignore this email."; a quiet footer "Plain · plainbrowser.com". Table-based and inline-styled
+  for Apple Mail, Gmail and Outlook. The text part says the same, the code first, and ends with
+  `@plainbrowser.com #123456` (the web host: `dev.plainbrowser.com` on dev), the domain-bound
+  one-time-code format.
+- **Dev:** `POST /v1/dev/email-code {"secret", "email"}` (dev route and secret, like
+  `/v1/auth/dev`) answers `{"code"}`, the last code sent to the address by this process, so tests
+  and the simulator can finish without a mailbox.
+
 ## 5. Passkeys (WebAuthn Level 3, platform authenticators)
 
 **Phase 2 (owner, 2026-12-05).** Continue with Apple is the only way in for now: the server and

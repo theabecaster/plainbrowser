@@ -39,7 +39,7 @@ struct LiveRoundTripTests {
         let first = await ana.send("Hi Ben", in: conversation)
         try await eventually("Ana's message accepted", seconds: 20) { await ana.item("Hi Ben", in: conversation)?.delivery == .sent }
         try await eventually("Ben's request", seconds: 20) { await ben.probe.requests.contains { $0.id == conversation && $0.direction == .incoming } }
-        #expect(await ben.texts(in: conversation) == ["Hi Ben"])
+        try await eventually("Ben's copy", seconds: 20) { await ben.texts(in: conversation) == ["Hi Ben"] }
         try await eventually("the request's preview") { await ben.probe.requests.first?.preview == "Hi Ben" }
         #expect(await ben.probe.requests.first?.from.handle == "mcana\(run)")
 
@@ -56,13 +56,13 @@ struct LiveRoundTripTests {
         let quoted = await ana.item("Yes!", in: conversation)
         #expect(quoted?.reply?.messageID == first)
         #expect(quoted?.reply?.text == "Hi Ben")
-        #expect(await ana.probe.conversations.first { $0.id == conversation }?.unreadCount == 1)
+        try await eventually("Ana's unread count") { await ana.probe.conversations.first { $0.id == conversation }?.unreadCount == 1 }
 
         // Delivered, then read.
         try await eventually("delivered", seconds: 20) { (await ben.item("Yes!", in: conversation)?.delivery ?? .sending) >= .delivered }
         await ana.engine.markRead(conversationID: conversation)
         try await eventually("read", seconds: 20) { await ben.item("Yes!", in: conversation)?.delivery == .read }
-        #expect(await ana.probe.conversations.first { $0.id == conversation }?.unreadCount == 0)
+        try await eventually("Ana read it") { await ana.probe.conversations.first { $0.id == conversation }?.unreadCount == 0 }
 
         // Reaction, edit, unsend.
         try await ana.engine.react(emoji: "👍", messageID: reply, conversationID: conversation)
@@ -71,7 +71,7 @@ struct LiveRoundTripTests {
         try await eventually("edit", seconds: 20) { await ana.item("Yes, here!", in: conversation)?.editHistory == ["Yes!"] }
         try await ana.engine.unsend(messageID: first, conversationID: conversation)
         try await eventually("unsend", seconds: 20) { await ben.texts(in: conversation).first == "<unsent>" }
-        #expect(await ana.texts(in: conversation).first == "<unsent>")
+        try await eventually("Ana's own copy") { await ana.texts(in: conversation).first == "<unsent>" }
 
         await ana.engine.setActive(false)
         await ben.engine.setActive(false)

@@ -66,8 +66,8 @@ struct ReportView: View {
     private var isDone: Bool { if case .done = model.phase { true } else { false } }
 
     private var doneMessage: String {
-        if case .done(let queued) = model.phase, queued { return String(localized: "Report will send when you're online.") }
-        return String(localized: "Sent to Plain.")
+        if case .done(let queued) = model.phase, queued { return String(localized: "The report sends when you're back online.") }
+        return String(localized: "Report sent. Thank you.")
     }
 
     private var motion: Animation { reduceMotion ? .easeInOut(duration: 0.2) : .snappy(duration: 0.3) }
@@ -91,6 +91,9 @@ struct ReportView: View {
                         .accessibilityAddTraits(model.category == item ? .isSelected : [])
                         .accessibilityIdentifier("report.category.\(item.rawValue)")
                     }
+                } header: {
+                    // Send stays dimmed until a reason is picked: the question says what to do.
+                    Text(String(localized: "Why are you reporting this?"))
                 }
 
                 Section {
@@ -105,10 +108,11 @@ struct ReportView: View {
                             withAnimation(motion) { showsContext.toggle() }
                         } label: {
                             HStack {
-                                let several = model.selection.chosen.count > 1
+                                // What goes with the report, said as what it is: the messages next to the
+                                // ones picked, so Plain sees what led up to them.
                                 Text(showsContext
-                                    ? (several ? String(localized: "Hide Messages Around Them") : String(localized: "Hide Messages Around It"))
-                                    : (several ? String(localized: "Includes \(context) Messages Around Them") : String(localized: "Includes \(context) Messages Around It")))
+                                    ? String(localized: "Hide Nearby Messages")
+                                    : (context == 1 ? String(localized: "Also Sends 1 Nearby Message") : String(localized: "Also Sends \(context) Nearby Messages")))
                                     .foregroundStyle(Style.accent)
                                 Spacer(minLength: Spacing.s)
                                 Image(systemName: "chevron.down")
@@ -230,7 +234,7 @@ struct ReportView: View {
                 .foregroundStyle(queued ? Style.inkSecondary : Style.accent)
                 .symbolEffect(.bounce, options: .nonRepeating, isActive: !reduceMotion)
                 .accessibilityHidden(true)
-            Text(queued ? String(localized: "Report will send when you're online.") : String(localized: "Sent to Plain."))
+            Text(queued ? String(localized: "The report sends when you're back online.") : String(localized: "Report sent. Thank you."))
                 .font(.headline)
                 .foregroundStyle(Style.ink)
             if voiceOver, !model.blockFailed {

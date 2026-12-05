@@ -42,6 +42,9 @@ struct SiteCommentReportView: View {
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(category == item ? .isSelected : [])
                     }
+                } header: {
+                    // Send stays dimmed until a reason is picked: the question says what to do.
+                    Text(String(localized: "Why are you reporting this?"))
                 }
                 .paperRows()
                 Section {

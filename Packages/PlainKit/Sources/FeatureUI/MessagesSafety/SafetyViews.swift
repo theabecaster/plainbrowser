@@ -187,16 +187,14 @@ public struct BannedNoticeView: View {
                     .foregroundStyle(Style.inkSecondary)
                     .accessibilityHidden(true)
                 VStack(spacing: Spacing.s) {
-                    Text(headline)
+                    Text(String(localized: "Your account was closed"))
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(Style.ink)
-                    if let title = rule.flatMap(MessagesRule.title) {
-                        Text(title).font(.body).foregroundStyle(Style.inkSecondary)
-                    }
+                    Text(reason).font(.body).foregroundStyle(Style.inkSecondary)
                 }
                 .accessibilityElement(children: .combine)
                 Link(destination: FixedChoices.messagesSupportURL) {
-                    Text(String(localized: "Questions and appeals: \(FixedChoices.messagesSupportURL.host() ?? "")/support"))
+                    Text(String(localized: "Think it's a mistake? Ask at \(FixedChoices.messagesSupportURL.host() ?? "")/support"))
                         .font(.subheadline)
                         .foregroundStyle(Style.accent)
                         .padding(.vertical, Spacing.s)
@@ -231,9 +229,10 @@ public struct BannedNoticeView: View {
         .accessibilityIdentifier("bannedNotice")
     }
 
-    private var headline: String {
-        if let rule { String(localized: "Your account was ended for breaking rule \(rule).") }
-        else { String(localized: "Your account was ended for breaking Plain's rules.") }
+    /// The rule by its name, never its number: a number means nothing to the person reading it.
+    private var reason: String {
+        if let title = rule.flatMap(MessagesRule.title) { String(localized: "It broke a rule: \(title).") }
+        else { String(localized: "It broke Plain's rules.") }
     }
 }
 #endif

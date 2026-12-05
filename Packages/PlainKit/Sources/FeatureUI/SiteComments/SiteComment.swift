@@ -184,9 +184,12 @@ enum SiteCommentsWording {
     static func moreReplies(_ count: Int) -> String {
         count == 1 ? String(localized: "1 More Reply") : String(localized: "\(count) More Replies")
     }
+    /// The rule by its name, never its number: a number means nothing to the person reading it.
     static func banned(rule: Int?) -> String {
-        guard let rule else { return String(localized: "Your account was ended.") }
-        return String(localized: "Your account was ended for breaking rule \(rule).")
+        guard let title = rule.flatMap(MessagesRule.title) else {
+            return String(localized: "Your account was closed for breaking Plain's rules.")
+        }
+        return String(localized: "Your account was closed for breaking a rule: \(title).")
     }
 
     static func message(_ failure: SiteCommentsLoadFailure) -> String {

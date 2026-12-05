@@ -298,6 +298,10 @@ import Testing
         #expect(ShareTargets.search(targets, "ben").map(\.title) == ["Trip"])
         #expect(ShareTargets.search(targets, " ").count == 2 && ShareTargets.search(targets, "zed").isEmpty)
         #expect(ShareTargets.sendTitle([]) == "Send" && ShareTargets.sendTitle([targets[0]]) == "Send to Ana" && ShareTargets.sendTitle(targets) == "Send to 2")
+        // A group by its whole name: its first word alone names something else.
+        var group = targets[1]
+        group.title = "Trip to Lisbon"
+        #expect(ShareTargets.sendTitle([group]) == "Send to Trip to Lisbon")
 
         let blocked = try World(anaBlocked: true)
         let blockedSession = try #require(MessagesSessionFile.read(blocked.files.session))

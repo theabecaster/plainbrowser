@@ -142,11 +142,13 @@ nonisolated public enum SiteCommentsChoices {
 }
 
 /// Site Comments' motion, every value from `Motion` (docs/research/site-comments.md, "Motion and
-/// haptics"). Under Reduce Motion every move is the `Motion.crossfadeDuration` crossfade.
+/// haptics"). Under Reduce Motion nothing moves: a change that would move something applies at
+/// once (no animation here) inside the sheet's `Motion.crossfadeDuration` crossfade
+/// (`SiteCommentsCrossfade`), as `Motion.crossfade` does for UIKit.
 enum SiteCommentsMotion {
     private static var crossfade: Animation { .easeInOut(duration: Motion.crossfadeDuration) }
-    private static func unlessReduced(_ animation: Animation) -> Animation {
-        Motion.prefersCrossfade ? crossfade : animation
+    private static func unlessReduced(_ animation: Animation) -> Animation? {
+        Motion.prefersCrossfade ? nil : animation
     }
 
     /// Rows arriving (the first page, more replies, a later page): they fade in where they stand,
@@ -154,12 +156,12 @@ enum SiteCommentsMotion {
     static var arrive: Animation { .linear(duration: Motion.suggestionFade) }
     /// The list making or closing room: a sub-thread opening or closing, a pending comment taking
     /// its place, a deleted or reported row going. The gallery's reflow.
-    static var reflow: Animation { unlessReduced(Motion.reflow) }
+    static var reflow: Animation? { unlessReduced(Motion.reflow) }
     /// Small changes in place: a pending row turning full, Post and the reply capsule coming and
     /// going, the counter.
-    static var quick: Animation { unlessReduced(Motion.quick) }
+    static var quick: Animation? { unlessReduced(Motion.quick) }
     /// The heart's fill: a small spring with a little give, the one move here a finger starts.
-    static var like: Animation { unlessReduced(Motion.cardReturn) }
+    static var like: Animation? { unlessReduced(Motion.cardReturn) }
     /// One state's content leaving before the next arrives (a thread that turned off, a retry):
     /// the import screen's step change, so two states' words never show at once.
     static var stateLeave: Animation { .linear(duration: Motion.stepFadeOut) }

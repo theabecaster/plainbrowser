@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import SwiftUI
+import UIKit
 
 /// The Site Comments sheet: one host's public thread (docs/research/site-comments.md, section 8).
 /// A page sheet with medium and large detents on phones, a centered form sheet in a regular
@@ -29,6 +30,8 @@ public struct SiteCommentsView: View {
         }
         .paperSheet()
         .tint(Style.accent)
+        // Reduce Motion: what would move changes at once inside one crossfade of the sheet.
+        .background { SiteCommentsCrossfade(structure: structure) }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
         .task { await model.load() }
         // The sheet is gone: nothing still on its way may touch the thread.
@@ -39,6 +42,30 @@ public struct SiteCommentsView: View {
             SiteCommentReportView(comment: comment, model: model)
         }
         .accessibilityIdentifier("siteCommentsSheet")
+    }
+
+    /// Everything whose change moves or swaps something on screen. Under Reduce Motion a change
+    /// of it is one crossfade.
+    private var structure: Int {
+        var hasher = Hasher()
+        for thread in model.threads {
+            hasher.combine(thread.id)
+            hasher.combine(thread.isExpanded)
+            hasher.combine(thread.root.isLiked)
+            hasher.combine(thread.root.isPending)
+            hasher.combine(thread.replies.count)
+            for reply in thread.replies {
+                hasher.combine(reply.id)
+                hasher.combine(reply.isLiked)
+                hasher.combine(reply.isPending)
+            }
+        }
+        hasher.combine(model.replyTarget?.handle)
+        hasher.combine(model.postFailure != nil)
+        hasher.combine(model.hasText)
+        hasher.combine(model.showsCounter)
+        hasher.combine(model.toast)
+        return hasher.finalize()
     }
 
     /// One state at a time. From loading the next state fades in; a state that replaces another
@@ -149,8 +176,8 @@ public struct SiteCommentsView: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// A like or a delete that failed: one line in a glass capsule over the list's foot, as the
-    /// shell's toasts over a page.
+    /// A like or a delete that failed: one line in a capsule over the list's foot, where the
+    /// shell's toasts sit over a page.
     @ViewBuilder private var toast: some View {
         if let message = model.toast {
             Text(message)
@@ -158,7 +185,11 @@ public struct SiteCommentsView: View {
                 .foregroundStyle(Style.ink)
                 .padding(.horizontal, Spacing.l)
                 .frame(minHeight: Metrics.tapTarget)
-                .glassEffect(.regular.tint(Color(uiColor: Palette.glassTint)), in: .capsule)
+                // A lifted paper capsule, not glass: over the sheet's own paper glass has nothing to
+                // show and the line read as part of the comment under it.
+                .background(Style.card, in: Capsule())
+                .overlay { Capsule().strokeBorder(Style.hairline, lineWidth: 0.5) }
+                .shadow(color: Color(uiColor: Palette.floatingShadow).opacity(0.18), radius: 10, y: 3)
                 .padding(.bottom, Spacing.s)
                 .transition(Motion.prefersCrossfade ? .opacity : .opacity.combined(with: .offset(y: Spacing.s)))
                 .accessibilityIdentifier("siteComments.toast")
@@ -236,6 +267,43 @@ private struct SiteCommentsReveal: ViewModifier, Animatable {
     }
 }
 
+/// Reduce Motion's form of every move in the sheet (`Motion.crossfade`): when what is on screen
+/// changes structure, the sheet's layer crossfades from how it was to how it is, over
+/// `Motion.crossfadeDuration`, and nothing slides. It adds the fade in the same update that
+/// applies the change, so the old and new pictures are the two ends of one transition.
+private struct SiteCommentsCrossfade: UIViewRepresentable {
+    let structure: Int
+
+    final class Coordinator {
+        var structure: Int?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        defer { context.coordinator.structure = structure }
+        guard let before = context.coordinator.structure, before != structure, Motion.prefersCrossfade else { return }
+        // The sheet's own view: the hosting view this marker sits in.
+        var host: UIView = view
+        while let parent = host.superview, !(parent is UIWindow) {
+            host = parent
+            if String(describing: type(of: host)).contains("HostingView") { break }
+        }
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = Motion.crossfadeDuration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        host.layer.add(fade, forKey: "siteComments.crossfade")
+    }
+}
+
 extension AnyTransition {
     static var siteCommentsReveal: AnyTransition {
         .modifier(active: SiteCommentsReveal(shown: 0), identity: SiteCommentsReveal(shown: 1))
@@ -290,6 +358,7 @@ struct SiteCommentsNotice: View {
     let message: String
     let systemImage: String
     let retry: (() async -> Void)?
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(spacing: Spacing.l) {
@@ -308,8 +377,9 @@ struct SiteCommentsNotice: View {
                 Button(SiteCommentsWording.tryAgain) { Task { await retry() } }
                     .buttonStyle(.borderedProminent)
                     .tint(Style.accent)
-                    // White on the accent, as the summary's Try Again, and a full 44 pt target.
-                    .foregroundStyle(.white)
+                    // The summary's Try Again: a full 44 pt target, white on the accent by day.
+                    // By night the accent on paper is pale, and the label is the paper's deep tone.
+                    .foregroundStyle(colorScheme == .dark ? Color(uiColor: Palette.background) : .white)
                     .controlSize(.large)
                     .accessibilityIdentifier("siteComments.tryAgain")
             }

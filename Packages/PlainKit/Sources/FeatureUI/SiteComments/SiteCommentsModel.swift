@@ -418,7 +418,19 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     public var showsCounter: Bool { draft.unicodeScalars.count > SiteCommentsChoices.counterFrom }
     private var trimmedDraft: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
     public var hasText: Bool { !trimmedDraft.isEmpty }
-    public var canPost: Bool { hasText && charactersLeft >= 0 && !isPosting }
+    /// A limit holds Post until its wait has passed (the line under the field says how long).
+    public var isLimited: Bool {
+        if case .limited = postFailure { true } else { false }
+    }
+    public var canPost: Bool { hasText && charactersLeft >= 0 && !isPosting && !isLimited }
+
+    /// The draft was edited: a line about the words that were refused no longer applies. A limit
+    /// stays (it is about the account, not the words).
+    public func draftChanged() {
+        guard postFailure != nil, !isLimited, failedPost?.text != trimmedDraft else { return }
+        withAnimation(SiteCommentsMotion.quick) { postFailure = nil }
+    }
+
 
     /// Reply on a comment or a reply: the capsule names it, the field takes the caret.
     public func reply(to comment: SiteComment) {
@@ -508,7 +520,17 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
                 }
                 self.focusRequests += 1
                 Haptic.failed.play()
+                if case .limited(let seconds) = failure { self.endLimit(after: seconds) }
             }
+        }
+    }
+
+    /// The limit's wait has passed: its line goes and Post is back.
+    private func endLimit(after seconds: Int) {
+        run { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, !self.isClosed, !Task.isCancelled, self.isLimited else { return }
+            withAnimation(SiteCommentsMotion.quick) { self.postFailure = nil }
         }
     }
 

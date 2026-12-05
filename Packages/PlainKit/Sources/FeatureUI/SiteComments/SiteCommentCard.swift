@@ -21,11 +21,22 @@ public struct SiteCommentCard: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
-            // What kind of card this is, as the post card names its platform; a host too long to
-            // share the line keeps it alone (the tile and the layout already say what it is).
+            // What kind of card this is, as the post card names its platform: beside the host
+            // where both fit on a line, else under it, the host on up to two lines.
             ViewThatFits(in: .horizontal) {
-                header(labeled: true)
-                header(labeled: false)
+                HStack(spacing: Spacing.xs + Spacing.xxs) {
+                    tile
+                    hostName.lineLimit(1).fixedSize()
+                    Spacer(minLength: Spacing.s)
+                    kind.fixedSize()
+                }
+                HStack(alignment: .top, spacing: Spacing.xs + Spacing.xxs) {
+                    tile
+                    VStack(alignment: .leading, spacing: 0) {
+                        hostName.lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        kind
+                    }
+                }
             }
             VStack(alignment: .leading, spacing: Spacing.xxs) {
                 Text("@\(handle)")
@@ -47,23 +58,17 @@ public struct SiteCommentCard: View {
         .accessibilityIdentifier("siteCommentCard")
     }
 
-    private func header(labeled: Bool) -> some View {
-        HStack(spacing: Spacing.xs + Spacing.xxs) {
-            tile
-            Text(host)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Style.ink)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: Spacing.s)
-            if labeled {
-                Text(SiteCommentsWording.title)
-                    .font(.footnote)
-                    .foregroundStyle(Style.inkSecondary)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-        }
+    private var hostName: some View {
+        Text(host)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Style.ink)
+    }
+
+    private var kind: some View {
+        Text(SiteCommentsWording.title)
+            .font(.footnote)
+            .foregroundStyle(Style.inkSecondary)
+            .lineLimit(1)
     }
 
     /// The post card's corner.

@@ -50,6 +50,7 @@ struct SiteCommentsComposer: View {
                 .foregroundStyle(Style.ink)
                 .focused(isFocused)
                 .disabled(model.isPosting)
+                .onChange(of: model.draft) { model.draftChanged() }
                 .padding(.horizontal, Spacing.m)
                 .padding(.vertical, Spacing.s)
                 .frame(minHeight: Self.fieldHeight)
@@ -127,12 +128,17 @@ struct SiteCommentsComposer: View {
 
     /// Why the post did not go, in one line under the field; Try Again only where it can help.
     private func failureLine(_ failure: SiteCommentsPostFailure) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
+        // Side by side; stacked at the accessibility sizes, where the sentence needs the width.
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.xs))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Spacing.s))
+        return layout {
             Text(SiteCommentsWording.message(failure))
                 .font(.footnote)
                 .foregroundStyle(Style.ink)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("siteComments.postFailure")
-            Spacer(minLength: 0)
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
             if failure.canRetry {
                 Button(SiteCommentsWording.tryAgain) { model.post() }
                     .font(.footnote.weight(.semibold))

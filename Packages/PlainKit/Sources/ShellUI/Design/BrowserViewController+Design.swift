@@ -123,6 +123,8 @@ extension BrowserViewController {
     func showSiteCommentsDesign(_ scenario: SiteCommentsDesignScenario) {
         guard presentedViewController == nil else { return }
         if isEditingAddress { endAddressEditing() }
+        // No field of the browser's keeps the keyboard behind the sheet.
+        view.window?.endEditing(true)
         let hold = DesignPrototypes.value(after: "-PlainDesignTintHold").flatMap(Double.init).map { Duration.seconds($0) }
         let model = SiteCommentsDesign.model(for: scenario, host: designHost, tintHold: hold ?? SiteCommentsChoices.sharedTintHold)
         weak var sheet: UISheetPresentationController?

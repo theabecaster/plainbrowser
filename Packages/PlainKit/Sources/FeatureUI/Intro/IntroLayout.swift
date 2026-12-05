@@ -63,15 +63,17 @@ enum IntroLayout {
     /// window's sill with this much paper under it.
     static let wideFootRoom: CGFloat = 24
 
-    /// The spread's height in the wide layout: the safe area's, up to
-    /// `FixedChoices.introWideMaxHeight`.
-    static func wideHeight(_ safeHeight: CGFloat) -> CGFloat {
-        min(safeHeight, CGFloat(FixedChoices.introWideMaxHeight))
-    }
-
-    /// The spread's top in the wide layout, from the safe area's top: centered in a taller window.
-    static func wideTop(_ safeHeight: CGFloat) -> CGFloat {
-        max(0, (safeHeight - wideHeight(safeHeight)) / 2)
+    /// The wide layout's spread in the view: the safe area, its top at least
+    /// `FixedChoices.introWideMargin` from the view's (the Duo's inner screen has no status bar in
+    /// landscape, so the window would touch the glass while its sides keep the margin), and no
+    /// taller than `FixedChoices.introWideMaxHeight`, centered in the room. Every wide measure
+    /// (`windowHeight`, `rowTop`, `reserve` with `wide`) takes the spread's height for the safe
+    /// area's, and the scene and the mark take the spread for the safe area.
+    static func spread(safe: CGRect, bounds: CGRect) -> CGRect {
+        let topPad = max(0, CGFloat(FixedChoices.introWideMargin) - (safe.minY - bounds.minY))
+        let room = max(0, safe.height - topPad)
+        let height = min(room, CGFloat(FixedChoices.introWideMaxHeight))
+        return CGRect(x: safe.minX, y: safe.minY + topPad + (room - height) / 2, width: safe.width, height: height)
     }
 
     /// Where the room under the art starts in the wide layout, from the spread's top: under the
@@ -96,7 +98,6 @@ enum IntroLayout {
     /// The window's height on each step.
     static func windowHeight(_ step: IntroModel.Step, safeHeight: CGFloat, wide: Bool = false) -> CGFloat {
         if wide {
-            let safeHeight = wideHeight(safeHeight)
             // Beside the words the window is the picture: tall on the promise step (down to the
             // mark's foot), a little taller than the phone's on the default step (the link demo
             // under it), the same band elsewhere.
@@ -145,8 +146,7 @@ enum IntroLayout {
 
     /// The mark at rest on the promise step: on the window's sill.
     static func promiseMark(safe: CGRect, mode: Mode = .phone) -> CGRect {
-        let top = mode.isWide ? wideTop(safe.height) : 0
-        let sill = safe.minY + top + windowTop + windowHeight(.promise, safeHeight: safe.height, wide: mode.isWide)
+        let sill = safe.minY + windowTop + windowHeight(.promise, safeHeight: safe.height, wide: mode.isWide)
         let midX = if case let .wide(_, picture) = mode { (picture.lowerBound + picture.upperBound) / 2 } else { safe.midX }
         return CGRect(x: midX - markSize / 2, y: sill - markSize / 2 - markLift, width: markSize, height: markSize)
     }
@@ -163,22 +163,20 @@ enum IntroLayout {
         return CGRect(x: area.midX - side / 2, y: area.midY - side / 2 - 20, width: side, height: side)
     }
 
-    /// The dawn window on a step.
+    /// The dawn window on a step. `safe` is the safe area, or in the wide layout the spread.
     /// - Parameter trailingControls: the width the top row's glyph and Skip take at the window's
     ///   right edge (0 with no glyph, and in a right-to-left layout, where they are on the left).
     static func scene(_ step: IntroModel.Step, safe: CGRect, mode: Mode = .phone, trailingControls: CGFloat = 0) -> DawnView.Scene {
         var width = min(safe.width - 2 * windowInset, windowMaxWidth)
         var midX = safe.midX
-        var top = safe.minY
         if case let .wide(_, picture) = mode {
             // The art column's whole width: its edges are the spread's (the margin and the gutter).
             width = picture.upperBound - picture.lowerBound
             midX = (picture.lowerBound + picture.upperBound) / 2
-            top += wideTop(safe.height)
         }
         let band = isBand(step)
         return DawnView.Scene(
-            frame: CGRect(x: midX - width / 2, y: top + windowTop, width: width,
+            frame: CGRect(x: midX - width / 2, y: safe.minY + windowTop, width: width,
                           height: windowHeight(step, safeHeight: safe.height, wide: mode.isWide)),
             cornerRadius: band ? bandCorner : windowCorner,
             rise: rise(step),

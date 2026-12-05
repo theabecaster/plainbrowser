@@ -51,6 +51,10 @@ final class IntroModel {
     /// The safe area's leading x in the view: the steps (laid out inside the safe area) place the
     /// wide mode's columns, which are in the view's coordinates, from it.
     var safeMinX: CGFloat = 0
+    /// The wide layout's spread (`IntroLayout.spread`): its top from the safe area's top, and its
+    /// height. Set by the view controller with the mode.
+    var spreadTop: CGFloat = 0
+    var spreadHeight: CGFloat = 0
     /// The step that was on screen when the mode last changed (a fold, an unfold, a rotation): its
     /// parts are rebuilt in the new arrangement and show at once instead of arriving again.
     var modeChangedOnStep: Step?

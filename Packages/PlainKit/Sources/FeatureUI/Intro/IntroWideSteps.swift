@@ -79,8 +79,8 @@ extension StepView {
         } pictureView: {
             pictureColumn
         }
-        .frame(height: IntroLayout.wideHeight(model.safeHeight))
-        .padding(.top, IntroLayout.wideTop(model.safeHeight))
+        .frame(height: model.spreadHeight)
+        .padding(.top, model.spreadTop)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .foregroundStyle(IntroStyle.text)
         .accessibilityElement(children: .contain)
@@ -99,7 +99,7 @@ extension StepView {
     }
 
     private var wideRowTop: CGFloat {
-        IntroLayout.rowTop(step, safeHeight: model.safeHeight, wide: true)
+        IntroLayout.rowTop(step, safeHeight: model.spreadHeight, wide: true)
     }
 
     /// The top row's trailing half: the music's glyph and Skip, ink on the paper over the words.
@@ -138,7 +138,7 @@ extension StepView {
         VStack(spacing: 0) {
             wordsRow
             Color.clear
-                .frame(height: max(0, IntroLayout.wideRoomTop(step, safeHeight: model.safeHeight) - wideRowTop - IntroLayout.topRow))
+                .frame(height: max(0, IntroLayout.wideRoomTop(step, safeHeight: model.spreadHeight) - wideRowTop - IntroLayout.topRow))
             // The headline on the room's center line, level with the picture; the buttons at the
             // foot. Where they can't both fit, the words scroll above the buttons.
             ViewThatFits(in: .vertical) {
@@ -171,7 +171,7 @@ extension StepView {
         VStack(spacing: 0) {
             pictureRow
             Color.clear
-                .frame(height: max(0, IntroLayout.reserve(step, safeHeight: model.safeHeight, wide: true)))
+                .frame(height: max(0, IntroLayout.reserve(step, safeHeight: model.spreadHeight, wide: true)))
             mark
             switch step {
             case .promise:

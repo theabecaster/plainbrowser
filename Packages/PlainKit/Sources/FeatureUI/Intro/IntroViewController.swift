@@ -177,6 +177,12 @@ public final class IntroViewController: UIViewController {
         view.safeAreaLayoutGuide.layoutFrame
     }
 
+    /// Where the dawn and the mark are placed: the safe area, or in the wide layout its spread.
+    private var stage: CGRect {
+        let safe = contentFrame
+        return model.mode.isWide ? IntroLayout.spread(safe: safe, bounds: view.bounds) : safe
+    }
+
     /// UIKit re-runs this when the reserved regions change (the fold): lay out again for them.
     override public func updateViewConstraints() {
         super.updateViewConstraints()
@@ -217,6 +223,9 @@ public final class IntroViewController: UIViewController {
         if model.safeHeight != safe.height { model.safeHeight = safe.height }
         if model.safeMinX != safe.minX { model.safeMinX = safe.minX }
         let mode = mode(safe: safe)
+        let spread = IntroLayout.spread(safe: safe, bounds: view.bounds)
+        if model.spreadTop != spread.minY - safe.minY { model.spreadTop = spread.minY - safe.minY }
+        if model.spreadHeight != spread.height { model.spreadHeight = spread.height }
         if model.mode != mode {
             let changed = laidOut != nil
             model.mode = mode
@@ -379,7 +388,7 @@ public final class IntroViewController: UIViewController {
     // MARK: Steps
 
     private func scene(_ step: IntroModel.Step) -> DawnView.Scene {
-        IntroLayout.scene(step, safe: contentFrame, mode: model.mode, trailingControls: trailingControls)
+        IntroLayout.scene(step, safe: stage, mode: model.mode, trailingControls: trailingControls)
     }
 
     /// The room the music's glyph and Skip take at the dawn window's right edge, so a band's
@@ -462,7 +471,7 @@ public final class IntroViewController: UIViewController {
 
     private func layoutMark() {
         guard markPlace != .gone else { return }
-        let safe = contentFrame
+        let safe = stage
         let target: CGRect
         switch markPlace {
         case .splash:

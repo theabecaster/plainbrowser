@@ -239,6 +239,16 @@ struct PassportHomeView: View {
                 .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: $confirmsDelete, titleVisibility: .visible) {
                     Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
                 }
+                // An email account confirms with a fresh code (docs/messages-auth.md §4A).
+                .alert("Enter the code we just emailed you", isPresented: Binding(get: { home.asksForEmailCode }, set: { if !$0 { home.answerEmailCode(nil) } })) {
+                    TextField("6-digit code", text: Binding(get: { home.emailCodeText }, set: { home.emailCodeText = $0 }))
+                        .textContentType(.oneTimeCode)
+                        .keyboardType(.numberPad)
+                    Button("Delete Account", role: .destructive) { home.answerEmailCode(home.emailCodeText) }
+                    Button("Cancel", role: .cancel) { home.answerEmailCode(nil) }
+                } message: {
+                    Text("To delete your account, confirm it's you.")
+                }
             } footer: {
                 if let line = home.leaveLine { Text(line).foregroundStyle(Style.inkSecondary) }
             }

@@ -191,6 +191,7 @@ public final class PassportHost {
             if flow.stage == .offer {
                 switch request.method {
                 case .apple: await flow.continueWithApple()
+                case .email: flow.startEmail()
                 }
             }
             // The step was left meanwhile: a session a late answer made is kept, and the chip's
@@ -210,7 +211,7 @@ public final class PassportHost {
             case .loading:
                 flow.closing()
                 request.complete(.offer(line: messagesUnreachableLine))
-            case .handle, .print:
+            case .email, .handle, .print:
                 var top = request.presenter
                 while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
                 request.music?.setSheetUp(true)

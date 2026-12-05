@@ -47,7 +47,7 @@ final class RecordedMusic: PassportMusic {
     @Test func newAccountWithApple_handleThenPrint() async {
         let flow = flow()
         #expect(flow.stage == .offer)
-        #expect(flow.offerLine == "For friends who use Plain.")
+        #expect(flow.offerLine == "Message friends who use Plain.")
         await flow.continueWithApple()
         // Sign-up is open: one Apple sheet, then the handle.
         #expect(flow.stage == .handle)
@@ -67,6 +67,92 @@ final class RecordedMusic: PassportMusic {
         #expect(music.cues == ["offer", "handle", "print", "stamp", "resolve"])
         #expect(authorizer.log == ["apple"])
         #expect(service.calls.filter { $0.hasPrefix("signInWithApple") } == ["signInWithApple"])
+    }
+
+    @Test func appleNamePrefillsTheProfile() async {
+        let flow = flow()
+        await flow.continueWithApple()
+        #expect(flow.nameText == "Abraham Gonzalez")
+        #expect(flow.handleText == "abraham")
+        // Hide My Email with no name: both empty, and the name fills the username until it is typed in.
+        let bare = PassportFixtureService()
+        authorizer.name = (nil, nil)
+        let other = PassportFlow(service: bare, authorizer: authorizer, environment: .dev, isOnline: { true })
+        await other.continueWithApple()
+        #expect(other.stage == .handle)
+        #expect(other.nameText.isEmpty && other.handleText.isEmpty)
+        other.setNameText("Kai Lee")
+        #expect(other.handleText == "kai")
+        other.setHandleText("kaiboat")
+        other.setNameText("Mia")
+        #expect(other.handleText == "kaiboat")
+    }
+
+    @Test func emailSignUp_codeThenProfile() async {
+        let flow = flow()
+        flow.startEmail()
+        #expect(flow.stage == .email)
+        #expect(flow.emailStep == .address)
+        flow.setEmailText("ana@example")
+        #expect(!flow.canSendCode)
+        flow.setEmailText(" Ana@Example.com ")
+        #expect(flow.emailText == "Ana@Example.com")
+        await flow.sendCode()
+        #expect(flow.emailStep == .code)
+        #expect(flow.sentTo == "ana@example.com")
+        #expect(!flow.canResend())
+        #expect(flow.canResend(now: Date().addingTimeInterval(31)))
+        // A wrong code: the line says so and the digits stay to fix.
+        flow.setCodeText("12-34-50")
+        #expect(flow.codeText == "123450")
+        await settle { flow.busy == nil && flow.failure != nil }
+        #expect(flow.failure == .codeWrong)
+        #expect(flow.codeText == "123450")
+        // The sixth digit sends it.
+        flow.setCodeText("123456")
+        await settle { flow.stage == .handle }
+        #expect(flow.stage == .handle)
+        // Nothing from the address fills the username.
+        #expect(flow.handleText.isEmpty)
+        #expect(service.calls.contains("emailSignInStart:ana@example.com"))
+        #expect(service.calls.contains("emailSignInFinish:123456"))
+    }
+
+    @Test func emailReturningUserGoesStraightIn() async {
+        service.script.existingHandle = "abe"
+        let flow = flow()
+        var signedIn = false
+        flow.onSignedIn = { signedIn = true }
+        flow.startEmail()
+        flow.setEmailText("abe@example.com")
+        await flow.sendCode()
+        flow.setCodeText("123456")
+        await settle { flow.stage == .home }
+        #expect(signedIn)
+        // Signed out later, the offer comes back, not the code.
+        await service.signOut()
+        await settle { flow.stage == .offer }
+        #expect(flow.stage == .offer)
+    }
+
+    @Test func emailFailuresSayWhatToDo() async {
+        let flow = flow()
+        flow.startEmail()
+        flow.setEmailText("ana@example.com")
+        service.script.nextFailure = .server(code: "email_send_failed")
+        await flow.sendCode()
+        #expect(flow.emailStep == .address)
+        #expect(flow.failure?.line == "We couldn't send your code. Try again in a moment.")
+        await flow.sendCode()
+        service.script.nextFailure = .server(code: "email_code_expired")
+        flow.setCodeText("123456")
+        await settle { flow.failure != nil }
+        #expect(flow.failure?.line == "That code has expired. Tap Resend Code for a new one.")
+        flow.changeEmail()
+        #expect(flow.emailStep == .address)
+        #expect(flow.emailText == "ana@example.com")
+        flow.closeEmail()
+        #expect(flow.stage == .offer)
     }
 
     @Test func existingAccountGoesStraightIn() async {
@@ -101,16 +187,16 @@ final class RecordedMusic: PassportMusic {
         #expect(online.failure?.line == "Messages can't be reached right now.")
         service.script.nextFailure = .server(code: "apple_token")
         await online.continueWithApple()
-        #expect(online.failure?.line == "Couldn't sign in.")
+        #expect(online.failure?.line == "Couldn't sign in. Try again.")
         service.script.nextFailure = .rateLimited(retryAfter: 30)
         await online.continueWithApple()
-        #expect(online.failure?.line == "Try again later.")
+        #expect(online.failure?.line == "Too many tries. Try again in a few minutes.")
         // The server's account cap: no code to ask for, one plain line.
         service.script.signUpsClosed = true
         await online.continueWithApple()
         #expect(online.stage == .offer)
         #expect(online.failure == .signUpsClosed)
-        #expect(online.failure?.line == "Messages isn't taking new accounts right now.")
+        #expect(online.failure?.line == "New accounts are paused for now.")
     }
 
     @Test func handleFieldStates() async {
@@ -121,15 +207,15 @@ final class RecordedMusic: PassportMusic {
         #expect(flow.handleStatus == .empty)
         flow.setHandleText("ab")
         #expect(flow.handleStatus == .problem(.tooShort))
-        #expect(flow.handleStatus.line == nil)
+        #expect(flow.handleStatus.line == "Use at least 3 characters.")
         #expect(!flow.handleStatus.isUnavailable)
         flow.setHandleText("ab-c")
-        #expect(flow.handleStatus.line == "Letters, numbers, . and _ only.")
+        #expect(flow.handleStatus.line == "Use letters, numbers, periods or underscores.")
         flow.setHandleText("ana")
         #expect(flow.handleStatus == .checking)
         await settle { flow.handleStatus != .checking }
         #expect(flow.handleStatus == .problem(.unavailable))
-        #expect(flow.handleStatus.line == "Handle unavailable")
+        #expect(flow.handleStatus.line == "That username isn't available. Try another.")
         #expect(!flow.canSetHandle)
         // Only the answer for what is in the field counts.
         flow.setHandleText("anab")

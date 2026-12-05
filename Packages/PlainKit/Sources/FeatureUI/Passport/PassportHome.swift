@@ -35,6 +35,9 @@ public final class PassportHomeModel {
     public private(set) var scan: PassportScan?
 
     public private(set) var leaving: Leaving?
+    /// Delete Account for an email account: the code field is up (docs/messages-auth.md §4A).
+    public var asksForEmailCode = false
+    public var emailCodeText = ""
     public private(set) var leaveFailure: PassportFailure?
     public private(set) var isSavingProfile = false
     public private(set) var profileFailure: PassportFailure?
@@ -50,6 +53,7 @@ public final class PassportHomeModel {
     @ObservationIgnored private var codeTimer: Task<Void, Never>?
     @ObservationIgnored private var codeViews = 0
     @ObservationIgnored private var listener: Task<Void, Never>?
+    @ObservationIgnored private var emailCodeAnswer: CheckedContinuation<String?, Never>?
 
     public init(
         service: any PassportService, authorizer: any PassportAuthorizing, environment: PassportEnvironment = .current(),
@@ -271,9 +275,24 @@ public final class PassportHomeModel {
             // Apple linked; otherwise the server refuses and the line says so.
             let nonce = try await service.appleNonce(.reauth)
             try await service.reauthenticateWithApple(try await authorizer.apple(nonce: nonce))
-        case .email?, .development?, nil:
+        case .email?:
+            try await service.emailReauthStart()
+            emailCodeText = ""
+            asksForEmailCode = true
+            let code = await withCheckedContinuation { emailCodeAnswer = $0 }
+            guard let code, !code.isEmpty else { throw PassportFailure.cancelled }
+            try await service.emailReauthFinish(code: code)
+        case .development?, nil:
             throw PassportFailure.signIn
         }
+    }
+
+    /// The code alert's answer: the code, or nil for Cancel.
+    public func answerEmailCode(_ code: String?) {
+        asksForEmailCode = false
+        let answer = emailCodeAnswer
+        emailCodeAnswer = nil
+        answer?.resume(returning: code.map { String($0.filter(\.isNumber).prefix(6)) })
     }
 
     /// Sign-out drops what this phone held for the account.

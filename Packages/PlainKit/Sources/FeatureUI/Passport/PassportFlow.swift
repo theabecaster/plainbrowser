@@ -65,8 +65,11 @@ nonisolated final class OSAllocatedUnfairLockBox<Value: Sendable>: @unchecked Se
 public final class PassportFlow {
     public enum Stage: Equatable, Sendable {
         case loading
-        /// Signed out: Continue with Apple.
+        /// Signed out: Continue with Apple, Continue with Email.
         case offer
+        /// Continue with Email: the address, then the code (`emailStep`).
+        case email
+        /// A new account: its name and username.
         case handle
         /// Once, after sign-up.
         case print
@@ -76,7 +79,9 @@ public final class PassportFlow {
         case stopped(String)
     }
 
-    public enum Busy: Equatable, Sendable { case apple, development, handle }
+    public enum Busy: Equatable, Sendable { case apple, development, email, code, handle }
+
+    public enum EmailStep: Equatable, Sendable { case address, code }
 
     public enum HandleStatus: Equatable, Sendable {
         case empty
@@ -88,8 +93,6 @@ public final class PassportFlow {
 
         var line: String? {
             switch self {
-            // While it is still too short nothing is wrong yet: the button waits.
-            case .problem(.tooShort): nil
             case .problem(let problem): problem.line
             case .failed(let failure): failure.line
             case .empty, .checking, .available: nil
@@ -105,7 +108,19 @@ public final class PassportFlow {
     public private(set) var busy: Busy?
     /// The line under the controls of the current stage.
     public private(set) var failure: PassportFailure?
-    // The handle.
+    // Email.
+    public private(set) var emailStep = EmailStep.address
+    public private(set) var emailText = ""
+    public private(set) var codeText = ""
+    /// The address the last code went to.
+    public private(set) var sentTo: String?
+    /// When Resend Code turns on.
+    public private(set) var resendAt: Date?
+    /// "New code sent.", after a resend, until the code is typed.
+    public private(set) var codeResent = false
+
+    // The profile: the name (optional) and the username.
+    public private(set) var nameText = ""
     public private(set) var handleText = ""
     public private(set) var handleStatus = HandleStatus.empty
 
@@ -129,6 +144,11 @@ public final class PassportFlow {
     @ObservationIgnored private var handleCheck: Task<Void, Never>?
     @ObservationIgnored private var handleCheckInterval: OSSignpostIntervalState?
     @ObservationIgnored private var suggestedHandle: String?
+    @ObservationIgnored private var suggestedName: String?
+    /// The person typed in the username field: the name no longer fills it.
+    @ObservationIgnored private var handleEdited = false
+    /// Continue with Email is open: signed out shows the email step, not the offer.
+    @ObservationIgnored private var emailOpen = false
     @ObservationIgnored private var musicStage: Stage?
 
     public init(
@@ -163,7 +183,7 @@ public final class PassportFlow {
         let next: Stage
         switch service.account {
         case .loading: next = .loading
-        case .signedOut, .signInAgain: next = .offer
+        case .signedOut, .signInAgain: next = emailOpen ? .email : .offer
         case .needsHandle: next = .handle
         case .settingUp(let account), .ready(let account): next = printingAccount == account.id ? .print : .home
         case .updateRequired: next = .stopped(PassportFailure.updateRequired.line ?? "")
@@ -179,7 +199,7 @@ public final class PassportFlow {
 
     /// The offer's own line: the session ended, or what Messages is.
     public var offerLine: String {
-        service.account == .signInAgain ? "Sign in again to get messages." : "For friends who use Plain."
+        service.account == .signInAgain ? "Sign in again to get your messages." : "Message friends who use Plain."
     }
 
     public var canUseDevelopmentSignIn: Bool { service.allowsDevelopmentSignIn }
@@ -187,7 +207,7 @@ public final class PassportFlow {
     private func cue(_ stage: Stage) {
         guard let music, stage != musicStage else { return }
         switch stage {
-        case .offer:
+        case .offer, .email:
             if musicStage == nil || musicStage == .handle { music.offer() }
         case .handle: music.handle()
         case .print: music.print()
@@ -223,12 +243,46 @@ public final class PassportFlow {
 
     // MARK: The fields
 
-    /// The handle field's text: lowercase, no `@`, no spaces, at most 20. Each change asks again.
+    /// The username field's text, as typed: lowercase, no `@`, no spaces, at most 20. Each change
+    /// asks again, and the name stops filling it.
     public func setHandleText(_ typed: String) {
+        handleEdited = true
+        fillHandle(typed)
+    }
+
+    private func fillHandle(_ typed: String) {
         let normal = String(HandleRules.normalize(typed).prefix(FixedChoices.handleLength.upperBound))
         guard normal != handleText else { return }
         handleText = normal
         handleChanged()
+    }
+
+    /// The name field: at most `profileNameMax`. Until the username is typed in, it follows the
+    /// name (never the email address, which it would show part of).
+    public func setNameText(_ typed: String) {
+        let name = String(typed.prefix(FixedChoices.profileNameMax))
+        guard name != nameText else { return }
+        nameText = name
+        guard !handleEdited else { return }
+        let parts = name.split(separator: " ", maxSplits: 1).map(String.init)
+        fillHandle(HandleRules.suggestion(givenName: parts.first, familyName: parts.count > 1 ? parts[1] : nil) ?? "")
+    }
+
+    public func setEmailText(_ typed: String) {
+        let text = String(typed.filter { !$0.isWhitespace }.prefix(254))
+        guard text != emailText else { return }
+        emailText = text
+        if failure == .emailInvalid { failure = nil }
+    }
+
+    /// The code field: digits only, at most 6. The sixth digit sends it.
+    public func setCodeText(_ typed: String) {
+        let digits = String(typed.filter(\.isASCII).filter(\.isNumber).prefix(6))
+        guard digits != codeText else { return }
+        codeText = digits
+        codeResent = false
+        if failure == .codeWrong || failure == .codeExpired { failure = nil }
+        if digits.count == 6, busy == nil { Task { await submitCode() } }
     }
 
     // MARK: Sign in
@@ -247,6 +301,7 @@ public final class PassportFlow {
             fail(error)
         }
         busy = nil
+        if service.account.account != nil { closeEmailState() }
         sync()
         // An existing account came back whole: straight to its conversations.
         if wasNew, case .home = stage, printingAccount == nil, !isClosed { onSignedIn?() }
@@ -258,8 +313,123 @@ public final class PassportFlow {
             try stillOpen()
             let credential = try await authorizer.apple(nonce: nonce)
             suggestedHandle = HandleRules.suggestion(givenName: credential.givenName, familyName: credential.familyName)
+            suggestedName = [credential.givenName, credential.familyName].compactMap { $0 }.joined(separator: " ")
             try await service.signInWithApple(credential)
         }
+    }
+
+    // MARK: Continue with Email
+
+    /// Continue with Email: the address field (or the code, when one is out).
+    public func startEmail() {
+        guard busy == nil else { return }
+        emailOpen = true
+        failure = nil
+        sync()
+    }
+
+    /// Back from the email step to the offer. What was typed is kept while Plain runs.
+    public func closeEmail() {
+        guard busy == nil else { return }
+        emailOpen = false
+        failure = nil
+        sync()
+    }
+
+    private func closeEmailState() {
+        emailOpen = false
+        emailStep = .address
+        codeText = ""
+        resendAt = nil
+        codeResent = false
+    }
+
+    /// "Did you mean ana@gmail.com?" for a likely typo in a common domain.
+    public var emailSuggestion: String? { EmailRules.suggestion(for: emailText) }
+
+    public func takeEmailSuggestion() {
+        guard let emailSuggestion else { return }
+        setEmailText(emailSuggestion)
+    }
+
+    /// Whether the text looks like an address: the server has the last word.
+    public var canSendCode: Bool { busy == nil && Self.looksLikeEmail(emailText) }
+
+    static func looksLikeEmail(_ text: String) -> Bool {
+        let parts = text.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty else { return false }
+        let domain = parts[1]
+        return domain.contains(".") && !domain.hasPrefix(".") && !domain.hasSuffix(".")
+    }
+
+    public func sendCode() async {
+        guard busy == nil else { return }
+        guard Self.looksLikeEmail(emailText) else {
+            failure = .emailInvalid
+            Haptic.nothingThere.play()
+            return
+        }
+        await send(resend: false)
+    }
+
+    public func resendCode() async {
+        guard busy == nil, canResend() else { return }
+        await send(resend: true)
+    }
+
+    /// Resend Code is on 30 seconds after the last send.
+    public func canResend(now: Date = Date()) -> Bool { resendAt.map { now >= $0 } ?? true }
+
+    private func send(resend: Bool) async {
+        let email = emailText.lowercased()
+        busy = .email
+        failure = nil
+        let interval = Signposts.signposter.beginInterval(Signposts.passportSignIn, "email.send")
+        do {
+            try await service.emailSignInStart(email: email)
+            Signposts.signposter.endInterval(Signposts.passportSignIn, interval, "ok")
+            sentTo = email
+            codeText = ""
+            codeResent = resend
+            resendAt = Date().addingTimeInterval(FixedChoices.emailResendDelay)
+            emailStep = .code
+        } catch {
+            Signposts.signposter.endInterval(Signposts.passportSignIn, interval, "failed")
+            fail(error)
+            if case .rateLimited(let after)? = error as? MessagesError, sentTo == email {
+                // The last code is still out: back to it, Resend on when the server allows.
+                resendAt = Date().addingTimeInterval(after)
+                emailStep = .code
+            }
+        }
+        busy = nil
+    }
+
+    /// Change Email: the address again, as it was typed.
+    public func changeEmail() {
+        guard busy == nil else { return }
+        emailStep = .address
+        codeText = ""
+        codeResent = false
+        failure = nil
+    }
+
+    public var canSubmitCode: Bool { busy == nil && codeText.count == 6 }
+
+    public func submitCode() async {
+        guard canSubmitCode, let email = sentTo else { return }
+        let code = codeText
+        await signIn(.code, "email") {
+            try await service.emailSignInFinish(email: email, code: code)
+        }
+    }
+
+    /// Plain Dev against the dev server: the code the server just sent, typed in for the
+    /// simulator, which has no mailbox.
+    public func fillDevelopmentCode() async {
+        guard service.allowsDevelopmentSignIn, let email = sentTo, busy == nil else { return }
+        guard let code = try? await service.developmentEmailCode(email: email) else { return }
+        setCodeText(code)
     }
 
     /// Plain Dev against the dev server: an account without Apple, for the simulator.
@@ -282,8 +452,9 @@ public final class PassportFlow {
 
     private func seedHandle() {
         failure = nil
-        guard handleText.isEmpty, let suggestedHandle else { return }
-        setHandleText(suggestedHandle)
+        if nameText.isEmpty, let suggestedName, !suggestedName.isEmpty { nameText = String(suggestedName.prefix(FixedChoices.profileNameMax)) }
+        guard handleText.isEmpty, !handleEdited, let suggestedHandle else { return }
+        fillHandle(suggestedHandle)
     }
 
     private func endHandleCheckInterval() {
@@ -341,6 +512,7 @@ public final class PassportFlow {
             // The print shows before the account state moves on, so the home never flashes.
             printingAccount = service.account.account?.id
             try await service.setHandle(handle)
+            saveName()
         } catch {
             printingAccount = nil
             let failure = PassportFailure(error, isOnline: isOnline())
@@ -354,6 +526,22 @@ public final class PassportFlow {
         Signposts.signposter.endInterval(Signposts.passportHandleSet, interval)
         busy = nil
         sync()
+    }
+
+    /// The name goes once the account is ready (its keys are made after the username): best
+    /// effort, since it can be set later in the profile.
+    private func saveName() {
+        let name = nameText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let service = service
+        Task {
+            let deadline = ContinuousClock.now + .seconds(30)
+            while !service.account.isReady, service.account.account != nil, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            guard service.account.isReady else { return }
+            try? await service.setProfile(MessagesProfile(name: name, photoJPEG: service.profile.photoJPEG))
+        }
     }
 
     // MARK: The print

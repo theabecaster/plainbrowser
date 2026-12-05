@@ -49,18 +49,18 @@ public nonisolated enum HandleProblem: Sendable, Equatable {
     /// Taken or reserved: the server's answer (the difference tells the user nothing).
     case unavailable
 
-    /// The one line under the field. "Handle unavailable" is placement §9's wording; the rest
-    /// name the rule that failed, so the fix is plain.
+    /// The one line under the field: each names the rule that failed and the fix, in plain
+    /// words (docs/research/messages-signin-flow.md; "username", never "handle", on screen).
     public var line: String {
         switch self {
-        case .tooShort: "At least 3 characters."
-        case .tooLong: "At most 20 characters."
-        case .characters: "Letters, numbers, . and _ only."
+        case .tooShort: "Use at least 3 characters."
+        case .tooLong: "Use at most 20 characters."
+        case .characters: "Use letters, numbers, periods or underscores."
         case .start: "Start with a letter or number."
-        case .endDot: "Can't end with a dot."
-        case .doubleDot: "Can't have two dots in a row."
+        case .endDot: "Don't end with a period."
+        case .doubleDot: "Don't use two periods in a row."
         case .digitsOnly: "Add a letter."
-        case .unavailable: "Handle unavailable"
+        case .unavailable: "That username isn't available. Try another."
         }
     }
 }
@@ -282,4 +282,74 @@ public nonisolated enum PassportCardText {
         formatter.setLocalizedDateFormatFromTemplate("MMMMd")
         return "on " + formatter.string(from: date)
     }
+}
+
+// MARK: - Email
+
+/// The email step's local help (docs/research/messages-signin-flow.md): a likely typo in a common
+/// provider's domain, and the mail apps that can open on this phone.
+public nonisolated enum EmailRules {
+    /// The providers most people use; a domain one or two letters off one of them is a typo.
+    static let commonDomains = [
+        "gmail.com", "icloud.com", "me.com", "mac.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com",
+        "aol.com", "proton.me", "protonmail.com", "fastmail.com", "gmx.com", "msn.com",
+    ]
+
+    /// Real providers one letter off a common one: never "corrected".
+    static let otherRealDomains: Set = ["mail.com", "uol.com", "ymail.com", "gmx.net", "gmx.de", "web.de", "email.com", "aim.com"]
+
+    /// "ana@gmail.com" for "ana@gmial.com"; nil when the domain is a known one, or nothing
+    /// common is close.
+    public static func suggestion(for typed: String) -> String? {
+        let email = typed.trimmingCharacters(in: .whitespaces).lowercased()
+        let parts = email.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty, parts[1].count >= 4 else { return nil }
+        let domain = String(parts[1])
+        guard !commonDomains.contains(domain), !otherRealDomains.contains(domain) else { return nil }
+        var best: (domain: String, distance: Int)?
+        for candidate in commonDomains {
+            let d = distance(domain, candidate)
+            if d <= 2, d < (best?.distance ?? .max) { best = (candidate, d) }
+        }
+        guard let best else { return nil }
+        // A short domain two letters off is likely another real one ("aol.co" is a typo, "uol.com" not).
+        if best.distance == 2, domain.count < 8 { return nil }
+        return "\(parts[0])@\(best.domain)"
+    }
+
+    /// Levenshtein distance, with a swap of two neighbors counted as one edit.
+    static func distance(_ a: String, _ b: String) -> Int {
+        let a = Array(a), b = Array(b)
+        guard !a.isEmpty else { return b.count }
+        guard !b.isEmpty else { return a.count }
+        var d = Array(repeating: Array(repeating: 0, count: b.count + 1), count: a.count + 1)
+        for i in 0...a.count { d[i][0] = i }
+        for j in 0...b.count { d[0][j] = j }
+        for i in 1...a.count {
+            for j in 1...b.count {
+                let cost = a[i - 1] == b[j - 1] ? 0 : 1
+                d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+                if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] { d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1) }
+            }
+        }
+        return d[a.count][b.count]
+    }
+
+    /// A mail app Open Mail offers: its name and the address that opens its inbox. Each scheme is
+    /// listed in the app's `LSApplicationQueriesSchemes`, so `canOpenURL` can see it.
+    public struct MailApp: Sendable, Equatable, Identifiable {
+        public let name: String
+        public let url: URL
+        public var id: String { name }
+    }
+
+    public static let mailApps: [MailApp] = [
+        MailApp(name: "Mail", url: URL(string: "message://")!),
+        MailApp(name: "Gmail", url: URL(string: "googlegmail://")!),
+        MailApp(name: "Outlook", url: URL(string: "ms-outlook://")!),
+        MailApp(name: "Spark", url: URL(string: "readdle-spark://")!),
+        MailApp(name: "Yahoo Mail", url: URL(string: "ymail://")!),
+        MailApp(name: "Proton Mail", url: URL(string: "protonmail://")!),
+        MailApp(name: "Fastmail", url: URL(string: "fastmail://")!),
+    ]
 }

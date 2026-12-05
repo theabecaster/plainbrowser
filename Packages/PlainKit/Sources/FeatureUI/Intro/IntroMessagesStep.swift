@@ -12,7 +12,7 @@ import UIKit
 
 /// The way into Passport the step's buttons take.
 public nonisolated enum PassportSignInMethod: String, Sendable {
-    case apple
+    case apple, email
 }
 
 /// How a trip into Passport from the step ended.
@@ -136,8 +136,8 @@ struct MessagesConversation: View {
     }
 }
 
-/// Continue with Apple and Not Now, full width and the same height; the failure's line above
-/// them.
+/// Continue with Apple, Continue with Email and Not Now, full width and the same height; the
+/// failure's line above them. Email is an equal choice, not a fallback.
 /// While a trip into Passport is out, its button shows it is busy and neither starts another;
 /// Not Now always works.
 struct MessagesButtons: View {
@@ -161,6 +161,16 @@ struct MessagesButtons: View {
             // Apple's own control (black on light, white on dark), as its guidelines ask.
             AppleContinueButton(busy: model.messagesPending == .apple) { model.startPassport(.apple) }
                 .frame(maxWidth: .infinity, minHeight: buttonHeight, maxHeight: buttonHeight)
+            // The quieter second way in (owner, 2026-12-05): no Apple ID needed.
+            Button { model.startPassport(.email) } label: {
+                Label("Continue with Email", systemImage: "envelope")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(IntroStyle.action)
+                    .opacity(model.messagesPending == .email ? 0.4 : 1)
+                    .frame(maxWidth: .infinity, minHeight: buttonHeight)
+                    .contentShape(.rect)
+            }
+            .accessibilityIdentifier("introMessagesEmail")
             // The intro's quiet Not Now, as wide and tall as the buttons above it.
             Button { model.messagesNotNow() } label: {
                 Text("Not Now")
@@ -181,8 +191,9 @@ struct MessagesButtons: View {
 /// Apple's "Continue with Apple" button (`ASAuthorizationAppleIDButton`), as a plain control: the
 /// tap goes to the step, and Passport makes the request. Its style follows light and dark; a
 /// spinner covers it while the trip is out.
-private struct AppleContinueButton: UIViewRepresentable {
+struct AppleContinueButton: UIViewRepresentable {
     let busy: Bool
+    var identifier = "introMessagesApple"
     let action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
@@ -224,7 +235,7 @@ private struct AppleContinueButton: UIViewRepresentable {
         button.cornerRadius = 100
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addTarget(context.coordinator, action: #selector(Coordinator.tapped), for: .touchUpInside)
-        button.accessibilityIdentifier = "introMessagesApple"
+        button.accessibilityIdentifier = identifier
         host.insertSubview(button, at: 0)
         NSLayoutConstraint.activate([
             button.leadingAnchor.constraint(equalTo: host.leadingAnchor),

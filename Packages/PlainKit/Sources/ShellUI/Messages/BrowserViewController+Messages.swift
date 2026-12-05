@@ -220,7 +220,7 @@ extension BrowserViewController {
         surface.view.accessibilityViewIsModal = true
         // Messages is the screen: the bar steps out, as under the switcher.
         setChromeHiddenForGallery(true, animated: animated)
-        let done = { [weak self, weak surface] in
+        let done = { [weak self] in
             Signposts.signposter.endInterval(Signposts.messagesOpen, interval)
             UIAccessibility.post(notification: .screenChanged, argument: self?.messagesUI.surface?.view)
         }

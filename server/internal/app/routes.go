@@ -82,6 +82,19 @@ func (a *App) routes() http.Handler {
 	app("POST /v1/attachments", dv.HandleReserve)
 	app("POST /v1/attachments/{id}/finalize", dv.HandleFinalize)
 	app("GET /v1/attachments/{id}", dv.HandleDownload)
+	// Site Comments (site-comments §11). The four read routes take no
+	// session and never look at Authorization; the host is in the body, so
+	// no log or edge log of paths ever holds it.
+	cm := a.Cmts
+	app("POST /v1/comments/read", cm.HandleRead)
+	app("POST /v1/comments/replies", cm.HandleReplies)
+	app("POST /v1/comments/get", cm.HandleGet)
+	app("POST /v1/comments/one", cm.HandleOne)
+	app("POST /v1/comments", cm.HandlePost)
+	app("DELETE /v1/comments/{id}", cm.HandleDelete)
+	app("PUT /v1/comments/{id}/like", cm.HandleLike)
+	app("DELETE /v1/comments/{id}/like", cm.HandleUnlike)
+	app("POST /v1/comments/{id}/report", cm.HandleReport)
 	// Apple calls this one: no Plain-Client header.
 	mux.Handle("POST /v1/auth/apple/notifications", httpx.Handler(au.HandleAppleNotice))
 	a.Web = web.New(web.Config{Host: a.cfg.WebHost, Target: a.cfg.GetPlainURL, Auto: a.cfg.GetPlainAuto,

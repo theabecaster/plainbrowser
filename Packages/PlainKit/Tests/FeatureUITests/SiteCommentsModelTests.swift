@@ -1,0 +1,334 @@
+#if os(iOS)
+import BrowserCore
+@testable import FeatureUI
+import Foundation
+import Testing
+
+/// The Site Comments sheet's model on a scripted client (docs/research/site-comments.md,
+/// sections 7, 8 and 11): what it asks the client for, and what it does with each answer.
+@MainActor @Suite struct SiteCommentsModelTests {
+    /// Answers from closures, and keeps what it was asked.
+    final class Client: SiteCommentsClient, @unchecked Sendable {
+        struct Post: Equatable {
+            let id: UUID
+            let parent: UUID?
+            let replyTo: String?
+            let body: String
+        }
+
+        private let lock = NSLock()
+        private var _reads: [String?] = []
+        private var _replies: [String?] = []
+        private var _posts: [Post] = []
+        var pages: [String?: SiteCommentsPage] = [:]
+        var replyPages: [String?: SiteCommentsPage] = [:]
+        var postFailure: SiteCommentsPostFailure?
+        var likeFailure: SiteCommentsActionError?
+        private var _likes: [Bool] = []
+        var likes: [Bool] { lock.withLock { _likes } }
+        /// A like's answer waits for this many milliseconds.
+        var likeDelay = 0
+        var oneError: SiteCommentsReadError?
+        /// A read with this cursor answers that the host is off.
+        var offCursor: String?
+        var postDelay = 0
+
+        var reads: [String?] { lock.withLock { _reads } }
+        var replyReads: [String?] { lock.withLock { _replies } }
+        var posts: [Post] { lock.withLock { _posts } }
+
+        func makeID() -> UUID { UUID() }
+
+        func read(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
+            lock.withLock { _reads.append(cursor) }
+            if let offCursor, cursor == offCursor { throw .off(.host) }
+            guard let page = pages[cursor] else { throw .failed(.server) }
+            return page
+        }
+
+        func replies(to parent: UUID, host: String, cursor: String?) async throws(SiteCommentsActionError) -> SiteCommentsPage {
+            lock.withLock { _replies.append(cursor) }
+            guard let page = replyPages[cursor] else { throw .server }
+            return page
+        }
+
+        func post(_ comment: SiteComment, host: String, parent: UUID?, replyTo: String?) async throws(SiteCommentsPostFailure) -> SiteComment {
+            lock.withLock { _posts.append(Post(id: comment.id, parent: parent, replyTo: replyTo, body: comment.body)) }
+            if postDelay > 0 { try? await Task.sleep(for: .milliseconds(postDelay)) }
+            if let postFailure { throw postFailure }
+            var stored = comment
+            stored.isPending = false
+            return stored
+        }
+
+        func setLiked(_ liked: Bool, comment: UUID) async throws(SiteCommentsActionError) -> (isLiked: Bool, count: Int) {
+            lock.withLock { _likes.append(liked) }
+            if likeDelay > 0 { try? await Task.sleep(for: .milliseconds(likeDelay)) }
+            if let likeFailure { throw likeFailure }
+            return (liked, liked ? 1 : 0)
+        }
+
+        func delete(_ comment: UUID) async throws(SiteCommentsActionError) {}
+        func report(_ comment: UUID, category: SiteCommentReportCategory, note: String) async throws(SiteCommentsActionError) {}
+
+        func one(_ comment: UUID, host: String) async throws(SiteCommentsReadError) -> (comment: SiteComment, parent: SiteComment?)? {
+            if let oneError { throw oneError }
+            return nil
+        }
+    }
+
+    private let ana = SiteComment(authorID: "a", handle: "ana", body: "first", created: Date(), replyCount: 1)
+    private let leo = SiteComment(authorID: "l", handle: "leo", body: "a reply", created: Date())
+    private let sam = SiteComment(authorID: "s", handle: "sam", body: "second", created: Date())
+
+    private func model(_ client: Client, account: SiteCommentsAccount = .signedIn(handle: "me", hasConversations: false), openAt: UUID? = nil) -> SiteCommentsModel {
+        SiteCommentsModel(host: "nytimes.com", account: account, client: client, openAt: openAt)
+    }
+
+    private func until(_ condition: @MainActor () -> Bool) async {
+        for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    @Test func pagesAndRepliesFollowTheServersCursors() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana], next: "c1"), "c1": SiteCommentsPage(comments: [sam])]
+        client.replyPages = [nil: SiteCommentsPage(comments: [leo], next: "r1"), "r1": SiteCommentsPage(comments: [])]
+        let model = model(client)
+        await model.load()
+        #expect(model.hasMore)
+        model.loadMore()
+        await until { model.threads.count == 2 }
+        #expect(client.reads == [nil, "c1"])
+        #expect(!model.hasMore)
+        model.toggleReplies(of: ana.id)
+        await until { model.threads[0].didLoadReplies }
+        #expect(model.threads[0].hasMoreReplies)
+        model.moreReplies(of: ana.id)
+        await until { client.replyReads.count == 2 }
+        #expect(client.replyReads == [nil, "r1"])
+        model.close()
+    }
+
+    @Test func aReplyToAReplyNamesTheTopLevelParentAndTheAccountAnswered() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        client.replyPages = [nil: SiteCommentsPage(comments: [leo])]
+        let model = model(client)
+        await model.load()
+        model.toggleReplies(of: ana.id)
+        await until { model.threads[0].didLoadReplies }
+        model.reply(to: model.threads[0].replies[0])
+        model.draft = "to leo"
+        model.post()
+        await until { client.posts.count == 1 && !model.isPosting }
+        #expect(client.posts[0].parent == ana.id)
+        #expect(client.posts[0].replyTo == "l")
+        // A reply to the comment itself names nobody.
+        model.reply(to: model.threads[0].root)
+        model.draft = "to ana"
+        model.post()
+        await until { client.posts.count == 2 && !model.isPosting }
+        #expect(client.posts[1].parent == ana.id)
+        #expect(client.posts[1].replyTo == nil)
+        model.close()
+    }
+
+    @Test func tryAgainWithTheSameWordsSendsTheSameId() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        client.postFailure = .offline
+        let model = model(client)
+        await model.load()
+        model.draft = "hello"
+        model.post()
+        await until { model.postFailure != nil }
+        #expect(model.draft == "hello")
+        #expect(model.threads.count == 1)
+        client.postFailure = nil
+        model.post()
+        await until { client.posts.count == 2 && !model.isPosting }
+        #expect(client.posts[0].id == client.posts[1].id)
+        #expect(model.threads.first?.root.body == "hello")
+        model.close()
+    }
+
+    @Test func aPausedThreadKeepsTheDraftAndShowsNoFailureLine() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        client.postFailure = .changed(.readOnly)
+        let model = model(client)
+        await model.load()
+        model.draft = "hello"
+        model.post()
+        await until { model.isReadOnly }
+        #expect(model.draft == "hello")
+        #expect(model.postFailure == nil)
+        #expect(!model.offersWriting)
+        model.close()
+    }
+
+    @Test func aSessionThatEndedOffersSignIn() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        client.postFailure = .changed(.signedOut)
+        let model = model(client)
+        await model.load()
+        model.draft = "hello"
+        model.post()
+        await until { model.account == .signedOut }
+        #expect(model.account == .signedOut)
+        #expect(model.draft == "hello")
+        model.close()
+    }
+
+    @Test func aLikeOnACommentThatIsGoneRemovesIt() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana, sam])]
+        client.likeFailure = .changed(.gone)
+        let model = model(client)
+        await model.load()
+        model.toggleLike(sam)
+        await until { model.threads.count == 1 }
+        #expect(model.threads.map(\.id) == [ana.id])
+        #expect(model.toast == SiteCommentsWording.gone)
+        model.close()
+    }
+
+    @Test func likeTapsReachTheServerOneAtATimeInOrder() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        client.likeDelay = 50
+        let model = model(client)
+        await model.load()
+        // Like, unlike, like while the first request is away: the server ends liked.
+        model.toggleLike(ana)
+        model.toggleLike(ana)
+        model.toggleLike(ana)
+        await until { client.likes.count == 1 && model.threads[0].root.likeCount == 1 }
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(client.likes == [true])
+        #expect(model.threads[0].root.isLiked)
+        // Like then unlike in a row: the unlike is sent after the like has answered.
+        model.toggleLike(model.threads[0].root)
+        model.toggleLike(model.threads[0].root)
+        model.toggleLike(model.threads[0].root)
+        await until { client.likes.count == 2 }
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(client.likes == [true, false])
+        #expect(!model.threads[0].root.isLiked)
+        model.close()
+    }
+
+    @Test func signingInMarksOnesOwnComments() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana, sam])]
+        let model = model(client, account: .signedOut)
+        await model.load()
+        #expect(model.canReport(model.threads[0].root))
+        model.signedIn(as: .signedIn(handle: "ana", hasConversations: false), resuming: .report(ana.id))
+        #expect(model.threads[0].root.isOwn && !model.threads[1].root.isOwn)
+        #expect(model.canDelete(model.threads[0].root))
+        // One's own comment is not reported after all.
+        #expect(model.reporting == nil)
+        model.accountChanged(.signedOut)
+        #expect(!model.threads[0].root.isOwn)
+        model.close()
+    }
+
+    @Test func aLaterPageCanPauseOrTurnOffTheThread() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana], next: "c1"), "c1": SiteCommentsPage(comments: [sam], next: "c2", isReadOnly: true)]
+        let model = model(client)
+        await model.load()
+        model.loadMore()
+        await until { model.isReadOnly }
+        #expect(model.threads.count == 2)
+        client.offCursor = "c2"
+        model.loadMore()
+        await until { model.phase == .off(.host) }
+        #expect(model.threads.isEmpty)
+        model.close()
+    }
+
+    @Test func aFirstPageWithNothingToShowGoesOnToTheNext() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [], next: "c1"), "c1": SiteCommentsPage(comments: [], next: "c2"), "c2": SiteCommentsPage(comments: [sam])]
+        let model = model(client)
+        await model.load()
+        await until { model.threads.count == 1 }
+        #expect(client.reads == [nil, "c1", "c2"])
+        model.close()
+    }
+
+    @Test func closingWhileAPostIsAwayKeepsItsWordsAsTheDraft() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        client.postDelay = 500
+        let model = model(client)
+        await model.load()
+        model.draft = "not lost"
+        model.post()
+        #expect(model.draft.isEmpty)
+        model.close()
+        #expect(model.draft == "not lost")
+    }
+
+    @Test func aThreadThatTurnedOffShowsThatStateAlone() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        client.likeFailure = .changed(.off)
+        let model = model(client)
+        await model.load()
+        client.pages = [:]
+        model.toggleLike(ana)
+        await until { model.phase != .thread && model.phase != .loading }
+        #expect(model.threads.isEmpty)
+        model.close()
+    }
+
+    @Test func aCardForAnOffThreadShowsTheOffState() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        client.oneError = .off(.optedOut)
+        let model = model(client, openAt: UUID())
+        await model.load()
+        #expect(model.phase == .off(.optedOut))
+        #expect(!model.showsGoneNotice)
+        model.close()
+    }
+
+    @Test func aCardForACommentThatIsGoneSaysSo() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        let model = model(client, openAt: UUID())
+        await model.load()
+        #expect(model.phase == .thread)
+        #expect(model.showsGoneNotice)
+        model.close()
+    }
+
+    @Test func theComposerFollowsTheAccount() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        let model = model(client)
+        await model.load()
+        model.reply(to: ana)
+        #expect(model.replyTarget != nil)
+        model.accountChanged(.banned(rule: nil))
+        #expect(model.replyTarget == nil)
+        #expect(!model.canReply(ana) && !model.canReport(ana))
+        #expect(SiteCommentsWording.banned(rule: 6) == "Your account was ended for breaking rule 6.")
+        model.accountChanged(.signedOut)
+        #expect(model.offersWriting && model.canReport(ana))
+        model.close()
+    }
+
+    @Test func eachStateHasItsSentence() {
+        #expect(SiteCommentsWording.message(SiteCommentsOff.optedOut) == "This site's owner turned off Site Comments.")
+        #expect(SiteCommentsWording.message(SiteCommentsOff.host) == "Comments are off for this site.")
+        #expect(SiteCommentsWording.message(SiteCommentsOff.everywhere) == "Site Comments are off right now.")
+        #expect(SiteCommentsWording.message(SiteCommentsPostFailure.limited(seconds: 240)) == "You can post again in 4 min.")
+        #expect(SiteCommentsWording.message(SiteCommentsPostFailure.limited(seconds: 40)) == "You can post again in 40 s.")
+    }
+}
+#endif

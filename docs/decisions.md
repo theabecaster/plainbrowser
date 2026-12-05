@@ -7727,3 +7727,192 @@ numbers: `docs/research/intro-sound.md` §9 and §11.
   bass's pluck now lands on its note (its samples were lined up by the finger's touch, up to
   60 ms early). The render fails when an attack has no note; the numbers are in
   `docs/research/intro-sound.md` §11.
+## Site Comments: the shipping feature (2026-12-05, site-comments lane)
+
+Spec `docs/research/site-comments.md`; design `docs/research/site-comments-design.md`. The Debug
+prototype became the feature: `FeatureUI/SiteComments/` is out of `DEBUG`, `ShellUI/Design/` and
+`-PlainDesign` are gone. What the spec left open, and what was chosen:
+
+- **Where the pieces live.** `BrowserCore/SiteComments/`: `CommentHost` (the key), `CommentLinks`
+  (the link parser), `CommentRank`, `SiteCommentLink` (the card's address),
+  `ControlRules.siteComments`, `FixedChoices` values. `Messages/SiteComments/`: `CommentsClient`
+  (the calls), `CommentFriends` (the lookup), `CommentLikes`, `SiteCommentsFeed` (ranking, blocks,
+  hearts). `ShellUI/SiteComments/`: the row, the sheet's presentation, and the adapter from the
+  feed to the sheet's `SiteCommentsClient`. Why the adapter: `FeatureUI` does not depend on
+  `Messages`, and the sheet stays testable on a scripted client.
+- **Reads are a separate session by construction.** `CommentsClient` owns an ephemeral
+  `URLSession` with no cookie store, no credential store and no cache; read requests are built
+  without `Authorization` and never pass through `MessagesService.authorizedData`. Writes only go
+  through it. A test with a `URLProtocol` stub holds both.
+- **The top-level domain list is a Swift literal** generated from the server's copy of IANA's
+  list (`server/internal/handles/tlds-alpha-by-domain.txt`), not a bundled resource. Why:
+  `BrowserCore` has no resource bundle, and a bundle would reach the widget extension too. A
+  test fails when the two lists differ. The set is built once, on the first page sheet that asks.
+- **The host comes from Foundation's `URL`**, which gives it in IDNA's ASCII form. A host with
+  an escaped ASCII character has no key (the server would read it differently).
+- **The row needs Messages wired** (`BrowserViewController.siteCommentsHooks.messages`): it gives
+  the API host and the session. A window without it has no row.
+- **The liked hearts are one small file** (`SiteComments/likes.json` in Plain's data folder, which
+  the app names through `SiteCommentsHooks.dataDirectory`; a temporary one in an isolated run), not rows in the
+  Messages database: the database is msg-core's this phase, and the data is a set of ids. It
+  holds one account's ids; another account, a sign-out (seen at the next read) and Clear History
+  and Data erase it. At most 5,000 ids.
+- **A draft per host and "came from this comment"** are dictionaries on the window's
+  `SiteCommentsUIState`: in memory, gone with the app.
+- **What an answer says beyond its action** (`SiteCommentsChange`): `read_only` on a post turns
+  the composer into "Commenting is paused right now." and keeps the draft; `comments_off` reads
+  the thread again, so the off state shows alone; `session_invalid` shows "Sign In to Comment";
+  `account_banned` the ban's line; `not_found` on a like, a reply or a report removes the
+  comment with "This comment is no longer here.". None of these shows a failure line.
+- **`host_busy` reads as a limit:** "You can post again in 40 s." with the server's wait.
+  `malformed` and `too_large` read as "This comment can't be posted." (the app's counter keeps
+  both from happening).
+- **A ban whose rule is not known yet** reads "Your account was ended."; the rule's sentence
+  replaces it when `MessagesService.bannedRule` arrives.
+- **Block failed:** the comments stay hidden for this sheet, and a toast says "Couldn't block
+  @ana.".
+- **A read gives up after 15 s** (`commentsReadTimeout`), then "Site Comments couldn't load."
+- **The friends lookup drops what is not a friend's.** The eight answers include fillers and
+  can include a stranger sharing a friend's 4-byte tag: only comments whose author is a friend
+  join the first page. A failed lookup is silent; the page stands without it.
+- **Mode precedence on a read:** `global_off`, then `opted_out`, `off`, `read_only`, `slow`,
+  `open`. With the service off everywhere the sheet says so, also for an opted-out host.
+- **`replies`, `get` and `one` answer `403 comments_off`** for a hidden thread; only `read`
+  names the mode. The sheet then reads again and shows the state `read` names.
+- **One like request per comment at a time** (review): taps during a request change the heart
+  at once, and the last state is sent when the request has answered, so the server never sees
+  an unlike before its like.
+- **A sign-in in the open sheet marks one's own comments by handle** (handles are unique), so
+  Delete shows and Report goes on rows read signed out. Their hearts stay empty until tapped
+  (the heart is the phone's memory; accepted in the spec).
+- **A post still away when the sheet closes** leaves its words as the host's draft. If it did
+  arrive, sending them again answers "You already posted this.".
+- **A page of which nothing shows** (every comment by a blocked account) is followed by the
+  next, at most 5 times in a row.
+- **Coming back from a link** to a comment that was not on the first page fetches it with `one`
+  (no account), with no tint and no "no longer here" line if it has gone.
+- **The word filter ships empty.** `blocked-words.txt` is the owner's list; the alpha's writers
+  are invited. The owner fills it before any wider build.
+- **Server:** `reply_count` counts replies a reader can see (a hold, a ban and their reversals
+  move it); an existing comment id is resolved before the body is checked; every comment route
+  has the 16 KiB limit.
+- **Signposts:** `comments.open`, `comments.sheet` (the budgeted part: tap to the sheet's first
+  frame), `comments.page`, `comments.replies`, `comments.post`, `comments.like`,
+  `comments.friends`, `comments.link` (an event; the new tab's load has its own intervals).
+- **UI tests:** `-PlainTestComments <state>` gives the sheet a scripted client (Debug only);
+  `-PlainTestCommentsOpen` opens it by itself, `-PlainTestCommentsHost` names the host.
+- **No dependency added.**
+- **Left for later:** the long press on a link (Plain's link menu); VoiceOver focus after a
+  delete; the `commentsSheetMs` budget's perf test; the haptics inventory's rows.
+
+## Messages: push environments (2026-12-05, msg-push lane)
+
+Which APNs host a device token belongs to follows how the build was **signed**, not its
+configuration. So the app reads it from the profile it was signed with (`aps-environment` in
+`embedded.mobileprovision`, `PushEnvironment`) and sends it with the token
+(`PUT /v1/devices/me/push`, `environment`); the server stores it per device and sends each push
+to that host. No profile in the bundle means Apple re-signed the build: production.
+
+| Build | Server | Signed with | Token | APNs host |
+|---|---|---|---|---|
+| Simulator | dev | nothing | sandbox | sandbox (delivery needs a Mac with Apple silicon signed in; not relied on) |
+| Plain Dev, Debug or Release, installed by `scripts/install-duo.sh` or Xcode | dev | development profile | sandbox | `api.sandbox.push.apple.com` |
+| Plain Dev, ad hoc export | dev | distribution profile | production | `api.push.apple.com` |
+| Plain from TestFlight or the App Store | production | Apple | production | `api.push.apple.com` |
+
+- **The entitlement files keep `aps-environment` = `development`.** A development profile grants
+  only that value, so a Release Plain Dev signed for the Duo with `production` in the file fails
+  to sign. Xcode's export for TestFlight and the App Store rewrites it to `production`. So a
+  Release build installed on the Duo gets a **sandbox** token; "Release means production" holds
+  only for builds Apple or a distribution profile signs.
+- **Keys.** The dev server holds the dev APNs key and gets sandbox tokens from every
+  development-signed Plain Dev; the production server holds the production key. An APNs key
+  scoped to one environment refuses the other: an ad hoc Plain Dev (production token, dev
+  server) needs a key that covers both, or stays without push. Not needed today.
+- **One token, one device.** A token names one install. When a device registers it, any other
+  device row holding it loses it (another account signed in on this phone before, and its sign-out
+  never reached the server), so that account's messages stop alerting this phone.
+- Rejected: choosing by `#if DEBUG` (a Release build signed for development would register a
+  sandbox token as production, and APNs answers `BadDeviceToken`); a build setting per
+  configuration (the same mistake, earlier).
+
+## Messages: extensions (2026-12-05, msg-push lane)
+
+`PlainNotifications` (Notification Service Extension) and `PlainShare` (Share extension), thin
+wrappers over `Packages/PlainKit/Sources/Messages/Notifications/`. Specs:
+`docs/research/messages-notifications.md`, `docs/messages-protocol.md` §8 and §14,
+`docs/messages-storage.md` S6.20 to S6.22, `docs/research/messages-placement.md` §4.
+
+- **What they share with the app:** the App Group (`PLAIN_APP_GROUP`: the trust snapshot, its
+  avatars, the `session` file, handoff records) and one Keychain group (`PLAIN_KEYCHAIN_GROUP`:
+  device keys, prekeys, the session token, the push secret, the snapshot key; never the account
+  key). `MessagesSharedEnvironment` reads the names from each process's Info.plist. The
+  extensions also carry the app's bundle id and the server (`PlainAppBundleID`,
+  `PlainMessagesAPI`: dev for Plain Dev, production otherwise, picked by the bundle suffix).
+- **`Messages/session`** (storage S11.6 left its bytes open): UTF-8 JSON `{"v": 1, "signed_in",
+  "generation", "account_id", "device_id"}`, published by durable rename (`MessagesSessionFile`).
+  It carries the two ids auth §7.6 puts in the token item's attributes, so an extension checks
+  the snapshot against them without a Keychain attribute query.
+- **The extension only displays.** `NotificationProcessor` runs protocol §8 "Opening in the
+  NSE" and `NotificationComposer` the wording of the notifications spec §8. It may lower a push
+  (passive, silent) and never raises one: an unverifiable ping, a reaction, and a conversation
+  the snapshot says is muted (except a standing mention or reply in a muted group) are shown
+  quietly. Anything it cannot verify is "New message", passive and silent, in the server's row.
+  The generic row has no title, so iOS shows the app's name ("Plain", "Plain Dev").
+- **Mute is enforced twice:** by the server (no job, and a job dropped at send time) and again by
+  the extension from the snapshot, which covers a push already on its way when the mute was set.
+- **Communication notifications:** the extension donates an incoming `INSendMessageIntent`
+  (sender `plain:@handle`, name, avatar from the snapshot's files; a group's name and picture)
+  and updates the content from it. Needs `com.apple.developer.usernotifications.communication`
+  on the app and `INSendMessageIntent` in its `NSUserActivityTypes`; without the entitlement the
+  row shows the same title and text without the avatar.
+- **No filtering entitlement yet** (Apple grants it by request): the app registers `filtering:
+  false`, so the server sends no clear or unsend pushes. The code for both is in place and
+  tested (`NotificationDecision.clear`, `.unsend`).
+- **This lane never prompts.** The one permission prompt is the Passport's, after the first
+  send (`PassportNotifications.askAfterFirstSend()`), which then calls
+  `MessagesPush.registerIfAuthorized()`. The same check runs when Messages becomes ready and each
+  time Plain becomes active, so a grant made in the Settings app gets its token without a prompt.
+  Without permission no token is registered, and the server sends this device nothing. Nothing
+  shows while Plain is active.
+- **Clearing on this device:** when a conversation's unread count goes from above zero to zero
+  while Plain runs, its delivered rows are removed (the thread is the conversation's push ref).
+  A count that was never above zero clears nothing: after a push, the app may not have fetched
+  the message yet. The badge is the service's unread count, set only while the engine is
+  connected (before that the last push's badge is the better number). Simpler than the spec's
+  "rows with `s` ≤ the read seq", which needs the read seq from the engine; the two differ only
+  while part of a conversation is read, where the rows stay.
+- **Inline reply** is one action, Reply. It sends through `MessagesService.send`, the composer's
+  path (store and outbox), and holds the app up to 15 s until the message has left `sending`.
+  It does not mark the conversation read: only showing a message does.
+- **The Share extension writes records and never sends** (phase 1). One handoff record per
+  picked conversation, durable before the sheet closes, then a Darwin notification; the app
+  imports them into its outbox when it becomes ready, at each foreground and on that
+  notification. Why not seal and send in the extension, as the spec allows: it needs the sender
+  pipeline (device lists, sealing, the outbox's retry rules) a second time in a process iOS may
+  kill at any moment, and exactly-once then rests on `bundle.bin`. With one sender the record's
+  client id is enough. Cost: a share goes out when Plain next runs, so the sheet says "Sends
+  when you open Plain" (the spec's "Queued" said less).
+- **It lists every accepted conversation, groups too.** The spec limited the extension to
+  one-to-one because it would have had to handle commits; the app sends, so a group is an
+  ordinary send. Several picks are separate sends, never a new group. A DM whose contact is
+  blocked or whose key changed is left out (fail closed).
+- **Links and text only** (`NSExtensionActivationRule`: one web URL or page, or text). Photos and
+  video come with media messages. A link is sent as a card of only its address (and the title
+  the sharing app gave), which the app completes; the extension loads nothing.
+- **Signed out:** "Sign in to Messages in Plain first." with Save for Later (S6.22, 7 days).
+- **Import goes through `HandoffOutbox`**, one call that takes the record's own client id and
+  answers once the outbox row is durable (or the id is already known). The engine is to
+  implement it (asked of msg-core); until then `ServiceHandoffOutbox` stands in through
+  `MessagesService.send`, which makes its own id and returns before the row is durable. With
+  the stand-in a crash in the instant between the send and the record's deletion can send a
+  share twice, and one before the outbox commit can lose it. A record whose conversation this
+  device does not list is kept for the next pass and dropped at 30 days (protocol §14 rule 6).
+- **Picks belong to a session:** each listed conversation carries the session it was read under
+  (generation, account, device), and Send refuses a pick of another one, so a sign-out and
+  another sign-in while the sheet is open sends nothing.
+- **The trust state is read after the extension's fetch,** so a block, a revocation or a mute
+  published while the network was slow decides what shows.
+- Fixed values: `NotificationChoices`, `ShareChoices`, `ShareTargets.recentsLimit`,
+  `HandoffStore`'s lifetimes, each with its reason in place.
+

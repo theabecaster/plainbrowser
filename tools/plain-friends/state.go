@@ -126,6 +126,16 @@ func loadState(dir, name string) (*State, error) {
 	}
 	s.path = p
 	s.init()
+	for _, c := range s.Convs {
+		for len(c.Seqs) < len(c.Chain) {
+			c.Seqs = append(c.Seqs, 0) // state from before seqs were kept
+		}
+	}
+	for i := range s.Prekeys {
+		if s.Prekeys[i].Signed.PK == nil {
+			s.Prekeys[i].Uploaded = true // published by enrollment before uploads were tracked
+		}
+	}
 	for _, pin := range s.Pins {
 		if err := pin.Load(); err != nil {
 			return nil, err

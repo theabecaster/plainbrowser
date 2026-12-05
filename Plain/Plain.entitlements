@@ -44,6 +44,10 @@
 	<array>
 		<string>webcredentials:plainbrowser.com</string>
 	</array>
+	<!-- Communication notifications: a message's notification shows the sender's avatar
+	     (the Messages push lane's intents donation). -->
+	<key>com.apple.developer.usernotifications.communication</key>
+	<true/>
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)$(PLAIN_KEYCHAIN_GROUP)</string>

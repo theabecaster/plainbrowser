@@ -170,14 +170,17 @@ public final class MessagesService {
     /// report is built from the evidence this device kept for each message, each applied edit
     /// included with its message's role, signed, stored, then sent. True: the server took it.
     /// False: it is queued on this device and sends by itself. Throws `.rateLimited`, `.banned`,
-    /// or `.notFound` when a message's evidence is gone (older than 30 days).
+    /// `.notFound` when a chosen message's evidence is gone (older than 30 days), or `.tooLong`
+    /// when the chosen messages and their edits make more than 10 items. Context is trimmed to
+    /// the limits by itself. `seenThroughSeq` is `MessagesThread.latestSeq` as it was when the
+    /// reporter looked: evidence that landed later (an edit while the sheet is open) is not sent.
     public func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String]
+        contextMessageIDs: [String], seenThroughSeq: Int64? = nil
     ) async throws -> Bool {
         try await backend.report(
             conversationID: conversationID, category: category, note: note, reportedAccountIDs: reportedAccountIDs,
-            chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs
+            chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs, seenThroughSeq: seenThroughSeq
         )
     }
 
@@ -301,6 +304,9 @@ public final class MessagesThread {
     public private(set) var hasEarlier = false
     /// False until the first window has been read from the store.
     public private(set) var isLoaded = false
+    /// The highest conversation `seq` this device had processed when `messages` was last read.
+    /// A report sheet keeps the value it opened with and passes it as `seenThroughSeq`.
+    public private(set) var latestSeq: Int64 = 0
 
     /// Every account this one blocked, not only friends.
     public private(set) var blockedAccountIDs: Set<String> = []
@@ -361,6 +367,7 @@ public final class MessagesThread {
         let merged = page.items + optimistic
         if messages != merged { messages = merged }
         if hasEarlier != page.hasEarlier { hasEarlier = page.hasEarlier }
+        if latestSeq != page.latestSeq { latestSeq = page.latestSeq }
         if !isLoaded { isLoaded = true }
     }
 }

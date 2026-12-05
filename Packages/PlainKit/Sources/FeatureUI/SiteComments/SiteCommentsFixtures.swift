@@ -1,12 +1,14 @@
 #if os(iOS) && DEBUG
+import BrowserCore
 import DesignSystem
 import Foundation
 import SwiftUI
 
-/// The design prototype's states, on fake data with a scripted client: every screen and state of
-/// docs/research/site-comments.md, section 8, reachable in Plain Dev with `-PlainDesign`
-/// (`BrowserViewController+Design`). Nothing here reaches a network.
-public enum SiteCommentsDesignScenario: String, CaseIterable, Sendable {
+/// Site Comments' states on fake data with a scripted client, for UI tests and captures (Debug
+/// builds only): every screen and state of docs/research/site-comments.md, section 8, with
+/// `-PlainTestComments <state>` (section 14). The page sheet's row then opens that state, and
+/// nothing reaches a network.
+public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     case loaded, expanded
     case moreReplies = "more-replies"
     case loading, empty
@@ -60,14 +62,24 @@ public enum SiteCommentsDesignScenario: String, CaseIterable, Sendable {
     }
 }
 
-@MainActor public enum SiteCommentsDesign {
+@MainActor public enum SiteCommentsFixtures {
+    /// The launch argument: `-PlainTestComments <state>`.
+    public static let argument = "-PlainTestComments"
+
+    /// The state the launch asked for, nil in an ordinary run.
+    public static var requested: SiteCommentsFixture? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: argument) else { return nil }
+        return index + 1 < arguments.count ? SiteCommentsFixture(rawValue: arguments[index + 1]) ?? .loaded : .loaded
+    }
+
     public static let host = "nytimes.com"
     static let me = "robin"
 
     /// The sheet's model for a scenario, set up to show it once the first read answers.
     /// - Parameter tintHold: how long a shared comment keeps its tint (longer for a still capture).
     public static func model(
-        for scenario: SiteCommentsDesignScenario, host: String = host, tintHold: Duration = SiteCommentsChoices.sharedTintHold
+        for scenario: SiteCommentsFixture, host: String = host, tintHold: Duration = FixedChoices.commentSharedTintHold
     ) -> SiteCommentsModel {
         let now = Date()
         let data = FakeThread(now: now)
@@ -141,7 +153,7 @@ public enum SiteCommentsDesignScenario: String, CaseIterable, Sendable {
         return model
     }
 
-    /// Runs one of the motions on an open thread, for the frame strips (`-PlainDesignPlay`).
+    /// Runs one of the motions on an open thread, for frame strips.
     public static func play(_ motion: String, on model: SiteCommentsModel) {
         let threads = model.threads
         guard let first = threads.first else { return }
@@ -244,7 +256,7 @@ public enum SiteCommentsDesignScenario: String, CaseIterable, Sendable {
     }
 }
 
-/// The prototype's client: answers from a script, after a short pause where the design shows a
+/// The scripted client: answers from a script, after a short pause where the design shows a
 /// wait (a post's pending row).
 actor ScriptedSiteComments: SiteCommentsClient {
     enum Answer<Failure: Sendable>: Sendable {
@@ -265,7 +277,7 @@ actor ScriptedSiteComments: SiteCommentsClient {
 
     private let script: Script
     /// A page of replies (section 7).
-    private static let repliesPage = 20
+    private static let repliesPage = FixedChoices.commentRepliesPageSize
 
     init(script: Script) {
         self.script = script
@@ -275,7 +287,9 @@ actor ScriptedSiteComments: SiteCommentsClient {
         try? await Task.sleep(for: .seconds(3600))
     }
 
-    func read(host: String, after: UUID?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
+    nonisolated func makeID() -> UUID { UUID() }
+
+    func read(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
         switch script.read {
         case .succeeds: return script.page
         case .fails(let error): throw error
@@ -285,14 +299,15 @@ actor ScriptedSiteComments: SiteCommentsClient {
         }
     }
 
-    func replies(to parent: UUID, after: UUID?) async throws(SiteCommentsActionError) -> SiteCommentsPage {
+    func replies(to parent: UUID, host: String, cursor: String?) async throws(SiteCommentsActionError) -> SiteCommentsPage {
         let all = script.replies[parent] ?? []
-        let start = after.flatMap { id in all.firstIndex { $0.id == id } }.map { $0 + 1 } ?? 0
+        let start = cursor.flatMap(Int.init) ?? 0
         let page = Array(all[start...].prefix(Self.repliesPage))
-        return SiteCommentsPage(comments: page, hasMore: start + page.count < all.count)
+        let end = start + page.count
+        return SiteCommentsPage(comments: page, next: end < all.count ? String(end) : nil)
     }
 
-    func post(_ comment: SiteComment, host: String, parent: UUID?) async throws(SiteCommentsPostFailure) -> SiteComment {
+    func post(_ comment: SiteComment, host: String, parent: UUID?, replyTo: String?) async throws(SiteCommentsPostFailure) -> SiteComment {
         try? await Task.sleep(for: .milliseconds(700))
         switch script.post {
         case .succeeds:
@@ -321,60 +336,9 @@ actor ScriptedSiteComments: SiteCommentsClient {
         try? await Task.sleep(for: .milliseconds(300))
     }
 
-    func one(_ comment: UUID, host: String) async -> (comment: SiteComment, parent: SiteComment?)? {
+    func one(_ comment: UUID, host: String) async throws(SiteCommentsReadError) -> (comment: SiteComment, parent: SiteComment?)? {
         guard let shared = script.shared, shared.comment.id == comment else { return nil }
         return shared
-    }
-}
-
-/// The comment card as a Messages chat shows it: received and sent, between text bubbles, at the
-/// conversation's card width (`ProofMessageCell.cardWidth`).
-public struct SiteCommentCardDesignView: View {
-    let onDone: () -> Void
-
-    public init(onDone: @escaping () -> Void) {
-        self.onDone = onDone
-    }
-
-    public var body: some View {
-        VStack(spacing: 0) {
-            SheetHeader(title: "Comment Card", leading: EmptyView(), trailing: SheetDone(onDone: onDone))
-            GeometryReader { geometry in
-                let width = min(320, (geometry.size.width - 2 * Spacing.l) * 0.78)
-                ScrollView {
-                    VStack(spacing: Spacing.s) {
-                        bubble("Did you see this about the paywall?", fromMe: false)
-                        SiteCommentCard(
-                            host: "nytimes.com", handle: "sam_k",
-                            text: "Shared links count toward the paywall now, so send gift links instead."
-                        )
-                        .frame(width: width)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        bubble("That explains last week.", fromMe: true)
-                        SiteCommentCard(
-                            host: "cooking.nytimes.com", handle: "jules",
-                            text: "Long reads are better in Reader here. The page's own layout puts a video above the first "
-                                + "paragraph, and it follows you down the page. In Reader it is just the words and the photographs."
-                        )
-                        .frame(width: width)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                    .padding(Spacing.l)
-                }
-            }
-        }
-        .paperSheet()
-        .accessibilityIdentifier("siteCommentCardDesign")
-    }
-
-    private func bubble(_ text: String, fromMe: Bool) -> some View {
-        Text(text)
-            .font(.body)
-            .foregroundStyle(fromMe ? Color.white : Style.ink)
-            .padding(.horizontal, Spacing.m)
-            .padding(.vertical, Spacing.s)
-            .background(fromMe ? Color(uiColor: Palette.accent) : Style.card, in: RoundedRectangle(cornerRadius: SiteCommentCard.radius, style: .continuous))
-            .frame(maxWidth: .infinity, alignment: fromMe ? .trailing : .leading)
     }
 }
 #endif

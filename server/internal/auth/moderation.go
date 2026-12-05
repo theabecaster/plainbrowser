@@ -164,6 +164,11 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID) 
 				return err
 			}
 		}
+		if s.BanStep != nil {
+			if err := s.BanStep(ctx, tx, id, a != nil && a.Banned); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM pending_cases WHERE account_id = $1`, id); err != nil {
 			return err
 		}
@@ -179,8 +184,14 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID) 
 func (s *Service) Unban(ctx context.Context, id ids.ID) error {
 	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
-		if _, _, _, _, _, err := lockForSanction(ctx, tx, id); err != nil {
+		a, _, _, _, _, err := lockForSanction(ctx, tx, id)
+		if err != nil {
 			return err
+		}
+		if s.UnbanStep != nil && a != nil && a.Banned {
+			if err := s.UnbanStep(ctx, tx, id); err != nil {
+				return err
+			}
 		}
 		dctx, cancel := context.WithTimeout(ctx, bucketTimeout)
 		defer cancel()
@@ -193,7 +204,7 @@ func (s *Service) Unban(ctx context.Context, id ids.ID) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM tombstones WHERE account_id = $1`, id); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO sanctions (account_id, kind, at) VALUES ($1, 'unban', $2)`, id, now)
+		_, err = tx.Exec(ctx, `INSERT INTO sanctions (account_id, kind, at) VALUES ($1, 'unban', $2)`, id, now)
 		return err
 	})
 }

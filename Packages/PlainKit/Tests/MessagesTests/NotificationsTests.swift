@@ -1,0 +1,374 @@
+import Foundation
+@testable import Messages
+@testable import MessagesCore
+import Testing
+
+/// Messages' notifications and the Share extension's records, without iOS
+/// (docs/research/messages-notifications.md §11 "Deterministic (NSE and app)").
+@Suite struct NotificationsTests {
+    static let now: UInt64 = 1_796_342_400_000
+
+    struct Account {
+        let id: ID16
+        let key = AccountKey()
+        let device = ID16.random()
+        let deviceKey = DeviceKey()
+        let head: SignedDeviceList
+
+        init(_ n: UInt8) {
+            id = ID16(Data(repeating: n, count: 16))!
+            head = try! SignedDeviceList(
+                signing: try! DeviceListBuilder.first(account: id, accountKey: key.publicKey, device: (device, deviceKey.publicKey), nowMs: 1), with: key
+            )
+        }
+    }
+
+    /// One signed-in device with its App Group folder, Keychain and snapshot.
+    final class World {
+        let me = Account(1), ana = Account(2), ben = Account(3)
+        let prekey = PrekeyPrivate()
+        let group = ID16(Data(repeating: 0xC0, count: 16))!
+        let dm = ID16(Data(repeating: 0xC1, count: 16))!
+        let hash = Crypto.sha256(Data("commit".utf8))
+        let secrets = InMemorySecretStore(process: .app)
+        let files: MessagesSharedFiles
+        let folder: URL
+        let pushSecret: Data
+        var fetched: [UInt64: Wire.EnvelopeRow] = [:]
+
+        init(groupMutedUntil: UInt64? = nil, dmMutedUntil: UInt64? = nil, anaBlocked: Bool = false) throws {
+            folder = FileManager.default.temporaryDirectory.appending(path: "plain-notifications-" + UUID().uuidString)
+            files = MessagesSharedFiles(container: folder)
+            pushSecret = try PushSecret.ensure(in: secrets)
+            let key = Crypto.random32()
+            try secrets.write(.snapshotKey, key)
+            try secrets.store(prekey)
+            let snapshot = TrustSnapshot(
+                generation: 1, generatedAt: NotificationsTests.now, accountID: me.id, deviceID: me.device, selfHandle: "me",
+                contacts: [
+                    .init(try ContactTrust(firstContact: ana.head), handle: "ana", name: "Ana", avatar: nil, blocked: anaBlocked),
+                    .init(try ContactTrust(firstContact: ben.head), handle: "ben", name: "", avatar: nil, blocked: false),
+                ],
+                conversations: [
+                    .init(id: dm, kind: .dm, name: nil, avatar: nil, membershipVersion: 1, membershipHash: hash,
+                          members: [Member(account: me.id, role: .admin), Member(account: ana.id, role: .admin)], state: .accepted, mutedUntil: dmMutedUntil),
+                    .init(id: group, kind: .group, name: "Trip", avatar: nil, membershipVersion: 1, membershipHash: hash,
+                          members: [Member(account: me.id, role: .admin), Member(account: ana.id, role: .member), Member(account: ben.id, role: .member)],
+                          state: .accepted, mutedUntil: groupMutedUntil),
+                ],
+                selfList: me.head
+            )
+            try DurableFile.publish(try #require(snapshot.file(key: key)), at: files.trustSnapshot)
+            try MessagesSessionFile(signedIn: true, generation: 3, accountID: me.id, deviceID: me.device).write(to: files.session)
+        }
+
+        deinit { try? FileManager.default.removeItem(at: folder) }
+
+        func seal(
+            _ json: String, from sender: Account, in conversation: ID16, notify: Notify = .normal, class c: EnvelopeClass = .message,
+            reply: ReplyTarget? = nil, key: DeviceKey? = nil
+        ) throws -> SealedEnvelope {
+            let body = Data(json.utf8)
+            let h = EnvelopeHeader(
+                envelopeClass: c, notify: notify, conversationID: conversation, membershipVersion: 1, membershipHash: hash,
+                senderAccount: sender.id, senderDevice: sender.device, recipientAccount: me.id, recipientDevice: me.device,
+                prekeyID: prekey.prekeyID, clientID: Identifiers.makeClientID(nowMs: NotificationsTests.now), senderTs: NotificationsTests.now,
+                reply: reply, bodyLen: UInt32(body.count), bodyHash: Crypto.sha256(body)
+            )
+            return try Envelope.seal(header: h, body: body, deviceKey: key ?? sender.deviceKey, recipientPrekey: prekey.publicKey)
+        }
+
+        /// The push's `userInfo` as APNs delivers it.
+        func push(_ sealed: SealedEnvelope?, k: String, conversation: ID16, s: Int = 42, rs: Int = 41, n: Int = 1, w: Int = 0, f: Int? = nil) -> [AnyHashable: Any] {
+            var p: [String: Any] = ["k": k, "r": PushRef.ref(pushSecret: pushSecret, conversation: conversation), "s": s, "rs": rs]
+            if k == "m" || k == "p" { p["n"] = n; p["w"] = w }
+            if let f { p["f"] = f } else if let sealed {
+                p["e"] = Base64URL.encode(prekey.prekeyID.bytes + sealed.enc.raw + sealed.ct)
+            }
+            return ["aps": ["alert": ["loc-key": "NEW_MESSAGE"], "mutable-content": 1], "p": p]
+        }
+
+        func decide(_ userInfo: [AnyHashable: Any], sound: Bool = true, passive: Bool = false) async -> NotificationDecision {
+            let rows = fetched
+            let processor = NotificationProcessor(secrets: secrets.view(as: .appExtension), files: files, fetch: { rows[$0] }, nowMs: { NotificationsTests.now })
+            return await processor.decide(userInfo: userInfo, presentation: PushPresentation(sound: sound, passive: passive))
+        }
+    }
+
+    static func text(_ t: String, mentions: [ID16] = []) -> String {
+        let ids = mentions.map { "\"" + $0.uuidString + "\"" }.joined(separator: ",")
+        return #"{"t":"text","text":""# + t + #"","mentions":["# + ids + "]}"
+    }
+
+    func plan(_ d: NotificationDecision) throws -> NotificationPlan {
+        guard case .show(let plan) = d else { throw CancellationError() }
+        return plan
+    }
+
+    // MARK: Wording and levels
+
+    @Test func dmShowsSenderAndTextWithTheServersSound() async throws {
+        let w = try World()
+        let p = try plan(await w.decide(w.push(try w.seal(Self.text("See you at 8"), from: w.ana, in: w.dm), k: "m", conversation: w.dm)))
+        #expect(p.title == "Ana" && p.body == "See you at 8" && p.subtitle == nil)
+        #expect(p.sound && !p.passive && p.conversation == w.dm && p.sender?.handle == "ana" && p.group == nil)
+
+        let several = try plan(await w.decide(w.push(try w.seal(Self.text("ok"), from: w.ana, in: w.dm), k: "m", conversation: w.dm, n: 4)))
+        #expect(several.subtitle == "4 new")
+    }
+
+    @Test func groupNamesTheSenderInTheBodyAndCountsOthers() async throws {
+        let w = try World()
+        let sealed = try w.seal(Self.text("See you at 8"), from: w.ana, in: w.group)
+        let p = try plan(await w.decide(w.push(sealed, k: "m", conversation: w.group, n: 9, w: 3)))
+        #expect(p.title == "Trip" && p.body == "Ana: See you at 8" && p.subtitle == "Ana and 3 more · 9 new")
+        // A contact without a name shows by handle.
+        #expect(p.group?.name == "Trip" && p.group?.members.map(\.name) == ["ben"])
+    }
+
+    @Test func extensionNeverAddsSoundOrRaisesALevel() async throws {
+        let w = try World()
+        let sealed = try w.seal(Self.text("hi"), from: w.ana, in: w.dm)
+        let quiet = try plan(await w.decide(w.push(sealed, k: "m", conversation: w.dm), sound: false, passive: true))
+        #expect(!quiet.sound && quiet.passive && quiet.body == "hi")
+    }
+
+    @Test func mentionStandsOnlyWhenTheTextNamesThisAccount() async throws {
+        let w = try World()
+        let real = try w.seal(Self.text("@me are you in?", mentions: [w.me.id]), from: w.ana, in: w.group, notify: .ping)
+        let p = try plan(await w.decide(w.push(real, k: "p", conversation: w.group, n: 2)))
+        #expect(p.mentionsMe && !p.replyToMe && p.sound && !p.passive && p.subtitle == "2 mentions" && p.body == "Ana: @me are you in?")
+
+        // A ping the text does not back: shown, lowered to passive and silent, no flag.
+        let forged = try w.seal(Self.text("hello all"), from: w.ana, in: w.group, notify: .ping)
+        let lowered = try plan(await w.decide(w.push(forged, k: "p", conversation: w.group)))
+        #expect(!lowered.mentionsMe && !lowered.sound && lowered.passive && lowered.body == "Ana: hello all")
+
+        // A reply to this account's message stands by the signed reply target.
+        let reply = try w.seal(Self.text("yes"), from: w.ana, in: w.group, notify: .ping, reply: ReplyTarget(clientID: .random(), senderAccount: w.me.id))
+        let r = try plan(await w.decide(w.push(reply, k: "p", conversation: w.group)))
+        #expect(r.replyToMe && !r.mentionsMe && r.sound)
+    }
+
+    @Test func muteIsRespected() async throws {
+        // A muted DM never interrupts, whatever the server sent.
+        let dm = try World(dmMutedUntil: Self.now + 60_000)
+        let a = try plan(await dm.decide(dm.push(try dm.seal(Self.text("hi"), from: dm.ana, in: dm.dm), k: "m", conversation: dm.dm)))
+        #expect(!a.sound && a.passive)
+
+        // A muted group: messages are quiet, a standing mention still notifies.
+        let g = try World(groupMutedUntil: Self.now + 60_000)
+        let b = try plan(await g.decide(g.push(try g.seal(Self.text("hi"), from: g.ana, in: g.group), k: "m", conversation: g.group)))
+        #expect(!b.sound && b.passive)
+        let ping = try g.seal(Self.text("@me now", mentions: [g.me.id]), from: g.ana, in: g.group, notify: .ping)
+        let c = try plan(await g.decide(g.push(ping, k: "p", conversation: g.group)))
+        #expect(c.sound && !c.passive && c.mentionsMe)
+
+        // A mute that ended is no mute.
+        let over = try World(dmMutedUntil: Self.now - 1)
+        let d = try plan(await over.decide(over.push(try over.seal(Self.text("hi"), from: over.ana, in: over.dm), k: "m", conversation: over.dm)))
+        #expect(d.sound && !d.passive)
+    }
+
+    @Test func reactionIsQuietAndOtherKindsUseTheirWords() async throws {
+        let w = try World()
+        let reaction = #"{"t":"reaction","target":""# + ID16.random().uuidString + #"","target_author":""# + w.me.id.uuidString + #"","emoji":"❤️","remove":false}"#
+        let p = try plan(await w.decide(w.push(try w.seal(reaction, from: w.ana, in: w.dm, notify: .quiet), k: "m", conversation: w.dm), sound: true))
+        #expect(p.body == "Reacted ❤️ to your message" && !p.sound && p.passive)
+
+        let card = #"{"t":"card","url":"https://example.com/p/1"}"#
+        let c = try plan(await w.decide(w.push(try w.seal(card, from: w.ana, in: w.dm), k: "m", conversation: w.dm)))
+        #expect(c.body == "Sent a link")
+        let captioned = #"{"t":"card","url":"https://example.com/p/1","text":"look\nat this"}"#
+        let d = try plan(await w.decide(w.push(try w.seal(captioned, from: w.ana, in: w.dm), k: "m", conversation: w.dm)))
+        #expect(d.body == "look")
+    }
+
+    // MARK: Fail closed
+
+    @Test func anythingUnverifiableIsTheGenericRow() async throws {
+        let w = try World()
+        let good = try w.seal(Self.text("secret"), from: w.ana, in: w.dm)
+        // Signed by another key.
+        let forged = try w.seal(Self.text("secret"), from: w.ana, in: w.dm, key: DeviceKey())
+        #expect(await w.decide(w.push(forged, k: "m", conversation: w.dm)) == .show(.generic))
+        // The push names another conversation than the envelope.
+        #expect(await w.decide(w.push(good, k: "m", conversation: w.group)) == .show(.generic))
+        // No envelope and the fetch fails.
+        #expect(await w.decide(w.push(nil, k: "m", conversation: w.dm, f: 18)) == .show(.generic))
+        #expect(QueueRowFetch.clientHeader().hasPrefix("ios/") && QueueRowFetch.clientHeader().hasSuffix("/1"))
+        // A blocked sender.
+        let blocked = try World(anaBlocked: true)
+        #expect(await blocked.decide(blocked.push(try blocked.seal(Self.text("x"), from: blocked.ana, in: blocked.dm), k: "m", conversation: blocked.dm)) == .show(.generic))
+        // Signed out, a missing snapshot, a missing snapshot key.
+        try MessagesSessionFile(signedIn: false, generation: 4, accountID: nil, deviceID: nil).write(to: w.files.session)
+        #expect(await w.decide(w.push(good, k: "m", conversation: w.dm)) == .show(.generic))
+        try MessagesSessionFile(signedIn: true, generation: 5, accountID: w.me.id, deviceID: w.me.device).write(to: w.files.session)
+        #expect(try plan(await w.decide(w.push(good, k: "m", conversation: w.dm))).body == "secret")
+        try w.secrets.delete(.snapshotKey)
+        #expect(await w.decide(w.push(good, k: "m", conversation: w.dm)) == .show(.generic))
+        // The generic row is passive and silent, and says nothing.
+        #expect(NotificationPlan.generic.body == "New message" && !NotificationPlan.generic.sound && NotificationPlan.generic.passive)
+        // A push without `p` (the owner's report push) is left as sent.
+        #expect(await w.decide(["aps": ["alert": ["title": "Plain", "body": "New report"]]]) == .untouched)
+    }
+
+    @Test func fetchHintOpensTheRowOfTheDevicesOwnQueue() async throws {
+        let w = try World()
+        let sealed = try w.seal(Self.text("long one"), from: w.ana, in: w.dm)
+        let row = #"{"kind":"envelope","q":18,"seq":42,"at":1,"conversation_id":""# + w.dm.uuidString + #"","sender_account":""# + w.ana.id.uuidString
+            + #"","sender_device":""# + w.ana.device.uuidString + #"","client_id":""# + ID16.random().uuidString
+            + #"","class":"message","notify":"normal","retract_seq":null,"prekey_id":""# + Base64URL.encode(w.prekey.prekeyID.bytes)
+            + #"","enc":""# + Base64URL.encode(sealed.enc.raw) + #"","ct":""# + Base64URL.encode(sealed.ct) + #""}"#
+        w.fetched[18] = try Wire.decode(Wire.EnvelopeRow.self, from: Data(row.utf8))
+        #expect(try plan(await w.decide(w.push(nil, k: "m", conversation: w.dm, f: 18))).body == "long one")
+    }
+
+    // MARK: Filtered pushes and clearing
+
+    @Test func clearAndUnsendChangeOnlyWhatTheyName() async throws {
+        let w = try World()
+        let ref = PushRef.ref(pushSecret: w.pushSecret, conversation: w.dm)
+        #expect(await w.decide(w.push(nil, k: "c", conversation: w.dm, s: 40, rs: 40)) == .clear(thread: ref, through: 40))
+        // A ref of no known conversation changes nothing.
+        var unknown = w.push(nil, k: "c", conversation: w.dm)
+        unknown["p"] = ["k": "c", "r": "AAAAAAAAAAAAAAAAAAAAAA", "s": 1, "rs": 1]
+        #expect(await w.decide(unknown) == .nothing)
+
+        // An unsend rebuilds only from the unsender's own previous message above the read position.
+        func unsend(previousBy: Account, seq: Int) throws -> SealedEnvelope {
+            let body = #"{"t":"unsend","target":""# + ID16.random().uuidString + #"","target_seq":42,"previous":{"seq":"# + "\(seq)"
+                + #","sender":""# + previousBy.id.uuidString + #"","text":"before"}}"#
+            return try w.seal(body, from: w.ana, in: w.dm, notify: .retract, class: .control)
+        }
+        guard case .unsend(ref, 42, let rebuilt?) = await w.decide(w.push(try unsend(previousBy: w.ana, seq: 41), k: "x", conversation: w.dm, rs: 40)) else {
+            Issue.record("expected a rebuilt row")
+            return
+        }
+        #expect(rebuilt.body == "Ana: before" && !rebuilt.sound && rebuilt.passive && rebuilt.shownSeq == 41)
+        #expect(await w.decide(w.push(try unsend(previousBy: w.ben, seq: 41), k: "x", conversation: w.dm, rs: 40)) == .unsend(thread: ref, seq: 42, rebuild: nil))
+        #expect(await w.decide(w.push(try unsend(previousBy: w.ana, seq: 40), k: "x", conversation: w.dm, rs: 40)) == .unsend(thread: ref, seq: 42, rebuild: nil))
+        // A forged unsend changes nothing.
+        let body = #"{"t":"unsend","target":""# + ID16.random().uuidString + #"","target_seq":42}"#
+        let forged = try w.seal(body, from: w.ana, in: w.dm, notify: .retract, class: .control, key: DeviceKey())
+        #expect(await w.decide(w.push(forged, k: "x", conversation: w.dm)) == .nothing)
+    }
+
+    @Test func readRemovesOnlyRowsAtOrBelowTheReadSeq() {
+        let rows = [
+            DeliveredRow(identifier: "m.a", thread: "a", seq: 10), DeliveredRow(identifier: "p.a", thread: "a", seq: 12),
+            DeliveredRow(identifier: "m.b", thread: "b", seq: 3), DeliveredRow(identifier: "x", thread: "a", seq: nil),
+        ]
+        #expect(NotificationRows.read(rows, thread: "a", through: 10) == ["m.a"])
+        #expect(NotificationRows.read(rows, thread: "a", through: 12) == ["m.a", "p.a"])
+        #expect(NotificationRows.read(rows, thread: "c", through: 99).isEmpty)
+        #expect(NotificationRows.showing(rows, thread: "a", seq: 12) == ["p.a"])
+    }
+
+    // MARK: Registration
+
+    @Test func pushSecretIsMadeOnceAndEnvironmentFollowsTheProfile() throws {
+        let secrets = InMemorySecretStore(process: .app)
+        let first = try PushSecret.ensure(in: secrets)
+        let second = try PushSecret.ensure(in: secrets)
+        #expect(first.count == 32 && second == first)
+
+        func profile(_ environment: String?) -> Data {
+            let aps = environment.map { "<key>aps-environment</key><string>\($0)</string>" } ?? ""
+            let plist = #"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Entitlements</key><dict>"# + aps + "</dict></dict></plist>"
+            return Data([0x30, 0x82, 0x01]) + Data(plist.utf8) + Data([0xA0, 0x82])
+        }
+        #expect(PushEnvironment.isSandbox(profile: profile("development")) == true)
+        #expect(PushEnvironment.isSandbox(profile: profile("production")) == false)
+        #expect(PushEnvironment.isSandbox(profile: profile(nil)) == nil)
+        #expect(PushEnvironment.isSandbox(profile: Data("junk".utf8)) == nil)
+        #expect(MessagesSharedEnvironment.appKeychainGroup(shared: "TEAM123456.com.example.plain.shared", bundlePrefix: "com.example.plain") == "TEAM123456.com.example.plain")
+    }
+
+    // MARK: The Share extension
+
+    @Test func shareTargetsFailClosedAndSearch() throws {
+        let w = try World()
+        let session = try #require(MessagesSessionFile.read(w.files.session))
+        let snapshot = try #require(w.files.snapshot(secrets: w.secrets.view(as: .appExtension), session: session))
+        let targets = ShareTargets.all(snapshot)
+        #expect(targets.map(\.title) == ["Ana", "Trip"] && targets[0].detail == "@ana" && targets[1].detail == "3 people")
+        #expect(ShareTargets.search(targets, "@AN").map(\.title) == ["Ana", "Trip"])
+        #expect(ShareTargets.search(targets, "trip").map(\.title) == ["Trip"])
+        #expect(ShareTargets.search(targets, "ben").map(\.title) == ["Trip"])
+        #expect(ShareTargets.search(targets, " ").count == 2 && ShareTargets.search(targets, "zed").isEmpty)
+        #expect(ShareTargets.sendTitle([]) == "Send" && ShareTargets.sendTitle([targets[0]]) == "Send to Ana" && ShareTargets.sendTitle(targets) == "Send to 2")
+
+        let blocked = try World(anaBlocked: true)
+        let blockedSession = try #require(MessagesSessionFile.read(blocked.files.session))
+        let s2 = try #require(blocked.files.snapshot(secrets: blocked.secrets, session: blockedSession))
+        #expect(ShareTargets.all(s2).map(\.title) == ["Trip"])
+    }
+
+    @Test func handoffRecordsArePublishedWholeAndImportedOnce() async throws {
+        let w = try World()
+        let store = HandoffStore(files: w.files)
+        let content = HandoffRecord.Content(url: URL(string: "https://example.com/a?b=1"), title: "A page", text: "look")
+        let record = HandoffRecord(clientID: Identifiers.makeClientID(nowMs: Self.now), generation: 3, conversationID: w.dm, content: content, createdAt: Self.now)
+        try store.publish(record)
+        try store.publish(HandoffRecord(clientID: .random(), generation: 2, conversationID: w.dm, content: content, createdAt: Self.now))
+        try store.publishSaved(content, nowMs: Self.now)
+        #expect(store.waitingCount == 2)
+        // Nothing temporary is left behind.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.directory.path).allSatisfy { !$0.hasPrefix(".tmp-") })
+
+        // A record another process holds is left alone.
+        let held = try #require(HandoffStore.Lock(store.directory.appending(path: record.clientID.uuidString).appending(path: "lock")))
+        let seen = Seen()
+        #expect(await store.importAll(generation: 3, nowMs: Self.now) { await seen.add($0); return true } == 0)
+        held.release()
+        // (The other generation's record was deleted unread in that pass.)
+        #expect(store.waitingCount == 1)
+
+        // A commit that fails keeps the record; the next pass imports it, once.
+        #expect(await store.importAll(generation: 3, nowMs: Self.now) { _ in false } == 0)
+        #expect(await store.importAll(generation: 3, nowMs: Self.now) { await seen.add($0); return true } == 1)
+        #expect(await store.importAll(generation: 3, nowMs: Self.now) { await seen.add($0); return true } == 0)
+        #expect(await seen.records == [record] && store.waitingCount == 0)
+
+        // Save for Later stays for the composer, and expires after 7 days.
+        #expect(store.saved(nowMs: Self.now + 1).map(\.content) == [content])
+        #expect(store.saved(nowMs: Self.now + 8 * MessagesRules.dayMs).isEmpty)
+
+        // A record over 30 days old is dropped, not sent.
+        try store.publish(HandoffRecord(clientID: .random(), generation: 3, conversationID: w.dm, content: content, createdAt: Self.now))
+        #expect(await store.importAll(generation: 3, nowMs: Self.now + 31 * MessagesRules.dayMs) { await seen.add($0); return true } == 0)
+        #expect(store.waitingCount == 0)
+    }
+
+    @Test func shareSessionWritesOneRecordPerRecipientAndStopsWhenSignedOut() throws {
+        let w = try World()
+        let environment = MessagesSharedEnvironment(
+            keychain: KeychainConfiguration(bundlePrefix: "com.example.plain", appGroup: "T.app", sharedGroup: "T.shared"),
+            files: w.files, api: URL(string: "https://example.com")!, bundlePrefix: "com.example.plain"
+        )
+        let session = ShareSession(environment: environment, secrets: w.secrets.view(as: .appExtension))
+        guard case .ready(let targets) = session.state() else {
+            Issue.record("expected targets")
+            return
+        }
+        try session.send(.init(url: URL(string: "https://example.com"), text: nil), to: targets)
+        #expect(HandoffStore(files: w.files).waitingCount == 2)
+
+        // Another sign-in while the sheet is open: picks made under the old session are refused.
+        try MessagesSessionFile(signedIn: true, generation: 5, accountID: w.ana.id, deviceID: w.ana.device).write(to: w.files.session)
+        #expect(throws: (any Error).self) { try session.send(.init(url: nil, text: "x"), to: targets) }
+        #expect(HandoffStore(files: w.files).waitingCount == 2)
+
+        try MessagesSessionFile(signedIn: false, generation: 6, accountID: nil, deviceID: nil).write(to: w.files.session)
+        #expect(session.state() == .signedOut)
+        #expect(throws: (any Error).self) { try session.send(.init(url: nil, text: "x"), to: targets) }
+        try session.saveForLater(.init(url: nil, text: "x"))
+        #expect(HandoffStore(files: w.files).saved(nowMs: UInt64(Date().timeIntervalSince1970 * 1000)).count == 1)
+    }
+}
+
+private actor Seen {
+    var records: [HandoffRecord] = []
+    func add(_ r: HandoffRecord) { records.append(r) }
+}

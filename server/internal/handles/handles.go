@@ -25,6 +25,13 @@ var tlds = func() map[string]struct{} {
 	return m
 }()
 
+// IsTLD reports whether label (lowercase, ASCII) is a delegated top-level
+// domain of the bundled IANA list. Site Comments' host key uses it.
+func IsTLD(label string) bool {
+	_, ok := tlds[label]
+	return ok
+}
+
 var reserved = func() map[string]struct{} {
 	m := map[string]struct{}{}
 	for _, w := range strings.Fields(`about abuse account accounts add admin administrator api app

@@ -1,0 +1,414 @@
+import DesignSystem
+import Messages
+import MessagesCore
+import PerfSignposts
+import os
+import UIKit
+import UniformTypeIdentifiers
+
+/// "Plain" in every app's share sheet: send a link into a Plain chat
+/// (docs/research/messages-placement.md §4). A paper sheet with a pinned header (Cancel, Send),
+/// the link, an optional note, and a compact picker of recent conversations.
+///
+/// It writes one handoff record per recipient to the App Group and stops there: the app's outbox
+/// sends them (docs/decisions.md, "Messages: extensions"). It holds no database and no web view.
+final class ShareViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate, UITextFieldDelegate {
+    private enum Phase { case loading, signedOut, ready, done }
+
+    /// The App Group and the shared Keychain; nil when the extension is not signed with them, which
+    /// shows as signed out. A test sets it, with `input`, before the view loads.
+    var source: (any ShareSource)? = MessagesSharedEnvironment.current().map {
+        ShareSession(environment: $0, secrets: KeychainSecretStore.make(configuration: $0.keychain, process: .appExtension))
+    }
+    /// What was shared; nil reads the host app's items.
+    var input: HandoffRecord.Content?
+    /// Closes the sheet: `true` after a send or a save, `false` on Cancel.
+    lazy var close: (Bool) -> Void = { [weak self] done in
+        if done {
+            self?.extensionContext?.completeRequest(returningItems: nil)
+        } else {
+            self?.extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
+        }
+    }
+    private var phase = Phase.loading
+    private var content = HandoffRecord.Content(url: nil, text: nil)
+    private var targets: [ShareTarget] = []
+    private var shown: [ShareTarget] = []
+    private var picked: [ShareTarget] = []
+    private var avatars: [String: UIImage] = [:]
+    private var openInterval: OSSignpostIntervalState?
+
+    private let header = UIView()
+    let cancelButton = UIButton(configuration: .plain())
+    let sendButton = UIButton(configuration: .borderedProminent())
+    private let titleLabel = UILabel()
+    private let preview = LinkPreviewView()
+    private let note = UITextField()
+    private let search = UISearchBar()
+    let table = UITableView(frame: .zero, style: .plain)
+    let status = StatusView()
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        openInterval = Signposts.signposter.beginInterval(Signposts.messagesShareOpen)
+        Paper.apply(to: view)
+        view.tintColor = Palette.accent
+        buildHeader()
+        buildBody()
+        render()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.render() }
+        loading = Task { await load() }
+    }
+
+    /// The first load, for a test to wait on.
+    private(set) var loading: Task<Void, Never>?
+
+    // MARK: Layout
+
+    private func buildHeader() {
+        header.translatesAutoresizingMaskIntoConstraints = false
+        // As a navigation bar does: the header's text stops growing where two buttons still fit
+        // a phone's width, so Cancel and Send are whole at every text size.
+        header.maximumContentSizeCategory = .extraExtraExtraLarge
+        view.addSubview(header)
+
+        cancelButton.configuration?.title = "Cancel"
+        cancelButton.configuration?.titleLineBreakMode = .byTruncatingTail
+        cancelButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        cancelButton.addAction(UIAction { [weak self] _ in self?.cancel() }, for: .primaryActionTriggered)
+        sendButton.configuration?.cornerStyle = .capsule
+        sendButton.configuration?.titleLineBreakMode = .byTruncatingTail
+        sendButton.addAction(UIAction { [weak self] _ in self?.send() }, for: .primaryActionTriggered)
+        titleLabel.text = "Plain"
+        titleLabel.font = .preferredFont(forTextStyle: .headline)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = Palette.textPrimary
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        for v in [cancelButton, titleLabel, sendButton] as [UIView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            header.addSubview(v)
+        }
+        let line = UIView()
+        line.backgroundColor = Palette.paperHairline
+        line.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(line)
+        let guide = view.layoutMarginsGuide
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            header.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            header.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.rowHeight),
+            header.heightAnchor.constraint(equalToConstant: Metrics.rowHeight).withPriority(.defaultLow),
+            cancelButton.bottomAnchor.constraint(lessThanOrEqualTo: header.bottomAnchor, constant: -Spacing.xs),
+            sendButton.bottomAnchor.constraint(lessThanOrEqualTo: header.bottomAnchor, constant: -Spacing.s),
+            cancelButton.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: -Spacing.m),
+            cancelButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            cancelButton.topAnchor.constraint(greaterThanOrEqualTo: header.topAnchor, constant: Spacing.xs),
+            sendButton.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            sendButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            sendButton.topAnchor.constraint(greaterThanOrEqualTo: header.topAnchor, constant: Spacing.s),
+            sendButton.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: Spacing.s),
+            titleLabel.centerXAnchor.constraint(equalTo: header.centerXAnchor).withPriority(.defaultLow),
+            titleLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: cancelButton.trailingAnchor, constant: Spacing.s),
+            line.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            line.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            line.bottomAnchor.constraint(equalTo: header.bottomAnchor),
+            line.heightAnchor.constraint(equalToConstant: ShareChoices.hairline),
+        ])
+    }
+
+    private func buildBody() {
+        // The placeholder is the field's only sign that it is a field: the secondary ink, not the
+        // fainter system placeholder.
+        note.attributedPlaceholder = NSAttributedString(
+            string: "Add a message…", attributes: [.foregroundColor: Palette.textSecondary]
+        )
+        note.font = .preferredFont(forTextStyle: .body)
+        note.adjustsFontForContentSizeCategory = true
+        note.textColor = Palette.textPrimary
+        note.returnKeyType = .done
+        note.delegate = self
+        note.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
+
+        search.searchBarStyle = .minimal
+        search.placeholder = "Search"
+        search.delegate = self
+        search.autocapitalizationType = .none
+        search.autocorrectionType = .no
+
+        // The preview, the note and the search field scroll with the list, so at large text and
+        // with the keyboard up the header's Cancel and Send stay reachable.
+        // The search bar draws its field 8 pt inside its own edges: a holder pulls it out, so the
+        // field lines up with the card and the note above it.
+        let searchHolder = UIView()
+        search.translatesAutoresizingMaskIntoConstraints = false
+        searchHolder.addSubview(search)
+        NSLayoutConstraint.activate([
+            search.topAnchor.constraint(equalTo: searchHolder.topAnchor),
+            search.bottomAnchor.constraint(equalTo: searchHolder.bottomAnchor),
+            search.leadingAnchor.constraint(equalTo: searchHolder.leadingAnchor, constant: -Spacing.s),
+            search.trailingAnchor.constraint(equalTo: searchHolder.trailingAnchor, constant: Spacing.s),
+        ])
+        let top = UIStackView(arrangedSubviews: [preview, note, searchHolder])
+        top.axis = .vertical
+        top.spacing = Spacing.s
+        top.isLayoutMarginsRelativeArrangement = true
+        top.directionalLayoutMargins = .init(top: Spacing.m, leading: Spacing.l, bottom: 0, trailing: Spacing.l)
+        top.setCustomSpacing(Spacing.xs, after: note)
+        top.translatesAutoresizingMaskIntoConstraints = false
+        topCell.backgroundColor = .clear
+        topCell.selectionStyle = .none
+        topCell.separatorInset = UIEdgeInsets(top: 0, left: .greatestFiniteMagnitude, bottom: 0, right: 0)
+        topCell.contentView.addSubview(top)
+        NSLayoutConstraint.activate([
+            top.topAnchor.constraint(equalTo: topCell.contentView.topAnchor),
+            top.bottomAnchor.constraint(equalTo: topCell.contentView.bottomAnchor, constant: -Spacing.xs),
+            top.leadingAnchor.constraint(equalTo: topCell.contentView.leadingAnchor),
+            top.trailingAnchor.constraint(equalTo: topCell.contentView.trailingAnchor),
+        ])
+
+        table.dataSource = self
+        table.delegate = self
+        table.backgroundColor = .clear
+        table.separatorColor = Palette.paperHairline
+        table.rowHeight = UITableView.automaticDimension
+        table.estimatedRowHeight = Metrics.rowHeight
+        table.keyboardDismissMode = .interactive
+        table.sectionHeaderTopPadding = 0
+        // Row lines start at the names, under the avatars' trailing edge.
+        table.separatorInset = UIEdgeInsets(top: 0, left: Spacing.l + ShareChoices.avatarSize + Spacing.m, bottom: 0, right: 0)
+        table.register(TargetCell.self, forCellReuseIdentifier: "target")
+        table.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(table)
+
+        status.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(status)
+        NSLayoutConstraint.activate([
+            table.topAnchor.constraint(equalTo: header.bottomAnchor),
+            table.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            table.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            table.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            status.topAnchor.constraint(equalTo: header.bottomAnchor),
+            status.leadingAnchor.constraint(equalTo: view.readableContentGuide.leadingAnchor),
+            status.trailingAnchor.constraint(equalTo: view.readableContentGuide.trailingAnchor),
+            status.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+        ])
+    }
+
+    /// The preview, the note and the search field: the list's first row, so it sizes itself at
+    /// every text size and scrolls with the conversations.
+    private let topCell = UITableViewCell(style: .default, reuseIdentifier: nil)
+
+    // MARK: State
+
+    private func load() async {
+        if let input { content = input } else { content = await SharedInput.read(extensionContext?.inputItems ?? []) }
+        preview.show(content)
+        // The snapshot is read and verified off the main thread.
+        let source = source
+        let state = await Task.detached(priority: .userInitiated) { source?.state() ?? .signedOut }.value
+        switch state {
+        case .signedOut:
+            phase = .signedOut
+        case .ready(let all):
+            targets = all
+            shown = all
+            phase = .ready
+            table.reloadData()
+        }
+        render()
+        if let openInterval { Signposts.signposter.endInterval(Signposts.messagesShareOpen, openInterval) }
+        openInterval = nil
+        // With no recents there is nothing to tap: nothing takes focus either, the empty state says why.
+    }
+
+    /// Each control shows only in the state it works in (docs/state-rules.md).
+    private func render() {
+        let empty = content.isEmpty
+        // At accessibility text sizes the header holds Cancel and Send only.
+        titleLabel.isHidden = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        table.isHidden = phase != .ready || targets.isEmpty || empty
+        sendButton.isHidden = table.isHidden
+        sendButton.configuration?.title = ShareTargets.sendTitle(picked)
+        sendButton.isEnabled = !picked.isEmpty && !sending
+        table.allowsSelection = !sending
+        sendButton.accessibilityLabel = picked.count > 1
+            ? "Send separately to " + ListFormatter.localizedString(byJoining: picked.map(\.title))
+            : nil
+        switch phase {
+        case .loading:
+            status.show(nil)
+        case .signedOut:
+            status.show(.init(
+                symbol: "person.crop.circle", text: "Sign in to Messages in Plain first.",
+                action: empty ? nil : ("Save for Later", { [weak self] in self?.saveForLater() })
+            ))
+        case .ready where empty:
+            status.show(.init(symbol: "link", text: "Plain can send links and text.", action: nil))
+        case .ready where targets.isEmpty:
+            status.show(.init(symbol: "bubble.left.and.bubble.right", text: "No conversations yet. Start one in Plain.", action: nil))
+        case .ready:
+            status.show(nil)
+        case .done:
+            break
+        }
+    }
+
+    // MARK: Actions
+
+    private func cancel() { close(false) }
+
+    func send() {
+        guard let source, !picked.isEmpty, !sending else { return }
+        let interval = Signposts.signposter.beginInterval(Signposts.messagesShareSend)
+        var message = content
+        let typed = (note.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if content.url != nil {
+            message.text = typed.isEmpty ? nil : typed
+        } else if !typed.isEmpty {
+            message.text = typed + "\n" + (content.text ?? "")
+        }
+        // The records are written and synced off the main thread; Send is off meanwhile, so a
+        // second tap sends nothing twice.
+        sending = true
+        render()
+        let targets = picked
+        let outgoing = message
+        sendTask = Task { [weak self] in
+            let sent = await Task.detached(priority: .userInitiated) { (try? source.send(outgoing, to: targets)) != nil }.value
+            Signposts.signposter.endInterval(Signposts.messagesShareSend, interval)
+            guard let self else { return }
+            self.sending = false
+            if sent {
+                self.finish(symbol: "checkmark.circle.fill", text: "Sends when you open Plain")
+            } else {
+                // The session ended while the sheet was open.
+                self.picked = []
+                self.phase = .signedOut
+                self.render()
+            }
+        }
+    }
+
+    /// The send in flight, for a test to wait on.
+    private(set) var sendTask: Task<Void, Never>?
+    private var sending = false
+
+    private func saveForLater() {
+        guard let source, !sending else { return }
+        sending = true
+        let content = content
+        sendTask = Task { [weak self] in
+            let saved = await Task.detached(priority: .userInitiated) { (try? source.saveForLater(content)) != nil }.value
+            self?.sending = false
+            if saved { self?.finish(symbol: "tray.and.arrow.down.fill", text: "Saved for later") }
+        }
+    }
+
+    /// Says what happened, once, and closes. It never promises a delivery time.
+    private func finish(symbol: String, text: String) {
+        phase = .done
+        view.endEditing(true)
+        table.isHidden = true
+        sendButton.isHidden = true
+        cancelButton.isHidden = true
+        status.show(.init(symbol: symbol, text: text, action: nil), tinted: true)
+        UIAccessibility.post(notification: .announcement, argument: text)
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(ShareChoices.doneHoldMs))
+            self?.close(true)
+        }
+    }
+
+    // MARK: Picker
+
+    /// Section 0 is the preview, the note and the search field; section 1 the conversations.
+    static let targetsSection = 1
+
+    func numberOfSections(in tableView: UITableView) -> Int { 2 }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        section == Self.targetsSection ? shown.count : 1
+    }
+
+    func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
+        indexPath.section == Self.targetsSection
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        guard indexPath.section == Self.targetsSection else { return topCell }
+        let cell = tableView.dequeueReusableCell(withIdentifier: "target", for: indexPath) as! TargetCell
+        let target = shown[indexPath.row]
+        cell.show(target, picked: picked.contains(target), avatar: target.avatar.flatMap { avatars[$0] })
+        if let name = target.avatar, avatars[name] == nil, let source {
+            // Decoded off the main thread; a file whose name is not its hash is not shown.
+            Task.detached(priority: .userInitiated) { [weak self] in
+                guard let image = source.avatar(named: name).flatMap(UIImage.init(data:)),
+                      let ready = await image.byPreparingThumbnail(ofSize: CGSize(width: 120, height: 120))
+                else { return }
+                await self?.loaded(ready, name: name)
+            }
+        }
+        return cell
+    }
+
+    private func loaded(_ image: UIImage, name: String) {
+        avatars[name] = image
+        for case let cell as TargetCell in table.visibleCells where cell.avatarName == name { cell.setAvatar(image) }
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        guard indexPath.section == Self.targetsSection else { return }
+        tableView.deselectRow(at: indexPath, animated: true)
+        let target = shown[indexPath.row]
+        if let i = picked.firstIndex(of: target) { picked.remove(at: i) } else { picked.append(target) }
+        (tableView.cellForRow(at: indexPath) as? TargetCell)?.setPicked(picked.contains(target), animated: true)
+        render()
+    }
+
+    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+        shown = ShareTargets.search(targets, searchText)
+        // Only the conversations: the search field's own row stays, with its focus.
+        table.reloadSections([Self.targetsSection], with: .none)
+    }
+
+    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        textField.resignFirstResponder()
+        return true
+    }
+}
+
+/// What the sheet needs from Messages: `ShareSession` in the extension, a fake in tests.
+protocol ShareSource: Sendable {
+    func state() -> ShareSession.State
+    func send(_ content: HandoffRecord.Content, to targets: [ShareTarget]) throws
+    func saveForLater(_ content: HandoffRecord.Content) throws
+    func avatar(named name: String) -> Data?
+}
+
+extension ShareSession: ShareSource {
+    func avatar(named name: String) -> Data? { environment.files.avatar(named: name) }
+}
+
+/// The values the Share extension fixes.
+enum ShareChoices {
+    /// How long the outcome stays before the sheet closes: long enough to read its five words
+    /// (0.9 s was too short for "Sends when you open Plain": design review, 2026-12-05).
+    static let doneHoldMs = 1600
+    /// A shared text is cut here (the protocol's text limit is 4,000 scalars; a note may join it).
+    static let maxTextScalars = 3000
+    static let avatarSize: CGFloat = 40
+    /// The line under the header: the hairline Plain's paper sheets draw between rows.
+    static let hairline: CGFloat = 0.5
+}
+
+private extension NSLayoutConstraint {
+    func withPriority(_ p: UILayoutPriority) -> NSLayoutConstraint {
+        priority = p
+        return self
+    }
+}

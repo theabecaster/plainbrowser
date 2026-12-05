@@ -40,10 +40,16 @@ func Transient(err error) bool {
 	if errors.As(err, &e) {
 		return e.Status >= 500 || e.Status == 429 || e.Code == "idempotency_in_progress"
 	}
-	// No answer: a network failure or a timeout.
+	// No answer: a network failure, a timeout, or a body cut short.
 	var ue *url.Error
-	return errors.As(err, &ue)
+	var te transportError
+	return errors.As(err, &ue) || errors.As(err, &te)
 }
+
+// transportError is an answer whose body could not be read.
+type transportError struct{ error }
+
+func (e transportError) Unwrap() error { return e.error }
 
 // Code is the error code of err, or "".
 func Code(err error) string {
@@ -90,7 +96,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any, idem 
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
 	if err != nil {
-		return err
+		return transportError{err}
 	}
 	if res.StatusCode/100 != 2 {
 		var e struct {

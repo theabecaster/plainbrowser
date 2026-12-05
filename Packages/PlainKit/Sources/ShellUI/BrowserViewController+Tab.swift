@@ -336,6 +336,7 @@ extension BrowserViewController {
             self.startProofsIfRequested()
             self.startDesignIfRequested()
             self.startPassportIfRequested()
+            self.startSiteCommentsFixtureIfRequested()
             #endif
         }
     }

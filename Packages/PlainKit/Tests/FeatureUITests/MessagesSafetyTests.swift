@@ -252,7 +252,7 @@ private final class FakeEngine: MessagesSafetyEngine {
     func blockedPeople() async throws -> [Friend] { extraBlocked }
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String]
+        contextMessageIDs: [String], seenThroughSeq: Int64?
     ) async throws -> Bool {
         if let failure { throw failure }
         reports.append(Sent(category: category, note: note, reported: reportedAccountIDs, chosen: chosenMessageIDs, context: contextMessageIDs))

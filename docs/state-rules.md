@@ -886,3 +886,68 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
 | "@ana scanned your code." row | A scan matched a code that is on screen now | Not shown; the request is an ordinary one |
 | Found card's button | The check gave an action (Add, Message, Accept, Unblock) | A line in its place; Try Again for a failure that can pass (at most 3) |
 | Share Plain (Settings > About) | Always | — |
+## Site Comments (2026-12-05, site-comments lane)
+
+Spec: `docs/research/site-comments.md`, section 8. One predicate each, tested.
+
+- **The page sheet's row** ("Site Comments" over the host, after Zoom): a regular tab whose page
+  is loaded, or whose Reader is open, and whose address has a thread (`CommentHost.key`: web
+  schemes, default port, a public host; `www.` folds). Hidden in private tabs, on the start
+  screen, while loading, on failed and crashed pages, on pages without a key, and in a window
+  where Messages is not wired. `ControlRules.siteComments(hostKey:)`. Never on the pill, the
+  bar, the page or the side pane; no count, badge or tip.
+- **Nothing before the tap.** The key is worked out when the page sheet opens; the client is
+  made and the first read sent on the row's tap.
+- **The sheet's states**, each alone: loading (nothing for 0.5 s, then the spinner), the thread
+  (or "No comments yet."), a failed read ("You're offline.", "Site Comments couldn't load.", with
+  Try Again), an off state with no button and no composer ("Comments are off for this site.",
+  "This site's owner turned off Site Comments.", "Site Comments are off right now."). An off
+  state wins over everything, also when a later answer brings it.
+- **The composer's place:** the field (signed in, the thread takes writes); "Sign In to Comment"
+  (signed out, or an account without a handle or session); "Commenting is paused right now."
+  (read-only); the ban's line (banned). It follows the account while the sheet is open.
+- **Actions** (`SiteCommentsModel`): Reply and Like show signed out (they open the Passport
+  screen, then happen once) or signed in while the thread takes writes; Unlike on a comment this
+  phone liked, in every mode; Report signed out and signed in, never on one's own; Delete on
+  one's own; Copy Text always; Send in Messages signed in with a conversation; Block signed in,
+  on others'. A banned account is offered none but Copy Text.
+- **One post at a time:** the field is empty and disabled ("Posting…") until the server answers.
+## Messages: notifications and sharing (2026-12-05, msg-push lane)
+
+Rules: `docs/research/messages-notifications.md` (rows, sound, wording) and
+`docs/research/messages-placement.md` §4 (the share sheet). Decisions: `docs/decisions.md`,
+"Messages: extensions" and "Messages: push environments".
+
+### Notifications
+
+| What | When | Why |
+|---|---|---|
+| The permission prompt | The Passport's, once, after the first send (its own rule). Nothing here prompts; a grant made later in the Settings app is picked up the next time Plain becomes active | Asked where it means something; a No is changed in Settings, not nagged. |
+| A notification | Only while Plain is not active. Active: no banner, row or sound, for every push | The conversation or the Messages caption shows it. |
+| Rows per conversation | At most two: messages, and mentions and replies to you. Each is replaced in place and grouped under the conversation | One row says the latest; a burst is not a pile. |
+| Title, text, avatar | The sender's name and picture (a group: its name, "Ana: …"), the message; "4 new", "2 mentions", "Ana and 3 more · 9 new" below when more wait | Who and what, as the conversation would show. |
+| "New message" | The push could not be opened or checked (keys or snapshot missing, a sender not trusted, a blocked sender), and under hidden previews | Never a name or text Plain cannot vouch for. |
+| Sound and screen | As the server chose, or quieter: a reaction, an unverified mention and a muted conversation never sound or light the screen. A muted group still alerts for a mention of you or a reply to you | Mute means quiet; a mention is about you. |
+| Reply (the notification's one action) | On every message notification. Text field with Send; sends as the composer does | Answer without opening Plain. Nothing else earns a place there. |
+| Tap | Opens that conversation | — |
+| Rows and the badge | A conversation with nothing unread loses its rows; the badge is the unread count; signed out, both are cleared | They stay true to what is unread. |
+
+Signposts: `messages.notification.reply` (interval), `messages.notification.open` (event).
+
+### The share sheet ("Plain" in another app's share sheet)
+
+| Control | Rule | Why |
+|---|---|---|
+| Cancel | Always, pinned in the header; gone once the outcome shows | The way out never scrolls away. |
+| Send | Only with something to send and a conversation to send it to; dimmed until one is picked. Its title is the outcome: "Send", "Send to Ana", "Send to 2" (VoiceOver: "Send separately to Ana and Leo") | A button that says what it will do. |
+| The link (or text) | Always, first: its title and site | What is being sent. |
+| "Add a message…" | With the picker | A note with a link is optional. |
+| Search | With the picker; filters by name and handle | Past a screenful of conversations. |
+| A conversation row | Accepted conversations, most recent first: avatar, name, "@handle" or "4 people", and a circle that fills when picked. A tap picks or unpicks; several picks are separate sends | Picked state on the row itself. |
+| "No conversations yet. Start one in Plain." | Signed in with no conversation; no Send, no picker | One sentence, no dead control. |
+| "Plain can send links and text." | The shared item holds neither | — |
+| "Sign in to Messages in Plain first." + Save for Later | Signed out. Save for Later only with something to save | An extension cannot open Plain; the item is kept 7 days and offered once after sign-in. |
+| The outcome | A filled check and "Sends when you open Plain" (or "Saved for later"), alone, for 1.6 s, then the sheet closes | It never promises a delivery time. |
+
+Signposts: `messages.share.open`, `messages.share.send` (intervals).
+

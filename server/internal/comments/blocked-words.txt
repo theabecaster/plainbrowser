@@ -1,0 +1,6 @@
+# Site Comments word filter (docs/research/site-comments.md §10).
+# One entry a line; a line starting with # is a comment. Owner-maintained.
+# An entry and the comment are both normalized (NFKC, lowercase, every
+# character that is not a letter or digit removed), and an entry matches
+# when it occurs anywhere in the normalized comment. Keep entries long and
+# specific: a short one matches inside ordinary words.

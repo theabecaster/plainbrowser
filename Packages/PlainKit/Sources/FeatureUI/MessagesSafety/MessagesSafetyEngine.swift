@@ -13,7 +13,7 @@ public protocol MessagesSafetyEngine: AnyObject {
     /// True: the server took the report. False: it is queued on this device and sends by itself.
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String]
+        contextMessageIDs: [String], seenThroughSeq: Int64?
     ) async throws -> Bool
     func readReceipts() async -> Bool
     func setReadReceipts(_ on: Bool) async throws

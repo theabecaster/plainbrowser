@@ -89,6 +89,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     var proofs: ProofsController?
     #endif
     let summaryUI = SummaryUIState()
+    /// Site Comments in this window: the app's hooks, drafts and the open sheet (`SiteComments/`).
+    let siteCommentsUI = SiteCommentsUIState()
     /// The gallery, the bar swipe, neighbour previews and the toast.
     let tabsUI = TabsUIState()
     /// Dark Pages' suggestion and crossfades (`+DarkPages`).
@@ -2174,10 +2176,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         default: rows.append(.chips(keep))
         }
         if rules.zoom { rows.append(.stepper(zoomActions(for: tab))) }
-        #if DEBUG
-        // The Site Comments design prototype's row (`-PlainDesign`; `Design/`).
-        if let row = designSiteCommentsRow(for: tab) { rows.append(row) }
-        #endif
+        // Site Comments, right after Zoom (`SiteComments/`).
+        if let row = siteCommentsRow(for: tab, rules: rules) { rows.append(row) }
         if rules.savePDF { rows += pdfMenuItems(for: tab).compactMap { ($0 as? UIAction).map { .action($0) } } }
         let paneItems = paneMenuItems(for: tab, rules: rules) + sidePaneMenuItems(rules)
         rows += paneItems.compactMap { ($0 as? UIAction).map { .action($0) } }

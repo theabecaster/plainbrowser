@@ -21,19 +21,7 @@ public protocol MessagesSafetyEngine: AnyObject {
     func banRule() async throws -> Int?
 }
 
-extension MessagesService: MessagesSafetyEngine {
-    /// The engine's `report` gained `seenThroughSeq` (defaulted), which no longer satisfies this
-    /// requirement on its own: the report sheet sends all it has seen.
-    public func report(
-        conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String]
-    ) async throws -> Bool {
-        try await report(
-            conversationID: conversationID, category: category, note: note, reportedAccountIDs: reportedAccountIDs,
-            chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs, seenThroughSeq: nil
-        )
-    }
-}
+extension MessagesService: MessagesSafetyEngine {}
 
 /// What a report is about. Msg-ui's menus build it from what was long-pressed.
 public enum ReportTarget: Hashable, Sendable {

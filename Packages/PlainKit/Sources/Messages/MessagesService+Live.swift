@@ -24,8 +24,10 @@ extension MessagesService {
         let bundleID = bundle.bundleIdentifier ?? "dev.abrahamgonzalez.plainbrowser"
         let secrets = liveSecretStore(bundle: bundle, server: server)
         let root: URL
-        if TestIsolation.isActive, let isolated = TestIsolation.folder("Messages") {
-            root = isolated
+        if TestIsolation.isActive {
+            // Fails closed: an isolated run never falls through to the owner's folder.
+            root = TestIsolation.folder("Messages")
+                ?? FileManager.default.temporaryDirectory.appending(path: "PlainIsolatedMessages", directoryHint: .isDirectory)
         } else {
             root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         }

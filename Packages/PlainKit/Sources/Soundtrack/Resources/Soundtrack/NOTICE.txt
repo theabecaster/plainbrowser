@@ -1,99 +1,36 @@
 Plain intro soundtrack
 ======================
 
-The music clips in this folder were composed for Plain and rendered with FluidSynth
-from the MuseScore_General soundfont. Only the rendered audio ships. The soundfont is
-used under the MIT license; its acknowledgements and license follow, as it requires.
+The music clips in this folder were composed for Plain and rendered from recordings of real
+instruments. Only the rendered audio ships; no sample library is included in Plain.
 
-# MuseScore_General.sf2
----
+Instruments
+-----------
 
-Current version: 0.2  13th May 2020
+Nylon guitar: Spanish Classical Guitar, FreePats project (roberto@zenvoid.org). CC0 1.0.
+  https://freepats.zenvoid.org/Guitar/acoustic-guitar.html
+Guitar hand noises: Shinyguitar, Karoryfer Samples (D. Smolken). CC0 1.0.
+  https://github.com/sfzinstruments/karoryfer.shinyguitar
+Upright bass: Sneakybass, Karoryfer Samples (D. Smolken). CC0 1.0.
+  https://github.com/sfzinstruments/karoryfer.sneakybass
+Brushes: Swirly Drums, Karoryfer Samples. CC0 1.0.
+  https://github.com/sfzinstruments/karoryfer.swirly-drums
+Shaker and vibraphone: Versilian Community Sample Library, Versilian Studios (Sam Gossner). CC0 1.0.
+  https://github.com/sgossner/VCSL
+Rhodes: samples from jRhodes3d by Jeff Learman (a 1977 Rhodes Mark I Stage 73). CC BY 4.0.
+  https://github.com/sfzinstruments/jlearman.jRhodes3d
 
-This is a scaled-down version of **MuseScore_General-HQ.sf2** that replaces some of the larger instruments to save memory and CPU on older PCs. This SoundFont is currently a work-in-progress. Detailed information on presets and sample sources used can be found in "MuseScore_General_Sample_Sources.csv". All instruments without attribution are still using samples from FluidR3Mono.
+Room
+----
 
-FluidR3 (original version) by Frank Wen Copyright (c) 2000-02
+Impulse response "Small Drum Room" from IM Reverbs, Voxengo (Aleksey Vaneev). Free to use,
+commercial use included.
+  https://www.voxengo.com/impulses/
 
-Mono conversion (FluidR3Mono) by Michael Cowgill Copyright (c) 2014-17
+Timing
+------
 
-Adaptation for MuseScore_General.sf2 by S. Christian Collins Copyright (c) 2018-19
-
-Temple Blocks instrument provided by Ethan Winer Copyright (c) 2002
-
-Drumline Cymbals provided by Michael Schorsch Copyright (c) 2016
-
-MuseScore_General.sf2 is shared under the MIT license as described in COPYING, as was FluidR3Mono and FluidR3 before it.
-
-The COPYING and README files from the original FluidR3GM file are now displayed here for reference.
-
-The acknowledgements and copyright notices above must be included in any derivative work.
-
-
-README
----
-
-Fluid (R3) SoundFont
-
-Copyright (c) 2000-2002, 2008 Frank Wen <getfrank@gmail.com>
-
-I hereby release Fluid under the MIT license, as described in COPYING.
-
-
-Thanks to Toby Smithe for helping to get Fluid included in Ubuntu.
-
-This package, of course, is the original Release 3 of Fluid.  
-
-
-Fluid was constructed in part from samples found in the public domain that I
-edited/cleaned/remixed/programmed and largely from recordings of my own and
-in conjunction with the people below who helped along the way:
-
-Suren M. Seron
-Scott Hanan
-Steve Aupperle
-Chris Gillman
-Alex Taubr
-Chris Prola
-Andrew Klenk
-Winfried Hubbe 
-Dylan
-Tim
-Gort
-Uros Katic 
-Ethan Winer (http://www.ethanwiner.com) 
-
-
-It's obviously been a few years since the project, but its nice to see that
-people are still enjoying my work and getting good use out of it.  As always,
-I'd like to hear some work done with Fluid so email me, or just email me to
-say hello and tell me what is going on in the computer musician world.
-Who knows, maybe I'll kick start this project again? ;)
-
-
-COPYING
----
-
-Mono version:  Copyright (c) 2014-16 Michael Cowgill 
-Copyright (c) 2000-2002, 2008 Frank Wen <getfrank@gmail.com>
-
-Permission is hereby granted, free of charge, to any person
-obtaining a copy of this software and associated documentation
-files (the "Software"), to deal in the Software without
-restriction, including without limitation the rights to use,
-copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the
-Software is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
-OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
-HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
-WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
-OTHER DEALINGS IN THE SOFTWARE.
-
+The guitar's timing (how the fingers and the thumb land in the bar) follows measurements of
+bossa nova comping in GuitarSet: Q. Xi, R. Bittner, J. Pauwels, X. Ye, J. P. Bello,
+"GuitarSet: A Dataset for Guitar Transcription", ISMIR 2018. CC BY 4.0.
+  https://zenodo.org/records/3371780

@@ -8,8 +8,17 @@ import CoreGraphics
 /// The dawn shows through a window cut in the paper at the top: tall on the promise and default
 /// steps, with the mark resting on its sill, and a narrow band over the steps that need the room.
 enum IntroLayout {
-    /// The row with the step rings and Skip, inside the window.
+    /// The row with the step rings, the music's glyphs and Skip, inside the window: 44 pt
+    /// targets on one center line.
     static let topRow: CGFloat = 44
+    /// The row's targets sit this far inside the window's top and trailing edges (owner's Duo,
+    /// 2026-12-05: the glyphs sat tight against the window's top edge).
+    static let rowInset: CGFloat = 8
+    /// Each trailing control's room on either side of what it shows, inside its 44 pt target:
+    /// the gaps between the speaker, the haptics glyph and Skip are all twice this, and Skip's
+    /// word sits `rowInset + controlPadding` from the window's edge, as far as the rings' first
+    /// dot from the leading edge.
+    static let controlPadding: CGFloat = 10
     /// Between a band's sun and the top row's first trailing control.
     static let sunGap: CGFloat = 10
     /// The mark on the promise and default steps.
@@ -89,8 +98,15 @@ enum IntroLayout {
     /// The room a step leaves under its top row for the window, and on the promise step for the
     /// part of the mark below the sill.
     static func reserve(_ step: IntroModel.Step, safeHeight: CGFloat, wide: Bool = false) -> CGFloat {
-        let window = windowTop + windowHeight(step, safeHeight: safeHeight, wide: wide) - topRow
+        let window = windowTop + windowHeight(step, safeHeight: safeHeight, wide: wide) - rowTop(step, safeHeight: safeHeight, wide: wide) - topRow
         return step == .promise ? window + markSize / 2 - markLift : window
+    }
+
+    /// The room above the top row: the window's gap, then `rowInset`, or less on a band so the
+    /// row stays in its middle.
+    static func rowTop(_ step: IntroModel.Step, safeHeight: CGFloat, wide: Bool = false) -> CGFloat {
+        let height = windowHeight(step, safeHeight: safeHeight, wide: wide)
+        return windowTop + min(rowInset, max(0, (height - topRow) / 2))
     }
 
     /// The mark at rest on the promise step: on the window's sill.

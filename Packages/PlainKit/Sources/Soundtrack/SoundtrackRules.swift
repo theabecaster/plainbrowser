@@ -144,8 +144,10 @@ struct SoundtrackRules: Sendable {
     enum Fade: Sendable, Equatable {
         /// 60 ms: silent at once, with no click.
         case cut
-        /// The duck's length: the user's audio began.
+        /// The user's audio began (`soundtrackOtherAudioFade`).
         case quick
+        /// A link or a page takes over (`soundtrackTakeoverFade`).
+        case takeover
     }
 
     enum Command: Sendable, Equatable {
@@ -236,12 +238,12 @@ struct SoundtrackRules: Sendable {
                     phase = .idle
                     return []
                 }
-                if ending == .cut { return stopAll(.ended) }
+                if ending == .cut { return stopAll(.ended, fade: .takeover) }
                 phase = .ending(run: run)
                 return [.finish(ending)]
             case .ending(run):
                 // Only upward: a cut silences a ringing end; a second resolve or fade does nothing.
-                return ending == .cut ? stopAll(.ended) : []
+                return ending == .cut ? stopAll(.ended, fade: .takeover) : []
             default:
                 return []
             }
@@ -252,7 +254,7 @@ struct SoundtrackRules: Sendable {
             return stopAll(.ended)
 
         case .cutAll:
-            return phase == .idle ? [] : stopAll(.ended)
+            return phase == .idle ? [] : stopAll(.ended, fade: .takeover)
 
         case let .endingFinished(finished):
             guard case .ending = phase, finished == generation else { return [] }
@@ -265,6 +267,10 @@ struct SoundtrackRules: Sendable {
             return conditionsChanged()
         case let .active(value):
             conditions.active = value
+            // Active again (a lock and unlock that kept Plain in memory, a call ended): an
+            // interruption that never reported its end is over too. Nothing a lock does can leave
+            // the run with no way back.
+            if value { conditions.interrupted = false }
             return conditionsChanged()
         case let .voiceOver(value):
             conditions.voiceOver = value
@@ -273,8 +279,9 @@ struct SoundtrackRules: Sendable {
             conditions.interrupted = value
             return conditionsChanged()
         case let .otherAudio(value):
-            // Once theirs has played during a transport, the run stays silent; a silent run only
-            // looks again when Plain comes back to the front.
+            // Theirs began: silent. Theirs ended (the player asks while it is silent, and on a
+            // return to the front): the music comes back with its fade-in. "Not playing" while
+            // the music runs changes nothing.
             guard phase != .idle, value || mode == .none else { return [] }
             conditions.otherAudio = value
             return conditionsChanged()
@@ -318,8 +325,8 @@ struct SoundtrackRules: Sendable {
 
     private var wantsDuck: Bool { !conditions.active }
 
-    private mutating func stopAll(_ reason: SoundtrackStopReason) -> [Command] {
-        let commands: [Command] = mode == .none ? [] : [.stop(reason, .cut)]
+    private mutating func stopAll(_ reason: SoundtrackStopReason, fade: Fade = .cut) -> [Command] {
+        let commands: [Command] = mode == .none ? [] : [.stop(reason, fade)]
         mode = .none
         phase = .idle
         return commands

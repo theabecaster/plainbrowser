@@ -38,6 +38,9 @@ type Config struct {
 	TombstoneKey []byte
 	// RateKey keys the HMAC of source addresses (auth §11).
 	RateKey []byte
+	// DevAuthSecret enables POST /v1/auth/dev in the dev environment
+	// (dev.go). Empty: no such route.
+	DevAuthSecret string
 }
 
 // Hooks are the parts of other specs that auth's transactions call. The

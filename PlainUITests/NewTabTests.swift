@@ -249,7 +249,9 @@ final class NewTabTests: XCTestCase {
         // First run: no tab. ⌘T makes the first one (no way back: nothing was on screen), its field
         // closes onto its start screen, and Tabs is there for it.
         closeSheet(app)
-        app.typeKey("t", modifierFlags: .command)
+        // Outside a field the Duo simulator can drop a typed key before it reaches the app: that
+        // skips, a key that arrives and opens nothing still fails (`typeKeyReachingPlain`).
+        try app.typeKeyReachingPlain("t", modifierFlags: .command)
         expectNewTabField(app)
         closeSheet(app)
         XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3))
@@ -263,7 +265,12 @@ final class NewTabTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertEqual(card.label, "New Tab")
         XCTAssertTrue(card.isSelected)
-        XCTAssertEqual(card.frame.midX, gallery.frame.midX, accuracy: 2, "the lone card rests centred")
+        // Centred over the switcher's bar, which sits in the screen's safe area: on the Duo's
+        // outer screen the window runs under the status column beside it, so the gallery's own
+        // frame is wider than the space the card centres in.
+        let menu = app.buttons["galleryMenu"], done = app.buttons["galleryDone"]
+        XCTAssertTrue(menu.exists && done.exists, "the switcher's bar")
+        XCTAssertEqual(card.frame.midX, (menu.frame.minX + done.frame.maxX) / 2, accuracy: 2, "the lone card rests centred")
         card.tap()
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
         XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3))
@@ -274,7 +281,8 @@ final class NewTabTests: XCTestCase {
         let app = try launch()
         closeSheet(app)
         for _ in 0..<3 {
-            app.typeKey("t", modifierFlags: .command)
+            // As above: a key the simulator never delivers skips, one Plain ignores fails.
+            try app.typeKeyReachingPlain("t", modifierFlags: .command)
             expectNewTabField(app)
             // Typed text, as a person would (an untouched close keeps it too).
             app.textFields["searchField"].typeText("x")

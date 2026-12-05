@@ -68,14 +68,14 @@ nonisolated enum MessagesWording {
     static let unsendNote = String(localized: "Unsending removes the message for people whose phones get the change.")
     static let mutedGroupNote = String(localized: "A muted group still notifies you of mentions and replies to you.")
     static let addMessage = String(localized: "Add a message")
-    static let sendTo = String(localized: "Send to")
+    static let sendTo = String(localized: "Send To")
     static let webPost = String(localized: "Link")
     static let readOnly = String(localized: "You can't send messages here.")
 
     static func you(_ text: String) -> String { String(localized: "You: \(text)") }
     static func openOn(_ platform: String) -> String { String(localized: "Open on \(platform)") }
     static func requests(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 request") : String(localized: "\(count) requests")
+        count == 1 ? String(localized: "1 Request") : String(localized: "\(count) Requests")
     }
     static func waiting(_ count: Int) -> String { String(localized: "\(count) waiting to send") }
     static func newBelow(_ count: Int) -> String {

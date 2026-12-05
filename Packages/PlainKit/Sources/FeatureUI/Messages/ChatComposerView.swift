@@ -20,7 +20,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     let textView = UITextView()
     private let placeholder = UILabel()
     private let field = UIView()
-    private let sendButton = UIButton(type: .system)
+    private let sendButton = ChatSendButton(type: .system)
     private let stack = UIStackView()
     private let contextRow = ComposerContextRow()
     private let cardRow = ComposerCardRow()
@@ -463,6 +463,15 @@ final class ComposerCardRow: UIView {
                 self.picture.image = image
             }
         }
+    }
+}
+
+/// Send: a 30 pt circle drawn, a 44 pt target (`Metrics.tapTarget`) to press. The extra reach is
+/// the field's rounded end and a sliver of the text's trailing gap.
+final class ChatSendButton: UIButton {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let reach = max(0, (Metrics.tapTarget - bounds.width) / 2)
+        return bounds.insetBy(dx: -reach, dy: -reach).contains(point)
     }
 }
 #endif

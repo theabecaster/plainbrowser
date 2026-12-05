@@ -103,10 +103,14 @@ struct ChatInfoView: View {
                 }
                 Section {
                     if summary.isGroup, model.capabilities.contains(.groups) {
+                        // The paper sheet's ink would take the role's red: set it, as the
+                        // Passport's Delete Account and Settings' Clear History and Data do.
                         Button(MessagesWording.leaveGroup, role: .destructive) { confirmsLeave = true }
+                            .foregroundStyle(Style.destructive)
                             .accessibilityIdentifier("chat.info.leave")
                     } else if !summary.isGroup {
                         Button(String(localized: "Delete Conversation"), role: .destructive) { confirmsDelete = true }
+                            .foregroundStyle(Style.destructive)
                             .accessibilityIdentifier("chat.info.delete")
                     }
                 }

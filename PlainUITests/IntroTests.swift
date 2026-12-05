@@ -363,6 +363,7 @@ final class IntroTests: XCTestCase {
         let sound = app.buttons["settings.music.sound"]
         XCTAssertTrue(sound.waitForExistence(timeout: 3), "no Settings > Music > Sound")
         XCTAssertTrue(sound.label.contains("Automatic"), sound.label)
+        scrollIntoView(sound, in: app)
         sound.tap()
         XCTAssertTrue(app.buttons["Off"].waitForExistence(timeout: 2))
         app.buttons["Off"].tap()
@@ -656,7 +657,7 @@ final class IntroCaptureTests: XCTestCase {
         openSettings(app)
         let musicRow = app.buttons["settings.music.sound"]
         if musicRow.waitForExistence(timeout: 3) {
-            for _ in 0..<4 where !musicRow.isHittable { app.swipeUp(velocity: .slow) }
+            scrollIntoView(musicRow, in: app)
             pause(0.6)
             shot("10-settings-music", app)
         }
@@ -768,4 +769,13 @@ private func openSettings(_ app: XCUIApplication) {
     let settings = app.buttons["menu.settings"]
     XCTAssertTrue(settings.waitForExistence(timeout: 3))
     settings.tap()
+}
+
+/// Scrolls Settings' list until `element` sits well inside the screen (a row under the fold).
+@MainActor
+private func scrollIntoView(_ element: XCUIElement, in app: XCUIApplication) {
+    let bottom = app.windows.firstMatch.frame.maxY - 120
+    for _ in 0..<5 where element.frame.maxY > bottom {
+        app.collectionViews.firstMatch.swipeUp(velocity: .slow)
+    }
 }

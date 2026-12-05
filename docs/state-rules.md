@@ -472,7 +472,7 @@ above still says what it shows, and the splash only covers it.
 | Situation | Splash | Why |
 |---|---|---|
 | Cold launch from the Home Screen or the app switcher (the app was not running) | Plays: the icon's world from the first frame, then the dive (0.66 s); on a search-first launch the keyboard rises as the dive lands | The owner: "for the startup." |
-| First run | Plays; the dive opens onto the intro | The intro comes after the splash. |
+| First run | Plays; the P's corner lies flat on the first frame and turns over to the icon's fold (0.36 s, a tap as it lands), then the dive (a build-up of taps to its end) opens onto the intro. Reduce Motion: the folded mark and the crossfade, no taps | The intro comes after the splash; the owner: "have the logo animate the fold before the zoom in." |
 | Cold launch by a link from another app, a widget, a shortcut, a Spotlight result or Handoff | None | A link always wins: the page comes first. |
 | Return from the background (the app still running), however long away | None | Not a startup; the user is where they left off. |
 | A second window (Open in New Window), or a scene the system makes later | None | Once per launch. |

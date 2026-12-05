@@ -12,15 +12,16 @@ import WebKit
 
 // MARK: - A real tap
 
-/// Sees taps on a web view without taking part in them: it recognizes nothing, prevents nothing
-/// and delays nothing. A tap is a touch that ended where it began (a scroll is not one); a
-/// hardware Return or Space counts too (a focused link activated from the keyboard).
+/// Sees touches on a web view without taking part in them: it recognizes nothing, prevents
+/// nothing and delays nothing. A tap is a touch that ended where it began (a scroll is not one);
+/// a hardware Return or Space counts too (a focused link activated from the keyboard).
 final class RealTapRecognizer: UIGestureRecognizer {
+    /// Any finger came down, or a key: the user is acting on the page.
+    var onTouch: (() -> Void)?
     var onTap: (() -> Void)?
     private var start: CGPoint?
     private var isTap = false
-    /// Finger travel that still counts as a tap, in points (UIKit's own tap slop is about this).
-    private static let slop: CGFloat = 10
+    private static let slop = EngineChoices.tapSlop
 
     init() {
         super.init(target: nil, action: nil)
@@ -33,6 +34,7 @@ final class RealTapRecognizer: UIGestureRecognizer {
     override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        onTouch?()
         // One finger only: a second one makes it a pinch.
         if start == nil, touches.count == 1, event.allTouches?.count ?? 1 == 1, let touch = touches.first {
             start = touch.location(in: nil)
@@ -62,6 +64,7 @@ final class RealTapRecognizer: UIGestureRecognizer {
             guard let key = press.key?.keyCode else { return false }
             return key == .keyboardReturnOrEnter || key == .keypadEnter || key == .keyboardSpacebar
         }
+        onTouch?()
         if activates { onTap?() }
     }
 
@@ -123,29 +126,33 @@ extension WebViewPool {
     /// Watches the slot's web view for real taps.
     func installTapWatch(on slot: Slot) {
         let recognizer = RealTapRecognizer()
-        recognizer.onTap = { [weak self, weak slot] in
+        // Any touch on the page (a tap, a scroll, a pinch, a long press) ends the redirect
+        // window as the finger comes down: the tab is the user's now.
+        recognizer.onTouch = { [weak self, weak slot] in
             guard let self, let slot else { return }
-            slot.appLinks.lastTap = .now
-            // A touch on the page ends the redirect window: the tab is the user's now.
             self.endAppLinkWindow(slot)
         }
+        recognizer.onTap = { [weak slot] in slot?.appLinks.lastTap = .now }
         slot.webView.addGestureRecognizer(recognizer)
         slot.appLinks.recognizer = recognizer
     }
 
     /// Whether the user tapped for the navigation being decided now (`AppLinkRules.isTapped`).
-    func isTapped(_ tab: Tab, isLinkActivation: Bool) -> Bool {
+    /// `assistive` also counts a link activation while VoiceOver or Switch Control runs.
+    func isTapped(_ tab: Tab, isLinkActivation: Bool, assistive: Bool = true) -> Bool {
         AppLinkRules.isTapped(
             isLinkActivation: isLinkActivation, lastTap: slot(for: tab)?.appLinks.lastTap, now: .now,
-            assistiveActivation: UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+            assistiveActivation: assistive && (UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning)
         )
     }
 
     /// A custom-scheme navigation (`mailto:`, `tel:`, another app's scheme), already cancelled in
     /// the page (docs/research/app-links.md, 4.3). Only for the tab on screen.
-    func openExternally(_ url: URL, from tab: Tab, tapped: Bool, isMainFrame: Bool) {
+    func openExternally(_ url: URL, from tab: Tab, isLinkActivation: Bool, isMainFrame: Bool) {
         guard isAttached(tab), let host, let slot = slot(for: tab) else { return }
-        switch NavigationRules.externalAction(for: url, tapped: tapped, isMainFrame: isMainFrame) {
+        let tapped = isTapped(tab, isLinkActivation: isLinkActivation)
+        let realTap = isTapped(tab, isLinkActivation: isLinkActivation, assistive: false)
+        switch NavigationRules.externalAction(for: url, tapped: tapped, realTap: realTap, isMainFrame: isMainFrame) {
         case .ignore:
             return
         case .load(let fallback):
@@ -182,6 +189,7 @@ extension WebViewPool {
     /// The user started a navigation in `tab` (a load from Plain, Back, Forward, a real tap on a
     /// link): the page may ask about an app again, and nothing waits on an app check any more.
     func userNavigated(in tab: Tab) {
+        tab.userNavigations &+= 1
         slot(for: tab)?.appLinks.promptGate.userNavigated()
         endAppLinkWait(of: tab)
     }
@@ -224,8 +232,11 @@ extension WebViewPool {
             }
             let held = HeldDecision(decide)
             state.held = held
+            // Asked again just before iOS is: a window that ended while the check waited (for the
+            // scene to be active) must open nothing.
+            let isWanted = { [weak slot] in slot?.appLinks.window === state && state.held === held }
             Task { [weak self, weak slot] in
-                let opened = await host.tab(tab, appTakes: url)
+                let opened = await host.tab(tab, appTakes: url, isWanted: isWanted)
                 // The window ended meanwhile (a stop, a touch, another load, a close): its
                 // handler was answered then, and this answer changes nothing.
                 guard let self, let slot, slot.appLinks.window === state, state.held === held else { return }

@@ -533,11 +533,11 @@ and the icon picked on the intro's icon step from then on.
 
 | Control or event | Shows when | Never |
 |---|---|---|
-| "Open this link in another app?" (Cancel / Open) | A page on screen goes to another app's scheme: any tap; without a tap, the page itself (not an iframe), at most 2 per 10 s per tab. Mail, Messages, phone and FaceTime links only when not really tapped (a tapped one opens at once). Shortcuts links always. | Untapped iframes; background tabs; after a Cancel, until a real tap or a navigation the user starts; `intent:` links (a tap loads their web fallback, else nothing). |
+| "Open this link in another app?" (Cancel / Open) | A page on screen goes to another app's scheme: any tap; without a tap, the page itself (not an iframe), at most 2 per 10 s per tab. Mail, Messages, phone and FaceTime links only when not really tapped (a tapped one opens at once; with VoiceOver or Switch Control running they ask, since their activation cannot be told from a script's). Shortcuts links always. | Untapped iframes; background tabs; after a Cancel, until a real tap or a navigation the user starts; `intent:` links (a tap loads their web fallback, else nothing). |
 | Toast "Couldn't open this link." | A custom-scheme open failed (after Open, or a tapped mail, message or call link with no app). | More than once per tab per page; for a background tab. |
 | Toast "No app opened this link." | A post card's Open in App found no app. | — |
-| A new tab for a link from another app | iOS said no app claims the link, or `appLinkArrivalWait` (3 s) passed with no answer (the tab then shows the address and the load bar, and loads on a late "no"). In arrival order. | When the app took the link: Plain stays as it was. For a widget, Siri, Shortcuts, Spotlight or Handoff link the app is never tried. |
-| A tab Plain made for an outside link closes by itself | An app took a redirect hop of that link before any page committed. No Reopen toast; the tab that was on screen before shows again. | After a commit, Stop, a touch on the page, the address field, Back or another load in the tab; in a private tab; for a post frame's own tab. |
+| A new tab for a link from another app | iOS said no app claims the link, or `appLinkArrivalWait` (3 s) passed since the link arrived with no answer (the tab then shows the address and the load bar, and loads on a late "no"). In arrival order. | When the app took the link: Plain stays as it was. For a widget, Siri, Shortcuts, Spotlight or Handoff link the app is never tried. |
+| A tab Plain made for an outside link closes by itself | An app took a redirect hop of that link before any page committed. No Reopen toast; the tab that was on screen before shows again. | After a commit, Stop, a finger down on the page, the address field, Back or another load in the tab; in a private tab; for a post frame's own tab. |
 
 ### Closing a tab (one close for every surface, docs/research/tab-model-2026-11-30.md, F3)
 

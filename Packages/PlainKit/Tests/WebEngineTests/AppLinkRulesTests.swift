@@ -45,29 +45,38 @@ import Testing
     }
 
     @Test func whatACustomSchemeDoes() {
-        let action = { (string: String, tapped: Bool, main: Bool) in
-            NavigationRules.externalAction(for: URL(string: string)!, tapped: tapped, isMainFrame: main)
+        // real: a real tap on the web view. assisted: a link activation while VoiceOver runs
+        // (tapped, but not provably the user's). none: a script.
+        enum Tap { case real, assisted, none }
+        let action = { (string: String, tap: Tap, main: Bool) in
+            NavigationRules.externalAction(for: URL(string: string)!, tapped: tap != .none, realTap: tap == .real, isMainFrame: main)
         }
         // Mail, Messages, phone, FaceTime: at once on a real tap, a question otherwise.
-        #expect(action("mailto:a@b.c", true, true) == .open)
-        #expect(action("tel:+1555", true, false) == .open)
-        #expect(action("mailto:a@b.c", false, true) == .ask)
-        #expect(action("mailto:a@b.c", false, false) == .ignore)
+        #expect(action("mailto:a@b.c", .real, true) == .open)
+        #expect(action("tel:+1555", .real, false) == .open)
+        #expect(action("mailto:a@b.c", .none, true) == .ask)
+        #expect(action("mailto:a@b.c", .none, false) == .ignore)
+        // An assistive activation cannot be told from a script's click: it asks, also in an iframe.
+        #expect(action("mailto:a@b.c", .assisted, true) == .ask)
+        #expect(action("tel:+1555", .assisted, false) == .ask)
         // Shortcuts always asks.
-        #expect(action("shortcuts://run-shortcut?name=x", true, true) == .ask)
-        #expect(action("shortcuts://run-shortcut?name=x", false, true) == .ask)
+        #expect(action("shortcuts://run-shortcut?name=x", .real, true) == .ask)
+        #expect(action("shortcuts://run-shortcut?name=x", .none, true) == .ask)
         // Any other scheme asks; an iframe only from a tap.
-        #expect(action("spotify:track:1", true, true) == .ask)
-        #expect(action("spotify:track:1", false, true) == .ask)
-        #expect(action("spotify:track:1", true, false) == .ask)
-        #expect(action("spotify:track:1", false, false) == .ignore)
+        #expect(action("spotify:track:1", .real, true) == .ask)
+        #expect(action("spotify:track:1", .none, true) == .ask)
+        #expect(action("spotify:track:1", .real, false) == .ask)
+        #expect(action("spotify:track:1", .assisted, false) == .ask)
+        #expect(action("spotify:track:1", .none, false) == .ignore)
         // intent: is never handed to iOS.
-        #expect(action("intent://x/#Intent;S.browser_fallback_url=https%3A%2F%2Fa.example%2F;end", true, true) == .load(url("https://a.example/")))
-        #expect(action("intent://x/#Intent;S.browser_fallback_url=https%3A%2F%2Fa.example%2F;end", false, true) == .ignore)
-        #expect(action("intent://x/#Intent;scheme=app;end", true, true) == .ignore)
-        // Plain's own links: only from a tap.
-        #expect(action("plainbrowser://tabs", true, true) == .own)
-        #expect(action("plainbrowser://tabs", false, true) == .ignore)
+        let intent = "intent://x/#Intent;S.browser_fallback_url=https%3A%2F%2Fa.example%2F;end"
+        #expect(action(intent, .real, true) == .load(url("https://a.example/")))
+        #expect(action(intent, .none, true) == .ignore)
+        #expect(action("intent://x/#Intent;scheme=app;end", .real, true) == .ignore)
+        // Plain's own links: only from a real tap.
+        #expect(action("plainbrowser://tabs", .real, true) == .own)
+        #expect(action("plainbrowser://tabs", .assisted, true) == .ignore)
+        #expect(action("plainbrowser://tabs", .none, true) == .ignore)
     }
 
     // MARK: Sources

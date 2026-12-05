@@ -47,9 +47,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
                 // `target=_blank` to another app: WebKit only gets here from a user gesture, and
                 // a real tap makes it tapped (`AppLinkRules.isTapped`).
                 decisionHandler(.cancel, preferences)
-                pool.openExternally(
-                    url, from: tab, tapped: pool.isTapped(tab, isLinkActivation: true), isMainFrame: true
-                )
+                pool.openExternally(url, from: tab, isLinkActivation: true, isMainFrame: true)
             } else {
                 decisionHandler(.allow, preferences)
             }
@@ -63,8 +61,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.cancel, preferences)
             // The page itself may ask; an iframe only from a real tap (`externalAction`).
             pool.openExternally(
-                url, from: tab, tapped: pool.isTapped(tab, isLinkActivation: action.navigationType == .linkActivated),
-                isMainFrame: isMainFrame
+                url, from: tab, isLinkActivation: action.navigationType == .linkActivated, isMainFrame: isMainFrame
             )
             return
         case .inPage:
@@ -103,7 +100,10 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         if let slot {
             // A navigation the user tapped for lets the page ask about an app again after a Cancel.
             if slot.appLinks.promptGate.isCancelled,
-               pool.isTapped(tab, isLinkActivation: action.navigationType == .linkActivated || action.navigationType == .formSubmitted) {
+               pool.isTapped(
+                   tab, isLinkActivation: action.navigationType == .linkActivated || action.navigationType == .formSubmitted,
+                   assistive: false
+               ) {
                 slot.appLinks.promptGate.userNavigated()
             }
             // A redirect hop of a load Plain started from outside is offered to apps first

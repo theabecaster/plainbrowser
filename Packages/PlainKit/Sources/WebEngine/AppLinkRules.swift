@@ -95,7 +95,7 @@ nonisolated public enum AppLinkRules {
         case .web: return .web
         case .inPage: return .refuse
         case .external:
-            switch NavigationRules.externalAction(for: url, tapped: true, isMainFrame: true) {
+            switch NavigationRules.externalAction(for: url, tapped: true, realTap: true, isMainFrame: true) {
             case .open: return .open
             case .ask: return .ask
             case .load(let fallback): return .fallback(fallback)
@@ -107,8 +107,9 @@ nonisolated public enum AppLinkRules {
 
     /// Whether a custom-scheme navigation counts as tapped by the user. WebKit reports a link
     /// activation for a script's `click()` too, so the type is not proof: it also takes a real
-    /// tap on that web view within `tapWindow`, or an assistive technology doing the activating
-    /// (VoiceOver's double tap reaches the page without a touch on the web view).
+    /// tap on that web view within `tapWindow`. While an assistive technology runs (VoiceOver's
+    /// double tap reaches the page without a touch on the web view), a link activation counts
+    /// as tapped for asking only: nothing opens without the question (`externalAction`).
     public static func isTapped(
         isLinkActivation: Bool, lastTap: ContinuousClock.Instant?, now: ContinuousClock.Instant,
         assistiveActivation: Bool = false

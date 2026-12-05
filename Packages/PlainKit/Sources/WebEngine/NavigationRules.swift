@@ -83,17 +83,21 @@ nonisolated enum NavigationRules {
         case ignore
     }
 
-    /// - Parameter tapped: a real tap started it (`AppLinkRules.isTapped`).
-    static func externalAction(for url: URL, tapped: Bool, isMainFrame: Bool) -> ExternalAction {
+    /// - Parameters:
+    ///   - tapped: the user started it: a real tap, or a link activation while an assistive
+    ///     technology runs (`AppLinkRules.isTapped`).
+    ///   - realTap: a real tap on the web view was seen. Only that opens anything with no
+    ///     question: an assistive activation cannot be told from a script's click, so it asks.
+    static func externalAction(for url: URL, tapped: Bool, realTap: Bool, isMainFrame: Bool) -> ExternalAction {
         switch externalScheme(of: url) {
         case .intent:
             guard tapped, let fallback = intentFallback(url) else { return .ignore }
             return .load(fallback)
         case .own:
-            return tapped ? .own : .ignore
+            return realTap ? .own : .ignore
         case .direct:
-            if tapped { return .open }
-            return isMainFrame ? .ask : .ignore
+            if realTap { return .open }
+            return tapped || isMainFrame ? .ask : .ignore
         case .alwaysAsk, .generic:
             // An iframe can't raise an app prompt without a tap.
             return tapped || isMainFrame ? .ask : .ignore

@@ -388,7 +388,8 @@ card's long press (this plan); (B) the app when installed, the frame otherwise.
 6. `tel:` tapped: only iOS's call confirmation. `maps:` and `itms-apps:` tapped in Safari: does
    Safari ask? Match it.
 7. `appLink.check` latency on the Duo with many apps installed.
-8. VoiceOver double tap on a `mailto:` link: opens Mail with no Plain question.
+8. VoiceOver double tap on a `mailto:` link: one Plain question, then Mail (section 12). If
+   the double tap does reach the web view as a touch, it opens at once; either is correct.
 9. "Open in browser" from an app that answers on another host, or after a minute: does it bounce
    back to the app? (The return list is a bounded loop guard, not full parity.)
 10. A hardware keyboard (iPad or the Duo with one): Tab to a `mailto:` link, Return. Mail opens
@@ -475,7 +476,15 @@ Differences from the plan:
   an app takes it Plain shows the tab that was on screen before (remembered per tab in
   `AppLinkCenter`), not the list neighbour.
 - **Accessibility activation** is "VoiceOver or Switch Control is running and WebKit reports a
-  link activation": their activation has no touch on the web view to see.
+  link activation": their activation has no touch on the web view to see. It counts as tapped
+  for asking only (an iframe may ask, a Cancel does not silence it); a mail or call link then
+  asks instead of opening at once, because a script's click looks the same (code review).
+  Device check 8 now expects one question.
+- **The 3 s wait starts when the link arrives**, not when the check starts, so a scene that
+  never becomes active cannot hold the links after it; a scene that disconnects answers false
+  and the link goes to the window the user is in.
+- **A finger coming down** ends the redirect window (not only a finished tap), and a check that
+  has not reached iOS when its window ends opens nothing.
 - **One tap, one direct open.** A real tap is spent when it opens a mail, message or call link,
   which closes the "script click within a second of a tap" hole for repeats.
 - **`-PlainAppLinkAnswer never`** (Debug) makes the check silent, to test the 3 s fallback.

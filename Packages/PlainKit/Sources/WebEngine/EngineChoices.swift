@@ -133,6 +133,9 @@ nonisolated public enum EngineChoices {
     /// activation to count as tapped. WebKit reports a script's `click()` as a link activation
     /// too; a navigation a second after the touch is the page's, not the user's.
     public static let tapWindow: Duration = .seconds(1)
+    /// Finger travel that still counts as a tap, in points: UIKit's own tap allowance. Further
+    /// is a scroll or a drag, which never opens a link.
+    public static let tapSlop: CGFloat = 10
     /// Schemes a real tap opens at once, with no question: mail, Messages, phone and FaceTime.
     /// The tap is the intent, a composer can be cancelled, and iOS confirms a call itself (Chrome
     /// and Firefox do the same).

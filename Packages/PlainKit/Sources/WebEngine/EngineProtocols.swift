@@ -242,7 +242,9 @@ public protocol ExternalAppPresenter: AnyObject {
     func tab(_ tab: Tab, openExternally url: URL, asking: Bool) async -> ExternalOpenResult
     /// A redirect hop of a load Plain started from outside: asks iOS to open `url` in the app
     /// that claims it (universal links only). True when an app took it; false shows nothing.
-    func tab(_ tab: Tab, appTakes url: URL) async -> Bool
+    /// `isWanted` is asked just before iOS is: false (the load was stopped or replaced while
+    /// the check waited) opens nothing and answers false.
+    func tab(_ tab: Tab, appTakes url: URL, isWanted: @escaping () -> Bool) async -> Bool
     /// An app took a redirect hop of the link `tab` was made for, before anything committed:
     /// the shell closes the tab (no Reopen offer: it never showed a page).
     func pool(_ pool: WebViewPool, appTookLinkIn tab: Tab)

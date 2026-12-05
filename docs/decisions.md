@@ -7197,14 +7197,16 @@ the app, with no question and no page first. Research, sources and measurements:
 - **Redirects of those loads are checked too**, bound to the load's navigation: a main-frame GET
   request whose `WKNavigationAction.mainFrameNavigation` is the `WKNavigation` that `load(_:)`
   returned, for an address not yet asked about, at most `appLinkRedirectChecks` (5), until the
-  page commits (`AppLinkRedirectWindow`, `Tab.loadFromOutside`). A commit, a failure, Stop, a touch
-  on the page, the address field, Back, another load, closing the tab or a hop that is not GET ends
-  it; a hop still waiting is then answered `.cancel`. When an app takes a hop, the tab Plain made
+  page commits (`AppLinkRedirectWindow`, `Tab.loadFromOutside`). A commit, a failure, Stop, a finger
+  coming down on the page (a tap, a scroll, a pinch), the address field, Back, another load,
+  closing the tab or a hop that is not GET ends it; a hop still waiting is then answered
+  `.cancel`, and a check that had not reached iOS yet (it waits for an active scene) opens
+  nothing. When an app takes a hop, the tab Plain made
   closes with no Reopen offer and the tab before it shows again; a post frame's tab stays.
   Tabs a page opens never get a window, so sign-in popups are untouched. Private tabs get none.
 - **Links from other apps keep their order** (`ArrivalQueue`): a tab appears only after the links
-  before it were answered. A check with no answer after `appLinkArrivalWait` (3 s, a failure
-  fallback) shows its tab with the address and the load bar, loading nothing; the late answer
+  before it were answered. A link with no answer `appLinkArrivalWait` (3 s, a failure
+  fallback) after it arrived shows its tab with the address and the load bar, loading nothing; the late answer
   loads it or closes it, unless the user stopped it, typed, went Back or closed it.
 - **No ping-pong.** The hosts Plain handed to an app are kept for `appLinkReturnWindow` (60 s), in
   memory only; a link from another app to one of them loads in Plain with no check and no
@@ -7223,8 +7225,11 @@ the app, with no question and no page first. Research, sources and measurements:
   type is not proof. A passive recognizer on each tab's web view (`RealTapRecognizer`: it
   recognizes nothing, prevents nothing, delays nothing) notes a touch that ended where it began, or
   a hardware Return or Space; a link activation within `tapWindow` (1 s) of one is tapped. With
-  VoiceOver or Switch Control running, a link activation counts (their activation has no touch on
-  the web view). One tap opens one direct link: the tap is spent, so a script cannot ride it.
+  VoiceOver or Switch Control running, a link activation counts as tapped for asking only (their
+  activation has no touch on the web view, so it cannot be told from a script's click): a mail
+  or call link then asks instead of opening at once, and nothing a script does there opens an
+  app without the question. One tap opens one direct link: the tap is spent, so a script cannot
+  ride it.
 - **One entry for Messages and Site Comments:** `BrowserViewController.openLink(_:from:)` with a
   `LinkSource`. Chat and comment links: the app first, else a new tab after the one on screen.
   A post card's tap opens Plain's post frame and never comes here (owner, 2026-12-04); its long

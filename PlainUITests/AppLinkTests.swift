@@ -183,7 +183,7 @@ final class AppLinkTests: XCTestCase {
 
     // MARK: The late answer
 
-    func testALinkWithNoAnswerShowsItsTabUnloadedAndStopDropsIt() {
+    func testALinkWithNoAnswerShowsItsTabUnloaded() {
         let app = launch(["-PlainAppLinkAnswer", "never"])
         go(app, to: "/a", heading: "Page A")
         openFromAnotherApp(page("/b"))

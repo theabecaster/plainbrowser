@@ -68,7 +68,7 @@ extension BrowserViewController {
         endAddressEditing()
         let previous = currentTab?.id
         let tab = tabForArrivingContent(private: isPrivate)
-        AppLinkCenter.shared.notePrevious(previous, for: tab.id)
+        AppLinkCenter.shared.notePrevious(previous, for: tab)
         return tab
     }
 
@@ -78,7 +78,7 @@ extension BrowserViewController {
         guard session.tabs.entry(tab.id) != nil else { return }
         Signposts.signposter.emitEvent(Signposts.appLinkTabClosed)
         let wasShown = tab === currentTab
-        let previous = AppLinkCenter.shared.takePrevious(for: tab.id)
+        let previous = AppLinkCenter.shared.takePrevious(for: tab)
         closeTab(tab, offer: .undoOnly)
         guard wasShown, let previous, session.tabs.entry(previous) != nil else { return }
         let before = session.tabs.tab(previous)
@@ -152,6 +152,10 @@ extension BrowserViewController {
             open(externalURL: url, source: source)
             return .nothing
         }
+        // A post frame's tab may move on while iOS is asked (an address typed, Back): the link
+        // then loads nothing over what the user chose.
+        let frameTab: Tab? = if case .frameExit(let id) = source { session.tabs.existingTab(id) } else { nil }
+        let navigations = frameTab?.userNavigations
         if AppLinkRules.shouldCheck(source: source, url: url, searchEngine: data.searchEngine),
            await AppLinkCenter.shared.check(url, source: source.signpostName, in: view.window?.windowScene) {
             return .app
@@ -161,8 +165,7 @@ extension BrowserViewController {
             tabsUI.toast.show(Self.noAppOpenedLinkMessage, haptic: .nothingThere)
             return .nothing
         case .frameExit(let id):
-            guard session.tabs.entry(id) != nil else { return .nothing }
-            let tab = session.tabs.tab(id)
+            guard session.tabs.entry(id) != nil, let tab = frameTab, tab.userNavigations == navigations else { return .nothing }
             tab.loadFromOutside(url, closesTabOnHandoff: false)
             return .tab(tab)
         case .chat, .comments, .otherApp, .system:
@@ -172,7 +175,7 @@ extension BrowserViewController {
             // After the tab on screen, in its mode and profile; with none (the start screen), a
             // tab of the window's mode.
             let tab = previous.map { session.tabs.newTab(opener: $0) } ?? session.tabs.newTab(isPrivate: showsPrivateMode)
-            AppLinkCenter.shared.notePrevious(previous?.id, for: tab.id)
+            AppLinkCenter.shared.notePrevious(previous?.id, for: tab)
             tab.loadFromOutside(url, closesTabOnHandoff: true)
             show(tab)
             return .tab(tab)
@@ -198,9 +201,9 @@ private extension LinkSource {
 
 extension BrowserViewController {
     /// A redirect hop of a load Plain started from outside (`Tab.loadFromOutside`).
-    public func tab(_ tab: Tab, appTakes url: URL) async -> Bool {
+    public func tab(_ tab: Tab, appTakes url: URL, isWanted: @escaping () -> Bool) async -> Bool {
         guard AppLinkRules.shouldCheck(source: .otherApp, url: url, searchEngine: data.searchEngine) else { return false }
-        return await AppLinkCenter.shared.check(url, source: "redirect", in: view.window?.windowScene)
+        return await AppLinkCenter.shared.check(url, source: "redirect", in: view.window?.windowScene, isWanted: isWanted)
     }
 
     public func pool(_ pool: WebViewPool, appTookLinkIn tab: Tab) {

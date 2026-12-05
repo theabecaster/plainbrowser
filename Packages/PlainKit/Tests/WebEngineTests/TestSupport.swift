@@ -118,8 +118,17 @@ final class FakeHost: EngineHost {
     var appTakesPaths: Set<String> = []
     /// While true, an offer waits here for its answer (a check that has not answered yet).
     var holdsAppAnswers = false
-    func tab(_ tab: Tab, appTakes url: URL) async -> Bool {
+    /// While true, an offer waits before iOS would be asked (a scene that is not active yet).
+    var holdsBeforeAsking = false
+    /// Offers that were no longer wanted when iOS could be asked.
+    var unwantedOffers = 0
+    func tab(_ tab: Tab, appTakes url: URL, isWanted: @escaping () -> Bool) async -> Bool {
         appOffers.append(url)
+        while holdsBeforeAsking { try? await Task.sleep(for: .milliseconds(5)) }
+        guard isWanted() else {
+            unwantedOffers += 1
+            return false
+        }
         while holdsAppAnswers { try? await Task.sleep(for: .milliseconds(5)) }
         return appTakesPaths.contains(url.path())
     }

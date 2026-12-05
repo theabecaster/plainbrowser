@@ -129,14 +129,40 @@ import WebKit
         tab.loadFromOutside(harness.server.url("/hop1"), closesTabOnHandoff: true)
         try await waitUntil("the offer") { !harness.host.appOffers.isEmpty }
         let slot = try #require(harness.pool.slot(for: tab))
-        slot.appLinks.recognizer?.onTap?()
+        // A finger coming down is enough (a scroll, a pinch, a long press): no tap needed.
+        slot.appLinks.recognizer?.onTouch?()
         #expect(slot.appLinks.window == nil)
+        #expect(slot.appLinks.lastTap == nil)
         tab.loadFromOutside(harness.server.url("/hop1"), closesTabOnHandoff: true)
         try await waitUntil("the second offer") { harness.host.appOffers.count == 2 }
         // Another load replaces it: the held hop is cancelled and the new page loads unchecked.
         harness.host.holdsAppAnswers = false
         try await harness.load("/a", in: tab)
         #expect(harness.host.tabsTakenByApps.isEmpty)
+    }
+
+    @Test func aWindowThatEndedBeforeIOSCouldBeAskedOpensNothing() async throws {
+        let (harness, tab) = try await makeHarness()
+        defer { harness.cleanUp() }
+        // The check waits (the scene is not active yet); the user stops the load meanwhile.
+        harness.host.holdsBeforeAsking = true
+        harness.host.appTakesPaths = ["/hop2"]
+        tab.loadFromOutside(harness.server.url("/hop1"), closesTabOnHandoff: true)
+        try await waitUntil("the offer") { !harness.host.appOffers.isEmpty }
+        tab.stopLoading()
+        harness.host.holdsBeforeAsking = false
+        try await waitUntil("the dropped offer") { harness.host.unwantedOffers == 1 }
+        #expect(harness.host.tabsTakenByApps.isEmpty)
+    }
+
+    @Test func aLoadFromPlainCountsAsTheUsersNavigation() async throws {
+        let (harness, tab) = try await makeHarness()
+        defer { harness.cleanUp() }
+        let before = tab.userNavigations
+        try await harness.load("/a", in: tab)
+        #expect(tab.userNavigations == before + 1)
+        tab.reload()
+        #expect(tab.userNavigations == before + 1)
     }
 
     @Test func closingTheTabWhileAHopWaitsAnswersWebKit() async throws {

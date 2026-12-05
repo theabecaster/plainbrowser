@@ -7557,6 +7557,10 @@ Phase 1 of the Plain Passport (`docs/research/messages.md` §7, `docs/messages-a
   form sheet), which restarts the camera; share-profile §6.10 asks for no restart.
 - **Delete Account** asks for a fresh sign-in only when the server says so, with the sheet of
   the method the account signed in with, then deletes. A cancelled sheet changes nothing.
+
+- **The scanner follows the app's active state from `UIApplication` notifications, not `scenePhase`.** In a cover presented from a hosting controller `scenePhase` never turned `.active`, so the camera never started (found on the simulator with the scan fixture, 2026-12-05). The Passport's notifications row refreshes the same way.
+- **The print's button says Continue.** The header's Done closes the Passport; the button goes on to it. Two "Done" with two outcomes was the design review's finding.
+
 ## Messages: test friends on the dev server (2026-12-05, msg-testers lane)
 
 So the owner has someone to talk to on the dev server, there are three test friends, `@plain.ana`,

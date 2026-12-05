@@ -344,6 +344,9 @@ import Testing
         let end = model.limitEnds
         #expect(model.isLimited && !model.canPost)
         #expect(end.map { abs($0.timeIntervalSince(before) - 240) < 5 } == true)
+        // Answering a comment keeps the limit: Post stays held.
+        model.reply(to: model.threads[0].root)
+        #expect(model.isLimited && !model.canPost)
         model.close()
 
         let start = Date(timeIntervalSince1970: 1_000_000)

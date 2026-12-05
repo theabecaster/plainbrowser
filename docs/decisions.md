@@ -8602,6 +8602,13 @@ Site Comments gaps.
   the conversation left the trust snapshot since then (read again right before writing; an
   unreadable snapshot decides nothing, the app's import checks every record); the record could
   not be written (a full phone, most often).
+- **Review round (Codex, 6 findings, all fixed):** the session is read again before each write,
+  so a sign-out partway names the picks not written ("Messages signed out"); "gone" is judged
+  only from a snapshot under 80% of its size limit (a full one leaves old chats out); a failed
+  folder sync after the rename no longer reads as "not saved" (the record is in place, and a
+  retry would send twice); the only chat gone shows the failure, not "No conversations yet";
+  a mixed outcome holds 9 s under VoiceOver; answering a comment keeps a post limit, and only
+  the latest limit's timer lifts it.
 - **Offline is not a failure here.** The extension never goes online in phase 1: the record
   waits and the app sends it, so an offline Send succeeds with the usual line.
 - **After a partial send the sheet stays open** with a line above the link; a pick that can be

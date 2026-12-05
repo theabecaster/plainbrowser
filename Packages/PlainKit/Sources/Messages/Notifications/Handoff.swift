@@ -129,11 +129,13 @@ public struct HandoffStore: Sendable {
             try DurableFile.write(Data(), to: tmp.appending(path: Self.lockName))
             try DurableFile.sync(directory: tmp)
             guard rename(tmp.path, directory.appending(path: name).path) == 0 else { throw Failure.io(errno) }
-            try DurableFile.sync(directory: directory)
         } catch {
             try? fm.removeItem(at: tmp)
             throw error
         }
+        // Past the rename the record is in place and the app will import it: a failed sync of the
+        // folder is not "not saved", which would invite a second send of the same share.
+        try? DurableFile.sync(directory: directory)
     }
 
     // MARK: Import (app)
@@ -299,6 +301,10 @@ public enum ShareTargets {
         if !gone.isEmpty {
             lines.append("Couldn't send to \(names(gone)): " + (gone.count == 1 ? "that chat is gone." : "those chats are gone."))
         }
+        let signedOut = result.failed.filter { $0.reason == .signedOut }.map(\.target)
+        if !signedOut.isEmpty {
+            lines.append("Couldn't send to \(names(signedOut)): Messages signed out. Open Plain to sign in.")
+        }
         if !unsaved.isEmpty {
             lines.append("Couldn't save it for \(names(unsaved)). Free up space on your iPhone, then tap Send again.")
         }
@@ -396,16 +402,30 @@ public struct ShareSession: Sendable {
     func send(_ content: HandoffRecord.Content, to targets: [ShareTarget], publish: (HandoffRecord) throws -> Void) -> ShareResult {
         // Read again right before writing (protocol §14 "Generations and invalidation").
         // The picks were made under one session; a sign-out or another account since then ends them.
-        guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn,
-              targets.allSatisfy({ $0.session == session })
-        else { return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: .signedOut) }) }
+        func current() -> MessagesSessionFile? {
+            guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn,
+                  targets.allSatisfy({ $0.session == session })
+            else { return nil }
+            return session
+        }
+        guard let session = current() else {
+            return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: .signedOut) })
+        }
         // A conversation that left the snapshot since the sheet opened is gone: a record for it
-        // would wait in the App Group for a conversation the app no longer lists. An unreadable
-        // snapshot decides nothing here: the app checks every record when it imports it.
-        let listed = environment.files.snapshot(secrets: secrets, session: session).map { Set($0.conversations.map(\.id)) }
+        // would wait in the App Group for a conversation the app no longer lists. Only a snapshot
+        // well under its size limit is complete (a full one leaves the oldest conversations out,
+        // protocol §14), and an unreadable one decides nothing: the app checks every record.
+        let size = (try? FileManager.default.attributesOfItem(atPath: environment.files.trustSnapshot.path)[.size] as? Int) ?? Int.max
+        let listed = size < Self.completeSnapshotBytes
+            ? environment.files.snapshot(secrets: secrets, session: session).map { Set($0.conversations.map(\.id)) } : nil
         let now = UInt64(max(0, Date().timeIntervalSince1970 * 1000))
         var result = ShareResult(sent: [], failed: [])
         for target in targets {
+            // A sign-out between two writes: the picks not yet written are not sent.
+            if !result.sent.isEmpty || !result.failed.isEmpty, current() == nil {
+                result.failed.append(.init(target: target, reason: .signedOut))
+                continue
+            }
             if let listed, !listed.contains(target.id) {
                 result.failed.append(.init(target: target, reason: .conversationGone))
                 continue
@@ -423,6 +443,10 @@ public struct ShareSession: Sendable {
         if !result.sent.isEmpty { DarwinNotification.post(environment.handoffNotification) }
         return result
     }
+
+    /// Below this a snapshot left nothing out: leaving out drops a tenth of the conversations at a
+    /// time, so a file that had to drop any is within about a tenth of the limit.
+    static let completeSnapshotBytes = MessagesRules.snapshotMaxBytes * 8 / 10
 
     public func saveForLater(_ content: HandoffRecord.Content) throws {
         try HandoffStore(files: environment.files).publishSaved(content, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)))

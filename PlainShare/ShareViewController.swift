@@ -258,6 +258,9 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
             ))
         case .ready where empty:
             status.show(.init(symbol: "link", text: "Plain can send links and text.", action: nil))
+        case .ready where targets.isEmpty && !notice.isHidden:
+            // Every chat left the list: the failure is the whole story, with Cancel to leave.
+            status.show(.init(symbol: "exclamationmark.circle", text: notice.label.text ?? "", action: nil))
         case .ready where targets.isEmpty:
             status.show(.init(symbol: "bubble.left.and.bubble.right", text: "No conversations yet. Start one in Plain, then share this again.", action: nil))
         case .ready:
@@ -355,7 +358,8 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         status.show(.init(symbol: symbol, text: text, action: nil), tinted: tinted)
         UIAccessibility.post(notification: .announcement, argument: text)
         Task { [weak self] in
-            let hold = UIAccessibility.isVoiceOverRunning ? ShareChoices.doneHoldVoiceOverMs
+            let hold = UIAccessibility.isVoiceOverRunning
+                ? tinted ? ShareChoices.doneHoldVoiceOverMs : ShareChoices.outcomeHoldVoiceOverMs
                 : tinted ? ShareChoices.doneHoldMs : ShareChoices.outcomeHoldMs
             try? await Task.sleep(for: .milliseconds(hold))
             self?.close(true)
@@ -441,6 +445,8 @@ enum ShareChoices {
     static let doneHoldMs = 2200
     /// A send that reached only some picks: two sentences to read, what failed and who it still goes to.
     static let outcomeHoldMs = 4000
+    /// The same under VoiceOver: two sentences with full names take longer to hear.
+    static let outcomeHoldVoiceOverMs = 9000
     /// Under VoiceOver: long enough for the announcement to be heard in full.
     static let doneHoldVoiceOverMs = 4500
     /// A shared text is cut here (the protocol's text limit is 4,000 scalars; a note may join it).

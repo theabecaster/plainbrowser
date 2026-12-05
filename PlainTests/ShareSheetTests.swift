@@ -218,6 +218,18 @@ final class ShareSheetTests: XCTestCase {
         capture("share-gone")
     }
 
+    func testTheOnlyChatGoneSaysSoNotNoConversations() async throws {
+        let (sheet, source) = try await sheet(.ready([Self.targets[0]]))
+        source.failing = ["Ana Morales": .conversationGone]
+        sheet.tableView(sheet.table, didSelectRowAt: IndexPath(row: 0, section: ShareViewController.targetsSection))
+        sheet.send()
+        await sheet.sendTask?.value
+        XCTAssertTrue(sheet.table.isHidden)
+        XCTAssertFalse(sheet.status.isHidden || sheet.cancelButton.isHidden)
+        window?.layoutIfNeeded()
+        capture("share-only-chat-gone")
+    }
+
     func testNoConversationsAndNothingToSendSayWhy() async throws {
         let (empty, _) = try await sheet(.ready([]))
         XCTAssertTrue(empty.table.isHidden && empty.sendButton.isHidden)

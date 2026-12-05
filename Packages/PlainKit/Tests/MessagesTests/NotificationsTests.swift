@@ -414,6 +414,21 @@ extension NotificationsTests {
         #expect(ShareTargets.outcome(result) == "Couldn't send to Ana: that chat is gone.\nIt sends to Trip the next time you open Plain.")
     }
 
+    @Test func aSignOutBetweenTwoWritesStopsThePicksNotYetWritten() throws {
+        let w = try World()
+        let session = shareSession(w)
+        let targets = try targets(session)
+        let store = HandoffStore(files: w.files)
+        let result = session.send(.init(url: nil, text: "x"), to: targets) { record in
+            try store.publish(record)
+            try MessagesSessionFile(signedIn: false, generation: 4, accountID: nil, deviceID: nil).write(to: w.files.session)
+        }
+        #expect(result.sent == [targets[0]] && result.failed == [.init(target: targets[1], reason: .signedOut)])
+        #expect(!result.isSignedOut && store.waitingCount == 1)
+        #expect(ShareTargets.outcome(result)
+            == "Couldn't send to Trip: Messages signed out. Open Plain to sign in.\nIt sends to Ana the next time you open Plain.")
+    }
+
     @Test func aPickThatCannotBeWrittenFailsAloneAndWhole() throws {
         let w = try World()
         let session = shareSession(w)

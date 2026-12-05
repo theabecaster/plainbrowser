@@ -240,14 +240,15 @@ import Testing
         for _ in 0..<10 {
             let current = driver.plays.last!
             let count = driver.plays.count
-            driver.advance(FixedChoices.introHapticsRefresh)
+            // One loop: a fresh pattern a lead before each loop's start.
+            driver.advance(20)
             #expect(driver.plays.count == count + 1)
             let next = driver.plays.last!
             felt += current.pattern.touches.filter { current.startHost + $0.time < next.startHost }
                 .map { (current.startHost + $0.time, current.startHost + $0.time + max($0.duration, FixedChoices.introHapticsTransientLength)) }
         }
-        // Five minutes of the scene: touches all the way, never more than a second apart.
-        #expect(felt.last!.start > 100 + 9 * FixedChoices.introHapticsRefresh)
+        // Over three minutes of the scene: touches all the way, never more than a second apart.
+        #expect(felt.last!.start > 100 + 9 * 20)
         let sorted = felt.sorted { $0.start < $1.start }
         #expect(zip(sorted, sorted.dropFirst()).allSatisfy { $1.start - $0.start >= FixedChoices.introHapticsMinimumGap - 1e-6 && $1.start - $0.start < 1 })
         #expect(HapticScore.worstOnTime(felt, window: 20) <= FixedChoices.introHapticsMaxDuty * 20 + 1e-6)
@@ -784,5 +785,54 @@ import Testing
         #expect(envelope.value(atHost: 110.4) > 0 && envelope.value(atHost: 110.4) < 1)
         #expect(envelope.value(atHost: 110 + FixedChoices.soundtrackOtherAudioFade) < 1e-9)
         #expect(driver.advance(FixedChoices.soundtrackOtherAudioFade) == [.stopPlayer, .stopEngine])
+    }
+
+    // MARK: Timing (owner, 2026-12-05: in time with the music)
+
+    @Test func aTouchIsScheduledWhenItsSoundLeavesTheSpeaker() {
+        let line = timeline(latency: 0.17)
+        // Beat 0's render time, the beat on the tempo grid, the output path; nothing added up.
+        #expect(abs(HapticCompanionRules.audioSeconds(ofBeat: 8, in: line) - (100 + 8 * beat + 0.17)) < 1e-9)
+        #expect(abs(HapticCompanionRules.heardSeconds(ofBeat: 8, in: line) - (100 + 8 * beat + 0.17 + HapticTiming.touchOffset)) < 1e-9)
+        #expect(abs(HapticCompanionRules.beat(heardAt: HapticCompanionRules.heardSeconds(ofBeat: 123.25, in: line), in: line) - 123.25) < 1e-9)
+        // Ten minutes in: the same formula, no drift.
+        #expect(abs(HapticCompanionRules.audioSeconds(ofBeat: 960, in: line) - (100 + 600 + 0.17)) < 1e-6)
+        // The Debug offset for device variants.
+        #expect(HapticTiming.offset(arguments: ["Plain", "-PlainIntroHapticsOffsetMs", "-20"]) == -0.02)
+        #expect(HapticTiming.offset(arguments: ["Plain"]) == 0)
+    }
+
+    @Test func everyLoopStartsFromTheClock() {
+        let line = timeline()
+        // One second in: the next loop starts at 20 s (8 bars at 96 BPM), a lead before it.
+        let delay = HapticCompanionRules.refreshDelay(now: 101, timeline: line)
+        #expect(abs(delay - (19 - 2 * FixedChoices.introHapticsLead)) < 1e-6)
+        // Just before a boundary: the one after it.
+        #expect(HapticCompanionRules.refreshDelay(now: 119.6, timeline: line) > 19)
+        #expect(delay <= FixedChoices.introHapticsRefresh)
+        // A held scene's refreshes land a lead before each loop's first beat.
+        var driver = live("browseForMe")
+        let first = driver.plays.count
+        driver.advance(41)
+        let starts = driver.plays[first...].map(\.startHost)
+        #expect(starts.count == 2)
+        for start in starts {
+            let beatThere = HapticCompanionRules.beat(heardAt: start, in: line)
+            let toBoundary = (32 - beatThere.truncatingRemainder(dividingBy: 32)) * beat
+            #expect(toBoundary < 0.1, "a refresh at beat \(beatThere)")
+        }
+    }
+
+    @Test func aReanchorMovesEveryLaterTouch() {
+        var driver = live("inside")
+        let before = driver.plays.last!
+        driver.now = 102
+        driver.send(.reanchored(generation: 1, beatZeroHostTime: UInt64(HostClock.ticks(forSeconds: 100.012))))
+        driver.advance()
+        let after = driver.plays.last!
+        #expect(after.revision > before.revision)
+        // The same note, 12 ms later.
+        let note = before.pattern.touches.map { before.startHost + $0.time }.first { $0 > 103 }!
+        #expect(after.pattern.touches.map { after.startHost + $0.time }.contains { abs($0 - note - 0.012) < 1e-6 })
     }
 }

@@ -156,12 +156,20 @@ struct HapticCompanionRules: Sendable {
 
     /// The host-clock second at which a beat is heard: its render time plus the route's latency.
     static func heardSeconds(ofBeat beat: Double, in timeline: SoundtrackTimeline) -> Double {
+        audioSeconds(ofBeat: beat, in: timeline) + HapticTiming.touchOffset
+    }
+
+    /// When the sound of `beat` leaves the speaker: beat 0's render host time (re-anchored from
+    /// the audio engine's own clock), the beat's place on the tempo grid, and the route's output
+    /// path (its latency and one I/O buffer, read again on every route change). Never a sum of
+    /// intervals, so nothing drifts.
+    static func audioSeconds(ofBeat beat: Double, in timeline: SoundtrackTimeline) -> Double {
         HostClock.seconds(forTicks: timeline.beatZeroHostTime) + beat * 60 / timeline.bpm + timeline.outputLatency
     }
 
     /// The beat heard at a host-clock second.
     static func beat(heardAt seconds: Double, in timeline: SoundtrackTimeline) -> Double {
-        (seconds - timeline.outputLatency - HostClock.seconds(forTicks: timeline.beatZeroHostTime)) * timeline.bpm / 60
+        (seconds - HapticTiming.touchOffset - timeline.outputLatency - HostClock.seconds(forTicks: timeline.beatZeroHostTime)) * timeline.bpm / 60
     }
 
     // MARK: Events
@@ -364,6 +372,12 @@ struct HapticCompanionRules: Sendable {
             timeline?.outputLatency = seconds
             return askRebuild()
 
+        case let .reanchored(generation, hostTime):
+            // The audio engine's own clock says where beat 0 is: every later touch from there.
+            guard phase == .live, timeline?.generation == generation else { return [] }
+            timeline?.beatZeroHostTime = hostTime
+            return askRebuild()
+
         case let .ending(generation, ending):
             guard timeline?.generation == generation else { return [] }
             return end(ending, now: now)
@@ -520,7 +534,28 @@ struct HapticCompanionRules: Sendable {
         var pattern = HapticPattern(notes, startBeat: from, secondsPerBeat: score.secondsPerBeat)
         pattern.level = envelope.points(fromHost: start)
         let play = Command.play(HapticSegment(kind: .scene, scene: arrangement.current?.scene ?? "", pattern: pattern, startHost: start, engineGeneration: generation, revision: revision))
-        // The scene plays on: a fresh pattern before this one runs out.
-        return notes.isEmpty ? [play] : [play, .wake(.refresh(revision), after: FixedChoices.introHapticsRefresh)]
+        if SoundtrackTrace.isOn {
+            for note in notes {
+                let felt = Self.heardSeconds(ofBeat: note.beat, in: timeline), heard = Self.audioSeconds(ofBeat: note.beat, in: timeline)
+                SoundtrackTrace.log(String(format: "haptic %@ beat %.3f scheduled %.4f audio %.4f diff %.1f ms", "\(note.voice)", note.beat, felt, heard, (felt - heard) * 1000))
+            }
+        }
+        // The scene plays on: a fresh pattern from the next loop's start (re-anchored there from
+        // the same clock), never later than the refresh.
+        guard !notes.isEmpty else { return [play] }
+        return [play, .wake(.refresh(revision), after: Self.refreshDelay(now: now, timeline: timeline))]
+    }
+
+    /// Seconds until a fresh pattern is made: at the next loop boundary (a lead before it), so
+    /// every loop starts from the clock, at most `introHapticsRefresh`.
+    static func refreshDelay(now: Double, timeline: SoundtrackTimeline) -> Double {
+        let loop = Double(timeline.loopBeats)
+        var boundary = (beat(heardAt: now, in: timeline) / loop).rounded(.down) * loop + loop
+        var delay = heardSeconds(ofBeat: boundary, in: timeline) - now - 2 * FixedChoices.introHapticsLead
+        if delay < 1 {
+            boundary += loop
+            delay = heardSeconds(ofBeat: boundary, in: timeline) - now - 2 * FixedChoices.introHapticsLead
+        }
+        return min(delay, FixedChoices.introHapticsRefresh)
     }
 }

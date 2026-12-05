@@ -24,6 +24,9 @@ public enum SoundtrackEvent: Sendable, Equatable {
     case ducked(generation: Int, Bool)
     /// The music glyph faded the sound out (true) or back in. The clock keeps running.
     case muted(generation: Int, Bool)
+    /// Beat 0's host time, read again from the audio engine's own clock (the players' position):
+    /// a late first buffer or a drift moved it. Followers take every later time from it.
+    case reanchored(generation: Int, beatZeroHostTime: UInt64)
     /// The first buffer of a transport with sound was rendered, `milliseconds` after its start
     /// was asked for: the fade-in's curve begins there (warm-up hidden in its quiet start).
     case firstBuffer(generation: Int, milliseconds: Int)
@@ -73,6 +76,9 @@ actor SoundtrackPlayer {
         case mediaServicesWereReset
         /// A new route that did not restart the engine can still have a new latency.
         case routeChanged
+        /// Read beat 0's place from the audio engine's clock again (after the first buffer, then
+        /// once a loop).
+        case anchorCheck(generation: Int)
     }
 
     private struct HandedOver: Error {}
@@ -172,6 +178,8 @@ actor SoundtrackPlayer {
                 mediaServicesWereReset()
             case .routeChanged:
                 latencyMayHaveChanged()
+            case let .anchorCheck(generation):
+                checkAnchor(generation)
             }
         }
     }
@@ -507,6 +515,7 @@ actor SoundtrackPlayer {
                 let ms = Int(((ContinuousClock.now - askedAt) / .milliseconds(1)).rounded())
                 SoundtrackTrace.log("first buffer \(ms) ms after the start was asked; the fade-in begins there")
                 hub.send(.firstBuffer(generation: transport.generation, milliseconds: ms))
+                inbox.yield(.anchorCheck(generation: transport.generation))
             }
         }
         for graph in fading {
@@ -528,9 +537,12 @@ actor SoundtrackPlayer {
         return min(FixedChoices.soundtrackCutFade, buffers + FixedChoices.soundtrackSchedulingMargin)
     }
 
+    /// From a buffer's render to the speaker: the route's latency and one I/O buffer. Read
+    /// again on every route change (AirPods add 150 to 250 ms).
     private var outputLatency: TimeInterval {
         #if os(iOS)
-        return AVAudioSession.sharedInstance().outputLatency
+        let session = AVAudioSession.sharedInstance()
+        return session.outputLatency + session.ioBufferDuration
         #else
         return 0
         #endif
@@ -605,6 +617,27 @@ actor SoundtrackPlayer {
             return raw.flatMap(AVAudioSession.RouteChangeReason.init) == .oldDeviceUnavailable ? .event(.routeLost) : .routeChanged
         }
         #endif
+    }
+
+    /// Where the players say beat 0 was rendered, against the timeline's: a difference over half
+    /// a millisecond moves the timeline (and every follower) to the engine's clock. Then again
+    /// in a loop's time, so nothing accumulates.
+    private func checkAnchor(_ generation: Int) {
+        guard var transport, transport.generation == generation, let graph = transport.graph else { return }
+        if let actual = graph.hostTime(ofFrame: 0) {
+            let difference = HostClock.seconds(forTicks: actual) - HostClock.seconds(forTicks: transport.timeline.beatZeroHostTime)
+            SoundtrackTrace.log(String(format: "anchor: beat 0 rendered %.2f ms from the timeline", difference * 1000))
+            if abs(difference) > 0.0005 {
+                transport.timeline.beatZeroHostTime = actual
+                self.transport = transport
+                hub.send(.reanchored(generation: generation, beatZeroHostTime: actual))
+            }
+        }
+        let loop = Double(transport.timeline.loopBeats) * 60 / transport.timeline.bpm
+        Task { [inbox] in
+            try? await Task.sleep(for: .seconds(loop))
+            inbox.yield(.anchorCheck(generation: generation))
+        }
     }
 
     private func mediaServicesWereReset() {

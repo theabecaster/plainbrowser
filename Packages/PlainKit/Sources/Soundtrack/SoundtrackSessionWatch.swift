@@ -71,3 +71,24 @@ enum SoundtrackTrace {
         #endif
     }
 }
+
+/// Where a touch is scheduled against the sound it belongs to.
+enum HapticTiming {
+    /// Seconds added to every touch's time: minus the Taptic Engine's own delay, plus (Debug
+    /// builds, `-PlainIntroHapticsOffsetMs <n>`) an offset to compare variants on the device.
+    static let touchOffset: Double = -FixedChoices.introHapticsTapticLatency + debugOffset
+
+    static let debugOffset: Double = {
+        #if DEBUG
+        offset(arguments: ProcessInfo.processInfo.arguments)
+        #else
+        0
+        #endif
+    }()
+
+    static func offset(arguments: [String]) -> Double {
+        guard let index = arguments.firstIndex(of: "-PlainIntroHapticsOffsetMs"), index + 1 < arguments.count,
+              let ms = Double(arguments[index + 1]) else { return 0 }
+        return ms / 1000
+    }
+}

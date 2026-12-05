@@ -277,6 +277,11 @@ public enum FixedChoices {
     public static let introHapticsEndingWait: Double = 0.5
     /// A new pattern starts this far ahead, so its first touch is never asked for the past.
     public static let introHapticsLead: Double = 0.025
+    /// The Taptic Engine's own delay from a scheduled event to the felt hit, taken off every
+    /// touch's time. Source: Apple publishes no figure, and Core Haptics schedules on its own
+    /// engine clock, which already includes its output path; 0 until measured on the Duo with
+    /// `-PlainIntroHapticsOffsetMs` variants (owner, 2026-12-05: "not in time with the music").
+    public static let introHapticsTapticLatency: Double = 0
     /// The design target for felt against heard (judged on the device).
     public static let introHapticsSyncTarget: Double = 0.02
     /// One recovery of the haptic engine per run; after that the intro matters more.

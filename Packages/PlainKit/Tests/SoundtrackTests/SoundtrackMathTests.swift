@@ -1,3 +1,4 @@
+import BrowserCore
 @testable import Soundtrack
 import Foundation
 import Testing
@@ -110,5 +111,38 @@ import Testing
         #expect(Soundtrack.launchMode(arguments: ["Plain", "-PlainSoundtrack", "silent"]) == .on)
         #expect(Soundtrack.launchMode(arguments: ["Plain", "-PlainInMemoryStore", "-PlainSoundtrack", "on"]) == .off)
         #expect(Soundtrack.launchMode(arguments: ["Plain", "-PlainInMemoryStore", "-PlainSoundtrack"]) == .off)
+    }
+
+    /// The fade-in (owner, 2026-12-05): equal-power over 1.6 s from the first rendered sample.
+    /// The ramp is on the music clock (frame 0 = the first sample the players render), so a late
+    /// first buffer only delays the quiet start: the first sample heard is at zero, and no step
+    /// of the 5 ms level updates is a jump.
+    @Test func theFadeInHidesTheWarmUpAndNeverJumps() {
+        let rate = 48_000.0
+        var ramp = SoundtrackRamp(0)
+        ramp.move(to: 1, at: 0, over: Int64(FixedChoices.soundtrackFadeIn * rate), curve: .equalPower)
+        #expect(ramp.value(at: 0) == 0)
+        // Clearly audible within 0.2 s (above -15 dB).
+        #expect(ramp.value(at: Int64(0.2 * rate)) > 0.18)
+        let step = Int64(FixedChoices.soundtrackLevelStep * rate)
+        let end = Int64(FixedChoices.soundtrackFadeIn * rate)
+        var last = 0.0
+        var frame = step
+        while frame <= end {
+            defer { frame += step }
+            let value = ramp.value(at: frame)
+            #expect(value >= last && value - last < 0.006, "a jump at \(frame)")
+            last = value
+        }
+        #expect(abs(last - 1) < 1e-6)
+        // The mute and the other fades: equal-power falls, gentle at first, at zero at the end.
+        var mute = SoundtrackRamp(1)
+        mute.move(to: 0, at: 0, over: Int64(FixedChoices.soundtrackMuteFade * rate), curve: .equalPower)
+        #expect(mute.value(at: Int64(0.2 * rate)) > 0.9)
+        #expect(mute.value(at: Int64(FixedChoices.soundtrackMuteFade * rate)) == 0)
+        // Scene moves keep their smoothstep.
+        var scene = SoundtrackRamp(0)
+        scene.move(to: 1, at: 0, over: 100)
+        #expect(scene.curve == .smooth)
     }
 }

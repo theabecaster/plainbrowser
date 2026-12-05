@@ -17,11 +17,17 @@ final class UpdateIntroTests: XCTestCase {
         return app
     }
 
+    /// Every screen (the Duo's open state shows on its inner screen, not the main one).
     private func shot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        let screens = XCUIScreen.screens
+        for screen in screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = screens.count > 1 ? "\(name)-\(Int(size.width))x\(Int(size.height))" : name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 
     private func pause(_ seconds: Double) {

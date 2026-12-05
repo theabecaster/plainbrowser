@@ -22,25 +22,27 @@ public struct MessagesSharedEnvironment: Sendable {
         self.bundlePrefix = bundlePrefix
     }
 
-    /// Info.plist keys (project.yml: `PLAIN_APP_GROUP`, `PLAIN_MESSAGES_KEYCHAIN_GROUP`,
-    /// `PLAIN_MESSAGES_API`, `PLAIN_APP_BUNDLE_ID`).
+    /// Info.plist keys. `PlainAppGroup` and `PlainKeychainGroup` are in the app's and both
+    /// extensions' Info.plists (project.yml: `PLAIN_APP_GROUP`, `PLAIN_KEYCHAIN_GROUP`). The
+    /// extensions also carry the app's bundle id and the server, which the app knows by itself.
     public enum Key {
         public static let appGroup = "PlainAppGroup"
-        public static let keychainGroup = "PlainMessagesKeychainGroup"
-        public static let appKeychainGroup = "PlainMessagesAppKeychainGroup"
+        public static let keychainGroup = "PlainKeychainGroup"
         public static let api = "PlainMessagesAPI"
         public static let bundlePrefix = "PlainAppBundleID"
     }
 
     /// Nil when the process is not signed with the groups (unit tests on macOS, an unsigned build):
     /// Messages' extensions then fail closed. An isolated test run gets a folder of its own.
-    public static func current(bundle: Bundle = .main) -> MessagesSharedEnvironment? {
+    /// `api` and `bundlePrefix`: what the app passes (it owns the server choice and its own id);
+    /// an extension passes nothing and reads its Info.plist.
+    public static func current(bundle: Bundle = .main, api: URL? = nil, bundlePrefix: String? = nil) -> MessagesSharedEnvironment? {
         func value(_ key: String) -> String? {
             guard let s = bundle.object(forInfoDictionaryKey: key) as? String, !s.isEmpty else { return nil }
             return s
         }
-        guard let prefix = value(Key.bundlePrefix), let shared = value(Key.keychainGroup),
-              let api = value(Key.api).flatMap(URL.init(string:)), api.scheme == "https"
+        guard let prefix = bundlePrefix ?? value(Key.bundlePrefix), let shared = value(Key.keychainGroup),
+              let api = api ?? value(Key.api).flatMap(URL.init(string:)), api.scheme == "https"
         else { return nil }
         let container: URL?
         if TestIsolation.isActive {
@@ -50,9 +52,16 @@ public struct MessagesSharedEnvironment: Sendable {
         }
         guard let container else { return nil }
         return MessagesSharedEnvironment(
-            keychain: KeychainConfiguration(bundlePrefix: prefix, appGroup: value(Key.appKeychainGroup) ?? shared, sharedGroup: shared),
+            keychain: KeychainConfiguration(bundlePrefix: prefix, appGroup: appKeychainGroup(shared: shared, bundlePrefix: prefix), sharedGroup: shared),
             files: MessagesSharedFiles(container: container), api: api, bundlePrefix: prefix
         )
+    }
+
+    /// The app's own (default) Keychain group: the team prefix of the shared group, then the
+    /// app's bundle id. Only the app uses it, for the account key.
+    static func appKeychainGroup(shared: String, bundlePrefix: String) -> String {
+        guard let dot = shared.firstIndex(of: ".") else { return bundlePrefix }
+        return String(shared[...dot]) + bundlePrefix
     }
 
     /// The Darwin notification the app posts after each snapshot write (protocol §14).

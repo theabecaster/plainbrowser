@@ -177,10 +177,9 @@ public final class IntroViewController: UIViewController {
         view.safeAreaLayoutGuide.layoutFrame
     }
 
-    /// Where the dawn and the mark are placed: the safe area, or in the wide layout its spread.
+    /// Where the dawn and the mark are placed: the page the steps are on (`IntroLayout.spread`).
     private var stage: CGRect {
-        let safe = contentFrame
-        return model.mode.isWide ? IntroLayout.spread(safe: safe, bounds: view.bounds) : safe
+        IntroLayout.spread(safe: contentFrame, bounds: view.bounds, mode: model.mode)
     }
 
     /// UIKit re-runs this when the reserved regions change (the fold): lay out again for them.
@@ -223,7 +222,7 @@ public final class IntroViewController: UIViewController {
         if model.safeHeight != safe.height { model.safeHeight = safe.height }
         if model.safeMinX != safe.minX { model.safeMinX = safe.minX }
         let mode = mode(safe: safe)
-        let spread = IntroLayout.spread(safe: safe, bounds: view.bounds)
+        let spread = IntroLayout.spread(safe: safe, bounds: view.bounds, mode: mode)
         if model.spreadTop != spread.minY - safe.minY { model.spreadTop = spread.minY - safe.minY }
         if model.spreadHeight != spread.height { model.spreadHeight = spread.height }
         if model.mode != mode {

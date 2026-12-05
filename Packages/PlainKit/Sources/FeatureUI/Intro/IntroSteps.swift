@@ -93,7 +93,7 @@ struct StepView: View {
         .frame(maxWidth: IntroLayout.windowWidthLimit(model.mode))
         .padding(.horizontal, IntroLayout.windowInset)
         // Below the window's top edge by `rowInset` (centered on a band).
-        .padding(.top, IntroLayout.rowTop(step, safeHeight: model.safeHeight, wide: model.mode.isWide))
+        .padding(.top, IntroLayout.rowTop(step, safeHeight: model.spreadHeight, wide: model.mode.isWide))
     }
 
     /// Skip: white on the window's sky, ink on paper (the wide layout's words column). The frame

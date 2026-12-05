@@ -19,7 +19,7 @@ extension StepView {
                 .entrance(step == .promise ? 4 : 0)
                 .accessibilitySortPriority(4)
             Color.clear
-                .frame(height: max(0, IntroLayout.reserve(step, safeHeight: model.safeHeight)))
+                .frame(height: max(0, IntroLayout.reserve(step, safeHeight: model.spreadHeight)))
             mark
             ViewThatFits(in: .vertical) {
                 VStack(spacing: 0) {
@@ -39,7 +39,8 @@ extension StepView {
             }
             .padding(.horizontal, 24)
         }
-        .frame(maxHeight: capsHeight ? IntroLayout.regularMaxHeight : .infinity)
+        .frame(height: model.spreadHeight)
+        .padding(.top, model.spreadTop)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .foregroundStyle(IntroStyle.text)
         .accessibilityElement(children: .contain)

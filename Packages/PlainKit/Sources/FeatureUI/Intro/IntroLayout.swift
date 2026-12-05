@@ -45,9 +45,9 @@ enum IntroLayout {
     static func windowWidthLimit(_ mode: Mode) -> CGFloat {
         mode == .regular ? IntroStyle.contentWidth : windowMaxWidth
     }
-    /// The tallest a step grows in a regular-by-regular window (an iPad): the dawn window, the
-    /// headline and the button stay together instead of spreading over a 1000 pt screen. Compact
-    /// windows and the Duo's screens are shorter than this, or not regular, and fill their height.
+    /// The tallest the one-column page grows (`spread`, an upright iPad): the dawn window, the
+    /// headline and the button stay together instead of spreading over a 1000 pt screen. The
+    /// Duo's inner screen upright is about this tall.
     static let regularMaxHeight: CGFloat = 860
 
     /// How the intro lays out in the window (`IntroViewController.mode()`): from the size classes,
@@ -75,16 +75,19 @@ enum IntroLayout {
     /// buttons read as the page's foot and not as part of the line above them.
     nonisolated static let wideButtonGap: CGFloat = 24
 
-    /// The wide layout's spread in the view: the safe area, its top at least
-    /// `FixedChoices.introWideMargin` from the view's (the Duo's inner screen has no status bar in
-    /// landscape, so the window would touch the glass while its sides keep the margin), and no
-    /// taller than `FixedChoices.introWideMaxHeight`, centered in the room. Every wide measure
-    /// (`windowHeight`, `rowTop`, `reserve` with `wide`) takes the spread's height for the safe
-    /// area's, and the scene and the mark take the spread for the safe area.
-    static func spread(safe: CGRect, bounds: CGRect) -> CGRect {
+    /// The page the steps are laid out on, in the view. On a phone, the safe area. In the regular
+    /// layouts, the safe area with its top at least `FixedChoices.introWideMargin` from the view's
+    /// (the Duo's inner screen has no status bar in landscape, so the window would touch the glass
+    /// while its sides keep the margin), no taller than `regularMaxHeight` (one column) or
+    /// `FixedChoices.introWideMaxHeight` (the spread), centered in the room: a tall iPad shows one
+    /// composed page in its middle, not a page hanging from the top. The steps take its height
+    /// for the safe area's (`IntroModel.spreadHeight`), and the scene and the mark take it for
+    /// the safe area.
+    static func spread(safe: CGRect, bounds: CGRect, mode: Mode) -> CGRect {
+        guard mode != .phone else { return safe }
         let topPad = max(0, CGFloat(FixedChoices.introWideMargin) - (safe.minY - bounds.minY))
         let room = max(0, safe.height - topPad)
-        let height = min(room, CGFloat(FixedChoices.introWideMaxHeight))
+        let height = min(room, mode.isWide ? CGFloat(FixedChoices.introWideMaxHeight) : regularMaxHeight)
         return CGRect(x: safe.minX, y: safe.minY + topPad + (room - height) / 2, width: safe.width, height: height)
     }
 

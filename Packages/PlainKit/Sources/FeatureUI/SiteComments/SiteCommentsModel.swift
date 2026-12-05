@@ -110,6 +110,8 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     public private(set) var replyTarget: (thread: UUID, handle: String, account: String?)?
     public private(set) var isPosting = false
     public private(set) var postFailure: SiteCommentsPostFailure?
+    /// When a limit's wait ends: the line under the field counts down to it.
+    public private(set) var limitEnds: Date?
     /// Bumped to put the caret in the field (Reply, a failed post's text coming back).
     public private(set) var focusRequests = 0
 
@@ -670,7 +672,10 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
                     return
                 }
                 self.focusRequests += 1
-                if case .limited(let seconds) = failure { self.endLimit(after: seconds) }
+                if case .limited(let seconds) = failure {
+                    self.limitEnds = self.now().addingTimeInterval(TimeInterval(seconds))
+                    self.endLimit(after: seconds)
+                }
             }
         }
     }

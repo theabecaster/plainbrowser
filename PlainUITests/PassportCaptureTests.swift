@@ -1,0 +1,76 @@
+import XCTest
+
+/// Captures of the Passport's scripted scenes (`-PlainPassport <scenario>`), Messages' safety
+/// screens (`-PlainDesign safety:<screen>`) and the lobby music glyph in Messages, for design
+/// review. Debug builds only (the scenes are Debug hooks); it skips itself unless
+/// `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// `scripts/matrix.sh --rows 17,17-dark -only-testing:PlainUITests/PassportCaptureTests`.
+@MainActor
+final class PassportCaptureTests: XCTestCase {
+    override func setUp() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        continueAfterFailure = true
+    }
+
+    /// Sign-up, the card, add friend, scan, a found person, requests and the profile.
+    func testCapture1Passport() throws {
+        let scenes = ["offer", "invite", "handle", "handle-taken", "print", "home", "mycode", "scanned",
+                      "add", "search:ben", "found:ben", "requests", "profile", "camera-off"]
+        for scene in scenes {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainPassport", scene]
+            app.launch()
+            pause(scene == "scanned" || scene == "print" ? 6 : 4)
+            shot("passport-\(scene.replacingOccurrences(of: ":", with: "-"))")
+            app.terminate()
+        }
+        // The camera scene asks for the camera: answered here, or the system's alert would sit
+        // over every later capture.
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for label in ["Don’t Allow", "Don't Allow"] where springboard.buttons[label].waitForExistence(timeout: 2) {
+            springboard.buttons[label].tap()
+            break
+        }
+    }
+
+    /// Report, block and the Blocked list, the privacy rows and the ban notice.
+    func testCapture2Safety() throws {
+        for screen in ["report", "reportEmpty", "block", "blocked", "blockedEmpty", "privacy", "banned"] {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainDesign", "safety:\(screen)", "-PlainDesignDelay", "1"]
+            app.launch()
+            pause(4)
+            shot("safety-\(screen)")
+            app.terminate()
+        }
+    }
+
+    /// The music glyph in the Messages list after the dwell (the engine runs silent).
+    func testCapture3LobbyGlyph() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake",
+                                "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
+        _ = app.buttons["lobbyMusicGlyph"].waitForExistence(timeout: 8)
+        pause(1)
+        shot("messages-list-glyph")
+        app.terminate()
+    }
+
+    private func shot(_ name: String) {
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = "\(name)\(suffix)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+}

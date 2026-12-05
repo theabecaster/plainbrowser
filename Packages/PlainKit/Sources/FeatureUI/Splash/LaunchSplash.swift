@@ -138,7 +138,7 @@ import os
 /// One per process: only the first scene of a cold launch makes one (`SplashGate`).
 public final class LaunchSplash {
     /// How a splash ended, for the signpost and the tests.
-    enum Ending: String {
+    public enum Ending: String, Sendable {
         /// The GPU dive ran to its end.
         case metal
         /// The Core Animation iris ran to its end.
@@ -188,8 +188,9 @@ public final class LaunchSplash {
     private var firstFrame: FirstFrame?
     private var splashInterval: OSSignpostIntervalState?
     private var diveInterval: OSSignpostIntervalState?
-    /// Called once, when the splash is gone (or was never shown).
-    public var onEnd: (() -> Void)?
+    /// Called once, when the splash is gone (or was never shown), with how it ended: an update
+    /// intro shows only after one that ran to its end (docs/research/update-intro.md §3.4).
+    public var onEnd: ((Ending) -> Void)?
     /// Called once, when the app starts to show: `FixedChoices.splashKeyboardAt` into the dive,
     /// or when the splash ends sooner. The keyboard of a search-first launch waits for this.
     public var onOpening: (() -> Void)?
@@ -510,7 +511,7 @@ public final class LaunchSplash {
         let done = onEnd
         onEnd = nil
         content = { nil }
-        done?()
+        done?(ending)
     }
 
     /// An isolated test run reads how the splash ended from an invisible element in the app's window.

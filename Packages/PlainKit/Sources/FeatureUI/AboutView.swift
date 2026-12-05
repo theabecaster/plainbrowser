@@ -24,6 +24,8 @@ public struct AboutView: View {
             }
 
             Section {
+                // Sharing acts on the app, and About is the app's own page (share-plain §2).
+                SharePlainRow()
                 Link(destination: info.sourceURL) {
                     LabeledContent("Source Code") {
                         Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
@@ -44,6 +46,17 @@ public struct AboutView: View {
                     .foregroundStyle(.secondary)
             }
             .paperRows()
+
+            // Plain Dev and Debug only: a fresh install is a new user, who never meets the
+            // update intro, so the owner replays it here (docs/decisions.md, "Update intros").
+            if UpdateIntroReplay.isAvailable {
+                Section {
+                    Button("Show Update Intro") { UpdateIntroReplay.request() }
+                        .tint(.primary)
+                        .accessibilityIdentifier("aboutShowUpdateIntro")
+                }
+                .paperRows()
+            }
         }
         .paperSheet()
         .sheetTitle("About")

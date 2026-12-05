@@ -113,7 +113,7 @@ final class MessagesCaptureTests: XCTestCase {
     /// The states one conversation each shows: a message that did not leave, one that waits, a
     /// card nothing could be read from, and the long history.
     func testCapture2ConversationStates() throws {
-        for (index, name) in [(5, "failed"), (4, "waiting-muted"), (6, "fallback-sending"), (3, "long")] {
+        for (index, name) in [(5, "failed"), (3, "waiting-muted"), (6, "fallback-sending"), (4, "long")] {
             let app = launch(scenario: "standard", open: "conversation:\(index)")
             XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 30), name)
             pause(2)

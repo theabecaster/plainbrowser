@@ -110,7 +110,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         titleButton.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             self.host?.conversationShowInfo(self)
-        }, for: .primaryActionTriggered)
+        }, for: .touchUpInside)
         header.setTitleView(titleButton)
 
         composer.onSend = { [weak self] text, card in self?.send(text, card: card) }
@@ -121,7 +121,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         composer.text = model.draft(in: conversationID)
 
-        jumpButton.addAction(UIAction { [weak self] _ in self?.jumpToLatest() }, for: .primaryActionTriggered)
+        jumpButton.addAction(UIAction { [weak self] _ in self?.jumpToLatest() }, for: .touchUpInside)
         jumpButton.alpha = 0
 
         notice.font = MessagesDesign.font(.footnote)

@@ -44,7 +44,11 @@ final class ChatHeaderView: UIView {
         }
         let centered = titleLabel.centerXAnchor.constraint(equalTo: row.centerXAnchor)
         centered.priority = .defaultHigh
+        // As short as its controls allow: the header never takes the list's room.
+        let short = row.heightAnchor.constraint(equalToConstant: Metrics.tapTarget)
+        short.priority = .defaultHigh
         NSLayoutConstraint.activate([
+            short,
             row.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 8),
             row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
             row.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: Spacing.l),
@@ -596,7 +600,7 @@ final class ConversationRowCell: UICollectionViewListCell {
         preview.textColor = unread ? Palette.ink : Palette.inkSecondary
         if let draft = summary.draft, !unread {
             let text = NSMutableAttributedString(
-                string: "\(MessagesWording.draft): ", attributes: [.foregroundColor: MessagesDesign.failed]
+                string: "\(MessagesWording.draft): ", attributes: [.foregroundColor: Palette.accentOnPaper]
             )
             text.append(NSAttributedString(string: draft))
             preview.attributedText = text
@@ -621,7 +625,8 @@ final class ConversationRowCell: UICollectionViewListCell {
         state.image = symbol.flatMap { UIImage(systemName: $0) }
         state.tintColor = tint
         state.isHidden = symbol == nil
-        count.isHidden = summary.unreadCount < 1
+        // The dot says unread; the count shows from two on.
+        count.isHidden = summary.unreadCount < 2
         count.text = summary.unreadCount > 99 ? "99+" : " \(summary.unreadCount) "
         isAccessibilityElement = true
         accessibilityLabel = [
@@ -756,7 +761,7 @@ final class PinnedCell: UICollectionViewListCell {
             for summary in slice {
                 let tile = PinnedTile()
                 tile.show(summary)
-                tile.addAction(UIAction { _ in open(summary.id) }, for: .primaryActionTriggered)
+                tile.addAction(UIAction { _ in open(summary.id) }, for: .touchUpInside)
                 tile.menuProvider = { menu(summary.id) }
                 row.addArrangedSubview(tile)
             }

@@ -396,6 +396,9 @@ final class PageSheetController: UIViewController {
             let card = Self.card()
             let chips = actions.map { chip($0, on: onChips) }
             let row = UIStackView(arrangedSubviews: chips)
+            row.translatesAutoresizingMaskIntoConstraints = false
+            card.addSubview(row)
+            Self.pin(row, in: card, inset: Spacing.xs)
             if chips.count > 4 {
                 // Five places do not fit as equal cells ("Reading List" alone needs 74 pt of
                 // each): every cell takes its caption's width and an equal share of what is
@@ -414,9 +417,6 @@ final class PageSheetController: UIViewController {
             } else {
                 row.distribution = .fillEqually
             }
-            row.translatesAutoresizingMaskIntoConstraints = false
-            card.addSubview(row)
-            Self.pin(row, in: card, inset: Spacing.xs)
             card.maximumContentSizeCategory = Self.gridLimit
             return card
         case .stepper(let actions):

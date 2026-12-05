@@ -263,8 +263,12 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
     private func kill(_ index: Int) {
         guard let browser, webViews[index] != nil else { return }
         Signposts.signposter.emitEvent(Signposts.proofEmbedKill, "\(index)")
-        let killed = browser.session.pool.killEmbedProcess(in: slots[index])
-        summary?.kills.append("\(ProofLog.stamp()) embed \(index) \(killed ? "killed" : "kill unavailable")")
+        let slot = slots[index]
+        Task { [weak self, pool = browser.session.pool] in
+            // Each way tried and whether WebKit told of the end (the Duo's first run never did).
+            let kill = await pool.killEmbedProcess(in: slot)
+            self?.summary?.kills.append("\(ProofLog.stamp()) embed \(index) \(kill.ended ? "killed" : "NOT killed"): \(kill.how)")
+        }
     }
 
     /// The user's tap on "Tap to reload": the host page loads again; the user plays again.

@@ -120,6 +120,8 @@ def embed_status(result):
         if result.get("url", "") in READ_NOTICES:
             return "PASS", "shown (Instagram's notice, no player; this run's screenshot read)"
         return "LOOK", "Instagram's notice, or a player that never came up"
+    if verdict == "autoplayed":
+        return "FAIL", "played before any tap"
     errors = [e for e in result.get("playerEvents", []) if " error " in f" {e} "]
     if result.get("platform") == "youtube" and any(e.endswith(" 153") for e in errors):
         return "FAIL", "YouTube error 153"
@@ -130,6 +132,10 @@ def embed_status(result):
     if result.get("platform") != "instagram":
         if verdict == "played":
             return "PASS", verdict
+        if verdict == "played-silent":
+            # The player says it plays and WebKit hears no sound: a person hears nothing.
+            muted = " (the player says muted)" if result.get("playerMuted") else ""
+            return "FAIL", f"played without sound{muted}"
         return ("LOOK" if verdict in ("unclassified", "none") else "FAIL"), verdict
     if verdict in ("played", "shown", "fallback"):
         return "PASS", verdict
@@ -154,6 +160,81 @@ for position, result in enumerate(embeds):
         f"| {shot(f'embed-{index}')} |"
     )
 
+# Own pages (testOwnPages): YouTube's own mobile page in a normal tab; TikTok's as a candidate.
+own_rows = []
+own_counts = {False: {"PASS": 0, "FAIL": 0, "LOOK": 0}, True: {"PASS": 0, "FAIL": 0, "LOOK": 0}}
+own_pages = []
+for path in files("ownpages-*.json"):
+    own_pages = load(path, [])
+# The own pages of this run whose screenshot a person has read (one address a line), as
+# read-notices.txt: never carried to another run.
+READ_OWN_PAGES = set()
+try:
+    with open(os.path.join(out, "read-ownpages.txt")) as f:
+        READ_OWN_PAGES = {line.strip() for line in f if line.strip()}
+except OSError:
+    pass
+# The corpus' links per group (ProofCorpus.ownPages, ownPageCandidates): fewer results with a
+# verdict is a partial walk, never a pass.
+OWN_EXPECTED = {False: 4, True: 4}
+for result in own_pages:
+    verdict = result.get("verdict") or result.get("autoVerdict") or "none"
+    if verdict == "played" and result.get("taps", 0) > 1:
+        status, why = "LOOK", f"played after {result.get('taps')} taps"
+    elif verdict == "played":
+        # Sound in the tab is all the screen can tell: an advertisement makes it too, and a
+        # prompt may be drawn over the page. A pass needs this run's screenshot read.
+        how = "played inline" + (" before any tap" if result.get("playedBeforeTap") else "")
+        if result.get("url", "") in READ_OWN_PAGES:
+            status, why = "PASS", how + " (this run's screenshot read)"
+        else:
+            status, why = "LOOK", how + "; read the screenshot (the post's video, no prompt), then list it in read-ownpages.txt"
+    elif verdict in ("wall", "played-fullscreen", "fallback"):
+        status, why = "FAIL", verdict + (f" ({result.get('wall')[:60]})" if result.get("wall") else "")
+    else:
+        status, why = "LOOK", verdict
+    candidate = bool(result.get("candidate"))
+    own_counts[candidate][status] += 1
+    host = re.sub(r"^https?://([^/]+).*$", r"\1", result.get("finalURL") or "-")
+    own_rows.append(
+        f"| {result.get('index', 0) + 1} | {result.get('platform')}{' (candidate)' if candidate else ''} | {why} | {status} | {host} "
+        f"| {ms(result.get('loadedMs'))} | {ms(result.get('tapToPlayMs'))} | {result.get('context', {}).get('network', '?')} "
+        f"| {shot('ownpage-' + str(result.get('index', 0)))} |"
+    )
+    networks.add(result.get("context", {}).get("network", "unknown"))
+
+
+def own_line(candidate):
+    c = own_counts[candidate]
+    total = sum(c.values())
+    if not total:
+        return f"not run ({outcome('testOwnPages')})"
+    status = "FAIL" if c["FAIL"] else ("LOOK" if c["LOOK"] else "PASS")
+    judged = {r.get("url") for r in own_pages if bool(r.get("candidate")) == candidate and r.get("verdict")}
+    if status != "FAIL" and (outcome("testOwnPages") != "Passed" or len(judged) < OWN_EXPECTED[candidate]):
+        status = f"INCOMPLETE (driver {outcome('testOwnPages')}, {len(judged)}/{OWN_EXPECTED[candidate]} links with a verdict)"
+    look = f", {c['LOOK']} need a look at the screenshot" if c["LOOK"] else ""
+    return f"{status}: {c['PASS']}/{total} pass, {c['FAIL']} fail{look}"
+
+
+# TikTok variants (testTikTokVariants): the same links under each media rule, with the probe.
+variant_rows = []
+variant_probes = []
+for path in files("embedvariant-*.json"):
+    rule = os.path.basename(path).split("-")[1]
+    for result in load(path, []):
+        index = result.get("index", 0)
+        status, why = embed_status(result)
+        muted = result.get("playerMuted")
+        variant_rows.append(
+            f"| {rule} | {index + 1} | {status}: {why} | {ms(result.get('tapToPlayMs'))} | {ms(result.get('tapToPlayerPlayingMs'))} "
+            f"| {'-' if muted is None else ('yes' if muted else 'no')} | {result.get('playerVolume', '-')} "
+            f"| {result.get('playerClockMs', '-')} | {'; '.join(result.get('playerEvents', [])) or '-'} "
+            f"| {shot(f'tiktok-{rule}-{index}')} |"
+        )
+        if result.get("diagnostics"):
+            variant_probes.append((f"{rule}, link {index + 1}", result["diagnostics"]))
+
 # Cards
 cards = None
 for path in files("cards-*.json"):
@@ -167,16 +248,38 @@ if cards:
         context = build.get("context", {})
         networks.add(context.get("network", "unknown"))
         b = build.get("build", {})
+        # The card is ready when its text is; an older result has no text time, and its pass
+        # was for the whole card with its picture.
+        text = b.get("textMs")
+        # (A build of today without a failure always has its text time: Swift leaves out only nil.)
+        legacy = "textMs" not in b and b.get("failure") is None
+        build["_legacy"] = legacy
+        if legacy:
+            text = (b.get("fetchMs") or 0) + (b.get("parseMs") or 0)
+        # Text that says something: an answer with nothing to read is no card.
+        card = b.get("card", {})
+        said = b.get("source") != "none" and any(card.get(k) for k in ("authorName", "caption", "title"))
+        ok = b.get("failure") is None and said and text is not None and text < 1500
+        build["_text"], build["_ok"] = text, ok
+        picture = ms(b.get("pictureMs")) if b.get("pictureMs") is not None else (
+            ms(b.get("totalMs")) if legacy and b.get("imageMs") else (b.get("pictureFailure") or "none"))
         card_rows.append(
-            f"| {build.get('platform')} | {build.get('url')} | {ms(b.get('totalMs'))} | {ms(b.get('fetchMs'))} "
-            f"| {ms(b.get('parseMs'))} | {ms(b.get('imageMs'))} | {b.get('failure') or '-'} | {mark(build.get('passed'))} |"
+            f"| {build.get('platform')} | {build.get('url')} | {ms(text)} | {ms(b.get('fetchMs'))} "
+            f"| {ms(b.get('parseMs'))} | {picture} | {b.get('failure') or '-'} | {mark(ok)} |"
         )
-    totals = sorted(b.get("build", {}).get("totalMs", 0) for b in builds)
-    passed = sum(1 for b in builds if b.get("passed"))
+    texts = sorted(b["_text"] for b in builds if b["_text"] is not None)
+    pictures = sorted(
+        b.get("build", {}).get("pictureMs") or b.get("build", {}).get("totalMs", 0)
+        for b in builds if b.get("build", {}).get("pictureMs") is not None
+        or (b["_legacy"] and b.get("build", {}).get("imageMs"))
+    )
+    passed = sum(1 for b in builds if b["_ok"])
     card_ok = bool(builds) and passed == len(builds)
     card_line = (
-        f"{mark(card_ok)}: {passed}/{len(builds)} under 1.5 s, median {ms(statistics.median(totals)) if totals else '-'} ms, "
-        f"max {ms(totals[-1]) if totals else '-'} ms"
+        f"{mark(card_ok)}: {passed}/{len(builds)} under 1.5 s, median {ms(statistics.median(texts)) if texts else '-'} ms, "
+        f"max {ms(texts[-1]) if texts else '-'} ms; picture (not part of the pass) "
+        f"{len(pictures)}/{len(builds)}, median {ms(statistics.median(pictures)) if pictures else '-'} ms, "
+        f"max {ms(pictures[-1]) if pictures else '-'} ms"
     )
     fb = cards.get("facebook") or {}
     if fb:
@@ -312,15 +415,17 @@ say("")
 say("| Proof | Condition | Result |")
 say("|---|---|---|")
 say(f"| Instagram embeds | Each link plays inline after one tap with no wall, shows, or the fallback applies | {embed_line('instagram')} |")
-say(f"| TikTok and YouTube embeds | Inline after a real tap; no YouTube error 153 | {embed_line('tiktok-youtube')} |")
-say(f"| Card build | Each card ready under 1.5 s ({network}) | {card_line} |")
+say(f"| TikTok embeds | Inline, with sound, after a real tap (an older run's YouTube embeds count here: no error 153) | {embed_line('tiktok-youtube')} |")
+say(f"| YouTube's own page | The mobile page in a normal tab plays inline with no wall or app prompt | {own_line(False)} |")
+say(f"| TikTok's own page (candidate) | The same; a pass on the device, with its screenshots read, lets TikTok move to its own page | {own_line(True)} |")
+say(f"| Card build | Each card's text ready under 1.5 s ({network}); the picture fades in after | {card_line} |")
 say("| Card build over LTE | The same over LTE | not run (an unattended run never changes the network) |")
 say(f"| Facebook oEmbed | Tokenless call answers, or the row stays tier C | {facebook} |")
 say(f"| Card-to-tab zoom | Lands on its card: recycled cell, deleted message, tab switch, relaunch | {'not run' if zoom_ok is None else mark(zoom_ok) + ' (cases below)'} |")
 say(f"| Embeds and memory | No jetsam; two live embeds (one playing) and ten tabs for 60 s; a killed embed recovers | {memory_line} |")
 say("| Second region | The embeds and cards from another region | not run (needs the phone somewhere else) |")
 say("")
-say("LOOK: the screen could not tell a wall drawn inside the frame from a video that did not start; the screenshot decides.")
+say("LOOK: the screen could not tell a wall or an app prompt drawn in the page from a video that did not start; the screenshot decides.")
 say("")
 say("## Embeds")
 say("")
@@ -330,9 +435,32 @@ lines.extend(rows or ["| - | not run | | | | | | | |"])
 say("")
 say("First frame: Instagram's `MEASURE`, else the frame's load (WebKit reports no paint inside a cross-origin frame).")
 say("")
+say("## Own pages")
+say("")
+say("| # | Platform | Verdict | Pass | Page | Loaded ms | Tap to playing ms | Network | Screenshot |")
+say("|---|---|---|---|---|---|---|---|---|")
+lines.extend(own_rows or ["| - | not run | | | | | | | |"])
+say("")
+if variant_rows:
+    say("## TikTok variants")
+    say("")
+    say("The four TikTok links under each media rule (`tap`: WebKit holds media for a touch; `free`: it does not), with the probe.")
+    say("")
+    say("| Rule | # | Verdict | Tap to sound ms | Tap to the player's playing ms | Muted | Volume | Clock ms | Player events | Screenshot |")
+    say("|---|---|---|---|---|---|---|---|---|---|")
+    lines.extend(variant_rows)
+    say("")
+    for title, probe in variant_probes:
+        say(f"<details><summary>Probe: {title}</summary>")
+        say("")
+        say("```")
+        lines.extend(probe)
+        say("```")
+        say("</details>")
+        say("")
 say("## Card build")
 say("")
-say("| Platform | Link | Total ms | Fetch | Parse | Image | Failure | Pass |")
+say("| Platform | Link | Text ready ms | Fetch | Parse | Picture ready ms | Failure | Pass |")
 say("|---|---|---|---|---|---|---|---|")
 lines.extend(card_rows or ["| - | not run | | | | | | |"])
 say("")

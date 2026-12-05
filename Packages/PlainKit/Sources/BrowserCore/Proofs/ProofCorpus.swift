@@ -89,8 +89,15 @@ public enum ProofCorpus {
     ]
 
     public static var instagram: [ProofLink] { links.filter { $0.platform == .instagram } }
-    /// The embed proof's links: every platform with an embed (not X).
-    public static var embeds: [ProofLink] { links.filter { $0.platform != .x } }
+    /// The embed proof's links: the platforms whose posts open in the post frame and have an
+    /// embed here (Instagram, TikTok; X has none in the proofs). YouTube opens its own page
+    /// (docs/research/messages.md §4, owner decision of 2026-12-05): `ownPages`.
+    public static var embeds: [ProofLink] { links.filter { $0.platform == .instagram || $0.platform == .tiktok } }
+    /// The own-page proof's links: the platforms whose cards open the platform's own mobile page.
+    public static var ownPages: [ProofLink] { links.filter { $0.platform == .youtube } }
+    /// Platforms that still have the post frame, looked at for a move to their own page (it
+    /// needs a device run that shows the page plays signed out with no wall or app prompt).
+    public static var ownPageCandidates: [ProofLink] { links.filter { $0.platform == .tiktok } }
     /// The card proof's links: §14 asks for Instagram, YouTube and X under 1.5 s.
     public static var cards: [ProofLink] {
         links.filter { $0.platform != .tiktok && $0.expectsEmbed }

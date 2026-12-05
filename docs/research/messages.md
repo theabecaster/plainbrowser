@@ -185,6 +185,9 @@ platform is optional.
 - Platform mark, author avatar, name and handle.
 - The image at its real aspect ratio, a play glyph for videos (with the length when known), a
   page dot row for carousels when known.
+- The card is ready when its text is (platform, author, caption): it shows then, with the
+  picture's place kept from the card's data, and the picture fades in when it lands
+  (`Motion.crossfadeDuration`). The card never moves when its picture arrives.
 - The caption, three lines.
 - Long press: Open, Open on <platform>, Copy Link, Reply, React.
 - When nothing can be read (a private or deleted post, a blocked fetch): the platform mark, the
@@ -247,7 +250,8 @@ does, would see every shared link and is rejected for that.)
    ([LinkPreviewFetcher](https://github.com/signalapp/Signal-iOS/blob/main/SignalUI/LinkPreview/LinkPreviewFetcher.swift)),
    plus these: HTTPS only; at most 5 redirects, each re-checked; IP-literal, single-label,
    `.local` and other private hosts refused; 8 s total; 2 MiB read, `<head>` parsed only;
-   images decoded only through ImageIO thumbnails with a 2400 px cap, after checking the
+   images decoded only through ImageIO thumbnails at the card's size (1080 px; never above the
+   2400 px cap), after checking the
    declared size, then re-encoded; text stripped of controls and bidi overrides and cut to
    length.
 3. **Per platform:** keyless oEmbed where it gives metadata (YouTube, Vimeo, Spotify,
@@ -259,6 +263,13 @@ does, would see every shared link and is rejected for that.)
    `oe=6B18CEC2` is 2026-12-09). Cards hold no remote URL except the post's own address, and
    the recipient fetches nothing to show them.
 5. The message can go before its card is ready; the card follows as an edit of the same message.
+6. The text first, then the picture. The card is ready when its text is read (one fetch); the
+   picture is a second fetch from another host (the platform's CDN) and follows. The platforms'
+   preview pictures are already small (Instagram's Open Graph image is 640 px and 30 to 50 KB,
+   YouTube's oEmbed thumbnail 480 px; measured 2026-12-05): over LTE the wait is the second
+   connection, not the bytes (the Duo, 2026-12-05: 27 of 31 whole cards under 1.5 s, the
+   slowest picture 6.6 s; 30 of 31 texts under 1.5 s). A picture that fails or is late leaves
+   the text card standing.
 
 ### What each platform allows
 
@@ -296,7 +307,12 @@ Rules for the post frame, from the test:
   screen). Going to the full site swaps in a normal tab web view with the user's ordinary
   protections.
 - **Real taps only.** TikTok ignored scripted play; a scripted click stalled YouTube's frame for
-  7 s. Plain never presses play; YouTube may use its IFrame API.
+  7 s. Plain never presses play; YouTube may use its IFrame API. WebKit itself holds an embed's
+  media until a touch in it (`mediaTypesRequiringUserActionForPlayback = .all`) for Instagram;
+  not for TikTok, whose player starts the sound a moment after the tap's event (it waits for
+  the video's data), which WebKit then refuses: on the Duo the video ran without sound
+  (2026-12-05; to be confirmed by the TikTok variants run). TikTok's player starts nothing by
+  itself, Plain never passes `autoplay`, and the proof fails a link that plays untapped.
 - **Messages are untrusted.** The host page accepts postMessage only from the platform's embed
   origin and only the known shapes (Instagram `MEASURE`, X `resize`, Threads a number, Bluesky
   `{height}`), clamps heights to 200 to 4000 pt, and passes them to Swift through one message
@@ -819,7 +835,8 @@ Each has a pass condition. A failure changes the plan before anything is built.
 | Delivery under failure | The server killed after a commit and before its push, and APNs closing the connection: exactly one queue row and one notification job per eligible recipient device, at most one sound per reservation, and every alert APNs delivers arrives once (`docs/messages-api.md` §17) |
 | Bucket uploads | Railway's bucket refuses a presigned PUT whose length or SHA-256 differs from the signed ones, and a reused staging URL cannot overwrite a final object |
 | Instagram on the Duo | A corpus of 30 real shared links (posts, reels, carousels, deleted, private, age-restricted, from two regions over VPN-free networks): the embed plays inline after one tap with no wall, or the fallback card and full site apply. Passed on macOS WebKit for one reel and one photo |
-| TikTok and YouTube on the Duo | Play inline after a real tap in the host page; YouTube shows no error 153. Passed on macOS WebKit |
+| TikTok on the Duo | Plays inline, with sound, after a real tap in the host page. Passed on macOS WebKit; on the Duo it played without sound (2026-12-05), fix awaiting its device run |
+| YouTube's own page on the Duo | The real `m.youtube.com` watch page in a normal tab (owner, 2026-12-05: no post frame, no embed) plays inline with no wall or app prompt, signed out. The same run looks at TikTok's own page as a candidate |
 | Facebook oEmbed | Tokenless call succeeds or the row stays tier C |
 | Card-to-tab zoom | The switcher's zoom from a conversation cell into a new child tab, and back, lands right with a recycled cell, a deleted message, a tab switch in between and after a relaunch |
 | Passkeys | Registration and sign-in on Plain Dev against the `dev` service with `webcredentials:`; then on TestFlight |
@@ -833,7 +850,7 @@ Each has a pass condition. A failure changes the plan before anything is built.
 | Backup restore | A phone restored from backup shows its full history and registers as a new device |
 | Load | 30k idle streams and 150 sends a second (100k users' daily peak, 10 % of them to full 32-member groups, about 900 queue rows a second) on one Railway service: under 1 GB of memory, p99 send-to-wake under 100 ms, Postgres under half its capacity. These numbers replace the cost table's hypotheses |
 | Embeds and memory | Two live embeds, one of them playing, and ten tabs on the Duo for 60 s: no jetsam of the app; a killed embed recovers. Two never play at once: WebKit pauses the first embed when the second starts (measured, `docs/research/messages-proofs.md`), which is what paging needs (§4: the embed on screen and the next) |
-| Card build | Instagram, YouTube, X cards ready under 1.5 s on the Duo over LTE |
+| Card build | Instagram, YouTube, X cards ready under 1.5 s on the Duo over LTE. Ready is the card with its text (platform, author, caption); the picture fades in when it lands and its time is reported apart |
 | Update intro | The device proofs of `docs/research/messages-update-intro.md` §8: an update over a real install, never twice, a pre-update backup, a fold mid-slice |
 
 ## 15. Risks

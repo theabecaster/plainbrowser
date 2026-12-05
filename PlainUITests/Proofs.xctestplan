@@ -28,6 +28,8 @@
         "PlainProofUITests\/testCardBuild()",
         "PlainProofUITests\/testEmbeds()",
         "PlainProofUITests\/testMemory()",
+        "PlainProofUITests\/testOwnPages()",
+        "PlainProofUITests\/testTikTokVariants()",
         "PlainProofUITests\/testZoomBack()",
         "PlainProofUITests\/testZoomDeleted()",
         "PlainProofUITests\/testZoomInterrupt()",

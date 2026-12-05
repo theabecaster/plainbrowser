@@ -23,11 +23,20 @@ public struct CardBuild: Sendable, Codable {
     public var parseMs: Double
     /// Fetching and decoding the image.
     public var imageMs: Double
+    /// The whole build, the picture included.
     public var totalMs: Double
     /// Where it read the card from: "oembed", "opengraph", or "none".
     public var source: String
     /// Why something was not read, when it was not.
     public var failure: String?
+    /// The card ready to show: its platform, author and caption read (`fetchMs` and `parseMs`
+    /// and what lies between). §14's 1.5 s is for this; the picture follows and fades in. Nil
+    /// when the text was never read.
+    public var textMs: Double? = nil
+    /// The picture ready, from the build's start; nil when the post has none or it did not come.
+    public var pictureMs: Double? = nil
+    /// Why the picture did not come, when the text did (the card stands without it).
+    public var pictureFailure: String? = nil
 }
 
 /// Builds a card for a pasted or shared link (§6, step 2 and 3): one fetch on an ephemeral
@@ -53,10 +62,14 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
     deinit { session.invalidateAndCancel() }
 
     /// Builds `url`'s card within `LinkFetchRules.totalSeconds`; on any failure the fallback card.
+    /// The card is ready when its text is: `textReady` gets it then (platform, author, caption,
+    /// and the picture's place when the answer tells its shape), once, off the main thread; the
+    /// returned build has the picture too, when one came in time. A picture that fails or is
+    /// late leaves the text card standing (`pictureFailure`).
     /// Signposts: `proof.cardBuild` for the whole build, `proof.cardFetch`, `proof.cardParse` and
-    /// `proof.cardImage` for its phases.
+    /// `proof.cardImage` for its phases, `proof.cardText` when the text is ready.
     @concurrent
-    public func build(_ url: URL) async -> CardBuild {
+    public func build(_ url: URL, textReady: (@Sendable (CardBuild) -> Void)? = nil) async -> CardBuild {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.proofCardBuild, id: signposter.makeSignpostID(), "\(url.host() ?? "")")
         defer { signposter.endInterval(Signposts.proofCardBuild, interval) }
@@ -73,7 +86,7 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask { [self] in
-                    try await read(target, link: link, into: box, deadline: deadline)
+                    try await read(target, link: link, into: box, start: start, deadline: deadline, textReady: textReady)
                 }
                 group.addTask {
                     try await Task.sleep(until: deadline, clock: .continuous)
@@ -83,15 +96,22 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
                 group.cancelAll()
             }
         } catch {
-            box.update { $0.failure = (error as? BuildError)?.rawValue ?? String(describing: type(of: error)) }
+            let reason = (error as? BuildError)?.rawValue ?? String(describing: type(of: error))
+            // With the text read, only the picture is missing: the card is whole without it.
+            box.update { build in
+                if build.textMs != nil { build.pictureFailure = reason } else { build.failure = reason }
+            }
         }
         var result = box.value
         result.totalMs = Self.ms(since: start)
+        // No picture after all: the place kept for it closes.
+        if result.card.imageData == nil { result.card.imageAspect = nil }
         return result
     }
 
     private func read(
-        _ url: URL, link: SocialLink?, into box: BuildBox, deadline: ContinuousClock.Instant
+        _ url: URL, link: SocialLink?, into box: BuildBox, start: ContinuousClock.Instant, deadline: ContinuousClock.Instant,
+        textReady: (@Sendable (CardBuild) -> Void)?
     ) async throws {
         let signposter = Signposts.signposter
         // One phase's interval: begun here, ended once by the returned closure (a throw ends it
@@ -118,6 +138,10 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
             imageURL = oembed.thumbnailURL.flatMap(URL.init(string:))
             let parseMs = Self.ms(since: parseStart)
             box.update { build in
+                // The picture's place, from the answer: the card does not move when it lands.
+                if imageURL != nil, let width = oembed.thumbnailWidth, let height = oembed.thumbnailHeight, width > 0, height > 0 {
+                    build.card.imageAspect = width / height
+                }
                 build.fetchMs = fetchMs
                 build.card.authorName = CardText.clean(oembed.authorName, limit: 80)
                 if link.platform == .x {
@@ -141,6 +165,7 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
             let parseMs = Self.ms(since: parseStart)
             box.update { build in
                 build.fetchMs = fetchMs
+                if imageURL != nil { build.card.imageAspect = OpenGraph.imageAspect(tags, link: link) }
                 build.card.apply(openGraph: tags, link: link)
                 build.source = tags.isEmpty ? "none" : "opengraph"
                 build.parseMs = parseMs
@@ -148,6 +173,10 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
             endPhase()
         }
         try Task.checkCancellation()
+        // The card is ready: its text shows now, the picture follows.
+        box.update { $0.textMs = Self.ms(since: start) }
+        signposter.emitEvent(Signposts.proofCardText)
+        textReady?(box.value)
         if let imageURL, LinkFetchRules.isAllowed(imageURL), ContinuousClock.now < deadline {
             endPhase = phase(Signposts.proofCardImage)
             let imageStart = ContinuousClock.now
@@ -158,14 +187,22 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
             guard ContinuousClock.now < deadline else { throw BuildError.timedOut }
             let thumbnail = Self.thumbnail(data)
             let imageMs = Self.ms(since: imageStart)
+            let pictureMs = Self.ms(since: start)
             box.update { build in
                 if let (jpeg, aspect) = thumbnail {
                     build.card.imageData = jpeg
-                    build.card.imageAspect = aspect
+                    // The place the text card gave the picture stays (the picture fills it); only
+                    // a card that did not know its picture's shape takes it from the picture.
+                    if build.card.imageAspect == nil { build.card.imageAspect = aspect }
+                    build.pictureMs = pictureMs
+                } else {
+                    build.pictureFailure = "notAnImage"
                 }
                 build.imageMs = imageMs
             }
             endPhase()
+        } else if imageURL != nil {
+            box.update { $0.pictureFailure = "refusedHost" }
         }
     }
 
@@ -220,8 +257,9 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
         return data
     }
 
-    /// The image decoded through ImageIO only, as a thumbnail of at most 2400 px, after checking
-    /// the declared size, then re-encoded as JPEG. Nil for anything that is not a sane image.
+    /// The image decoded through ImageIO only, as a thumbnail of the card's size
+    /// (`LinkFetchRules.cardPixels`, never the picture's full size), after checking the declared
+    /// size, then re-encoded as JPEG. Nil for anything that is not a sane image.
     static func thumbnail(_ data: Data) -> (Data, Double)? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(data as CFData, options),
@@ -232,7 +270,7 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
         let thumbOptions = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: LinkFetchRules.imagePixels,
+            kCGImageSourceThumbnailMaxPixelSize: LinkFetchRules.cardPixels,
             kCGImageSourceShouldCacheImmediately: true,
         ] as CFDictionary
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions) else { return nil }

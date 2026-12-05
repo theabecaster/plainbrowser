@@ -32,7 +32,11 @@ public struct AboutView: View {
                 .tint(.primary)
                 ForEach(info.documents) { document in
                     NavigationLink(document.title) {
-                        DocumentView(document: document)
+                        if document.source == .introMusic {
+                            CreditsView(title: document.title, credits: AboutInfo.introMusicCredits)
+                        } else {
+                            DocumentView(document: document)
+                        }
                     }
                 }
             } footer: {
@@ -43,6 +47,35 @@ public struct AboutView: View {
         }
         .paperSheet()
         .sheetTitle("About")
+    }
+}
+
+/// Credits as rows, in the Source Code row's style: what it is, where it is from and its license,
+/// and the source's page one tap away.
+struct CreditsView: View {
+    let title: String
+    let credits: [AboutInfo.Credit]
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(credits) { credit in
+                    Link(destination: credit.url) {
+                        LabeledContent {
+                            Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
+                        } label: {
+                            Text(credit.part)
+                            Text("\(credit.source) · \(credit.license)")
+                        }
+                    }
+                    .tint(.primary)
+                    .accessibilityIdentifier("credit.\(credit.part)")
+                }
+            }
+            .paperRows()
+        }
+        .paperSheet()
+        .sheetTitle(title)
     }
 }
 
@@ -76,6 +109,10 @@ struct DocumentView: View {
 #if DEBUG
 #Preview("About") {
     NavigationStack { AboutView(info: PreviewData.about) }
+}
+
+#Preview("Intro Music") {
+    NavigationStack { CreditsView(title: "Intro Music", credits: AboutInfo.introMusicCredits) }
 }
 #endif
 #endif

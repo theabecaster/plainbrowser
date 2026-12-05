@@ -508,9 +508,24 @@ The libraries were downloaded to a test Mac, used for the render and deleted (ow
 | Timing data | GuitarSet (Xi, Bittner, Pauwels, Ye, Bello; ISMIR 2018), annotations only | CC BY 4.0 | Numbers measured from it are in the script; credited |
 | Sampler | sfizz | BSD 2-Clause | A render tool: not linked, not shipped |
 
-Credits ship as `Soundtrack/NOTICE.txt`, shown in Settings > About as "Intro Music": every library
-above, and "GuitarSet (Xi et al.), CC BY 4.0". Recorded in `docs/decisions.md`. The first render's
-soundfont (MuseScore_General, MIT) is no longer used, so its notice is gone.
+**Credits** (owner, 2026-12-05: "remember to update credits"). Settings > About > Intro Music
+is a list of rows in the Source Code row's style: the part, then the source and its license, and
+the source's page one tap away. Every source in the recording is there, the CC0 ones as a
+courtesy, and nothing that is not in it (sfizz is a tool, the first render's soundfont is gone):
+
+| Row | Source · license | Opens |
+|---|---|---|
+| Guitar | Spanish Classical Guitar, FreePats · CC0 1.0 | freepats.zenvoid.org/Guitar/acoustic-guitar.html |
+| Guitar Hand Noises | Shinyguitar, Karoryfer Samples · CC0 1.0 | github.com/sfzinstruments/karoryfer.shinyguitar |
+| Bass | Sneakybass, Karoryfer Samples · CC0 1.0 | github.com/sfzinstruments/karoryfer.sneakybass |
+| Brushes | Swirly Drums, Karoryfer Samples · CC0 1.0 | github.com/sfzinstruments/karoryfer.swirly-drums |
+| Shaker and Vibraphone | VCSL, Versilian Studios · CC0 1.0 | github.com/sgossner/VCSL |
+| Rhodes | jRhodes3d by Jeff Learman · CC BY 4.0 | github.com/sfzinstruments/jlearman.jRhodes3d (the credit its license asks for) |
+| Room | IM Reverbs, Voxengo · free to use | voxengo.com/impulses |
+| Timing | GuitarSet by Xi, Bittner, Pauwels, Ye and Bello · CC BY 4.0 | zenodo.org/records/3371780 |
+
+The list is `AboutInfo.introMusicCredits`. The same credits ship as text beside the clips
+(`Soundtrack/NOTICE.txt`); a unit test holds the two together. Recorded in `docs/decisions.md`.
 
 ## 10. As built (2026-12-04)
 
@@ -617,13 +632,53 @@ Measured (`scripts/check-soundtrack.sh`, on the shipped files):
 | Shipped | 1.70 MB | 3.09 MB (budget 3.5): five stems of 0.50 to 0.67 MB, five one-shots, score.json, the credits |
 | Loop | 20 s | 40 s |
 | Scenes | -21.0 to -19.0 LUFS | -21.0 (one guitar) to -19.0 LUFS (the full band) |
-| Seams | 0.00 to 0.10 of the click threshold | 0.01 to 0.59 |
-| Worst true peak while playing | -1.8 dBTP | -2.4 dBTP |
-| Worst true peak at the ending | -1.6 dBTP | -1.3 dBTP |
-| Glue, at each stem's loudest 50 ms | none | guitar 0.9, bass 3.2, brushes 1.0, Rhodes 0.2, vibraphone 0.3 dB |
+| Seams | 0.00 to 0.10 of the click threshold | 0.01 to 0.56 |
+| Worst true peak while playing | -1.8 dBTP | -2.2 dBTP |
+| Worst true peak at the ending | -1.6 dBTP | -1.8 dBTP |
+| Glue, at each stem's loudest 50 ms | none | guitar 0.9, bass 3.4, brushes 1.0, Rhodes 0.2, vibraphone 0.3 dB |
 
 Timing of the render against the score (attack found in the dry stem, 48 kHz): Rhodes 2.0 ms
 late on average (2.6 ms spread, the detector's own), guitar 2.5, vibraphone 3.9; the shaker's
 loudest point lands on its note within 1.8 ms.
+
+### The notes the haptics follow, as heard (lead, 2026-12-05)
+
+The owner felt the first preview on the Duo: the haptics did not land with the music. `score.json`
+already held played times (not the grid), but a note's time was its note-on, and two things sat
+between that and what the ear hears:
+
+- **The bass was late and uneven in the audio itself.** Its samples were lined up by where their
+  level first passes a tenth of the peak, which on this bass is the finger touching the string,
+  0 to 60 ms before the pluck. The pluck now lands on the note: the sampler lines the bass up by
+  each sample's own attack peak.
+- **A note is heard at its attack's peak**, a few ms after its note-on.
+
+So for the notes the haptics play (every bass note, every `sideStick` tap) the render now
+measures the audio and exports what it finds, in the same fields (no schema change):
+`onsetBeats` and `onsetSamples` are the attack's peak, `velocity` is the strength heard there.
+Each of the 16 bars is measured on its own. How: those notes are rendered alone (the very same
+samples as in the stem); "sharpness" is the energy of the signal's first difference over 3 ms,
+held over 20 ms (a low string's wave is sharp once a period; the hold keeps that from looking
+like attacks); a note's attack peak is where the sharpness first comes within 90% of its largest
+value between 10 ms before the note-on and 30 ms after.
+
+Held by the render, or it fails: every felt note has sound at its attack; and every attack found
+**without the score** (a fourfold climb in 40 ms, at least a quarter as strong as a middling
+note) is a felt note's, so no attack is left for the haptics to miss. Held by
+`check-soundtrack.sh` on the shipped bass stem: the middle note within 2 ms of an attack's peak,
+at least two thirds within 5 ms, and no attack without a note.
+
+| | Bass (55 notes) | Brush taps (38) |
+|---|---|---|
+| Attack's peak after the note-on | 3.8 ms at the median, 0.0 to 28.3 | 3.8 ms at the median, 2.8 to 21.2 |
+| Attacks found without the score | 51, every one a note | 37, every one a note |
+| Those attacks against the exported times | median 0.00 ms, largest 21.9 ms (3 of 51 over 5 ms) | median 0.00 ms, largest 0.60 ms |
+| Exported times against the shipped stem | median 0.73 ms; 42 of 55 within 5 ms | not separable from the shaker in its stem |
+
+Not within 5 ms everywhere, and why: on three bass notes the two ways of finding the attack
+pick different points of a slow pluck (up to 22 ms apart), and in the finished stem 13 soft
+notes sit in the ring of the note before, the room and the player's noises, where one peak
+cannot be told from another. The figures' and the ending's notes are unchanged (a vibraphone
+speaks within 3 ms). Output latency is the playback side's (the haptics lane).
 
 The engine's memory was not measured again: it streams, so a longer file costs disk, not memory.

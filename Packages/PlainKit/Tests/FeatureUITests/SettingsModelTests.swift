@@ -1,6 +1,7 @@
 import BrowserCore
 @testable import FeatureUI
 import Foundation
+import Soundtrack
 import Storage
 import Testing
 
@@ -205,4 +206,17 @@ extension RecordingClearer: BrowsingDataClearing {}
 struct FailingClearer: BrowsingDataClearing {
     struct Failure: Error {}
     func clearHistoryAndData() async throws { throw Failure() }
+}
+
+/// The intro music's credits: each has its license and a page, and the text that ships with the
+/// clips names the same pages, so the two lists cannot drift apart.
+@Test func introMusicCreditsMatchTheNotice() throws {
+    let credits = AboutInfo.introMusicCredits
+    #expect(credits.count == 8)
+    #expect(Set(credits.map(\.part)).count == credits.count)
+    #expect(credits.allSatisfy { $0.url.scheme == "https" && !$0.source.isEmpty && !$0.license.isEmpty })
+    #expect(credits.filter { $0.license == "CC BY 4.0" }.map(\.part) == ["Rhodes", "Timing"])
+    let notice = try String(contentsOf: #require(SoundtrackCredits.noticeURL), encoding: .utf8)
+    for credit in credits { #expect(notice.contains(credit.url.absoluteString), "\(credit.part)") }
+    #expect(AboutInfo.credits.map(\.title) == ["Intro Music"])
 }

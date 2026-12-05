@@ -439,6 +439,11 @@ struct Note {
     var art: String? = nil
     /// A player's noise (a damped string, a hand moving): rendered, but not a note of the score.
     var texture = false
+    /// Where its attack peaks in the rendered audio, in beats, and how hard it sounds there (as a
+    /// velocity): measured for the notes the haptics follow, and exported instead of `beat` and
+    /// `velocity` (see "As heard").
+    var heard: Double? = nil
+    var heardVelocity: Int? = nil
 }
 
 struct Part {
@@ -930,6 +935,8 @@ struct Sample {
     var onset: Int
     /// The middle of its loudest 5 ms.
     var loudest: Int
+    /// The peak of its attack (see "As heard"): where a pluck is heard, after the finger's noise.
+    var attack: Int
     var peakDB: Double
     var rmsDB: Double
 }
@@ -960,7 +967,8 @@ func sample(_ url: URL) -> Sample {
         if sum > most { most = sum; loudest = at + window / 2 }
         at += window / 2
     }
-    let result = Sample(url: url, rate: format.sampleRate, frames: count, onset: onset, loudest: loudest, peakDB: db(Double(peak)),
+    let result = Sample(url: url, rate: format.sampleRate, frames: count, onset: onset, loudest: loudest,
+                        attack: attackPeak(sharpness(mono, rate: format.sampleRate), in: 0 ..< max(1, min(count, Int(0.25 * format.sampleRate)))), peakDB: db(Double(peak)),
                         rmsDB: db((power / Double(max(count, 1))).squareRoot()))
     measured[url.path] = result
     return result
@@ -1003,6 +1011,9 @@ struct Trigger {
     /// Play the sample whole, with this frame of it on the beat (a shaker's stroke is loudest at
     /// its end: that is what is heard as the beat).
     var anchor: Int? = nil
+    /// The frame that is the note's attack, when it is not the sample's `onset` (a bass: the
+    /// finger is on the string well before the pluck).
+    var attackFrame: Int? = nil
     /// Extra frames skipped at the start: a little of the attack, never the same twice.
     var skip = 0
     var attack = 0.0015
@@ -1016,18 +1027,20 @@ struct Trigger {
     var pan = 0.0
     /// Triggers that share a number cut each other off: one voice (a string, a bass, a head).
     var choke: Int? = nil
+    /// The index of the part's note it plays, where the haptics follow that note.
+    var note: Int? = nil
 
     var offset: Int {
         if anchor != nil { return 0 }
         if let start { return Int(start * sample.rate) }
-        return max(0, sample.onset - Int(lead * sample.rate)) + skip
+        return max(0, (attackFrame ?? sample.onset) - Int(lead * sample.rate)) + skip
     }
     /// The seconds from the note-on to the attack (or to the anchor), at the speed the sample is
     /// played: a retuned sample runs faster or slower. The frames skipped are part of the attack.
     var leadIn: Double {
         let rate = sample.rate * pow(2, semitones / 12)
         if let anchor { return Double(anchor) / rate }
-        return start != nil ? 0 : Double(max(0, sample.onset - offset)) / rate
+        return start != nil ? 0 : Double(max(0, (attackFrame ?? sample.onset) - offset)) / rate
     }
 
     /// The SFZ region that plays it, without its key.
@@ -1141,20 +1154,23 @@ func bassTriggers(_ notes: [Note], _ tools: Tools) -> [Trigger] {
     var random = Seeded(103)
     var last: [String: Int] = [:]
     var out: [Trigger] = []
-    for note in notes {
+    for (index, note) in notes.enumerated() {
         let key = note.pitch + 12
         let texture = note.art == "noise"
         guard let takes = (texture ? noises : fingers)[key], !takes.isEmpty else { fail("the bass has no key \(key)") }
         let (url, semitones) = takes[nextTake(&last, "\(texture)\(key)", count: takes.count, &random)]
         var trigger = Trigger(beat: note.beat, length: note.length, velocity: note.velocity, sample: sample(url))
         trigger.semitones = semitones
+        trigger.note = index
         if texture {
             trigger.level = -34
             trigger.release = 0.1
         } else {
             trigger.level = -20
-            // The finger's approach to the string is part of the note.
-            trigger.lead = 0.012
+            // The pluck is on the beat; the finger's approach to the string before it is part of
+            // the note.
+            trigger.attackFrame = trigger.sample.attack
+            trigger.lead = 0.03
             trigger.cutoff = 900
             trigger.cutoffTrack = 3000
             trigger.release = note.length < 0.6 ? 0.07 : 0.16
@@ -1182,7 +1198,7 @@ func brushesTriggers(_ notes: [Note], _ tools: Tools) -> [Trigger] {
     let shakerReference = Dictionary(uniqueKeysWithValues: shakerNames.map { name in
         (name, reference((1 ... 2).map { shaker.appendingPathComponent("Mid_Shaker\(name)_rr\($0).wav") }))
     })
-    for note in notes {
+    for (index, note) in notes.enumerated() {
         switch note.drum {
         case "shaker":
             // Down strokes on the beat, up strokes off it; the leaned-on strokes use the brighter shake.
@@ -1224,6 +1240,7 @@ func brushesTriggers(_ notes: [Note], _ tools: Tools) -> [Trigger] {
                                       sample: sample(snare.appendingPathComponent("snare_main/snare_hit_vl\(layer)_rr\(take)_\(microphone).wav")))
                 // Both microphones start together, as they were recorded.
                 trigger.start = 0
+                trigger.note = index
                 trigger.referenceDB = tapReference[layer - 1]
                 trigger.level = -22 + trim
                 trigger.release = 0.3
@@ -1294,6 +1311,145 @@ func triggers(for part: Part, _ tools: Tools) -> [Trigger] {
     case "vibes": return vibesTriggers(part.notes, tools)
     default: fail("no sampler for \(part.name)")
     }
+}
+
+// MARK: - As heard
+
+/// The haptics play the bass's notes and the brush taps that answer the guitar (`sideStick`).
+/// A touch must land where the ear hears the note: at the peak of its attack in the audio, which
+/// comes after the note-on (a bass string speaks 10 to 30 ms after the finger moves). So those
+/// notes are exported with the time and the strength measured from the render.
+func isFelt(_ note: Note, in part: String) -> Bool {
+    !note.texture && (part == "bass" || (part == "brushes" && note.drum == "sideStick"))
+}
+/// A touch and the attack it follows may be this far apart.
+let feltTolerance = 0.005
+/// An attack is placed where its sharpness first comes within this share of its peak.
+let attackFront: Float = 0.9
+
+/// How sharp the sound is, sample by sample: the mean square of its first difference (which
+/// leaves a ringing string out and keeps a pluck or a tap) over 3 ms, then held at its largest
+/// value of the last 20 ms. A low string's wave is sharp once a period (18 ms for the lowest
+/// bass note); the hold keeps that ripple from looking like new attacks, and leaves a climb
+/// where it is.
+func sharpness(_ mono: [Float], rate: Double = sampleRate) -> [Float] {
+    let n = mono.count, window = max(2, Int(0.003 * rate)), hold = Int(0.020 * rate)
+    var prefix = [Double](repeating: 0, count: n + 1)
+    var last: Float = 0
+    for i in 0 ..< n {
+        let d = Double(mono[i] - last)
+        last = mono[i]
+        prefix[i + 1] = prefix[i] + d * d
+    }
+    var out = [Float](repeating: 0, count: n)
+    // A sliding maximum: the indices of values that can still be the largest, in falling order.
+    var queue = [Int](repeating: 0, count: n), head = 0, tail = 0
+    var raw = [Float](repeating: 0, count: n)
+    for i in 0 ..< n {
+        let from = max(0, i - window / 2), to = min(n, i + window / 2)
+        raw[i] = Float((prefix[to] - prefix[from]) / Double(window))
+        while tail > head, raw[queue[tail - 1]] <= raw[i] { tail -= 1 }
+        queue[tail] = i; tail += 1
+        if queue[head] <= i - hold { head += 1 }
+        out[i] = raw[queue[head]]
+    }
+    return out
+}
+func sharpness(_ audio: Audio) -> [Float] {
+    var mono = [Float](repeating: 0, count: audio.count)
+    for i in 0 ..< audio.count { mono[i] = (audio.left[i] + audio.right[i]) / 2 }
+    return sharpness(mono)
+}
+
+/// The attack's peak in `range`: where the sharpness first comes within 90% of its largest value
+/// there (the front of the peak, not a ripple on top of it).
+func attackPeak(_ sharp: [Float], in range: Range<Int>) -> Int {
+    var top = range.lowerBound
+    for i in range where sharp[i] > sharp[top] { top = i }
+    var at = top
+    while at > range.lowerBound, sharp[at - 1] >= sharp[top] * attackFront { at -= 1 }
+    return at
+}
+
+/// The lowest sharpness in the 40 ms before `frame`, looked at every millisecond.
+func valley(_ sharp: [Float], before frame: Int) -> Float {
+    let step = Int(sampleRate / 1000)
+    var lowest = Float.infinity
+    for back in 0 ... 40 where frame - back * step >= 0 && frame - back * step < sharp.count { lowest = min(lowest, sharp[frame - back * step]) }
+    return lowest
+}
+
+/// Every plain attack in `range`, found with no help from the score: the sharpness climbs to
+/// four times its lowest value of the 40 ms before (a string's ring only falls; a pluck or a
+/// tap climbs), and to at least `floor` (a quarter of a middling note's attack: a ringing
+/// string's own ripple is far under that). Climbs closer than 250 ms are one attack (a finger's
+/// noise, its pluck, the string's first buzz; the closest felt notes are an eighth, 312 ms, apart). It misses a soft note played into a ringing one; it does not find
+/// attacks that are not there.
+func attacks(_ sharp: [Float], in range: Range<Int>, floor: Float) -> [Int] {
+    let step = Int(sampleRate / 1000), reach = Int(0.06 * sampleRate), merge = 250
+    var found: [Int] = []
+    var i = range.lowerBound
+    while i < range.upperBound {
+        if sharp[i] > floor, sharp[i] > 4 * valley(sharp, before: i - 4 * step) {
+            found.append(attackPeak(sharp, in: i ..< min(sharp.count, i + reach)))
+            i += merge * step
+        } else {
+            i += step
+        }
+    }
+    return found
+}
+
+/// Measures a part's felt notes in a render of those notes alone (three passes; the middle one
+/// counts). Each note's `heard` time is its attack's peak in the audio, looked for from 10 ms
+/// before its note-on to 30 ms after; its `heardVelocity` is its strength there. A soft note
+/// played into a ringing one shows no climb of its own: it keeps its note-on, where the sampler
+/// put its sample's own attack. Then every attack found without the score must belong to a felt
+/// note (none is left for the haptics to miss). Returns how far those attacks are from the
+/// notes' times, in ms, how many there were, and how many notes kept their note-on.
+func hear(_ part: inout Part, in solo: Audio) -> (median: Double, max: Double, found: Int, kept: Int, apart: Int) {
+    let sharp = sharpness(solo)
+    let felt = part.notes.indices.filter { isFelt(part.notes[$0], in: part.name) }.sorted { part.notes[$0].beat < part.notes[$1].beat }
+    let before = Int(0.010 * sampleRate), after = Int(0.030 * sampleRate)
+    var kept = 0
+    let ons = felt.map { loopFrames + Int((part.notes[$0].beat * Double(beatFrames)).rounded()) }
+    var frames: [Int] = [], peaks: [Double] = [], tops: [Float] = []
+    for (order, index) in felt.enumerated() {
+        let on = ons[order]
+        let next = order + 1 < ons.count ? ons[order + 1] : ons[0] + loopFrames
+        let range = on - before ..< min(on + after, next - before)
+        var at = attackPeak(sharp, in: range)
+        let top = sharp[range].max() ?? 0
+        guard top > 0 else { fail("\(part.name): the note at beat \(fmt(part.notes[index].beat, 3)) is silent") }
+        if top <= 2.5 * valley(sharp, before: on - before) { at = on; kept += 1 }
+        frames.append(at)
+        tops.append(top)
+        var peak: Float = 0
+        for i in at ..< min(solo.count, at + Int(0.03 * sampleRate)) { peak = max(peak, abs(solo.left[i] + solo.right[i]) / 2) }
+        peaks.append(Double(peak))
+    }
+    // The sampler's gain is the velocity squared: the strength heard, as a velocity, with the
+    // voice's middle note left where it was played.
+    let middlePeak = peaks.sorted()[peaks.count / 2]
+    let middleVelocity = Double(felt.map { part.notes[$0].velocity }.sorted()[felt.count / 2])
+    for (order, index) in felt.enumerated() {
+        var beat = Double(frames[order] - loopFrames) / Double(beatFrames)
+        if beat < 0 { beat += Double(loopBeats) }
+        if beat >= Double(loopBeats) { beat -= Double(loopBeats) }
+        part.notes[index].heard = beat
+        part.notes[index].heardVelocity = min(127, max(1, Int((middleVelocity * (peaks[order] / max(middlePeak, 1e-9)).squareRoot()).rounded())))
+    }
+    // The attacks found without the score, over one pass: each is a felt note's.
+    let found = attacks(sharp, in: loopFrames ..< 2 * loopFrames, floor: tops.sorted()[tops.count / 2] / 4)
+    var errors: [Double] = []
+    for frame in found {
+        let nearest = frames.map { min(abs($0 - frame), abs($0 - loopFrames - frame), abs($0 + loopFrames - frame)) }.min() ?? Int.max
+        let error = Double(nearest) / sampleRate
+        if error > 0.1 { fail("\(part.name): an attack at beat \(fmt(Double(frame - loopFrames) / Double(beatFrames), 3)) has no note for the haptics") }
+        errors.append(error * 1000)
+    }
+    errors.sort()
+    return (errors.isEmpty ? 0 : errors[errors.count / 2], errors.last ?? 0, found.count, kept, errors.filter { $0 > feltTolerance * 1000 }.count)
 }
 
 // MARK: - Rendering with sfizz
@@ -1652,12 +1808,13 @@ struct ScoreFile: Codable {
 func noteData(_ part: Part, loop: Bool) -> [ScoreFile.NoteData] {
     part.notes.filter { !$0.texture }.map { note in
         // `settle` put every onset and length on a tick.
-        let onset = Int((note.beat * Double(ppq)).rounded())
+        // A felt note is exported where and as hard as it is heard ("As heard").
+        let onset = Int(((note.heard ?? note.beat) * Double(ppq)).rounded()) % (loop ? loopBeats * ppq : Int.max)
         let length = Int((note.length * Double(ppq)).rounded())
         let onsetSamples = Int((Double(onset) * framesPerTick).rounded())
         let lengthSamples = Int((Double(length) * framesPerTick).rounded())
         return ScoreFile.NoteData(
-            instrument: part.instrument, pitch: note.pitch, drum: note.drum, velocity: note.velocity,
+            instrument: part.instrument, pitch: note.pitch, drum: note.drum, velocity: note.heardVelocity ?? note.velocity,
             onsetBeats: Double(onset) / Double(ppq), lengthBeats: Double(length) / Double(ppq),
             onsetSamples: onsetSamples, lengthSamples: lengthSamples,
             wraps: loop && onsetSamples + lengthSamples > loopFrames ? true : nil
@@ -1837,6 +1994,42 @@ func check(_ directory: URL) -> Bool {
         if worstEnding.0 > limit { miss("the worst case at the ending is over \(fmt(truePeakLimitDB)) dBTP") }
     }
 
+    // The haptics follow the bass's notes: they must be where the shipped stem's attacks are
+    // heard, and the stem must hold no attack without a note. (The brush taps share their stem
+    // with the shaker, so they are held in the render, on their own.)
+    if let bass = score.stems.first(where: { $0.name == "bass" }) {
+        let whole = readAudio(directory.appendingPathComponent(bass.file))
+        let sharp = sharpness(whole)
+        let window = Int(0.03 * sampleRate)
+        var errors: [Double] = []
+        var times: [Int] = [], tops: [Float] = []
+        for note in bass.notes {
+            // The file holds half a second of the loop on each side, so no window leaves it.
+            let at = bass.loopStart + note.onsetSamples
+            times.append(at)
+            guard at - window >= 0, at + window < sharp.count else { miss("bass: a note outside the stem"); continue }
+            tops.append(sharp[at - window ..< at + window].max() ?? 0)
+            let error = Double(abs(attackPeak(sharp, in: at - window ..< at + window) - at)) / sampleRate
+            errors.append(error * 1000)
+        }
+        let found = tops.isEmpty ? [] : attacks(sharp, in: bass.loopStart ..< bass.loopStart + score.loopFrames, floor: tops.sorted()[tops.count / 2] / 4)
+        for frame in found {
+            let nearest = times.map { min(abs($0 - frame), abs($0 - score.loopFrames - frame), abs($0 + score.loopFrames - frame)) }.min() ?? Int.max
+            if Double(nearest) / sampleRate > 0.1 { miss("bass: an attack at beat \(fmt(Double(frame - bass.loopStart) / Double(score.beatFrames), 3)) of the stem has no note") }
+        }
+        // In the finished stem a soft note sits in the ring of the one before, the room and the
+        // player's noises, so its own peak cannot always be told apart. The whole is held: most
+        // notes on their attack and the middle one within 2 ms. A score that is not this audio's
+        // (a late stem, grid times) fails. Each note alone is held in the render.
+        errors.sort()
+        if !errors.isEmpty {
+            let close = errors.filter { $0 <= feltTolerance * 1000 }.count
+            print("Felt notes against the shipped bass stem: \(close) of \(errors.count) within \(Int(feltTolerance * 1000)) ms of an attack's peak, "
+                + "median \(fmt(errors[errors.count / 2], 2)) ms; \(found.count) attacks found without the score, none without a note")
+            if errors[errors.count / 2] > 2 || close * 3 < errors.count * 2 { miss("the bass's notes are not where the stem's attacks are") }
+        }
+    }
+
     for name in ["score.json", "NOTICE.txt"] {
         let size = (try? FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent(name).path)[.size] as? Int) ?? 0
         if size == 0 { miss("\(name) is missing") }
@@ -1954,11 +2147,29 @@ func render(samples: String, to directory: URL) {
     print("Room: \(roomName), \(fmt(Double(room.count) / sampleRate, 2)) s")
 
     // Stems: three passes in a row; the middle one is the loop, with the first one's tails in it.
-    let parts = [guitarPart(), bassPart(), brushesPart(), rhodesPart(), vibesPart()]
+    var parts = [guitarPart(), bassPart(), brushesPart(), rhodesPart(), vibesPart()]
     var loops: [Audio] = []
+    var feltReport: [String] = []
     print("Rendering stems:")
-    for part in parts {
-        let played = triggers(for: part, tools)
+    for index in parts.indices {
+        let played = triggers(for: parts[index], tools)
+        // The notes the haptics follow, alone (the very same samples): where each is heard.
+        let felt = played.filter { trigger in trigger.note.map { isFelt(parts[index].notes[$0], in: parts[index].name) } ?? false }
+        if !felt.isEmpty {
+            let solo = play(felt, name: parts[index].name + "-felt", passes: 3, passBeats: loopBeats, tailBeats: 8, tools)
+            let errors = hear(&parts[index], in: solo)
+            let notes = parts[index].notes.filter { $0.heard != nil }
+            let late = notes.map { note -> Double in
+                var beats = note.heard! - note.beat
+                if beats > Double(loopBeats) / 2 { beats -= Double(loopBeats) }
+                if beats < -Double(loopBeats) / 2 { beats += Double(loopBeats) }
+                return beats / msBeats
+            }.sorted()
+            feltReport.append("  \(parts[index].name): \(notes.count) felt notes, each at its attack's peak: \(fmt(late[late.count / 2])) ms after the note-on at the median "
+                + "(\(fmt(late.first!)) to \(fmt(late.last!))), \(errors.kept) with no climb of their own left on their note-on; "
+                + "\(errors.found) attacks found without the score, every one a felt note, \(fmt(errors.median, 2)) ms from the note's time at the median, \(fmt(errors.max, 2)) at most (\(errors.apart) over \(Int(feltTolerance * 1000)) ms)")
+        }
+        let part = parts[index]
         let dry = play(played, name: part.name, passes: 3, passBeats: loopBeats, tailBeats: 8, tools)
         let (wet, reduction) = master(dry.slice(0 ..< 3 * loopFrames), polishes[part.name]!, room: room)
         var loop = wet.slice(loopFrames ..< 2 * loopFrames)
@@ -1984,6 +2195,9 @@ func render(samples: String, to directory: URL) {
         print("  \(part.name): \(part.notes.filter { !$0.texture }.count) notes, \(played.count) samples played, glue \(fmt(reduction)) dB at most, \(note)")
         loops.append(loop)
     }
+
+    print("Felt notes, as heard:")
+    for line in feltReport { print(line) }
 
     // Balance: each stem to its place, then everything so the full band lands on the target.
     var balanced: [Audio] = []

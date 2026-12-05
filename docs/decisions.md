@@ -7482,7 +7482,21 @@ numbers: `docs/research/intro-sound.md` §9 and §11.
   page), a real nylon guitar sampled at nearly every semitone, with one velocity and no noises;
   the noises come from Shinyguitar. If the owner downloads the Freesound pack, the guitar's
   sampler is one function in `scripts/soundtrack.swift`.
-- **Credits.** Settings > About > Intro Music shows `Soundtrack/NOTICE.txt`: every library above
-  and "GuitarSet (Xi et al.), CC BY 4.0". The MuseScore_General notice is gone with the soundfont.
+- **Credits (owner: "remember to update credits").** Settings > About > Intro Music is now a
+  list of rows, not a text file: Guitar (Spanish Classical Guitar, FreePats · CC0 1.0), Guitar
+  Hand Noises (Shinyguitar, Karoryfer Samples · CC0 1.0), Bass (Sneakybass, Karoryfer Samples ·
+  CC0 1.0), Brushes (Swirly Drums, Karoryfer Samples · CC0 1.0), Shaker and Vibraphone (VCSL,
+  Versilian Studios · CC0 1.0), Rhodes (jRhodes3d by Jeff Learman · CC BY 4.0), Room (IM
+  Reverbs, Voxengo · free to use), Timing (GuitarSet by Xi, Bittner, Pauwels, Ye and Bello ·
+  CC BY 4.0). Each row opens its source's page, in the Source Code row's style. CC0 sources are
+  credited as a courtesy; the two CC BY ones because they ask. Nothing is credited that is not in
+  the recording: sfizz is a tool, and the MuseScore_General notice went with the soundfont. The
+  same list ships as `Soundtrack/NOTICE.txt`; a test keeps the two the same.
 - **Nothing is left to the sampler's chance.** Which take, which fret, how bright and how far
   into the attack are drawn from a seed in the script, so a render repeats.
+- **Felt notes are exported as heard (lead, after the owner felt the haptics off the beat).** For
+  the bass's notes and the brush taps, `score.json`'s onset is the attack's peak measured in the
+  rendered audio, and its velocity the strength heard there; same fields, no schema change. The
+  bass's pluck now lands on its note (its samples were lined up by the finger's touch, up to
+  60 ms early). The render fails when an attack has no note; the numbers are in
+  `docs/research/intro-sound.md` §11.

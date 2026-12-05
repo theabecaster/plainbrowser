@@ -8,7 +8,8 @@ public nonisolated struct AboutInfo: Sendable {
         /// Where the text is. Found only when the document is opened, off the main thread.
         public enum Source: Sendable, Hashable {
             case file(URL)
-            /// The notice that ships with the intro's music (the Soundtrack module's resources).
+            /// The intro music's credits: `introMusicCredits`, shown as rows. The same list ships
+            /// as text with the clips (the Soundtrack module's NOTICE.txt).
             case introMusic
         }
 
@@ -26,6 +27,39 @@ public nonisolated struct AboutInfo: Sendable {
             self.source = source
         }
     }
+
+    /// One source of the intro's recording: what it is in the music, where it comes from, its
+    /// license, and the page that says so.
+    public struct Credit: Sendable, Hashable, Identifiable {
+        public var part: String
+        public var source: String
+        public var license: String
+        public var url: URL
+        public var id: String { part }
+    }
+
+    /// Everything the intro's music was recorded from, and nothing else: every instrument's
+    /// sample library (CC0 ones too, as a courtesy), the room, and the measurements that time
+    /// the guitar. jRhodes3d and GuitarSet are CC BY 4.0 and ask for this credit.
+    /// `docs/research/intro-sound.md` §9.
+    public static let introMusicCredits: [Credit] = [
+        Credit(part: "Guitar", source: "Spanish Classical Guitar, FreePats", license: "CC0 1.0",
+               url: URL(string: "https://freepats.zenvoid.org/Guitar/acoustic-guitar.html")!),
+        Credit(part: "Guitar Hand Noises", source: "Shinyguitar, Karoryfer Samples", license: "CC0 1.0",
+               url: URL(string: "https://github.com/sfzinstruments/karoryfer.shinyguitar")!),
+        Credit(part: "Bass", source: "Sneakybass, Karoryfer Samples", license: "CC0 1.0",
+               url: URL(string: "https://github.com/sfzinstruments/karoryfer.sneakybass")!),
+        Credit(part: "Brushes", source: "Swirly Drums, Karoryfer Samples", license: "CC0 1.0",
+               url: URL(string: "https://github.com/sfzinstruments/karoryfer.swirly-drums")!),
+        Credit(part: "Shaker and Vibraphone", source: "VCSL, Versilian Studios", license: "CC0 1.0",
+               url: URL(string: "https://github.com/sgossner/VCSL")!),
+        Credit(part: "Rhodes", source: "jRhodes3d by Jeff Learman", license: "CC BY 4.0",
+               url: URL(string: "https://github.com/sfzinstruments/jlearman.jRhodes3d")!),
+        Credit(part: "Room", source: "IM Reverbs, Voxengo", license: "free to use",
+               url: URL(string: "https://www.voxengo.com/impulses/")!),
+        Credit(part: "Timing", source: "GuitarSet by Xi, Bittner, Pauwels, Ye and Bello", license: "CC BY 4.0",
+               url: URL(string: "https://zenodo.org/records/3371780")!),
+    ]
 
     public var name: String
     public var version: String
@@ -55,8 +89,7 @@ public nonisolated struct AboutInfo: Sendable {
         )
     }
 
-    /// Credits for what Plain bundles: the intro music's sample libraries (CC0, and one CC BY),
-    /// its room, and GuitarSet (CC BY 4.0), whose measurements time the guitar.
+    /// Credits for what Plain bundles: the sources of the intro's music (`introMusicCredits`).
     static var credits: [Document] {
         [Document(title: "Intro Music", source: .introMusic)]
     }

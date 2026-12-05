@@ -17,15 +17,14 @@ Brushes: Swirly Drums, Karoryfer Samples. CC0 1.0.
   https://github.com/sfzinstruments/karoryfer.swirly-drums
 Shaker and vibraphone: Versilian Community Sample Library, Versilian Studios (Sam Gossner). CC0 1.0.
   https://github.com/sgossner/VCSL
-Electric piano: jRhodes3d, Jeff Learman (a 1977 Rhodes Mark I Stage 73). Samples CC BY;
-  music made with them CC0.
+Rhodes: samples from jRhodes3d by Jeff Learman (a 1977 Rhodes Mark I Stage 73). CC BY 4.0.
   https://github.com/sfzinstruments/jlearman.jRhodes3d
 
 Room
 ----
 
-Impulse response "Small Drum Room" from IM Reverbs, Voxengo (Aleksey Vaneev). Free for any
-use, commercial included.
+Impulse response "Small Drum Room" from IM Reverbs, Voxengo (Aleksey Vaneev). Free to use,
+commercial use included.
   https://www.voxengo.com/impulses/
 
 Timing
@@ -35,8 +34,3 @@ The guitar's timing (how the fingers and the thumb land in the bar) follows meas
 bossa nova comping in GuitarSet: Q. Xi, R. Bittner, J. Pauwels, X. Ye, J. P. Bello,
 "GuitarSet: A Dataset for Guitar Transcription", ISMIR 2018. CC BY 4.0.
   https://zenodo.org/records/3371780
-
-Tools
------
-
-Rendered with sfizz (BSD 2-Clause, https://github.com/sfztools/sfizz). Not included in Plain.

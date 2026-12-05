@@ -117,19 +117,22 @@ struct MessagesConversation: View {
         .accessibilityHidden(true)
     }
 
+    /// Drawn with the conversation's own tokens (`MessagesDesign`), so the promise looks like
+    /// the product: the user's bubble in ink, the friend's a paper card with its hairline.
     private func bubble(_ text: String, mine: Bool) -> some View {
-        Text(text)
+        let insets = ChatMetrics.bubbleInsets
+        return Text(text)
             .font(.body)
-            .foregroundStyle(mine ? Color.white : IntroStyle.text)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
+            .foregroundStyle(Color(uiColor: mine ? MessagesDesign.ownText : MessagesDesign.theirText))
+            .padding(.horizontal, insets.left)
+            .padding(.vertical, insets.top)
             .background {
-                let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+                let shape = RoundedRectangle(cornerRadius: MessagesDesign.bubbleRadius, style: .continuous)
                 if mine {
-                    shape.fill(IntroStyle.action)
+                    shape.fill(Color(uiColor: MessagesDesign.ownBubble))
                 } else {
-                    shape.fill(Color(uiColor: IntroPaper.sheet))
-                        .overlay { shape.strokeBorder(IntroStyle.text.opacity(0.12), lineWidth: 1) }
+                    shape.fill(Color(uiColor: MessagesDesign.theirBubble))
+                        .overlay { shape.strokeBorder(Color(uiColor: Palette.paperHairline), lineWidth: 0.5) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
@@ -188,6 +191,9 @@ struct MessagesButtons: View {
         ZStack {
             Label(title, systemImage: symbol)
                 .font(.headline)
+                // Wraps at the large sizes rather than cut to "Use a Pass…".
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .opacity(model.messagesPending == method ? 0 : 1)
             if model.messagesPending == method {
                 ProgressView().tint(color)
@@ -203,9 +209,12 @@ struct MessagesButtons: View {
 #if os(iOS)
 /// Apple's "Continue with Apple" button (`ASAuthorizationAppleIDButton`), as a plain control: the
 /// tap goes to the step, and Passport makes the request. Its style follows light and dark; a
-/// spinner covers it while the trip is out.
-private struct AppleContinueButton: UIViewRepresentable {
+/// spinner covers it while the trip is out. The Passport's offer uses the same control, so the
+/// two ways in look the same wherever they are offered.
+struct AppleContinueButton: UIViewRepresentable {
     let busy: Bool
+    /// The button's identifier (UI tests): the intro's by default.
+    var identifier = "introMessagesApple"
     let action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
@@ -247,7 +256,7 @@ private struct AppleContinueButton: UIViewRepresentable {
         button.cornerRadius = 100
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addTarget(context.coordinator, action: #selector(Coordinator.tapped), for: .touchUpInside)
-        button.accessibilityIdentifier = "introMessagesApple"
+        button.accessibilityIdentifier = identifier
         host.insertSubview(button, at: 0)
         NSLayoutConstraint.activate([
             button.leadingAnchor.constraint(equalTo: host.leadingAnchor),

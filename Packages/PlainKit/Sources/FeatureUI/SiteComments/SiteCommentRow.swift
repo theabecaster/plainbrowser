@@ -45,6 +45,8 @@ struct SiteCommentRow: View {
         // Opened from a card in Messages: the comment's ground holds the accent, then lets go.
         .background(Style.accent.opacity(isHighlighted ? SiteCommentsChoices.sharedTintOpacity : 0))
         .contentShape(Rectangle())
+        // One piece when the list moves it: the heart and the menu keep their place in the row.
+        .geometryGroup()
         .contextMenu { if hasMenu { menuItems } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("siteComment")

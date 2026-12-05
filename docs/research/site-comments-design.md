@@ -146,3 +146,32 @@ Simulators (the physical Duo was not available), iOS 27.2, 2026-12-04. Kept for 
 
 ## Reviews
 
+
+Codex, 2026-12-04. Findings fixed in this branch unless marked.
+
+- **Code, one round:** 12 blocking, 8 polish. Fixed: a failed delete rolls back only its own
+  comment; like taps that race; tasks that outlived the sheet; a report's token; Try Again
+  keeps the comment's id; the reply cursor and the replies posted here; one request per
+  sub-thread; sign-in resumes the action; each link as a VoiceOver action; the entry's stand-in
+  predicate; More Comments; the test file under `#if DEBUG`. Left for phase 1b (they need the
+  real client and shell): the shared link-opening entry point with Back, `ControlRules`,
+  the shared link parser and the link menu, signposts and the `commentsSheetMs` budget,
+  VoiceOver focus after a delete, the haptics inventory's rows.
+- **Design, round 1** (stills): 6 blocking. The browser's keyboard stayed up behind the sheet
+  and its menus; the card lost its kind and cut the host at accessibility sizes; Try Again's
+  white label on the pale night accent; Post still lit during a limit; Reduce Motion still
+  moved rows. One was not a defect: the menu at accessibility sizes is the system's and scrolls.
+- **Design, round 2** (stills and strips): 4 blocking. Three were captures that did not show
+  their motion (the opening, a parent's delete, a reply); recaptured. A long comment opened
+  from a card started above the header at accessibility sizes; it now starts under it.
+  Polish left as specified: Post stays lit beside Try Again after a network failure (both send
+  the same comment).
+- **Design, round 3** (stills and strips, the last allowed): 3 blocking, all changed after it
+  and read by the lane, not sent to Codex a fourth time. A shared reply was under the composer
+  at accessibility sizes (the list now goes to the reply itself there, to its parent
+  elsewhere); the rows rising over a deleted row crossed its words for three frames (a row
+  that goes now lets go of its ink in `Motion.stepFadeOut`, and each row moves as one piece);
+  the expand strip did not show the expansion (recaptured).
+
+Release: `xcodebuild -configuration Release` for the simulator builds; the app's binaries hold
+no `SiteComment`, `PlainDesign` or `DesignPrototypes` symbol and none of the prototype's strings.

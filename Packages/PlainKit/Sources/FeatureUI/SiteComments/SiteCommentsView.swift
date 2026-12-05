@@ -17,6 +17,7 @@ public struct SiteCommentsView: View {
     private let onFieldFocus: () -> Void
     @FocusState private var fieldFocused: Bool
     @State private var sheetHeight: CGFloat = 600
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     public init(model: SiteCommentsModel, onFieldFocus: @escaping () -> Void = {}) {
         self.model = model
@@ -145,7 +146,8 @@ public struct SiteCommentsView: View {
                 guard let target = model.scrollTarget else { return }
                 // One turn, so the rows the target names are in the list.
                 await Task.yield()
-                withAnimation(SiteCommentsMotion.reflow) { proxy.scrollTo(target.id, anchor: target.atTop ? .top : .center) }
+                let id = typeSize.isAccessibilitySize ? target.reply ?? target.id : target.id
+                withAnimation(SiteCommentsMotion.reflow) { proxy.scrollTo(id, anchor: target.atTop ? .top : .center) }
             }
         }
     }
@@ -306,7 +308,10 @@ private struct SiteCommentsCrossfade: UIViewRepresentable {
 
 extension AnyTransition {
     static var siteCommentsReveal: AnyTransition {
-        .modifier(active: SiteCommentsReveal(shown: 0), identity: SiteCommentsReveal(shown: 1))
+        let reveal = AnyTransition.modifier(active: SiteCommentsReveal(shown: 0), identity: SiteCommentsReveal(shown: 1))
+        // A row that goes also lets go of its ink at once (`Motion.stepFadeOut`), so the rows
+        // rising over its place never cross its words.
+        return .asymmetric(insertion: reveal, removal: reveal.combined(with: .opacity.animation(.easeOut(duration: Motion.stepFadeOut))))
     }
 }
 

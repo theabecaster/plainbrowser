@@ -109,8 +109,10 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     public private(set) var showsGoneNotice = false
     /// Bumped with the comment the list should scroll to (a new post, the shared comment):
     /// `atTop` puts it at the list's top (a comment opened from a card: its first line is never
-    /// above the header, however long it is), else it is brought to the middle.
-    public private(set) var scrollTarget: (id: UUID, atTop: Bool, request: Int)?
+    /// above the header, however long it is), else it is brought to the middle. `reply` is the
+    /// shared reply under that comment: where the parent alone fills the sheet (the accessibility
+    /// sizes), the list goes to the reply itself.
+    public private(set) var scrollTarget: (id: UUID, atTop: Bool, request: Int, reply: UUID?)?
     public var reporting: SiteComment?
 
     @ObservationIgnored public var onDone: () -> Void = {}
@@ -352,7 +354,7 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
             }
         }
         // A shared reply shows with its parent: the parent at the top, the reply right under it.
-        if let (thread, reply) = position(of: id) { scroll(to: reply == nil ? id : threads[thread].id, atTop: true) }
+        if let (thread, reply) = position(of: id) { scroll(to: reply == nil ? id : threads[thread].id, atTop: true, reply: reply == nil ? nil : id) }
         highlighted = id
         run { [weak self, tintHold] in
             try? await Task.sleep(for: tintHold)
@@ -714,8 +716,8 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     }
 
     /// Brings a comment into view.
-    public func scroll(to id: UUID, atTop: Bool = false) {
-        scrollTarget = (id, atTop, (scrollTarget?.request ?? 0) + 1)
+    public func scroll(to id: UUID, atTop: Bool = false, reply: UUID? = nil) {
+        scrollTarget = (id, atTop, (scrollTarget?.request ?? 0) + 1, reply)
     }
 
     /// One line over the list's foot for `FixedChoices.toastDuration`; a newer one replaces it.

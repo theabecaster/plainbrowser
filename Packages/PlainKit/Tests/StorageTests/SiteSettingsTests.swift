@@ -60,6 +60,17 @@ import Testing
         #expect(try await database.blockingAllowList() == ["b.example"])
     }
 
+    @Test func openedBlockedPagesSaveWhole() async throws {
+        let database = try AppDatabase.inMemory()
+        #expect(try await database.openedBlockedPages().isEmpty)
+        try await database.saveOpenedBlockedPages(["a.example", "b.example"])
+        #expect(try await database.openedBlockedPages() == ["a.example", "b.example"])
+        try await database.saveOpenedBlockedPages([])
+        #expect(try await database.openedBlockedPages().isEmpty)
+        // Kept apart from the browser settings in the same table.
+        #expect(try await database.settings() == .defaults)
+    }
+
     @Test func sitePageAppearancesAreRemembered() async throws {
         let database = try AppDatabase.inMemory()
         #expect(try await database.sitePageAppearances().isEmpty)

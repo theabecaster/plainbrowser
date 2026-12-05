@@ -3,6 +3,7 @@ package protocol
 import (
 	"crypto/ed25519"
 	"crypto/sha256"
+	"errors"
 
 	"plainbrowser.com/server/internal/ids"
 )
@@ -22,7 +23,11 @@ type Prekey struct {
 
 const prekeyLabel = "plain.prekey.v1"
 
-// ParsePrekey parses PK strictly; the window must be exactly 7 days.
+// ErrBadWindow is a well-formed prekey whose window is not exactly 7 days.
+var ErrBadWindow = errors.New("protocol: prekey window is not 7 days")
+
+// ParsePrekey parses PK strictly; the window must be exactly 7 days
+// (ErrBadWindow otherwise).
 func ParsePrekey(pk []byte) (*Prekey, error) {
 	r := &reader{b: pk}
 	r.label(prekeyLabel)
@@ -36,8 +41,11 @@ func ParsePrekey(pk []byte) (*Prekey, error) {
 	if err := r.done(); err != nil {
 		return nil, err
 	}
-	if p.ListVersion < 1 || p.NotBefore > MaxTime || p.NotAfter > MaxTime || p.NotAfter != p.NotBefore+PrekeyWindow {
+	if p.ListVersion < 1 || p.NotBefore > MaxTime || p.NotAfter > MaxTime {
 		return nil, ErrMalformed
+	}
+	if p.NotAfter != p.NotBefore+PrekeyWindow {
+		return nil, ErrBadWindow
 	}
 	return p, nil
 }

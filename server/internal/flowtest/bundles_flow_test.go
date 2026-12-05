@@ -284,14 +284,14 @@ func TestBundles(t *testing.T) {
 	}
 	d = msg()
 	d.Excluded = []ids.ID{ana.account}
-	refused("the sender excluded", d, atok, 400, "malformed")
+	refused("the sender excluded", d, atok, 409, "devices_changed")
 	d = msg()
 	d.Excluded = []ids.ID{cat.account}
-	refused("a non-member excluded", d, atok, 400, "malformed")
+	refused("a non-member excluded", d, atok, 409, "devices_changed")
 	d = msg()
 	d.Envelopes = append(d.Envelopes, protocol.Envelope{Device: cd.id, Prekey: e.targets(ctok, cat.account)[0].prekey,
 		Class: protocol.ClassMessage, Notify: protocol.NotifyNormal, CT: make([]byte, 528)})
-	refused("a device of a non-member", d, atok, 400, "malformed")
+	refused("a device of a non-member", d, atok, 409, "devices_changed")
 	// Excluding the other member: only the sender's own devices.
 	d = e.newDraft(ana.account, conv, 1, hash, protocol.ClassMessage, protocol.NotifyNormal, e.targets(atok, ana.account))
 	d.Excluded = []ids.ID{ben.account}
@@ -332,7 +332,7 @@ func TestBundles(t *testing.T) {
 	e.want(send(big, atok), 200, "")
 	// A self bundle goes to the sender's own devices only.
 	self := e.newDraft(ana.account, conv, 1, hash, protocol.ClassSelf, protocol.NotifyNone, e.targets(atok, ben.account))
-	refused("self to another account", self, atok, 400, "malformed")
+	refused("self to another account", self, atok, 409, "devices_changed")
 	// After 24 hours the message can no longer be retracted.
 	e.clock.Advance(25 * time.Hour)
 	refused("retract after 24 hours", ctl(protocol.NotifyRetract, 2), atok, 400, "bad_retract")
@@ -480,6 +480,15 @@ func TestGroupCommits(t *testing.T) {
 		t.Fatalf("the removed member's rows: %v", rows)
 	}
 	e.want(e.call("GET", "/v1/conversations/"+conv.String(), btok, nil), 404, "not_found")
+	// The removed member still reads the chain through its removal, and no
+	// further; it gets no commits from commit errors.
+	r = e.want(e.call("GET", "/v1/conversations/"+conv.String()+"/commits", btok, nil), 200, "")
+	if cs := r.Body["commits"].([]any); len(cs) != 3 || r.Body["membership_version"] != float64(3) {
+		t.Fatalf("a removed member's chain: %v", r.Body)
+	}
+	body, _ = e.signCommit(bd, &protocol.Commit{Conversation: conv, Kind: protocol.KindGroup, Op: protocol.OpLeave, PredVersion: 1,
+		PredHash: h1, ActorAccount: ben.account, Targets: []ids.ID{ben.account}, Members: members(admin(ana.account))})
+	e.want(e.call("POST", path, btok, body), 404, "not_found")
 	// The only admin leaves: the lowest remaining id becomes admin.
 	body, _ = e.signCommit(ad, &protocol.Commit{Conversation: conv, Kind: protocol.KindGroup, Op: protocol.OpLeave, PredVersion: 3,
 		PredHash: h3, ActorAccount: ana.account, Targets: []ids.ID{ana.account}, Members: members(admin(cat.account))})
@@ -500,6 +509,17 @@ func TestGroupCommits(t *testing.T) {
 		t.Fatalf("%v", r.Body)
 	}
 	e.want(e.call("GET", "/v1/conversations/"+conv.String()+"/commits?limit=101", ctok, nil), 400, "malformed")
+	r = e.want(e.call("GET", "/v1/conversations/"+conv.String()+"/commits", btok, nil), 200, "")
+	if cs := r.Body["commits"].([]any); len(cs) != 3 {
+		t.Fatalf("a removed member reads %d commits after later ones", len(cs))
+	}
+	// An account that was never a member learns nothing, not even exists.
+	dan, _, dtok := e.signUp("dan")
+	dd := dan.first(dtok)
+	body, _ = e.signCommit(dd, &protocol.Commit{Conversation: conv, Kind: protocol.KindGroup, Op: protocol.OpCreate,
+		ActorAccount: dan.account, Members: members(admin(dan.account))})
+	e.want(e.call("POST", path, dtok, body), 404, "not_found")
+	e.want(e.call("GET", "/v1/conversations/"+conv.String()+"/commits", dtok, nil), 404, "not_found")
 }
 
 // Golden: docs/messages-fixtures/bundle-request.json through POST

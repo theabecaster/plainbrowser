@@ -27,3 +27,12 @@ CREATE TABLE sent_bundles (
 );
 CREATE INDEX sent_bundles_accepted ON sent_bundles (accepted_at);
 CREATE INDEX sent_bundles_seq ON sent_bundles (conversation_id, seq);
+
+-- An account a commit removed, or that left: it may read the commit chain
+-- through the commit that took it out.
+CREATE TABLE former_members (
+    conversation_id uuid NOT NULL REFERENCES conversations (id),
+    account_id      uuid NOT NULL,
+    through_version bigint NOT NULL,
+    PRIMARY KEY (conversation_id, account_id)
+);

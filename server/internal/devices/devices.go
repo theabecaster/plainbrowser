@@ -7,7 +7,9 @@ package devices
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -101,10 +103,18 @@ type identity struct {
 
 // lockIdentity takes lock 3 on the account's identity row: FOR UPDATE to
 // publish, FOR SHARE to read lists and dormancy. nil: no identity yet.
+//
+// An account without an identity yet has no row to lock, so lock 3 is, for
+// every account, an advisory lock on its id first (shared to read,
+// exclusive to publish), then the row. That serializes a first enrollment
+// with a commit that adds the account to a conversation.
 func lockIdentity(ctx context.Context, tx pgx.Tx, account ids.ID, forUpdate bool) (*identity, error) {
-	mode := " FOR SHARE"
+	mode, gate := " FOR SHARE", `SELECT pg_advisory_xact_lock_shared($1)`
 	if forUpdate {
-		mode = " FOR UPDATE"
+		mode, gate = " FOR UPDATE", `SELECT pg_advisory_xact_lock($1)`
+	}
+	if _, err := tx.Exec(ctx, gate, identityGate(account)); err != nil {
+		return nil, err
 	}
 	var id identity
 	var version int64
@@ -115,6 +125,12 @@ func lockIdentity(ctx context.Context, tx pgx.Tx, account ids.ID, forUpdate bool
 	}
 	id.Version = uint64(version)
 	return &id, err
+}
+
+// identityGate is the advisory lock key of an account's lock 3.
+func identityGate(account ids.ID) int64 {
+	h := sha256.Sum256(append([]byte("plain.identity\x00"), account[:]...))
+	return int64(binary.BigEndian.Uint64(h[:8]))
 }
 
 func currentList(ctx context.Context, q db.Querier, account ids.ID, version uint64) (dl, sig []byte, err error) {
@@ -326,6 +342,23 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 		}
 	}
 
+	// The whole lock set of the change, once and in order: lock 4 on the
+	// removed devices' prekeys, then lock 5 on every queue it touches (the
+	// removed devices' and the audience's), sorted together.
+	audience, err := s.audienceOf(ctx, tx, account)
+	if err != nil {
+		return 0, err
+	}
+	if len(removed) > 0 {
+		sorted := append([]ids.ID(nil), removed...)
+		sortIDs(sorted)
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM prekeys WHERE device_id = ANY($1) ORDER BY device_id, prekey_id FOR UPDATE`, sorted); err != nil {
+			return 0, err
+		}
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, audience); err != nil {
+		return 0, err
+	}
 	// The change. Removed devices are revoked at once: sessions, push
 	// tokens, prekeys and queue rows.
 	if err := s.endDevices(ctx, tx, removed, "removed_at", now); err != nil {
@@ -407,10 +440,6 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 	}
 	// The list reaches the account's own remaining devices and every device
 	// of every account that shares a conversation with it.
-	audience, err := s.audienceOf(ctx, tx, account)
-	if err != nil {
-		return 0, err
-	}
 	// Not the device that published it: it holds the list already.
 	self := p.deviceID
 	if p.kind == publishUpdate {
@@ -538,6 +567,9 @@ func (s *Service) storePrekeys(ctx context.Context, tx pgx.Tx, account ids.ID, d
 	}
 	for _, sp := range prekeys {
 		pk, err := protocol.ParsePrekey(sp.PK)
+		if errors.Is(err, protocol.ErrBadWindow) {
+			return 0, errBadWindow
+		}
 		if err != nil {
 			return 0, httpx.ErrMalformed
 		}
@@ -717,16 +749,31 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 func (s *Service) RetirePrekeys(ctx context.Context) error {
 	now := s.now()
 	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		// Lock 4, then read each device's last_q as the watermark. A bundle
-		// holds FOR SHARE on the prekeys it seals to until it commits, so
-		// every envelope sealed to a prekey has a number ≤ its watermark.
-		_, err := tx.Exec(ctx, `WITH due AS (
-				SELECT device_id, prekey_id FROM prekeys
-				WHERE retired_at IS NULL AND not_after + 600000 <= $1
-				ORDER BY device_id, prekey_id FOR UPDATE)
-			UPDATE prekeys p SET retired_at = $2,
+		// Lock 4 in its own statement. A bundle holds FOR SHARE on the
+		// prekeys it seals to until it commits, so this waits for it; the
+		// next statement then reads each device's last_q in a fresh
+		// snapshot, after that bundle's queue numbers are committed. Every
+		// envelope sealed to a prekey so has a number ≤ its watermark.
+		rows, err := tx.Query(ctx, `SELECT device_id, prekey_id FROM prekeys
+			WHERE retired_at IS NULL AND not_after + 600000 <= $1
+			ORDER BY device_id, prekey_id FOR UPDATE`, now.UnixMilli())
+		if err != nil {
+			return err
+		}
+		var devs []ids.ID
+		var pks [][]byte
+		var d ids.ID
+		var pk []byte
+		if _, err := pgx.ForEachRow(rows, []any{&d, &pk}, func() error {
+			devs, pks = append(devs, d), append(pks, append([]byte(nil), pk...))
+			return nil
+		}); err != nil || len(devs) == 0 {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE prekeys p SET retired_at = $3,
 				watermark = coalesce((SELECT last_q FROM device_queues q WHERE q.device_id = p.device_id), 0)
-			FROM due WHERE p.device_id = due.device_id AND p.prekey_id = due.prekey_id`, now.UnixMilli(), now)
+			FROM unnest($1::uuid[], $2::bytea[]) AS due(device_id, prekey_id)
+			WHERE p.device_id = due.device_id AND p.prekey_id = due.prekey_id AND p.retired_at IS NULL`, devs, pks, now)
 		return err
 	})
 }

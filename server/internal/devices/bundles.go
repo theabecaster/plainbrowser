@@ -69,8 +69,9 @@ type bundle struct {
 	retract *uint64
 }
 
-// parseBundle runs checks 1 to 3 of wire §5: shape, hash, client id time.
-func parseBundle(w *wireBundle, now time.Time) (*bundle, error) {
+// parseBundle runs checks 1 and 2 of wire §5: shape and hash. checkTime
+// is check 3.
+func parseBundle(w *wireBundle) (*bundle, error) {
 	// 1. Shape.
 	if len(w.Envelopes) < 1 || len(w.Envelopes) > protocol.MaxEnvelopes || len(w.MembershipHash) != 32 ||
 		len(w.Hash) != 32 || len(w.Excluded) > protocol.MaxMembers || w.MembershipVersion < 1 || w.MembershipVersion > httpx.MaxSafeInt {
@@ -130,18 +131,36 @@ func parseBundle(w *wireBundle, now time.Time) (*bundle, error) {
 	if string(b.hash[:]) != string(w.Hash) {
 		return nil, errHashMismatch
 	}
-	// 3. client_id: a UUIDv7 at most 10 minutes ahead and 30 days behind.
-	at, ok := b.ClientID.V7Time()
-	if !ok {
+	if _, ok := b.ClientID.V7Time(); !ok {
 		return nil, httpx.ErrMalformed
 	}
+	return b, nil
+}
+
+// checkTime is check 3: client_id is a UUIDv7 at most 10 minutes ahead and
+// at most 30 days behind.
+func (b *bundle) checkTime(now time.Time) error {
+	at, _ := b.ClientID.V7Time()
 	if at.After(now.Add(clientIDAhead)) {
-		return nil, errClockAhead
+		return errClockAhead
 	}
 	if at.Before(now.Add(-clientIDLife)) {
-		return nil, errExpired
+		return errExpired
 	}
-	return b, nil
+	return nil
+}
+
+// lockPrekeys takes lock 4 FOR SHARE on the prekeys the bundle seals to.
+func lockPrekeys(ctx context.Context, tx pgx.Tx, b *bundle) error {
+	devs := make([]ids.ID, len(b.Envelopes))
+	pks := make([][]byte, len(b.Envelopes))
+	for i, e := range b.Envelopes { // sorted by device id
+		devs[i], pks[i] = e.Device, e.Prekey[:]
+	}
+	_, err := tx.Exec(ctx, `SELECT 1 FROM prekeys p
+		JOIN unnest($1::uuid[], $2::bytea[]) AS u(device_id, prekey_id) ON p.device_id = u.device_id AND p.prekey_id = u.prekey_id
+		ORDER BY p.device_id, p.prekey_id FOR SHARE OF p`, devs, pks)
+	return err
 }
 
 // conversation is a locked conversations row.
@@ -231,6 +250,12 @@ func membershipStale(ctx context.Context, tx pgx.Tx, c *conversation, callerVers
 func lockIdentities(ctx context.Context, tx pgx.Tx, accounts []ids.ID) error {
 	sorted := append([]ids.ID(nil), accounts...)
 	sortIDs(sorted)
+	for _, a := range sorted {
+		// The gate first: it exists for accounts with no identity row yet.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared($1)`, identityGate(a)); err != nil {
+			return err
+		}
+	}
 	_, err := tx.Exec(ctx, `SELECT 1 FROM account_identity WHERE account_id = ANY($1) ORDER BY account_id FOR SHARE`, sorted)
 	return err
 }
@@ -262,10 +287,6 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 		return 0, at, false, err
 	}
 	fail := func(err error) (int64, time.Time, bool, error) { return 0, now, false, err }
-	// 5. Sanctions, read again under the locks.
-	if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
-		return fail(err)
-	}
 	// 6. The conversation, the sender's membership, the head.
 	if c == nil {
 		return fail(httpx.ErrNotFound)
@@ -290,11 +311,28 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 	if err := lockIdentities(ctx, tx, accounts); err != nil {
 		return fail(err)
 	}
+	// 5, and the sender itself, read again under lock 3: a sign-out or a
+	// list that removed the device takes that lock FOR UPDATE, so from here
+	// the sender cannot be revoked before this commits.
+	if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
+		return fail(err)
+	}
+	var senderLive bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE device_id = $1 AND account_id = $2 AND in_list AND signed_out_at IS NULL)`,
+		device, sender).Scan(&senderLive); err != nil {
+		return fail(err)
+	}
+	if !senderLive {
+		return fail(httpx.ErrSessionInvalid)
+	}
+	differs := map[ids.ID]bool{}
 	excluded := map[ids.ID]bool{}
 	for _, e := range b.Excluded {
-		// excluded names only member accounts, never the sender.
+		// excluded names only member accounts, never the sender: anything
+		// else is an audience the server does not accept (check 7).
 		if !isMember[e] || e == sender {
-			return fail(httpx.ErrMalformed)
+			differs[sender] = true
+			continue
 		}
 		excluded[e] = true
 	}
@@ -302,7 +340,6 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 	if err != nil {
 		return fail(err)
 	}
-	differs := map[ids.ID]bool{}
 	sealed := map[ids.ID]bool{}
 	for _, e := range b.Envelopes {
 		acct, known := owner[e.Device]
@@ -311,19 +348,20 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 			// whose list dropped it, that member's devices changed.
 			var of ids.ID
 			err := tx.QueryRow(ctx, `SELECT account_id FROM devices WHERE device_id = $1`, e.Device).Scan(&of)
-			if err == nil && isMember[of] {
-				differs[of] = true
-				continue
-			}
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fail(err)
 			}
-			return fail(httpx.ErrMalformed)
+			if err == nil && isMember[of] {
+				differs[of] = true
+			} else {
+				differs[sender] = true // a device of no member
+			}
+			continue
 		}
 		sealed[e.Device] = true
 		switch {
 		case e.Class == protocol.ClassSelf && acct != sender:
-			return fail(httpx.ErrMalformed) // self goes to the sender's own devices only
+			differs[acct] = true // self goes to the sender's own devices only
 		case excluded[acct], !live[e.Device]:
 			differs[acct] = true // a dormant device is never sealed to
 		}
@@ -520,8 +558,11 @@ func (s *Service) HandleBundle(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.Body(w, r, bundleBodyLimit, &req); err != nil {
 		return err
 	}
-	b, err := parseBundle(&req, s.now())
+	b, err := parseBundle(&req)
 	if err != nil {
+		return err
+	}
+	if err := b.checkTime(s.now()); err != nil {
 		return err
 	}
 	var seq int64

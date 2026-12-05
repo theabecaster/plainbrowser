@@ -591,7 +591,7 @@ func TestPrekeys(t *testing.T) {
 	short := &protocol.Prekey{Account: ana.account, Device: d.id, ListVersion: 1, NotBefore: uint64(start.Add(8 * week).UnixMilli())}
 	short.NotAfter = short.NotBefore + protocol.PrekeyWindow - 1
 	raw := short.Encode()
-	e.want(upload([]any{map[string]any{"pk": b(raw), "sig": b(ed25519.Sign(d.key, raw))}}), 400, "malformed")
+	e.want(upload([]any{map[string]any{"pk": b(raw), "sig": b(ed25519.Sign(d.key, raw))}}), 400, "bad_window")
 	e.want(upload(ana.prekeys(d, 1, start.Add(8*week), 11)), 400, "malformed")
 	e.want(upload([]any{}), 400, "malformed")
 

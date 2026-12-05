@@ -53,8 +53,9 @@ func (s *Service) idempotent(w http.ResponseWriter, r *http.Request, account ids
 
 	var status int
 	var stored []byte
+	var refusal *httpx.Error
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		status, stored = 0, nil
+		status, stored, refusal = 0, nil, nil
 		var got bool
 		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, lock).Scan(&got); err != nil {
 			return err
@@ -75,13 +76,35 @@ func (s *Service) idempotent(w http.ResponseWriter, r *http.Request, account ids
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		out, err := op(ctx, tx)
+		// The effect runs under a savepoint: a final refusal rolls the
+		// effect back and is stored in this same transaction, still under
+		// the key's lock, so no other request with the key can slip between.
+		sp, err := tx.Begin(ctx)
 		if err != nil {
 			return err
 		}
-		status = http.StatusOK
-		if stored, err = json.Marshal(out); err != nil {
-			return err
+		out, err := op(ctx, sp)
+		if err != nil {
+			var he *httpx.Error
+			if !errors.As(err, &he) || !(he.Status == 400 || he.Status == 404 || he.Status == 410 || he.Status == 422) {
+				return err
+			}
+			if rbErr := sp.Rollback(ctx); rbErr != nil {
+				return rbErr
+			}
+			refusal = he
+			status = he.Status
+			if stored, err = json.Marshal(errorBody(he)); err != nil {
+				return err
+			}
+		} else {
+			if err := sp.Commit(ctx); err != nil {
+				return err
+			}
+			status = http.StatusOK
+			if stored, err = json.Marshal(out); err != nil {
+				return err
+			}
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO idempotency_keys (account_id, key, request_hash, status, response, created_at)
 			VALUES ($1, $2, $3, $4, $5, $6)
@@ -90,16 +113,10 @@ func (s *Service) idempotent(w http.ResponseWriter, r *http.Request, account ids
 		return err
 	})
 	if err != nil {
-		// A final refusal is stored too, on its own (the effect rolled
-		// back): a retry with the same key gets the same refusal.
-		var he *httpx.Error
-		if errors.As(err, &he) && (he.Status == 400 || he.Status == 404 || he.Status == 410 || he.Status == 422) {
-			if raw, mErr := json.Marshal(errorBody(he)); mErr == nil {
-				_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `INSERT INTO idempotency_keys (account_id, key, request_hash, status, response, created_at)
-					VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (account_id, key) DO NOTHING`, account, key, hash, he.Status, raw, s.now())
-			}
-		}
 		return err
+	}
+	if refusal != nil {
+		return refusal
 	}
 	if status >= 400 {
 		// A stored refusal: the log's error code comes from the body.

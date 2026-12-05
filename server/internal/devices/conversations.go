@@ -57,7 +57,7 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 	var b *bundle
 	var companion []byte
 	if req.Bundle != nil {
-		if b, err = parseBundle(req.Bundle, s.now()); err != nil {
+		if b, err = parseBundle(req.Bundle); err != nil {
 			return err
 		}
 		if b.class != protocol.ClassControl || b.Conversation != conv || b.MembershipVersion != k.NewVersion || b.MembershipHash != hash {
@@ -110,6 +110,16 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
+			// The answers below carry commits: only a current member gets
+			// them. For anyone else the conversation does not exist.
+			var isMember bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND account_id = $2)`,
+				conv, sess.Account).Scan(&isMember); err != nil {
+				return err
+			}
+			if !isMember {
+				return httpx.ErrNotFound
+			}
 			if k.Op == protocol.OpCreate || k.PredVersion == 0 {
 				// The id is taken: the existing version 1 commit.
 				first, err := commitsAbove(ctx, tx, conv, 0, 1, 1)
@@ -133,8 +143,11 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 		} else if k.Op != protocol.OpCreate {
 			return httpx.ErrNotFound
 		}
-		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
-			return err
+		// The companion's client id time, for a commit not yet applied.
+		if b != nil {
+			if err := b.checkTime(now); err != nil {
+				return err
+			}
 		}
 		// The validity table (protocol §10).
 		if err := protocol.CheckCommit(k, old, kind); err != nil {
@@ -162,6 +175,10 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 		}
 		sortIDs(all)
 		if err := lockIdentities(ctx, tx, all); err != nil {
+			return err
+		}
+		// The caller again, under lock 3.
+		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
 			return err
 		}
 		// actor_device is in the actor's accepted list and sig verifies.
@@ -213,6 +230,28 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 		for _, m := range k.Members {
 			if _, err := tx.Exec(ctx, `INSERT INTO conversation_members (conversation_id, account_id, role) VALUES ($1, $2, $3)
 				ON CONFLICT (conversation_id, account_id) DO UPDATE SET role = $3`, conv, m.Account, roleNames[m.Role]); err != nil {
+				return err
+			}
+		}
+		// Who left: they may still read the chain through this commit.
+		inNew := map[ids.ID]bool{}
+		for _, m := range k.Members {
+			inNew[m.Account] = true
+		}
+		for _, m := range old {
+			if !inNew[m.Account] {
+				if _, err := tx.Exec(ctx, `INSERT INTO former_members (conversation_id, account_id, through_version) VALUES ($1, $2, $3)
+					ON CONFLICT (conversation_id, account_id) DO UPDATE SET through_version = $3`, conv, m.Account, int64(k.NewVersion)); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM former_members WHERE conversation_id = $1 AND account_id = ANY($2)`, conv, added); err != nil {
+			return err
+		}
+		// Lock 4 for the companion's prekeys, before any queue (lock 5).
+		if b != nil {
+			if err := lockPrekeys(ctx, tx, b); err != nil {
 				return err
 			}
 		}
@@ -366,17 +405,25 @@ func (s *Service) HandleCommits(w http.ResponseWriter, r *http.Request) error {
 		return httpx.ErrMalformed
 	}
 	var version int64
+	var permitted *int64
 	var commits []SeqCommit
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		// Members read the chain; so does an account a commit removed, up
 		// to the commit that removed it (it got that commit's row).
-		err := tx.QueryRow(ctx, `SELECT c.membership_version FROM conversations c WHERE c.id = $1 AND EXISTS (
-			SELECT 1 FROM conversation_members m WHERE m.conversation_id = c.id AND m.account_id = $2)`, conv, sess.Account).Scan(&version)
-		if errors.Is(err, pgx.ErrNoRows) {
+		err := tx.QueryRow(ctx, `SELECT CASE WHEN EXISTS (
+				SELECT 1 FROM conversation_members m WHERE m.conversation_id = c.id AND m.account_id = $2)
+			THEN c.membership_version
+			ELSE (SELECT f.through_version FROM former_members f WHERE f.conversation_id = c.id AND f.account_id = $2) END
+			FROM conversations c WHERE c.id = $1`, conv, sess.Account).Scan(&permitted)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && permitted == nil) {
 			return httpx.ErrNotFound
 		}
 		if err != nil {
 			return err
+		}
+		version = *permitted
+		if through > version {
+			through = version
 		}
 		commits, err = commitsAbove(ctx, tx, conv, uint64(after), uint64(through), int(limit))
 		return err

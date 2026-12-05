@@ -164,6 +164,11 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID) 
 				return err
 			}
 		}
+		if s.BanStep != nil {
+			if err := s.BanStep(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM pending_cases WHERE account_id = $1`, id); err != nil {
 			return err
 		}

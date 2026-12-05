@@ -1823,48 +1823,4 @@ public enum FixedChoices {
     public static let otherDeviceLifetime: TimeInterval = 14 * 24 * 3600
     /// Records per batch sent to iCloud: CloudKit takes at most 400 per request.
     public static let syncBatchSize = 300
-
-    // MARK: Site Comments (docs/research/site-comments.md)
-
-    /// A comment's longest text, in Unicode scalars: room for a thought, not an article. The
-    /// server refuses more.
-    public static let commentBodyLimit = 500
-    /// The counter shows from here: the last 50 characters, when the limit starts to matter.
-    public static let commentCounterFrom = 450
-    /// A report's note, as a Messages report's.
-    public static let commentNoteLimit = 280
-    /// Top-level comments a page, and replies a page: the server's sizes. A screen or two each.
-    public static let commentsPageSize = 30
-    public static let commentRepliesPageSize = 20
-    /// Nothing shows for this long while a thread loads: a fast answer never flashes a spinner.
-    public static let commentsLoadingDelay = Duration.milliseconds(500)
-    /// A read gives up after this long: the sheet then says it couldn't load, with Try Again.
-    public static let commentsReadTimeout: TimeInterval = 15
-    /// Likes lift a comment by 6 hours per doubling, at most 2 days: a much-liked comment stays
-    /// near the top for a while, and a few accounts' likes cannot pin anything.
-    public static let commentLikeRankStep: TimeInterval = 6 * 3600
-    public static let commentLikeRankCap: TimeInterval = 48 * 3600
-    /// A friend's comment reads as if it were a day newer: it rises, it is not pinned.
-    public static let commentFriendRankShift: TimeInterval = 24 * 3600
-    /// The first page's index of older comments holds at most this many, and the friends lookup
-    /// always asks for this many comments of distinct authors, so the request says nothing.
-    public static let commentIndexLimit = 1_000
-    public static let commentFriendsLookup = 8
-    /// The field grows to this many lines, or this share of the sheet, whichever is less.
-    public static let commentComposerLines = 5
-    public static let commentComposerShare = 0.25
-    /// A link shows as its host and this much of its path.
-    public static let commentLinkPathLength = 24
-    /// A comment opened from a card keeps the accent on its ground for this long, at this strength.
-    public static let commentSharedTintHold = Duration.seconds(1)
-    public static let commentSharedTintOpacity = 0.12
-    /// A pending comment's opacity until the server answers.
-    public static let commentPendingOpacity = 0.6
-    /// The text column's widest, as the summary's: a line a reader's eye can follow on an iPad.
-    public static let commentReadingWidth = 680.0
-    /// A sub-thread's indent (`Spacing.l`).
-    public static let commentReplyIndent = 16.0
-    /// Under this window height the sheet opens large: at medium the thread would be a few lines
-    /// (the SE, the Duo's outer screen).
-    public static let commentsShortWindow = 700.0
 }

@@ -84,6 +84,9 @@ type Service struct {
 	// and the finish_deletes job after a commit.
 	WakeRevocations func()
 	WakeDeletes     func()
+	// BanStep, when set, runs inside the ban's transaction after its locks
+	// (moderation 7.1): Site Comments deletes the account's likes there.
+	BanStep func(ctx context.Context, tx pgx.Tx, account ids.ID) error
 }
 
 // Lifetimes and limits of the spec.

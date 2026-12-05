@@ -103,10 +103,12 @@ blur), the shaker and ride (constant eighths are the buzz), the Rhodes (held cho
 (above the actuator's band, §1.2), the ending's pickup (it lands too close to Let's Go's
 `success`). The Passport `stamp` is felt through the UI's own `tap`, not the companion.
 
-**Density and duty.** Per 8-bar pass (20 s): 32 bass notes (8 of them downbeats) and 20
-cross-stick taps (or the guitar's strums), merged to 44 touches: 2.2 a second, never more than
-0.95 s apart, never closer than 0.30 s. Measured from the goldens: the motor is on **about 10 %**
-of any 20 s (16 × 0.06 s + 16 × 0.04 s of tail, transients counted as 30 ms). The limits stay:
+**Density and duty.** Per 16-bar pass of the A/A′ score (40 s, `intro-live-music`): 55 bass
+notes (16 of them downbeats, the chord changes) and 38 cross-stick taps (or the guitar's strums
+where the brushes rest), merged to 38 to 44 touches in any 20 s: about 2 a second, never more than
+0.95 s apart, never closer than 0.28 s. The sparser bass line is filled by the cross-stick and
+the strums, so no extra accents were needed. Measured from the goldens: the motor is on **about
+10 %** of any 20 s (tails of 0.06 s and 0.04 s, transients counted as 30 ms). The limits stay:
 20 % of any 20 s and 60 ms spacing. The owner allowed up to about 35 % and 40 ms; the score does
 not need them, and every extra touch would have no note under it.
 
@@ -638,10 +640,9 @@ itself.
    exactly, so the build keeps it, unmodified (a tint only). The fallback named in §6
    (`iphone.radiowaves.left.and.right` / `iphone.slash`) is restricted as well ("may only be used
    to refer to Apple's iPhone") and fits less exactly. An owner pick.
-2. **Bass pickups are shorter.** The bass line has 32 notes a loop, not the 24 estimated in §2.1.
-   Notes held a beat or more get the longer tail (0.06 s); the pickups between get 0.04 s.
-   Measured: 44 touches per 20 s (2.2 a second), about 10 % duty (it was under 18 % with the
-   earlier 0.12 s swells).
+2. **Bass pickups are shorter.** Notes held a beat or more get the longer tail (0.06 s); the
+   pickups between get 0.04 s. Measured on the 16-bar score: 38 to 44 touches per 20 s (about 2 a
+   second), about 10 % duty (it was under 18 % with the earlier 0.12 s swells).
 3. **No touch while a pluck still sounds.** The merge keeps the 60 ms rule and also drops a touch
    that would start inside the pluck before it, so two never stack into something stronger than
    either (the "softer than UI haptics" rule would otherwise depend on luck).

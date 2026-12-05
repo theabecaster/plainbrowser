@@ -64,7 +64,7 @@ import Testing
 
     private func timeline(_ generation: Int = 1, at seconds: Double = 100, latency: Double = 0) -> SoundtrackTimeline {
         SoundtrackTimeline(
-            generation: generation, beatZeroHostTime: UInt64(HostClock.ticks(forSeconds: seconds)), bpm: 96, loopBeats: 32,
+            generation: generation, beatZeroHostTime: UInt64(HostClock.ticks(forSeconds: seconds)), bpm: 96, loopBeats: 64,
             outputLatency: latency, hasAudio: true
         )
     }
@@ -105,11 +105,11 @@ import Testing
         #expect(abs(segment.startHost - (100.2 + FixedChoices.introHapticsLead)) < 1e-9)
         let first = segment.pattern.touches[0]
         let heard = segment.startHost + first.time
-        let expected = score.bass.first { 100 + $0.beat * beat >= segment.startHost }!
+        let expected = (score.bass + score.strums).sorted { $0.beat < $1.beat }.first { 100 + $0.beat * beat >= segment.startHost }!
         #expect(abs(heard - (100 + expected.beat * beat)) < 1e-6)
         #expect(segment.pattern.touches.allSatisfy { $0.time >= 0 })
         // One pattern covers the pattern length, under 120 touches; a refresh is due before its end.
-        #expect(segment.pattern.touches.count < 120)
+        #expect(segment.pattern.touches.count < 140)
         #expect(segment.pattern.touches.last!.time < FixedChoices.introHapticsPatternLength)
         #expect(driver.wakes.contains { $0.wake == .refresh(segment.revision) })
     }
@@ -147,7 +147,7 @@ import Testing
         #expect(abs(segment.startHost - 130.025) < 1e-9)
         // A full pattern from the turn-on.
         let last = segment.startHost + segment.pattern.touches.last!.time
-        #expect(last > 165 && last < 170.1)
+        #expect(last > 130 + FixedChoices.introHapticsPatternLength - 5 && last < 130.1 + FixedChoices.introHapticsPatternLength)
         #expect(segment.pattern.touches.filter { $0.time < 20 }.count > 40)
     }
 
@@ -176,7 +176,7 @@ import Testing
         let strums = Set(score.strums.map { ($0.beat * 1000).rounded() })
         #expect(segment.pattern.touches.filter { $0.time < swap && $0.duration == 0 }.allSatisfy { touch in
             let heard = (segment.startHost + touch.time - 100) / beat
-            return strums.contains((heard.truncatingRemainder(dividingBy: 32) * 1000).rounded())
+            return strums.contains((heard.truncatingRemainder(dividingBy: 64) * 1000).rounded())
         })
         #expect(segment.pattern.touches.contains { $0.time > swap && $0.duration == 0 && $0.sharpness == FixedChoices.introHapticsRhythmSharpness })
     }
@@ -241,14 +241,14 @@ import Testing
             let current = driver.plays.last!
             let count = driver.plays.count
             // One loop: a fresh pattern a lead before each loop's start.
-            driver.advance(20)
+            driver.advance(40)
             #expect(driver.plays.count == count + 1)
             let next = driver.plays.last!
             felt += current.pattern.touches.filter { current.startHost + $0.time < next.startHost }
                 .map { (current.startHost + $0.time, current.startHost + $0.time + max($0.duration, FixedChoices.introHapticsTransientLength)) }
         }
-        // Over three minutes of the scene: touches all the way, never more than a second apart.
-        #expect(felt.last!.start > 100 + 9 * 20)
+        // Over six minutes of the scene: touches all the way, never more than a second apart.
+        #expect(felt.last!.start > 100 + 9 * 40)
         let sorted = felt.sorted { $0.start < $1.start }
         #expect(zip(sorted, sorted.dropFirst()).allSatisfy { $1.start - $0.start >= FixedChoices.introHapticsMinimumGap - 1e-6 && $1.start - $0.start < 1 })
         #expect(HapticScore.worstOnTime(felt, window: 20) <= FixedChoices.introHapticsMaxDuty * 20 + 1e-6)
@@ -295,7 +295,7 @@ import Testing
         let moved = driver.plays[1]
         let touch = moved.startHost + moved.pattern.touches[0].time - 100 - 0.2
         let notes = score.bass + score.rhythm + score.strums
-        #expect(notes.contains { abs($0.beat * beat - touch.truncatingRemainder(dividingBy: 32 * beat)) < 1e-6 })
+        #expect(notes.contains { abs($0.beat * beat - touch.truncatingRemainder(dividingBy: 64 * beat)) < 1e-6 })
     }
 
     /// The route's latency grows just after a touch was felt: the same note, now due again a
@@ -804,21 +804,21 @@ import Testing
 
     @Test func everyLoopStartsFromTheClock() {
         let line = timeline()
-        // One second in: the next loop starts at 20 s (8 bars at 96 BPM), a lead before it.
+        // One second in: the next loop starts at 40 s (16 bars at 96 BPM), a lead before it.
         let delay = HapticCompanionRules.refreshDelay(now: 101, timeline: line)
-        #expect(abs(delay - (19 - 2 * FixedChoices.introHapticsLead)) < 1e-6)
+        #expect(abs(delay - (39 - 2 * FixedChoices.introHapticsLead)) < 1e-6)
         // Just before a boundary: the one after it.
-        #expect(HapticCompanionRules.refreshDelay(now: 119.6, timeline: line) > 19)
+        #expect(HapticCompanionRules.refreshDelay(now: 139.6, timeline: line) > 39)
         #expect(delay <= FixedChoices.introHapticsRefresh)
         // A held scene's refreshes land a lead before each loop's first beat.
         var driver = live("browseForMe")
         let first = driver.plays.count
-        driver.advance(41)
+        driver.advance(81)
         let starts = driver.plays[first...].map(\.startHost)
         #expect(starts.count == 2)
         for start in starts {
             let beatThere = HapticCompanionRules.beat(heardAt: start, in: line)
-            let toBoundary = (32 - beatThere.truncatingRemainder(dividingBy: 32)) * beat
+            let toBoundary = (64 - beatThere.truncatingRemainder(dividingBy: 64)) * beat
             #expect(toBoundary < 0.1, "a refresh at beat \(beatThere)")
         }
     }

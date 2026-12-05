@@ -7469,8 +7469,8 @@ like it goes away". Replaces the strengths, the bass's shape and the held-slide 
   hold across swaps. The glyph is the way to stop it.
 - **Limits kept:** 60 ms spacing, the motor on at most 20 % of any 20 s, quiet under the
   keyboard and a sheet, off with other audio, Low Power, a hot phone or no Taptic Engine. The
-  owner allowed 35 % and 40 ms; the music does not need them (measured about 10 % duty, 2.2
-  touches a second, never closer than 0.30 s). Energy: an estimate of about 0.1 W while a slide
+  owner allowed 35 % and 40 ms; the music does not need them (measured about 10 % duty, about 2
+  touches a second, never closer than 0.28 s, on the 16-bar score too). Energy: an estimate of about 0.1 W while a slide
   is up, under 1 % of the battery an hour; to be measured on the Duo.
 
 ## Intro music: a glyph to mute it or hear it on Silent (2026-12-05, intro-sound-glyph lane)

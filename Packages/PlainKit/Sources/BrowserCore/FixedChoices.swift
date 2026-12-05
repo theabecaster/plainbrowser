@@ -257,11 +257,12 @@ public enum FixedChoices {
     public static let introHapticsMinimumGap: TimeInterval = hapticMinimumGap
     /// The companion plays as long as the music plays on a slide (owner, on the Duo,
     /// 2026-12-05: "keep them going the whole time, it feels like it goes away"). One pattern
-    /// covers this far ahead; a fresh one replaces it after `introHapticsRefresh`, long before it
-    /// runs out, so the engine never holds an endless pattern and the duty and spacing hold
+    /// covers this far ahead (more than the 16-bar loop's 40 s); a fresh one replaces it a lead
+    /// before each loop's start, and never later than `introHapticsRefresh`, so the engine never
+    /// holds an endless pattern, every loop starts from the clock, and the duty and spacing hold
     /// across the swap.
-    public static let introHapticsPatternLength: Double = 40
-    public static let introHapticsRefresh: Double = 30
+    public static let introHapticsPatternLength: Double = 50
+    public static let introHapticsRefresh: Double = 45
     /// The bass note on each bar's first beat is the chord change (one chord a bar, the Rhodes
     /// lands there too): it is struck at the full motor and a little crisper, so the bar is felt.
     /// Owner, on the Duo, 2026-12-05: more of the music, every hit matching a note.

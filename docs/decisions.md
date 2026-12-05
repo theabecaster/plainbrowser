@@ -7537,3 +7537,39 @@ them is sealed and signed by protocol v1, the same as between two phones. Dev on
 - **What it skips, on purpose:** attachments (`media`), resend requests, and queue-relative device
   removal. It accepts a device key from any list it ever accepted. A friend accepts an identity
   change or a fork by itself, as a person tapping Accept would, and logs it.
+## Messages: safety in the app (2026-12-05, msg-safety lane)
+
+Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §12, §14. Rules:
+`docs/state-rules.md`, "Messages safety". Code: `FeatureUI/MessagesSafety/`.
+
+- **No Settings > Messages (lead, 2026-12-05).** Placement §10 says "No Messages switch in
+  Settings" and the Passport holds the account. Blocked, Read Receipts and Notifications are
+  `MessagesPrivacyRows` for the Passport's list; Delete Account stays in the Passport's flow.
+- **No "who can add me" (lead approved).** Anyone with your handle or link can send one request,
+  and a group add by someone you have not accepted becomes a request. Requests never push and
+  Block is final, so a choice would add a setting without adding safety
+  (`FixedChoices.messagesRequestsFromAnyone`).
+- **What a report sends is computed and shown, not configured.** The first reported message is
+  the one long-pressed (a conversation: its latest message from someone else; a person: their
+  latest). Context is the 10 received messages each side of every reported one, nearest kept
+  when more than 40 qualify (`ReportSelection`). Only received messages with text are listed:
+  own messages could never verify (protocol §12), and the sheet shows exactly what goes, so the
+  preview is the confirmation. The sheet opens on the reported message; "Includes 10 Messages Around
+  lists the context in place, so nothing goes unseen and the long list never hides what was
+  long-pressed. A tap on a context message reports it too. Limits count items as the server
+  does: an edited message is one item plus one per edit (10 reported items from 5 people, 40
+  context items).
+- **Report and Block in one sheet.** A "Block @ana" switch while one person is reported; the
+  block runs after the report is stored, so the evidence is never lost to it. Over the daily
+  limit the switch becomes a Block button, as the spec's words promise ("You can still block.").
+- **The note is normalized on the phone** before signing: line breaks become spaces, the
+  characters the owner's tool would escape are dropped, the ends trimmed, cut to 280 scalars and
+  1,120 bytes (`ReportNote`), matching the server's check.
+- **Limit words** for the other limits name the wait from `retry_after_s`, rounded up ("in 12
+  minutes", "in 2 hours"); reports keep the spec's "tomorrow". Sends never show a limit: the
+  outbox waits.
+- **The ban notice** names the rule and its title from §3, links `plainbrowser.com/support`, and
+  offers only Sign Out and Delete Account. `GET /v1/account/status` now answers `since` as the
+  spec says (it was missing).
+- **The engine seam is a protocol** (`MessagesSafetyEngine`), which `MessagesService` meets, so
+  the sheet's model is tested against the preview engine with failures on demand.

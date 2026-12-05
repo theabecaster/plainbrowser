@@ -369,7 +369,7 @@ func TestReportsAndBan(t *testing.T) {
 	}
 	e.want(e.call("POST", "/v1/bundles", atok, map[string]any{}), 403, "account_banned")
 	r = e.want(e.call("GET", "/v1/account/status", atok, nil), 200, "")
-	if r.Body["state"] != "banned" || r.Body["rule"] != float64(2) {
+	if since, ok := r.Body["since"].(float64); r.Body["state"] != "banned" || r.Body["rule"] != float64(2) || !ok || int64(since) <= 0 || int64(since) > e.clock.Now().UnixMilli() {
 		t.Fatalf("%v", r.Body)
 	}
 	// Idempotent; and the tombstone refuses the same passkey a new account.

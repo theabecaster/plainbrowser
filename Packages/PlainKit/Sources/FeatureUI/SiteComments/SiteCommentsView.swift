@@ -38,6 +38,13 @@ public struct SiteCommentsView: View {
         // The sheet is gone: nothing still on its way may touch the thread.
         .onDisappear { model.close() }
         .onChange(of: model.focusRequests) { fieldFocused = true }
+        // A failed post or action is heard once, where it is shown, without moving the focus.
+        .onChange(of: model.toast) { _, message in if let message { AccessibilityNotification.Announcement(message).post() } }
+        .onChange(of: model.postFailure) { _, failure in
+            guard let failure else { return }
+            let message = SiteCommentsWording.message(failure)
+            if !message.isEmpty { AccessibilityNotification.Announcement(message).post() }
+        }
         .onChange(of: fieldFocused) { _, focused in if focused { onFieldFocus() } }
         .sheet(item: $model.reporting) { comment in
             SiteCommentReportView(comment: comment, model: model)
@@ -167,7 +174,7 @@ public struct SiteCommentsView: View {
                     .overlay { RoundedRectangle(cornerRadius: Radius.large, style: .continuous).strokeBorder(Style.hairline, lineWidth: 0.5) }
                     .accessibilityIdentifier("siteComments.gone")
             }
-            Text(SiteCommentsWording.publicLine)
+            Text(SiteCommentsWording.publicLine(host: model.host))
                 .font(.footnote)
                 .foregroundStyle(Style.inkSecondary)
                 .accessibilityIdentifier("siteComments.publicLine")

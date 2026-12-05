@@ -76,6 +76,41 @@ struct ReportView: View {
         List {
             Group {
                 Section {
+                    ForEach(showsContext ? model.sent : model.sent.filter { model.selection.isChosen($0.id) }) { message in
+                        ReportMessageRow(message: message, isChosen: model.selection.isChosen(message.id)) {
+                            model.toggle(message.id)
+                        }
+                    }
+                    let context = model.selection.context.count
+                    if context > 0 {
+                        Button {
+                            withAnimation(motion) { showsContext.toggle() }
+                        } label: {
+                            HStack {
+                                // What goes with the report, said as what it is: the messages next to the
+                                // ones picked, so Plain sees what led up to them.
+                                Text(showsContext ? String(localized: "Hide Nearby Messages") : String(localized: "Show Nearby Messages"))
+                                    .foregroundStyle(Style.accent)
+                                Spacer(minLength: Spacing.s)
+                                Image(systemName: "chevron.down")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(Style.inkSecondary)
+                                    .rotationEffect(.degrees(showsContext ? 180 : 0))
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityValue(showsContext ? String(localized: "Shown") : String(localized: "Hidden"))
+                        .accessibilityIdentifier("report.context")
+                    }
+                } header: {
+                    Text(String(localized: "What Plain gets"))
+                } footer: {
+                    // Said before Send: what leaves the conversation, in numbers.
+                    Text(sentLine).foregroundStyle(Style.inkSecondary)
+                }
+
+                Section {
                     ForEach(ReportCategory.allCases) { item in
                         Button { model.category = item } label: {
                             HStack {
@@ -94,40 +129,6 @@ struct ReportView: View {
                 } header: {
                     // Send stays dimmed until a reason is picked: the question says what to do.
                     Text(String(localized: "Why are you reporting this?"))
-                }
-
-                Section {
-                    ForEach(showsContext ? model.sent : model.sent.filter { model.selection.isChosen($0.id) }) { message in
-                        ReportMessageRow(message: message, isChosen: model.selection.isChosen(message.id)) {
-                            model.toggle(message.id)
-                        }
-                    }
-                    let context = model.selection.context.count
-                    if context > 0 {
-                        Button {
-                            withAnimation(motion) { showsContext.toggle() }
-                        } label: {
-                            HStack {
-                                // What goes with the report, said as what it is: the messages next to the
-                                // ones picked, so Plain sees what led up to them.
-                                Text(showsContext
-                                    ? String(localized: "Hide Nearby Messages")
-                                    : (context == 1 ? String(localized: "Also Sends 1 Nearby Message") : String(localized: "Also Sends \(context) Nearby Messages")))
-                                    .foregroundStyle(Style.accent)
-                                Spacer(minLength: Spacing.s)
-                                Image(systemName: "chevron.down")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(Style.inkSecondary)
-                                    .rotationEffect(.degrees(showsContext ? 180 : 0))
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityValue(showsContext ? String(localized: "Shown") : String(localized: "Hidden"))
-                        .accessibilityIdentifier("report.context")
-                    }
-                } footer: {
-                    Text(String(localized: "These messages are sent to Plain.")).foregroundStyle(Style.inkSecondary)
                 }
 
                 Section {
@@ -163,6 +164,16 @@ struct ReportView: View {
             .paperRows()
         }
         .scrollDismissesKeyboard(.interactively)
+    }
+
+    /// "Plain gets this message and 10 nearby ones, so it can see what happened." The nearby
+    /// ones go whether or not they are shown; a tap on one reports it too.
+    private var sentLine: String {
+        let chosen = model.selection.chosen.count, nearby = model.selection.context.count
+        let what = chosen == 1 ? String(localized: "this message") : String(localized: "these \(chosen) messages")
+        guard nearby > 0 else { return String(localized: "Plain gets \(what), so it can see what happened.") }
+        let around = nearby == 1 ? String(localized: "1 message near it") : String(localized: "\(nearby) messages near it")
+        return String(localized: "Plain gets \(what) and \(around), so it can see what happened. Tap a nearby message to report it too.")
     }
 
     @ViewBuilder private var footer: some View {

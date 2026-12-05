@@ -234,21 +234,22 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         sendButton.configuration?.title = ShareTargets.sendTitle(picked)
         sendButton.isEnabled = !picked.isEmpty && !sending
         table.allowsSelection = !sending
+        // The full names, which the button's short title may cut.
         sendButton.accessibilityLabel = picked.count > 1
             ? "Send separately to " + ListFormatter.localizedString(byJoining: picked.map(\.title))
-            : nil
+            : picked.first.map { "Send to " + $0.title }
         switch phase {
         case .loading:
             status.show(nil)
         case .signedOut:
             status.show(.init(
-                symbol: "person.crop.circle", text: "Sign in to Messages in Plain first.",
+                symbol: "person.crop.circle", text: "Open Plain and sign in to Messages to send this.",
                 action: empty ? nil : ("Save for Later", { [weak self] in self?.saveForLater() })
             ))
         case .ready where empty:
             status.show(.init(symbol: "link", text: "Plain can send links and text.", action: nil))
         case .ready where targets.isEmpty:
-            status.show(.init(symbol: "bubble.left.and.bubble.right", text: "No conversations yet. Start one in Plain.", action: nil))
+            status.show(.init(symbol: "bubble.left.and.bubble.right", text: "No conversations yet. Start one in Plain, then share this again.", action: nil))
         case .ready:
             status.show(nil)
         case .done:
@@ -282,7 +283,7 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
             guard let self else { return }
             self.sending = false
             if sent {
-                self.finish(symbol: "checkmark.circle.fill", text: "Sends when you open Plain")
+                self.finish(symbol: "checkmark.circle.fill", text: "It sends the next time you open Plain.")
             } else {
                 // The session ended while the sheet was open.
                 self.picked = []
@@ -317,7 +318,8 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         status.show(.init(symbol: symbol, text: text, action: nil), tinted: true)
         UIAccessibility.post(notification: .announcement, argument: text)
         Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(ShareChoices.doneHoldMs))
+            let hold = UIAccessibility.isVoiceOverRunning ? ShareChoices.doneHoldVoiceOverMs : ShareChoices.doneHoldMs
+            try? await Task.sleep(for: .milliseconds(hold))
             self?.close(true)
         }
     }
@@ -396,9 +398,11 @@ extension ShareSession: ShareSource {
 
 /// The values the Share extension fixes.
 enum ShareChoices {
-    /// How long the outcome stays before the sheet closes: long enough to read its five words
-    /// (0.9 s was too short for "Sends when you open Plain": design review, 2026-12-05).
-    static let doneHoldMs = 1600
+    /// How long the outcome stays before the sheet closes: long enough to read its line
+    /// (0.9 s was too short: design review, 2026-12-05; the line grew to say when it sends).
+    static let doneHoldMs = 2200
+    /// Under VoiceOver: long enough for the announcement to be heard in full.
+    static let doneHoldVoiceOverMs = 4500
     /// A shared text is cut here (the protocol's text limit is 4,000 scalars; a note may join it).
     static let maxTextScalars = 3000
     static let avatarSize: CGFloat = 40

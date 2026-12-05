@@ -822,6 +822,8 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
         if reporting?.id == comment.id { reporting = nil }
         Haptic.success.play()
         withAnimation(SiteCommentsMotion.reflow) { remove(comment.id) }
+        // The comment left: say why, so it never reads as deleted or lost.
+        show(toast: SiteCommentsWording.reported)
         return true
     }
 

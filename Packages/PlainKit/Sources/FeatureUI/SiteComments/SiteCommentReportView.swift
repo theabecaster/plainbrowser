@@ -22,7 +22,8 @@ struct SiteCommentReportView: View {
                 Section {
                     VStack(alignment: .leading, spacing: Spacing.xxs) {
                         Text("@\(comment.handle ?? "")").font(.footnote.weight(.semibold))
-                        Text(comment.body).font(.subheadline).lineLimit(3)
+                        // In full: what is reported is checked before Send.
+                        Text(comment.body).font(.subheadline)
                     }
                     .accessibilityElement(children: .combine)
                 }

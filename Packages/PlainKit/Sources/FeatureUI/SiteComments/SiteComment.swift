@@ -165,9 +165,13 @@ enum SiteCommentsMotion {
 /// Every sentence Site Comments shows (docs/research/site-comments.md, "Strings").
 enum SiteCommentsWording {
     static let title = String(localized: "Site Comments")
-    static let publicLine = String(localized: "Public. Not affiliated with this site.")
+    /// Whose words these are, and whose they are not: the site's name, never "this site".
+    static func publicLine(host: String) -> String {
+        String(localized: "Public comments from people who use Plain. Not run by \(host).")
+    }
+    static let reported = String(localized: "Report sent. You won't see this comment again.")
     static let empty = String(localized: "No comments yet.")
-    static let field = String(localized: "Add a comment")
+    static let field = String(localized: "Add a public comment")
     static let posting = String(localized: "Posting…")
     static let signIn = String(localized: "Sign In to Comment")
     static let paused = String(localized: "Commenting is paused right now.")
@@ -211,10 +215,11 @@ enum SiteCommentsWording {
         switch failure {
         case .offline: String(localized: "You're offline.")
         case .server: String(localized: "Couldn't post.")
-        case .blockedText: String(localized: "This comment can't be posted.")
-        case .linksNotAllowed: String(localized: "Links can be posted after your first week.")
-        case .tooManyLinks: String(localized: "Only 2 links fit in a comment.")
-        case .blockedLink: String(localized: "This link can't be posted.")
+        // Each refusal says how to post after all: the draft stays in the field.
+        case .blockedText: String(localized: "This comment can't be posted. Change it and try again.")
+        case .linksNotAllowed: String(localized: "New accounts can post links after a week. Remove the link to post now.")
+        case .tooManyLinks: String(localized: "A comment can have 2 links. Remove the others to post.")
+        case .blockedLink: String(localized: "This link can't be posted. Remove it to post.")
         case .duplicate: String(localized: "You already posted this.")
         case .limited(let seconds): String(localized: "You can post again in \(wait(seconds)).")
         // No line: the composer's place shows the new state.

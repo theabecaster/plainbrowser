@@ -63,7 +63,14 @@ final class ShareSheetTests: XCTestCase {
     }
 
     private func capture(_ name: String) {
-        let folder = "/tmp/plain-msg-push-captures"
+        // The host's /tmp where a simulator sees it; else, for a capture run
+        // (`TEST_RUNNER_PLAIN_CAPTURE=1`), the app's own temporary folder, read back with
+        // `simctl get_app_container`.
+        var folder = "/tmp/plain-msg-push-captures"
+        if !FileManager.default.fileExists(atPath: folder), ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1" {
+            folder = NSTemporaryDirectory() + "plain-share-captures"
+            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        }
         guard let window, FileManager.default.fileExists(atPath: folder) else { return }
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)

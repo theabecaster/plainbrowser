@@ -129,8 +129,8 @@ public struct MessagesPrivacyRows: View {
                 .accessibilityIdentifier("passport.readReceipts")
             } footer: {
                 SettingsFooter(model.readReceiptsFailed
-                    ? String(localized: "Couldn't change read receipts.")
-                    : String(localized: "When off, you don't send or see read receipts."))
+                    ? String(localized: "Couldn't change read receipts. Try again.")
+                    : String(localized: "Others see when you've read their messages. Turn it off to hide yours; then you won't see theirs either."))
             }
             Section {
                 NavigationLink {
@@ -194,7 +194,7 @@ public struct BannedNoticeView: View {
                 }
                 .accessibilityElement(children: .combine)
                 Link(destination: FixedChoices.messagesSupportURL) {
-                    Text(String(localized: "Think it's a mistake? Ask at \(FixedChoices.messagesSupportURL.host() ?? "")/support"))
+                    Text(String(localized: "Think it's a mistake? Ask for a Review"))
                         .font(.subheadline)
                         .foregroundStyle(Style.accent)
                         .padding(.vertical, Spacing.s)
@@ -231,8 +231,8 @@ public struct BannedNoticeView: View {
 
     /// The rule by its name, never its number: a number means nothing to the person reading it.
     private var reason: String {
-        if let title = rule.flatMap(MessagesRule.title) { String(localized: "It broke a rule: \(title).") }
-        else { String(localized: "It broke Plain's rules.") }
+        if let title = rule.flatMap(MessagesRule.title) { String(localized: "Reason: \(title).") }
+        else { String(localized: "Reason: breaking Plain's rules.") }
     }
 }
 #endif

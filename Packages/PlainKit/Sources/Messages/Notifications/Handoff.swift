@@ -289,10 +289,12 @@ public enum ShareTargets {
         return targets.filter { $0.haystack.contains(q) }
     }
 
-    /// "Send to Ana", "Send to 2" (docs/research/messages-placement.md §4).
+    /// "Send to Ana", "Send to 2" (docs/research/messages-placement.md §4). A person by their first
+    /// name; a group by its whole name, since its first word alone names something else.
     public static func sendTitle(_ picked: [ShareTarget]) -> String {
         switch picked.count {
         case 0: "Send"
+        case 1 where picked[0].isGroup: "Send to " + picked[0].title
         case 1: "Send to " + (picked[0].title.split(separator: " ").first.map(String.init) ?? picked[0].title)
         default: "Send to \(picked.count)"
         }

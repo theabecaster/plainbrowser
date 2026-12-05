@@ -45,7 +45,13 @@ struct SiteCommentsComposer: View {
 
     private var field: some View {
         HStack(alignment: .bottom, spacing: Spacing.s) {
-            TextField(model.isPosting ? SiteCommentsWording.posting : SiteCommentsWording.field, text: $model.draft, axis: .vertical)
+            // The prompt in the secondary ink, not the fainter system placeholder: an empty field
+            // that looks dimmed reads as one that can't be used.
+            TextField(
+                text: $model.draft,
+                prompt: Text(model.isPosting ? SiteCommentsWording.posting : SiteCommentsWording.field).foregroundStyle(Style.inkSecondary),
+                axis: .vertical
+            ) { Text(SiteCommentsWording.field) }
                 .lineLimit(1...lines)
                 .font(.body)
                 .foregroundStyle(Style.ink)

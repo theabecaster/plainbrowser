@@ -63,7 +63,8 @@ struct MessagesStep: View {
                 column(picture: false).padding(.vertical, 8)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .scrollIndicators(.hidden)
+            // Only at the largest text sizes: the bar shows the words go on under the buttons.
+            .scrollIndicatorsFlash(onAppear: true)
         }
     }
 
@@ -90,8 +91,9 @@ struct MessagesHeading: View {
         VStack(spacing: 0) {
             DisplayText(lead: "", emphasis: "Messages", trail: "")
                 .entrance(1)
-            // One sentence a line: "End-to-end" never breaks at its hyphen.
-            Text("For friends who use Plain.\nEnd-to-end encrypted.")
+            // One sentence a line. The promise in plain words: "end-to-end encrypted" is what it
+            // means, said so anyone can read it.
+            Text("For friends who use Plain.\nNot even Plain can read your chats.")
                 .font(.title3)
                 .opacity(0.75)
                 .multilineTextAlignment(.center)

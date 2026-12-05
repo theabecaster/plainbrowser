@@ -384,9 +384,9 @@ Every string, all new:
 |---|---|
 | Page sheet row | "Site Comments" · value: the host |
 | Header | "Site Comments" · the host |
-| Header line | "Public. Not affiliated with this site." |
+| Header line | "Public comments from people who use Plain. Not run by nytimes.com." (the host by name; msg-ux-rest, 2026-12-05) |
 | Empty | "No comments yet." |
-| Field | "Add a comment" |
+| Field | "Add a public comment" |
 | Replying | "Replying to @ana" |
 | Signed out | "Sign In to Comment" |
 | Sub-thread | "1 Reply", "2 Replies", "More Replies", "Hide Replies" |

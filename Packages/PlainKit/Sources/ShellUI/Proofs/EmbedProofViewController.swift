@@ -419,11 +419,10 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         // Nothing plays before the user's tap: a player that says otherwise fails the link.
         if result.playedBeforeTap == true { return "autoplayed" }
         // An embed that ended (its process) or failed is no pass, whatever played before.
-        if result.failure != nil || result.processTerminated { return "fallback" }
+        let playerFailed = result.playerEvents.contains { $0.contains(" \(EmbedMessage.PlayerEvent.error.rawValue) ") || $0.contains(" \(EmbedMessage.PlayerEvent.playerError.rawValue) ") }
+        if result.failure != nil || result.processTerminated || playerFailed { return "fallback" }
         if result.playing { return result.enteredFullscreen ? "played-fullscreen" : "played" }
         if result.measuredHeight != nil, !expectsVideo { return "shown" }
-        if result.failure != nil || result.processTerminated
-            || result.playerEvents.contains(where: { $0.contains(" \(EmbedMessage.PlayerEvent.error.rawValue) ") || $0.contains(" \(EmbedMessage.PlayerEvent.playerError.rawValue) ") }) { return "fallback" }
         // Instagram's embed of a post it will not show (deleted, private, age-gated, embedding
         // off) loads but never sends its height.
         if result.platform == SocialLink.Platform.instagram.rawValue, result.iframeLoadMs != nil, result.measuredHeight == nil,

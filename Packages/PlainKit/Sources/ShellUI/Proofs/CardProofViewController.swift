@@ -111,7 +111,8 @@ final class CardProofViewController: UITableViewController {
         let result = CardProofResult(
             url: link.url.absoluteString, platform: link.platform.rawValue, round: round, build: build,
             // Text that says something: an answer with nothing to read is no card.
-            passed: build.failure == nil && build.source != "none" && !build.card.isFallback
+            passed: build.failure == nil && build.source != "none"
+                && (build.card.authorName ?? build.card.caption ?? build.card.title) != nil
                 && (build.textMs ?? .infinity) < Self.budgetMs,
             context: context
         )

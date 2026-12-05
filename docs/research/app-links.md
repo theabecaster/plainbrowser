@@ -438,3 +438,6 @@ Codex (`codex exec`), adversarial technical pass plus a UX pass, three rounds:
 Left as logged, non-blocking after round 3: the return list is a bounded loop guard (another
 host or a return after 60 s is checked again; device check 9); accessibility activation is in
 the "tapped" rule and on the device list (check 8).
+
+
+**Owner decision (2026-12-04):** tapping a Messages post card opens Plain's post frame, as the Messages plan says, even when the platform's app is installed. The card's long press offers "Open in <App>". Links that leave the frame try the app first.

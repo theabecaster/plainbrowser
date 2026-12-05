@@ -242,11 +242,6 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         }
         if host?.listShowsDone == true {
             header.setTrailing(title: MessagesWording.done, identifier: "messages.done") { [weak self] in self?.host?.listDone() }
-            // The full-screen list is one of Plain's places: the music's glyph, before Done.
-            let glyph = UIHostingController(rootView: LobbyGlyph())
-            addChild(glyph)
-            header.setAccessory(glyph.view)
-            glyph.didMove(toParent: self)
         }
 
         var configuration = UICollectionLayoutListConfiguration(appearance: .plain)

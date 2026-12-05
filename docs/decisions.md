@@ -8154,7 +8154,20 @@ One round, twelve findings, eleven fixed:
   phase 1 this is a restore onto another phone or a wiped Keychain; the history is on the
   server's queue only for what was not acknowledged.
 
-## Lobby music: Plain's places, heard and felt (2026-12-05, lobby-music lane)
+## Lobby music withdrawn (2026-12-05, msg-ux-rest lane)
+
+Owner, 2026-12-05, reversing it the same day: "the music and the haptics that go along with it can
+be kept to intros, not in any other screen, that can get annoying".
+Removed, not switched off: the places' hooks (`.lobbyPlace`, `LobbyMusic.enter`/`leave`, the
+glyph before Done), `FeatureUI/Lobby/`, `LobbyRules`, `SoundtrackCue.lobby` and its arrangement,
+the four `lobby-*` scenes in score.json and the render script, `HapticProfile.lobby`, the lobby's
+FixedChoices and signposts, the touch and scroll watch (`setTouching`), and `PageMediaPresence`
+(only the lobby read it). No clip was lobby-only: the scenes were gains on the intro's stems, so
+the bundle loses only score.json rows. The engine keeps its generic hold (the rules use it when a
+run begins held). Music and haptics now play only in the onboarding intro and the update intros;
+Passport's sign-up has music only when one of them leads there.
+
+## Lobby music: Plain's places, heard and felt (2026-12-05, lobby-music lane; withdrawn the same day)
 
 Owner: "add music and haptics for when users go in our menus too, like lobby music in Settings,
 and anywhere else when users are within our app, never in a website." Design and the owner's three

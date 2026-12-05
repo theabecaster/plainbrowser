@@ -457,6 +457,41 @@ separate controls."
 - **Never hidden for a choice:** Off shows Off, and one tap brings it back. Hidden only while it
   changes nothing heard or felt: another app's audio (asked every 2 s) or a page's sound
   (`Soundtrack.canChooseMusic` or `HapticCompanion.isAvailable`). Hidden, never dimmed.
+Decided by the owner on the Duo, 2026-12-05, over this lane's first answer (no control: the
+Silent switch and the volume buttons): someone on Silent should be able to tap to hear the
+music, and someone with sound to tap to mute it. `MusicToggle`, beside the haptics glyph through
+`IntroMusicGlyphs` (sound, haptics, then Skip), on the same size, color and placement rules.
+
+- **Three choices.** Automatic (the default, today's behavior: `.ambient`, the Silent switch
+  decides), Off (never heard), On (`.playback` with `.mixWithOthers`: heard even on Silent, still
+  mixed with the user's audio and silent under it, as before).
+- **One saved choice** (`FixedChoices.soundtrackMusicKey`), on disk across restarts: every
+  glyph (onboarding, the update intros and Passport's sign-up from an intro; the lobby music was
+  withdrawn on 2026-12-05) and
+  Settings > Music > Sound change the same value. The owner briefly chose glyphs local to the
+  screen showing (2026-12-05) and reversed it the same day ("too complicated"); that rule is
+  dropped.
+- **Two looks, one cycle.** iOS gives apps no Silent switch API, so the glyph cannot show what
+  is heard. Automatic shows as sound (`speaker.wave.2`): it plays wherever the phone is not on
+  Silent. The first tap goes to Off (`speaker.slash`), the next to On (`speaker.wave.2`), then
+  Off again. Automatic never comes back. Every tap changes the glyph, so no tap looks
+  unanswered: whoever hears the music mutes it with one tap; whoever is on Silent sees Off and
+  taps once more to hear it. The other order (Automatic to On first) would give the person who
+  hears the music a first tap that changes nothing they can see or hear.
+- **VoiceOver:** label "Music", value "Automatic", "On" or "Off"; a button (three states, not a
+  toggle). Hints tell the two alike-looking states apart: "Follows Silent Mode" (Automatic),
+  "Plays even in Silent Mode" (On). No on-screen toast: the symbol's change is the answer
+  (design review, 2026-12-05). The Large Content Viewer shows it past the largest text size.
+- **Motion and haptic:** the symbol's replace effect on `Motion.quick` (a crossfade under Reduce
+  Motion); the selection tick on each tap (on Silent the first tap changes nothing heard). The
+  glyph comes and goes in a short fade and never moves Skip.
+- **Mid-intro:** Off fades out over `soundtrackMuteFade` (1.2 s) and On fades in over
+  `soundtrackFadeIn` (1.6 s), the engine and the clock running on; a run that began Off has no
+  engine, so On starts the sound from bar 1 with the fade-in. The haptic music follows the
+  music's clock either way: the sound's level is not the feel's.
+- **Never hidden for a choice:** Off shows Off, and one tap brings it back. Hidden only for an
+  outside cause, and back when it ends: another app's audio playing (asked every 2 s), a page's
+  sound, a failed engine, headphones pulled (`Soundtrack.canChooseMusic`). Hidden, never dimmed.
 
 ### Fades (owner, 2026-12-05: "longer than expected, not so long it seems gone")
 

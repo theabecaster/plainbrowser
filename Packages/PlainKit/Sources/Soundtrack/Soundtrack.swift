@@ -99,18 +99,6 @@ public final class Soundtrack {
         send(.prepare(owner: 0))
     }
 
-    /// The same for a visit that may never play (a lobby dwell): `owner` is the visit's own
-    /// number (not 0). Pair it with `releasePrepared` when the visit ends with no run.
-    public func prepare(owner: Int) {
-        send(.prepare(owner: owner))
-    }
-
-    /// `owner`'s visit ended with no run: the files close unless someone else needs them, so
-    /// repeated short visits hold nothing. A run that began owns the files instead.
-    public func releasePrepared(owner: Int) {
-        sendIfRunning(.releasePrepared(owner: owner))
-    }
-
     /// Starts a run of music on `cue`. Keep the run and end it from the exit the user takes.
     /// - Parameter pageAudioPlaying: a page is playing sound (it owns the audio session): the
     ///   run stays silent and touches nothing.
@@ -232,15 +220,5 @@ public final class SoundtrackRun {
 
     public func end(_ ending: SoundtrackEnding) {
         messages?.yield(.event(.end(run: id, ending)))
-    }
-
-    /// Silent over `fade` seconds with the clock running on (a place left for a page, the
-    /// keyboard up): `rejoin` brings the same music back where it has got to.
-    public func hold(fade: TimeInterval) {
-        messages?.yield(.event(.hold(run: id, true, fade: fade)))
-    }
-
-    public func rejoin(fade: TimeInterval) {
-        messages?.yield(.event(.hold(run: id, false, fade: fade)))
     }
 }

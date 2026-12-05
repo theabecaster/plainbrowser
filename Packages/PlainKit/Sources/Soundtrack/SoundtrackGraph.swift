@@ -53,7 +53,7 @@ final class SoundtrackGraph {
     private var cut = SoundtrackRamp(1)
     /// The music glyph: off fades the sound out, the players running on.
     private var mute = SoundtrackRamp(1)
-    /// A lobby run held (a page shows, the keyboard is up): silent, the players running on.
+    /// A run held by its owner: silent, the players running on.
     private var hold = SoundtrackRamp(1)
     private var applied: [Float]
 

@@ -57,7 +57,6 @@ public struct PassportView: View {
         }
         .onDisappear { coordinator.flow.closing() }
         // One of Plain's places once signed in; the sign-up has the intro's score.
-        .lobbyPlace(coordinator.flow.stage == .home ? .passport : nil)
         .accessibilityIdentifier("passport")
     }
 

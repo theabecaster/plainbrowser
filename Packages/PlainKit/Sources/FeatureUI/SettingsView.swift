@@ -182,7 +182,6 @@ public struct SettingsView: View {
             }
         }
         .tint(Style.accent)
-        .lobbyPlace(.settings)
         .task { await model.load() }
         .task { await privacyReport?.load() }
         // Clear History and Data empties the report too.

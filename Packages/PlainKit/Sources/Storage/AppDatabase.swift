@@ -1,14 +1,16 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 import Synchronization
 
 /// The app's one SQLite database. Owns the schema (migrations) and is the only place that talks to
-/// GRDB. Every call is async and runs on GRDB's own queues, never on the main thread.
+/// SQLite, through Plain's own layer (`PlainSQLite`, docs/research/own-sqlite-design.md). Every
+/// call is async and runs on the writer's own queues, never on the main thread.
 ///
 /// The API is split by feature in extensions: history (`History.swift`), favorites, tabs, favicons
 /// and settings.
 public final class AppDatabase: Sendable {
+    /// The database's writer: a WAL pool for a file, one connection in memory.
     let writer: any DatabaseWriter
     /// Tab `interactionState` blobs, stored as files next to the database.
     public let tabStates: TabStateStore
@@ -49,17 +51,14 @@ public final class AppDatabase: Sendable {
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true
         )
         let flags = SyncFlags()
-        var configuration = Configuration()
-        configuration.label = "Plain.AppDatabase"
-        configuration.prepareDatabase { db in
+        let pool = try DatabasePool(path: url.path, label: "Plain.AppDatabase") { db in
             // WAL (DatabasePool's default) plus NORMAL sync is durable across app crashes and
             // skips an fsync per transaction. Only a power loss can drop the last transaction.
             try db.execute(sql: "PRAGMA synchronous = NORMAL")
             flags.register(in: db)
         }
-        let pool = try DatabasePool(path: url.path, configuration: configuration)
         let states = tabStateDirectory ?? url.deletingLastPathComponent().appending(path: "TabState", directoryHint: .isDirectory)
-        return try AppDatabase(pool, tabStates: TabStateStore(directory: states), syncFlags: flags)
+        return try AppDatabase(writer: pool, tabStates: TabStateStore(directory: states), syncFlags: flags)
     }
 
     /// An empty database in memory, for tests and previews. Tab state files go to a fresh
@@ -68,12 +67,11 @@ public final class AppDatabase: Sendable {
         let states = FileManager.default.temporaryDirectory
             .appending(path: "PlainTabState-\(UUID().uuidString)", directoryHint: .isDirectory)
         let flags = SyncFlags()
-        var configuration = Configuration()
-        configuration.prepareDatabase { db in flags.register(in: db) }
-        return try AppDatabase(DatabaseQueue(configuration: configuration), tabStates: TabStateStore(directory: states), syncFlags: flags)
+        let database = try InMemoryDatabase(label: "Plain.AppDatabase") { db in flags.register(in: db) }
+        return try AppDatabase(writer: database, tabStates: TabStateStore(directory: states), syncFlags: flags)
     }
 
-    private init(_ writer: any DatabaseWriter, tabStates: TabStateStore, syncFlags: SyncFlags) throws {
+    private init(writer: any DatabaseWriter, tabStates: TabStateStore, syncFlags: SyncFlags) throws {
         self.writer = writer
         self.syncFlags = syncFlags
         self.tabStates = tabStates
@@ -83,14 +81,16 @@ public final class AppDatabase: Sendable {
         historyRecorder = HistoryRecorder(writer: writer)
         tabSession = TabSessionWriter(writer: writer, tabStates: tabStates)
         maintenance = DatabaseMaintenance(writer: writer, compactionDelay: FixedChoices.compactionDelay)
+        // Plain's own migrator (`Schema.register`).
         try Self.migrator.migrate(writer)
-        historyIndex = HistoryIndexState(moving: try writer.read { db in try HistorySearchIndex.isMoving(in: db) })
-        syncFlags.setTracking(try writer.read { db in try Self.readSyncTracking(db) })
+        historyIndex = HistoryIndexState(moving: try writer.bootstrapRead { db in try HistorySearchIndex.isMoving(in: db) })
+        syncFlags.setTracking(try writer.bootstrapRead { db in try Self.readSyncTracking(db) })
     }
 
-    static var migrator: DatabaseMigrator {
-        var migrator = DatabaseMigrator()
-        Schema.register(in: &migrator)
-        return migrator
+    /// Frees what SQLite can, clears the statement and schema caches, and closes idle readers.
+    /// Storage never sees UIKit, so the app calls this on a memory warning and on entering the
+    /// background, for the main database and every open profile database.
+    public func releaseMemory() async {
+        await writer.releaseMemory()
     }
 }

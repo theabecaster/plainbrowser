@@ -50,7 +50,7 @@ public nonisolated enum BrowserImporter {
                 _ = stop(pages.stop)
             }
         } catch is CancellationError {
-            // GRDB refuses a write once the task is cancelled; what was written is counted.
+            // The database refuses a write once the task is cancelled; what was written is counted.
             _ = stop(.cancelled)
         }
         signposter.emitEvent(Signposts.importDone, "added \(result.added) of \(result.offered)")

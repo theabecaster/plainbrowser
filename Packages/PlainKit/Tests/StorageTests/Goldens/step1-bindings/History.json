@@ -1,0 +1,1464 @@
+{
+  "scenario" : "History",
+  "steps" : [
+    {
+      "call" : "recentVisits() empty",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"id\", \"url\", \"title\", \"visitedAt\", \"kind\" FROM \"historyVisit\" ORDER BY \"visitedAt\" DESC LIMIT 10"
+        }
+      ]
+    },
+    {
+      "call" : "record a, a2 typed, b; flush",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f7777772e612e6578616d706c652f"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "416c70686120486f6d65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30302e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "INSERT INTO \"historyVisit\" (\"id\", \"url\", \"title\", \"visitedAt\", \"kind\") VALUES (?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f7777772e612e6578616d706c652f"
+              }
+            }
+          ],
+          "index" : 4,
+          "sql" : "SELECT \"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\" FROM \"historyPlace\" WHERE \"url\" = ?"
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f7777772e612e6578616d706c652f"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "612e6578616d706c65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "416c70686120486f6d65"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30302e303030"
+              }
+            },
+            {
+              "realBits" : {
+                "_0" : 4641081417988547537
+              }
+            }
+          ],
+          "index" : 5,
+          "sql" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (?,?,?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f612e6578616d706c652f646f63732f677569646523696e74726f"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30313a30302e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            }
+          ],
+          "index" : 10,
+          "sql" : "INSERT INTO \"historyVisit\" (\"id\", \"url\", \"title\", \"visitedAt\", \"kind\") VALUES (?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f612e6578616d706c652f646f63732f677569646523696e74726f"
+              }
+            }
+          ],
+          "index" : 12,
+          "sql" : "SELECT \"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\" FROM \"historyPlace\" WHERE \"url\" = ?"
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f612e6578616d706c652f646f63732f677569646523696e74726f"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "612e6578616d706c652f646f63732f6775696465"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30313a30302e303030"
+              }
+            },
+            {
+              "realBits" : {
+                "_0" : 4641130194449709670
+              }
+            }
+          ],
+          "index" : 13,
+          "sql" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (?,?,?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f622e6578616d706c652f6361662543332541393f783d3126793d253230"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "436166c3a920e29895efb88f"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30323a30302e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            }
+          ],
+          "index" : 18,
+          "sql" : "INSERT INTO \"historyVisit\" (\"id\", \"url\", \"title\", \"visitedAt\", \"kind\") VALUES (?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f622e6578616d706c652f6361662543332541393f783d3126793d253230"
+              }
+            }
+          ],
+          "index" : 20,
+          "sql" : "SELECT \"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\" FROM \"historyPlace\" WHERE \"url\" = ?"
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f622e6578616d706c652f6361662543332541393f783d3126793d253230"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "622e6578616d706c652f636166c3a93f783d3126793d20"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "436166c3a920e29895efb88f"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30323a30302e303030"
+              }
+            },
+            {
+              "realBits" : {
+                "_0" : 4641081419117619218
+              }
+            }
+          ],
+          "index" : 21,
+          "sql" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (?,?,?,?,?,?,?)"
+        }
+      ]
+    },
+    {
+      "call" : "recordTitle(a2) newest; flush",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "4775696465"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f612e6578616d706c652f646f63732f677569646523696e74726f"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "UPDATE historyVisit SET title = ?\nWHERE id = (SELECT id FROM historyVisit WHERE url = ? ORDER BY visitedAt DESC LIMIT 1)"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "4775696465"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f612e6578616d706c652f646f63732f677569646523696e74726f"
+              }
+            }
+          ],
+          "index" : 4,
+          "sql" : "UPDATE \"historyPlace\" SET \"title\" = ? WHERE \"url\" = ?"
+        }
+      ]
+    },
+    {
+      "call" : "record a again, c with odd ms; flush",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f7777772e612e6578616d706c652f"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : ""
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30333a30302e303032"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "INSERT INTO \"historyVisit\" (\"id\", \"url\", \"title\", \"visitedAt\", \"kind\") VALUES (?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f7777772e612e6578616d706c652f"
+              }
+            }
+          ],
+          "index" : 4,
+          "sql" : "SELECT \"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\" FROM \"historyPlace\" WHERE \"url\" = ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f7777772e612e6578616d706c652f"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "612e6578616d706c65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "416c70686120486f6d65"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 2
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30333a30302e303032"
+              }
+            },
+            {
+              "realBits" : {
+                "_0" : 4641105806783681690
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            }
+          ],
+          "index" : 5,
+          "sql" : "UPDATE \"historyPlace\" SET \"url\"=?, \"address\"=?, \"title\"=?, \"visitCount\"=?, \"lastVisitedAt\"=?, \"frecency\"=? WHERE \"id\"=?"
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "687474703a2f2f757365723a707740632e6578616d706c653a383038302f70"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "506f72742070616765"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30343a30312e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            }
+          ],
+          "index" : 13,
+          "sql" : "INSERT INTO \"historyVisit\" (\"id\", \"url\", \"title\", \"visitedAt\", \"kind\") VALUES (?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "687474703a2f2f757365723a707740632e6578616d706c653a383038302f70"
+              }
+            }
+          ],
+          "index" : 15,
+          "sql" : "SELECT \"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\" FROM \"historyPlace\" WHERE \"url\" = ?"
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "687474703a2f2f757365723a707740632e6578616d706c653a383038302f70"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "757365723a707740632e6578616d706c653a383038302f70"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "506f72742070616765"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30343a30312e303030"
+              }
+            },
+            {
+              "realBits" : {
+                "_0" : 4641130196152722358
+              }
+            }
+          ],
+          "index" : 16,
+          "sql" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (?,?,?,?,?,?,?)"
+        }
+      ]
+    },
+    {
+      "call" : "recordTitle(c, visitedAt) exact; flush",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "506f727420706167652032"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "687474703a2f2f757365723a707740632e6578616d706c653a383038302f70"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30343a30302e393938"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30343a30312e303032"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "UPDATE historyVisit SET title = ?\nWHERE url = ? AND visitedAt BETWEEN ? AND ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "506f727420706167652032"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "687474703a2f2f757365723a707740632e6578616d706c653a383038302f70"
+              }
+            }
+          ],
+          "index" : 4,
+          "sql" : "UPDATE \"historyPlace\" SET \"title\" = ? WHERE \"url\" = ?"
+        }
+      ]
+    },
+    {
+      "call" : "recordTitle(b, visitedAt) no such visit; flush",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "4c6f7374"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f622e6578616d706c652f6361662543332541393f783d3126793d253230"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30342e393938"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30352e303032"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "UPDATE historyVisit SET title = ?\nWHERE url = ? AND visitedAt BETWEEN ? AND ?"
+        }
+      ]
+    },
+    {
+      "call" : "recentVisits(limit: 3)",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"id\", \"url\", \"title\", \"visitedAt\", \"kind\" FROM \"historyVisit\" ORDER BY \"visitedAt\" DESC LIMIT 3"
+        }
+      ]
+    },
+    {
+      "call" : "recentPages(limit: 10)",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"id\", \"url\", \"title\", \"visitedAt\", \"kind\" FROM \"historyVisit\" ORDER BY \"visitedAt\" DESC LIMIT 64"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f7777772e612e6578616d706c652f"
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "SELECT url, title FROM historyPlace WHERE url IN (?)"
+        }
+      ]
+    },
+    {
+      "call" : "recentPages(limit: 0)",
+      "statements" : [
+
+      ]
+    },
+    {
+      "call" : "visits(matching: '')",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"id\", \"url\", \"title\", \"visitedAt\", \"kind\" FROM \"historyVisit\" ORDER BY \"visitedAt\" DESC LIMIT 10"
+        }
+      ]
+    },
+    {
+      "call" : "visits(matching: guide)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "226775696465222a"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 10
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"v\".\"id\", \"v\".\"url\", \"v\".\"title\", \"v\".\"visitedAt\", \"v\".\"kind\" FROM historyVisit v\nWHERE v.url IN (\n    SELECT p.url FROM historyRanked s\n    JOIN historyPlace p ON p.searchOrder = s.rowid\n    WHERE historyRanked MATCH ?\n)\nORDER BY v.visitedAt DESC\nLIMIT ?"
+        }
+      ]
+    },
+    {
+      "call" : "visits(matching: cafe)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "2263616665222a"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 10
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"v\".\"id\", \"v\".\"url\", \"v\".\"title\", \"v\".\"visitedAt\", \"v\".\"kind\" FROM historyVisit v\nWHERE v.url IN (\n    SELECT p.url FROM historyRanked s\n    JOIN historyPlace p ON p.searchOrder = s.rowid\n    WHERE historyRanked MATCH ?\n)\nORDER BY v.visitedAt DESC\nLIMIT ?"
+        }
+      ]
+    },
+    {
+      "call" : "visits(matching: 'a', limit 0)",
+      "statements" : [
+
+      ]
+    },
+    {
+      "call" : "searchHistory(a)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "6125"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "5e202261222a"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 64
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE ? ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "5e202261222a"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "6125"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : -9223372036854775808
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 9223372036854775807
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 6
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?\nORDER BY s.rowid LIMIT ?"
+        }
+      ]
+    },
+    {
+      "call" : "searchHistory(a.example/d)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "612e6578616d706c652f6425"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "5e20226122"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 64
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE ? ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "22612e6578616d706c652f64222a"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "612e6578616d706c652f6425"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : -9223372036854775808
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 9223372036854775807
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 7
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?\nORDER BY s.rowid LIMIT ?"
+        }
+      ]
+    },
+    {
+      "call" : "searchHistory(port pa)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "22706f7274222a20227061222a"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : -9223372036854775808
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 9223372036854775807
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 8
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?\nORDER BY s.rowid LIMIT ?"
+        }
+      ]
+    },
+    {
+      "call" : "searchHistory(\"quote' %_)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "22222271756f746527222a"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : -9223372036854775808
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 9223372036854775807
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 8
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?\nORDER BY s.rowid LIMIT ?"
+        }
+      ]
+    },
+    {
+      "call" : "addressBarCandidates(a.ex)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "612e657825"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "5e20226122"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 64
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE ? ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "22612e6578222a"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "612e657825"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : -9223372036854775808
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 9223372036854775807
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 6
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "612e6578"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "612e6578f48fbfbf"
+              }
+            }
+          ],
+          "index" : 4,
+          "sql" : "SELECT url, title, frecency FROM historyPlace INDEXED BY historyPlace_sites\nWHERE address >= ? AND address < ?\n  AND instr(address, '/') = 0 AND instr(address, '?') = 0\nORDER BY frecency DESC\nLIMIT 1"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "612e6578"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "612e6578f48fbfbf"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 2
+              }
+            }
+          ],
+          "index" : 5,
+          "sql" : "SELECT i.url, max(i.useCount) AS use, p.title, p.frecency\nFROM inputHistory i\nLEFT JOIN historyPlace p ON p.url = i.url\nWHERE i.input >= ? AND i.input < ?\nGROUP BY i.url\nORDER BY use DESC\nLIMIT ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "25612e657825"
+              }
+            }
+          ],
+          "index" : 6,
+          "sql" : "SELECT url, title, frecency, position FROM (\n    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,\n           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack\n    FROM favorite f\n    LEFT JOIN historyPlace p ON p.url = f.url\n)\nWHERE (haystack LIKE ? ESCAPE '\\')\n   OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0\nORDER BY frecency IS NULL, frecency DESC, position"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "22612e6578222a"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 4
+              }
+            }
+          ],
+          "index" : 7,
+          "sql" : "SELECT r.url, r.title, r.readAt IS NULL AS unread, p.frecency\nFROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nLEFT JOIN historyPlace p ON p.url = r.url\nWHERE readingListSearch MATCH ?\nORDER BY unread DESC, r.addedAt DESC\nLIMIT ?"
+        }
+      ]
+    },
+    {
+      "call" : "addressBarCandidates(c)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "6325"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "5e202263222a"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 64
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE ? ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "5e202263222a"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "6325"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : -9223372036854775808
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 9223372036854775807
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 8
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "63"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "63f48fbfbf"
+              }
+            }
+          ],
+          "index" : 4,
+          "sql" : "SELECT url, title, frecency FROM historyPlace INDEXED BY historyPlace_sites\nWHERE address >= ? AND address < ?\n  AND instr(address, '/') = 0 AND instr(address, '?') = 0\nORDER BY frecency DESC\nLIMIT 1"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "63"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "63f48fbfbf"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 2
+              }
+            }
+          ],
+          "index" : 5,
+          "sql" : "SELECT i.url, max(i.useCount) AS use, p.title, p.frecency\nFROM inputHistory i\nLEFT JOIN historyPlace p ON p.url = i.url\nWHERE i.input >= ? AND i.input < ?\nGROUP BY i.url\nORDER BY use DESC\nLIMIT ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "253a2f2f6325"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "253a2f2f7777772e6325"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "25406325"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "25407777772e6325"
+              }
+            }
+          ],
+          "index" : 6,
+          "sql" : "SELECT url, title, frecency, position FROM (\n    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,\n           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack\n    FROM favorite f\n    LEFT JOIN historyPlace p ON p.url = f.url\n)\nWHERE ((url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\'))\n   OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0\nORDER BY frecency IS NULL, frecency DESC, position"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "61646472657373203a205e202263222a"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 4
+              }
+            }
+          ],
+          "index" : 7,
+          "sql" : "SELECT r.url, r.title, r.readAt IS NULL AS unread, p.frecency\nFROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nLEFT JOIN historyPlace p ON p.url = r.url\nWHERE readingListSearch MATCH ?\nORDER BY unread DESC, r.addedAt DESC\nLIMIT ?"
+        }
+      ]
+    },
+    {
+      "call" : "deleteHistory(for: b)",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "SELECT plain_sync_tracking()"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f622e6578616d706c652f6361662543332541393f783d3126793d253230"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "DELETE FROM \"historyVisit\" WHERE \"url\" = ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f622e6578616d706c652f6361662543332541393f783d3126793d253230"
+              }
+            }
+          ],
+          "index" : 4,
+          "sql" : "DELETE FROM \"historyPlace\" WHERE \"url\" = ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f622e6578616d706c652f6361662543332541393f783d3126793d253230"
+              }
+            }
+          ],
+          "index" : 8,
+          "sql" : "DELETE FROM inputHistory WHERE url = ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "622e6578616d706c65"
+              }
+            }
+          ],
+          "index" : 9,
+          "sql" : "DELETE FROM trackerBlock WHERE site = ?"
+        }
+      ]
+    },
+    {
+      "call" : "clearHistory(since: +170s)",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "SELECT plain_sync_tracking()"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30323a35302e303030"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "DELETE FROM trackerBlock WHERE lastBlockedAt >= ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30323a35302e303030"
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "DELETE FROM inputHistory WHERE lastUsedAt >= ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30323a35302e303030"
+              }
+            }
+          ],
+          "index" : 4,
+          "sql" : "SELECT DISTINCT url FROM historyVisit WHERE visitedAt >= ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30323a35302e303030"
+              }
+            }
+          ],
+          "index" : 5,
+          "sql" : "DELETE FROM \"historyVisit\" WHERE \"visitedAt\" >= ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "687474703a2f2f757365723a707740632e6578616d706c653a383038302f70"
+              }
+            }
+          ],
+          "index" : 8,
+          "sql" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = ? ORDER BY visitedAt"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "687474703a2f2f757365723a707740632e6578616d706c653a383038302f70"
+              }
+            }
+          ],
+          "index" : 9,
+          "sql" : "DELETE FROM historyPlace WHERE url = ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "687474703a2f2f757365723a707740632e6578616d706c653a383038302f70"
+              }
+            }
+          ],
+          "index" : 13,
+          "sql" : "DELETE FROM inputHistory WHERE url = ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f7777772e612e6578616d706c652f"
+              }
+            }
+          ],
+          "index" : 14,
+          "sql" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = ? ORDER BY visitedAt"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f7777772e612e6578616d706c652f"
+              }
+            }
+          ],
+          "index" : 15,
+          "sql" : "SELECT title FROM historyVisit\nWHERE url = ? AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1"
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30302e303030"
+              }
+            },
+            {
+              "realBits" : {
+                "_0" : 4641081417988547537
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "416c70686120486f6d65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f7777772e612e6578616d706c652f"
+              }
+            }
+          ],
+          "index" : 16,
+          "sql" : "UPDATE historyPlace SET visitCount = ?, lastVisitedAt = ?, frecency = ?, title = ? WHERE url = ?"
+        }
+      ]
+    },
+    {
+      "call" : "searchHistory(alpha) after partial clear",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "616c70686125"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "5e2022616c706861222a"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 64
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE ? ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "22616c706861222a"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "616c70686125"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : -9223372036854775808
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 9223372036854775807
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 8
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?\nORDER BY s.rowid LIMIT ?"
+        }
+      ]
+    },
+    {
+      "call" : "clearHistory(since: nil); compaction",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "SELECT plain_sync_tracking()"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "DELETE FROM \"historyVisit\""
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 5,
+          "sql" : "DELETE FROM \"historyPlace\""
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 12,
+          "sql" : "INSERT INTO historyRanked(historyRanked) VALUES('delete-all')"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 13,
+          "sql" : "INSERT INTO historyLead(historyLead) VALUES('delete-all')"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 14,
+          "sql" : "DELETE FROM inputHistory"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 15,
+          "sql" : "DELETE FROM trackerBlock"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 17,
+          "sql" : "VACUUM"
+        }
+      ]
+    },
+    {
+      "call" : "recentVisits() after clear",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"id\", \"url\", \"title\", \"visitedAt\", \"kind\" FROM \"historyVisit\" ORDER BY \"visitedAt\" DESC LIMIT 10"
+        }
+      ]
+    }
+  ]
+}

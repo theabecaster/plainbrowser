@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -42,11 +42,11 @@ import Testing
     ]
 
     @Test func openTabsMatchWhatHistoryWouldMatch() throws {
-        let db = try DatabaseQueue()
+        let db = try InMemoryDatabase()
         let candidates = Self.pages.map { url, title in
             OpenTabSearch.Candidate(id: UUID(), url: URL(string: url)!, title: title, lastActiveAt: .now)
         }
-        try db.write { db in
+        try db.bootstrapWrite { db in
             try db.execute(sql: """
                 CREATE VIRTUAL TABLE t USING fts5(title, address, tokenize='unicode61 remove_diacritics 2', prefix='1 2 3 4')
                 """)
@@ -62,7 +62,7 @@ import Testing
         for query in Self.queries {
             let expected: Set<Int>
             if let pattern = HistoryQuery(query).pattern {
-                expected = try db.read { db in
+                expected = try db.bootstrapRead { db in
                     Set(try Int.fetchAll(db, sql: "SELECT rowid FROM t WHERE t MATCH ? ORDER BY rowid", arguments: [pattern]))
                 }
             } else {

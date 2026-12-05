@@ -411,6 +411,9 @@ public enum Signposts {
     /// Interval: a profile's history database opening, off the main thread, the first time the
     /// window shows one of its tabs in a launch.
     public static let profileDataOpen: StaticString = "profile.dataOpen"
+    /// Interval: the open databases (the main one and every open profile's) freeing SQLite's
+    /// memory and their statement caches, on a memory warning or on entering the background.
+    public static let databaseMemoryRelease: StaticString = "storage.releaseMemory"
     /// Event: a short toast over the chrome (Reopen Tab after a close, a finished download).
     public static let toast: StaticString = "toast.show"
     /// Event: a one-time tip showed (message: which, "tabsMenu" for the tabs button's long press).

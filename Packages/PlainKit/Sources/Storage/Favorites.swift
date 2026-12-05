@@ -1,35 +1,42 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 
 /// A page pinned above the keyboard, in the user's order.
-public struct Favorite: Hashable, Sendable, Codable, FetchableRecord, MutablePersistableRecord {
-    public static let databaseTableName = Schema.favorite
-
+public struct Favorite: Hashable, Sendable, Codable {
     public var id: Int64?
     public var url: URL
     public var title: String?
     /// Sort key; 0 is first. Kept dense (0, 1, 2, ...) by every write.
     public var position: Int
-
-    public mutating func didInsert(_ inserted: InsertionSuccess) {
-        id = inserted.rowID
-    }
 }
 
 extension AppDatabase {
     /// Favorites in display order.
     public func favorites() async throws -> [Favorite] {
         try await writer.read { db in
-            try Favorite.order(Column("position")).fetchAll(db)
+            try Self.favoritesInOrder(db)
         }
+    }
+
+    /// Favorites in display order: the query builder's SQL, with the record's column list in
+    /// place of `*`.
+    static func favoritesInOrder(_ db: Database) throws -> [Favorite] {
+        try Favorite.fetchAll(
+            db, sql: "SELECT \(Favorite.table.projection) FROM \"\(Schema.favorite)\" ORDER BY \"position\"")
+    }
+
+    /// The favorite for `url`, if any.
+    static func favorite(url: some DatabaseValueConvertible, in db: Database) throws -> Favorite? {
+        try Favorite.fetchOne(
+            db, sql: "SELECT \(Favorite.table.projection) FROM \"\(Schema.favorite)\" WHERE \"url\" = ?", arguments: [url])
     }
 
     /// Adds `url` at the end, or returns the existing favorite for it.
     @discardableResult
     public func addFavorite(url: URL, title: String?) async throws -> Favorite {
         try await writer.write { db in
-            if let existing = try Favorite.filter(Column("url") == url).fetchOne(db) { return existing }
+            if let existing = try Self.favorite(url: url, in: db) { return existing }
             let next = try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(position) + 1, 0) FROM \(Schema.favorite)") ?? 0
             var favorite = Favorite(id: nil, url: url, title: title, position: next)
             try favorite.insert(db)
@@ -40,21 +47,21 @@ extension AppDatabase {
     /// The favorite for `url`, or nil when the page is not a favorite.
     public func favorite(for url: URL) async throws -> Favorite? {
         try await writer.read { db in
-            try Favorite.filter(Column("url") == url).fetchOne(db)
+            try Self.favorite(url: url, in: db)
         }
     }
 
     /// Removes the favorite for `url`, if there is one.
     public func removeFavorite(url: URL) async throws {
         try await writer.write { db in
-            _ = try Favorite.filter(Column("url") == url).deleteAll(db)
+            try db.execute(sql: "DELETE FROM \"\(Schema.favorite)\" WHERE \"url\" = ?", arguments: [url])
             try Self.renumberFavorites(in: db, order: nil)
         }
     }
 
     public func renameFavorite(id: Int64, title: String) async throws {
         try await writer.write { db in
-            _ = try Favorite.filter(key: id).updateAll(db, Column("title").set(to: title))
+            try db.execute(sql: "UPDATE \"\(Schema.favorite)\" SET \"title\" = ? WHERE \"id\" = ?", arguments: [title, id])
         }
     }
 
@@ -78,17 +85,18 @@ extension AppDatabase {
 
     /// Favorites in display order now and after every change, from any writer (the page menu, the
     /// favorites editor, a sync). For the system copies (Spotlight, widgets) that follow the list
-    /// without each writer having to tell them. GRDB reads off the main thread; a burst of writes
+    /// without each writer having to tell them. The reads run off the main thread; a burst of writes
     /// can arrive as one value. Ends when the consuming task is cancelled.
     public func favoritesChanges() -> AsyncStream<[Favorite]> {
-        let observation = ValueObservation
-            .tracking { db in try Favorite.order(Column("position")).fetchAll(db) }
-            .removeDuplicates()
-        let writer = writer
+        // The list now, then again after every commit that changed the table; an equal list is
+        // not sent twice.
+        let observation = writer.observe(tracking: [Schema.favorite], removeDuplicates: true) { db in
+            try Self.favoritesInOrder(db)
+        }
         return AsyncStream { continuation in
             let task = Task {
                 do {
-                    for try await favorites in observation.values(in: writer) {
+                    for try await favorites in observation {
                         continuation.yield(favorites)
                     }
                 } catch {}
@@ -177,8 +185,11 @@ extension AppDatabase {
         }
         /// The row as a candidate when it matches the typed words exactly; nil otherwise.
         func match(_ row: Row) -> (candidate: PageCandidate, position: Int, key: String)? {
-            guard let url = URL(string: row["url"]) else { return nil }
-            let title: String? = row["title"]
+            // By index: url, title, frecency, position (the cursor's rows are read in place).
+            guard let url = URL(string: row[0] as String) else { return nil }
+            let title: String? = row[1]
+            let frecency: Double? = row[2]
+            let position: Int = row[3]
             let address = fold(HistoryPlace.searchableAddress(url))
             if addressOnly {
                 guard address.hasPrefix(words[0]) else { return nil }
@@ -186,8 +197,8 @@ extension AppDatabase {
                 let haystack = address + " " + fold(title ?? "")
                 guard words.allSatisfy({ haystack.contains($0) }) else { return nil }
             }
-            let candidate = PageCandidate(url: url, title: title, frecency: row["frecency"], isFavorite: true)
-            return (candidate, row["position"], AddressBarSuggestions.addressKey(url))
+            let candidate = PageCandidate(url: url, title: title, frecency: frecency, isFavorite: true)
+            return (candidate, position, AddressBarSuggestions.addressKey(url))
         }
         var matches: [(candidate: PageCandidate, position: Int)] = []
         // The cut counts pages as the address bar does (`AddressBarSuggestions.addressKey`):

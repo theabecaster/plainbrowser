@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -108,10 +108,9 @@ import Testing
     }
 
     @Test func migratesFromTheLastReleaseSchema() async throws {
-        let queue = try DatabaseQueue()
-        try AppDatabase.migrator.migrate(queue, upTo: "v15.closedSplitFocus")
-        try AppDatabase.migrator.migrate(queue)
-        let exists = try await queue.read { db in try db.tableExists("trackerBlock") }
+        let migration = try SteppedMigration(upTo: "v15.closedSplitFocus")
+        try migration.finish()
+        let exists = try await migration.writer.read { db in try db.tableExists("trackerBlock") }
         #expect(exists)
     }
 }

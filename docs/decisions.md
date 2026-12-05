@@ -17,6 +17,7 @@ Each entry: what was chosen, and why. Newest last.
 
 ## GRDB for storage (2026-11-26)
 
+- **Superseded 2026-12-04** by "PlainSQLite replaces GRDB" (end of this file).
 - **Chosen:** GRDB.swift 7 (MIT), the only third-party dependency so far. Used only by `Storage`.
 - **Why:** SQLite with FTS5 gives the omnibox full-text search over history (budget: p95 < 16 ms
   on 100k rows). GRDB's async reads and writes run on its own queue, never the main thread, and
@@ -7161,3 +7162,57 @@ entry's bullets).
 - **The card's picture holds until the page has loaded** (it started loading and stopped, at most
   `FixedChoices.launchPictureMaxHold`, the launch picture's rule) instead of the switcher's
   1.5 s hold, which faded into a blank page while a post was still loading.
+
+## PlainSQLite, Plain's own SQLite layer (2026-12-04, own-sqlite lane C)
+
+- **What:** a new module, `PlainSQLite`, below Storage (`docs/research/own-sqlite-design.md`). It is
+  Plain's own code, not a dependency. Foundation, Synchronization and the system SQLite only; no
+  UIKit or WebKit; everything is `package` access, so nothing reaches Storage's public API.
+- **Why a module:** step 2 (the hand-written backend) must build and test while Storage is half
+  ported, and the backend boundary should be a compiler-checked surface (design, Deviations 4).
+- **Shape:** `Frontend/` (values, rows, cursors, fetching, records, migrator) never imports GRDB.
+  `Backend/` is the frozen contract (`Database`, `Statement`, `DatabaseWriter`, `DatabasePool`,
+  `InMemoryDatabase`, `DatabaseFunction`); in step 1 it runs over GRDB 7.12, in step 2 over the
+  SQLite C API. `PlainSQLiteTests` is backend-agnostic, so both backends must pass it.
+- **GRDB code copied under MIT:** the date writer and parser (`DateCoding.swift`), the binding
+  algorithm (`StatementArguments.swift`), the conversion rules and the migrator's statement
+  sequence. MIT is compatible with AGPL-3.0-only; each file carries GRDB's notice.
+- **Oracle:** S0's GRDB 7.12 value goldens (`PlainSQLiteTests/Values/`) are checked cell by cell.
+  The one recorded difference: date text containing a NUL throws instead of tripping GRDB's debug
+  assert.
+
+## PlainSQLite replaces GRDB (2026-12-04, own-sqlite step 3)
+
+Supersedes "GRDB for storage" (2026-11-26).
+
+- **Chosen:** Storage reaches SQLite only through `PlainSQLite`, Plain's own layer over the system
+  SQLite C API (`docs/research/own-sqlite-design.md`). GRDB is gone from `Package.swift`; PlainKit
+  has no remote package, so there is no `Package.resolved` and Xcode Cloud copies no pins.
+  SQLite, FTS5, the `grdb_migrations` table and every file format stay as they were, so databases
+  that earlier builds wrote open as is.
+- **Why:** no third-party code in the database layer, and full control of it: Plain decides the
+  connection setup, statement caches, cancellation, reader pool, observation and memory release,
+  and can change them for its own budgets without waiting on, or working around, a library.
+- **Evidence it behaves as GRDB did:**
+  - Step 0 recorded GRDB 7.12 itself: SQL transcripts per scenario, the schema and every
+    migration checkpoint, query plans, value and date-parser goldens, and database files GRDB
+    wrote. They stay checked in and gate every `swift test`.
+  - Typed-binding goldens: every application statement's bindings, bit for bit, recorded on the
+    GRDB-backed step 1 and compared exactly on the native backend.
+  - Differential fuzzing (lane Z): about 200,000 generated sequences ran on both backends and
+    compared every result, error, callback, observation and final byte. Each finding is fixed
+    and kept as a plain reproducer (`FuzzFindingsTests`); the stress suite stays.
+  - Sanitizers: ASan clean; the TSan reports are Swift's runtime (reproduced without PlainSQLite).
+  - Perf parity or better in a release bench against raw GRDB (design K11, K16): every metric at
+    0.39 to 0.96 of GRDB's time, footprint even.
+- **Accepted differences:** K13 (fuzz findings fixed to GRDB's rules, except that a cancelled
+  write always reports its own rollback), K14 (callbacks that write: each hears of its own
+  transaction), K15 (the schema cache also clears on rollback).
+- **What went:** the GRDB backend, `BackendKind` and `PLAIN_SQLITE_BACKEND`, the encoding oracle
+  and value probes, the rollback-open test, the GRDB grep gate (its statement-counter check stays
+  as `StatementCounterGateTests`), the differential fuzzer and the `PlainSQLiteBench` comparison.
+  The differential tests that compared the two backends now compare the native backend with the
+  SQL, results and errors recorded on GRDB.
+- **Kept from GRDB under MIT:** the copied code listed under "PlainSQLite, Plain's own SQLite
+  layer" (date coding, binding algorithm, conversions, the migrator's statement sequence), each
+  file with GRDB's notice.

@@ -21,8 +21,8 @@ enum PerfReference {
         !arguments.contains(unfocusedArgument)
     }
 
-    /// Nothing, on another queue: the hop a keystroke's database read makes (GRDB reads on its own
-    /// queue and resumes the caller). A real dispatch, so the optimizer can't elide the hop.
+    /// Nothing, on another queue: the hop a keystroke's database read makes (a read runs on its
+    /// connection's own queue and resumes the caller). A real dispatch, so the optimizer can't elide the hop.
     nonisolated static func offMain() async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             DispatchQueue.global(qos: .userInitiated).async { done.resume() }

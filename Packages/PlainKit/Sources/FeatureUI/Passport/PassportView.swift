@@ -639,9 +639,7 @@ struct RequestsView: View {
                             }
                             HStack(spacing: Spacing.m) {
                                 Button("Delete") { Task { await coordinator.home.delete(request) } }
-                                    .passportSecondButton()
-                                    // Destructive, in the red every Delete in Plain wears.
-                                    .foregroundStyle(Style.destructive)
+                                    .passportSecondButton(role: .destructive)
                                     .controlSize(.regular)
                                     .accessibilityIdentifier("requestDelete")
                                 Button("Accept") {

@@ -22,14 +22,21 @@ final class PassportCaptureTests: XCTestCase {
             app.launch()
             pause(scene == "scanned" || scene == "print" ? 6 : 4)
             shot("passport-\(scene.replacingOccurrences(of: ":", with: "-"))")
+            if scene == "camera-off" { answerCameraPrompt() }
             app.terminate()
         }
-        // The camera scene asks for the camera: answered here, or the system's alert would sit
-        // over every later capture.
+    }
+
+    /// The camera scene asks for the camera: answered at once, or the system's alert sits over
+    /// every later capture.
+    private func answerCameraPrompt() {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for label in ["Don’t Allow", "Don't Allow"] where springboard.buttons[label].waitForExistence(timeout: 2) {
-            springboard.buttons[label].tap()
-            break
+        for label in ["Don’t Allow", "Don't Allow"] {
+            let button = springboard.buttons[label].firstMatch
+            if button.waitForExistence(timeout: 2) {
+                button.tap()
+                return
+            }
         }
     }
 

@@ -35,11 +35,13 @@ extension View {
         modifier(PassportMainButton())
     }
 
-    /// A second button of the same size beside it.
-    func passportSecondButton() -> some View {
-        buttonStyle(.bordered)
-            .tint(Style.ink)
-            .foregroundStyle(Style.ink)
+    /// A second button of the same size beside it; a destructive one (a request's Delete) in the
+    /// red every Delete in Plain wears.
+    func passportSecondButton(role: ButtonRole? = nil) -> some View {
+        let color = role == .destructive ? Style.destructive : Style.ink
+        return buttonStyle(.bordered)
+            .tint(color)
+            .foregroundStyle(color)
             .controlSize(.large)
             .buttonBorderShape(.capsule)
     }

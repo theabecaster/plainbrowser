@@ -62,7 +62,7 @@ type NoHooks struct{}
 func (NoHooks) DevicesSignedOut(context.Context, pgx.Tx, ids.ID, []ids.ID, time.Time) error {
 	return nil
 }
-func (NoHooks) DeleteAccountData(context.Context, pgx.Tx, ids.ID, time.Time) error       { return nil }
+func (NoHooks) DeleteAccountData(context.Context, pgx.Tx, ids.ID, time.Time) error { return nil }
 func (NoHooks) PreserveForReports(context.Context, pgx.Tx, ids.ID, [][]byte, string, time.Time) error {
 	return nil
 }

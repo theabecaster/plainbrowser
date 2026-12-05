@@ -437,7 +437,8 @@ music, and someone with sound to tap to mute it. `MusicToggle`, beside the hapti
   decides), Off (never heard), On (`.playback` with `.mixWithOthers`: heard even on Silent, still
   mixed with the user's audio and silent under it, as before).
 - **One saved choice** (`FixedChoices.soundtrackMusicKey`), on disk across restarts: every
-  glyph (onboarding, and the update intros, Passport and the lobby when they are built) and
+  glyph (onboarding, the update intros and Passport's sign-up from an intro; the lobby music was
+  withdrawn on 2026-12-05) and
   Settings > Music > Sound change the same value. The owner briefly chose glyphs local to the
   screen showing (2026-12-05) and reversed it the same day ("too complicated"); that rule is
   dropped.

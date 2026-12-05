@@ -592,16 +592,6 @@ public enum Signposts {
     public static let introHapticsToggle: StaticString = "introHaptics.toggle"
     /// Event: the music glyph was tapped; the message is the new choice ("on" or "off").
     public static let introMusicToggle: StaticString = "introMusic.toggle"
-    /// Interval: a place in front to the lobby music's begin, or the dwell cancelled.
-    public static let lobbyDwell: StaticString = "lobby.dwell"
-    /// Interval: a place's dismissal starting to the lobby music told to go silent.
-    public static let lobbyLeave: StaticString = "lobby.leave"
-    /// Event: the lobby music held; the message is the reason (page, keyboard, touch).
-    public static let lobbyHold: StaticString = "lobby.hold"
-    /// Event: a rule kept the lobby music from playing, or ended it; the message names the rule.
-    public static let lobbyGate: StaticString = "lobby.gate"
-    /// Event: the lobby music rejoined its running clock.
-    public static let lobbyRejoin: StaticString = "lobby.rejoin"
     /// Interval: an app icon change, from the pick until the system confirms it.
     public static let appIconChange: StaticString = "appIcon.change"
     /// Event: Set as Default Browser was tapped (intro step or the empty-tab card).

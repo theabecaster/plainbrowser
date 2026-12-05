@@ -140,7 +140,7 @@ struct SoundtrackRules: Sendable {
         /// The music glyph changed.
         case music(SoundtrackMusic)
         /// The run's owner holds it (true: silent over `fade` seconds, the clock running on) or
-        /// lets it back in (docs/research/lobby-music.md §2.3).
+        /// lets it back in.
         case hold(run: Int, Bool, fade: Double)
     }
 

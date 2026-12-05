@@ -210,7 +210,6 @@ extension BrowserViewController {
         }
         if let conversation { surface.open(conversation, animated: false) }
         guard !state.isSurfaceShown else {
-            surface.didComeToFront()
             return Signposts.signposter.endInterval(Signposts.messagesOpen, interval)
         }
         state.isSurfaceShown = true
@@ -223,8 +222,6 @@ extension BrowserViewController {
         setChromeHiddenForGallery(true, animated: animated)
         let done = { [weak self, weak surface] in
             Signposts.signposter.endInterval(Signposts.messagesOpen, interval)
-            // In front, the page covered: the list's lobby music may begin.
-            if self?.messagesUI.isSurfaceShown == true { surface?.didComeToFront() }
             UIAccessibility.post(notification: .screenChanged, argument: self?.messagesUI.surface?.view)
         }
         guard animated else {
@@ -599,7 +596,6 @@ extension BrowserViewController {
             // meanwhile (navigated, Reader, another tab on screen): then it stays, under it.
             state.isSurfaceShown = true
             surface.isShown = true
-            surface.didComeToFront()
             view.bringSubviewToFront(surface.view)
             // The bar stays out: Messages is the screen.
             setChromeHiddenForGallery(true, animated: false)

@@ -532,30 +532,12 @@ felt (docs/research/intro-haptics.md). One glyph turns the feel off and on
 Tapping it plays no haptic of its own: the answer is in the hand. It never moves Skip: the spacer
 before it takes the room.
 
-### Plain's places: lobby music and its glyph (2026-12-05)
+### Plain's places: no music (2026-12-05)
 
-Settings and its pages, History, Favorites, Reading List, Archived Tabs, Downloads, Import,
-Passport outside sign-up and the Messages list (`docs/research/lobby-music.md`). The glyph
-(`LobbyGlyph`) is the sound's symbol in the place's pinned header, immediately before Done (alone
-at the trailing edge on a pushed page). Its 44 pt slot is kept while it is hidden, so Done and the
-title never move.
-
-| State | Music | Glyph | Why |
-|---|---|---|---|
-| A place in front, every rule holds, before 3 s | Quiet | Hidden (slot kept) | Quick trips stay quiet |
-| Playing | Sound and feel, from bar 1 on the 1.6 s fade-in | Shown, before Done; it fades in over 0.3 s and never appears under a finger | On the thing it acts on |
-| Sound Off, Haptic Music off, or both | The clock runs; what is on plays | Shown: `speaker.slash` for Off. One tap brings the sound back; a long press shows Sound and Haptic Music | A glyph never hides for a choice |
-| A finger down or a list moving | Sound; the feel is quiet until 1 s after | Shown | UI first |
-| The keyboard up | Held (silent in 0.25 s, the clock kept); back over 1.6 s when it goes; ended after 60 s | Shown | Typing and dictation |
-| A page shows (Done, a row that opens a page, a swipe-down's start) | Cut in 60 ms, the clock kept 15 s; a return in that time rejoins after a 3 s dwell (at once when the swipe was cancelled) | Gone with the sheet | Never in a website |
-| Page media, a call, an intro's music | Ended; a new dwell when it is over | Hidden | Theirs first |
-| Another app's audio | Fades in 0.8 s; back by itself when it stops | Hidden while it plays | Never over their audio; an outside cause, not a choice |
-| Plain not active (a lock, Control Center) | Fades in 0.5 s; back over 1.6 s | Shown | The soundtrack's own rule |
-| VoiceOver with Sound Automatic | Feel only | Shown | Speech first |
-| Low Power Mode, a hot phone, Guided Access | Ended (a fade); a new dwell when it passes | Hidden | Decorative sound and feel go first |
-| No touch for 5 minutes | Ended (a fade); the next touch starts a new dwell | Hidden | Nobody is there |
-| The same screen beside a page (the side pane, a popover, a medium detent) | Never | No slot | A page shows |
-| Start screen, search, the switcher, the page sheet, Site Settings, Reader, Site Comments, Search Tabs, a conversation | Never | — | Browsing, or about the page |
+Settings, History, Favorites, Reading List, Archived Tabs, Downloads, Import, Passport outside
+sign-up and the Messages list play no music and show no music glyph. The lobby music was
+withdrawn the same day it was built (owner: "can be kept to intros, not in any other screen, that
+can get annoying"; `docs/research/lobby-music.md`).
 
 ### Screens with music: the music glyph (2026-12-05)
 

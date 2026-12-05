@@ -153,21 +153,6 @@ final class ChatHeaderView: UIView {
         Pointer.highlight(button, .rounded(Radius.large))
     }
 
-    /// A control immediately before the trailing one, in a slot that is always kept (the
-    /// music's glyph before Done: nothing moves when it comes or goes).
-    func setAccessory(_ view: UIView) {
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.backgroundColor = .clear
-        row.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.trailingAnchor.constraint(equalTo: trailing.leadingAnchor),
-            view.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            view.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
-            view.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.leadingAnchor, constant: -Spacing.s),
-        ])
-    }
-
     func setSeparated(_ separated: Bool) {
         guard (hairline.alpha > 0.5) != separated else { return }
         hairline.alpha = separated ? 1 : 0

@@ -169,7 +169,7 @@ enum SiteCommentsWording {
     static func publicLine(host: String) -> String {
         String(localized: "Public comments from people who use Plain. Not run by \(host).")
     }
-    static let reported = String(localized: "Report sent. You won't see this comment again.")
+    static let reported = String(localized: "Report sent. Thank you.")
     static let empty = String(localized: "No comments yet.")
     static let field = String(localized: "Add a public comment")
     static let posting = String(localized: "Posting…")

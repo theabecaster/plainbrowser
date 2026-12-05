@@ -65,8 +65,8 @@ final class SoundtrackEventHub: Sendable {
 /// `Soundtrack` only sends it messages, which it handles in the order sent.
 actor SoundtrackPlayer {
     enum Message: Sendable {
-        /// Open the files for `owner` (0: the intro's screens, whose run takes them over).
-        case prepare(owner: Int)
+        /// Open the files ahead of a run, which takes them over.
+        case prepare
         /// A new run: the player reads whether other audio is playing, then begins.
         case begin(run: Int, cue: SoundtrackCue, pageAudio: Bool)
         /// Plain came back to the front, a quiet window after Plain's own change ended, or the
@@ -138,8 +138,6 @@ actor SoundtrackPlayer {
     /// A look at the user's own audio is on its way.
     private var recheckScheduled = false
     private var nextOneShot = 0
-    /// Who asked for the files to be open ahead of a run.
-    private var preparedFor: Set<Int> = []
     private var audibility = SoundtrackAudibility.off
     #if os(iOS)
     /// The category and options Plain last set, if it set them.
@@ -169,12 +167,10 @@ actor SoundtrackPlayer {
         }
         for await message in messages {
             switch message {
-            case let .prepare(owner):
-                preparedFor.insert(owner)
+            case .prepare:
                 prepare()
             case let .begin(run, cue, pageAudio):
                 // The run owns the files from here: they close when it ends.
-                preparedFor = []
                 handle(.begin(run: run, cue: cue, otherAudio: !pageAudio && otherAudioIsPlaying, pageAudio: pageAudio))
             case .recheckOtherAudio:
                 handle(.otherAudio(otherAudioIsPlaying))

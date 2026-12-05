@@ -39,7 +39,6 @@ public struct SiteCommentsView: View {
         .onDisappear { model.close() }
         .onChange(of: model.focusRequests) { fieldFocused = true }
         // A failed post or action is heard once, where it is shown, without moving the focus.
-        .onChange(of: model.toast) { _, message in if let message { AccessibilityNotification.Announcement(message).post() } }
         .onChange(of: model.postFailure) { _, failure in
             guard let failure else { return }
             let message = SiteCommentsWording.message(failure)

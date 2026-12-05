@@ -807,10 +807,12 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     /// Sends the report. Once the server accepts it, the comment leaves the reporter's view, and
     /// the report sheet closes if it is still this comment's.
     public func sendReport(_ comment: SiteComment, category: SiteCommentReportCategory, note: String) async -> Bool {
+        // Gone already: nothing was reported, and it leaves the reporter's view all the same.
+        var wasGone = false
         do throws(SiteCommentsActionError) {
             try await client.report(comment.id, category: category, note: note)
         } catch .changed(.gone) {
-            // Gone already: it leaves the reporter's view all the same.
+            wasGone = true
         } catch {
             if case .changed(let change) = error, change != .gone {
                 if reporting?.id == comment.id { reporting = nil }
@@ -822,8 +824,8 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
         if reporting?.id == comment.id { reporting = nil }
         Haptic.success.play()
         withAnimation(SiteCommentsMotion.reflow) { remove(comment.id) }
-        // The comment left: say why, so it never reads as deleted or lost.
-        show(toast: SiteCommentsWording.reported)
+        // The comment left: say why, so it never reads as lost.
+        show(toast: wasGone ? SiteCommentsWording.gone : SiteCommentsWording.reported)
         return true
     }
 
@@ -900,6 +902,8 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
         guard !isClosed else { return }
         toastTask?.cancel()
         withAnimation(SiteCommentsMotion.quick) { toast = message }
+        // Heard every time, the same line twice included, where it shows.
+        AccessibilityNotification.Announcement(message).post()
         toastTask = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.toastDuration)
             guard !Task.isCancelled else { return }

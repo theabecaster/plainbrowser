@@ -94,7 +94,7 @@ public final class Soundtrack {
     /// Opens the music's files off the main thread, so the first note needs no disk. Call it
     /// once the first frame is on screen; `begin` does the same work if it was not called.
     public func prepare() {
-        send(.prepare(owner: 0))
+        send(.prepare)
     }
 
     /// Starts a run of music on `cue`. Keep the run and end it from the exit the user takes.

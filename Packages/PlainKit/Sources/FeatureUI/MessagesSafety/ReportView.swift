@@ -168,12 +168,17 @@ struct ReportView: View {
 
     /// "Plain gets this message and 10 nearby ones, so it can see what happened." The nearby
     /// ones go whether or not they are shown; a tap on one reports it too.
+    /// Whole sentences, one per case, so each translates as a sentence.
     private var sentLine: String {
         let chosen = model.selection.chosen.count, nearby = model.selection.context.count
-        let what = chosen == 1 ? String(localized: "this message") : String(localized: "these \(chosen) messages")
-        guard nearby > 0 else { return String(localized: "Plain gets \(what), so it can see what happened.") }
-        let around = nearby == 1 ? String(localized: "1 message near it") : String(localized: "\(nearby) messages near it")
-        return String(localized: "Plain gets \(what) and \(around), so it can see what happened. Tap a nearby message to report it too.")
+        switch (chosen == 1, nearby) {
+        case (true, 0): return String(localized: "Plain gets this message, so it can see what happened.")
+        case (false, 0): return String(localized: "Plain gets these \(chosen) messages, so it can see what happened.")
+        case (true, 1): return String(localized: "Plain gets this message and 1 message near it, so it can see what happened. Tap a nearby message to report it too.")
+        case (true, _): return String(localized: "Plain gets this message and \(nearby) messages near it, so it can see what happened. Tap a nearby message to report it too.")
+        case (false, 1): return String(localized: "Plain gets these \(chosen) messages and 1 message near them, so it can see what happened. Tap a nearby message to report it too.")
+        case (false, _): return String(localized: "Plain gets these \(chosen) messages and \(nearby) messages near them, so it can see what happened. Tap a nearby message to report it too.")
+        }
     }
 
     @ViewBuilder private var footer: some View {

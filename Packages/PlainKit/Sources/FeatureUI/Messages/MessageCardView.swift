@@ -165,13 +165,7 @@ final class MessageCardView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     static func symbol(for platform: SocialLink.Platform?) -> String {
-        switch platform {
-        case .instagram: "camera"
-        case .tiktok: "music.note"
-        case .youtube: "play.rectangle"
-        case .x: "text.bubble"
-        case nil: "link"
-        }
+        platform?.symbolName ?? "link"
     }
 
     static func duration(_ seconds: Int) -> String {

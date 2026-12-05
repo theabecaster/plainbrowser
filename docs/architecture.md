@@ -425,6 +425,26 @@ UIKit, no WebKit). The UI talks to one class and never sees the store, the netwo
 - Nothing runs at launch: the service is made after the first frame and reads its session file
   on the first observer; the database opens only when signed in.
 
+## The post frame
+
+A shared post of Instagram, TikTok or X opens in its tab as Plain's post frame, not as a page
+(`docs/research/messages.md` §4, §6).
+
+- **BrowserCore** (`PostFrame/`): `FramedPost` (the post, from Plain's recognizer and the card's
+  text), `EmbedHostPage` (the local page around the official embed, one fixed template per
+  platform), `PostFrameWatch` (what the embed's own signs say: shown, unavailable, stopped; pure).
+- **WebEngine**: `PostFrame` is a tab's frame (`Tab.postFrame`, `Tab.showsPostFrame`). The pool
+  owns the embed's web view (`WebViewPool+Embeds`: its own configuration, a non-persistent store,
+  none of Plain's scripts or rule lists, at most `FixedChoices.postFrameMaxLiveEmbeds`). The embed
+  is asked for when the tab is attached and released when it is detached or closed; the tab's
+  own web view stays empty under the frame until the user goes on to the full site
+  (any navigation in the tab: `leavePostFrame`). `Tab.returnToPostFrame()` is Back from that
+  site's first page.
+- **ShellUI**: `PostFrameView` is the view the pool places over the tab's web view
+  (`WebViewPool.makePostFrameSurface`): the header, the embed's web view, the fallback and "Tap
+  to reload". `PostFrames` keeps each tab's frame in the app's defaults for a relaunch. The card's
+  tap is `BrowserViewController.openPost(_:in:)`.
+
 ## Duo layouts (M3)
 
 - **Layout.** Before every layout pass `updateDuoLayout()` builds a `DuoLayoutInput` from the root

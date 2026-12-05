@@ -30,6 +30,13 @@ nonisolated public enum EngineChoices {
     /// keep the rewarm waiting for ever.
     public static let rewarmRetries = 20
 
+    // MARK: The post frame
+
+    /// The bar's progress while a post frame's embed loads: WebKit tells no progress for a frame
+    /// inside Plain's host page, so the bar shows the start a page's load shows and fills when
+    /// the embed is in.
+    public static let postFrameStartProgress = 0.1
+
     // MARK: Saving tabs
 
     /// A tab is saved this long after its last main-frame load or detach, so a burst of loads

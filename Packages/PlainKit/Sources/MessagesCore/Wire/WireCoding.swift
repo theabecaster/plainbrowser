@@ -12,7 +12,7 @@ public enum Wire {
     /// surrogates, no duplicate member names), and every number must be an integer in 0 to
     /// 2^53 − 1, except `relevance-score`. Unknown members are ignored.
     public static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
-        try checkNumbers(try StrictJSON.parse(data), member: nil)
+        try checkNumbers(try StrictJSON.parse(data), path: [])
         return try JSONDecoder().decode(type, from: data)
     }
 
@@ -24,11 +24,14 @@ public enum Wire {
         return try e.encode(value)
     }
 
-    private static func checkNumbers(_ v: JSONValue, member: String?) throws {
+    /// Integers are 0 to 2^53 − 1 everywhere, with one exception: `aps.relevance-score`, a fraction
+    /// in 0 to 1 (wire §3, §13).
+    private static func checkNumbers(_ v: JSONValue, path: [String]) throws {
         switch v {
-        case .object(let members): for m in members { try checkNumbers(m.value, member: m.name) }
-        case .array(let items): for i in items { try checkNumbers(i, member: member) }
-        case .otherNumber(let text) where member != "relevance-score":
+        case .object(let members): for m in members { try checkNumbers(m.value, path: path + [m.name]) }
+        case .array(let items): for i in items { try checkNumbers(i, path: path + ["[]"]) }
+        case .otherNumber(let text):
+            if path == ["aps", "relevance-score"], let score = Double(text), (0...1).contains(score) { return }
             throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "number \(text) outside 0 to 2^53 - 1 (wire §3)"))
         default: break
         }

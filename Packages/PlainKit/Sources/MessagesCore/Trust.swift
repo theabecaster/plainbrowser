@@ -135,6 +135,8 @@ public struct ContactTrust: Equatable, Sendable {
         /// How each list of the candidate chain reached this device, by version: a removal takes
         /// effect at the place in the queue of the row that carried it, also while waiting for Accept.
         public var positions: [UInt64: ListSource] = [:]
+        /// The version of the list that made this a candidate: the old chain's devices leave there.
+        public var baseVersion: UInt64 = 0
         public var head: SignedDeviceList { chain[chain.count - 1] }
     }
 
@@ -259,7 +261,7 @@ public struct ContactTrust: Equatable, Sendable {
             for next in extension_ { positions[next.list.version] = source }
             candidate = Candidate(
                 chain: base + extension_, source: candidate?.source ?? source, prompt: replaced ? .identityChanged : prompt,
-                positions: positions
+                positions: positions, baseVersion: candidate?.baseVersion ?? extension_[0].list.version
             )
             state = .changed
             return .changed(candidate!.prompt)
@@ -322,7 +324,7 @@ public struct ContactTrust: Equatable, Sendable {
             return .refused(.removedDeviceReturned)
         }
         let prompt: ChangePrompt = serverHead.list.accountKey == pinnedKey ? .devicesChanged : .identityChanged
-        candidate = Candidate(chain: full, source: source, prompt: prompt, positions: [serverHead.list.version: source])
+        candidate = Candidate(chain: full, source: source, prompt: prompt, positions: [serverHead.list.version: source], baseVersion: serverHead.list.version)
         state = .changed
         return .changed(prompt)
     }
@@ -354,20 +356,26 @@ public struct ContactTrust: Equatable, Sendable {
                 knownDevices[d.deviceID] = d.deviceKey
             }
         }
-        if continues {
-            // Each device leaves at the position of the list that dropped it.
-            var prev = oldHead
-            for list in candidate.chain.dropFirst(accepted) {
-                let after = Set(list.list.devices.map(\.deviceID))
-                for d in prev.list.devices where !after.contains(d.deviceID) {
-                    setRemoved(d.deviceID, (candidate.positions[list.list.version] ?? candidate.source).removal)
-                }
-                prev = list
+        // Each device leaves at the position of the list that dropped it: the row that carried
+        // that list, or pending when it was only learned out of band. For a chain that replaces
+        // the accepted one (a fork), only lists that arrived after it became the candidate have a
+        // position of their own.
+        var prev = continues ? oldHead : candidate.chain[0]
+        for list in candidate.chain.dropFirst(continues ? accepted : 1) {
+            let after = Set(list.list.devices.map(\.deviceID))
+            if let position = candidate.positions[list.list.version] ?? (continues ? candidate.source : nil),
+               continues || list.list.version > candidate.baseVersion
+            {
+                for d in prev.list.devices where !after.contains(d.deviceID) { setRemoved(d.deviceID, position.removal) }
             }
+            prev = list
         }
-        let headPosition = (candidate.positions[newHead.list.version] ?? candidate.source).removal
-        for d in oldDevices.union(candidate.chain.flatMap { $0.list.devices.map(\.deviceID) }) where !kept.contains(d) {
-            setRemoved(d, headPosition)
+        // Everything else the new head lacks (the old chain's devices, after a fork) left where
+        // the candidate itself arrived. A removal already recorded keeps its own position.
+        let basePosition = (candidate.positions[candidate.baseVersion] ?? candidate.source).removal
+        for d in oldDevices.union(candidate.chain.flatMap { $0.list.devices.map(\.deviceID) })
+        where !kept.contains(d) && removed[d] == nil {
+            removed[d] = basePosition
         }
         state = verified ? .verified : .tofu
         self.candidate = nil

@@ -184,7 +184,7 @@ let wireFixtureNames: [String] = {
         #expect(try decode(Wire.PushPayload.self, "push-mention.json").aps.relevanceScore == 1)
         #expect(try decode(Wire.PushPayload.self, "push-unsend.json").p.k == .unsend)
         // An `e` too short for its prefix fails.
-        let short = Data(#"{"k":"m","r":"x","s":1,"rs":0,"e":"AAAA"}"#.utf8)
+        let short = Data(#"{"k":"m","r":"x","s":1,"rs":0,"n":1,"w":0,"e":"AAAA"}"#.utf8)
         #expect(throws: CanonicalError.badLength) { _ = try Wire.decode(Wire.PushPayload.Info.self, from: short).envelope() }
     }
 

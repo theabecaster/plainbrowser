@@ -252,6 +252,35 @@ struct TestAccount {
         #expect(trust.head.listHash == v4.listHash)
     }
 
+    @Test func pendingAndForkCandidateRemovalsKeepTheirOwnPositions() throws {
+        // A replacement learned out of band whose row never came, then a later list by its row:
+        // the old device stays pending; only the later list's removal gets the row's position.
+        var ana = TestAccount(1)
+        let d1 = ana.firstDevice
+        var trust = try ContactTrust(firstContact: ana.head)
+        let v2 = ana.replaceKey(newDevice: id(0x77))
+        let v3 = ana.publish(adding: [id(0x78)])
+        _ = trust.offer([v2], source: .outOfBand(nowMs: now))
+        _ = trust.offer([v3], source: .queueRow(q: 30))
+        trust.accept(verified: false)
+        #expect(trust.removed[d1] == .pending(learnedAtMs: now))
+
+        // A fork candidate extended while it waits: the device its later list drops leaves at
+        // that list's row; the old chain's devices leave where the candidate arrived.
+        var ben = TestAccount(2)
+        let b1 = ben.head
+        var hostile = ben
+        let honest = ben.publish(adding: [id(0x22)])
+        let h2 = hostile.publish(adding: [id(0x66)])
+        var t = try ContactTrust(firstContact: b1)
+        _ = t.offer([honest], source: .queueRow(q: 3))
+        #expect({ t.offerServerChain([b1, h2], source: .queueRow(q: 20)) == .changed(.devicesChanged) }())
+        let h3 = hostile.publish(removing: [id(0x66)])
+        #expect({ t.offer([h3], source: .queueRow(q: 30)) == .changed(.devicesChanged) }())
+        t.accept(verified: false)
+        #expect(t.removed[id(0x22)] == .atQueue(20) && t.removed[id(0x66)] == .atQueue(30))
+    }
+
     @Test func historyWalksBackByHashAcrossKeys() throws {
         var ana = TestAccount(1)
         let v1 = ana.head

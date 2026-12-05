@@ -268,6 +268,15 @@ import Testing
         #expect({ l.ingest(bens(e, seq: 5, .reaction(target: c, targetAuthor: ben, emoji: "👍", remove: false))) == .applied }())
         #expect(l.messages[key(ben, e)] == nil && l.failures.isEmpty && l.messages[key(ben, c)]?.reactions[ben]?.emoji == "👍")
 
+        // An edit that failed at seq 10 and opens at seq 30, after a newer edit at seq 20: it
+        // applies at its original seq, so the newer text stays.
+        var o = ledger()
+        _ = o.ingest(bens(cid(20), seq: 9, text("v0")))
+        _ = o.ingestUndecryptable(claimedSender: ben, claimedDevice: benDevice, clientID: cid(21), seq: 10, nowMs: now)
+        _ = o.ingest(bens(cid(22), seq: 20, .editText(target: cid(20), text: "newer")))
+        #expect({ o.ingest(bens(cid(21), seq: 30, .editText(target: cid(20), text: "older"))) == .applied }())
+        #expect(o.messages[key(ben, cid(20))]?.content == text("newer") && o.messages[key(ben, cid(20))]?.editCount == 2)
+
         // Two accounts' placeholders with one client id: filling one leaves the other's failure row.
         let shared = cid(5)
         #expect({ l.ingestUndecryptable(claimedSender: ben, claimedDevice: benDevice, clientID: shared, seq: 6, nowMs: now) }())

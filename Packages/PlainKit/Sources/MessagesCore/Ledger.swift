@@ -147,11 +147,13 @@ public struct ConversationLedger: Equatable, Sendable {
     /// The effect of a consumed envelope, at conversation position `seq`.
     private mutating func apply(_ e: Incoming, at seq: UInt64) -> IngestOutcome {
         let key = MessageKey(author: e.sender, clientID: e.clientID)
-        if !(e.body.kind?.isMessage ?? true), messages[key]?.isPlaceholder == true {
+        if !(e.body.kind?.isMessage ?? true), let placeholder = messages[key], placeholder.isPlaceholder {
             // The row that did not open was an effect, and it opens now: its placeholder and
-            // failure row go, and the effect applies like any other.
+            // failure row go, and the effect applies at the placeholder's `seq` (the original
+            // row's), as a `resend` of it would: a newer edit applied meanwhile stays.
             messages[key] = nil
             clearFailures(for: key)
+            return apply(e, at: placeholder.seq ?? seq)
         }
         switch e.body {
         case .text, .card, .media, .unknown:

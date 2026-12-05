@@ -97,18 +97,40 @@ extension Wire {
 
         public init() {}
 
+        /// No line and no event's data is longer than this (the largest row is under 64 KiB). A
+        /// stream that passes it is not ours: the parser stops, and the client reconnects.
+        public static let maxBufferedBytes = 1 << 20
+        /// True once the stream broke the limits. Nothing more is parsed.
+        public private(set) var failed = false
+        private var skipLF = false
+
         public mutating func feed(_ bytes: some Sequence<UInt8>) -> [Event] {
             var events = [Event]()
             for b in bytes {
-                guard b == 0x0A else {
+                if failed { break }
+                if skipLF {
+                    skipLF = false
+                    if b == 0x0A { continue }
+                }
+                // A line ends with LF, CRLF or a bare CR.
+                guard b == 0x0A || b == 0x0D else {
                     line.append(b)
+                    if line.count > Self.maxBufferedBytes { fail(&events) }
                     continue
                 }
-                if line.last == 0x0D { line.removeLast() }
+                skipLF = b == 0x0D
                 if let e = process(line[...]) { events.append(e) }
                 line.removeAll(keepingCapacity: true)
+                if data.count > Self.maxBufferedBytes { fail(&events) }
             }
             return events
+        }
+
+        private mutating func fail(_ events: inout [Event]) {
+            failed = true
+            line = []
+            data = []
+            events.append(.malformed("stream"))
         }
 
         private mutating func process(_ line: ArraySlice<UInt8>) -> Event? {

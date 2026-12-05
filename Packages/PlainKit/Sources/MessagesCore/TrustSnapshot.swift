@@ -312,6 +312,7 @@ public enum NSEOpening {
         guard h.senderTs >= nowMs - min(nowMs, MessagesRules.nseMaxAgeMs) else { return failure }
         // 8. The kind and the matrix.
         guard let body = try? Body.parse(p.body), body.kind != .resend, p.body.count <= MessagesRules.maxBodyBytes,
+              p.bucket != MessagesRules.resendBucket,
               EnvelopeMatrix.allows(kind: body.kind, envelopeClass: h.envelopeClass, notify: h.notify)
         else { return failure }
         switch (kind, body) {
@@ -325,8 +326,11 @@ public enum NSEOpening {
              (.mentions, .text), (.mentions, .card), (.mentions, .media), (.mentions, .reaction):
             guard h.envelopeClass == .message else { return .generic }
             // Lower, never raise: `ping` stands only by the rule, with the snapshot's handle.
+            // The server chose the push's row: a Messages row (`m`) is its `normal`, also when the
+            // header says `ping` (the ping cap), so `ping` can stand only on a Mentions row (`p`).
+            let ceiling: Notify = kind == .mentions || h.notify != .ping ? h.notify : .normal
             let notify = EnvelopeMatrix.effectiveNotify(
-                h.notify, header: h, body: body, ownAccount: snapshot.accountID, ownHandle: snapshot.selfHandle
+                ceiling, header: h, body: body, ownAccount: snapshot.accountID, ownHandle: snapshot.selfHandle
             )
             return .show(OpenedEnvelope(plaintext: p, body: body, notify: notify))
         default:

@@ -22,7 +22,7 @@ extension Wire {
             /// 0 to 1, the only fraction on the wire; omitted on `c` and `x`.
             public let relevanceScore: Double?
             public let targetContentID: String
-            public let badge: UInt64?
+            public let badge: UInt64
 
             enum CodingKeys: String, CodingKey {
                 case alert, mutableContent = "mutable-content", category, threadID = "thread-id", sound,
@@ -53,6 +53,31 @@ extension Wire {
             public let e: B64?
             /// The envelope's queue number, for `GET /v1/queue/rows/{q}`, when `e` does not fit.
             public let f: UInt64?
+
+            enum CodingKeys: String, CodingKey { case k, r, s, rs, n, w, e, f }
+
+            /// The members each kind carries (wire §13): `m` and `p` have `n`, `w` and one of `e`
+            /// or `f`; `x` has one of `e` or `f`; `c` has neither.
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                k = try c.decode(Kind.self, forKey: .k)
+                r = try c.decode(String.self, forKey: .r)
+                s = try c.decode(UInt64.self, forKey: .s)
+                rs = try c.decode(UInt64.self, forKey: .rs)
+                n = try c.decodeIfPresent(UInt64.self, forKey: .n)
+                w = try c.decodeIfPresent(UInt64.self, forKey: .w)
+                e = try c.decodeIfPresent(B64.self, forKey: .e)
+                f = try c.decodeIfPresent(UInt64.self, forKey: .f)
+                let sources = (e == nil ? 0 : 1) + (f == nil ? 0 : 1)
+                let valid: Bool = switch k {
+                case .messages, .mentions: n != nil && w != nil && sources == 1
+                case .unsend: sources == 1
+                case .clear: sources == 0
+                }
+                guard valid else {
+                    throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "push members do not fit kind \(k.rawValue) (wire §13)"))
+                }
+            }
 
             /// Splits `e` into its prekey id (16 bytes), `enc` (32) and `ct` (the rest); nil without `e`.
             public func envelope() throws -> (prekeyID: ID16, sealed: SealedEnvelope)? {

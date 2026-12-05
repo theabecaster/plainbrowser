@@ -110,7 +110,7 @@ import Testing
             NSEOpening.open(sealed, kind: kind, ref: r ?? ref, rs: 41, prekey: prekey ?? w.prekey, snapshot: s ?? snapshot, pushSecret: pushSecret, nowMs: at ?? now)
         }
         let good = try w.seal(text, from: w.ana, at: now, notify: .ping)
-        guard case .show(let shown) = open(good) else { Issue.record("not shown"); return }
+        guard case .show(let shown) = open(good, kind: .mentions) else { Issue.record("not shown"); return }
         #expect(shown.notify == .ping && shown.header.senderAccount == w.ana.id)
         #expect(NSEOpening.conversation(forRef: ref, snapshot: snapshot, pushSecret: pushSecret) == w.conversation)
         #expect(NSEOpening.conversation(forRef: "nope", snapshot: snapshot, pushSecret: pushSecret) == nil)
@@ -178,5 +178,77 @@ import Testing
         #expect(NSEOpening.open(sealed, kind: .messages, ref: ref, rs: 41, prekey: w.prekey, snapshot: snapshot, pushSecret: pushSecret, nowMs: now) == .generic)
         let quiet = try w.seal(#"{"t":"unsend","target":""# + target + #"","target_seq":44}"#, from: w.ana, at: now, class: .control, notify: .none)
         #expect(NSEOpening.open(quiet, kind: .unsend, ref: ref, rs: 41, prekey: w.prekey, snapshot: snapshot, pushSecret: pushSecret, nowMs: now) == .nothing)
+    }
+}
+
+/// Review round fixes for the wire models and the NSE.
+@Suite struct WireReviewTests {
+    @Test func pushMembersFitTheirKind() throws {
+        let aps = #""aps":{"alert":{"loc-key":"NEW_MESSAGE"},"badge":1,"category":"msg","interruption-level":"active","mutable-content":1,"target-content-id":"r","thread-id":"r""#
+        func decode(_ p: String, aps a: String? = nil) -> Wire.PushPayload? { try? Wire.decode(Wire.PushPayload.self, from: Data(("{" + (a ?? aps + "}") + #","p":"# + p + "}").utf8)) }
+        #expect(decode(#"{"k":"m","r":"x","s":1,"rs":0,"n":1,"w":0,"f":3}"#) != nil)
+        #expect(decode(#"{"k":"m","r":"x","s":1,"rs":0}"#) == nil)
+        #expect(decode(#"{"k":"m","r":"x","s":1,"rs":0,"n":1,"w":0}"#) == nil)
+        #expect(decode(#"{"k":"m","r":"x","s":1,"rs":0,"n":1,"w":0,"f":3,"e":"AAAA"}"#) == nil)
+        #expect(decode(#"{"k":"x","r":"x","s":1,"rs":0,"f":3}"#) != nil && decode(#"{"k":"x","r":"x","s":1,"rs":0}"#) == nil)
+        #expect(decode(#"{"k":"c","r":"x","s":1,"rs":0}"#) != nil && decode(#"{"k":"c","r":"x","s":1,"rs":0,"f":3}"#) == nil)
+        // The badge is required; the only fraction is aps.relevance-score, in 0 to 1.
+        let p = #"{"k":"c","r":"x","s":1,"rs":0}"#
+        #expect(decode(p, aps: aps.replacingOccurrences(of: #""badge":1,"#, with: "") + "}") == nil)
+        #expect(decode(p, aps: aps + #","relevance-score":0.8}"#) != nil)
+        #expect(decode(p, aps: aps + #","relevance-score":2}"#) != nil)  // an integer is an integer
+        #expect(decode(p, aps: aps + #","relevance-score":1.5}"#) == nil && decode(p, aps: aps + #","relevance-score":-1}"#) == nil)
+        #expect(decode(#"{"k":"c","r":"x","s":1,"rs":0,"relevance-score":0.5}"#) == nil)
+    }
+
+    @Test func eventStreamIsBoundedAndTakesBareCR() {
+        var cr = Wire.EventStreamParser()
+        let events = cr.feed(Array("event: revoked\rdata: {}\r\r".utf8))
+        #expect(events.count == 1)
+        var mixed = Wire.EventStreamParser()
+        // CR and LF split across chunks are one line end.
+        #expect(mixed.feed(Array("event: rollover\r".utf8)).isEmpty)
+        #expect(mixed.feed(Array("\ndata: {}\r\n\r\n".utf8)).count == 1)
+        var long = Wire.EventStreamParser()
+        let chunk = [UInt8](repeating: 0x61, count: 1 << 18)
+        var out = [Wire.Event]()
+        for _ in 0..<6 { out += long.feed(chunk) }
+        #expect(long.failed && out.count == 1)
+        #expect(long.feed(Array("event: rollover\ndata: {}\n\n".utf8)).isEmpty)
+        var data = Wire.EventStreamParser()
+        out = []
+        let line = Array(("data: " + String(repeating: "a", count: 1 << 17) + "\n").utf8)
+        for _ in 0..<10 { out += data.feed(line) }
+        #expect(data.failed && out.count == 1)
+    }
+}
+
+extension SnapshotTests {
+    @Test func nseNeverRaisesWhatTheServerChose() throws {
+        let w = World()
+        let snapshot = try w.snapshot(now: now)
+        let ref = PushRef.ref(pushSecret: pushSecret, conversation: w.conversation)
+        let text = #"{"t":"text","text":"hola @me","mentions":[""# + w.me.id.uuidString + #""]}"#
+        let sealed = try w.seal(text, from: w.ana, at: now, notify: .ping)
+        func open(_ kind: NSEOpening.PushKind) -> Notify? {
+            guard case .show(let e) = NSEOpening.open(sealed, kind: kind, ref: ref, rs: 41, prekey: w.prekey, snapshot: snapshot, pushSecret: pushSecret, nowMs: now)
+            else { return nil }
+            return e.notify
+        }
+        // A valid mention on a Messages row (the server's ping cap lowered it) stays `normal`.
+        #expect(open(.mentions) == .ping && open(.messages) == .normal)
+        // A text padded to the resend-only bucket is never shown.
+        let body = Data(#"{"t":"text","text":"x"}"#.utf8)
+        let client = Identifiers.makeClientID(nowMs: now)
+        let h = EnvelopeHeader(
+            envelopeClass: .message, notify: .normal, conversationID: w.conversation, membershipVersion: 2, membershipHash: w.hash,
+            senderAccount: w.ana.id, senderDevice: w.ana.firstDevice, recipientAccount: w.me.id, recipientDevice: w.myDevice,
+            prekeyID: w.prekey.prekeyID, clientID: client, senderTs: now, reply: nil, bodyLen: UInt32(body.count), bodyHash: Crypto.sha256(body)
+        ).encoded()
+        let sig = try w.ana.devices[w.ana.firstDevice]!.signing.sign(Envelope.signedBytes(header: h))
+        var p = h + body + sig
+        p.append(Data(count: 32768 - p.count))
+        let big = try CryptoKitSeal.seal(p, to: w.prekey, account: w.me.id, device: w.myDevice)
+        #expect(NSEOpening.open(big, kind: .messages, ref: ref, rs: 41, prekey: w.prekey, snapshot: snapshot, pushSecret: pushSecret, nowMs: now) == .generic)
     }
 }

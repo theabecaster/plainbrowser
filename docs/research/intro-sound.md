@@ -23,13 +23,13 @@ performant, pleasant way to do something like this and implement it properly wit
   (a *stinger*) on the next eighth note, at most about 0.34 s after the tap. The UI never waits.
 - **Holds forever.** Every scene is the same seamless loop; a slide can stay up for an hour.
 - **Ending:** Let's Go lands a resolving D6/9 chord with the dissolve. Skip and Not Now fade out.
-- **A music glyph** beside the haptics glyph: Automatic by default (the Silent switch decides,
-  `.ambient`), Off (never heard), On (heard even on Silent, `.playback` mixed with others). One
-  saved choice, shared with Settings > Music (owner, on the Duo, 2026-12-05; "The music glyph"
+- **One music glyph** before Skip: On by default, a toggle for the music and the haptic music
+  together, held for the app's session and never saved. The ringer does not matter: `.playback`
+  mixed with others, always (owner, 2026-12-05: "by default play unless user toggles it, and it
+  shouldn't save its state on restart; this simplifies the music thing"; "The music glyph"
   below).
-- **Silent when it should be:** Silent switch (Automatic only), the glyph Off, the user's own
-  audio playing, VoiceOver (unless On), a call,
-  Plain not active, headphones pulled, a page playing sound.
+- **Silent when it should be:** the glyph Off, the user's own audio playing, a call, Plain not
+  active, headphones pulled, a page playing sound.
 - **Update intros of any length:** a five-rung ladder of scenes, picked from the slide count at
   run time; a new update intro needs no new render (§2).
 - **Ready for haptics:** the score's notes ship as JSON beside the clips, and the engine
@@ -299,9 +299,12 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
 
 ### The audio session
 
-- Category `.ambient`, mode default, no options, set once before the engine starts. Starting
-  the engine activates the session.
-- **Plain never deactivates the session and never puts a category back.** An idle `.ambient`
+- Category `.playback` with `.mixWithOthers`, mode default, set before the engine starts:
+  heard whether the ringer is on or off, mixed with the user's audio, never interrupting or
+  ducking it (owner, 2026-12-05). Starting the engine activates the session. Until 2026-12-05
+  the default was `.ambient` (the Silent switch muted it) with a glyph that moved the category to
+  `.playback`; the category never changes now.
+- **Plain never deactivates the session and never puts a category back.** An idle mixed
   session interrupts nobody, so there is nothing to give back, and stale cleanup can then never
   undo a session WebKit took in the meantime. WebKit sets `.playback` itself when a page plays
   (`media-playback.md`); dictation sets its own.
@@ -309,7 +312,8 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
   engine. `pageAudioBegan()` (the shell calls it when any tab in any window becomes audible, also
   during preparation or the ending's ring-out) cuts the run and marks it handed over: from then on
   it changes nothing. As a second guard, before the engine is started or restarted the category is
-  read: if it is no longer `.ambient`, someone else owns the session and the run goes silent.
+  read: if it is no longer Plain's mixed `.playback` (a page's `.playback` does not mix), someone
+  else owns the session and the run goes silent.
 
 ### Pieces
 
@@ -364,8 +368,8 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
 A haptic companion (Core Haptics, the next lane) follows the same music. What it gets:
 
 - **A transport is the clock, with or without sound.** While a run is live and in front, the
-  clock runs. Under VoiceOver, after an engine or file failure and after headphones are pulled
-  it runs **with no audio engine** (`hasAudio: false`): the same `started`, `scene`, `oneShot`
+  clock runs. With the glyph Off from the start, after an engine or file failure and after
+  headphones are pulled it runs **with no audio engine** (`hasAudio: false`): the same `started`, `scene`, `oneShot`
   and `stopped` events, stingers chosen as if they sounded, so a follower keeps its accents.
   With the user's own audio or a page's audio there is no transport at all.
 - **`SoundtrackTimeline`**, a `Sendable` value in `started`: `generation`, the host time of beat
@@ -385,15 +389,12 @@ A haptic companion (Core Haptics, the next lane) follows the same music. What it
   (`CHHapticEngine.currentTime`, seconds). The follower samples it together with the host clock
   to get an offset, converts host times through it, and takes a new offset whenever either
   engine restarts.
-- **`SoundtrackAudibility`**: `.playing`, `.silent(reason)` (`muted`, `voiceOver`, `otherAudio`,
+- **`SoundtrackAudibility`**: `.playing`, `.silent(reason)` (`muted`, `otherAudio`,
   `inactive`, `interrupted`, `routeLost`, `pageAudio`, `failed`) or `.off`. `muted` is the glyph
   Off.
-- **The Silent switch is not in it, and never will be.** With `.ambient` the system mutes the
-  output and tells the app nothing; iOS has no supported API that reads the switch
-  (`AVAudioSession.isOutputMuted`, iOS 26, is the app's own mute). The planned
-  `silentSwitchOn` input was removed: nothing could set it. The music glyph's choice is an input
-  (`SoundtrackMusic`). With the switch on the engine still runs, so the timeline and events are
-  live.
+- **The Silent switch is not in it.** `.playback` is heard whatever the switch says, and iOS
+  has no supported API that reads it (`AVAudioSession.isOutputMuted`, iOS 26, is the app's own
+  mute). The music glyph's choice is an input (`SoundtrackMusic`).
 - **`score.json`** (§5) has `"version": 1`; for every stem and one-shot, each note's onset and
   length in beats (exact MIDI ticks) and in samples, instrument, MIDI pitch, velocity, and for
   the kit the piece's stable name (`shaker`, `sideStick` for the tap that answers the guitar,
@@ -407,12 +408,12 @@ none of the stopping conditions holds; each time one clears, **all** of them are
 
 | Condition | Behavior | Why |
 |---|---|---|
-| Silent switch on | Automatic: silent (the system mutes `.ambient`); the engine runs. On: heard (`.playback` with `.mixWithOthers` ignores the switch) | The switch is the control unless the user chose |
-| The glyph Off | At `begin`: no sound at all, the clock runs alone (a live run: the haptics and both glyphs stay). Mid-run: the sound fades out over 1.2 s on the same clock (the engine keeps running, so the haptic music's clock is unbroken). The session is not touched | The user's choice |
-| The glyph On | Mid-run with sound: the category moves to `.playback` (mixed) and the sound fades back in over 1.6 s. Mid-run with the clock alone (began Off): the sound starts from bar 1 with the fade-in, a new transport (`stopped(.music)`, then `started`) | The user's choice |
-| Other audio at `begin` (`isOtherAudioPlaying`) | Silent while it plays; the glyphs hide. Asked again every 2 s (one property read) and on a return to the front; when it stops, the music comes back with the fade-in and the glyphs return | Never over their music, and always back (owner, 2026-12-05) |
-| Other audio begins mid-run (`silenceSecondaryAudioHintNotification`, begin) | Believed only if `isOtherAudioPlaying` says another app plays, and never within 1 s of Plain's own audio change (its category, its engine, the haptic engine): then only a reason to ask again after that second. Fades out over 0.8 s; back as above. The hint's end asks at once. **Limit:** the hint is only sent for audio that does not mix; mixable audio from another app is not reported, and the two mix, as `.ambient` is meant to | The owner's Duo, 2026-12-05: Plain's own change was taken as other audio and the run stayed silent with both glyphs gone. "Its end is not waited for" was the old rule; it left no way back |
-| VoiceOver running | Automatic: silent, at start and if it turns on: the clock runs alone. If it turns off mid-run, the music starts from bar 1. On: heard | Speech must be clear; On is the user's own choice, and the glyph is there to undo it |
+| Silent switch (ringer off) | Heard: `.playback` ignores it | Owner, 2026-12-05: the ringer does not matter; the glyph is the control |
+| The glyph Off | At `begin`: no sound and no feel, the clock runs alone (a live run: the glyph stays). Mid-run: the sound fades out over 1.2 s on the same clock (the engine keeps running, so the clock is unbroken), the haptic music fading with it. The session is not touched | The user's choice |
+| The glyph On | Mid-run with sound: the sound fades back in over 1.6 s. Mid-run with the clock alone (began Off): the sound starts from bar 1 with the fade-in, a new transport (`stopped(.music)`, then `started`) | The user's choice |
+| Other audio at `begin` (`isOtherAudioPlaying`) | Silent while it plays; the glyph hides. Asked again every 2 s (one property read) and on a return to the front; when it stops, the music comes back with the fade-in and the glyph returns | Never over their music, and always back (owner, 2026-12-05) |
+| Other audio begins mid-run (`silenceSecondaryAudioHintNotification`, begin) | Believed only if `isOtherAudioPlaying` says another app plays, and never within 1 s of Plain's own audio change (its engine, the haptic engine): then only a reason to ask again after that second. Fades out over 0.8 s; back as above. The hint's end asks at once. **Limit:** the hint is only sent for audio that does not mix; mixable audio from another app is not reported, and the two mix, as `.ambient` is meant to | The owner's Duo, 2026-12-05: Plain's own change was taken as other audio and the run stayed silent with both glyphs gone. "Its end is not waited for" was the old rule; it left no way back |
+| VoiceOver running | Heard, as for everyone; the glyph ("Music, On") is the first control in the top row's trailing end. Until 2026-12-05 Automatic was silent under VoiceOver; with Automatic gone that rule went with it | Owner, 2026-12-05: plays unless the user turns it off |
 | Session became inactive (`didBecomeInactiveNotification`; a call, Siri, an alarm) | The run stops (iOS has already silenced it). On `resumptionRecommendationNotification` with `shouldResume`, or when Plain is active or in front again (a notice that never came cannot strand the run): from bar 1 with the fade-in | iOS 27's lifecycle; the owner's Duo, 2026-12-05: after a lock nothing came back |
 | Plain not active (a system alert, Apple's sign-in sheet, Control Center, the app switcher, a lock, a fold if the system makes it one) | The mix fades to nothing over 0.5 s from `willResignActive` (iOS may suspend Plain first; fine) and the engine keeps its place; back over 1.6 s on return | Music only while Plain is in front; nothing is lost |
 | A link or a page takes over (a command arrived, the scene ended the run) | Fades out over 0.3 s | A fade, never a click |
@@ -428,6 +429,34 @@ none of the stopping conditions holds; each time one clears, **all** of them are
 
 ### The music glyph
 
+Owner, 2026-12-05 (replacing the same day's three-choice glyph, its haptics twin and Settings >
+Music): "by default play unless user toggles it, and it shouldn't save its state on restart;
+this simplifies the music thing", and "music and haptics mute should be one button, not two
+separate controls."
+
+- **One glyph, two states.** `MusicToggle` (`speaker.wave.2` On, `speaker.slash` Off),
+  immediately before Skip (trailing where there is no Skip) and before Passport's close control,
+  on the top row's spacing rules (12 pt gaps, targets reaching `IntroLayout.targetOutset` past
+  the drawn symbol). The same glyph on onboarding, every update intro and Passport sign-up
+  reached from one.
+- **The music and the haptic music together.** Off fades both out over `soundtrackMuteFade`
+  (1.2 s), the haptics on the music's envelope, then the pattern stops; On fades both in over
+  `soundtrackFadeIn` (1.6 s). `HapticCompanion` follows `Soundtrack.music`; it has no choice of
+  its own. With no Taptic Engine (an iPad) the glyph is the music's alone.
+- **On at every launch, never saved.** `Soundtrack.music` lives in memory for the app's session:
+  an intro, an update intro and Passport in the same session share it; the next launch starts
+  On. The keys earlier builds saved (`PlainIntroMusic`, `PlainIntroHapticsOff`) are deleted the
+  first time the soundtrack is made (`Soundtrack.retiredKeys`).
+- **VoiceOver:** label "Music", value "On" or "Off", a toggle. No hint: the value says it all.
+  The Large Content Viewer shows it past the largest text size.
+- **Motion:** the symbol's replace effect on `Motion.quick` (a crossfade under Reduce Motion).
+  The glyph comes and goes in a short fade and never moves Skip. No tap haptic: the music and
+  its feel changing are the answer.
+- **Mid-intro:** a run that began Off has no engine, so On starts the sound from bar 1 with the
+  fade-in; the clock (and the haptic music on it) runs either way.
+- **Never hidden for a choice:** Off shows Off, and one tap brings it back. Hidden only while it
+  changes nothing heard or felt: another app's audio (asked every 2 s) or a page's sound
+  (`Soundtrack.canChooseMusic` or `HapticCompanion.isAvailable`). Hidden, never dimmed.
 Decided by the owner on the Duo, 2026-12-05, over this lane's first answer (no control: the
 Silent switch and the volume buttons): someone on Silent should be able to tap to hear the
 music, and someone with sound to tap to mute it. `MusicToggle`, beside the haptics glyph through
@@ -437,7 +466,8 @@ music, and someone with sound to tap to mute it. `MusicToggle`, beside the hapti
   decides), Off (never heard), On (`.playback` with `.mixWithOthers`: heard even on Silent, still
   mixed with the user's audio and silent under it, as before).
 - **One saved choice** (`FixedChoices.soundtrackMusicKey`), on disk across restarts: every
-  glyph (onboarding, and the update intros, Passport and the lobby when they are built) and
+  glyph (onboarding, the update intros and Passport's sign-up from an intro; the lobby music was
+  withdrawn on 2026-12-05) and
   Settings > Music > Sound change the same value. The owner briefly chose glyphs local to the
   screen showing (2026-12-05) and reversed it the same day ("too complicated"); that rule is
   dropped.
@@ -472,7 +502,7 @@ smoothstep. The haptic music follows each fade by intensity (intro-haptics.md, "
 | Change | Fade | `FixedChoices` |
 |---|---|---|
 | The first start, unmute, a return to the front, a call ended, another app's audio ended | In, 1.6 s, from the first rendered sample | `soundtrackFadeIn`, `soundtrackReturnFade` |
-| Mute (the glyph or Settings) | Out, 1.2 s | `soundtrackMuteFade` |
+| Mute (the glyph) | Out, 1.2 s, the haptic music with it | `soundtrackMuteFade` |
 | Another app's audio began | Out, 0.8 s | `soundtrackOtherAudioFade` |
 | Plain resigns (a lock, Control Center, the app switcher) | Out, 0.5 s | `soundtrackDuckFade` |
 | A link or a page takes over | Out, 0.3 s | `soundtrackTakeoverFade` |
@@ -490,11 +520,10 @@ first buffer and once a loop (`reanchored` when it moved over 0.5 ms); followers
 from it, never from summed intervals. The output path added to it is the route's
 `outputLatency` plus one `ioBufferDuration`, read again on every route change.
 
-### Settings > Music
+### Settings
 
-Settings has a **Music** section (after App Icon): **Sound** (Automatic, On, Off; a menu row)
-and **Haptic Music** (a switch, only on a device with a Taptic Engine). Footer: "Plays during
-the introduction. Automatic follows Silent Mode." They hold the same saved values as the glyphs.
+No music section (removed 2026-12-05 with the saved choice): the glyph on the screens with music
+is the only control, and nothing is kept across launches.
 
 ### Device trace (Debug)
 
@@ -509,10 +538,8 @@ xcrun devicectl device copy from --device <device> --domain-type appDataContaine
   --domain-identifier dev.abrahamgonzalez.plainbrowser.dev \
   --source tmp/PlainSoundtrackTrace.log --destination ./PlainSoundtrackTrace.log
 ```
-- **Not checked in the simulator** (it has no Silent switch): that On is heard on Silent, and
-  that changing the category mid-run does not restart the engine. If iOS rebuilds the engine for
-  it, the run restarts from bar 1 with the fade-in (`configurationChanged`), which is safe.
-  Device pass.
+- **Not checked in the simulator** (it has no Silent switch): that the music is heard with the
+  ringer off. Device pass.
 
 ### Fixed values (`FixedChoices`)
 
@@ -525,7 +552,6 @@ xcrun devicectl device copy from --device <device> --domain-type appDataContaine
 | `soundtrackDuckFade` / `soundtrackReturnFade` | 0.4 s / 0.6 s | Out faster than in |
 | `soundtrackStingerGapBeats` | 2 | One figure per tap at most when tapping fast |
 | `soundtrackCutFade` | 0.06 s | "At once" for sound without a click; also the least time before an ending chord |
-| `soundtrackSilentUnderVoiceOver` | true | Above |
 
 Musical values (tempo, loop length, gains) live in `score.json`, written with the clips, so the
 code and the audio cannot disagree.
@@ -556,7 +582,7 @@ another chord. A link arriving and scene disconnection call `end(.cut)`. The win
 the dissolve calls nothing: the ending rings out under `Soundtrack`'s ownership (§6).
 
 Journeys: a new user (the whole intro); a new user who skips (fade); an updater (the Messages
-scene alone, once); someone with music playing (silence throughout); the Silent switch (silence);
+scene alone, once); someone with music playing (silence throughout); the Silent switch (heard since 2026-12-05);
 VoiceOver on, and turned on or off mid-intro; the Duo folded and unfolded mid-step, during a
 ramp and while a sign-in sheet is up; iPad; a call during the intro; leaving for Settings from
 the Browse for Me step and coming back (fade-in from bar 1); a link arriving while the update
@@ -642,7 +668,8 @@ What changed from the plan while building, and why.
   note, every pair of stingers 4 to 7 eighths apart, plus the stamp's true peak added whole; and
   for the ending, the scene at any point of its fade plus the ending clip plus the stamp.
 - **`Soundtrack.muted` and `silentSwitchOn` were removed** (above). The owner later asked for a
-  music glyph (2026-12-05): `SoundtrackMusic`, an explicit choice, not a reading of the switch.
+  music glyph (2026-12-05): `SoundtrackMusic`, an explicit choice (On or Off), not a reading of
+  the switch.
 - **Settings > About shows "Intro Music"**: the soundfont's notice. About had no notices before.
 
 Measured (`scripts/check-soundtrack.sh`, on the shipped files):

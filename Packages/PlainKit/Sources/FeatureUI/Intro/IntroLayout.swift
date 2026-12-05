@@ -8,14 +8,14 @@ import CoreGraphics
 /// The dawn shows through a window cut in the paper at the top: tall on the promise and default
 /// steps, with the mark resting on its sill, and a narrow band over the steps that need the room.
 enum IntroLayout {
-    /// The row with the step rings, the music's glyphs and Skip, inside the window: 44 pt
+    /// The row with the step rings, the music's glyph and Skip, inside the window: 44 pt
     /// targets on one center line.
     static let topRow: CGFloat = 44
     /// The row's targets sit this far inside the window's top and trailing edges (owner's Duo,
     /// 2026-12-05: the glyphs sat tight against the window's top edge).
     static let rowInset: CGFloat = 8
-    /// Each trailing control's room on either side of what it shows: the gaps between the
-    /// speaker, the haptics glyph and Skip are all twice this, and Skip's word sits
+    /// Each trailing control's room on either side of what it shows: the gap between the
+    /// speaker and Skip is twice this (12 pt), and Skip's word sits
     /// `rowInset + controlPadding` from the window's edge, as far as the rings' first dot from the
     /// leading edge. Tight on purpose (owner, Duo inner landscape, 2026-12-05: the glyphs sat
     /// too far apart); each control's tap area reaches `targetOutset` past what it draws, so every

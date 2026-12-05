@@ -3,7 +3,7 @@ import os
 @testable import Soundtrack
 import Testing
 
-/// The player with the clock alone (as under VoiceOver: no engine, no sound), and what it
+/// The player with the clock alone (the music off from the start: no engine, no sound), and what it
 /// tells a follower.
 @Suite struct SoundtrackPlayerTests {
     private func collect(_ messages: [SoundtrackPlayer.Message], directory: URL? = nil, until done: @escaping @Sendable (SoundtrackEvent) -> Bool) async throws -> [SoundtrackEvent] {
@@ -42,7 +42,7 @@ import Testing
     @Test func aFollowerGetsTheClockAndEveryTransitionWithNoSound() async throws {
         let before = HostClock.now
         let events = try await collect([
-            .event(.voiceOver(true)),
+            .event(.music(.off)),
             .begin(run: 1, cue: .messages, pageAudio: false),
             .event(.move(run: 1, cue: .passportHandle)),
             .event(.accent(run: 1, .stamp)),
@@ -101,7 +101,7 @@ import Testing
 
     @Test func aFadeEndsByItselfAndCancelsWhatWasWaiting() async throws {
         let events = try await collect([
-            .event(.voiceOver(true)),
+            .event(.music(.off)),
             .begin(run: 1, cue: .update(slide: 0, of: 3), pageAudio: false),
             .event(.move(run: 1, cue: .update(slide: 1, of: 3))),
             .event(.end(run: 1, .fade)),
@@ -117,7 +117,7 @@ import Testing
     @Test func aRunOverTheUsersAudioSaysNothing() async throws {
         // A page's audio: no transport, so a follower hears nothing; the next run is heard.
         let events = try await collect([
-            .event(.voiceOver(true)),
+            .event(.music(.off)),
             .begin(run: 1, cue: .messages, pageAudio: true),
             .event(.move(run: 1, cue: .passportHandle)),
             .event(.end(run: 1, .resolve)),
@@ -153,7 +153,7 @@ import Testing
 
     @Test func aCommandCutsARingingEnd() async throws {
         let events = try await collect([
-            .event(.voiceOver(true)),
+            .event(.music(.off)),
             .begin(run: 1, cue: .splash, pageAudio: false),
             .event(.end(run: 1, .resolve)),
             .event(.cutAll),

@@ -3,23 +3,16 @@ import Foundation
 @testable import Soundtrack
 import Testing
 
-/// The companion's main-actor face with a recorder in place of the engine: the glyph's choice,
-/// when it is available, and that a run reaches the player.
+/// The companion's main-actor face with a recorder in place of the engine: the music glyph's
+/// choice, when it is available, and that a run reaches the player.
 @MainActor
 @Suite struct HapticCompanionTests {
-    private let defaults: UserDefaults
     private let recording = HapticRecording()
-
-    init() {
-        let name = "haptic-companion-\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
-    }
 
     private func companion(_ mode: HapticCompanion.Mode = .fake, capable: Bool = true) -> HapticCompanion {
         var backend = HapticBackend.recording(recording)
         if !capable { backend.supportsHaptics = { false } }
-        return HapticCompanion(mode: mode, defaults: defaults, soundtrack: nil, backend: backend)
+        return HapticCompanion(mode: mode, soundtrack: nil, backend: backend)
     }
 
     private func timeline() -> SoundtrackTimeline {
@@ -30,17 +23,15 @@ import Testing
         recording.entries.compactMap { if case let .play(segment, _) = $0 { segment } else { nil } }
     }
 
-    @Test func onByDefaultAndRemembered() {
-        let first = companion()
-        #expect(first.isOn)
-        #expect(defaults.object(forKey: FixedChoices.introHapticsOffKey) == nil)
-        first.toggle()
-        #expect(!first.isOn)
-        #expect(defaults.bool(forKey: FixedChoices.introHapticsOffKey))
-        // The same choice on the next screen and after a relaunch.
-        #expect(!companion().isOn)
-        first.setOn(true)
-        #expect(companion().isOn)
+    /// The music glyph's choice: on in a new session, and the companion follows the soundtrack's.
+    @Test func followsTheMusicGlyph() {
+        let soundtrack = Soundtrack(mode: .off, defaults: UserDefaults(suiteName: "haptic-companion-\(UUID().uuidString)")!)
+        let follower = HapticCompanion(mode: .off, soundtrack: soundtrack, backend: .recording(recording))
+        #expect(soundtrack.music == .on)
+        #expect(follower.followsOn)
+        soundtrack.toggleMusic()
+        let later = HapticCompanion(mode: .off, soundtrack: soundtrack, backend: .recording(recording))
+        #expect(!later.followsOn)
     }
 
     @Test func modeComesFromTheLaunch() {
@@ -66,7 +57,7 @@ import Testing
 
         // Off: the feel fades out on the mute's curve, then the pattern stops; the engine
         // idles, the glyph stays.
-        companion.toggle()
+        companion.followMusic(.off)
         await companion.settle()
         if case let .level(envelope)? = recording.entries.last {
             #expect(envelope.to == 0 && envelope.length == FixedChoices.soundtrackMuteFade)
@@ -76,8 +67,9 @@ import Testing
         try? await Task.sleep(for: .seconds(FixedChoices.soundtrackMuteFade + 0.2))
         await companion.settle()
         #expect(recording.entries.last == .stopPlayer)
-        #expect(companion.isAvailable && !companion.isOn)
-        companion.toggle()
+        #expect(companion.isAvailable && !companion.followsOn)
+        // On: back on the fade-in.
+        companion.followMusic(.on)
         await companion.settle()
         #expect(plays.count == 2)
 
@@ -145,8 +137,8 @@ import Testing
         for reason in [SoundtrackAudibility.Reason.otherAudio, .pageAudio] {
             companion.audibility = .silent(reason)
             #expect(!companion.isAvailable)
-            // VoiceOver, a pulled route, a failed audio engine: the feel carries it.
-            for other in [SoundtrackAudibility.playing, .silent(.voiceOver), .silent(.routeLost), .silent(.failed), .silent(.inactive)] {
+            // A pulled route, a failed audio engine: the feel carries it.
+            for other in [SoundtrackAudibility.playing, .silent(.routeLost), .silent(.failed), .silent(.inactive)] {
                 companion.audibility = other
                 #expect(companion.isAvailable)
             }
@@ -173,9 +165,6 @@ import Testing
         await companion.settle()
         #expect(!companion.isAvailable)
         #expect(recording.entries.isEmpty)
-        // The choice still works, for the screens of a later launch.
-        companion.toggle()
-        #expect(!companion.isOn)
     }
 
     @Test func prepareAnswersBeforeTheRun() async {

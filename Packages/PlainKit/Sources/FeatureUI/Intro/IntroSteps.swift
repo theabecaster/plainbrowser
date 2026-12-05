@@ -67,7 +67,7 @@ struct StepView: View {
         .accessibilityIdentifier("intro.\(step.rawValue)")
     }
 
-    /// The step rings, the music's two glyphs and Skip, in white on the dawn window's sky. An
+    /// The step rings, the music's glyph and Skip, in white on the dawn window's sky. An
     /// update intro has "New in Plain" in the rings' place (the rings after it with two or more
     /// slides) and Skip only between slides (docs/research/update-intro.md §4.1).
     var topRow: some View {
@@ -75,10 +75,10 @@ struct StepView: View {
             topRowLeading
                 .padding(.leading, IntroLayout.rowInset + IntroLayout.controlPadding)
             Spacer()
-            // The music's glyphs (sound, then haptics), immediately before Skip; each there only
-            // where it can act (docs/state-rules.md, "Intro"). Skip keeps its place with or
-            // without them.
-            IntroMusicGlyphs(on: .sky)
+            // The music's one glyph (the music and the haptic music together), immediately before
+            // Skip; there only where it can act (docs/state-rules.md, "Intro"). Skip keeps its
+            // place with or without it.
+            MusicToggle(on: .sky)
             // The frame is inside the label, so the whole target takes the tap (outside the
             // button it only spaced a 35 x 20 pt target).
             if model.showsSkip {

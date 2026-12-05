@@ -154,12 +154,7 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
                 .minimumScaleFactor(Self.titleScaleFloor)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .accessibilityAddTraits(.isHeader)
-            // In one of Plain's places: the music's glyph, immediately before Done (or alone
-            // on a pushed page). Its slot is kept while it is hidden, so nothing moves.
-            side(HStack(spacing: 0) {
-                LobbyGlyphSlot(isAlone: Trailing.self == EmptyView.self)
-                trailing
-            })
+            side(trailing)
         }
         .frame(minHeight: Metrics.tapTarget)
         // Done, Back and Clear line up with the edges of the list's cards. As for the cards, the

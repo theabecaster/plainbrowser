@@ -20,16 +20,17 @@ public final class Soundtrack {
     /// Off, running with no sound (UI tests), or on.
     public enum Mode: Sendable { case off, silent, on }
 
-    /// Whether sound is coming out, and if not, why. (The Silent switch is not in it: iOS mutes
-    /// ambient audio itself and tells the app nothing.)
+    /// Whether sound is coming out, and if not, why. (The ringer does not matter: the session is
+    /// `.playback`, mixed with others.)
     public private(set) var audibility = SoundtrackAudibility.off {
         didSet { if audibility != oldValue { onAudibilityChange?(audibility) } }
     }
     /// Runs on every change of `audibility` (the UI tests' log).
     @ObservationIgnored public var onAudibilityChange: ((SoundtrackAudibility) -> Void)?
-    /// The one saved choice (owner, 2026-12-05): every glyph (onboarding, update intros,
-    /// Passport) and Settings > Music > Sound change it, and it survives restarts.
-    public private(set) var music: SoundtrackMusic
+    /// The music glyph's choice, for the music and the haptic music together: every glyph
+    /// (onboarding, update intros, Passport) changes it. On at every launch, never saved (owner,
+    /// 2026-12-05).
+    public private(set) var music = SoundtrackMusic.on
 
     /// Whether the music glyph shows: a run is on screen and the glyph can change what is heard.
     /// Not while the user's own audio or a page's sound has the run (it stays silent whatever
@@ -45,7 +46,6 @@ public final class Soundtrack {
     }
 
     @ObservationIgnored private let mode: Mode
-    @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let hub = SoundtrackEventHub()
     @ObservationIgnored private var messages: AsyncStream<SoundtrackPlayer.Message>.Continuation?
     @ObservationIgnored private var nextRun = 0
@@ -56,28 +56,30 @@ public final class Soundtrack {
     ///   engine with its output at zero (the test Macs stay quiet).
     public init(mode: Mode? = nil, defaults: UserDefaults = TestIsolation.defaults) {
         self.mode = mode ?? Self.launchMode(arguments: ProcessInfo.processInfo.arguments)
-        self.defaults = defaults
-        music = defaults.string(forKey: FixedChoices.soundtrackMusicKey).flatMap(SoundtrackMusic.init(rawValue:)) ?? .automatic
+        Self.forgetSavedChoices(in: defaults)
+    }
+
+    /// The music's and the haptic music's choices were saved until 2026-12-05; now neither is.
+    /// Whatever an earlier build stored is deleted.
+    nonisolated static let retiredKeys = ["PlainIntroMusic", "PlainIntroHapticsOff"]
+
+    nonisolated static func forgetSavedChoices(in defaults: UserDefaults) {
+        for key in retiredKeys where defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
     }
 
     // MARK: The glyph
 
-    /// The glyph's tap: Automatic or On to Off, Off to On (`SoundtrackMusic.next`).
-    public func cycleMusic() {
-        setMusic(music.next)
+    /// The glyph's tap: On to Off, Off to On.
+    public func toggleMusic() {
+        setMusic(music.toggled)
     }
 
-    /// Sets and saves the choice (a glyph or Settings). A run on screen follows at once: Off
-    /// fades the sound out and On fades it in (or starts it from bar 1 when the run had no
-    /// sound), the clock and the haptic music running on.
+    /// A run on screen follows at once: Off fades the sound out (and the haptic music with it)
+    /// and On fades it in (or starts it from bar 1 when the run had no sound), the clock running
+    /// on. Held for the app's session only.
     public func setMusic(_ music: SoundtrackMusic) {
         guard music != self.music else { return }
         self.music = music
-        if music == .automatic {
-            defaults.removeObject(forKey: FixedChoices.soundtrackMusicKey)
-        } else {
-            defaults.set(music.rawValue, forKey: FixedChoices.soundtrackMusicKey)
-        }
         Signposts.signposter.emitEvent(Signposts.introMusicToggle, "\(music.rawValue, privacy: .public)")
         sendIfRunning(.event(.music(music)))
     }
@@ -95,18 +97,6 @@ public final class Soundtrack {
     /// once the first frame is on screen; `begin` does the same work if it was not called.
     public func prepare() {
         send(.prepare(owner: 0))
-    }
-
-    /// The same for a visit that may never play (a lobby dwell): `owner` is the visit's own
-    /// number (not 0). Pair it with `releasePrepared` when the visit ends with no run.
-    public func prepare(owner: Int) {
-        send(.prepare(owner: owner))
-    }
-
-    /// `owner`'s visit ended with no run: the files close unless someone else needs them, so
-    /// repeated short visits hold nothing. A run that began owns the files instead.
-    public func releasePrepared(owner: Int) {
-        sendIfRunning(.releasePrepared(owner: owner))
     }
 
     /// Starts a run of music on `cue`. Keep the run and end it from the exit the user takes.
@@ -177,7 +167,6 @@ public final class Soundtrack {
         let state = UIApplication.shared.applicationState
         send(.event(.foreground(state != .background)))
         send(.event(.active(state == .active)))
-        send(.event(.voiceOver(FixedChoices.soundtrackSilentUnderVoiceOver && UIAccessibility.isVoiceOverRunning)))
         #endif
     }
 
@@ -194,9 +183,6 @@ public final class Soundtrack {
         // Their audio may have started or stopped while Plain was away.
         observe(UIApplication.willEnterForegroundNotification) { [.recheckOtherAudio, .event(.foreground(true))] }
         observe(PageAudio.began) { [.event(.pageAudioBegan)] }
-        observe(UIAccessibility.voiceOverStatusDidChangeNotification) {
-            [.event(.voiceOver(FixedChoices.soundtrackSilentUnderVoiceOver && UIAccessibility.isVoiceOverRunning))]
-        }
         #endif
     }
 }
@@ -234,15 +220,5 @@ public final class SoundtrackRun {
 
     public func end(_ ending: SoundtrackEnding) {
         messages?.yield(.event(.end(run: id, ending)))
-    }
-
-    /// Silent over `fade` seconds with the clock running on (a place left for a page, the
-    /// keyboard up): `rejoin` brings the same music back where it has got to.
-    public func hold(fade: TimeInterval) {
-        messages?.yield(.event(.hold(run: id, true, fade: fade)))
-    }
-
-    public func rejoin(fade: TimeInterval) {
-        messages?.yield(.event(.hold(run: id, false, fade: fade)))
     }
 }

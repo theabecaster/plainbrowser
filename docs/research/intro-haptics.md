@@ -28,11 +28,13 @@ a glyph is good enough."
   the Silent switch (Apple QA1417), so "only when muted" cannot be built honestly. The companion
   is the music when the phone is silent and plays along when it is not. It stays out while the
   user's own audio or a page's sound plays.
-- **The control: one glyph.** `apple.haptics.and.music.note` (on) /
-  `apple.haptics.and.music.note.slash` (off), white on the dawn window's sky beside Skip, and in
-  the Passport header. On by default. One remembered choice across onboarding, every update intro
-  and Passport. VoiceOver:
-  "Haptic Music", On or Off. Hidden where the companion cannot play.
+- **The control: the music's one glyph** (owner, 2026-12-05: "music and haptics mute should be
+  one button, not two separate controls"). `speaker.wave.2` / `speaker.slash` before Skip and in
+  the Passport header turns the music and the haptic music off and on together: off fades the
+  feel out with the sound (1.2 s), on brings both in (1.6 s). On at every launch, never saved.
+  VoiceOver: "Music", On or Off. With no Taptic Engine it is the music's alone. The haptic
+  music's own glyph (`apple.haptics.and.music.note`) and its saved `PlainIntroHapticsOff` are
+  gone; the tables below that describe them are history (§6 notes it).
 - **Cost:** nothing before the first frame. One `CHHapticEngine` started when the music begins,
   released when it ends. One pattern at a time (40 s ahead, refreshed every 30 s while a scene plays), scheduled
   once on the scene's beat. No dependency, no
@@ -249,9 +251,9 @@ So the companion plays whenever the music's clock runs and the glyph is on:
 
 `Soundtrack.silentSwitchOn` stays nil (§4.4, item 6).
 
-The glyph drives the companion only. The sound has its own glyph beside it since 2026-12-05
-(intro-sound, "The music glyph"): the two are separate choices, so the music can be felt and not
-heard, or heard and not felt.
+Since 2026-12-05 one glyph drives both the sound and the companion (intro-sound, "The music
+glyph"): the music is felt and heard, or neither. `HapticCompanion` follows `Soundtrack.music`
+and has no choice of its own.
 
 Per the soundtrack's `Audibility`:
 
@@ -264,7 +266,7 @@ Per the soundtrack's `Audibility`:
 | `.silent(.inactive)` / `ducked(true)` | Muted, keeping its place; back with `ducked(false)` | A system sheet, Control Center |
 | `.silent(.interrupted)` | Off; back with the next `started` | A call; the soundtrack restarts from bar 1 |
 | `.silent(.routeLost)` | Plays | Headphones pulled: the sound is gone for the run, the engine still runs, the feel carries it (as on Silent) |
-| `.silent(.muted)` | Plays, on the same clock (a mute mid-run only fades the sound) | The music glyph Off: the user turned the sound off, not the feel |
+| `.silent(.muted)` | Fades out with the sound (1.2 s), then stops; back in with it (1.6 s) | The music glyph Off turns off the music and its feel together (owner, 2026-12-05) |
 | `.silent(.failed)` | Plays if a timeline exists (§4.4, item 2), else off | The music broke; the feel need not |
 | `.off` | Off | No soundtrack, no clock |
 
@@ -308,7 +310,7 @@ or WebKit. FeatureUI wires it to the screens, the glyph and `Haptic.observe`.
 | `HapticScore` | Pure: notes → AHAP values (Codable, Sendable): a scene's pattern from any start beat, stingers merged in, the ending (§5) | `swift test` |
 | `HapticCompanionRules` | Pure state machine. Inputs: toggle, hardware, Low Power, thermal, audibility, soundtrack events (with generation), app active, Plain sheet, engine stops, terminal ends. Outputs: commands (schedule segment, set level, duck until, stop at, teardown) and `isAvailable` | `swift test` |
 | `HapticCompanionPlayer` | An actor whose executor is its own `DispatchSerialQueue`. Owns the `CHHapticEngine` and the one current player; runs commands | Duo proofs (no engine in the simulator) |
-| `HapticCompanion` | `@MainActor` facade: `isAvailable` and `isOn` (observable, for the glyph), `setOn(_:)`. Subscribes to `Soundtrack.events()` and `audibility`; installs the Haptic observer | `swift test` with the recording player |
+| `HapticCompanion` | `@MainActor` facade: `isAvailable` (observable, for the glyph). Follows `Soundtrack.music` (the music glyph), `audibility` and `Soundtrack.events()`; installs the Haptic observer | Soundtrack |
 
 ### 4.2 Engine settings
 
@@ -485,7 +487,12 @@ Rewriting them is an explicit test argument.
 | Default | **On** | The owner's ask and the point of these screens; the glyph that stops it is in view from the first step, which meets the HIG's "Make haptics optional" |
 | Signpost | `introHaptics.toggle` (event) | A user-visible interaction |
 
-**Fit with "fewest settings".** The stored bool is a setting, narrowly: the owner asked for this
+**Superseded 2026-12-05.** The table above was the haptic music's own glyph. Now the music's one
+glyph controls it (`MusicToggle`, intro-sound "The music glyph"): the symbol is the speaker, the
+VoiceOver label "Music", nothing is stored, and the only signpost is `introMusic.toggle`.
+Placement, the hidden-never-dimmed rule and the fades are unchanged.
+
+**Fit with "fewest settings"** (before 2026-12-05). The stored bool was a setting, narrowly: the owner asked for this
 control, and it lives only on the screens it acts on (ui-reference: options live on the thing
 they act on), not in Settings. It is the one exception to "haptics follow iOS", scoped to
 decorative music haptics; every UI haptic still follows System Haptics with no switch of Plain's
@@ -526,7 +533,7 @@ the UI haptic's kind, actor latency in ms), `introHaptics.drop` (event), `introH
 | Mute | A new player is muted before its start when a duck or hold is active, including a stinger at its time 0 during a duck; ducks extend; holds stack (inactive + duck); unmuted only when no hold and the duck has passed |
 | Observer | Installed when live, removed with its token; a stale removal leaves a newer observer; none after the run |
 | Toggle | Default on; one choice across the three screens; persists across relaunch (isolated defaults); hidden when unavailable; kept during `passportHandle` and rest |
-| UI | `-PlainShowIntro -PlainIntroHaptics fake`: the glyph (`introHapticsToggle`) says "Haptic Music" / "On", flips to "Off", stays off on the next step, after a relaunch and in the update intro (one- and two-slide fixtures: trailing alone; leading Skip, then in the same place on the last slide); 10 taps in 2 s leave a consistent state; absent without `fake` in the simulator |
+| UI | `-PlainShowIntro -PlainIntroHaptics fake`: the music glyph (`introMusicToggle`) says "Music" / "On", flips to "Off" (the feel stops with the sound), stays off on the next step, is On again after a relaunch (`IntroTests.testMusicGlyphTurnsMusicAndHapticsTogether`, `testMusicChoiceIsNotSaved`) |
 | Layout | `scripts/matrix.sh --quick` for the intro's top row and the Passport header with the glyph (phones, SE, Duo outer and inner; iPad shows none) |
 
 ---
@@ -562,7 +569,6 @@ soundtrack. The companion's own decisions:
 | Name | Value | Reason |
 |---|---|---|
 | `introHapticsEnabled` | true | The owner's ask |
-| `introHapticsDefaultOn` | true | The point of these screens; the glyph to stop it is in view (§6) |
 | `introHapticsBass` | tap + tail 0.06 s (pickups 0.04 s) at 0.6 of the tap, intensity 0.75 + 0.25 × velocity, sharpness 0.25 to 0.55 over D2 to D3, decay 0.06 | A defined beat, not a swell; the contour follows the bass line (owner, on the Duo, 2026-12-05) |
 | `introHapticsDownbeat` | intensity 1.0, sharpness +0.15 | The chord change on each bar's beat 1, felt as the bar |
 | `introHapticsRhythm` | intensity 0.60 + 0.20 × velocity, sharpness 0.80 | Crisp, clearly not the bass |
@@ -616,9 +622,9 @@ before Skip; §6 follows it.
 | Notes to touches, the merge, the limits, AHAP | `Soundtrack/HapticScore.swift` |
 | The decisions (pure) | `Soundtrack/HapticCompanionRules.swift` |
 | The engine, on its own queue; the recorder | `Soundtrack/HapticCompanionPlayer.swift` |
-| The main actor's face: `isAvailable`, `isOn`, `begin`, `end` | `Soundtrack/HapticCompanion.swift` |
+| The main actor's face: `isAvailable`, `begin`, `end` | `Soundtrack/HapticCompanion.swift` |
 | One run for sound and feel, the UI-haptic observer | `FeatureUI/Intro/IntroMusic.swift` (`IntroMusic.begin`, `IntroMusicRun`) |
-| The glyph | `FeatureUI/Intro/HapticMusicToggle.swift`; in the intro's top row (`IntroSteps.swift`) |
+| The glyph | The music's one glyph, `FeatureUI/Intro/MusicToggle.swift`; in the intro's top row (`IntroSteps.swift`) |
 | `Haptic.observe` | `DesignSystem/Haptic.swift` |
 | Values | `FixedChoices` `introHaptics…` |
 | Tests | `SoundtrackTests/HapticScoreTests`, `HapticCompanionRulesTests`, `HapticCompanionTests`, golden AHAP in `Fixtures/haptics`; `DesignSystemTests/HapticTests`; `PlainUITests/IntroTests` (`testHapticMusic…`) |

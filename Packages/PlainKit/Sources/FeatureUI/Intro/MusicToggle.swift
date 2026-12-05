@@ -3,63 +3,56 @@ import DesignSystem
 import Soundtrack
 import SwiftUI
 
-/// The intro music's glyph (docs/research/intro-sound.md, "The music glyph"): a speaker that
-/// mutes the music or plays it even on Silent, on the screens it plays on. One remembered choice
-/// for onboarding, every update intro and Passport.
+/// The intro music's one glyph (docs/research/intro-sound.md, "The music glyph"): a speaker that
+/// turns the music and the haptic music off and on together (owner, 2026-12-05: "music and
+/// haptics mute should be one button, not two separate controls"), on the screens they play on.
+/// On at every launch; the choice lasts for the app's session and is never saved.
 ///
-/// Three choices, two looks. Automatic (the default) follows the Silent switch, which iOS does not
-/// let an app read, so it shows as sound: the music plays wherever the phone is not on Silent.
-/// The first tap mutes (Off, a slashed speaker); the next is On (sound again, now heard even on
-/// Silent), then Off, and so on. Every tap changes the glyph, so a tap never looks unanswered:
-/// someone hearing the music mutes it with one tap, and someone on Silent sees it go to Off and
-/// taps again to hear it.
+/// Off fades both out over `soundtrackMuteFade` (1.2 s), the haptics on the music's envelope; On
+/// fades both in over `soundtrackFadeIn` (1.6 s). On a device with no Taptic Engine (an iPad) it
+/// is the music's alone.
 ///
-/// Where it goes: immediately before the haptic music's glyph (so the two music controls sit
-/// together, then Skip), on the same rules: there only while a choice can change what is heard
-/// (`Soundtrack.canChooseMusic`), hidden, never dimmed.
+/// Where it goes: immediately before Skip (trailing where there is no Skip), and in Passport's
+/// header before its close control. It shows while it can change what is heard or felt
+/// (`Soundtrack.canChooseMusic`, `HapticCompanion.isAvailable`): hidden, never dimmed, while the
+/// user's own audio or a page's sound has the run.
 public struct MusicToggle: View {
+    /// What the glyph sits on.
+    public enum Ground: Sendable {
+        /// The dawn window's sky: white, as Skip and the rings.
+        case sky
+        /// Paper (a wide layout's words column, Passport's header): ink.
+        case paper
+    }
+
     public static let identifier = "introMusicToggle"
-    static let soundSymbol = "speaker.wave.2"
+    static let onSymbol = "speaker.wave.2"
     static let offSymbol = "speaker.slash"
 
-    private let ground: HapticMusicToggle.Ground
+    private let ground: Ground
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(on ground: HapticMusicToggle.Ground = .sky) {
+    public init(on ground: Ground = .sky) {
         self.ground = ground
     }
 
     static func symbol(_ music: SoundtrackMusic) -> String {
-        music == .off ? offSymbol : soundSymbol
+        music == .off ? offSymbol : onSymbol
     }
 
     static func value(_ music: SoundtrackMusic) -> String {
-        switch music {
-        case .automatic: "Automatic"
-        case .on: "On"
-        case .off: "Off"
-        }
-    }
-
-    /// What the two choices that look alike do, for VoiceOver (Off says it in its value).
-    static func hint(_ music: SoundtrackMusic) -> String {
-        switch music {
-        case .automatic: "Follows Silent Mode"
-        case .on: "Plays even in Silent Mode"
-        case .off: ""
-        }
+        music == .off ? "Off" : "On"
     }
 
     public var body: some View {
-        let soundtrack = Soundtrack.shared
-        // It comes and goes in a short fade, and nothing beside it moves: the haptics glyph and
-        // Skip are after it, the spacer before.
+        let soundtrack = Soundtrack.shared, companion = HapticCompanion.shared
+        let shown = soundtrack.canChooseMusic || companion.isAvailable
+        // It comes and goes in a short fade, and nothing beside it moves: Skip is after it, the
+        // spacer before.
         Group {
-            if soundtrack.canChooseMusic {
+            if shown {
                 Button {
-                    // A tick: on Silent the first tap changes nothing heard, so the hand hears it.
-                    Haptic.selection.play()
-                    withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.quick) { soundtrack.cycleMusic() }
+                    withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.quick) { soundtrack.toggleMusic() }
                 } label: {
                     Image(systemName: Self.symbol(soundtrack.music))
                         // Skip's weight and size, up to the largest plain text size; past that the
@@ -76,32 +69,14 @@ public struct MusicToggle: View {
                 .accessibilityIdentifier(Self.identifier)
                 .accessibilityLabel("Music")
                 .accessibilityValue(Self.value(soundtrack.music))
-                .accessibilityHint(Self.hint(soundtrack.music))
+                .accessibilityAddTraits(.isToggle)
                 .accessibilityShowsLargeContentViewer {
                     Label("Music", systemImage: Self.symbol(soundtrack.music))
                 }
                 .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? IntroMotion.crossfade : Motion.quick, value: soundtrack.canChooseMusic)
-    }
-}
-
-/// The music's two glyphs, as every screen with music shows them: the sound's, then the haptic
-/// music's, immediately before Skip (or trailing where there is no Skip). The update intros and
-/// Passport use this, so the two always sit together and in this order.
-public struct IntroMusicGlyphs: View {
-    private let ground: HapticMusicToggle.Ground
-
-    public init(on ground: HapticMusicToggle.Ground = .sky) {
-        self.ground = ground
-    }
-
-    public var body: some View {
-        HStack(spacing: 0) {
-            MusicToggle(on: ground)
-            HapticMusicToggle(on: ground)
-        }
+        .animation(reduceMotion ? IntroMotion.crossfade : Motion.quick, value: shown)
     }
 }
 #endif

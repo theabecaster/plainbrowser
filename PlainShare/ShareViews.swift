@@ -154,6 +154,45 @@ final class TargetCell: UITableViewCell {
     }
 }
 
+/// What the last Send could not do, above the link: a symbol in the failure's color and the
+/// sentence, while the picker stays for the picks that can be tried again.
+final class NoticeView: UIView {
+    private let symbol = UIImageView(image: UIImage(systemName: "exclamationmark.circle.fill"))
+    let label = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        symbol.tintColor = Palette.messageFailed
+        symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .subheadline)
+        symbol.setContentHuggingPriority(.required, for: .horizontal)
+        symbol.setContentCompressionResistancePriority(.required, for: .horizontal)
+        label.font = .preferredFont(forTextStyle: .subheadline)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = Palette.textPrimary
+        label.numberOfLines = 0
+        let row = UIStackView(arrangedSubviews: [symbol, label])
+        row.alignment = .firstBaseline
+        row.spacing = Spacing.s
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+        isAccessibilityElement = true
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ text: String?) {
+        isHidden = text == nil
+        label.text = text
+        accessibilityLabel = text
+    }
+}
+
 /// The states with no picker: signed out, nothing to send to, and the outcome.
 final class StatusView: UIView {
     struct Model {

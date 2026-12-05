@@ -13,10 +13,22 @@ final class ShareSheetTests: XCTestCase {
         var result: ShareSession.State
         var sent: [(HandoffRecord.Content, [ShareTarget])] = []
         var saved: [HandoffRecord.Content] = []
+        /// Why a pick fails, by its title; a pick not named is sent.
+        var failing: [String: ShareFailure] = [:]
+        var saveFails = false
         init(_ result: ShareSession.State) { self.result = result }
         func state() -> ShareSession.State { result }
-        func send(_ content: HandoffRecord.Content, to targets: [ShareTarget]) throws { sent.append((content, targets)) }
-        func saveForLater(_ content: HandoffRecord.Content) throws { saved.append(content) }
+        func send(_ content: HandoffRecord.Content, to targets: [ShareTarget]) -> ShareResult {
+            sent.append((content, targets))
+            return ShareResult(
+                sent: targets.filter { failing[$0.title] == nil },
+                failed: targets.compactMap { t in failing[t.title].map { .init(target: t, reason: $0) } }
+            )
+        }
+        func saveForLater(_ content: HandoffRecord.Content) throws {
+            if saveFails { throw CocoaError(.fileWriteOutOfSpace) }
+            saved.append(content)
+        }
         func avatar(named name: String) -> Data? { nil }
     }
 
@@ -120,6 +132,90 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertFalse(sheet.status.isHidden)
         XCTAssertFalse(sheet.cancelButton.isHidden)
         capture("share-signed-out")
+    }
+
+    func testAFailedSaveForLaterSaysSoAndOffersItAgain() async throws {
+        let (sheet, source) = try await sheet(.signedOut)
+        source.saveFails = true
+        sheet.saveForLater()
+        await sheet.sendTask?.value
+        XCTAssertTrue(sheet.saveFailed)
+        XCTAssertFalse(sheet.status.isHidden && sheet.cancelButton.isHidden)
+        window?.layoutIfNeeded()
+        capture("share-save-failed")
+        source.saveFails = false
+        sheet.saveForLater()
+        await sheet.sendTask?.value
+        XCTAssertEqual(source.saved.count, 1)
+    }
+
+    func testASignOutDuringSendShowsSignedOut() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        source.failing = ["Ana Morales": .signedOut]
+        sheet.tableView(sheet.table, didSelectRowAt: IndexPath(row: 0, section: ShareViewController.targetsSection))
+        sheet.send()
+        await sheet.sendTask?.value
+        XCTAssertTrue(sheet.table.isHidden && sheet.sendButton.isHidden)
+        XCTAssertFalse(sheet.status.isHidden)
+        XCTAssertTrue(sheet.notice.isHidden)
+    }
+
+    func testAPartialSendNamesTheFailedChatAndKeepsItPicked() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        source.failing = ["Leo": .notSaved, "Trip to Lisbon": .conversationGone]
+        for row in [0, 1, 2] {
+            sheet.tableView(sheet.table, didSelectRowAt: IndexPath(row: row, section: ShareViewController.targetsSection))
+        }
+        sheet.send()
+        await sheet.sendTask?.value
+        // The sheet stays: the gone chat leaves the list, the unsaved one stays picked for Send.
+        XCTAssertFalse(sheet.notice.isHidden)
+        XCTAssertEqual(sheet.notice.label.text, ShareTargets.outcome(ShareResult(
+            sent: [Self.targets[0]],
+            failed: [.init(target: Self.targets[1], reason: .conversationGone), .init(target: Self.targets[2], reason: .notSaved)]
+        )))
+        XCTAssertEqual(sheet.table.numberOfRows(inSection: ShareViewController.targetsSection), 3)
+        XCTAssertEqual(sheet.sendButton.configuration?.title, "Send to Leo")
+        XCTAssertTrue(sheet.sendButton.isEnabled && !sheet.cancelButton.isHidden)
+        window?.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(500))
+        capture("share-partial")
+
+        // Send again: only the failed pick goes, and the sheet closes on its outcome.
+        source.failing = [:]
+        sheet.send()
+        await sheet.sendTask?.value
+        XCTAssertEqual(source.sent.last?.1.map(\.title), ["Leo"])
+        XCTAssertTrue(sheet.table.isHidden && sheet.notice.isHidden)
+    }
+
+    func testAGoneChatWithTheRestSentClosesOnTheOutcome() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        source.failing = ["Trip to Lisbon": .conversationGone]
+        for row in [0, 1] {
+            sheet.tableView(sheet.table, didSelectRowAt: IndexPath(row: row, section: ShareViewController.targetsSection))
+        }
+        sheet.send()
+        await sheet.sendTask?.value
+        XCTAssertTrue(sheet.table.isHidden && sheet.cancelButton.isHidden)
+        XCTAssertFalse(sheet.status.isHidden)
+        window?.layoutIfNeeded()
+        capture("share-gone-rest-sent")
+    }
+
+    func testAGoneChatAloneKeepsTheSheetOpen() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        source.failing = ["Ana Morales": .conversationGone]
+        sheet.tableView(sheet.table, didSelectRowAt: IndexPath(row: 0, section: ShareViewController.targetsSection))
+        sheet.send()
+        await sheet.sendTask?.value
+        XCTAssertFalse(sheet.notice.isHidden)
+        XCTAssertEqual(sheet.table.numberOfRows(inSection: ShareViewController.targetsSection), 3)
+        XCTAssertEqual(sheet.sendButton.configuration?.title, "Send")
+        XCTAssertFalse(sheet.sendButton.isEnabled)
+        window?.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        capture("share-gone")
     }
 
     func testNoConversationsAndNothingToSendSayWhy() async throws {

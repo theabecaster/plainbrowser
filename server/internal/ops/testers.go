@@ -7,8 +7,9 @@ package ops
 //
 // It mints n owner invite codes (default 1), then, for each name (default
 // ana, robin, kai), makes sure an account exists that POST /v1/auth/dev
-// with that name signs in to (an apple_identities row with sub
-// "dev:<name>", as auth/dev.go makes), and gives it the handle
+// with the name "friend_<name>" signs in to (an apple_identities row with
+// sub "dev:friend_<name>", as auth/dev.go makes; the prefix keeps other
+// dev sign-ins from landing in a friend), and gives it the handle
 // "plain.<name>". Those handles are reserved (auth §6.4 rule 6), so no
 // real person can take one, and only this owner command can assign them.
 // The account keys, device keys and prekeys are not made here: the
@@ -43,6 +44,9 @@ var DefaultTesters = []string{"ana", "robin", "kai"}
 // auth/dev.go's names without "_", at most 14 characters so that
 // "plain." + name fits the 20-character handle limit.
 var testerName = regexp.MustCompile(`^[a-z0-9]{1,14}$`)
+
+// DevName is the dev sign-in name of the test friend name.
+func DevName(name string) string { return "friend_" + name }
 
 func (e *Env) testers(ctx context.Context, names []string, invites string) error {
 	if e.Auth == nil || e.Auth.Cfg.Env != "dev" {
@@ -89,7 +93,7 @@ func (e *Env) testers(ctx context.Context, names []string, invites string) error
 		if created {
 			state = "created"
 		}
-		e.printf("  @plain.%s  name %s  account %s  %s\n", name, name, id, state)
+		e.printf("  @plain.%s  sign-in name %s  account %s  %s\n", name, DevName(name), id, state)
 		if err := e.logRow(ctx, "testers", &id, nil, nil, "plain."+name); err != nil {
 			return err
 		}
@@ -107,7 +111,7 @@ func (e *Env) tester(ctx context.Context, name string, now time.Time) (ids.ID, b
 	if _, reason := handles.Normalize(handle); reason != "" && reason != handles.Reserved {
 		return ids.ID{}, false, fmt.Errorf("handle plain.%s: %s", name, reason)
 	}
-	sub := "dev:" + name
+	sub := "dev:" + DevName(name)
 	var id ids.ID
 	created := false
 	err := db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {

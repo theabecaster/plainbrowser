@@ -25,7 +25,7 @@ func TestTestersCommand(t *testing.T) {
 		t.Fatalf("output: %s", out)
 	}
 	// The bot's dev sign-in reaches the same, active account.
-	r := e.call("POST", "/v1/auth/dev", "", map[string]any{"secret": secret, "name": "ana"})
+	r := e.call("POST", "/v1/auth/dev", "", map[string]any{"secret": secret, "name": "friend_ana"})
 	if r.Status != 200 || r.str("account", "handle") != "plain.ana" || r.str("account", "state") != "active" {
 		t.Fatalf("sign in: %d %v", r.Status, r.Body)
 	}
@@ -35,7 +35,7 @@ func TestTestersCommand(t *testing.T) {
 		t.Fatalf("rerun: %s", out)
 	}
 	// A dev account that set its own handle keeps it: refused, not renamed.
-	r = e.call("POST", "/v1/auth/dev", "", map[string]any{"secret": secret, "name": "zed"})
+	r = e.call("POST", "/v1/auth/dev", "", map[string]any{"secret": secret, "name": "friend_zed"})
 	e.setHandle(e.secret(r.str("session_token")), "zedtester")
 	if _, err := e.ops("testers", "--invites", "0", "zed"); err == nil {
 		t.Fatal("a renamed tester is refused")

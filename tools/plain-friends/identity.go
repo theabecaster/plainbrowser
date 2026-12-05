@@ -28,7 +28,9 @@ func (f *Friend) signIn(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	out, err := f.c.DevSignIn(ctx, secret, f.st.Name)
+	// The testers command made the account under this name
+	// (server/internal/ops/testers.go DevName).
+	out, err := f.c.DevSignIn(ctx, secret, "friend_"+f.st.Name)
 	if err != nil {
 		return fmt.Errorf("dev sign-in: %w", err)
 	}

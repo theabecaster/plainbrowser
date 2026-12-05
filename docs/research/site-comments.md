@@ -53,7 +53,8 @@ fourth way. Site Comments answers each:
 - **Empty rooms:** one thread per host, not per page, so a site's few comments meet in one place;
   friends' comments rise; a comment can be sent to friends. No "be the first" prompts.
 - **Toxic posters:** posting needs an invited Passport in the alpha; limits per account and per
-  host; a word filter; three reports hide a comment; the owner's ban removes every comment.
+  host; a word filter; reports reach the owner within 24 hours; the owner's ban removes every
+  comment.
 - **Site owners:** nothing is drawn on or in the page; the thread is Plain's sheet. Every thread
   says it is not the site's. A site owner can ask to switch its host off (owner decision 2).
 - **Tracking:** reads carry no account and nothing is kept about them (section 5).
@@ -77,7 +78,7 @@ committed URL of the page on screen, after redirects; with Reader open, the arti
 5. **Folding.** Leading `www` labels are removed, repeatedly, while at least two labels remain:
    `www.nytimes.com` is `nytimes.com`. Why: `www.` is the same site by convention (Safari hides
    it too), and splitting it halves every busy thread. Nothing else folds, so the result is a
-   fixed point and the server can refuse any key that still starts with `www.`. `m.nytimes.com`,
+   fixed point: the server refuses (`bad_host`) any key that section 4's steps would change. `m.nytimes.com`,
    `cooking.nytimes.com` and `alice.github.io` stay their own hosts, as the owner asked.
 6. Private tabs: none. The row is not in the page sheet and nothing is sent.
 
@@ -130,12 +131,12 @@ not learn which host a given account reads. So friends' signal is used only on t
    wrote it)`, ties by id. A friend's comment reads as if it were a day newer: it rises naturally,
    it is not pinned. Each later page is ranked within itself and appended, so nothing on screen
    jumps.
-3. **Friends deeper in the thread.** The first page's answer also carries an index of up to 2,000
-   older top-level comments: for each, a 4-byte author tag (the first 4 bytes of
-   `SHA-256("plain-comment-author-v1" ‖ host ‖ account id)`) and the first 8 bytes of the comment
-   id. The phone computes its friends' tags for this host and matches them locally. Whenever the
+3. **Friends deeper in the thread.** The first page's answer also carries an index of up to 1,000
+   older top-level comments with an author (not `deleted` ones): for each, a 4-byte author tag
+   (the first 4 bytes of `SHA-256("plain-comment-author-v1" ‖ host ‖ account id)`) and the
+   comment's full 16-byte id. The phone computes its friends' tags for this host and matches them locally. Whenever the
    index holds comments by at least 8 distinct tags, the phone makes exactly one `get` request,
-   match or not, for exactly 8 id prefixes with 8 distinct tags: the newest comment of up to 8
+   match or not, for exactly 8 comment ids with 8 distinct tags: the newest comment of up to 8
    matched friends, filled with comments of other tags picked at random. Found friends' comments
    join the first batch. With fewer than 8 distinct tags there is no `get` (the first page and
    scrolling cover such a thread). So the request's presence says nothing, and it never names an
@@ -165,6 +166,7 @@ only private shape is a downloaded list of active hosts checked on the device; n
 | Comment reports, with a copy of the reported text | 90 days, as Messages reports (moderation §9) |
 | Read requests | Nothing. No row, no log line beyond operations §9.4's route template, status and duration. The read limiter (section 10) is in memory only |
 | Host switches set by the owner | Until changed |
+| Rate counters (per account, per account and host) | 2 days after their window (moderation §4.2), so for that time they show that an account wrote on a host, even after the comment is deleted; database history about 4 weeks more |
 
 On the phone: the sheet's data lives in memory and goes when the sheet closes. The app keeps the
 ids of comments it liked (to draw the filled heart), in the Messages database; Clear History and
@@ -186,7 +188,7 @@ again.
 
 ## 6. Accounts
 
-- **Reading:** signed out allowed. Reads are anonymous for everyone, so being signed in adds
+- **Reading:** signed out allowed. Reads carry no account for anyone, so being signed in adds
   nothing to a read; requiring an account would only add a wall.
 - **Posting, replying, liking, reporting:** a Passport with a handle, not banned. Signed out, the
   composer's place holds one button, "Sign In to Comment", which opens the Passport screen
@@ -249,7 +251,8 @@ again.
   then "More Replies" while more exist. Tap "Hide Replies" (where the button was) to collapse.
   Expanded state lasts while the sheet is open. Posting a reply expands its sub-thread and
   scrolls to the new reply.
-- **Long press on a comment** (each also a VoiceOver action): Reply, Like or Unlike, Copy Text,
+- **The comment's menu:** a long press on the comment, or the `ellipsis` button (44 pt) at the end
+  of its action line, opens the same menu (each item also a VoiceOver action): Reply, Like or Unlike, Copy Text,
   Send in Messages (signed in, with at least one conversation), then Report, Block @ana; on one's
   own: Delete (destructive, no confirmation: it affects one item; ui-reference "Confirmations").
 - **Composer,** pinned to the bottom and riding the keyboard: a field "Add a comment" that grows
@@ -280,6 +283,17 @@ again.
   "Links can be posted after your first week.", "You already posted this.", and for a limit, the
   real wait from `retry_after_s`: "You can post again in 4 min." (seconds under a minute,
   hours over an hour).
+- **What can act, one predicate per action** (`SiteCommentRules`, used by the buttons, the menu
+  and VoiceOver alike): Reply and Like show when signed out (they lead to sign-in) or when signed
+  in, not banned, the mode is `on` and the host is `open` or `slow`; otherwise they are left out.
+  Report shows signed out (it leads to sign-in) and signed in, in every mode; Delete shows on
+  one's own comments in every mode, as the server allows both.
+  Copy Text always; Send in Messages when signed in with a conversation.
+- **One post at a time.** While a post is pending, the field is empty and disabled ("Posting…"),
+  so a failure that returns the text never overwrites a newer draft.
+- **Like and delete failures.** The heart and count, or the deleted row, go back to what they
+  were, and a toast says why in one line ("You're offline.", "Couldn't delete."). No Try Again: the
+  control itself is the retry. No haptic beyond the `selection` already played.
 - **Signed out.** Reply, Like and Report stay visible (they are what the thread offers); a tap
   opens the Passport screen. After sign-in the sheet returns as it was: Like is done once, Reply
   focuses the field with its target, Report opens its categories. If the sign-in is cancelled,
@@ -350,7 +364,7 @@ first tap.
   rules and a UUID check (anything else is an ordinary link card), and draws a Site Comments card: the
   host's first letter on Plain's site tile (no favicon fetch), `@handle`, the text up to 3 lines.
 - A tap opens a child tab loading `https://<host>/` (as any card opens, plan §4) and the Site
-  Comments sheet over it at that comment: one anonymous `one` request for the id. A reply opens
+  Comments sheet over it at that comment: one `one` request for the id, without an account. A reply opens
   with its sub-thread expanded. The thread's own state wins: with the host or the service off,
   the sheet shows that state alone. Otherwise, a comment that is gone (deleted, expired, removed,
   hidden) opens the thread at the top with "This comment is no longer here." above it.
@@ -390,7 +404,7 @@ category is 5 (Something else). The header line says the thread is not the site'
 | Comment reports, per account | 10 | 10 | day (shared with Messages reports) |
 | Comments and replies on one host, all accounts | 60 | 60 | minute (`429 host_busy`), the brigade brake |
 | Host in `slow` | 1 | 1 | 10 minutes per account on that host |
-| Anonymous reads, per address | 120 | 120 | minute, in process memory only, keyed by auth's address HMAC; `429 rate_limited` |
+| Reads (no account), per address | 120 | 120 | minute, in process memory only, keyed by auth's address HMAC; `429 rate_limited` |
 
 ### Report, hide, review
 
@@ -422,10 +436,11 @@ category is 5 (Something else). The header line says the thread is not the site'
 | `comments remove <id> --rule <n>` | → `removed`: hidden from all, sub-thread too, for good; closes its reports |
 | `comments restore <id>` | `held` → `visible` only; closes its reports with `no_action` |
 | `ban <account> --rule <n> --comment-report <id>` | Moderation §7.1, with the comment report as the evidence: the reported comment's author must be the account. A ban hides every comment and reply of the account at once (the visibility rule checks `banned_at`), and an unban shows them again. The ban also deletes the account's likes, lowering each count; an unban does not bring them back |
-| `comments host <host> open\|slow\|off [--reason <text>]` | The per-host switch. `off` hides the thread and refuses writes; used for a site owner's request (owner decision 2) and for a host under attack |
-| `comments mode on\|read-only\|off` | The global switch in `settings.comments_mode`. `read-only` refuses writes; `off` refuses reads too |
+| `comments host <host> open\|slow\|off [--reason <text>]` | The per-host switch. `off` hides the thread and refuses posts, replies and likes; used for a site owner's request (owner decision 2) and for a host under attack |
+| `comments mode on\|read-only\|off` | The global switch in `settings.comments_mode`. `read-only` refuses posts, replies and likes; `off` refuses reads too |
 
-All write `ops_log` rows, as moderation §6.2 does.
+All write `ops_log` rows, as moderation §6.2 does. No switch ever refuses a report, an unlike or
+an author's delete: safety and removal work in every mode.
 
 ### Law and App Store (lawyer's read before any public build)
 
@@ -464,11 +479,11 @@ comments (
   host          text not null,                    -- section 4 key
   parent_id     uuid references comments(id) on delete cascade,  -- null: top-level
   reply_to      uuid,                             -- account replied to, replies only
-  account_id    uuid references accounts(id),     -- null once a deleted parent's author is gone
+  account_id    uuid,                             -- no foreign key (below); null once a deleted root's author is gone
   body          text,                             -- null for "Deleted comment"
   body_hash     bytea not null,                   -- SHA-256 of the request body, for retries
   state         text not null,                    -- visible | held | removed | deleted
-  author_tag    bytea not null,                   -- 4 bytes, section 5
+  author_tag    bytea,                            -- 4 bytes, section 5; null when account_id is null
   like_count    int not null default 0,
   reply_count   int not null default 0,
   created_at    timestamptz not null,
@@ -482,7 +497,7 @@ create index comments_author  on comments (account_id);
 create index comments_dup     on comments (account_id, host, created_at);
 
 comment_likes (comment_id uuid references comments(id) on delete cascade,
-               account_id uuid references accounts(id) on delete cascade,
+               account_id uuid not null,         -- no foreign key (below)
                at timestamptz not null, primary key (comment_id, account_id));
 create index comment_likes_account on comment_likes (account_id);
 
@@ -494,15 +509,18 @@ comment_hosts (host text primary key, state text not null, reason text, changed_
 -- a row only where the owner set one; no row means open
 ```
 
-`settings.comments_mode` joins the existing settings row.
+`settings.comments_mode` joins the existing settings row. No comment table has a foreign key to
+`accounts`: a foreign key would take an implicit share lock on the account row inside a
+transaction that already holds the guard, against auth's order (account row, then guard).
+Delete Account and the ban remove or rewrite the rows explicitly (Transactions).
 
 ### Endpoints (wire additions, version 1)
 
 | Method and path | Session | Body | Answer |
 |---|---|---|---|
-| `POST /v1/comments/read` | none | `host`, optional `cursor` | `mode` (`open`, `slow`, `off`, `read_only`, `global_off`), `comments` (30), `next` cursor, and on the first page `index` (base64url, 12-byte records, section 5) |
+| `POST /v1/comments/read` | none | `host`, optional `cursor` | `mode` (`open`, `slow`, `off`, `read_only`, `global_off`), `comments` (30), `next` cursor, and on the first page `index` (base64url, 20-byte records: tag then id, section 5) |
 | `POST /v1/comments/replies` | none | `host`, `parent_id`, optional `cursor` | `replies` (20, oldest first), `next` |
-| `POST /v1/comments/get` | none | `host`, `ids`: exactly 8 base64url 8-byte prefixes | the live top-level comments of that host whose ids start with them |
+| `POST /v1/comments/get` | none | `host`, `ids`: exactly 8 distinct comment ids | the live top-level comments of that host among those ids, at most 8 |
 | `POST /v1/comments/one` | none | `host`, `id` | the comment, and its parent for a reply; `404 not_found` when gone |
 | `POST /v1/comments` | bound session, idem by `id` | `id`, `host`, optional `parent_id`, optional `reply_to`, `body` | `201` the comment. A repeat with the same id, account and body hash returns it; any other `409 id_reused` |
 | `DELETE /v1/comments/{id}` | bound session, the author | | `204`; repeat `204` |
@@ -537,8 +555,10 @@ moderation §4.2; then `comments` rows, top-level rows before replies, each grou
 during a post takes effect from the next request; accepted). The expiry job, Delete Account and a
 ban lock comments in the same order.
 
-- **Post:** guard; session recheck; ban check; `comments_mode` and the host's row (unlocked);
-  filters; limits: the per-account counters, then the host-wide counter
+- **Post:** guard; session recheck; ban check; then the id: if a comment with this id exists, the
+  same account and body hash answer `201` with the stored comment and nothing else runs (a retry
+  after a lost answer), anything else `409 id_reused`; then `comments_mode` and the host's row
+  (unlocked); filters; limits: the per-account counters, then the host-wide counter
   `(kind = host_minute, key = host)` by the same upsert, which serializes concurrent posts on that
   row, so exactly 60 pass in a minute; for a reply, the parent `FOR UPDATE`, which must be live
   (the visibility rule), top-level and of the same host; set its `reply_count + 1`, `last_reply_at
@@ -552,16 +572,18 @@ ban lock comments in the same order.
   inserted. After commit, the owner push.
 - **Delete Account** (operations §5.1 step 2, one more line): lock, in the order above, the roots
   and replies it wrote, the roots of its replies and the comments it liked; delete its likes
-  (`like_count − 1` each); delete its replies (`reply_count − 1` on each root); delete its
-  top-level comments without replies, and turn those with replies into `deleted` with
-  `account_id` and `body` cleared.
+  (`like_count − 1` each); delete its replies (`reply_count − 1` on each root); then for each
+  root it wrote: without replies, delete it; with replies, clear `account_id`, `author_tag` and
+  `body`, and set the state: `visible` becomes `deleted`; `held` and `removed` become `removed`;
+  and every root of an account that is banned when it deletes itself becomes `removed`. So a
+  deletion never makes a hidden sub-thread readable.
 - **Ban:** moderation §7.1's transaction gains one step after its locks: lock the comments the
   account liked, in the order above, delete its likes and lower the counts.
 
 ### Cost
 
 - No cache. A read is one indexed query (`comments_top`, a 30-row range) joined to `accounts`.
-- The `index` costs one indexed query of at most 2,030 rows (12 bytes each, 24 KB raw) on the
+- The `index` costs one indexed query of at most 1,030 rows (20 bytes each, 20 KB raw) on the
   first page only.
 - At the alpha's 200 accounts the load is noise. At 100k users, 10 % opening one thread a day is
   about 0.1 read a second on average; one small machine holds it.
@@ -593,7 +615,7 @@ same holds.
 
 | Layer | New |
 |---|---|
-| `BrowserCore` | `CommentHost` (section 4, with the IANA TLD list as a bundled resource), `ControlRules.siteComments`, `CommentRank` (section 5), `FixedChoices` "Site Comments" (500, 30, 20, the rank shifts, the 0.5 s delay, 2,000, 8) |
+| `BrowserCore` | `CommentHost` (section 4, with the IANA TLD list as a bundled resource), `ControlRules.siteComments`, `CommentRank` (section 5), `FixedChoices` "Site Comments" (500, 30, 20, the rank shifts, the 0.5 s delay, 1,000, 8) |
 | Messages network target | `CommentsClient`: an actor on its own ephemeral `URLSession` with no credentials for reads, and the Messages session for writes |
 | Messages storage | Liked ids per host, cleared by Clear History and Data and Sign Out; the friends set is read from existing conversation tables |
 | `FeatureUI` | `SiteCommentsView` and its `@Observable` model (SwiftUI: a low-frequency sheet) |
@@ -631,7 +653,12 @@ public build", next to Messages' own gates.
   section 7, and the refused ones (restore of `deleted` or `removed`); an author's delete of a
   held comment makes it `removed`; a held, banned or expired root hides its replies on `replies`,
   `one`, `get` and the index; expiry takes effect at `expires_at` before the job runs; a ban hides
-  and an unban shows; a ban removes likes; Delete Account adjusts counts; host `off`, `slow`, global `read_only` and
+  and an unban shows; a ban removes likes; a post retried after a lost answer returns the stored
+  comment, not `duplicate` or a limit; `get` returns at most 8 comments for 8 ids; Delete Account
+  of an author with a held, a removed and a visible root with replies leaves none readable but
+  the visible one, as "Deleted comment", with no tag in the index; a banned author's deletion
+  leaves every root `removed`; reports, unlikes and deletes work under host `off` and global
+  `read_only`; Delete Account adjusts counts; host `off`, `slow`, global `read_only` and
   `off`; `bad_host` for every "none" vector.
 - **UI:** `-PlainTestComments` with a scripted client: empty, loaded, sub-thread expand and
   collapse, post, each post failure, signed out (each action, then sign-in and cancel), host off,
@@ -644,7 +671,7 @@ public build", next to Messages' own gates.
 
 - Ranking is per loaded page: a much-liked old comment on page 4 does not rise to page 1. The
   server stays a plain time-ordered list.
-- Friends deeper than the newest 2,030 top-level comments of a host are not lifted, and a
+- Friends deeper than the newest 1,030 top-level comments of a host are not lifted, and a
   thread with fewer than 8 distinct older authors gets no lookup.
 - The friends lookup shows the server eight authors per read, with no account (section 5).
 - Without a public suffix list, `www.` folds even above a public suffix (`www.github.io` is
@@ -680,3 +707,14 @@ public build", next to Messages' own gates.
   VoiceOver states; off states win over a shared comment's notice; post failures name the real
   cause and wait, Try Again only where it helps; shorter wording; the shared-comment tint holds
   then fades with the standard crossfade.
+- 2026-12-04, round 2 (Codex adversarial: 6 blocking, 2 polish; Codex UX: 4 blocking, 1 polish).
+  Fixed: Delete Account never makes a hidden root readable (held and removed become `removed`, a
+  banned author's roots become `removed`) and clears the author tag, and the index leaves out
+  authorless roots; no foreign keys to `accounts`, so posting takes no implicit lock against
+  auth's order; a retried post resolves its id before filters and limits; the index and `get`
+  use full ids (index cut to 1,000 entries), so `get` returns at most 8; switches never refuse
+  reports, unlikes or an author's delete. Polish: rate-counter retention disclosed; `bad_host`
+  for any key normalization would change; stale "three reports" and "anonymous" wording removed.
+  UX: a visible `ellipsis` menu button beside the long press; one availability predicate per
+  action across buttons, menu and VoiceOver; like and delete failures restore the state with a
+  one-line toast; one post in flight with a disabled field.

@@ -634,6 +634,23 @@ itself.
     `-PlainIntroHaptics live-log` mode and `-PlainIntroHapticsInject lowPower,serious` are built
     for them; `introHapticsEnergy` has no budget yet.
 
+**Measured (simulator, iPhone 17, Debug, 2026-12-04).** A/B against `messages`, three
+interleaved rounds, medians of 5 iterations, on a shared test Mac (load average 5 to 32). The
+intro rows run the soundtrack (output at zero) and, on this branch, the whole companion with a
+recorder in place of the Taptic Engine, and the glyph.
+
+| | `messages` (rounds 1 to 3) | this branch |
+|---|---|---|
+| No intro: `launch.firstFrame` | 659, 780, 609 ms | 597, 645, 629 ms |
+| No intro: `launch` (search field ready) | 250, 378, 277 ms | 870, 276, 258 ms |
+| Intro: first frame | 289, 434, 207 ms | 233, 270, 187 ms |
+| Intro: `intro.splash` | 1124, 1128, 1123 ms | 1123, 1124, 1125 ms |
+| Intro: `intro.step` (two step changes) | 793, 840, 806 ms | 808, 809, 819 ms |
+
+No difference outside the noise. Round 1 of this branch's `launch` ran at a load average of 32
+(its first two iterations took 1571 and 1897 ms, the last two 614 and 563); rounds 2 and 3 are
+level with the base. The device gate at the merge is the real measure.
+
 ## Device check list (owner, at home)
 
 Haptics do not play in the simulator, so everything felt is unproven until this is done once on

@@ -137,6 +137,15 @@ public enum FixedChoices {
     /// Pro 13-inch in landscape, 1376 pt) the words and the picture drift into two islands, so the
     /// pair keeps to the middle. The Duo's inner screen (951) and an iPad mini (1133) are near it.
     public static let introWideMaxWidth: Double = 1000
+    /// The tallest the two-column intro grows: past it (an iPad Pro 13-inch in landscape, about
+    /// 1000 pt) the picture, the headline and the buttons drift apart over empty paper, so the
+    /// spread keeps to the middle, about 4:3 with `introWideMaxWidth`. The Duo's inner screen
+    /// (668) and an iPad mini (744) are under it and fill their height.
+    public static let introWideMaxHeight: Double = 760
+    /// The two-column intro's outer margin, between the screen's safe edge and the spread (the
+    /// dawn window on one side, Skip's word on the other). The phone's 24 pt side margin; on an
+    /// iPad the spread's centering adds to it.
+    public static let introWideMargin: Double = 24
     // MARK: Intro soundtrack (docs/research/intro-sound.md)
 
     /// The first-run intro (and later the update intros and Passport's sign-up) play a quiet

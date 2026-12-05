@@ -198,11 +198,16 @@ public final class IntroViewController: UIViewController {
             accessibilityText: traits.preferredContentSizeCategory.isAccessibilityCategory,
             fold: fold, foldActive: division?.isActive ?? false
         ) else { return .regular }
-        let left = CGFloat(columns.words.lowerBound)...CGFloat(columns.words.upperBound)
-        let right = CGFloat(columns.picture.lowerBound)...CGFloat(columns.picture.upperBound)
-        // The words lead: on the right in a right-to-left language.
+        // The spread keeps the phone's side margin from the safe edges (more where it is centered).
+        let margin = CGFloat(FixedChoices.introWideMargin)
+        let leftLower = CGFloat(columns.words.lowerBound)
+        let rightUpper = CGFloat(columns.picture.upperBound)
+        let left = max(leftLower, safe.minX + margin)...CGFloat(columns.words.upperBound)
+        let right = CGFloat(columns.picture.lowerBound)...min(rightUpper, safe.maxX - margin)
+        // The art leads, the words and buttons follow (art, headline, line, buttons): the art on
+        // the right in a right-to-left language.
         let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        return rightToLeft ? .wide(words: right, picture: left) : .wide(words: left, picture: right)
+        return rightToLeft ? .wide(words: left, picture: right) : .wide(words: right, picture: left)
     }
 
     override public func viewDidLayoutSubviews() {
@@ -382,7 +387,8 @@ public final class IntroViewController: UIViewController {
     /// of Skip alone) and in a right-to-left layout (they are on the left).
     private var trailingControls: CGFloat {
         let shown = HapticCompanion.shared.isAvailable || Soundtrack.shared.canChooseMusic
-        guard shown, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
+        // On wide screens they are on the paper over the words, not in the window.
+        guard shown, !model.mode.isWide, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
         // Skip's inset and width (which grows with the text size), then the glyph's target. An
         // update intro's last slide has no Skip: the inset alone.
         let skip = model.showsSkip ? max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: 33) + 2 * IntroLayout.controlPadding) : 0

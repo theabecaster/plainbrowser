@@ -79,20 +79,9 @@ struct StepView: View {
             // Skip; there only where it can act (docs/state-rules.md, "Intro"). Skip keeps its
             // place with or without it.
             MusicToggle(on: .sky)
-            // The frame is inside the label, so the whole target takes the tap (outside the
-            // button it only spaced a 35 x 20 pt target).
             if model.showsSkip {
-                Button { model.skip() } label: {
-                    Text("Skip")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, IntroLayout.controlPadding)
-                        .frame(minHeight: 44)
-                        .contentShape(.rect.inset(by: -IntroLayout.targetOutset))
-                }
-                .padding(.trailing, IntroLayout.rowInset)
-                .accessibilityIdentifier("introSkip")
-                .accessibilityHint("Ends the introduction")
+                skipButton(on: .sky)
+                    .padding(.trailing, IntroLayout.rowInset)
             } else {
                 // The glyphs keep Skip's inset from the window's edge.
                 Color.clear.frame(width: IntroLayout.rowInset, height: 1)
@@ -107,8 +96,24 @@ struct StepView: View {
         .padding(.top, IntroLayout.rowTop(step, safeHeight: model.safeHeight, wide: model.mode.isWide))
     }
 
+    /// Skip: white on the window's sky, ink on paper (the wide layout's words column). The frame
+    /// is inside the label, so the whole target takes the tap (outside the button it only spaced
+    /// a 35 x 20 pt target).
+    func skipButton(on ground: MusicToggle.Ground) -> some View {
+        Button { model.skip() } label: {
+            Text("Skip")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(ground == .sky ? Color.white : IntroStyle.text)
+                .padding(.horizontal, IntroLayout.controlPadding)
+                .frame(minHeight: 44)
+                .contentShape(.rect.inset(by: -IntroLayout.targetOutset))
+        }
+        .accessibilityIdentifier("introSkip")
+        .accessibilityHint("Ends the introduction")
+    }
+
     /// The rings, or for an update intro the words that say why it is here.
-    @ViewBuilder private var topRowLeading: some View {
+    @ViewBuilder var topRowLeading: some View {
         if model.isUpdate {
             HStack(spacing: 10) {
                 Text("New in Plain")

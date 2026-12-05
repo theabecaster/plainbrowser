@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import CoreGraphics
 
 /// Where the dawn window and the mark sit on each step, shared by the view controller (which moves
@@ -49,8 +50,10 @@ enum IntroLayout {
         /// Regular both ways, one column (the Duo's inner screen upright, iPads upright, the
         /// accessibility text sizes): the phone's window and mark, the step centered under them.
         case regular
-        /// Regular both ways and wide (`IntroRules.columns`): the words in the leading column, the
-        /// dawn window and the step's picture in the trailing one. Horizontal spans in the view.
+        /// Regular both ways and wide (`IntroRules.columns`): a spread, read like a book. The art
+        /// (the dawn window and the step's picture) in the leading column; the headline, its
+        /// line and the buttons in the trailing one, the buttons at its foot. Horizontal spans in
+        /// the view, inside the spread's outer margins (`FixedChoices.introWideMargin`).
         case wide(words: ClosedRange<CGFloat>, picture: ClosedRange<CGFloat>)
 
         var isWide: Bool { if case .wide = self { true } else { false } }
@@ -59,6 +62,28 @@ enum IntroLayout {
     /// The room under the promise mark's foot in the wide layout: the mark hangs below the tall
     /// window's sill with this much paper under it.
     static let wideFootRoom: CGFloat = 24
+
+    /// The spread's height in the wide layout: the safe area's, up to
+    /// `FixedChoices.introWideMaxHeight`.
+    static func wideHeight(_ safeHeight: CGFloat) -> CGFloat {
+        min(safeHeight, CGFloat(FixedChoices.introWideMaxHeight))
+    }
+
+    /// The spread's top in the wide layout, from the safe area's top: centered in a taller window.
+    static func wideTop(_ safeHeight: CGFloat) -> CGFloat {
+        max(0, (safeHeight - wideHeight(safeHeight)) / 2)
+    }
+
+    /// Where the room under the art starts in the wide layout, from the spread's top: under the
+    /// top row on the promise step (its window is the whole art), else under the window (and the
+    /// default step's mark). The step's picture and the headline share this room's center line.
+    static func wideRoomTop(_ step: IntroModel.Step, safeHeight: CGFloat) -> CGFloat {
+        switch step {
+        case .promise: rowTop(step, safeHeight: safeHeight, wide: true) + topRow
+        case .defaultBrowser: windowTop + windowHeight(step, safeHeight: safeHeight, wide: true) + markSize / 2 - markLift
+        default: windowTop + windowHeight(step, safeHeight: safeHeight, wide: true)
+        }
+    }
 
     private static func clamp(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
         min(max(value, low), high)
@@ -71,6 +96,7 @@ enum IntroLayout {
     /// The window's height on each step.
     static func windowHeight(_ step: IntroModel.Step, safeHeight: CGFloat, wide: Bool = false) -> CGFloat {
         if wide {
+            let safeHeight = wideHeight(safeHeight)
             // Beside the words the window is the picture: tall on the promise step (down to the
             // mark's foot), a little taller than the phone's on the default step (the link demo
             // under it), the same band elsewhere.
@@ -119,7 +145,8 @@ enum IntroLayout {
 
     /// The mark at rest on the promise step: on the window's sill.
     static func promiseMark(safe: CGRect, mode: Mode = .phone) -> CGRect {
-        let sill = safe.minY + windowTop + windowHeight(.promise, safeHeight: safe.height, wide: mode.isWide)
+        let top = mode.isWide ? wideTop(safe.height) : 0
+        let sill = safe.minY + top + windowTop + windowHeight(.promise, safeHeight: safe.height, wide: mode.isWide)
         let midX = if case let .wide(_, picture) = mode { (picture.lowerBound + picture.upperBound) / 2 } else { safe.midX }
         return CGRect(x: midX - markSize / 2, y: sill - markSize / 2 - markLift, width: markSize, height: markSize)
     }
@@ -142,14 +169,16 @@ enum IntroLayout {
     static func scene(_ step: IntroModel.Step, safe: CGRect, mode: Mode = .phone, trailingControls: CGFloat = 0) -> DawnView.Scene {
         var width = min(safe.width - 2 * windowInset, windowMaxWidth)
         var midX = safe.midX
+        var top = safe.minY
         if case let .wide(_, picture) = mode {
-            // The picture column's whole width, inset as the phone's window is from the screen.
-            width = picture.upperBound - picture.lowerBound - 2 * windowInset
+            // The art column's whole width: its edges are the spread's (the margin and the gutter).
+            width = picture.upperBound - picture.lowerBound
             midX = (picture.lowerBound + picture.upperBound) / 2
+            top += wideTop(safe.height)
         }
         let band = isBand(step)
         return DawnView.Scene(
-            frame: CGRect(x: midX - width / 2, y: safe.minY + windowTop, width: width,
+            frame: CGRect(x: midX - width / 2, y: top + windowTop, width: width,
                           height: windowHeight(step, safeHeight: safe.height, wide: mode.isWide)),
             cornerRadius: band ? bandCorner : windowCorner,
             rise: rise(step),

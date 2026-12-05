@@ -1,0 +1,419 @@
+import Foundation
+import MessagesCore
+
+extension MessagesService {
+    /// A working in-memory Messages with fixed people and conversations, for UI work and UI tests
+    /// (`-PlainMessagesFixtures`). No network, no Keychain, no disk. Sends, edits, unsends,
+    /// reactions, drafts, requests and blocks all behave; nothing answers back.
+    ///
+    /// `signedIn: false` starts at the signed-out screen; `signInForDevelopment` then signs in.
+    public static func preview(signedIn: Bool = true) -> MessagesService {
+        MessagesService(backend: PreviewBackend(signedIn: signedIn))
+    }
+}
+
+/// The fixtures behind `MessagesService.preview()`. Times are relative to its creation, so
+/// captures stay stable within a run.
+actor PreviewBackend: MessagesBackend {
+    static let me = MessagesAccount(id: "00000000-0000-7000-8000-000000000001", handle: "abe", memberNumber: 1)
+
+    private struct Conversation {
+        var summary: ConversationSummary
+        var messages: [MessageItem]
+        var isRequest = false
+    }
+
+    private var account: MessagesAccountState
+    private var order: [String] = []
+    private var byID: [String: Conversation] = [:]
+    private var outgoingWaiting: Set<String> = []
+    private var blocked: Set<String> = []
+    private var drafts: [String: String] = [:]
+    private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
+    private let directory: [String: Friend]
+    private let start = Date()
+
+    init(signedIn: Bool) {
+        account = signedIn ? .ready(Self.me) : .signedOut
+        let people = [
+            Friend(id: Self.id(2), handle: "ana", name: "Ana"),
+            Friend(id: Self.id(3), handle: "ben", name: "Ben"),
+            Friend(id: Self.id(4), handle: "carla"),
+            Friend(id: Self.id(5), handle: "dario", name: "Dario"),
+            Friend(id: Self.id(6), handle: "eli", name: "Eli"),
+            Friend(id: Self.id(7), handle: "fran", name: "Fran"),
+        ]
+        directory = Dictionary(uniqueKeysWithValues: people.map { ($0.handle, $0) })
+        if signedIn { Self.seed(into: &byID, order: &order, people: people, start: start) }
+    }
+
+    private static func id(_ n: Int) -> String { String(format: "00000000-0000-7000-8000-%012d", n) }
+
+    private static func seed(into byID: inout [String: Conversation], order: inout [String], people: [Friend], start: Date) {
+        let me = MessageItem.Sender(accountID: Self.me.id, handle: Self.me.handle, isMe: true)
+        func sender(_ f: Friend) -> MessageItem.Sender { .init(accountID: f.id, handle: f.handle, name: f.name, isMe: false) }
+        var counter = 100
+        func message(
+            _ conversation: String, _ from: MessageItem.Sender, minutesAgo: Double, _ content: MessageItem.Content,
+            delivery: MessageItem.Delivery? = nil, reply: MessageItem.ReplyQuote? = nil, reactions: [MessageItem.Reaction] = [],
+            edits: [String] = []
+        ) -> MessageItem {
+            counter += 1
+            return MessageItem(
+                id: Self.id(counter), conversationID: conversation, sender: from, sentAt: start.addingTimeInterval(-minutesAgo * 60),
+                content: content, reply: reply, reactions: reactions, delivery: from.isMe ? (delivery ?? .read) : nil,
+                editCount: edits.count, editHistory: edits, canEdit: from.isMe && minutesAgo < 15 && content.isText,
+                canUnsend: from.isMe && minutesAgo < 24 * 60
+            )
+        }
+        func add(_ id: String, _ kind: ConversationSummary.Kind, title: String, peer: Friend?, members: Int, unread: Int = 0,
+                 muted: Date? = nil, request: Bool = false, _ messages: [MessageItem]) {
+            let last = messages.last
+            var peer = peer
+            peer?.conversationID = id
+            byID[id] = Conversation(
+                summary: ConversationSummary(
+                    id: id, kind: kind, title: title, peer: peer, memberCount: members, preview: last.map(Self.preview),
+                    previewIsOwn: last?.sender.isMe ?? false, previewDelivery: last?.delivery,
+                    lastActivity: last?.sentAt ?? start, unreadCount: unread, mutedUntil: muted
+                ),
+                messages: messages, isRequest: request
+            )
+            order.append(id)
+        }
+
+        let ana = people[0], ben = people[1], carla = people[2], dario = people[3], eli = people[4]
+        let reel = MessageCard(
+            url: URL(string: "https://www.instagram.com/reel/C8fixture01/")!, caption: "Sunday light on the ridge. Worth the climb.",
+            authorName: "Ridge Lines", handle: "ridgelines", isVideo: true, durationSeconds: 42, imageAspect: 9.0 / 16.0
+        )
+        let video = MessageCard(
+            url: URL(string: "https://www.youtube.com/watch?v=fixture0001")!, title: "How a mechanical watch works",
+            authorName: "Slow Machines", isVideo: true, durationSeconds: 611, imageAspect: 16.0 / 9.0
+        )
+
+        let c1 = id(21)
+        let first = message(c1, sender(ana), minutesAgo: 190, .text("Are you still coming Saturday?"))
+        var thread1 = [
+            first,
+            message(c1, me, minutesAgo: 188, .text("Yes. I'll bring the bread."), reply: .init(messageID: first.id, sender: first.sender, text: first.text),
+                    reactions: [.init(emoji: "❤️", count: 1, includesMe: false, senders: [ana.id])]),
+            message(c1, sender(ana), minutesAgo: 186, .card(reel, text: "This is the trail I meant")),
+            message(c1, me, minutesAgo: 185, .text("That view. Okay, I'm in for the long route."), edits: ["That view. Okay I'm in"]),
+            message(c1, sender(ana), minutesAgo: 60, .unsent),
+        ]
+        // A long history, so paging and scroll have something to do.
+        let lines = [
+            "Did you see the forecast?", "Clear until four, then wind.", "Then we start early.", "Seven at the car park?",
+            "Seven works.", "I'll take the stove.", "And coffee. Please.", "Obviously.",
+        ]
+        let history = (0..<160).map { i in
+            message(c1, i % 3 == 0 ? me : sender(ana), minutesAgo: 3000 - Double(i) * 12, .text(lines[i % lines.count]))
+        }
+        thread1 = history + thread1
+        thread1.append(message(c1, sender(ana), minutesAgo: 4, .text("Leaving now, see you in ten")))
+        thread1.append(message(c1, sender(ana), minutesAgo: 3, .text("Bring the good olive oil 🫒")))
+        add(c1, .dm, title: "Ana", peer: ana, members: 2, unread: 2, thread1)
+
+        let c2 = id(22)
+        add(c2, .dm, title: "Ben", peer: ben, members: 2, [
+            message(c2, sender(ben), minutesAgo: 400, .card(video, text: nil)),
+            message(c2, me, minutesAgo: 395, .text("Watching this tonight"), delivery: .delivered),
+            message(c2, me, minutesAgo: 9, .text("Okay that was great. The escapement part especially."), delivery: .sent),
+        ])
+
+        let c3 = id(23)
+        add(c3, .group, title: "Saturday hike", peer: nil, members: 4, muted: .distantFuture, [
+            message(c3, sender(dario), minutesAgo: 1500, .text("Who has the map?")),
+            message(c3, sender(ana), minutesAgo: 1490, .text("Me. And a spare.")),
+            message(c3, me, minutesAgo: 1480, .text("I have the car until Sunday.")),
+            message(c3, sender(eli), minutesAgo: 1300, .text("Count me in"),
+                    reactions: [.init(emoji: "👍", count: 2, includesMe: true, senders: [Self.me.id, ana.id])]),
+        ])
+
+        let c4 = id(24)
+        add(c4, .dm, title: "Dario", peer: dario, members: 2, [
+            message(c4, me, minutesAgo: 2900, .text("Sent you the address"), delivery: .failed),
+        ])
+
+        let c5 = id(25)
+        add(c5, .dm, title: "carla", peer: carla, members: 2, request: true, [
+            message(c5, sender(carla), minutesAgo: 30, .text("Hi, it's Carla from the climbing gym. Ana gave me your handle.")),
+        ])
+    }
+
+    static func preview(_ item: MessageItem) -> String {
+        switch item.content {
+        case .text(let t): t
+        case .card(let card, let text): text ?? card.title ?? card.caption ?? card.url.host() ?? "Link"
+        case .unsent: "Message unsent"
+        case .unreadable: "Message could not be decrypted"
+        case .unsupported: "Update Plain to see this message."
+        }
+    }
+
+    // MARK: Events
+
+    nonisolated func events() -> AsyncStream<MessagesBackendEvent> {
+        AsyncStream { continuation in
+            let key = UUID()
+            continuation.onTermination = { _ in Task { await self.remove(key) } }
+            Task { await self.add(key, continuation) }
+        }
+    }
+
+    private func add(_ key: UUID, _ continuation: AsyncStream<MessagesBackendEvent>.Continuation) {
+        continuations[key] = continuation
+        continuation.yield(.account(account))
+        continuation.yield(.connection(account.isReady ? .connected : .offline))
+        publishLists()
+    }
+
+    private func remove(_ key: UUID) { continuations[key] = nil }
+
+    private func emit(_ event: MessagesBackendEvent) {
+        for c in continuations.values { c.yield(event) }
+    }
+
+    private func publishLists() {
+        let all = order.compactMap { byID[$0] }
+        let accepted = all.filter { !$0.isRequest }.map { conversation -> ConversationSummary in
+            var s = conversation.summary
+            s.draft = drafts[s.id].flatMap { $0.isEmpty ? nil : $0 }
+            s.isWaitingForAccept = outgoingWaiting.contains(s.id)
+            let peerBlocked = s.peer.map { blocked.contains($0.id) } ?? false
+            s.peer?.isBlocked = peerBlocked
+            return s
+        }
+        emit(.conversations(accepted.sorted { $0.lastActivity > $1.lastActivity }))
+        emit(.requests(all.filter(\.isRequest).compactMap { c in
+            c.summary.peer.map {
+                FriendRequest(id: c.summary.id, direction: .incoming, from: $0, preview: c.summary.preview, receivedAt: c.summary.lastActivity)
+            }
+        }))
+        emit(.friends(accepted.compactMap(\.peer).sorted { $0.handle < $1.handle }))
+    }
+
+    private func touch(_ id: String) {
+        guard var c = byID[id] else { return }
+        let last = c.messages.last
+        c.summary.preview = last.map(Self.preview)
+        c.summary.previewIsOwn = last?.sender.isMe ?? false
+        c.summary.previewDelivery = last?.delivery
+        if let last { c.summary.lastActivity = last.sentAt }
+        byID[id] = c
+        publishLists()
+        emit(.messagesChanged(conversationID: id))
+    }
+
+    private func change(_ messageID: String, in conversationID: String, _ body: (inout MessageItem) throws -> Void) throws {
+        guard var c = byID[conversationID], let index = c.messages.firstIndex(where: { $0.id == messageID }) else {
+            throw MessagesError.notFound
+        }
+        try body(&c.messages[index])
+        byID[conversationID] = c
+        touch(conversationID)
+    }
+
+    // MARK: MessagesBackend
+
+    func setActive(_ active: Bool) {}
+
+    func appleNonce() throws -> String { Base64URL.encode(Crypto.random32()) }
+
+    func signInWithApple(identityToken: String, authorizationCode: String, nonce: String, inviteCode: String?) throws {
+        signIn()
+    }
+
+    func signInForDevelopment(name: String) throws { signIn() }
+
+    private func signIn() {
+        account = .needsHandle(MessagesAccount(id: Self.me.id, handle: nil, memberNumber: Self.me.memberNumber))
+        emit(.account(account))
+    }
+
+    func checkHandle(_ handle: String) throws -> HandleAvailability {
+        let h = handle.lowercased()
+        if h.count < 3 || h.count > 20 { return .unavailable(.length) }
+        if !h.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "_") }) { return .unavailable(.characters) }
+        return directory[h] == nil ? .available : .unavailable(.taken)
+    }
+
+    func setHandle(_ handle: String) throws {
+        guard let current = account.account else { throw MessagesError.notSignedIn }
+        if case .unavailable(let reason) = try checkHandle(handle) { throw MessagesError.handleUnavailable(reason) }
+        account = .ready(MessagesAccount(id: current.id, handle: handle.lowercased(), memberNumber: current.memberNumber))
+        emit(.account(account))
+        emit(.connection(.connected))
+    }
+
+    func signOut() {
+        account = .signedOut
+        byID = [:]
+        order = []
+        drafts = [:]
+        emit(.account(account))
+        emit(.connection(.offline))
+        publishLists()
+    }
+
+    func registerPushToken(_ token: Data, sandbox: Bool) {}
+
+    func lookUp(handle: String) throws -> Friend {
+        guard var friend = directory[handle.lowercased()] else { throw MessagesError.notFound }
+        friend.conversationID = byID.values.first { $0.summary.peer?.id == friend.id }?.summary.id
+        friend.isBlocked = blocked.contains(friend.id)
+        return friend
+    }
+
+    func openConversation(withAccount accountID: String) throws -> String {
+        if let existing = byID.values.first(where: { $0.summary.peer?.id == accountID }) { return existing.summary.id }
+        guard var friend = directory.values.first(where: { $0.id == accountID }) else { throw MessagesError.notFound }
+        let id = UUID().uuidString.lowercased()
+        friend.conversationID = id
+        byID[id] = Conversation(
+            summary: ConversationSummary(id: id, kind: .dm, title: friend.name ?? friend.handle, peer: friend, lastActivity: Date()),
+            messages: []
+        )
+        order.append(id)
+        outgoingWaiting.insert(id)
+        publishLists()
+        return id
+    }
+
+    func accept(requestID: String) throws {
+        guard byID[requestID] != nil else { throw MessagesError.notFound }
+        byID[requestID]?.isRequest = false
+        publishLists()
+    }
+
+    func delete(requestID: String) throws {
+        guard byID[requestID] != nil else { throw MessagesError.notFound }
+        byID[requestID] = nil
+        order.removeAll { $0 == requestID }
+        publishLists()
+    }
+
+    func setBlocked(_ isBlocked: Bool, accountID: String) throws {
+        if isBlocked { blocked.insert(accountID) } else { blocked.remove(accountID) }
+        // A blocked request leaves Requests.
+        if isBlocked, let request = byID.values.first(where: { $0.isRequest && $0.summary.peer?.id == accountID }) {
+            byID[request.summary.id] = nil
+            order.removeAll { $0 == request.summary.id }
+        }
+        publishLists()
+    }
+
+    func messages(conversationID: String, limit: Int) -> (items: [MessageItem], hasEarlier: Bool) {
+        let all = byID[conversationID]?.messages ?? []
+        return (Array(all.suffix(limit)), all.count > limit)
+    }
+
+    func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) {
+        guard var c = byID[conversationID], let me = account.account else { return }
+        let quote = message.replyTo.flatMap { target in
+            c.messages.first { $0.id == target }.map { MessageItem.ReplyQuote(messageID: target, sender: $0.sender, text: $0.text) }
+        }
+        c.messages.append(
+            MessageItem(
+                id: id, conversationID: conversationID, sender: .init(accountID: me.id, handle: me.handle, isMe: true),
+                sentAt: sentAt,
+                content: message.card.map { .card($0, text: message.text.isEmpty ? nil : message.text) } ?? .text(message.text),
+                reply: quote, delivery: outgoingWaiting.contains(conversationID) ? .waitingForAccept : .sent,
+                canEdit: message.card == nil, canUnsend: true
+            )
+        )
+        byID[conversationID] = c
+        drafts[conversationID] = nil
+        touch(conversationID)
+    }
+
+    func retry(messageID: String, conversationID: String) {
+        try? change(messageID, in: conversationID) { $0.delivery = .sent }
+    }
+
+    func edit(messageID: String, conversationID: String, text: String) throws {
+        guard text.unicodeScalars.count <= MessagesRules.maxTextScalars else { throw MessagesError.tooLong }
+        try change(messageID, in: conversationID) { item in
+            guard item.canEdit, case .text(let old) = item.content else { throw MessagesError.tooLate }
+            item.editHistory.append(old)
+            item.editCount += 1
+            item.content = .text(text)
+            item.canEdit = item.editCount < MessagesRules.maxEdits
+        }
+    }
+
+    func unsend(messageID: String, conversationID: String) throws {
+        try change(messageID, in: conversationID) { item in
+            guard item.canUnsend else { throw MessagesError.tooLate }
+            item.content = .unsent
+            item.reactions = []
+            item.reply = nil
+            item.canEdit = false
+            item.canUnsend = false
+        }
+    }
+
+    func react(emoji: String?, messageID: String, conversationID: String) throws {
+        let me = Self.me.id
+        try change(messageID, in: conversationID) { item in
+            var reactions = item.reactions.compactMap { r -> MessageItem.Reaction? in
+                guard r.senders.contains(me) else { return r }
+                var r = r
+                r.senders.removeAll { $0 == me }
+                r.count = r.senders.count
+                r.includesMe = false
+                return r.count == 0 ? nil : r
+            }
+            if let emoji {
+                if let i = reactions.firstIndex(where: { $0.emoji == emoji }) {
+                    reactions[i].senders.append(me)
+                    reactions[i].count += 1
+                    reactions[i].includesMe = true
+                } else {
+                    reactions.append(.init(emoji: emoji, count: 1, includesMe: true, senders: [me]))
+                }
+            }
+            item.reactions = reactions
+        }
+    }
+
+    func deleteLocally(messageID: String, conversationID: String) {
+        byID[conversationID]?.messages.removeAll { $0.id == messageID }
+        touch(conversationID)
+    }
+
+    func draft(conversationID: String) -> String { drafts[conversationID] ?? "" }
+
+    func setDraft(_ text: String, conversationID: String) {
+        drafts[conversationID] = text.isEmpty ? nil : text
+        publishLists()
+    }
+
+    func markRead(conversationID: String) {
+        guard byID[conversationID]?.summary.unreadCount != 0 else { return }
+        byID[conversationID]?.summary.unreadCount = 0
+        publishLists()
+    }
+
+    func setVisible(_ visible: Bool, conversationID: String) {
+        if visible { markRead(conversationID: conversationID) }
+    }
+
+    func setMuted(until: Date?, conversationID: String) throws {
+        guard byID[conversationID] != nil else { throw MessagesError.notFound }
+        byID[conversationID]?.summary.mutedUntil = until
+        publishLists()
+    }
+
+    func deleteConversation(conversationID: String) throws {
+        byID[conversationID] = nil
+        order.removeAll { $0 == conversationID }
+        drafts[conversationID] = nil
+        publishLists()
+    }
+}
+
+extension MessageItem.Content {
+    var isText: Bool { if case .text = self { true } else { false } }
+}

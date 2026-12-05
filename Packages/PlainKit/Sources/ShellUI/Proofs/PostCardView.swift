@@ -118,9 +118,14 @@ final class PostCardView: UIView {
         // The address shows only on the fallback card, where nothing else says what it is.
         addressLabel.isHidden = !card.isFallback
         imageView.image = image
-        imageView.isHidden = image == nil
+        // The picture's place comes from the card's data (its aspect ratio), not from the picture:
+        // a card is the same height before and after its picture arrives, so the list never
+        // moves under a zoom that started before the pictures were ready (Back right after a
+        // relaunch landed beside its card on the Duo's inner screen).
+        let hasPicture = image != nil || (card.imageAspect != nil && !card.isFallback)
+        imageView.isHidden = !hasPicture
         aspect?.isActive = false
-        if image != nil {
+        if hasPicture {
             let ratio = min(max(card.imageAspect ?? 1, 0.56), 1.91)
             aspect = imageView.heightAnchor.constraint(equalTo: imageView.widthAnchor, multiplier: 1 / ratio)
             aspect?.priority = .init(999)

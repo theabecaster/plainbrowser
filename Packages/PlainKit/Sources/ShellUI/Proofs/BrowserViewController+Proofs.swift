@@ -40,8 +40,9 @@ final class ProofsController {
     var zoom: TabGalleryTransition?
     /// Bumped when a zoom is replaced, so a late end is ignored.
     var zoomGeneration = 0
-    /// The embed proof's place in the corpus and its results so far.
-    var embedIndex = 0
+    /// The embed proof's place in the corpus and its results so far. `-PlainProofEmbedStart <n>`
+    /// starts a walk at link n (a part of the corpus, for a second look at some links).
+    var embedIndex = max(0, Int(ProofsController.value(after: "-PlainProofEmbedStart") ?? "") ?? 0)
     var embedResults: [Int: EmbedProofResult] = [:]
     /// This launch's stamp, in every result file's name.
     let runStamp = ProofLog.stamp()
@@ -284,14 +285,19 @@ extension BrowserViewController {
 
     /// Writes how a zoom ended (after its end handler ran, so a newer zoom's generation wins).
     private func recordProofZoom(_ kind: String, end: TabGalleryTransition.End, messageID: UUID, fades: Bool, known: Bool,
-                                 since started: ContinuousClock.Instant, generation: Int) {
+                                 since started: ContinuousClock.Instant, generation: Int, target: CGRect? = nil) {
         guard let proofs, generation == proofs.zoomGeneration else { return }
         let duration = ContinuousClock.now - started
         let ms = Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
         let onScreen = proofs.conversation.map { !$0.view.isHidden && $0.thumbnailFrame(for: messageID, in: view) != nil } ?? false
+        // Where the card is now against where the page was sent.
+        var shift: Double?
+        if let target, let now = proofs.conversation?.thumbnailFrame(for: messageID, in: view) {
+            shift = Double(max(abs(now.minX - target.minX), abs(now.minY - target.minY), abs(now.maxX - target.maxX), abs(now.maxY - target.maxY)))
+        }
         proofs.recordZoom(ProofZoomEvent(
             kind: kind, end: end == .page ? "page" : "card", fades: fades, cardKnown: known, cardOnScreen: onScreen,
-            ms: ms, caseName: proofs.caseName, date: Date()
+            cardShift: shift, ms: ms, caseName: proofs.caseName, date: Date()
         ))
     }
 
@@ -335,7 +341,8 @@ extension BrowserViewController {
             && conversation.message(opener.messageID) != nil
         // The card on screen (the conversation reopens at it): zoom; gone: the page fades.
         conversation.prepareForTransition(to: opener.messageID, revealFully: true)
-        let fades = !known || conversation.thumbnailFrame(for: opener.messageID, in: view) == nil
+        let target = conversation.thumbnailFrame(for: opener.messageID, in: view)
+        let fades = !known || target == nil
         proofs.zoomGeneration += 1
         let generation = proofs.zoomGeneration
         let started = ContinuousClock.now
@@ -346,7 +353,10 @@ extension BrowserViewController {
             fadesIntoCard: true, interval: interval, firstFrameInterval: firstFrame
         ) { [weak self, weak tab] end in
             self?.proofBackEnded(at: end, tab: tab, generation: generation)
-            self?.recordProofZoom("back", end: end, messageID: opener.messageID, fades: fades, known: known, since: started, generation: generation)
+            self?.recordProofZoom(
+                "back", end: end, messageID: opener.messageID, fades: fades, known: known, since: started, generation: generation,
+                target: target
+            )
         }
         transition.onReverse = { [weak self] end, staggered in
             self?.setChromeHiddenForGallery(end == .gallery, animated: true, staggered: staggered)

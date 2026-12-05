@@ -59,16 +59,25 @@ final class UpdateIntroTests: XCTestCase {
         shot("update-closed-\(tag)")
     }
 
-    /// Without Passport wired up, a sign-in button says Messages can't be reached and stays.
-    func testUnwiredPassportSaysUnreachable() {
+    /// Continue with Apple starts the sign-in and the step stays. An isolated run talks to the
+    /// dev server, so what follows the tap depends on it: the server answers and the system's
+    /// Apple sheet comes up over the step (the button busy under it), or it is out of reach and
+    /// the step says Messages can't be reached. Either way the step and its Not Now stay.
+    func testContinueWithAppleStartsTheSignIn() {
         let app = launchUpdate()
         let apple = app.buttons["introMessagesApple"]
         XCTAssertTrue(apple.waitForExistence(timeout: 10))
         apple.tap()
-        XCTAssertTrue(app.staticTexts["introMessagesLine"].waitForExistence(timeout: 3))
+        let line = app.staticTexts["introMessagesLine"]
+        let started = NSPredicate { _, _ in line.exists || (apple.value as? String) == "In progress" }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: started, object: nil)], timeout: 8), .completed,
+                       "the tap neither started the sign-in nor said Messages can't be reached")
         pause(0.6)
         shot("update-messages-line-\(tag)")
+        XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].exists, "the step stays")
         XCTAssertTrue(app.buttons["introNotNow"].exists)
+        // The system's sheet, if it came up, goes with the app.
+        app.terminate()
     }
 
     /// Two slides (a fixture): the rings and Skip on the first, Next to the second, no Skip on

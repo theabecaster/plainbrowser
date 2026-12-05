@@ -7496,3 +7496,44 @@ hear the music, and someone with sound to tap to mute it. Details: `docs/researc
   clock either way. On is heard under VoiceOver (the user's explicit choice); Automatic is not.
 - **The tap plays the selection tick**, unlike the haptics glyph: on Silent the first tap changes
   nothing heard.
+
+## Messages: test friends on the dev server (2026-12-05, msg-testers lane)
+
+So the owner has someone to talk to on the dev server, there are three test friends, `@plain.ana`,
+`@plain.robin` and `@plain.kai`. They are real accounts with real keys: every message to and from
+them is sealed and signed by protocol v1, the same as between two phones. Dev only.
+
+- **`plain-server testers [--invites n] [name ...]`** (`server/internal/ops/testers.go`) refuses
+  to run unless `PLAIN_ENV` is `dev`. It mints `n` owner invite codes (default 1) and makes each
+  friend's account: the account that the dev sign-in `friend_<name>` reaches (`auth/dev.go`),
+  holding the handle `plain.<name>`. Handles that start with `plain` are reserved (auth §6.4 rule 6),
+  so no real person can take one, and only this owner command can assign them. Running it again is
+  safe. It prints only the invite codes and the handles.
+- **Keys are made by the bot, not the command.** `tools/plain-friends` signs in with
+  `POST /v1/auth/dev`. It generates the account key, the device key and five prekey windows on its
+  own machine, then publishes them with `POST /v1/account/identity`, the app's own path. No private
+  key ever passes through the server or a terminal. If its session ends, it signs in again and
+  enrolls as a returning device (protocol §5).
+- **The bot is its own Go client of the protocol** (`tools/plain-friends/proto`), written from
+  the spec with Go's standard library: device lists and pins, prekeys, HPKE sign-then-seal,
+  opening, commits with the §10 validity table, and the bundle hash. A conformance test checks it
+  against `protocol-vectors.json` and the wire fixtures. It produces the same canonical bytes,
+  verifies every signature, opens every `ct` and refuses the tampered vectors.
+- **How a friend behaves:** it accepts every DM and group request, sends a read receipt, shows
+  typing, and replies in 3 to 5 s with short text in its own voice. About a third of the time it
+  reacts first. Sometimes it quotes your message. From its third reply on it shares post cards:
+  Instagram, YouTube, TikTok and X links from the proofs corpus, only the public ones. In each
+  conversation it misspells one message and then edits it, and later sends one "wrong chat"
+  message and unsends it. After two replies, ana starts the group "Saturday ☀️" with the owner,
+  robin and kai. Friends answer each other only once, to a group's first message, so they never
+  loop. In a group, ana always answers the owner. Each other friend answers half the time, a few
+  seconds apart.
+- **Where it runs: m6desk, under a LaunchAgent** (`com.plainbrowser.plain-friends`). m6desk is
+  always on, logs in by itself and restarts after a power cut. Its disk keeps each friend's keys
+  and queue position across restarts (state in `~/Library/Application Support/plain-friends`,
+  mode 0600). A Railway service would lose them on every deploy unless it had a volume. Then each
+  restart would show up as "Ana added a device." The dev sign-in secret lives only in m6desk's
+  login Keychain (`plain-dev-auth-secret`), and the bot reads it only to sign in.
+- **What it skips, on purpose:** attachments (`media`), resend requests, and queue-relative device
+  removal. It accepts a device key from any list it ever accepted. A friend accepts an identity
+  change or a fork by itself, as a person tapping Accept would, and logs it.

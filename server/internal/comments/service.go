@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -430,6 +431,23 @@ func decode(w http.ResponseWriter, r *http.Request, v any) error {
 		return httpx.ErrMalformed
 	}
 	return httpx.DecodeJSON(b, v)
+}
+
+// noBody is the 16 KiB limit for a route that takes no body (delete,
+// like, unlike): whatever was sent is read and dropped, and more than the
+// limit is 413 too_large, with or without a Content-Length.
+func noBody(w http.ResponseWriter, r *http.Request) error {
+	if r.ContentLength > bodyLimit {
+		return httpx.ErrTooLarge
+	}
+	if _, err := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, bodyLimit)); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return httpx.ErrTooLarge
+		}
+		return httpx.ErrMalformed
+	}
+	return nil
 }
 
 func noContent(w http.ResponseWriter) {

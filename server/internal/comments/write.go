@@ -133,13 +133,9 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(w, r, &req); err != nil {
 		return err
 	}
-	if !ValidKey(req.Host) {
-		return errBadHost
-	}
-	body, ok := CleanBody(req.Body)
-	if _, v7 := req.ID.V7Time(); !v7 || !ok || (req.ReplyTo != nil && req.ParentID == nil) {
-		return httpx.ErrMalformed
-	}
+	// Nothing about the comment is judged yet: a used id is answered
+	// first, under the guard.
+	body, bodyOK := CleanBody(req.Body)
 	hash := contentHash(req.Host, req.ParentID, req.ReplyTo, body)
 	links := ParseLinks(body)
 	var out *Comment
@@ -155,7 +151,7 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		var stored []byte
 		err = tx.QueryRow(ctx, `SELECT account_id, body_hash FROM comments WHERE id = $1`, req.ID).Scan(&owner, &stored)
 		if err == nil {
-			if owner == nil || *owner != sess.Account || !bytes.Equal(stored, hash) {
+			if owner == nil || *owner != sess.Account || !bodyOK || !bytes.Equal(stored, hash) {
 				return errIDReused
 			}
 			out, err = scanComment(tx.QueryRow(ctx, commentSelect+` WHERE c.id = $1`, req.ID))
@@ -163,6 +159,13 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		// A new comment: its shape.
+		if !ValidKey(req.Host) {
+			return errBadHost
+		}
+		if _, v7 := req.ID.V7Time(); !v7 || !bodyOK || (req.ReplyTo != nil && req.ParentID == nil) {
+			return httpx.ErrMalformed
 		}
 		// The switches, read without a lock.
 		mode, err := modeOf(ctx, tx, req.Host)
@@ -294,6 +297,9 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := noBody(w, r); err != nil {
+		return err
+	}
 	id, err := pathID(r)
 	if err != nil {
 		return err
@@ -372,6 +378,9 @@ func (s *Service) HandleLike(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := noBody(w, r); err != nil {
+		return err
+	}
 	id, err := pathID(r)
 	if err != nil {
 		return err
@@ -427,6 +436,9 @@ func (s *Service) HandleUnlike(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
 	if err != nil {
+		return err
+	}
+	if err := noBody(w, r); err != nil {
 		return err
 	}
 	id, err := pathID(r)

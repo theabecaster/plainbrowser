@@ -444,7 +444,7 @@ func (a *App) buildAuth() error {
 		return pgx.ConnectConfig(ctx, a.Pool.Config().ConnConfig.Copy())
 	}, deps.Log)
 	// Site Comments: the same binary and database (site-comments §11).
-	a.Auth.BanStep = comments.RemoveLikesTx
+	a.Auth.BanStep, a.Auth.UnbanStep = comments.BanTx, comments.UnbanTx
 	a.Cmts = comments.New(a.Pool, deps.Clock, deps.Log, a.Auth, cfg.RateKey)
 	a.Cmts.OwnerPush = a.Devs.OwnerReportPush
 	a.Jobs.Add(jobs.Job{Name: "expire_comments", Interval: 24 * time.Hour, Run: a.Cmts.Expire})

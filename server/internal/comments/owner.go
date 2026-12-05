@@ -31,11 +31,20 @@ func move(ctx context.Context, pool db.Beginner, id ids.ID, fn func(tx pgx.Tx, c
 	})
 }
 
-// setState writes a state. reply_count counts visible replies, so a reply
-// that stops or starts being visible moves its root's count.
+// setState writes a state. reply_count counts the replies a reader can
+// open (visible, by an author who is not banned), so a reply that stops or
+// starts being visible moves its root's count, unless its author is
+// banned: the ban moved the count, and the unban will move it back for
+// the replies that are visible then.
 func setState(ctx context.Context, tx pgx.Tx, c, root *row, state string) error {
 	if _, err := tx.Exec(ctx, `UPDATE comments SET state = $2 WHERE id = $1`, c.ID, state); err != nil {
 		return err
+	}
+	if c != root {
+		// Read under the root's lock, which the ban's step also takes.
+		if b, err := banned(ctx, tx, c.Account); err != nil || b {
+			return err
+		}
 	}
 	delta := 0
 	if c != root && c.State == "visible" && state != "visible" {

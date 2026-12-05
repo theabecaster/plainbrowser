@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/ids"
 )
 
@@ -968,4 +969,211 @@ func TestDeleteAccountAndPendingCase(t *testing.T) {
 	if e.count(`SELECT count(*) FROM pending_cases WHERE account_id = $1`, fay.id) != 0 {
 		t.Fatal("a pending case without a report")
 	}
+}
+
+// Review round 1.
+
+// A reply is returned only under a live root, judged in the same
+// statement. The owner keeps one of the two hidden at every moment (the
+// root held, or the reply held), so the reply is never readable; a read
+// that judged the root and the replies at different moments could return
+// it.
+func TestRepliesReadWithTheirRoot(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	ana, ben := e.old("ana"), e.old("ben")
+	root := e.post(ana, host, "root")
+	rep := e.reply(ben, host, root, "reply", nil)
+	if err := comments.Hold(ctx, e.app.Pool, rep); err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			// root visible, reply held: hold the root, restore the reply,
+			// hold the reply, restore the root.
+			steps := []func() error{
+				func() error { return comments.Hold(ctx, e.app.Pool, root) },
+				func() error { return comments.Restore(ctx, e.app.Pool, rep, e.clock.Now()) },
+				func() error { return comments.Hold(ctx, e.app.Pool, rep) },
+				func() error { return comments.Restore(ctx, e.app.Pool, root, e.clock.Now()) },
+			}
+			for _, step := range steps {
+				if err := step(); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+			select {
+			case <-stop:
+				return
+			default:
+			}
+		}
+	}()
+	for i := 0; i < 300; i++ {
+		if r := e.replies(host, root); r.Status == 200 && has(r.list("replies"), rep) {
+			t.Errorf("replies returned a reply that was never readable (round %d)", i)
+			break
+		}
+		if r := e.one(host, rep); r.Status == 200 {
+			t.Errorf("one returned a reply that was never readable (round %d)", i)
+			break
+		}
+	}
+	close(stop)
+	wg.Wait()
+	// At rest: the root is visible and the reply held.
+	if r := e.want(e.replies(host, root), 200, ""); len(r.list("replies")) != 0 {
+		t.Fatalf("at rest: %s", r.Raw)
+	}
+	e.want(e.one(host, rep), 404, "not_found")
+	e.want(e.one(host, root), 200, "")
+}
+
+// reply_count is the number of replies a reader can open: a ban of a
+// reply's author lowers it, an unban raises it, and nothing lowers it
+// twice.
+func TestReplyCountFollowsBans(t *testing.T) {
+	e := newEnv(t)
+	ana, ben, cat := e.old("ana"), e.old("ben"), e.old("cat")
+	root := e.post(ana, host, "root")
+	rep := e.reply(ben, host, root, "ben's reply", nil)
+	count := func() int {
+		t.Helper()
+		c := e.read(host).list("comments")
+		if len(c) != 1 {
+			t.Fatalf("read: %v", c)
+		}
+		n := int(c[0]["reply_count"].(float64))
+		if got := len(e.want(e.replies(host, root), 200, "").list("replies")); got != n {
+			t.Fatalf("reply_count %d, but %d replies open", n, got)
+		}
+		return n
+	}
+	ban := func(u *user) { t.Helper(); e.mustOps("ban", "@"+u.handle, "--rule", "3", "--reason", "test") }
+	if count() != 1 {
+		t.Fatal("at the start")
+	}
+	ban(ben)
+	if count() != 0 {
+		t.Fatal("a banned author's reply is counted")
+	}
+	ban(ben) // the command is safe to repeat
+	if count() != 0 || e.count(`SELECT reply_count FROM comments WHERE id = $1`, root) != 0 {
+		t.Fatal("a repeated ban moved the count")
+	}
+	e.mustOps("unban", ben.id.String())
+	if count() != 1 {
+		t.Fatal("an unban did not bring the reply back")
+	}
+	e.mustOps("unban", ben.id.String()) // not banned: nothing to raise
+	if count() != 1 {
+		t.Fatal("a repeated unban moved the count")
+	}
+	// The owner's moves on a banned author's reply leave the count to the
+	// unban, which counts what is visible then.
+	e.reply(cat, host, root, "cat's reply", nil)
+	ban(ben)
+	e.mustOps("comments", "hold", rep.String())
+	if count() != 1 {
+		t.Fatal("a hold under a ban moved the count")
+	}
+	e.mustOps("unban", ben.id.String())
+	if count() != 1 {
+		t.Fatal("an unban counted a held reply")
+	}
+	e.mustOps("comments", "restore", rep.String())
+	if count() != 2 {
+		t.Fatal("a restore after the unban")
+	}
+	// Ban, then Delete Account: lowered once, never below what is there.
+	ban(ben)
+	if count() != 1 {
+		t.Fatal("the ban")
+	}
+	if err := e.app.Auth.DeleteWithoutSession(context.Background(), ben.id, true, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if count() != 1 || e.state(rep) != "gone" {
+		t.Fatal("a banned account's deletion lowered the count twice")
+	}
+	// The same on a root whose only reply is the banned author's.
+	dan := e.old("dan")
+	only := e.reply(dan, "example.org", e.post(ana, "example.org", "another root"), "dan's reply", nil)
+	ban(dan)
+	if err := e.app.Auth.DeleteWithoutSession(context.Background(), dan.id, true, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if c := e.read("example.org").list("comments"); len(c) != 1 || c[0]["reply_count"] != float64(0) || e.state(only) != "gone" ||
+		e.count(`SELECT count(*) FROM comments WHERE reply_count < 0`) != 0 {
+		t.Fatalf("after ban and deletion: %v", c)
+	}
+}
+
+// A used id is answered before the new request is judged: the stored
+// comment for the same account and content, else id_reused, never
+// malformed.
+func TestUsedIDComesBeforeValidation(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.old("ana"), e.old("ben")
+	id := e.post(ana, host, "the stored one")
+	send := func(u *user, h, body string) resp {
+		return e.call("POST", "/v1/comments", u.token, postBody(id, h, body, nil, nil))
+	}
+	for _, body := range []string{"", "   ", strings.Repeat("a", 501), "a\x00b", "a\n\n\nb"} {
+		e.want(send(ana, host, body), 409, "id_reused")
+		e.want(send(ben, host, body), 409, "id_reused")
+	}
+	e.want(send(ana, "www.nytimes.com", "the stored one"), 409, "id_reused") // not bad_host
+	e.want(e.call("POST", "/v1/comments", ana.token, postBody(id, host, "the stored one", nil, &ben.id)), 409, "id_reused")
+	if r := e.want(send(ana, host, "the stored one"), 201, ""); r.Body["id"] != id.String() {
+		t.Fatalf("the retry: %s", r.Raw)
+	}
+	// A new id is judged as before, and the session still comes first.
+	e.want(e.call("POST", "/v1/comments", ana.token, postBody(ids.NewV7(e.clock.Now()), host, "", nil, nil)), 400, "malformed")
+	e.want(e.call("POST", "/v1/comments", ana.token, postBody(ids.NewV7(e.clock.Now()), "www.nytimes.com", "hi", nil, nil)), 400, "bad_host")
+	e.want(e.call("POST", "/v1/comments", "", postBody(id, host, "", nil, nil)), 401, "session_invalid")
+	if e.count(`SELECT count(*) FROM comments`) != 1 {
+		t.Fatal("a refused post stored something")
+	}
+}
+
+// Every comment route has the 16 KiB limit, the ones without a body too,
+// with or without a Content-Length.
+func TestBodyLimitOnEveryRoute(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.old("ana"), e.old("ben")
+	root := e.post(ana, host, "root")
+	e.want(e.like(ben, root), 200, "")
+	big := []byte(`{"pad":"` + strings.Repeat("a", 17<<10) + `"}`)
+	id := root.String()
+	routes := []struct {
+		method, path, token string
+	}{
+		{"DELETE", "/v1/comments/" + id, ana.token},
+		{"PUT", "/v1/comments/" + id + "/like", ana.token},
+		{"DELETE", "/v1/comments/" + id + "/like", ben.token},
+		{"POST", "/v1/comments/" + id + "/report", ben.token},
+		{"POST", "/v1/comments", ana.token},
+		{"POST", "/v1/comments/read", ""},
+		{"POST", "/v1/comments/replies", ""},
+		{"POST", "/v1/comments/get", ""},
+		{"POST", "/v1/comments/one", ""},
+	}
+	for _, rt := range routes {
+		e.want(e.call(rt.method, rt.path, rt.token, big), 413, "too_large")
+		e.want(e.callFrom("10.7.7.7", map[string]string{"Content-Type": "application/json"}, rt.method, rt.path, rt.token, chunked(big)), 413, "too_large")
+	}
+	// Nothing happened, and a small body on a route that takes none is
+	// read and dropped.
+	if e.state(root) != "visible" || e.count(`SELECT like_count FROM comments WHERE id = $1`, root) != 1 {
+		t.Fatal("a refused request acted")
+	}
+	e.want(e.call("PUT", "/v1/comments/"+id+"/like", ana.token, []byte(`{}`)), 200, "")
+	e.want(e.callFrom("10.7.7.8", nil, "DELETE", "/v1/comments/"+id+"/like", ana.token, chunked(`{"x":1}`)), 200, "")
+	e.want(e.call("DELETE", "/v1/comments/"+id, ana.token, []byte(`{}`)), 204, "")
 }

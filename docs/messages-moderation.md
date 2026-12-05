@@ -322,7 +322,9 @@ The ban is one transaction, in this order:
 
 Site Comments adds one step after the locks: the banned account's comment likes are deleted
 and each count drops (an unban does not bring them back). Its comments are not touched: every
-read hides a banned author's comments, and an unban shows them again.
+read hides a banned author's comments, and an unban shows them again. Each root's `reply_count`
+drops by the account's visible replies and an unban raises it again, so the count is always
+the number of replies a reader can open.
 
 If the commit fails after step 3, the command says so and the owner runs it again; it is
 idempotent. The object of step 3 is the decision: `plain-server status` lists any `banned/`

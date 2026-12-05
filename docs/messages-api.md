@@ -720,7 +720,7 @@ milliseconds; ids are lowercase UUID strings.
 | `POST /v1/comments/replies` | none | `host`, `parent_id`, optional `cursor` | `200` `{replies, next?}`: 20, oldest first. `404 not_found` when the parent is not readable |
 | `POST /v1/comments/get` | none | `host`, `ids`: exactly 8 distinct ids | `200` `{comments}`: the readable top-level comments of that host among them |
 | `POST /v1/comments/one` | none | `host`, `id` | `200` `{comment, parent?}` (`parent` for a reply). `404 not_found` when it is gone, hidden or a "Deleted comment" |
-| `POST /v1/comments` | bound | `id` (UUIDv7, the retry key), `host`, optional `parent_id`, optional `reply_to` (an account id), `body` | `201` the comment. A repeat with the same id, account and content answers the stored comment; any other use of the id `409 id_reused` |
+| `POST /v1/comments` | bound | `id` (UUIDv7, the retry key), `host`, optional `parent_id`, optional `reply_to` (an account id), `body` | `201` the comment. A repeat with the same id, account and content answers the stored comment; any other use of the id `409 id_reused`. A used id is answered before the body or host is judged |
 | `DELETE /v1/comments/{id}` | bound, the author | | `204`; a repeat `204`; someone else's `403 forbidden` |
 | `PUT` / `DELETE /v1/comments/{id}/like` | bound | | `200` `{like_count, liked}`; repeats change nothing |
 | `POST /v1/comments/{id}/report` | bound | `report_id` (UUIDv7), `category` (1 to 5), optional `note` | `202` `{report_id, status: "received"}`; a repeat for the same comment answers the first report's id |

@@ -157,7 +157,10 @@ func (e *env) call(method, path, token string, body any) resp {
 func (e *env) callFrom(addr string, headers map[string]string, method, path, token string, body any) resp {
 	e.t.Helper()
 	var rd io.Reader
-	if body != nil {
+	if c, ok := body.(chunked); ok {
+		// A reader of no known length: sent with chunked encoding.
+		rd = struct{ io.Reader }{bytes.NewReader(c)}
+	} else if body != nil {
 		b, ok := body.([]byte)
 		if !ok {
 			var err error
@@ -196,6 +199,9 @@ func (e *env) callFrom(addr string, headers map[string]string, method, path, tok
 	}
 	return out
 }
+
+// chunked is a raw body sent without a Content-Length.
+type chunked []byte
 
 // want fails unless the answer has the status and, for errors, the code.
 func (e *env) want(r resp, status int, code string) resp {

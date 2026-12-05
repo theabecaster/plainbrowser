@@ -50,15 +50,44 @@ func removeLikes(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 	return err
 }
 
-// RemoveLikesTx is the ban's step (moderation 7.1, after its locks): the
-// banned account's likes go and each count drops. An unban does not bring
-// them back. The account's comments stay as they are: the visibility rule
-// hides them while the account is banned.
-func RemoveLikesTx(ctx context.Context, tx pgx.Tx, account ids.ID) error {
-	if _, err := lockTouched(ctx, tx, account, false); err != nil {
+// shiftReplyCounts adds delta to the reply_count of each root for every
+// visible reply the account wrote. reply_count is the number of replies a
+// reader can open: visible, by an author who is not banned. The caller
+// holds the roots' locks.
+func shiftReplyCounts(ctx context.Context, tx pgx.Tx, account ids.ID, delta int) error {
+	_, err := tx.Exec(ctx, `UPDATE comments r SET reply_count = greatest(r.reply_count + $2 * x.n, 0)
+		FROM (SELECT parent_id, count(*) AS n FROM comments WHERE account_id = $1 AND parent_id IS NOT NULL AND state = 'visible' GROUP BY parent_id) x
+		WHERE r.id = x.parent_id`, account, delta)
+	return err
+}
+
+// BanTx is the ban's step (moderation 7.1, after its locks). The banned
+// account's likes go and each count drops; an unban does not bring them
+// back. Its comments stay as they are, hidden by the visibility rule while
+// the ban stands, so each root stops counting its replies: "1 Reply" must
+// never open to nothing. already is true when the account was banned
+// before this run (the ban command is safe to repeat): the counts moved
+// then.
+func BanTx(ctx context.Context, tx pgx.Tx, account ids.ID, already bool) error {
+	if _, err := lockTouched(ctx, tx, account, true); err != nil {
 		return err
 	}
-	return removeLikes(ctx, tx, account)
+	if err := removeLikes(ctx, tx, account); err != nil {
+		return err
+	}
+	if already {
+		return nil
+	}
+	return shiftReplyCounts(ctx, tx, account, -1)
+}
+
+// UnbanTx is the unban's step, for an account that was banned: its
+// visible replies are readable again, so their roots count them again.
+func UnbanTx(ctx context.Context, tx pgx.Tx, account ids.ID) error {
+	if _, err := lockTouched(ctx, tx, account, true); err != nil {
+		return err
+	}
+	return shiftReplyCounts(ctx, tx, account, 1)
 }
 
 // DeleteAccountTx is Delete Account's step (operations 5.1 step 2). The
@@ -79,11 +108,12 @@ func DeleteAccountTx(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 	if err := removeLikes(ctx, tx, account); err != nil {
 		return err
 	}
-	// Its replies: each visible one lowers its root's count.
-	if _, err := tx.Exec(ctx, `UPDATE comments r SET reply_count = greatest(r.reply_count - x.n, 0)
-		FROM (SELECT parent_id, count(*) AS n FROM comments WHERE account_id = $1 AND parent_id IS NOT NULL AND state = 'visible' GROUP BY parent_id) x
-		WHERE r.id = x.parent_id`, account); err != nil {
-		return err
+	// Its replies: each visible one lowers its root's count, unless the
+	// ban already did.
+	if !isBanned {
+		if err := shiftReplyCounts(ctx, tx, account, -1); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM comments WHERE account_id = $1 AND parent_id IS NOT NULL`, account); err != nil {
 		return err

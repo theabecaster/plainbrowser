@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
-	"errors"
 	"net/http"
 	"time"
 
@@ -209,13 +208,19 @@ func (s *Service) HandleRead(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// liveRootOf reads the root id of host when it is live, else 404.
-func (s *Service) liveRootOf(ctx context.Context, host string, id ids.ID, now time.Time) (*Comment, error) {
-	c, err := scanComment(s.Pool.QueryRow(ctx, commentSelect+` WHERE c.host = $1 AND`+liveRoot+` AND c.id = $3`, host, now, id))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, httpx.ErrNotFound
-	}
-	return c, err
+// threadSelect reads, in ONE statement and so from one snapshot, a live
+// root and the readable replies under it. Reading the root's liveness and
+// the replies in two statements would let an owner's hold of the root and
+// restore of a held reply land between them, and return a reply that was
+// never readable. $1 is the host, $2 the clock, $3 the id that names the
+// root: rootOf says how.
+func threadSelect(rootOf, replies string) string {
+	return `WITH root AS (SELECT c.id FROM comments c LEFT JOIN accounts a ON a.id = c.account_id
+			WHERE c.host = $1 AND` + liveRoot + `AND c.id = ` + rootOf + `)
+		` + commentSelect + `
+		WHERE c.id = (SELECT id FROM root)
+		   OR (c.parent_id = (SELECT id FROM root) AND` + liveReply + replies + `)
+		ORDER BY (c.parent_id IS NOT NULL), c.created_at, c.id`
 }
 
 // HandleReplies is POST /v1/comments/replies: a page of a sub-thread,
@@ -237,17 +242,16 @@ func (s *Service) HandleReplies(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	now := s.now()
-	if _, err := s.liveRootOf(ctx, req.Host, req.ParentID, now); err != nil {
-		return err
-	}
-	list, err := collect(s.Pool.Query(ctx, commentSelect+` WHERE c.parent_id = $1 AND`+liveReply+`
-		AND ($2::timestamptz IS NULL OR (c.created_at, c.id) > ($2, $3))
-		ORDER BY c.created_at, c.id LIMIT $4`, req.ParentID, after, afterID, replyPageSize+1))
+	// The root comes first, then one reply more than a page.
+	list, err := collect(s.Pool.Query(ctx, threadSelect(`$3`, ` AND ($4::timestamptz IS NULL OR (c.created_at, c.id) > ($4, $5))`)+` LIMIT $6`,
+		req.Host, s.now(), req.ParentID, after, afterID, replyPageSize+2))
 	if err != nil {
 		return err
 	}
-	list, next := page(list, replyPageSize)
+	if len(list) == 0 || list[0].ID != req.ParentID {
+		return httpx.ErrNotFound // the parent is not readable
+	}
+	list, next := page(list[1:], replyPageSize)
 	out := map[string]any{"replies": list}
 	if next != nil {
 		out["next"] = *next
@@ -308,37 +312,28 @@ func (s *Service) HandleOne(w http.ResponseWriter, r *http.Request) error {
 	if err := readable(ctx, s.Pool, req.Host); err != nil {
 		return err
 	}
-	now := s.now()
-	var parent *ids.ID
-	err := s.Pool.QueryRow(ctx, `SELECT parent_id FROM comments WHERE id = $1 AND host = $2`, req.ID, req.Host).Scan(&parent)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return httpx.ErrNotFound
-	}
+	// The comment's root when live, and the comment itself when it is a
+	// readable reply under it: one statement, one snapshot.
+	list, err := collect(s.Pool.Query(ctx, threadSelect(
+		`(SELECT coalesce(t.parent_id, t.id) FROM comments t WHERE t.id = $3 AND t.host = $1)`, ` AND c.id = $3`),
+		req.Host, s.now(), req.ID))
 	if err != nil {
 		return err
 	}
-	if parent == nil {
-		c, err := s.liveRootOf(ctx, req.Host, req.ID, now)
-		if err != nil {
-			return err
-		}
-		if c.State != "visible" {
+	if len(list) == 0 || list[0].ParentID != nil {
+		return httpx.ErrNotFound
+	}
+	root := list[0]
+	if root.ID == req.ID {
+		if root.State != "visible" {
 			return httpx.ErrNotFound
 		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"comment": c})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"comment": root})
 		return nil
 	}
-	root, err := s.liveRootOf(ctx, req.Host, *parent, now)
-	if err != nil {
-		return err
-	}
-	c, err := scanComment(s.Pool.QueryRow(ctx, commentSelect+` WHERE c.id = $1 AND`+liveReply, req.ID))
-	if errors.Is(err, pgx.ErrNoRows) {
+	if len(list) != 2 {
 		return httpx.ErrNotFound
 	}
-	if err != nil {
-		return err
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"comment": c, "parent": root})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"comment": list[1], "parent": root})
 	return nil
 }

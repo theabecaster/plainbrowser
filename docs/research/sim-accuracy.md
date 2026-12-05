@@ -153,6 +153,14 @@ against a 17 ms margin; with 8 rounds it narrows). What the run showed:
 - On a quiet host the simulator's launch (500 ms) is about 1.9x the device's (273), field (237)
   about 1.0x: the 3x of the logged sim rows was mostly host load.
 
+**A/A with the shipped script** (macdesk, dev 6a68f25c against itself, load 2.5 to 7.5 on 10
+cores; 3 rounds of all 11 tests, then extra rounds for launch and last tab (5 in all) and the
+swipe (6); 91 min, about 12 of them waiting for the other slot and the load): **same on all 11
+metrics**, exit 0, logged as two `sim-ab` rows. Widest intervals: launch -27 to +33 ms against a
+35 ms margin, last tab -20 to +11 against 25. The hosts read differently (launch 691 ms on macdesk
+against 500 on m6desk, memory 52 against 65 MB), which is why an A/B never mixes hosts and never
+compares with another A/B's numbers.
+
 **Injected delay** (macdesk; a throwaway branch sleeping 15 ms before the local suggestions; 3
 rounds of the suggestions and gallery tests; 32 min, 15 of them waiting for the other slot and
 for the load to settle): suggestions **worse**, +12.1 ms (4.9 to 17.5 ms), interval +10.6 to

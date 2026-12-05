@@ -196,7 +196,7 @@ import Testing
         let p = #"{"k":"c","r":"x","s":1,"rs":0}"#
         #expect(decode(p, aps: aps.replacingOccurrences(of: #""badge":1,"#, with: "") + "}") == nil)
         #expect(decode(p, aps: aps + #","relevance-score":0.8}"#) != nil)
-        #expect(decode(p, aps: aps + #","relevance-score":2}"#) != nil)  // an integer is an integer
+        #expect(decode(p, aps: aps + #","relevance-score":1}"#) != nil && decode(p, aps: aps + #","relevance-score":2}"#) == nil)
         #expect(decode(p, aps: aps + #","relevance-score":1.5}"#) == nil && decode(p, aps: aps + #","relevance-score":-1}"#) == nil)
         #expect(decode(#"{"k":"c","r":"x","s":1,"rs":0,"relevance-score":0.5}"#) == nil)
     }

@@ -30,6 +30,10 @@ public enum Wire {
         switch v {
         case .object(let members): for m in members { try checkNumbers(m.value, path: path + [m.name]) }
         case .array(let items): for i in items { try checkNumbers(i, path: path + ["[]"]) }
+        case .int(let score) where path == ["aps", "relevance-score"]:
+            guard score <= 1 else {
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "relevance-score outside 0 to 1 (wire §13)"))
+            }
         case .otherNumber(let text):
             if path == ["aps", "relevance-score"], let score = Double(text), (0...1).contains(score) { return }
             throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "number \(text) outside 0 to 2^53 - 1 (wire §3)"))

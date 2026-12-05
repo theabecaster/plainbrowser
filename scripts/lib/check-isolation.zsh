@@ -127,7 +127,7 @@ typeset -A allowed=(
   # only through MessagesNotifications (which does nothing in an isolated run) and the Notification
   # Service Extension's presenter (which no test launches, and which donates nothing in one).
   'UNUserNotificationCenter\.current\(\)' 'Messages/Notifications/MessagesNotifications.swift|Messages/Notifications/NotificationPresenter.swift'
-  'registerForRemoteNotifications\(' 'Plain/AppDelegate.swift|Plain/SceneDelegate.swift'
+  'registerForRemoteNotifications\(' 'Plain/MessagesPushWiring.swift'
   # Profiles: each profile's website data store, and its history database, through the isolated run.
   'WKWebsiteDataStore\(forIdentifier|WKWebsiteDataStore\.remove\(forIdentifier|DataStoreIdentifiers' 'WebEngine/AppWebsiteData.swift'
   'ProfileDataLocation\(directory:' 'Plain/SceneDelegate.swift|ShellUI/BrowserSession.swift'

@@ -196,6 +196,7 @@ import Testing
         #expect(await w.decide(w.push(good, k: "m", conversation: w.group)) == .show(.generic))
         // No envelope and the fetch fails.
         #expect(await w.decide(w.push(nil, k: "m", conversation: w.dm, f: 18)) == .show(.generic))
+        #expect(QueueRowFetch.clientHeader().hasPrefix("ios/") && QueueRowFetch.clientHeader().hasSuffix("/1"))
         // A blocked sender.
         let blocked = try World(anaBlocked: true)
         #expect(await blocked.decide(blocked.push(try blocked.seal(Self.text("x"), from: blocked.ana, in: blocked.dm), k: "m", conversation: blocked.dm)) == .show(.generic))
@@ -244,7 +245,7 @@ import Testing
             Issue.record("expected a rebuilt row")
             return
         }
-        #expect(rebuilt.body == "Ana: before" && !rebuilt.sound && rebuilt.passive)
+        #expect(rebuilt.body == "Ana: before" && !rebuilt.sound && rebuilt.passive && rebuilt.shownSeq == 41)
         #expect(await w.decide(w.push(try unsend(previousBy: w.ben, seq: 41), k: "x", conversation: w.dm, rs: 40)) == .unsend(thread: ref, seq: 42, rebuild: nil))
         #expect(await w.decide(w.push(try unsend(previousBy: w.ana, seq: 40), k: "x", conversation: w.dm, rs: 40)) == .unsend(thread: ref, seq: 42, rebuild: nil))
         // A forged unsend changes nothing.
@@ -333,6 +334,11 @@ import Testing
         // Save for Later stays for the composer, and expires after 7 days.
         #expect(store.saved(nowMs: Self.now + 1).map(\.content) == [content])
         #expect(store.saved(nowMs: Self.now + 8 * MessagesRules.dayMs).isEmpty)
+
+        // A record over 30 days old is dropped, not sent.
+        try store.publish(HandoffRecord(clientID: .random(), generation: 3, conversationID: w.dm, content: content, createdAt: Self.now))
+        #expect(await store.importAll(generation: 3, nowMs: Self.now + 31 * MessagesRules.dayMs) { await seen.add($0); return true } == 0)
+        #expect(store.waitingCount == 0)
     }
 
     @Test func shareSessionWritesOneRecordPerRecipientAndStopsWhenSignedOut() throws {
@@ -349,7 +355,12 @@ import Testing
         try session.send(.init(url: URL(string: "https://example.com"), text: nil), to: targets)
         #expect(HandoffStore(files: w.files).waitingCount == 2)
 
-        try MessagesSessionFile(signedIn: false, generation: 4, accountID: nil, deviceID: nil).write(to: w.files.session)
+        // Another sign-in while the sheet is open: picks made under the old session are refused.
+        try MessagesSessionFile(signedIn: true, generation: 5, accountID: w.ana.id, deviceID: w.ana.device).write(to: w.files.session)
+        #expect(throws: (any Error).self) { try session.send(.init(url: nil, text: "x"), to: targets) }
+        #expect(HandoffStore(files: w.files).waitingCount == 2)
+
+        try MessagesSessionFile(signedIn: false, generation: 6, accountID: nil, deviceID: nil).write(to: w.files.session)
         #expect(session.state() == .signedOut)
         #expect(throws: (any Error).self) { try session.send(.init(url: nil, text: "x"), to: targets) }
         try session.saveForLater(.init(url: nil, text: "x"))

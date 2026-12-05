@@ -64,6 +64,8 @@ public struct NotificationPlan: Equatable, Sendable {
     public var group: Group?
     public var mentionsMe = false
     public var replyToMe = false
+    /// A row rebuilt after an unsend shows another message than its push named: that message's seq.
+    public var shownSeq: UInt64?
 
     public static let generic = NotificationPlan(
         title: NotificationChoices.genericTitle, body: NotificationChoices.genericBody, subtitle: nil, sound: false, passive: true
@@ -132,6 +134,7 @@ public enum NotificationComposer {
         )
         plan.conversation = id
         plan.sender = sender
+        plan.shownSeq = previous.seq
         return plan
     }
 

@@ -202,7 +202,9 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     private func load() async {
         if let input { content = input } else { content = await SharedInput.read(extensionContext?.inputItems ?? []) }
         preview.show(content)
-        let state = source?.state() ?? .signedOut
+        // The snapshot is read and verified off the main thread.
+        let source = source
+        let state = await Task.detached(priority: .userInitiated) { source?.state() ?? .signedOut }.value
         switch state {
         case .signedOut:
             phase = .signedOut
@@ -226,7 +228,8 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         table.isHidden = phase != .ready || targets.isEmpty || empty
         sendButton.isHidden = table.isHidden
         sendButton.configuration?.title = ShareTargets.sendTitle(picked)
-        sendButton.isEnabled = !picked.isEmpty
+        sendButton.isEnabled = !picked.isEmpty && !sending
+        table.allowsSelection = !sending
         sendButton.accessibilityLabel = picked.count > 1
             ? "Send separately to " + ListFormatter.localizedString(byJoining: picked.map(\.title))
             : nil
@@ -254,7 +257,7 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     private func cancel() { close(false) }
 
     func send() {
-        guard let source, !picked.isEmpty else { return }
+        guard let source, !picked.isEmpty, !sending else { return }
         let interval = Signposts.signposter.beginInterval(Signposts.messagesShareSend)
         var message = content
         let typed = (note.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -263,20 +266,41 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         } else if !typed.isEmpty {
             message.text = typed + "\n" + (content.text ?? "")
         }
-        do {
-            try source.send(message, to: picked)
+        // The records are written and synced off the main thread; Send is off meanwhile, so a
+        // second tap sends nothing twice.
+        sending = true
+        render()
+        let targets = picked
+        let outgoing = message
+        sendTask = Task { [weak self] in
+            let sent = await Task.detached(priority: .userInitiated) { (try? source.send(outgoing, to: targets)) != nil }.value
             Signposts.signposter.endInterval(Signposts.messagesShareSend, interval)
-            finish(symbol: "checkmark.circle.fill", text: "Sends when you open Plain")
-        } catch {
-            Signposts.signposter.endInterval(Signposts.messagesShareSend, interval)
-            phase = .signedOut
-            render()
+            guard let self else { return }
+            self.sending = false
+            if sent {
+                self.finish(symbol: "checkmark.circle.fill", text: "Sends when you open Plain")
+            } else {
+                // The session ended while the sheet was open.
+                self.picked = []
+                self.phase = .signedOut
+                self.render()
+            }
         }
     }
 
+    /// The send in flight, for a test to wait on.
+    private(set) var sendTask: Task<Void, Never>?
+    private var sending = false
+
     private func saveForLater() {
-        guard let source, (try? source.saveForLater(content)) != nil else { return }
-        finish(symbol: "tray.and.arrow.down.fill", text: "Saved for later")
+        guard let source, !sending else { return }
+        sending = true
+        let content = content
+        sendTask = Task { [weak self] in
+            let saved = await Task.detached(priority: .userInitiated) { (try? source.saveForLater(content)) != nil }.value
+            self?.sending = false
+            if saved { self?.finish(symbol: "tray.and.arrow.down.fill", text: "Saved for later") }
+        }
     }
 
     /// Says what happened, once, and closes. It never promises a delivery time.

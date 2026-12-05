@@ -83,7 +83,7 @@ public struct HandoffRecord: Equatable, Sendable {
 
 /// The `Handoff/` folder: the Share extension's writes and the app's import.
 public struct HandoffStore: Sendable {
-    public enum Failure: Error { case io(Int32), locked }
+    public enum Failure: Error { case io(Int32), sessionChanged }
 
     static let recordName = "record.json"
     static let lockName = "lock"
@@ -93,6 +93,8 @@ public struct HandoffStore: Sendable {
     /// mid-write) after 1 hour (S6.22).
     static let savedLifeMs: UInt64 = 7 * MessagesRules.dayMs
     static let tmpLifeMs: UInt64 = MessagesRules.hourMs
+    /// An unsent item expires when its client id is 30 days old (protocol §14 rule 6).
+    static let recordLifeMs: UInt64 = MessagesRules.submitMaxAgeMs
 
     public let directory: URL
 
@@ -138,7 +140,8 @@ public struct HandoffStore: Sendable {
 
     /// Imports every record whose lock can be taken (S6.21). `commit` puts one record in the
     /// outbox and returns true once that is durable; only then is the record deleted. Records of
-    /// another generation are deleted unread; a record that does not parse is deleted. Old `.tmp-`
+    /// another generation are deleted unread; a record that does not parse or is over 30 days old
+    /// is deleted. Old `.tmp-`
     /// folders and expired saved records go too. Returns the number imported.
     @discardableResult
     public func importAll(generation: UInt64, nowMs: UInt64, commit: @Sendable (HandoffRecord) async -> Bool) async -> Int {
@@ -160,7 +163,8 @@ public struct HandoffStore: Sendable {
             guard let lock = Lock(folder.appending(path: Self.lockName)) else { continue }
             defer { lock.release() }
             guard let data = try? Data(contentsOf: folder.appending(path: Self.recordName)), let record = HandoffRecord.parse(data),
-                  record.clientID.uuidString == name, record.generation == generation
+                  record.clientID.uuidString == name, record.generation == generation,
+                  nowMs < record.createdAt + Self.recordLifeMs
             else {
                 try? fm.removeItem(at: folder)
                 continue
@@ -235,6 +239,9 @@ public struct ShareTarget: Identifiable, Equatable, Sendable {
     public var isGroup: Bool
     /// What the search field matches, lowercased.
     var haystack: String
+    /// The session the target was listed under. `ShareSession.send` refuses a target of another
+    /// session: a pick made for one account is never sent by the next one to sign in.
+    var session: MessagesSessionFile?
 
     public init(id: ID16, title: String, detail: String, avatar: String?, isGroup: Bool, haystack: String? = nil) {
         self.id = id
@@ -312,14 +319,21 @@ public struct ShareSession: Sendable {
         guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn,
               let snapshot = environment.files.snapshot(secrets: secrets, session: session)
         else { return .signedOut }
-        return .ready(ShareTargets.all(snapshot))
+        return .ready(ShareTargets.all(snapshot).map { target in
+            var target = target
+            target.session = session
+            return target
+        })
     }
 
     /// One record per recipient, each durable before this returns; then the app is told. Several
     /// picks are separate sends and never make a group. Throws when the session ended meanwhile.
     public func send(_ content: HandoffRecord.Content, to targets: [ShareTarget]) throws {
         // Read again right before writing (protocol §14 "Generations and invalidation").
-        guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn else { throw HandoffStore.Failure.locked }
+        // The picks were made under one session; a sign-out or another account since then ends them.
+        guard let session = MessagesSessionFile.read(environment.files.session), session.signedIn,
+              targets.allSatisfy({ $0.session == session })
+        else { throw HandoffStore.Failure.sessionChanged }
         let store = HandoffStore(files: environment.files)
         let now = UInt64(max(0, Date().timeIntervalSince1970 * 1000))
         for target in targets {
@@ -343,26 +357,48 @@ public enum DarwinNotification {
     }
 }
 
+/// The app's outbox, as the importer needs it (S6.21 step 3). The engine implements it; until it
+/// does, `MessagesService` stands in through its composer path (`ServiceHandoffOutbox`).
+public protocol HandoffOutbox: Sendable {
+    /// Puts the record's message in the outbox under the record's own client id. True once it is
+    /// durable there, or when a message or replay record with that id already exists (the record
+    /// is consumed). False keeps the record for the next pass: the conversation is not known yet,
+    /// or the write failed.
+    func enqueueHandoff(clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date) async -> Bool
+}
+
+/// The stand-in: `MessagesService.send`, which makes its own id and returns before the outbox
+/// row is durable. So until the engine takes the record's id (docs/decisions.md, "Messages:
+/// extensions"), a crash in the instant between the send and the record's deletion can send a
+/// share twice, and one before the outbox commit can lose it.
+struct ServiceHandoffOutbox: HandoffOutbox {
+    let service: MessagesService
+
+    func enqueueHandoff(clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date) async -> Bool {
+        await MainActor.run {
+            // A conversation this device does not list (yet): keep the record.
+            guard service.conversations.contains(where: { $0.id == conversationID }) else { return false }
+            service.send(message, in: conversationID)
+            return true
+        }
+    }
+}
+
 extension MessagesService {
     /// Imports the Share extension's records into the outbox (S6.21). Call at launch once
     /// Messages is ready, at each foreground, and on `handoffNotification`.
     @discardableResult
-    public func importHandoff(environment: MessagesSharedEnvironment) async -> Int {
+    public func importHandoff(environment: MessagesSharedEnvironment, outbox: (any HandoffOutbox)? = nil) async -> Int {
         guard case .ready = account, let session = MessagesSessionFile.read(environment.files.session), session.signedIn else { return 0 }
-        let known = Set(conversations.map(\.id))
+        let outbox: any HandoffOutbox = outbox ?? ServiceHandoffOutbox(service: self)
         return await HandoffStore(files: environment.files).importAll(
             generation: session.generation, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000))
-        ) { [weak self] record in
-            let conversation = record.conversationID.uuidString
-            // A conversation that is gone meanwhile: the record has nowhere to go and is dropped.
-            guard known.contains(conversation) else { return true }
+        ) { record in
             let card = record.content.url.map { MessageCard(url: $0, title: record.content.title) }
-            let message = OutgoingMessage(text: record.content.text ?? "", card: card)
-            return await MainActor.run {
-                guard let self else { return false }
-                self.send(message, in: conversation)
-                return true
-            }
+            return await outbox.enqueueHandoff(
+                clientID: record.clientID.uuidString, message: OutgoingMessage(text: record.content.text ?? "", card: card),
+                conversationID: record.conversationID.uuidString, createdAt: Date(timeIntervalSince1970: Double(record.createdAt) / 1000)
+            )
         }
     }
 }

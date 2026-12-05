@@ -52,25 +52,29 @@ public struct NotificationProcessor: Sendable {
         let filtered = info.k == .clear || info.k == .unsend
         let failure: NotificationDecision = filtered ? .nothing : .show(.generic)
 
+        // The envelope first: in the push, or one fetch of its own queue row. The trust state is
+        // read after the fetch, so a block, a revocation or a mute published while the network
+        // was slow is what the push is judged by.
+        var envelope: (prekeyID: ID16, sealed: SealedEnvelope)?
+        if info.k != .clear {
+            if let inline = try? info.envelope() {
+                envelope = inline
+            } else if let q = info.f, let row = await fetch(q), let id = try? row.prekey(), let s = try? row.sealed() {
+                envelope = (id, s)
+            } else {
+                return failure
+            }
+        }
+
         guard let session = MessagesSessionFile.read(files.session), let snapshot = files.snapshot(secrets: secrets, session: session),
               let pushSecret = try? secrets.read(.pushSecret)
         else { return failure }
 
-        if info.k == .clear {
-            // No envelope: the conversation is the one whose ref, recomputed here, equals `r`.
+        guard let (prekeyID, sealed) = envelope else {
+            // A clear push has no envelope: the conversation is the one whose ref, recomputed
+            // here, equals `r`.
             guard NSEOpening.conversation(forRef: info.r, snapshot: snapshot, pushSecret: pushSecret) != nil else { return .nothing }
             return .clear(thread: info.r, through: info.rs)
-        }
-
-        // The envelope: in the push, or one fetch of its own queue row.
-        let prekeyID: ID16
-        let sealed: SealedEnvelope
-        if let inline = try? info.envelope() {
-            (prekeyID, sealed) = inline
-        } else if let q = info.f, let row = await fetch(q), let id = try? row.prekey(), let s = try? row.sealed() {
-            (prekeyID, sealed) = (id, s)
-        } else {
-            return failure
         }
         let kind: NSEOpening.PushKind = switch info.k {
         case .messages: .messages
@@ -99,13 +103,22 @@ public struct NotificationProcessor: Sendable {
 /// The extension's one network call: `GET /v1/queue/rows/{q}` with the shared session token
 /// (wire §6). It never acknowledges and never retries.
 public enum QueueRowFetch {
+    /// `Plain-Client` (wire §3): `ios/<CFBundleVersion>/<protocol version>`. The extension's
+    /// build number is the app's (project.yml sets it for every target).
+    public static func clientHeader(bundle: Bundle = .main) -> String {
+        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+        return "ios/\(build)/\(MessagesRules.protocolVersion)"
+    }
+
     public static func live(api: URL, secrets: any SecretStore, session: URLSession = .shared) -> NotificationProcessor.Fetch {
-        { q in
+        let client = clientHeader()
+        return { q in
             guard let token = try? secrets.read(.session) else { return nil }
             var request = URLRequest(url: api.appending(path: "v1/queue/rows/\(q)"))
             request.timeoutInterval = NotificationChoices.fetchTimeout
             request.cachePolicy = .reloadIgnoringLocalCacheData
             request.setValue("Bearer " + Base64URL.encode(token), forHTTPHeaderField: "Authorization")
+            request.setValue(client, forHTTPHeaderField: "Plain-Client")
             guard let (data, response) = try? await session.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200
             else { return nil }

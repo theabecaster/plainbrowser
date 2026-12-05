@@ -23,7 +23,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private let service: MessagesService
     private let secrets: (any SecretStore)?
     private let environment: MessagesSharedEnvironment?
+    private let outbox: (any HandoffOutbox)?
     private var importing = false
+    private var activeObserver: (any NSObjectProtocol)?
     private let registerForRemote: @MainActor () -> Void
     private let open: @MainActor (_ conversationID: String) -> Void
     private var center: UNUserNotificationCenter { .current() }
@@ -37,15 +39,18 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     ///     fixtures run, which then clears nothing.
     ///   - environment: the App Group and its names, for the Share extension's records; nil in a
     ///     fixtures run, which then imports nothing.
+    ///   - outbox: the engine's outbox for the Share extension's records; nil sends them through
+    ///     `MessagesService.send` (see `ServiceHandoffOutbox`).
     ///   - registerForRemote: `UIApplication.shared.registerForRemoteNotifications()`.
     ///   - open: shows a conversation (a tap on its notification).
     @discardableResult
     public static func install(
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
+        outbox: (any HandoffOutbox)? = nil,
         registerForRemote: @escaping @MainActor () -> Void, open: @escaping @MainActor (_ conversationID: String) -> Void
     ) -> MessagesNotifications {
         let n = MessagesNotifications(
-            service: service, secrets: secrets, environment: environment, registerForRemote: registerForRemote, open: open
+            service: service, secrets: secrets, environment: environment, outbox: outbox, registerForRemote: registerForRemote, open: open
         )
         current = n
         // An isolated test run never asks for permission, registers a token, or touches the
@@ -56,16 +61,23 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         n.token = earlyToken
         n.observe()
         n.watchHandoff()
+        // By name: this engine target does not import UIKit.
+        n.activeObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("UIApplicationDidBecomeActiveNotification"), object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in MessagesNotifications.current?.appBecameActive() }
+        }
         return n
     }
 
     private init(
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
-        registerForRemote: @escaping @MainActor () -> Void, open: @escaping @MainActor (String) -> Void
+        outbox: (any HandoffOutbox)?, registerForRemote: @escaping @MainActor () -> Void, open: @escaping @MainActor (String) -> Void
     ) {
         self.service = service
         self.secrets = secrets
         self.environment = environment
+        self.outbox = outbox
         self.registerForRemote = registerForRemote
         self.open = open
     }
@@ -100,7 +112,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         guard let environment, !importing, case .ready = service.account else { return }
         importing = true
         Task {
-            await service.importHandoff(environment: environment)
+            await service.importHandoff(environment: environment, outbox: outbox)
             importing = false
         }
     }
@@ -169,8 +181,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
     }
 
-    /// Call when Plain becomes active: a permission granted in Settings meanwhile gets its token,
-    /// and what the Share extension queued goes to the outbox.
+    /// Plain became active (observed here; nothing needs to call it): a permission granted in
+    /// Settings meanwhile gets its token, and what the Share extension queued goes to the outbox.
     public func appBecameActive() {
         guard !TestIsolation.isActive else { return }
         registerIfAuthorized()
@@ -197,12 +209,16 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// device). The thread of a row is the conversation's push ref, recomputed here.
     private func clear(conversations ids: [String]) {
         guard let secrets, !ids.isEmpty else { return }
+        // Only rows delivered before the read: one that arrives while this runs is a newer,
+        // unread message and stays.
+        let readAt = Date()
         Task.detached(priority: .utility) {
             let center = UNUserNotificationCenter.current()
             guard let secret = try? secrets.read(.pushSecret) else { return }
             let threads = Set(ids.compactMap(ID16.init(uuidString:)).map { PushRef.ref(pushSecret: secret, conversation: $0) })
             let delivered = await center.deliveredNotifications()
-            let gone = delivered.filter { threads.contains($0.request.content.threadIdentifier) }.map(\.request.identifier)
+            let gone = delivered.filter { threads.contains($0.request.content.threadIdentifier) && $0.date <= readAt }
+                .map(\.request.identifier)
             if !gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: gone) }
         }
     }

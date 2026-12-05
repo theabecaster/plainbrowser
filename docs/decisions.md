@@ -7634,9 +7634,18 @@ wrappers over `Packages/PlainKit/Sources/Messages/Notifications/`. Specs:
   video come with media messages. A link is sent as a card of only its address (and the title
   the sharing app gave), which the app completes; the extension loads nothing.
 - **Signed out:** "Sign in to Messages in Plain first." with Save for Later (S6.22, 7 days).
-- **Import is at-least-once until the engine takes the client id:** `MessagesService.send` makes
-  its own id, so a crash between the send and the record's deletion could send twice. The fix is
-  one seam call that takes the record's client id (asked of msg-core).
+- **Import goes through `HandoffOutbox`**, one call that takes the record's own client id and
+  answers once the outbox row is durable (or the id is already known). The engine is to
+  implement it (asked of msg-core); until then `ServiceHandoffOutbox` stands in through
+  `MessagesService.send`, which makes its own id and returns before the row is durable. With
+  the stand-in a crash in the instant between the send and the record's deletion can send a
+  share twice, and one before the outbox commit can lose it. A record whose conversation this
+  device does not list is kept for the next pass and dropped at 30 days (protocol §14 rule 6).
+- **Picks belong to a session:** each listed conversation carries the session it was read under
+  (generation, account, device), and Send refuses a pick of another one, so a sign-out and
+  another sign-in while the sheet is open sends nothing.
+- **The trust state is read after the extension's fetch,** so a block, a revocation or a mute
+  published while the network was slow decides what shows.
 - Fixed values: `NotificationChoices`, `ShareChoices`, `ShareTargets.recentsLimit`,
   `HandoffStore`'s lifetimes, each with its reason in place.
 

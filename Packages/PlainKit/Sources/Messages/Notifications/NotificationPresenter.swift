@@ -104,6 +104,14 @@ public enum NotificationPresenter {
         if let conversation = plan.conversation {
             c.userInfo[NotificationChoices.conversationKey] = conversation.uuidString
         }
+        // A rebuilt row says which message it now shows, so a later read or unsend finds it.
+        if let seq = plan.shownSeq, var p = c.userInfo["p"] as? [String: Any] {
+            p["s"] = seq
+            p["k"] = Wire.PushPayload.Kind.messages.rawValue
+            p["n"] = 1
+            p["w"] = 0
+            c.userInfo["p"] = p
+        }
         guard let sender = plan.sender else { return c }
 
         // A communication notification (§7): the sender's name and avatar, a group's name and

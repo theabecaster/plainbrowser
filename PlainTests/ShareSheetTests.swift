@@ -96,6 +96,8 @@ final class ShareSheetTests: XCTestCase {
         capture("share-picked")
 
         sheet.send()
+        sheet.send() // a second tap while the first is being written sends nothing more
+        await sheet.sendTask?.value
         XCTAssertEqual(source.sent.count, 1)
         XCTAssertEqual(source.sent.first?.0, Self.link)
         XCTAssertEqual(source.sent.first?.1.map(\.title), ["Ana Morales", "Leo"])

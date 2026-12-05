@@ -1,6 +1,6 @@
 # Sharing Plain with friends who don't have it
 
-Status: research and plan, draft 3 (2026-12-04), branch `msg-phone`. Docs only: no app or
+Status: research and plan, draft 4 (2026-12-04), branch `msg-phone`. Docs only: no app or
 server code. The lead updates the specs after the owner sees this.
 
 Owner, 2026-12-04: "keep the account creation simple, just add a new [way] that is elegant and
@@ -296,7 +296,7 @@ HTTP logs can hold one.
 | 1 | Ana taps Invite a Friend and sends the link to Ben. Ben sees Plain's card, "An invite to Messages." |
 | 2 | Ben taps it, without Plain. Safari shows `/join`: "You're invited to Plain.", Get Plain, "Then come back here and tap Open in Plain.", Open in Plain |
 | 3 | Get Plain, then `/get/go`, then TestFlight: install TestFlight, then Plain (Apple's own two steps). Nothing passes through the install |
-| 4a | Ben comes back to the invite (the thread or the Safari tab) and taps Open in Plain. `plainbrowser://join#<code>` opens Plain, which stores the **pending invite** (below) and calls the invite preview once (wire §11). `valid`: the intro's Messages step (or, after the intro, the Passport screen the chip opens) shows "@ana invited you." in place of "For friends who use Plain." `used` or `expired`: it shows "This invite was already used." or "This invite has expired." (placement §5's wording), and the pending invite is deleted. Preview unreachable: the normal line, and the code is still tried at sign-up |
+| 4a | Ben comes back to the invite (the thread or the Safari tab) and taps Open in Plain. `plainbrowser://join#<code>` opens Plain, which stores the **pending invite** (below) and calls the invite preview once (`POST /v1/invites/preview`, the code in the JSON body, section 6). `valid`: the intro's Messages step (or, after the intro, the Passport screen the chip opens) shows "@ana invited you." in place of "For friends who use Plain." `used` or `expired`: it shows "This invite was already used." or "This invite has expired." (placement §5's wording), and the pending invite is deleted. Preview unreachable: the normal line, and the code is still tried at sign-up |
 | 4b | Ben opened Plain from the home screen instead. The intro runs unchanged. Whenever Messages needs an invite (auth §6.3, `invite_required`), the field's placeholder reads "Invite link or code". Its system **Paste** control (`UIPasteControl`, no prompt) accepts the whole link or the code. From a link, the app takes the code from the fragment only if the host is this build's own web host (`plainbrowser.com`, or `dev.plainbrowser.com` in Plain Dev) or the scheme is this build's. Anything else is refused with no request |
 | 5 | Continue with Apple or Use a Passkey. The pending code goes with the sign-up (Apple: `POST /auth/signup` with the ticket; passkey: `register/begin`'s `invite_code`). The tap is the consent auth §6.3 asks for |
 | 6 | Handle, print, enrollment. Then Done lands in Messages on a new-message composer addressed to @ana: empty, the keyboard down. Nothing reaches the server until Ben sends |
@@ -335,7 +335,12 @@ The item holds the code, a random generation id and the arrival time.
 - The 7 days after arrival are an upper
   bound, since a code lives 7 days from minting (moderation §8). The server refuses an expired
   code anyway.
-- It leaves the device only in the preview call and the sign-up call.
+- It leaves the device only in the preview call and the sign-up call, both with the code in a
+  JSON body that is never logged (operations 9.4), never in a URL.
+- **Sign-up fences the preview.** When a sign-up starts, any preview still in flight is ignored
+  when it answers. The sign-up's own result (its attempt id and account) drives the screens,
+  whatever happened to the pending item meanwhile. So a late `used` (the code this sign-up just
+  redeemed) cannot undo a successful sign-up.
 - Plain Dev and Plain are separate apps with separate Keychain groups and schemes, and each
   environment's pages emit its own scheme (4.3), so dev and prod codes never mix.
 
@@ -349,7 +354,7 @@ cannot join during the alpha. Nothing guesses.
 | Plan `messages.md` | §4 Discovery: add Settings → About → Share Plain (`/get`) and Messages' Invite a Friend (alpha). §7 Finding friends: Invite a Friend in the alpha, Share My Link after. §9: the web routes set no cookies, and an invite code never reaches the server outside the sign-up and preview calls |
 | Placement `messages-placement.md` | §5: Invite a Friend (sheet and picker, states), the Keychain pending invite (replaces "kept in memory" for invites), the early used or expired lines, landing in the inviter's conversation, the invite field's paste. §9: the string and motion rows of section 7. §10: "no share prompts" |
 | Auth `messages-auth.md` | §3: the apex serves the web routes, and `api.` serves `/v1` and `/ops` only; pages emit the environment's scheme; the invite link is `https://plainbrowser.com/join#<code>` and `plainbrowser://join#<code>` (was `/join/<code>`). §6.3: the field accepts the link or the code. §9.1: `inviter` in the creating `SignedIn` only |
-| Wire `messages-api.md` | §11: the `url` uses the fragment form; `GET /v1/invites` adds `mint` (section 2 here). `POST /v1/invites` is already `idem`; confirm a replay answers the same code |
+| Wire `messages-api.md` | §11: the `url` uses the fragment form; `GET /v1/invites/{code}/preview` becomes `POST /v1/invites/preview` with `{"code"}` in the body, so no invite code is ever in a request line (same answers and attempt counting); `GET /v1/invites` adds `mint` (section 2 here). `POST /v1/invites` is already `idem`; confirm a replay answers the same code |
 | Moderation `messages-moderation.md` | §8: revoked codes count toward "3 minted in any 7 days" (state it). §11: `/support` is on the apex |
 | Operations `messages-operations.md` | §9.2: `plain-server status` shows `get_url`. §11: `GET_PLAIN_URL`, `GET_PLAIN_AUTO`, and the web routes' per-process bucket |
 | Protocol, storage | None |
@@ -402,10 +407,7 @@ the step drawn), `inviteLanding` (Done to the inviter's conversation drawn).
   `POST` gives 405.
 - G2 `/get/go`: 302 to the target, `no-store`. Change the config and restart: the next request
   goes to the new target while `/get`'s bytes are unchanged.
-- G3 Target validation: http, another host, a port, userinfo, a fragment, a space or CR/LF,
-  513 bytes, `javascript:`, an IDN look-alike host. Each is refused. The service starts, `/get`
-  shows "Plain isn't available yet." with no refresh and no link, `/get/go` gives 302 to `/get`,
-  and one `get_url_invalid` line is logged.
+- G3 Target validation: http, another host, a port, userinfo, a fragment, a space or CR/LF, 513 bytes, `javascript:`, an IDN look-alike host. Each is refused. The service starts, `/get` shows "Plain isn't available yet." with no refresh and no link, `/get/go` answers 200 with the same page and `no-store` (never a redirect), and one `get_url_invalid` line is logged.
 - G4 `GET_PLAIN_AUTO=0`: no refresh line, and the link to `/get/go` stays.
 - G5 Host routing: the web routes on `api.` give 404, `/v1/…` on the apex gives 404, an unknown
   `Host` gives 421.
@@ -416,7 +418,8 @@ the step drawn), `inviteLanding` (Done to the inviter's conversation drawn).
 - G7 `/@<handle>`: a handle failing rules 1 to 3 gives 404. A valid one is rendered escaped. The
   script carries `k` only when it is 22 base64url characters. No database query happens (a
   database that fails every query still gets 200).
-- G8 Sentinel: requests with a sentinel in the path, query, fragment-like text and `Referer`.
+- G8 Sentinel: requests with a sentinel in the path, query, fragment-like text and `Referer`,
+  and a preview `POST` with a sentinel code in its body.
   The sentinel appears in no log line.
 - G9 Rate bucket: request 121 in a minute from one address gives 429, and another address is
   unaffected.
@@ -439,7 +442,7 @@ the step drawn), `inviteLanding` (Done to the inviter's conversation drawn).
   for another attempt, touches no storage. A Plain Dev build refuses a pasted prod link. The
   item survives a relaunch.
 - A3 Mint (scripted server): a disabled control during the mint; a replay after a dropped answer
-  uses the same key; a 10 s timeout shows the line and keeps the key; closing the sheet mid-mint
+  uses the same key; a 10 s timeout shows the line and drops the key, and the next tap mints with a new one; closing the sheet mid-mint
   presents nothing and the next tap shares the stored code; a cancelled share keeps the code
   and the next tap reuses it with no `POST`; a completed share clears it.
 - A4 (UI, `-PlainTestMessages`) About → Share Plain presents the sheet with one URL item. The
@@ -447,7 +450,8 @@ the step drawn), `inviteLanding` (Done to the inviter's conversation drawn).
   only after a successful search with no match.
 - A5 (UI) Scheme with the intro up: "@ana invited you."; with a `used` preview, the used line;
   sign-up sends the code; Done lands in a composer to @ana and no DM exists until Send. With
-  `SignedIn` lost, the list.
+  `SignedIn` lost, the list. A preview answering `used` after the sign-up started changes
+  nothing on screen.
 - A6 Paste in the invite field: a full link, a code with dashes, and junk (refused with no
   request).
 - Matrix: `matrix.sh --quick` on About (`se`, `17`, `duo-inner`, `ipad-mini`) and on the Add a
@@ -466,7 +470,7 @@ the step drawn), `inviteLanding` (Done to the inviter's conversation drawn).
 
 | Case | Behavior |
 |---|---|
-| Mint offline, 5xx or 10 s | No sheet. The footer names the cause. The key is kept, and the next tap retries it |
+| Mint offline, 5xx or 10 s | No sheet. The footer names the cause. The key is dropped (section 3, step 4), and the next tap mints with a new key |
 | Mint `invite_limit` (raced past the cached value) | The control re-reads `GET /v1/invites` and shows its state |
 | Stored unshared code no longer `valid` (used by someone it reached, expired, revoked) | Dropped, and the tap mints |
 | `plainbrowser://join` with a malformed fragment | Ignored. Nothing is stored, and Plain opens normally |
@@ -526,3 +530,10 @@ None. Two choices are made here that the owner may revisit cheaply:
     build.
   - `/ops` stays on the API host.
   - `/get/go` with no target answers the unavailable page itself.
+- Codex round 3 (the last), 2026-12-04: 3 blocking, 0 polish. All taken:
+  - Tests G3 and A3 and section 9 now match draft 3 (no redirect when the target is unset; the
+    mint key is dropped at the timeout).
+  - Sign-up fences any preview still in flight.
+  - The invite preview moves to a `POST` body, so no code is ever in a request line.
+
+  These three fixes were not reviewed again.

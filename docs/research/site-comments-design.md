@@ -175,3 +175,5 @@ Codex, 2026-12-04. Findings fixed in this branch unless marked.
 
 Release: `xcodebuild -configuration Release` for the simulator builds; the app's binaries hold
 no `SiteComment`, `PlainDesign` or `DesignPrototypes` symbol and none of the prototype's strings.
+
+**Owner design picks (2026-12-05):** "Public. Not affiliated with this site." scrolls away with the list. Reply stays quiet on the action line. Both are as built.

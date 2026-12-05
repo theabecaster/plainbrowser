@@ -15,7 +15,9 @@ import UIKit
 /// - `-PlainDesign card`: the comment card as a Messages chat shows it.
 /// - `-PlainDesign row`: only the page sheet's row.
 /// - `-PlainDesignHost <host>`: the host the row and the sheet name (default: the page's).
-/// - `-PlainDesignDelay <s>`: the wait before the state shows (default 1: the page has loaded).
+/// - `-PlainDesignDelay <s>`: the wait before the state shows (default 1).
+/// - `-PlainDesignTintHold <s>`: how long a shared comment keeps its tint (a still capture).
+/// - `-PlainDesignAfterLoad`: the wait starts once the tab on screen has loaded a page.
 /// - `-PlainDesignPlay <motion>` with `-PlainDesignPlayAfter <s>` (default 2.5): runs one motion
 ///   on the open thread, for frame strips (`SiteCommentsDesign.play`).
 enum DesignPrototypes {
@@ -47,7 +49,16 @@ extension BrowserViewController {
         view.addGestureRecognizer(press)
         let request = DesignPrototypes.request ?? "comments"
         let delay = DesignPrototypes.seconds(after: "-PlainDesignDelay", default: 1)
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+        let waitsForPage = ProcessInfo.processInfo.arguments.contains("-PlainDesignAfterLoad")
+        Task { [weak self] in
+            // Over a page: once one has loaded (a capture run types its address after launch).
+            let deadline = ContinuousClock.now + .seconds(60)
+            while waitsForPage, ContinuousClock.now < deadline {
+                guard let self else { return }
+                if let tab = self.currentTab, tab.url != nil, !tab.isLoading { break }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            try? await Task.sleep(for: .seconds(delay))
             guard let self else { return }
             if request == "row" {
                 // Only the page sheet's row: nothing shows by itself.
@@ -107,7 +118,8 @@ extension BrowserViewController {
     func showSiteCommentsDesign(_ scenario: SiteCommentsDesignScenario) {
         guard presentedViewController == nil else { return }
         if isEditingAddress { endAddressEditing() }
-        let model = SiteCommentsDesign.model(for: scenario, host: designHost)
+        let hold = DesignPrototypes.value(after: "-PlainDesignTintHold").flatMap(Double.init).map { Duration.seconds($0) }
+        let model = SiteCommentsDesign.model(for: scenario, host: designHost, tintHold: hold ?? SiteCommentsChoices.sharedTintHold)
         weak var sheet: UISheetPresentationController?
         let host = UIHostingController(rootView: SiteCommentsView(model: model) {
             // Writing wants the room: the field's focus moves a phone's sheet to large.
@@ -116,11 +128,15 @@ extension BrowserViewController {
         host.modalPresentationStyle = .formSheet
         host.view.accessibilityIdentifier = "siteCommentsSheet"
         if let presentation = host.sheetPresentationController {
-            presentation.detents = [.medium(), .large()]
-            let height = view.window?.bounds.height ?? view.bounds.height
-            presentation.selectedDetentIdentifier = height < Self.designShortWindow ? .large : .medium
-            presentation.prefersGrabberVisible = true
             sheet = presentation
+            let height = view.window?.bounds.height ?? view.bounds.height
+            Self.shape(presentation, compact: traitCollection.horizontalSizeClass == .compact)
+            presentation.selectedDetentIdentifier = height < Self.designShortWindow ? .large : .medium
+            // A fold, an unfold or a resize moves the sheet between its two forms.
+            registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (browser: BrowserViewController, _) in
+                guard let sheet else { return }
+                sheet.animateChanges { Self.shape(sheet, compact: browser.traitCollection.horizontalSizeClass == .compact) }
+            }
         }
         model.onDone = { [weak self] in self?.closeSheet() }
         model.onOpenLink = { [weak self] url in
@@ -139,6 +155,13 @@ extension BrowserViewController {
             let after = DesignPrototypes.seconds(after: "-PlainDesignPlayAfter", default: 2.5)
             DispatchQueue.main.asyncAfter(deadline: .now() + after) { SiteCommentsDesign.play(motion, on: model) }
         }
+    }
+
+    /// Compact: two heights and the grabber that says so. Regular: the one centered card, as
+    /// Settings and History (with a medium detent a form sheet hangs from the bottom edge).
+    private static func shape(_ sheet: UISheetPresentationController, compact: Bool) {
+        sheet.detents = compact ? [.medium(), .large()] : [.large()]
+        sheet.prefersGrabberVisible = compact
     }
 
     /// Under this window height the sheet opens large: at medium the thread would be a few lines.

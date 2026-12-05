@@ -88,10 +88,11 @@ public struct SiteCommentsView: View {
                 list
             }
         }
+        // Over the list's foot, above the composer.
+        .overlay(alignment: .bottom) { toast }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             SiteCommentsComposer(model: model, isFocused: $fieldFocused, sheetHeight: sheetHeight)
         }
-        .overlay(alignment: .bottom) { toast }
     }
 
     private var list: some View {
@@ -115,8 +116,8 @@ public struct SiteCommentsView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: model.scrollTarget?.request) {
-                guard let id = model.scrollTarget?.id else { return }
-                withAnimation(SiteCommentsMotion.reflow) { proxy.scrollTo(id, anchor: .center) }
+                guard let target = model.scrollTarget else { return }
+                withAnimation(SiteCommentsMotion.reflow) { proxy.scrollTo(target.id, anchor: target.atTop ? .top : .center) }
             }
         }
     }

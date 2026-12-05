@@ -21,21 +21,11 @@ public struct SiteCommentCard: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
-            HStack(spacing: Spacing.xs + Spacing.xxs) {
-                tile
-                Text(host)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Style.ink)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .layoutPriority(1)
-                Spacer(minLength: Spacing.s)
-                // What kind of card this is, as the post card names its platform; it gives way to
-                // a long host.
-                Text(SiteCommentsWording.title)
-                    .font(.footnote)
-                    .foregroundStyle(Style.inkSecondary)
-                    .lineLimit(1)
+            // What kind of card this is, as the post card names its platform; a host too long to
+            // share the line keeps it alone (the tile and the layout already say what it is).
+            ViewThatFits(in: .horizontal) {
+                header(labeled: true)
+                header(labeled: false)
             }
             VStack(alignment: .leading, spacing: Spacing.xxs) {
                 Text("@\(handle)")
@@ -55,6 +45,25 @@ public struct SiteCommentCard: View {
         .accessibilityLabel(String(localized: "Site Comments, \(host), @\(handle), \(text)"))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("siteCommentCard")
+    }
+
+    private func header(labeled: Bool) -> some View {
+        HStack(spacing: Spacing.xs + Spacing.xxs) {
+            tile
+            Text(host)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Style.ink)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: Spacing.s)
+            if labeled {
+                Text(SiteCommentsWording.title)
+                    .font(.footnote)
+                    .foregroundStyle(Style.inkSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
     }
 
     /// The post card's corner.

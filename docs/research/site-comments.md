@@ -243,27 +243,54 @@ again.
   under 700 pt tall (SE, the Duo's outer screen). Focusing the field moves it to large.
 - Regular windows (the Duo's inner screen, iPad): a centered form sheet, as Settings and History
   (ui-reference "Sheets are form sheets").
-- **Header** (pinned, `sheetTitle`): "Site Comments" over the host in footnote, Done trailing. Under
-  it one quiet line, footnote, ink secondary: "Public. Not affiliated with this site."
-- **A comment:** `@handle` (semibold footnote) · age ("4h", "3d", "11mo") in ink secondary; the
-  text in body; under it, trailing: Reply (text, accent) and the heart with its count
-  (`heart`, `heart.fill` in the accent once liked; the count hides at 0). A friend's comment is
-  not marked: it is simply higher.
-- **Sub-thread:** collapsed, a text button under the comment, "2 Replies" (accent, footnote),
-  indented 16 pt. A tap expands it in place: replies indented 16 pt, oldest first, the first 20,
-  then "More Replies" while more exist. Tap "Hide Replies" (where the button was) to collapse.
+- **Header** (pinned, `SheetHeader`'s paper, margins and hairline): "Site Comments" in New York
+  headline over the host in footnote, ink secondary; Done trailing, semibold accent. A grabber
+  on phones (two detents).
+- **The thread's first line,** scrolling with the comments (design, 2026-12-04: pinned, it cost
+  the Duo's outer screen a line of every thread; at the top it is read at every opening):
+  footnote, ink secondary, "Public. Not affiliated with this site." It shows over the empty
+  state too, and not in the off states (there is no thread).
+- **The list** is flat on the sheet's paper, one text column (16 pt margins, at most 680 pt wide,
+  as the summary's): no cards, avatars or badges. A hairline (`paperHairline`, inset 16 pt)
+  separates top-level comments; a sub-thread has none inside it.
+- **A comment:** `@handle` (semibold footnote, ink) and the age ("now", "4m", "4h", "3d", "11mo",
+  "2y"; footnote, ink secondary, 8 pt after the handle), 12 pt under the hairline; the text in
+  body, ink, 2 pt under them; then the **action line**, one 44 pt row: at its leading end the
+  sub-thread's button (a root with replies), at its trailing end Reply (text), the heart with its
+  count, and the `ellipsis` menu button, 24 pt apart. All footnote semibold. Reply, the empty
+  heart, its count and the ellipsis are ink secondary: on every row, they stay quiet (design: the
+  accent on every row read as noise). The accent marks state and the way in: `heart.fill` and
+  its count once liked, the sub-thread's button, links, Post. The count hides at 0. A friend's
+  comment is not marked: it is simply higher.
+- **Sub-thread:** collapsed, the action line's leading button, "2 Replies" (accent, footnote
+  semibold), on the text's margin. A tap expands it in place: replies indented 16 pt, oldest
+  first, the first 20, then "More Replies" (accent, same style, indented 16 pt) while more
+  exist. The button reads "Hide Replies" while open (the text crossfades, nothing moves; no
+  chevron). A reply to a reply shows the replied-to handle before its text, in ink secondary.
   Expanded state lasts while the sheet is open. Posting a reply expands its sub-thread and
-  scrolls to the new reply.
+  scrolls to the new reply. From the first accessibility text size the sub-thread's button takes
+  its own line under the action line, and the handle and age stack.
 - **The comment's menu:** a long press on the comment, or the `ellipsis` button (44 pt) at the end
   of its action line, opens the same menu (each item also a VoiceOver action): Reply, Like or Unlike, Copy Text,
   Send in Messages (signed in, with at least one conversation), then Report, Block @ana; on one's
   own: Delete (destructive, no confirmation: it affects one item; ui-reference "Confirmations").
-- **Composer,** pinned to the bottom and riding the keyboard: a field "Add a comment" that grows
-  to 5 lines or a quarter of the sheet's height, whichever is less, then scrolls inside itself, and Post (`arrow.up.circle.fill`) shown only with text. While replying, a capsule
-  above the field: "Replying to @ana" with `xmark` to cancel. Over 450 characters a counter
-  appears ("12" left), red at 0, and Post dims past 500.
-- **Empty thread:** `PaperEmptyState`: "No comments yet." The composer is the one button
+- **Composer,** pinned to the bottom and riding the keyboard, on the sheet's paper under a
+  hairline (the header's mirror; no glass, it is part of the sheet): a field "Add a comment"
+  (body; ink at 7 % as its ground, the sheets' search field's; 36 pt at one line with an 18 pt
+  continuous corner, so one line is a capsule) that grows to 5 lines or a quarter of the sheet's
+  height, whichever is less, then scrolls inside itself, and Post (`arrow.up.circle.fill`, 30 pt,
+  accent, beside the field's last line) shown only with text. While replying, a capsule above the
+  field (footnote, ink secondary, the field's ground): "Replying to @ana" with `xmark` to
+  cancel. Over 450 characters a counter appears between the field and Post ("12" left, footnote,
+  ink secondary), red at 0 and below, and Post dims past 500. Signed out, the field's place
+  holds the one button in the field's shape (44 pt): "Sign In to Comment", body semibold, accent.
+  Paused or banned, one centered footnote line in ink secondary.
+- **Empty thread:** `PaperEmptyState` (`text.bubble`): "No comments yet." The composer is the one button
   (signed out: "Sign In to Comment").
+- **A thread that can't show** is the same centered symbol and sentence, alone: `wifi.slash`
+  "You're offline." and `exclamationmark.bubble` "Site Comments couldn't load.", each with Try
+  Again (the summary's: prominent, accent, large); the off states with `text.bubble` and no
+  button. No composer, no first line.
 - **Resize, fold, rotation:** the sheet keeps its host, its scroll position (the comment at the
   top stays at the top), expanded sub-threads, the draft, the reply target and the field's focus.
   Checked with the keyboard up on every matrix row named in section 14.
@@ -324,14 +351,18 @@ again.
 | Moment | Motion | Haptic |
 |---|---|---|
 | Sheet opens | The system's sheet | None (a sheet opening plays nothing) |
-| Rows arrive | Fade in, `.snappy(0.2)`; no stagger | None |
-| Post | The new comment appears at the top of the list (its sub-thread for a reply) at once, faded to 60 % until the server answers, then full | `success` when the server accepts (an outcome after a wait); `failed` with the post failures above |
-| Like | The heart fills with a small scale `.spring(0.32, bounce 0.12)`; the count rolls (`contentTransition(.numericText())`) | `selection` (a state changed in place) |
-| Expand, collapse replies | Height `.snappy(0.25)`; the chevron-free button text swaps | None |
-| Delete own | A row that goes collapses `.snappy(0.2)`; a root with replies crossfades in place to "Deleted comment" and its replies stay | `close` |
-| Report sent | After the server accepts it, the comment collapses out of your view | `success`, with the collapse |
-| Opening at a shared comment | Scrolls to it; its ground holds the accent at 12 % for 1 s, then fades `.easeInOut(0.2)` | None |
-| Reduce Motion | Every move becomes the `.easeInOut(0.2)` crossfade; the tint holds and fades the same way | Unchanged |
+| Rows arrive | Fade in where they stand, `Motion.suggestionFade` (0.12 s, linear), as the address bar's rows; no stagger | None |
+| Post | The list makes room (`Motion.reflow`) and the new comment is at the top (its sub-thread for a reply) from the first frame, at 60 % with "Posting…" where its age will be, until the server answers; then full, `Motion.quick` | `success` when the server accepts (an outcome after a wait); `failed` with the post failures above |
+| Like | The heart fills at once and pops: to 1.22 in 0.08 s, back on `Motion.cardReturn`'s spring (0.32 s, bounce 0.12); the count rolls (`contentTransition(.numericText())`). Unlike: no pop | `selection` (a state changed in place) |
+| Expand, collapse replies | The list makes or closes room, `Motion.reflow` (`.snappy(0.3)`); the button's text crossfades | None |
+| Delete own | A row that goes: the list closes over it, `Motion.reflow`; a root with replies crossfades in place to "Deleted comment" (`Motion.crossfadeDuration`) and its replies stay | `close` |
+| Report sent | After the server accepts it, the report sheet closes and the list closes over the comment (`Motion.reflow`) | `success`, with the collapse |
+| Post and the reply capsule coming and going, the counter | `Motion.quick`, fade (Post also grows from 60 %) | None |
+| A state replacing another (a thread that turned off, a retry) | The old state fades out (`Motion.stepFadeOut`, 0.08 s), then the new one in (`Motion.suggestionFade`): two states' words never show at once, as the import screen's steps | None |
+| Opening at a shared comment | Scrolls to it; its ground holds the accent at 12 % for 1 s, then fades `.easeInOut(Motion.crossfadeDuration)` | None |
+| Reduce Motion | Every move becomes the `.easeInOut(0.2)` crossfade (`Motion.crossfadeDuration`); no pop; the tint holds and fades the same way | Unchanged |
+
+Every value is one `Motion` already has (design, 2026-12-04): Site Comments adds none.
 
 System controls keep their own haptics (the context menu, the report picker); Plain adds none to
 them, and none from the pointer or key commands (ui-reference haptic rules 7 and 8).

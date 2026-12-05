@@ -29,15 +29,15 @@ final class SiteCommentsDesignCaptureTests: XCTestCase {
     }
 
     func testCaptureStates() throws {
-        let picked = ProcessInfo.processInfo.environment["PLAIN_DESIGN_STATES"].map { $0.split(separator: ",").map(String.init) }
+        let names = ProcessInfo.processInfo.environment["PLAIN_DESIGN_STATES"] ?? ""
+        let picked = names.isEmpty ? nil : names.split(separator: ",").map(String.init)
         for state in Self.states where picked?.contains(state) ?? true {
             let app = launch(design: "comments:\(state)")
-            XCTAssertTrue(sheet(in: app).waitForExistence(timeout: 30), "\(state): the sheet opens")
-            if state == "report" {
-                XCTAssertTrue(app.descendants(matching: .any)["siteCommentReportSheet"].firstMatch.waitForExistence(timeout: 10))
-            }
+            // The report sheet covers the thread it was opened from.
+            let shown = state == "report" ? app.descendants(matching: .any)["siteCommentReportSheet"].firstMatch : sheet(in: app)
+            XCTAssertTrue(shown.waitForExistence(timeout: 30), "\(state): the sheet opens")
             // The scenario's own setup (a post, a sub-thread, the keyboard) runs after the read.
-            pause(state == "shared" || state == "shared-reply" ? 0.9 : 2.5)
+            pause(2.5)
             shot(state)
             app.terminate()
         }
@@ -120,8 +120,13 @@ final class SiteCommentsDesignCaptureTests: XCTestCase {
 
     private func launch(design: String) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainOpen", server.address("/long"), "-PlainDesign", design, "-PlainDesignHost", "nytimes.com"]
+        app.launchArguments += ["-PlainDesign", design, "-PlainDesignHost", "nytimes.com", "-PlainDesignAfterLoad", "-PlainDesignTintHold", "30"]
         app.launch()
+        // The page the sheet opens over; the prototype waits for it.
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        field.typeText(server.address("/long") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 30))
         return app
     }
 

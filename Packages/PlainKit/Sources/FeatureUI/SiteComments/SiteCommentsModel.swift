@@ -100,8 +100,9 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     public private(set) var highlighted: UUID?
     /// The shared comment is gone: one line above the thread says so.
     public private(set) var showsGoneNotice = false
-    /// Bumped with the comment the list should scroll to (a new post, the shared comment).
-    public private(set) var scrollTarget: (id: UUID, request: Int)?
+    /// Bumped with the comment the list should scroll to (a new post, the shared comment):
+    /// `atTop` puts it at the list's top, else it is brought to the middle.
+    public private(set) var scrollTarget: (id: UUID, atTop: Bool, request: Int)?
     public var reporting: SiteComment?
 
     @ObservationIgnored public var onDone: () -> Void = {}
@@ -119,12 +120,14 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     @ObservationIgnored private var spinner: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var openAt: UUID?
+    @ObservationIgnored private let tintHold: Duration
 
     /// - Parameter openAt: the comment a Messages card named; the sheet opens at it.
     public init(
         host: String, account: SiteCommentsAccount, client: any SiteCommentsClient, openAt: UUID? = nil,
-        now: @escaping @Sendable () -> Date = { Date() }
+        tintHold: Duration = SiteCommentsChoices.sharedTintHold, now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.tintHold = tintHold
         self.host = host
         self.account = account
         self.client = client
@@ -250,10 +253,11 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
                 threads.insert(SiteCommentThread(root: found.comment), at: 0)
             }
         }
-        scroll(to: id)
+        // A shared reply shows with its parent: the parent at the top, the reply right under it.
+        if let (thread, reply) = position(of: id) { scroll(to: reply == nil ? id : threads[thread].id, atTop: reply != nil) }
         highlighted = id
-        Task { [weak self] in
-            try? await Task.sleep(for: SiteCommentsChoices.sharedTintHold)
+        Task { [weak self, tintHold] in
+            try? await Task.sleep(for: tintHold)
             withAnimation(SiteCommentsMotion.inPlace) { self?.highlighted = nil }
         }
     }
@@ -351,7 +355,7 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
             postFailure = nil
             isPosting = true
         }
-        scroll(to: pending.id)
+        scroll(to: pending.id, atTop: target == nil)
         Task {
             do throws(SiteCommentsPostFailure) {
                 let stored = try await client.post(pending, host: host, parent: target?.thread)
@@ -504,8 +508,9 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
         }
     }
 
-    private func scroll(to id: UUID) {
-        scrollTarget = (id, (scrollTarget?.request ?? 0) + 1)
+    /// Brings a comment into view.
+    public func scroll(to id: UUID, atTop: Bool = false) {
+        scrollTarget = (id, atTop, (scrollTarget?.request ?? 0) + 1)
     }
 
     /// One line over the list's foot for `FixedChoices.toastDuration`; a newer one replaces it.

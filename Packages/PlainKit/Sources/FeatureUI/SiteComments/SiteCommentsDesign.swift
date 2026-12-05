@@ -65,7 +65,10 @@ public enum SiteCommentsDesignScenario: String, CaseIterable, Sendable {
     static let me = "robin"
 
     /// The sheet's model for a scenario, set up to show it once the first read answers.
-    public static func model(for scenario: SiteCommentsDesignScenario, host: String = host) -> SiteCommentsModel {
+    /// - Parameter tintHold: how long a shared comment keeps its tint (longer for a still capture).
+    public static func model(
+        for scenario: SiteCommentsDesignScenario, host: String = host, tintHold: Duration = SiteCommentsChoices.sharedTintHold
+    ) -> SiteCommentsModel {
         let now = Date()
         let data = FakeThread(now: now)
         var script = ScriptedSiteComments.Script(page: SiteCommentsPage(comments: data.roots), replies: data.replies)
@@ -98,13 +101,22 @@ public enum SiteCommentsDesignScenario: String, CaseIterable, Sendable {
         default: break
         }
         let model = SiteCommentsModel(
-            host: host, account: account, client: ScriptedSiteComments(script: script), openAt: openAt, now: { now }
+            host: host, account: account, client: ScriptedSiteComments(script: script), openAt: openAt, tintHold: tintHold,
+            now: { now }
         )
         model.onFirstShown = { [weak model] in
             guard let model else { return }
             switch scenario {
             case .expanded: model.toggleReplies(of: data.ana)
-            case .moreReplies: model.toggleReplies(of: data.sam)
+            case .moreReplies:
+                model.toggleReplies(of: data.sam)
+                // The first page's last reply, so "More Replies" under it is on screen.
+                if let last = data.replies[data.sam]?.prefix(20).last {
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(600))
+                        model.scroll(to: last.id)
+                    }
+                }
             case .replying: model.reply(to: data.roots[0])
             case .counter:
                 model.draft = String(repeating: longDraft, count: 6).prefix(470).description

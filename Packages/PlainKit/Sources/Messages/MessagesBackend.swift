@@ -11,6 +11,12 @@ enum MessagesBackendEvent: Sendable {
     case blocked(Set<String>)
     /// The rule a ban names (moderation §7.4), when the account is banned and the server said.
     case bannedRule(Int?)
+    case signInMethod(SignInMethod?)
+    case profile(MessagesProfile)
+    /// Own messages still in the outbox (Sign Out warns about them).
+    case unsentCount(Int)
+    /// 22 base64url characters of the account key's fingerprint (protocol §13), once keys exist.
+    case codeFingerprint(String?)
     /// Something in this conversation's messages changed: its open thread reads its window again.
     case messagesChanged(conversationID: String)
 }
@@ -31,7 +37,6 @@ protocol MessagesBackend: Sendable {
     func authorizedData(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
 
     // Account.
-    func appleNonce() async throws -> String
     func signInWithApple(identityToken: String, authorizationCode: String, nonce: String, inviteCode: String?) async throws
     func signInForDevelopment(name: String) async throws
     func checkHandle(_ handle: String) async throws -> HandleAvailability
@@ -55,6 +60,30 @@ protocol MessagesBackend: Sendable {
     func setReadReceipts(_ on: Bool) async throws
     /// `GET /v1/account/status`: the ban's rule, nil when active. Also sent as `.bannedRule`.
     func banRule() async throws -> Int?
+
+    // Passkeys, Delete Account, profile.
+    func passkeySignInBegin(purpose: AuthPurpose) async throws -> PasskeyChallenge
+    func passkeySignInFinish(
+        challengeID: String, credentialID: Data, clientDataJSON: Data, authenticatorData: Data, signature: Data,
+        userHandle: Data?
+    ) async throws
+    func passkeyRegisterBegin(inviteCode: String?) async throws -> PasskeyRegistrationChallenge
+    func passkeyRegisterFinish(challengeID: String, credentialID: Data, clientDataJSON: Data, attestationObject: Data) async throws
+    func deleteAccount() async throws
+    func appleNonce(purpose: AuthPurpose) async throws -> String
+    func reauthenticateWithApple(identityToken: String, authorizationCode: String, nonce: String) async throws
+    func setProfile(_ profile: MessagesProfile) async throws
+
+    // Share profile.
+    func check(handle: String, k: String?, scanned: Bool) async throws -> PersonCheck
+    func add(_ check: PersonCheck, n: String?) async throws -> String
+    func makeCodeNonce() async -> String
+    func scans() -> AsyncStream<CodeScan>
+
+    // Invites.
+    func previewInvite(code: String) async throws -> InvitePreview
+    func invites() async throws -> InviteAllowance
+    func mintInvite() async throws -> Invite
 
     // Messages.
     /// The newest `limit` messages, oldest first, and whether older ones exist.

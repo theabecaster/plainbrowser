@@ -97,8 +97,11 @@ public actor SiteCommentsFeed {
 
     /// Likes or unlikes; the server's answer is the truth, and the phone remembers it.
     public func setLiked(_ liked: Bool, comment id: UUID) async throws(CommentsError) -> (isLiked: Bool, count: Int) {
+        // The heart belongs to the account that tapped: if another signed in while the request
+        // was away, nothing is remembered for it.
+        let account = await viewer().accountID
         let answer = try await client.setLiked(liked, comment: id)
-        if let account = await viewer().accountID { await likes.set(answer.isLiked, comment: id, account: account) }
+        if let account, await viewer().accountID == account { await likes.set(answer.isLiked, comment: id, account: account) }
         return answer
     }
 

@@ -56,6 +56,22 @@ extension BrowserViewController {
         set {
             siteCommentsUI.hooks = newValue
             if let directory = newValue.dataDirectory { Task { await CommentLikes.shared.use(directory: directory) } }
+            eraseSiteCommentLikesOnSignOut()
+        }
+    }
+
+    /// Sign Out erases the hearts this phone filled, whether or not Site Comments is open.
+    /// Observation only: nothing is read or sent until the account changes.
+    private func eraseSiteCommentLikesOnSignOut() {
+        guard let messages = siteCommentsUI.hooks.messages else { return }
+        withObservationTracking {
+            _ = messages.account
+        } onChange: { [weak self, weak messages] in
+            Task { @MainActor in
+                guard let self, let messages, self.siteCommentsUI.hooks.messages === messages else { return }
+                if messages.account == .signedOut { await CommentLikes.shared.erase() }
+                self.eraseSiteCommentLikesOnSignOut()
+            }
         }
     }
 

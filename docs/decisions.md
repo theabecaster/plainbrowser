@@ -7545,6 +7545,27 @@ prototype became the feature: `FeatureUI/SiteComments/` is out of `DEBUG`, `Shel
 - **The friends lookup drops what is not a friend's.** The eight answers include fillers and
   can include a stranger sharing a friend's 4-byte tag: only comments whose author is a friend
   join the first page. A failed lookup is silent; the page stands without it.
+- **Mode precedence on a read:** `global_off`, then `opted_out`, `off`, `read_only`, `slow`,
+  `open`. With the service off everywhere the sheet says so, also for an opted-out host.
+- **`replies`, `get` and `one` answer `403 comments_off`** for a hidden thread; only `read`
+  names the mode. The sheet then reads again and shows the state `read` names.
+- **One like request per comment at a time** (review): taps during a request change the heart
+  at once, and the last state is sent when the request has answered, so the server never sees
+  an unlike before its like.
+- **A sign-in in the open sheet marks one's own comments by handle** (handles are unique), so
+  Delete shows and Report goes on rows read signed out. Their hearts stay empty until tapped
+  (the heart is the phone's memory; accepted in the spec).
+- **A post still away when the sheet closes** leaves its words as the host's draft. If it did
+  arrive, sending them again answers "You already posted this.".
+- **A page of which nothing shows** (every comment by a blocked account) is followed by the
+  next, at most 5 times in a row.
+- **Coming back from a link** to a comment that was not on the first page fetches it with `one`
+  (no account), with no tint and no "no longer here" line if it has gone.
+- **The word filter ships empty.** `blocked-words.txt` is the owner's list; the alpha's writers
+  are invited. The owner fills it before any wider build.
+- **Server:** `reply_count` counts replies a reader can see (a hold, a ban and their reversals
+  move it); an existing comment id is resolved before the body is checked; every comment route
+  has the 16 KiB limit.
 - **Signposts:** `comments.open`, `comments.sheet` (the budgeted part: tap to the sheet's first
   frame), `comments.page`, `comments.replies`, `comments.post`, `comments.like`,
   `comments.friends`, `comments.link` (an event; the new tab's load has its own intervals).

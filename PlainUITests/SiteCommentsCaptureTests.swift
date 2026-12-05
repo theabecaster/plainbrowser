@@ -21,6 +21,8 @@ final class SiteCommentsCaptureTests: XCTestCase {
     override func setUp() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         continueAfterFailure = true
+        // 26 launches in one test.
+        executionTimeAllowance = 900
         server = try TestServer()
         try server.start()
     }

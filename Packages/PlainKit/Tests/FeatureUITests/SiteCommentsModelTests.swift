@@ -24,7 +24,14 @@ import Testing
         var replyPages: [String?: SiteCommentsPage] = [:]
         var postFailure: SiteCommentsPostFailure?
         var likeFailure: SiteCommentsActionError?
+        private var _likes: [Bool] = []
+        var likes: [Bool] { lock.withLock { _likes } }
+        /// A like's answer waits for this many milliseconds.
+        var likeDelay = 0
         var oneError: SiteCommentsReadError?
+        /// A read with this cursor answers that the host is off.
+        var offCursor: String?
+        var postDelay = 0
 
         var reads: [String?] { lock.withLock { _reads } }
         var replyReads: [String?] { lock.withLock { _replies } }
@@ -34,6 +41,7 @@ import Testing
 
         func read(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
             lock.withLock { _reads.append(cursor) }
+            if let offCursor, cursor == offCursor { throw .off(.host) }
             guard let page = pages[cursor] else { throw .failed(.server) }
             return page
         }
@@ -46,6 +54,7 @@ import Testing
 
         func post(_ comment: SiteComment, host: String, parent: UUID?, replyTo: String?) async throws(SiteCommentsPostFailure) -> SiteComment {
             lock.withLock { _posts.append(Post(id: comment.id, parent: parent, replyTo: replyTo, body: comment.body)) }
+            if postDelay > 0 { try? await Task.sleep(for: .milliseconds(postDelay)) }
             if let postFailure { throw postFailure }
             var stored = comment
             stored.isPending = false
@@ -53,6 +62,8 @@ import Testing
         }
 
         func setLiked(_ liked: Bool, comment: UUID) async throws(SiteCommentsActionError) -> (isLiked: Bool, count: Int) {
+            lock.withLock { _likes.append(liked) }
+            if likeDelay > 0 { try? await Task.sleep(for: .milliseconds(likeDelay)) }
             if let likeFailure { throw likeFailure }
             return (liked, liked ? 1 : 0)
         }
@@ -181,6 +192,86 @@ import Testing
         #expect(model.threads.map(\.id) == [ana.id])
         #expect(model.toast == SiteCommentsWording.gone)
         model.close()
+    }
+
+    @Test func likeTapsReachTheServerOneAtATimeInOrder() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        client.likeDelay = 50
+        let model = model(client)
+        await model.load()
+        // Like, unlike, like while the first request is away: the server ends liked.
+        model.toggleLike(ana)
+        model.toggleLike(ana)
+        model.toggleLike(ana)
+        #expect(client.likes == [true])
+        await until { client.likes.count == 1 && model.threads[0].root.likeCount == 1 }
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(client.likes == [true])
+        #expect(model.threads[0].root.isLiked)
+        // Like then unlike in a row: the unlike is sent after the like has answered.
+        model.toggleLike(model.threads[0].root)
+        model.toggleLike(model.threads[0].root)
+        model.toggleLike(model.threads[0].root)
+        await until { client.likes.count == 2 }
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(client.likes == [true, false])
+        #expect(!model.threads[0].root.isLiked)
+        model.close()
+    }
+
+    @Test func signingInMarksOnesOwnComments() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana, sam])]
+        let model = model(client, account: .signedOut)
+        await model.load()
+        #expect(model.canReport(model.threads[0].root))
+        model.signedIn(as: .signedIn(handle: "ana", hasConversations: false), resuming: .report(ana.id))
+        #expect(model.threads[0].root.isOwn && !model.threads[1].root.isOwn)
+        #expect(model.canDelete(model.threads[0].root))
+        // One's own comment is not reported after all.
+        #expect(model.reporting == nil)
+        model.accountChanged(.signedOut)
+        #expect(!model.threads[0].root.isOwn)
+        model.close()
+    }
+
+    @Test func aLaterPageCanPauseOrTurnOffTheThread() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana], next: "c1"), "c1": SiteCommentsPage(comments: [sam], next: "c2", isReadOnly: true)]
+        let model = model(client)
+        await model.load()
+        model.loadMore()
+        await until { model.isReadOnly }
+        #expect(model.threads.count == 2)
+        client.offCursor = "c2"
+        model.loadMore()
+        await until { model.phase == .off(.host) }
+        #expect(model.threads.isEmpty)
+        model.close()
+    }
+
+    @Test func aFirstPageWithNothingToShowGoesOnToTheNext() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [], next: "c1"), "c1": SiteCommentsPage(comments: [], next: "c2"), "c2": SiteCommentsPage(comments: [sam])]
+        let model = model(client)
+        await model.load()
+        await until { model.threads.count == 1 }
+        #expect(client.reads == [nil, "c1", "c2"])
+        model.close()
+    }
+
+    @Test func closingWhileAPostIsAwayKeepsItsWordsAsTheDraft() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        client.postDelay = 500
+        let model = model(client)
+        await model.load()
+        model.draft = "not lost"
+        model.post()
+        #expect(model.draft.isEmpty)
+        model.close()
+        #expect(model.draft == "not lost")
     }
 
     @Test func aThreadThatTurnedOffShowsThatStateAlone() async {

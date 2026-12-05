@@ -183,10 +183,13 @@ struct PassportSignUpView: View {
     }
 
     /// The offer's buttons sit at the foot, in one hand's reach; the forms' follow their fields.
+    /// At the accessibility text sizes everything is one scrolling column: a pinned foot that
+    /// large would cover the words above it.
     private var pinsFooter: Bool {
+        if typeSize.isAccessibilitySize { return false }
         switch flow.stage {
-        case .email, .handle: false
-        default: true
+        case .email, .handle: return false
+        default: return true
         }
     }
 
@@ -207,7 +210,8 @@ struct PassportSignUpView: View {
     /// fields come first.
     private func showsCard(isShort: Bool) -> Bool {
         switch flow.stage {
-        case .offer, .print: true
+        case .offer: !typeSize.isAccessibilitySize
+        case .print: true
         case .handle: !typeSize.isAccessibilitySize && !isShort
         default: false
         }

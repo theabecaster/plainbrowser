@@ -77,7 +77,13 @@ struct SiteCommentRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenLabel)
-        .accessibilityActions { if hasMenu { menuItems } }
+        .accessibilityActions {
+            // Each link, by where it goes: "Open nytimes.com".
+            ForEach(Array(SiteCommentText.links(in: comment.body).enumerated()), id: \.offset) { _, link in
+                Button(String(localized: "Open \(link.url.host() ?? link.shown)")) { model.onOpenLink(link.url) }
+            }
+            if hasMenu { menuItems }
+        }
     }
 
     /// The handle and the age on one line; stacked from the first accessibility size.

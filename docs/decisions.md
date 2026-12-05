@@ -7216,3 +7216,32 @@ Supersedes "GRDB for storage" (2026-11-26).
 - **Kept from GRDB under MIT:** the copied code listed under "PlainSQLite, Plain's own SQLite
   layer" (date coding, binding algorithm, conversions, the migrator's statement sequence), each
   file with GRDB's notice.
+
+## Site Comments: the design, as a Debug-only prototype (2026-12-04, comments-design lane)
+
+- **What:** Site Comments' interface is designed in Plain's own components on fake data, before
+  the feature is built: `FeatureUI/SiteComments/` (the sheet, composer, report sheet, Messages
+  card, a model with a client protocol and a scripted client) and `ShellUI/Design/` (the
+  `-PlainDesign` launch flag, a list of states, the page sheet's row). All of it is under
+  `#if DEBUG`: nothing is compiled into Release (checked with a Release build). Phase 1b builds
+  on it. Captures and the index: `docs/research/site-comments-design.md`.
+- **A flat thread on paper, not cards.** Comments are text in one column (16 pt margins, at most
+  680 pt wide, as the summary's), hairlines between top-level comments, replies indented 16 pt.
+  Why: a thread is for reading; a card, avatar or badge per comment would be chrome on every row.
+- **One action line per comment, quiet.** The sub-thread's button ("2 Replies") leads it; Reply,
+  the heart and the menu end it, in ink secondary. The accent marks state and the way in: a
+  liked heart, the sub-thread's button, links, Post. Why: Reply in the accent on every row read
+  as noise, and a second line for "2 Replies" cost 44 pt per comment.
+- **"Public. Not affiliated with this site." scrolls with the thread** as its first line. Why:
+  pinned, it cost every screen a line for good; at the top it is read at every opening.
+- **No new motion values.** Rows arrive on `suggestionFade`, the list makes and closes room on
+  `reflow`, small changes on `quick`, the heart's pop returns on `cardReturn`, a state replaces
+  another as the import screen's steps do (`stepFadeOut`, then `suggestionFade`).
+- **The sheet:** medium and large detents with a grabber in a compact window (large at once
+  under 700 pt), the one centered form sheet in a regular one (with a medium detent a form sheet
+  hangs from the bottom edge).
+- **Left for phase 1b** (the prototype stands in): `CommentHost` and `ControlRules.siteComments`,
+  the shared link parser and Plain's link menu on a link (the text becomes a `UITextView`),
+  links opening through the shared entry point, the Passport screen, signposts and the
+  `commentsSheetMs` budget, VoiceOver focus returning to the invoking control, the haptics
+  inventory rows.

@@ -4,6 +4,7 @@ import DesignSystem
 import FeatureUI
 import SwiftUI
 import UIKit
+import WebEngine
 
 /// Design prototypes inside Plain Dev (Debug builds only; nothing of this is in Release): screens
 /// built from Plain's own components on fake data, to judge a design on a real screen before its
@@ -101,8 +102,12 @@ extension BrowserViewController {
 
     /// The page sheet's row, right after Zoom: "Site Comments" over the host, the tap that opens
     /// the thread (section 8, "Entry"). Only on a page with a host.
-    func designSiteCommentsRow(for url: URL?) -> PageSheetModel.Row? {
-        guard DesignPrototypes.isRequested, url?.host() != nil else { return nil }
+    ///
+    /// The prototype's stand-in for `ControlRules.siteComments` (phase 1b, with `CommentHost`'s
+    /// key rule): a regular tab on a loaded page with a host.
+    func designSiteCommentsRow(for tab: WebEngine.Tab) -> PageSheetModel.Row? {
+        guard DesignPrototypes.isRequested, !tab.isPrivate, !tab.isLoading, tab.loadError == nil,
+              tab.url?.host() != nil else { return nil }
         let action = UIAction(
             title: String(localized: "Site Comments"), subtitle: designHost, image: UIImage(systemName: "text.bubble")
         ) { [weak self] _ in
@@ -133,10 +138,11 @@ extension BrowserViewController {
             Self.shape(presentation, compact: traitCollection.horizontalSizeClass == .compact)
             presentation.selectedDetentIdentifier = height < Self.designShortWindow ? .large : .medium
             // A fold, an unfold or a resize moves the sheet between its two forms.
-            registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (browser: BrowserViewController, _) in
+            let registration = registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (browser: BrowserViewController, _) in
                 guard let sheet else { return }
                 sheet.animateChanges { Self.shape(sheet, compact: browser.traitCollection.horizontalSizeClass == .compact) }
             }
+            model.onClosed = { [weak self] in self?.unregisterForTraitChanges(registration) }
         }
         model.onDone = { [weak self] in self?.closeSheet() }
         model.onOpenLink = { [weak self] url in
@@ -145,6 +151,16 @@ extension BrowserViewController {
                 guard let self else { return }
                 self.show(self.session.tabs.newTab(url: url))
             }
+        }
+        // The Passport screen's stand-in: sign in or cancel, then the sheet is as it was and the
+        // action that asked happens once.
+        model.onNeedsPassport = { [weak host, weak model] intent in
+            let passport = UIAlertController(title: "Passport (stand-in)", message: "The Passport screen opens here.", preferredStyle: .alert)
+            passport.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            passport.addAction(UIAlertAction(title: "Sign In", style: .default) { _ in
+                model?.signedIn(as: .signedIn(handle: "robin", hasConversations: true), resuming: intent)
+            })
+            host?.present(passport, animated: true)
         }
         model.onSendInMessages = { [weak self] _ in
             self?.closeSheet { self?.showCommentCardDesign() }

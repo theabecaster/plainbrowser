@@ -80,7 +80,7 @@ struct SiteCommentsComposer: View {
                 .opacity(model.canPost ? 1 : 0.35)
                 .accessibilityLabel(String(localized: "Post"))
                 .accessibilityIdentifier("siteComments.post")
-                .transition(.opacity.combined(with: .scale(scale: 0.6)))
+                .transition(Motion.prefersCrossfade ? .opacity : .opacity.combined(with: .scale(scale: 0.6)))
             }
         }
         .animation(SiteCommentsMotion.quick, value: model.hasText)
@@ -138,6 +138,8 @@ struct SiteCommentsComposer: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Style.accent)
                     .buttonStyle(.plain)
+                    // The line stays a footnote's height; the target reaches 44 pt around the words.
+                    .contentShape(Rectangle().inset(by: -Spacing.m))
                     .accessibilityIdentifier("siteComments.retryPost")
             }
         }

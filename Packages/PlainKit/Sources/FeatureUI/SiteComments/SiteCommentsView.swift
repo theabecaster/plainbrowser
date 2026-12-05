@@ -31,6 +31,8 @@ public struct SiteCommentsView: View {
         .tint(Style.accent)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
         .task { await model.load() }
+        // The sheet is gone: nothing still on its way may touch the thread.
+        .onDisappear { model.close() }
         .onChange(of: model.focusRequests) { fieldFocused = true }
         .onChange(of: fieldFocused) { _, focused in if focused { onFieldFocus() } }
         .sheet(item: $model.reporting) { comment in
@@ -101,22 +103,21 @@ public struct SiteCommentsView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     listHead
                     ForEach(model.threads) { thread in
-                        SiteCommentThreadView(thread: thread, model: model)
+                        SiteCommentThreadView(thread: thread, model: model, isLast: thread.id == model.threads.last?.id)
                             .id(thread.id)
-                            .transition(.opacity)
-                        if thread.id != model.threads.last?.id {
-                            Rectangle().fill(Style.hairline).frame(height: 0.5)
-                                .padding(.horizontal, Spacing.l)
-                                .frame(maxWidth: SiteCommentsChoices.readingWidth)
-                                .frame(maxWidth: .infinity)
-                        }
+                            .transition(.siteCommentsReveal)
+                            .onAppear { if thread.id == model.threads.last?.id { model.loadMore() } }
                     }
                 }
                 .padding(.bottom, Spacing.s)
             }
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: model.scrollTarget?.request) {
+            // Also as the list first shows: a thread opened at a shared comment has its target
+            // before it has rows.
+            .task(id: model.scrollTarget?.request) {
                 guard let target = model.scrollTarget else { return }
+                // One turn, so the rows the target names are in the list.
+                await Task.yield()
                 withAnimation(SiteCommentsMotion.reflow) { proxy.scrollTo(target.id, anchor: target.atTop ? .top : .center) }
             }
         }
@@ -159,7 +160,7 @@ public struct SiteCommentsView: View {
                 .frame(minHeight: Metrics.tapTarget)
                 .glassEffect(.regular.tint(Color(uiColor: Palette.glassTint)), in: .capsule)
                 .padding(.bottom, Spacing.s)
-                .transition(.opacity.combined(with: .offset(y: Spacing.s)))
+                .transition(Motion.prefersCrossfade ? .opacity : .opacity.combined(with: .offset(y: Spacing.s)))
                 .accessibilityIdentifier("siteComments.toast")
                 .accessibilityAddTraits(.updatesFrequently)
         }
@@ -171,22 +172,35 @@ public struct SiteCommentsView: View {
 struct SiteCommentThreadView: View {
     let thread: SiteCommentThread
     let model: SiteCommentsModel
+    /// The last thread has no hairline under it.
+    var isLast = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SiteCommentRow(comment: thread.root, model: model, thread: thread)
-            if thread.isExpanded {
-                if thread.earlierReplies > 0 {
-                    more(SiteCommentsWording.moreReplies(thread.earlierReplies))
+            // The sub-thread comes and goes as one piece, once it has something to show (the
+            // first opening's replies are on their way while the button already reads "Hide").
+            if thread.isExpanded, !thread.replies.isEmpty || thread.earlierReplies > 0 {
+                VStack(alignment: .leading, spacing: 0) {
+                    if thread.earlierReplies > 0 {
+                        more(SiteCommentsWording.moreReplies(thread.earlierReplies))
+                    }
+                    ForEach(thread.replies) { reply in
+                        SiteCommentRow(comment: reply, model: model)
+                            .id(reply.id)
+                            .transition(.siteCommentsReveal)
+                    }
+                    if thread.hasMoreReplies {
+                        more(SiteCommentsWording.moreReplies)
+                    }
                 }
-                ForEach(thread.replies) { reply in
-                    SiteCommentRow(comment: reply, model: model)
-                        .id(reply.id)
-                        .transition(.opacity)
-                }
-                if thread.hasMoreReplies {
-                    more(SiteCommentsWording.moreReplies)
-                }
+                .transition(.siteCommentsReveal)
+            }
+            if !isLast {
+                Rectangle().fill(Style.hairline).frame(height: 0.5)
+                    .padding(.horizontal, Spacing.l)
+                    .frame(maxWidth: SiteCommentsChoices.readingWidth)
+                    .frame(maxWidth: .infinity)
             }
         }
     }
@@ -198,8 +212,33 @@ struct SiteCommentThreadView: View {
             .padding(.horizontal, Spacing.l)
             .frame(maxWidth: SiteCommentsChoices.readingWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
-            .transition(.opacity)
             .accessibilityIdentifier("siteComment.moreReplies")
+    }
+}
+
+/// How a row comes into the list and leaves it: uncovered from its top edge as the rows under it
+/// move down, covered from its bottom edge as they move up, on the same animation as their move.
+/// So the list visibly makes room and closes it, and a row's words never show through another's
+/// (a fade in place did, for the length of the move).
+private struct SiteCommentsReveal: ViewModifier, Animatable {
+    /// 0: covered; 1: whole.
+    var shown: CGFloat
+
+    var animatableData: CGFloat {
+        get { shown }
+        set { shown = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.mask(alignment: .top) {
+            Rectangle().scaleEffect(x: 1, y: max(0, min(1, shown)), anchor: .top)
+        }
+    }
+}
+
+extension AnyTransition {
+    static var siteCommentsReveal: AnyTransition {
+        .modifier(active: SiteCommentsReveal(shown: 0), identity: SiteCommentsReveal(shown: 1))
     }
 }
 

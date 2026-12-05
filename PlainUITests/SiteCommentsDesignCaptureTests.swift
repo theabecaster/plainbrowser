@@ -1,3 +1,4 @@
+#if DEBUG
 import XCTest
 
 /// Captures of the Site Comments design prototype (docs/research/site-comments-design.md): every
@@ -111,8 +112,10 @@ final class SiteCommentsDesignCaptureTests: XCTestCase {
         let link = app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", "Link, nytimes.com")
         ).firstMatch
-        XCTAssertTrue(link.exists, "a link reads as its host")
         XCTAssertTrue(app.staticTexts["Public. Not affiliated with this site."].exists)
+        // At a large text size the second comment is below the fold.
+        if !link.exists { sheet(in: app).swipeUp() }
+        XCTAssertTrue(link.waitForExistence(timeout: 5), "a link reads as its host")
         app.terminate()
     }
 
@@ -150,3 +153,4 @@ final class SiteCommentsDesignCaptureTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 }
+#endif

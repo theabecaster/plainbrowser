@@ -91,7 +91,7 @@ struct MessagesHeading: View {
             DisplayText(lead: "", emphasis: "Messages", trail: "")
                 .entrance(1)
             // One sentence a line: "End-to-end" never breaks at its hyphen.
-            Text("For friends who use Plain.\nEnd-to-end encrypted.")
+            Text("Message friends who use Plain.\nOnly you and your friends can read them.")
                 .font(.title3)
                 .opacity(0.75)
                 .multilineTextAlignment(.center)

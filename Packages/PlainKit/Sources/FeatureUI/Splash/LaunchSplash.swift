@@ -465,6 +465,7 @@ public final class LaunchSplash {
         foldChoosing = false
         foldInterval = Signposts.signposter.beginInterval(Signposts.launchSplashFold)
         if let made, CACurrentMediaTime() < foldStart - FixedChoices.splashRendererLead / 2 {
+            Self.log.debug("splash: the fold on the GPU")
             return choose(made, why: why)
         }
         made?.cancel()

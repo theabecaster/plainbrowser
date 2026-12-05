@@ -27,6 +27,12 @@ import (
 //go:embed get.png
 var getPNG []byte
 
+// markPNG is Plain's mark at 56 pt @2x, for the sign-in email's header
+// (auth §4A): served from the web host so the email loads nothing else.
+//
+//go:embed mark@2x.png
+var markPNG []byte
+
 // Config is the web host's configuration, read at start.
 type Config struct {
 	// Host is the web host's name, used in og:url and og:image.
@@ -224,6 +230,7 @@ const (
 	routeGet     = "/get"
 	routeGo      = "/get/go"
 	routeImage   = "/get.png"
+	routeMark    = "/brand/mark@2x.png"
 	routeJoin    = "/join"
 	routeHandle  = "/@{handle}"
 	routeAASA    = "/.well-known/apple-app-site-association"
@@ -242,6 +249,8 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		route = routeGo
 	case path == "/get.png":
 		route = routeImage
+	case path == routeMark:
+		route = routeMark
 	case path == "/join":
 		route = routeJoin
 	case strings.HasPrefix(path, "/@"):
@@ -289,6 +298,10 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Set("Content-Type", "image/png")
 		h.Set("Cache-Control", "public, max-age=86400")
 		s.write(w, r, getPNG)
+	case routeMark:
+		h.Set("Content-Type", "image/png")
+		h.Set("Cache-Control", "public, max-age=604800")
+		s.write(w, r, markPNG)
 	case routeJoin:
 		s.page(w, r, s.join, s.cspScript, "public, max-age=300")
 	case routeSupport:

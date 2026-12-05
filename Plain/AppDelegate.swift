@@ -8,6 +8,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     ) -> Bool {
         // Windows a test run opened never come back in the owner's app (`SceneState`).
         SceneState.destroyTestSessions()
+        // A notification that launched Plain reaches Messages, which is made after the first frame.
+        MessagesLaunchReceiver.install { AppServices.shared.startMessages() }
         #if DEBUG
         IdleProbe.startIfRequested()
         TestKeyboard.keepSoftwareKeyboardIfTesting()

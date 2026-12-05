@@ -9,8 +9,10 @@ import UIKit
 extension BrowserViewController {
     /// Once, when the window's Messages engine exists: the Passport can then be shown from the
     /// chip, the avatar or a link.
-    public func installPassport(messages: MessagesService) {
-        PassportHost.shared.install(messages: messages) { [weak self] in self?.navigationController ?? self }
+    /// - Parameter presenter: the window the Passport shows over, asked at each presentation (the
+    ///   app's front window); nil means this window.
+    public func installPassport(messages: MessagesService, presenter: (() -> UIViewController?)? = nil) {
+        PassportHost.shared.install(messages: messages, presenter: presenter ?? { [weak self] in self?.navigationController ?? self })
         // Messages' privacy rows (Blocked, Read Receipts, Notifications) are the safety lane's:
         // the Passport shows the rows and presents their screens.
         PassportHost.shared.entries = {

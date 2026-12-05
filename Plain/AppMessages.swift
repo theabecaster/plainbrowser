@@ -38,6 +38,8 @@ extension AppServices {
             UpdateIntroGate.markSeen(.messages)
             self?.frontBrowser?.openMessages()
         }
+        // A conversation the Passport opens shows in the window the person is in.
+        PassportHost.shared.onOpenConversation = { [weak self] id in self?.frontBrowser?.openMessages(conversationID: id) }
         // The event stream is held only while Plain is in front (docs/messages-api.md §6).
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
@@ -54,8 +56,14 @@ extension AppServices {
     /// A window meets Messages, once the service exists: the Passport behind the chip, Site
     /// Comments' hooks, and the shell's own connections (`startMessagesIfNeeded`).
     func connectMessages(to browser: BrowserViewController) {
-        guard let service = messages else { return }
-        if !PassportHost.shared.isInstalled { browser.installPassport(messages: service) }
+        guard let service = messages, !messagesWindows.contains(browser) else { return }
+        messagesWindows.add(browser)
+        // The Passport shows over the window the person is in, whichever window installed it.
+        if !PassportHost.shared.isInstalled {
+            browser.installPassport(messages: service) { [weak self] in
+                self?.frontBrowser.map { $0.navigationController ?? $0 }
+            }
+        }
         browser.siteCommentsHooks = SiteCommentsHooks(
             messages: service,
             // Beside the database; an in-memory run keeps the liked hearts in memory.

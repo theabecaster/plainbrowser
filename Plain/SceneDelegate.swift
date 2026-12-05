@@ -59,6 +59,8 @@ final class AppServices {
     private(set) var cloudSync: CloudKitSync?
     /// Messages' engine: nil until after the first frame (`startMessages`, AppMessages.swift).
     var messages: MessagesService?
+    /// The windows Messages has met (`connectMessages`), once each.
+    let messagesWindows = NSHashTable<BrowserViewController>.weakObjects()
     private lazy var syncHost = AppSyncHost(services: self)
 
     /// The database once it is open; every window waits for the same opening. The daily upkeep and
@@ -322,17 +324,18 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 LaunchFirstFrame.launchEnded = true
                 Signposts.signposter.endInterval(Signposts.launch, launchInterval, "\(launch.opening.name)")
             }
+            // Messages comes into being here, after the first frame, and meets this window:
+            // before the launch's links, so a comment's link (`/c#`) finds Site Comments.
+            if let self, let browser = self.browser {
+                self.services.startMessages()
+                self.services.connectMessages(to: browser)
+            }
             // Links that launched the app open once the launch focus is done, so the search
             // field never comes up over their page. A new window's page opens the same way.
             self?.openNewWindowRequest()
             self?.performPendingCommands()
             self?.performPendingImport()
             self?.updateIntroAfterFirstFrame()
-            // Messages comes into being here, after the first frame, and meets this window.
-            if let self, let browser = self.browser {
-                self.services.startMessages()
-                self.services.connectMessages(to: browser)
-            }
         }
         // The navigation controller gives the page buttons a place in the system's vertical bar
         // (iPhone Duo). Its navigation bar stays hidden; the browser shows its toolbar only where

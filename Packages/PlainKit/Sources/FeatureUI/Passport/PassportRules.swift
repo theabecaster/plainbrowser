@@ -2,7 +2,7 @@ import BrowserCore
 import Foundation
 
 // Passport's rules as plain values (docs/messages-auth.md §3, §6.3, §6.4;
-// docs/research/messages-share-profile.md §4, §5.1; docs/research/share-plain.md §3, §5).
+// docs/research/messages-share-profile.md §4; docs/research/share-plain.md §3, §5).
 // Foundation only, nonisolated, tested on macOS.
 
 /// The hosts and the link scheme of this build (docs/messages-auth.md §3). They follow the
@@ -266,67 +266,6 @@ public nonisolated enum PassportLink: Sendable, Equatable {
     public static func isPassportLink(_ url: URL, environment: PassportEnvironment = .current()) -> Bool {
         parse(url, environment: environment) != nil
     }
-}
-
-// MARK: - Live codes
-
-/// The one-time numbers of the codes this phone has drawn (share-profile §5.1): each lives
-/// `FixedChoices.metCodeLife` from its issue on a monotonic clock, at most
-/// `FixedChoices.metCodesMax` at once, in memory only, and each matches once.
-public nonisolated struct LiveCodes: Sendable {
-    private var codes: [(n: String, issued: ContinuousClock.Instant)] = []
-    private let make: @Sendable () -> String
-
-    public init(make: @escaping @Sendable () -> String = LiveCodes.random) {
-        self.make = make
-    }
-
-    /// 16 random bytes as 22 base64url characters.
-    public static func random() -> String {
-        var generator = SystemRandomNumberGenerator()
-        let bytes = (0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
-        return Data(bytes).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-    }
-
-    private func isLive(_ issued: ContinuousClock.Instant, _ now: ContinuousClock.Instant) -> Bool {
-        now - issued < .seconds(FixedChoices.metCodeLife)
-    }
-
-    /// The number for a code being drawn now: the newest while it is live (a flip to the front
-    /// and back keeps it), else a new one.
-    public mutating func current(now: ContinuousClock.Instant) -> String {
-        if let newest = codes.last, isLive(newest.issued, now) { return newest.n }
-        return issue(now: now)
-    }
-
-    /// A new number; the oldest goes when there are more than the cap.
-    @discardableResult
-    public mutating func issue(now: ContinuousClock.Instant) -> String {
-        codes.removeAll { !isLive($0.issued, now) }
-        let n = make()
-        codes.append((n, now))
-        if codes.count > FixedChoices.metCodesMax { codes.removeFirst(codes.count - FixedChoices.metCodesMax) }
-        return n
-    }
-
-    /// When the newest number dies, for the code on screen to renew itself.
-    public func expiry(of n: String) -> ContinuousClock.Instant? {
-        codes.first { $0.n == n }.map { $0.issued + .seconds(FixedChoices.metCodeLife) }
-    }
-
-    /// One match per number: true once, while it is live.
-    public mutating func consume(_ n: String, now: ContinuousClock.Instant) -> Bool {
-        guard let index = codes.firstIndex(where: { $0.n == n }) else { return false }
-        let live = isLive(codes[index].issued, now)
-        codes.remove(at: index)
-        return live
-    }
-
-    /// Sign-out drops them all.
-    public mutating func clear() { codes = [] }
-
-    public var count: Int { codes.count }
 }
 
 // MARK: - The card's words

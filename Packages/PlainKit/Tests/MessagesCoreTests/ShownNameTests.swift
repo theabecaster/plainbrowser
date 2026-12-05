@@ -8,6 +8,7 @@ import Testing
     @Test func theNameWinsThenTheBareHandle() {
         #expect(ShownName.of(name: "Ana", handle: "plain.ana") == "Ana")
         #expect(ShownName.of(name: "  ", handle: "plain.ana") == "ana")
+        #expect(ShownName.of(name: "\n", handle: "plain.ana") == "ana")
         #expect(ShownName.of(name: nil, handle: "plain.robin") == "robin")
         #expect(ShownName.of(name: nil, handle: "Plain.Kai") == "Kai")
         #expect(ShownName.of(name: nil, handle: "abe") == "abe")
@@ -21,7 +22,7 @@ import Testing
         var db: OpaquePointer?
         #expect(sqlite3_open(":memory:", &db) == SQLITE_OK)
         defer { sqlite3_close(db) }
-        let cases: [(String?, String)] = [("Ana", "plain.ana"), (" ", "plain.ana"), (nil, "plain.robin"), (nil, "Plain.Kai"), (nil, "abe"), (nil, "plain."), (nil, "plainly")]
+        let cases: [(String?, String)] = [("Ana", "plain.ana"), (" ", "plain.ana"), ("\n\t", "plain.ana"), (" Ana\n", "x"), (nil, "plain.robin"), (nil, "Plain.Kai"), (nil, "abe"), (nil, "plain."), (nil, "plainly")]
         for (name, handle) in cases {
             var statement: OpaquePointer?
             let sql = "SELECT \(ShownName.sql(name: "?1", handle: "?2"))"

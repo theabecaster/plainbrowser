@@ -21,6 +21,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/text/unicode/norm"
+
 	"plainbrowser.com/plain-friends/api"
 	"plainbrowser.com/plain-friends/proto"
 )
@@ -262,8 +264,8 @@ func first(tags map[string]string, keys ...string) string {
 	return ""
 }
 
-// put is CardText.clean: controls and bidi overrides out, whitespace
-// collapsed, cut to limit characters; nothing when empty.
+// put is CardText.clean: NFC (protocol §9), controls and bidi overrides
+// out, whitespace collapsed, cut to limit characters; nothing when empty.
 func put(m map[string]any, key, v string, limit int) {
 	v = strings.Map(func(r rune) rune {
 		if (r < 0x20 && r != '\n') || (r >= 0x7f && r < 0xa0) || r == 0x061c || r == 0x200e || r == 0x200f ||
@@ -272,12 +274,12 @@ func put(m map[string]any, key, v string, limit int) {
 		}
 		return r
 	}, v)
-	v = strings.TrimSpace(spaces.ReplaceAllString(v, " "))
+	v = strings.TrimSpace(spaces.ReplaceAllString(norm.NFC.String(v), " "))
 	if v == "" {
 		return
 	}
 	if r := []rune(v); len(r) > limit {
-		v = strings.TrimSpace(string(r[:limit-1])) + "…"
+		v = norm.NFC.String(strings.TrimSpace(string(r[:limit-1])) + "…")
 	}
 	m[key] = v
 }

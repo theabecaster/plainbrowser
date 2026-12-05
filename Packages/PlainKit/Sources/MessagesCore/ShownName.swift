@@ -7,9 +7,12 @@ import Foundation
 public enum ShownName {
     /// The reserved namespace a Plain-assigned handle starts with.
     static let namespace = "plain."
+    /// What counts as blank around a name: space, tab and line breaks (a profile's name keeps no
+    /// other controls), the same set in Swift and SQL.
+    static let blank = CharacterSet(charactersIn: " \t\n\r")
 
     public static func of(name: String?, handle: String) -> String {
-        if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
+        if let name = name?.trimmingCharacters(in: blank), !name.isEmpty { return name }
         return bare(handle)
     }
 
@@ -23,7 +26,7 @@ public enum ShownName {
     /// expressions). Keep it in step with `of(name:handle:)`.
     public static func sql(name: String, handle: String) -> String {
         """
-        coalesce(nullif(trim(\(name)), ''), CASE WHEN length(\(handle)) > \(namespace.count) AND lower(substr(\(handle), 1, \(namespace.count))) = '\(namespace)' \
+        coalesce(nullif(trim(\(name), ' ' || char(9, 10, 13)), ''), CASE WHEN length(\(handle)) > \(namespace.count) AND lower(substr(\(handle), 1, \(namespace.count))) = '\(namespace)' \
         THEN substr(\(handle), \(namespace.count + 1)) ELSE \(handle) END)
         """
     }

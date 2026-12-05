@@ -8414,7 +8414,8 @@ page. What was decided where the spec is silent:
   Pinned values (author, title, YouTube's length) fill what the read does not give. TikTok left
   the set: logged out it gives neither caption nor picture ("TikTok - Make Your Day"). The bot
   now depends on `golang.org/x/crypto` (BSD-3-Clause, for ChaCha20-Poly1305; Go's standard
-  library has no public ChaCha20-Poly1305), checked against the protocol's attachment vector.
+  library has no public ChaCha20-Poly1305), checked against the protocol's attachment vector,
+  and `golang.org/x/text` (BSD-3-Clause, the server's own, for NFC: protocol §9 strings).
 - **Each friend sends its name before its first message in any conversation**, so a group shows
   Robin and Kai, not their handles. The host's group opener counts as its line in the group, so
   the others' answers are not answered with the opener again; the host makes one group per person

@@ -9,9 +9,10 @@ conversation can use the same zoom (gallery A/B below).
 | §14 proof | Harness | Pass |
 |---|---|---|
 | Instagram on the Duo | Embeds | Each of 30 links: plays inline after one tap with no wall, or the fallback applies |
-| TikTok and YouTube on the Duo | Embeds | Inline after a real tap; YouTube shows no error 153 |
+| TikTok on the Duo | Embeds | Inline, with sound, after a real tap |
+| YouTube's own page on the Duo | Own pages | The `m.youtube.com` page in a normal tab plays inline, no wall or app prompt |
 | Facebook oEmbed | Card build (last row) | Tokenless call succeeds, or the row stays tier C |
-| Card build | Card build | Instagram, YouTube, X cards ready under 1.5 s on the Duo over LTE |
+| Card build | Card build | Instagram, YouTube, X cards' text ready under 1.5 s on the Duo over LTE; the picture's time apart |
 | Card-to-tab zoom | Card to tab | Lands right with a recycled cell, a deleted message, a tab switch in between, after relaunch |
 | Embeds and memory | Embeds and memory | Two live embeds, one playing, and ten tabs for 60 s: no jetsam; a killed embed recovers |
 
@@ -26,7 +27,8 @@ scripts/proofs-duo.sh run-all ["note"]
 - It stops at once (exit 2, with the reason) when the Duo is locked, unreachable or busy
   (another `run-all`, or any xcodebuild or devicectl on it).
 - It builds and installs the Debug Plain Dev, runs the Proofs test plan (`PlainProofUITests`:
-  embeds, card build, embeds and memory, six zoom cases), pulls the results and screenshots to
+  embeds, own pages, the TikTok variants, card build, embeds and memory, six zoom cases;
+  `PROOFS_ONLY=testOwnPages,testTikTokVariants` runs only those), pulls the results and screenshots to
   `build/proofs-duo/<time>/`, writes `summary.md` there, and reinstalls the Release Plain Dev with
   `scripts/install-duo.sh --no-launch`, also on failure or Ctrl-C. XCUITest's runner app is
   removed again. Plain keeps the screen awake while the proofs run; no device setting changes.
@@ -73,10 +75,12 @@ the proofs' tabs, history and website data never touch Plain Dev's own.
 
 ### Embeds
 
-One corpus link at a time (41: 30 Instagram, 4 TikTok, 4 YouTube; X has no embed here) in
+One corpus link at a time (34: 30 Instagram, 4 TikTok; X has no embed here, and YouTube opens
+its own page: "Own pages" below) in
 Plain's host page (`EmbedHostPage`, base URL `https://plainbrowser.com/`) inside the pool's embed
 web view: its own non-persistent store, no content rules or page scripts, inline media, play only
-after the user's own tap, at most two live. Nothing loads before its link shows.
+after the user's own tap (held by WebKit itself for Instagram; not for TikTok, see "What the
+Duo's runs of 2026-12-05 found"), at most two live. Nothing loads before its link shows.
 
 - Tap play once, as a person would (Plain never presses play). Watch it.
 - Tap the verdict: **Played** (inline after one tap, no wall), **Shown** (a photo or carousel
@@ -88,18 +92,59 @@ after the user's own tap, at most two live. Nothing loads before its link shows.
   `MEASURE` time and height, the first tap, tap to WebKit reporting media playing, whether it went
   full screen, player events (TikTok state, YouTube state and errors: 153 is the Referer error),
   every refused exit (top navigation, custom scheme, new window), the embed frame's own
-  navigations (login walls show here), a process end, its suggested verdict and yours. Load and
+  navigations (login walls show here), a process end, its suggested verdict and yours. For
+  TikTok also its player's own word: playing (`tapToPlayerPlayingMs`), mute, volume and the
+  video's clock. A player that says it plays while WebKit hears no sound is `played-silent`
+  (a fail: a person hears nothing); one that plays before any tap is `autoplayed` (a fail). Load and
   `MEASURE` times stand in for first paint (WebKit reports no paint inside a cross-origin frame);
   your verdict is the visual check.
+
+### Own pages
+
+`scripts/proofs-duo.sh launch ownpages` (or "Own pages" in the list). Each YouTube link opens as
+a card will open it (owner, 2026-12-05): its own mobile page in a normal tab, through the
+normal tab path, with the user's protections and no post frame. A panel over the bottom of the
+browser shows what the screen saw; the page above it is the real tab. Then the four TikTok
+links the same way, as candidates: TikTok keeps the post frame until a device run shows its
+page plays signed out with no wall or app prompt.
+
+- Tap the page's player once (unless it already plays with sound), watch, then **Played**,
+  **Wall** or **Auto**.
+- The panel records per link (`ownpages-<run>.json`): the page's address once settled
+  (`m.youtube.com`), every address it went through and the one that reads as a wall (a sign-in
+  or consent page, another site, the App Store), load time, the first tap, tap to WebKit
+  reporting media playing with sound, playing before any tap (a tab holds only sound for a
+  touch; recorded, not a failure), full screen. Nothing runs in the page.
+- An app prompt drawn in the page reads from here like a video that did not start
+  (`unclassified`): the link's screenshot (`ownpage-<n>`) decides.
+
+### TikTok variants
+
+`testTikTokVariants` walks the four TikTok links twice with a listening probe: with WebKit
+holding the media for a touch (`-PlainProofTikTokMedia tap`, what the Duo's first runs had) and
+without (`free`, what the embeds now use). Results: `embedvariant-<rule>-<run>.json`; the summary's
+"TikTok variants" table has each link's verdict, tap to sound, tap to the player's own
+"playing", mute, volume, clock and player events, and the probe's lines.
+
+The probe (`EmbedHostPage.probe`, only with `-PlainProofEmbedDiagnostics`, never part of a
+pass) runs in every frame in a content world of its own and only listens: each media element's
+events with its state (muted, volume, ready state, clock, decoded audio bytes, size), failed
+loads, script errors, rejected promises, policy violations, the first touches, and every two
+seconds a count of the frame's media elements and canvases. It calls nothing in the embed and
+changes nothing.
 
 ### Card build
 
 **Run** builds the corpus' 31 Instagram, YouTube and X cards one after another with
 `CardBuilder` (`Messages` engine target): one ephemeral fetch each, HTTPS only, at most 5
 redirects re-checked, local and IP hosts refused, 8 s cap, 2 MiB head read, the image decoded
-through ImageIO only (2400 px) and re-encoded. YouTube and X read keyless oEmbed; Instagram
-reads Open Graph. Each card shows as a conversation draws it, with its time split into fetch,
-parse and image. **Run 3×** repeats it. The last line asks Facebook's Graph `oembed_post` with no
+through ImageIO only (at the card's size, 1080 px) and re-encoded. YouTube and X read keyless
+oEmbed; Instagram reads Open Graph. A card is ready when its text is (platform, author,
+caption): its row shows then, with the picture's place kept from the card's data (oEmbed's
+thumbnail size, `og:image:width` and `height`, else Instagram's own shapes), and the picture
+fades in when it lands. The pass is the text under 1.5 s (`textMs`); the picture's time
+(`pictureMs`) is reported apart, and a picture that fails leaves the card standing
+(`pictureFailure`). Each card shows as a conversation draws it, with its times. **Run 3×** repeats it. The last line asks Facebook's Graph `oembed_post` with no
 token. Results: `cards-<run>-<time>.json`. Signposts `proof.cardBuild` and its three phases.
 
 ### Card to tab
@@ -136,7 +181,9 @@ Check each case and that it lands right (the page settles exactly on the card, n
    Leave it at least 60 s (the status line counts `live`: seconds with both embeds live and one
    playing).
 3. **Kill A** ends embed A's web content process on purpose (WebKit's Debug-only
-   `_killWebContentProcess`): it shows "Tap to reload". Tap it, then play again. Same for B.
+   `_killWebContentProcess`, and `_killWebContentProcessAndResetState` when WebKit has not told
+   of the end 3 s later; the result's `kills` say which way worked): it shows "Tap to reload".
+   Tap it, then play again. Same for B.
 4. **Stop** writes `memory-<run>-<time>.json` (live seconds, both-playing seconds, taps, peak
    app footprint, least memory left, kills, reload times); the samples are in
    `memory-<run>-<time>.csv` (every second: app footprint, memory left, each embed playing, live
@@ -151,6 +198,35 @@ Check each case and that it lands right (the page settles exactly on the card, n
 Pass: no jetsam of the app, both embeds live with one playing for 60 s, nothing played before
 its tap, each killed embed showed "Tap to reload" and played again, and WebContent processes went
 after Stop.
+
+## What the Duo's runs of 2026-12-05 found (msg-device-fixes lane)
+
+Two runs on the Duo (iOS 27.3): Wi-Fi and LTE.
+
+- **TikTok played, without sound.** Read as "black": three of the four screenshots were taken
+  after a short video had ended; the fourth shows the video. TikTok's player reported ready,
+  buffering, playing and (for the short ones) ended at the video's own length, and WebKit never
+  heard sound, so the screen never called it playing. The player (read from its script,
+  2026-12-05) starts the video once its data has loaded; when that is after the tap's own
+  event, WebKit (holding all media for a touch) refuses the sound and the player goes on
+  muted. It also has a second way to play, through WebCodecs, which a simulator does not take.
+  Fix: TikTok's embed is no longer held for a touch (`EmbedHostPage.holdsMediaForTap`); its
+  player starts nothing by itself, and a link that plays untapped fails. Not yet confirmed on
+  the device: `PROOFS_ONLY=testTikTokVariants` shows both rules side by side with the player's
+  mute and volume and the probe's lines.
+- **Card pictures over LTE.** 27 of 31 whole cards under 1.5 s; the misses were the picture (up
+  to 6.6 s), a second connection to the platform's CDN. The pictures are already small
+  (Instagram 640 px, 30 to 50 KB). The card is now ready when its text is, and the picture
+  fades in. By that rule the same LTE run has 30 of 31 under 1.5 s (median 270 ms); the miss
+  is one page whose own fetch took 2.5 s.
+- **A killed embed never showed "Tap to reload".** The embed went on playing with sound after
+  the kill (the run's samples), so `_killWebContentProcess` did not end the process, or WebKit
+  did not see it end; the delegate was never told. Plain's recovery was not at fault. The kill
+  now falls back to `_killWebContentProcessAndResetState` and records each step with the
+  process id.
+
+Simulators after the fixes (iPhone 17 and the Duo's inner screen, iOS 27.2): see the lane's
+report; they say the harness holds, not that §14 passed on the Duo.
 
 ## Simulator results (msg-proofs lane, 2026-12-04)
 

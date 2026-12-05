@@ -7331,3 +7331,34 @@ is used; a glyph is good enough". Research and plan: `docs/research/intro-haptic
   links opening through the shared entry point, the Passport screen, signposts and the
   `commentsSheetMs` budget, VoiceOver focus returning to the invoking control, the haptics
   inventory rows.
+
+## Messages proofs after the Duo's first runs (2026-12-05, msg-device-fixes lane)
+
+- **A card is ready when its text is.** The card shows with its platform, author and caption
+  after one fetch; the picture is a second fetch from the platform's CDN and fades into the
+  place the card kept for it (`Motion.crossfadeDuration`, no new motion value). §14's 1.5 s is
+  for the text; the picture's time is reported apart. Why: over LTE 4 of 31 cards missed
+  1.5 s, each by its picture (up to 6.6 s), while the pictures were already small (Instagram
+  640 px, 30 to 50 KB): the wait is the second connection, not the bytes, so a smaller picture
+  would not have helped and a card held back for it reads as slow.
+- **The picture's place comes from the card's data**, before the picture: oEmbed's thumbnail
+  size, `og:image:width` and `height`, else Instagram's own shapes (square for a post, 9:16 for
+  a reel). The picture fills that place; the card never moves. A picture that never comes
+  closes its place.
+- **A card's picture is decoded at the card's size** (`LinkFetchRules.cardPixels`, 1080 px: a
+  card is at most 360 pt wide), under the 2400 px cap.
+- **TikTok's embed is not held for a touch by WebKit** (`EmbedHostPage.holdsMediaForTap`);
+  Instagram's still is. Why: TikTok's player starts the sound after the tap's own event has
+  ended, which WebKit refuses when it holds media for a touch, and the video then runs silent
+  (the Duo, 2026-12-05). "Nothing plays before the user's tap" stays a rule: TikTok's player
+  starts nothing by itself, Plain never passes `autoplay`, and the proof fails a link whose
+  player plays untapped. To be confirmed by the TikTok variants run on the Duo; if `free` does
+  not bring the sound, the rule goes back to `.all`.
+- **YouTube's rows prove its own page** (owner, 2026-12-05): the own-page proof opens each
+  YouTube link's mobile page in a normal tab; YouTube left the embed walk. TikTok's own page
+  is walked as a candidate.
+- **The diagnostics probe listens inside the embed's frame, Debug only and on request.** It
+  runs in its own content world, calls nothing and changes nothing, and is never part of a
+  pass. Why: WebKit tells nothing of a cross-origin frame's media, and one device run has to
+  settle why TikTok ran silent.
+- No dependency added.

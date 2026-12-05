@@ -47,7 +47,17 @@ func (s *Service) HandleAccountStatus(w http.ResponseWriter, r *http.Request) er
 		return err
 	}
 	if sess.Banned {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": "banned", "rule": sess.BanRule})
+		// since: when the ban was made, in Unix milliseconds (7.4). Read here, not with every
+		// session, since only this answer needs it.
+		var since time.Time
+		if err := s.Pool.QueryRow(r.Context(), `SELECT banned_at FROM accounts WHERE id = $1 AND banned_at IS NOT NULL`, sess.Account).Scan(&since); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) { // unbanned since the session was read
+				httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": "active"})
+				return nil
+			}
+			return err
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": "banned", "rule": sess.BanRule, "since": since.UnixMilli()})
 		return nil
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": "active"})

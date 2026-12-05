@@ -323,7 +323,7 @@ func TestSessionStatesAndBan(t *testing.T) {
 	e.exec(`UPDATE accounts SET banned_at = now(), ban_rule = 3, auth_version = auth_version + 1 WHERE id = $1`, acct)
 	e.want(e.call("GET", "/v1/account", tok, nil), 200, "")
 	r := e.want(e.call("GET", "/v1/account/status", tok, nil), 200, "")
-	if r.str("state") != "banned" || r.Body["rule"] != float64(3) {
+	if _, ok := r.Body["since"].(float64); r.str("state") != "banned" || r.Body["rule"] != float64(3) || !ok {
 		t.Fatalf("%v", r.Body)
 	}
 	e.want(e.call("GET", "/v1/auth/methods", tok, nil), 403, "account_banned")

@@ -21,7 +21,9 @@ import (
 
 func testConfig(t *testing.T) config.Config {
 	return config.Config{Env: "dev", Addr: "127.0.0.1:0", DatabaseURL: testpg.URL(t), DBMaxConns: 8,
-		RateKey: bytes.Repeat([]byte{1}, 32), LogLevel: "info", ShutdownGrace: 5 * time.Second}
+		RateKey: bytes.Repeat([]byte{1}, 32), TombstoneKey: bytes.Repeat([]byte{2}, 32),
+		AppleAudiences: []string{"dev.abrahamgonzalez.plainbrowser.dev"}, PasskeyRPID: "dev.plainbrowser.com",
+		PasskeyOrigin: "https://dev.plainbrowser.com", LogLevel: "info", ShutdownGrace: 5 * time.Second}
 }
 
 func start(t *testing.T, cfg config.Config, logs io.Writer) *app.App {

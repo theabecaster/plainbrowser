@@ -36,6 +36,20 @@ type Config struct {
 	LogLevel string
 	// ShutdownGrace is how long in-flight requests get at shutdown.
 	ShutdownGrace time.Duration
+	// AppleAudiences are the bundle ids accepted as an identity token's
+	// `aud` on the native endpoint (auth §3).
+	AppleAudiences []string
+	// PasskeyRPID and PasskeyOrigin are the WebAuthn identifiers (auth §3).
+	PasskeyRPID   string
+	PasskeyOrigin string
+	// TombstoneKey keys the ban tombstone tags (auth §6.3). 32 bytes.
+	TombstoneKey []byte
+	// AppleTeamID, AppleKeyID and AppleKeyPEM make the client secret (auth
+	// §4.5). All empty: the code exchange is unavailable, so Apple accounts
+	// cannot be created or linked (local runs).
+	AppleTeamID string
+	AppleKeyID  string
+	AppleKeyPEM string
 	// GetURL is where GET /get redirects: the public beta link today, the
 	// App Store later. Empty: /get answers 404.
 	GetURL string
@@ -96,6 +110,30 @@ func Load(get Getenv) (Config, error) {
 			c.DBVolumeBytes = n
 		}
 	}
+	// Identifiers per environment (auth §3); each can be overridden.
+	aud, rp := "dev.abrahamgonzalez.plainbrowser.dev", "dev.plainbrowser.com"
+	if c.Env == "prod" {
+		aud, rp = "dev.abrahamgonzalez.plainbrowser", "plainbrowser.com"
+	}
+	for _, a := range strings.Split(def(get("PLAIN_APPLE_AUDIENCES"), aud), ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			c.AppleAudiences = append(c.AppleAudiences, a)
+		}
+	}
+	c.PasskeyRPID = def(get("PLAIN_PASSKEY_RP_ID"), rp)
+	c.PasskeyOrigin = def(get("PLAIN_PASSKEY_ORIGIN"), "https://"+c.PasskeyRPID)
+	if u, err := url.Parse(c.PasskeyOrigin); err != nil || u.Scheme != "https" || u.Host == "" || u.Path != "" {
+		errs = append(errs, "PLAIN_PASSKEY_ORIGIN must be an https origin with no path")
+	}
+	tk, err := decodeKey(get("PLAIN_TOMBSTONE_KEY"))
+	if err != nil || len(tk) != 32 {
+		errs = append(errs, "PLAIN_TOMBSTONE_KEY must be base64url of exactly 32 bytes")
+	}
+	c.TombstoneKey = tk
+	c.AppleTeamID, c.AppleKeyID, c.AppleKeyPEM = get("PLAIN_APPLE_TEAM_ID"), get("PLAIN_APPLE_KEY_ID"), get("PLAIN_APPLE_PRIVATE_KEY")
+	if n := btoi(c.AppleTeamID != "") + btoi(c.AppleKeyID != "") + btoi(c.AppleKeyPEM != ""); n != 0 && n != 3 {
+		errs = append(errs, "PLAIN_APPLE_TEAM_ID, PLAIN_APPLE_KEY_ID and PLAIN_APPLE_PRIVATE_KEY go together")
+	}
 	if v := get("PLAIN_GET_URL"); v != "" {
 		u, err := url.Parse(v)
 		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
@@ -136,4 +174,11 @@ func decodeKey(s string) ([]byte, error) {
 		return nil, fmt.Errorf("short key")
 	}
 	return b, nil
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

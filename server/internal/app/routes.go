@@ -16,6 +16,27 @@ import (
 func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", httpx.NotFound)
+	// app wraps an endpoint the Plain app calls: it needs Plain-Client.
+	app := func(pattern string, h httpx.Handler) { mux.Handle(pattern, httpx.RequireClient(h)) }
+	au := a.Auth
+	app("POST /v1/auth/apple/nonce", au.HandleAppleNonce)
+	app("POST /v1/auth/apple", au.HandleApple)
+	app("POST /v1/auth/signup", au.HandleSignup)
+	app("POST /v1/auth/passkey/sign-in/begin", au.HandlePasskeySignInBegin)
+	app("POST /v1/auth/passkey/sign-in/finish", au.HandlePasskeySignInFinish)
+	app("POST /v1/auth/passkey/register/begin", au.HandlePasskeyRegisterBegin)
+	app("POST /v1/auth/passkey/register/finish", au.HandlePasskeyRegisterFinish)
+	app("GET /v1/auth/methods", au.HandleMethods)
+	app("DELETE /v1/auth/methods/apple", au.HandleRemoveApple)
+	app("DELETE /v1/auth/methods/passkeys/{id}", au.HandleRemovePasskey)
+	app("POST /v1/auth/sign-out", au.HandleSignOut)
+	app("GET /v1/account", au.HandleAccount)
+	app("GET /v1/account/status", au.HandleAccountStatus)
+	app("POST /v1/account/handle/check", au.HandleHandleCheck)
+	app("PUT /v1/account/handle", au.HandleHandleSet)
+	app("POST /v1/account/delete", au.HandleDelete)
+	// Apple calls this one: no Plain-Client header.
+	mux.Handle("POST /v1/auth/apple/notifications", httpx.Handler(au.HandleAppleNotice))
 	if a.cfg.GetURL != "" {
 		mux.HandleFunc("GET /get", a.getPlain)
 		mux.HandleFunc("GET /get/plain.png", a.getImage)

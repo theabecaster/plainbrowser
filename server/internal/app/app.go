@@ -16,11 +16,17 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"plainbrowser.com/server/internal/apple"
+	"plainbrowser.com/server/internal/auth"
+	"plainbrowser.com/server/internal/bucket"
 	"plainbrowser.com/server/internal/clock"
 	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/health"
 	"plainbrowser.com/server/internal/httpx"
+	"plainbrowser.com/server/internal/jobs"
+	"plainbrowser.com/server/internal/ratelimit"
+	"plainbrowser.com/server/internal/webauthn"
 )
 
 // Deps are the outside things the server talks to, each behind an
@@ -28,6 +34,18 @@ import (
 type Deps struct {
 	Log   *slog.Logger
 	Clock clock.Clock
+	// AppleKeys fetches Apple's key set and Apple is its token endpoint.
+	// Nil: the real HTTP client (never in tests).
+	AppleKeys apple.KeyFetcher
+	Apple     apple.API
+	// Bucket is the object store. Nil: an in-memory one, for local runs
+	// only; Start refuses that in prod.
+	Bucket bucket.Store
+	// ManualJobs stops the scheduler from running jobs on its own; tests
+	// run them by name.
+	ManualJobs bool
+	// Hooks are the devices layer's parts of auth's transactions.
+	Hooks auth.Hooks
 }
 
 // App is a running server.
@@ -37,6 +55,8 @@ type App struct {
 	Pool   *pgxpool.Pool
 	Health *health.Health
 	Stats  *httpx.Stats
+	Auth   *auth.Service
+	Jobs   *jobs.Runner
 
 	apiLn    net.Listener
 	healthLn net.Listener
@@ -94,7 +114,12 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		return nil, err
 	}
 
+	if err := a.buildAuth(); err != nil {
+		_ = a.Close(context.Background())
+		return nil, err
+	}
 	a.Health.Register(health.DBCheck(a.Pool))
+	a.Health.Register(a.Jobs.HealthCheck(deps.Clock.Now()))
 	a.Health.Register(health.ErrorsCheck(a.Stats, deps.Clock.Now))
 
 	mw := &httpx.Middleware{Log: deps.Log, Now: deps.Clock.Now, Stats: a.Stats, TrustProxy: cfg.TrustProxyHeader}
@@ -104,10 +129,16 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 
 	bgCtx, cancel := context.WithCancel(context.Background())
 	a.bgCancel = cancel
-	a.bg.Add(1)
+	a.bg.Add(2)
 	go func() {
 		defer a.bg.Done()
 		a.Health.Run(bgCtx)
+	}()
+	go func() {
+		defer a.bg.Done()
+		if !deps.ManualJobs {
+			a.Jobs.Run(bgCtx)
+		}
 	}()
 	return a, nil
 }
@@ -241,4 +272,71 @@ func (t transportLog) Write(p []byte) (int, error) {
 	}
 	t.log.Warn("transport", slog.String("kind", class))
 	return len(p), nil
+}
+
+// unconfiguredApple answers every call with an error: without the Sign in
+// with Apple key no code can be exchanged, so Apple accounts cannot be
+// created or linked, and nothing is revoked.
+type unconfiguredApple struct{}
+
+var errAppleNotConfigured = errors.New("apple: PLAIN_APPLE_* is not set")
+
+func (unconfiguredApple) ExchangeCode(context.Context, string, string) (*apple.Exchange, error) {
+	return nil, errAppleNotConfigured
+}
+func (unconfiguredApple) Revoke(context.Context, string, string) error { return errAppleNotConfigured }
+
+func (a *App) buildAuth() error {
+	cfg, deps := a.cfg, a.deps
+	if deps.Bucket == nil {
+		if cfg.Env == "prod" {
+			return errors.New("app: prod needs a bucket")
+		}
+		deps.Log.Warn("bucket: in memory; local runs only")
+		deps.Bucket = bucket.NewMemory(deps.Clock.Now)
+	}
+	httpClient := &http.Client{Timeout: 15 * time.Second}
+	real := &apple.HTTPClient{BaseURL: apple.Issuer, HTTP: httpClient, TeamID: cfg.AppleTeamID, KeyID: cfg.AppleKeyID, Now: deps.Clock.Now}
+	if deps.AppleKeys == nil {
+		deps.AppleKeys = real
+	}
+	if deps.Apple == nil {
+		deps.Apple = unconfiguredApple{}
+		if cfg.AppleKeyPEM != "" {
+			key, err := apple.ParseP8([]byte(cfg.AppleKeyPEM))
+			if err != nil {
+				return err
+			}
+			real.Key = key
+			deps.Apple = real
+		}
+	}
+	if deps.Hooks == nil {
+		deps.Hooks = auth.NoHooks{}
+	}
+	a.Jobs = jobs.New(a.Pool, deps.Clock, deps.Log)
+	a.Auth = &auth.Service{
+		Pool: a.Pool, Clock: deps.Clock, Log: deps.Log,
+		Cfg: auth.Config{Env: cfg.Env, AppleAudiences: cfg.AppleAudiences,
+			Passkey:      webauthn.Params{RPID: cfg.PasskeyRPID, Origin: cfg.PasskeyOrigin},
+			TombstoneKey: cfg.TombstoneKey, RateKey: cfg.RateKey},
+		Keys: apple.NewKeyCache(deps.AppleKeys, deps.Clock.Now), Apple: deps.Apple,
+		Bucket: deps.Bucket, Hooks: deps.Hooks,
+		Sleep: func(ctx context.Context, d time.Duration) {
+			select {
+			case <-ctx.Done():
+			case <-time.After(d):
+			}
+		},
+		WakeRevocations: func() { a.Jobs.Wake("apple_revocations") },
+		WakeDeletes:     func() { a.Jobs.Wake("finish_deletes") },
+	}
+	for _, j := range a.Auth.Jobs() {
+		a.Jobs.Add(j)
+	}
+	a.Jobs.Add(jobs.Job{Name: "expire_limits", Interval: time.Hour, Run: func(ctx context.Context) error {
+		return ratelimit.Sweep(ctx, a.Pool, deps.Clock.Now())
+	}})
+	a.deps = deps
+	return nil
 }

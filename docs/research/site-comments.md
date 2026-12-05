@@ -276,7 +276,7 @@ again.
   composer's "Sign In to Comment"); after a sign-in for Reply, to the reply field.
 - **Loading:** nothing for 0.5 s, then the system's small progress indicator centered.
 - **Load failures** (one sentence each, with Try Again): "You're offline.", "Site Comments couldn't
-  load." Off states, no button, and they win over everything else in the sheet: "Comments are off for this site." (host off), "Site Comments are
+  load." Off states, no button, and they win over everything else in the sheet: "Comments are off for this site." (host off), "This site's owner turned off Site Comments." (opted out), "Site Comments are
   off right now." (global off), and with read-only the list shows and the composer reads
   "Commenting is paused right now."
 - **Post failures.** Until the server answers, the comment shows only as the faded pending row
@@ -464,6 +464,7 @@ category is 5 (Something else). The header line says the thread is not the site'
 | `comments restore <id>` | `held` → `visible` only; closes its reports with `no_action` |
 | `ban <account> --rule <n> --comment-report <id>` | Moderation §7.1, with the comment report as the evidence: the reported comment's author must be the account. A ban hides every comment and reply of the account at once (the visibility rule checks `banned_at`), and an unban shows them again. The ban also deletes the account's likes, lowering each count; an unban does not bring them back |
 | `comments host <host> open\|slow\|off [--reason <text>]` | The per-host switch. `off` hides the thread and refuses posts, replies and likes; used for a site owner's request (owner decision 2) and for a host under attack |
+| `comments optout <host> add\|remove [--note <text>]` | The global list of sites whose owners asked for Site Comments off (owner, 2026-12-04). A host on the list is `opted_out`: reads, posts, replies and likes are refused for it, its comments are kept but hidden, and removing it from the list shows them again |
 | `comments mode on\|read-only\|off` | The global switch in `settings.comments_mode`. `read-only` refuses posts, replies and likes; `off` refuses reads too |
 
 All write `ops_log` rows, as moderation §6.2 does. No switch ever refuses a report, an unlike or
@@ -485,7 +486,16 @@ an author's delete: safety and removal work in every mode.
   providers ([EU FAQ](https://digital-strategy.ec.europa.eu/en/faqs/dsa-transparency-database-questions-and-answers)).
   Comments are public, so this applies more directly than to encrypted Messages.
 - **Site owners:** a removal request for their host goes through the support address; answered
-  within 7 days (owner decision 2).
+  within 7 days (owner decision 2) by adding the host to the global opted-out list
+  (`comments optout <host> add`).
+- **The opted-out list is global and known to the app ahead of time** (owner, 2026-12-04). The app
+  keeps a copy of `GET /v1/comments/opted-out` (the whole list, fetched at most once a day and only
+  while Site Comments has been opened in the last 30 days; `ETag` makes an unchanged list a 304).
+  With the list, the page sheet's Site Comments row for an opted-out host reads "Off for this
+  site" in the secondary style and opens nothing, so no request names the host. Without a fresh
+  copy, the row works as usual and the server's `opted_out` answer shows "This site's owner turned
+  off Site Comments." in the sheet. The server is the authority either way: it refuses every read
+  and write for a listed host.
 
 ### Before the first public build (in addition to moderation §14)
 
@@ -533,6 +543,7 @@ comment_reports (id uuid primary key, comment_id uuid, reporter uuid, category s
                  state text, hold bool, unique (comment_id, reporter));
 
 comment_hosts (host text primary key, state text not null, reason text, changed_at timestamptz);
+comment_optouts (host text primary key, requested_at timestamptz not null, note text);  -- the global site-owner list
 -- a row only where the owner set one; no row means open
 ```
 
@@ -545,7 +556,8 @@ Delete Account and the ban remove or rewrite the rows explicitly (Transactions).
 
 | Method and path | Session | Body | Answer |
 |---|---|---|---|
-| `POST /v1/comments/read` | none | `host`, optional `cursor` | `mode` (`open`, `slow`, `off`, `read_only`, `global_off`), `comments` (30), `next` cursor, and on the first page `index` (base64url, 20-byte records: tag then id, section 5) |
+| `GET /v1/comments/opted-out` | none | none | `hosts` (the opted-out list, keys per section 4), `version`; `ETag`, `Cache-Control: public, max-age=86400`. The whole list, so asking for it reveals nothing about what the user browses |
+| `POST /v1/comments/read` | none | `host`, optional `cursor` | `mode` (`open`, `slow`, `off`, `opted_out`, `read_only`, `global_off`; with `opted_out` nothing else is returned), `comments` (30), `next` cursor, and on the first page `index` (base64url, 20-byte records: tag then id, section 5) |
 | `POST /v1/comments/replies` | none | `host`, `parent_id`, optional `cursor` | `replies` (20, oldest first), `next` |
 | `POST /v1/comments/get` | none | `host`, `ids`: exactly 8 distinct comment ids | the live top-level comments of that host among those ids, at most 8 |
 | `POST /v1/comments/one` | none | `host`, `id` | the comment, and its parent for a reply; `404 not_found` when gone |

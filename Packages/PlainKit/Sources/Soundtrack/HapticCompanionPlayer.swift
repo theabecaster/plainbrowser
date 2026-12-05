@@ -209,7 +209,11 @@ final class CoreHapticsOutput: HapticOutput {
             // Nothing plays late.
             let late = engine.currentTime - start
             if late > 0 {
-                pattern = pattern.dropping(before: late)
+                // The old pattern played on past the planned swap, so its last touches are not
+                // in the rules' history: the new pattern's first touches keep a pluck's length
+                // clear of now, and the rest keep their time.
+                let clear = late + FixedChoices.introHapticsMaxContinuous
+                pattern = HapticPattern(touches: pattern.touches.filter { $0.time >= clear }).dropping(before: late)
                 start += late
                 let dropped = segment.pattern.touches.count - pattern.touches.count
                 if dropped > 0 { Signposts.signposter.emitEvent(Signposts.introHapticsDrop, "\(dropped)") }

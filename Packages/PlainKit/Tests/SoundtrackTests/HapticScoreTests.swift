@@ -174,7 +174,7 @@ import Testing
             let arrangement = HapticArrangement(current: span("browseForMe"), stingers: stingers)
             let notes = score.touches(arrangement, from: 0)
             #expect(score.duty(of: notes) <= FixedChoices.introHapticsMaxDuty + 1e-9, "\(count) figures: \(score.duty(of: notes))")
-            #expect(notes.filter { $0.voice == .stinger }.count == 4 * count)
+            #expect(notes.filter { $0.voice == .stinger }.count == 4 * count, "these few figures stay whole")
             #expect(notes.contains { $0.voice == .bass })
             expectSpaced(notes, "\(count) figures")
             // Unthinned, the same touches are over the limit: the rule did the work.

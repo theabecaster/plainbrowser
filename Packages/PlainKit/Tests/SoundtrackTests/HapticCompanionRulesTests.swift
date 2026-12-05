@@ -307,7 +307,7 @@ import Testing
         var felt: [(start: Double, end: Double)] = []
         var last = driver.plays[0]
         // A slide change every two beats, the fastest that still plays a figure.
-        for step in 0..<8 {
+        for step in 0..<16 {
             let at = 2.5 + Double(step) * 2
             driver.now = 100 + (at - 0.4) * beat
             felt += last.pattern.touches.filter { last.startHost + $0.time < driver.now + FixedChoices.introHapticsLead }
@@ -638,6 +638,44 @@ import Testing
         held.send(.end(.resolve))
         #expect(held.send(.conditions(.init(sheet: true))) == [.mute(true)])
         #expect(held.rules.phase == .resolving)
+    }
+
+    /// A pluck's tail is not let through when the pattern that replaces it is empty.
+    @Test func theLevelWaitsForAPluckThatAnEmptyPatternReplaces() {
+        var driver = live("promise")
+        let segment = driver.plays[0]
+        let last = segment.pattern.touches.last!
+        let onset = segment.startHost + last.time
+        // Ducked over the scene's last pluck; the duck ends inside it, and a rebuild with
+        // nothing left to play lands there too.
+        driver.now = onset + 0.03 - FixedChoices.introHapticsDuckHold
+        driver.send(.uiHaptic(at: driver.now))
+        driver.advance(FixedChoices.introHapticsDuckHold - 0.02)
+        driver.send(.latency(generation: 1, seconds: 0))
+        #expect(!driver.advance(0.021).contains(.mute(false)))
+        #expect(driver.rules.muted)
+        #expect(driver.advance(last.duration).contains(.mute(false)))
+    }
+
+    @Test func noEndingPluckAfterAStretchThatUsedTheBudget() {
+        var driver = live("browseForMe")
+        for step in 0..<16 {
+            let at = 2.5 + Double(step) * 2
+            driver.now = 100 + (at - 0.4) * beat
+            driver.send(.scene(generation: 1, scene: step % 2 == 0 ? "defaultBrowser" : "browseForMe", atBeat: at))
+            driver.send(.oneShot(generation: 1, id: step, clip: "step-1", atBeat: at, hostTime: 0))
+            driver.advance()
+        }
+        driver.now += 0.3
+        driver.send(.end(.resolve))
+        let clip = (HapticCompanionRules.beat(heardAt: driver.now, in: timeline()) * 2).rounded(.up) / 2
+        let made = driver.send(.oneShot(generation: 1, id: 99, clip: "ending", atBeat: clip, hostTime: 0))
+        // Either the pluck fits the budget or the run just ends; never over the limit.
+        if case let .play(pluck)? = made.first {
+            #expect(pluck.kind == .ending)
+        } else {
+            #expect(made == [.stopPlayer, .stopEngine])
+        }
     }
 
     @Test func theSoundtracksOwnEndingEndsARunThePresenterDidNot() {

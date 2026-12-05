@@ -182,7 +182,9 @@ public final class HapticCompanion {
     }
 
     /// A sheet of Plain's went up over the step, or came down: quiet while it is up.
-    public func setSheetUp(_ up: Bool) {
+    /// - Parameter run: the token `begin` gave; an older run's sheet does nothing to the run now.
+    public func setSheetUp(_ up: Bool, run token: Int? = nil) {
+        if let token, token != run { return }
         guard isLive, conditions.sheet != up else { return }
         conditions.sheet = up
         sendConditions()

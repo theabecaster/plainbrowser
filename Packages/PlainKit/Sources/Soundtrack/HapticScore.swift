@@ -239,9 +239,10 @@ struct HapticScore: Sendable {
         return withinDuty(merge(notes, carry: history.last), history: history)
     }
 
-    /// Drops rhythm taps, then bass plucks, where the motor would otherwise be on for more than
-    /// `introHapticsMaxDuty` of any window: figures stay (they mark a change), and a scene
-    /// alone is always under the limit.
+    /// Drops touches where the motor would otherwise be on for more than `introHapticsMaxDuty`
+    /// of any window, counting what was already handed over. The lowest voice goes first:
+    /// rhythm taps, then bass plucks, and only then a figure's taps (slide changes that fast
+    /// for that long have said enough). A scene alone is always under the limit.
     func withinDuty(_ notes: [HapticNote], history: [(beat: Double, length: Double)] = []) -> [HapticNote] {
         typealias Interval = (start: Double, end: Double)
         let window = FixedChoices.introHapticsDutyWindow, budget = FixedChoices.introHapticsMaxDuty * window
@@ -251,10 +252,9 @@ struct HapticScore: Sendable {
         func on(_ intervals: [Interval], from start: Double, to end: Double) -> Double {
             intervals.reduce(0) { $0 + max(0, min($1.end, end) - max($1.start, start)) }
         }
-        var kept = past + notes.filter { $0.voice == .stinger || $0.voice == .ending }.map(interval)
+        var kept = past
         var result: [HapticNote] = []
-        // Bass before rhythm: the line is the music, the taps its ornament.
-        for voice in [HapticNote.Voice.bass, .rhythm] {
+        for voice in [HapticNote.Voice.ending, .stinger, .bass, .rhythm] {
             for note in notes where note.voice == voice {
                 let candidate = interval(note)
                 // The windows it could fill: those ending at its own end or at a kept touch's
@@ -266,7 +266,6 @@ struct HapticScore: Sendable {
                 }
             }
         }
-        result += notes.filter { $0.voice == .stinger || $0.voice == .ending }
         return result.sorted { ($0.beat, $0.voice) < ($1.beat, $1.voice) }
     }
 

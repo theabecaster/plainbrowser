@@ -84,7 +84,7 @@ public final class IntroMusicRun {
 
     /// A sheet of Plain's went up over the slide, or came down: the haptic music is quiet under it.
     public func setSheetUp(_ up: Bool) {
-        HapticCompanion.shared.setSheetUp(up)
+        HapticCompanion.shared.setSheetUp(up, run: felt)
     }
 
     public func end(_ ending: SoundtrackEnding) {

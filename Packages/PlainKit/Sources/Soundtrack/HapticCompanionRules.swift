@@ -161,7 +161,7 @@ struct HapticCompanionRules: Sendable {
         var wantsMute = conditions.sheet || conditions.keyboard || inactive || now < duckUntil
         // Never back in the middle of a pluck (it would be felt half-way through, off the note):
         // the level comes back when the pluck under way has died, so the next thing felt is an onset.
-        if !wantsMute, muted, hasPlayer, let sounding = handedOver.first(where: { $0.length > 0 && $0.host <= now && now < $0.host + $0.length }) {
+        if !wantsMute, muted, let sounding = handedOver.first(where: { $0.length > 0 && $0.host <= now && now < $0.host + $0.length }) {
             wantsMute = true
             commands.append(.wake(.duck, after: sounding.host + sounding.length - now + 0.001))
         }
@@ -371,6 +371,10 @@ struct HapticCompanionRules: Sendable {
         let note = score.ending(clipBeat: clipBeat)
         let start = Self.heardSeconds(ofBeat: note.beat, in: timeline)
         guard start >= now else { return finish() }
+        // The motor's budget holds for the ending too: after a very busy stretch, no pluck.
+        let history = handedOver.filter { $0.host > start - FixedChoices.introHapticsDutyWindow }
+            .map { (beat: Self.beat(heardAt: $0.host, in: timeline), length: $0.length) }
+        guard !score.withinDuty([note], history: history).isEmpty else { return finish() }
         endingClip = id
         revision += 1
         hasPlayer = true

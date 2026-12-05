@@ -335,6 +335,7 @@ extension BrowserViewController {
             #if DEBUG
             self.startProofsIfRequested()
             self.startDesignIfRequested()
+            self.startPassportIfRequested()
             #endif
         }
     }

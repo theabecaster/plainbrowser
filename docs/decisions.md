@@ -7496,3 +7496,64 @@ hear the music, and someone with sound to tap to mute it. Details: `docs/researc
   clock either way. On is heard under VoiceOver (the user's explicit choice); Automatic is not.
 - **The tap plays the selection tick**, unlike the haptics glyph: on Silent the first tap changes
   nothing heard.
+
+## Passport: sign-up, the card, friends and links (2026-12-05, msg-passport lane)
+
+Phase 1 of the Plain Passport (`docs/research/messages.md` §7, `docs/messages-auth.md`,
+`docs/research/messages-share-profile.md`, `docs/research/share-plain.md`). Code:
+`FeatureUI/Passport/`. Where the specs were silent:
+
+- **One card from the offer to the print.** The sign-up keeps the Passport card on screen the
+  whole way: blank on the offer, the handle written on it as it is typed, then the print (the
+  card rises, the handle types itself once more, the member line and number arrive, the stamp
+  lands with one `tap`). The plan says "the card slides up"; keeping it up from the first screen
+  shows the account as one object being filled in and saves a second layout. A tap on the card
+  ends the print at its end state; Done is live from the start.
+- **The stamp is a ring in the accent**, askew by 12°, pressed in with the print's spring. No new
+  color: Lagoon is the one accent.
+- **Handle field words.** "Handle unavailable" (placement §9) for taken and reserved. A local
+  rule that fails names itself in one short line ("Letters, numbers, . and _ only.", "Start with
+  a letter or number.", "Can't end with a dot.", "Can't have two dots in a row.", "Add a
+  letter."), so the fix is plain. Too short says nothing: the button waits. The field lowercases,
+  drops spaces and a leading `@`, and stops at 20. The check runs 0.35 s after the last key.
+- **Continue with Apple is drawn by Plain**, in Apple's look (the ink of the appearance, the
+  Apple logo, the system's capsule): the system button starts its own request, and Plain needs
+  the server's nonce first.
+- **Passkeys:** built to auth §5.1 (the local-only assertion, the "No passkey was used." dialog,
+  the code before the passkey, unknown-credential reports on definitive refusals only, the
+  rename to `@handle`). Not built: the Keychain record of an interrupted registration (auth
+  §5.1, test P11); a registration that loses its answer leaves a stray passkey until the next
+  sign-in with it.
+- **Test sign-in** shows only in Debug builds of Plain Dev (the dev server refuses it elsewhere)
+  and with the fixtures. `-PlainPassport <scenario>` (Debug) runs the whole Passport on a
+  scripted account with no server.
+- **Hosts** follow `PlainLinkScheme` (`plainbrowser.dev` is the dev service's web host and
+  scheme; everything else is prod), so Passport adds no Info.plist host key.
+- **No radio methods.** QR and link only, as the research decided (no Bluetooth, local network
+  or Nearby Interaction). The lead confirmed.
+- **Links.** `https://<web host>/@handle#k=…`, `/join#code` and the own-scheme forms are taken
+  where links arrive (`PassportLinkCenter`): an open command from another app, the pages' Open
+  in Plain button, and a cold launch (the link waits for the browser). The AASA has no
+  `applinks` section (auth §3). Not built: stopping a `/@handle` page typed or tapped inside
+  Plain before its request; it loads the page, whose button then opens the found card.
+- **A pending invite or add link is kept in memory**, not in the Keychain (share-plain §5 asks
+  for a Keychain item): only the engine's allowlisted file may touch the Keychain. It survives
+  the sign-up in the same launch, which is the cold-launch case; it does not survive a relaunch.
+- **A typed handle nobody has** says "No one has that handle." with Invite a Friend under it
+  (share-plain §2's picker rule, applied to Add a Friend's field).
+- **Invite a Friend's value** comes from the engine's allowance (valid codes, whether it may
+  mint): "2 left" is 3 minus the valid codes; an unshared code reads "1 ready". The unshared
+  code is kept in memory for the Passport's life.
+- **Requests in the Passport:** one row with the count, only while there are any; Accept opens
+  the conversation, Delete removes the request. The Messages list's own row is msg-ui's.
+- **Messages' privacy rows** (blocked people, who can add me, read receipts) are slots
+  (`PassportHost.entries`): the Passport shows the row and presents the other lane's screen.
+- **Notifications row** shows only when they are off ("Off in Settings") or quiet ("Delivered
+  Quietly") and opens Plain's page in Settings. The one ask is
+  `PassportNotifications.askAfterFirstSend()`, for the conversation to call after a send.
+- **Camera:** the purpose string names both uses. A denied camera shows "Camera is off for
+  Plain" with Settings over the Passport, every time; a restricted one "Camera is restricted".
+  Fold or unfold while scanning presents the scanner again in the other form (full screen or
+  form sheet), which restarts the camera; share-profile §6.10 asks for no restart.
+- **Delete Account** asks for a fresh sign-in only when the server says so, with the sheet of
+  the method the account signed in with, then deletes. A cancelled sheet changes nothing.

@@ -1,6 +1,6 @@
 # Messages: sharing your Passport in person
 
-Status: research and design, draft 3, 2026-12-04, branch `msg-nearby`. Docs only: no app or
+Status: research and design, draft 4, 2026-12-04, branch `msg-nearby`. Docs only: no app or
 server code. Owner, 2026-12-04: "add a way to share your profile with BLE or QR code or both;
 make the UI elegant and sexy." Owner clarifications the same day: "elegant and sexy" means
 Plain's own style (its materials, type, spacing, `Motion` values and haptics), no new effects;
@@ -264,8 +264,9 @@ app-scheme = the environment's scheme (share-plain §4.3), exactly
 
 1. Scan a Code from the Passport, Add a Friend, the picker's field glyph, or person info's
    Verify → Scan Code (bound mode). Camera permission: section 7.
-2. The scanner reads codes in its viewfinder only (`rectOfInterest`). Each distinct string once
-   per scanner session:
+2. The scanner reads codes in its viewfinder only (`rectOfInterest`). A string is handled once
+   while it stays in view; it is handled again only after it has been out of the viewfinder for
+   0.5 s (so a code dismissed with Done can be scanned again by moving away and back):
    - Not a Plain code: "Not a Plain code." under the viewfinder for 2 s, `nothingThere`. Plain
      does not open other links here; the system camera already does that.
    - Ana's own handle: "That's your code.", `nothingThere`.
@@ -283,6 +284,7 @@ app-scheme = the environment's scheme (share-plain §4.3), exactly
 | Not a contact, key matches `k` | Seal, **Add** | `success` if the check waited on the network |
 | Not a contact, no `k` | **Add** | same |
 | Contact, becomes or stays `verified` | Seal, **Message** | same |
+| Devices changed (same key), key matches | "Ben's devices changed." over **Message**, which opens the conversation at its Accept row | same |
 | `changed`, candidate matches | Seal, "Ben's identity changed." over **Accept** | same |
 | Refused (table of section 3) | "This code doesn't match @ben." | `failed` |
 | 404, or `deleted: true` | "This code no longer works." | `failed` |
@@ -331,7 +333,7 @@ request, plan §7.5), or opens `plainbrowser://add/<handle>#k=…`:
 
 - **Body** (protocol §9): `{"t": "met", "n": "<22 base64url>"}`. Class `message` (1), `notify`
   `none`: it never pushes and never counts toward the badge. It renders as nothing on every
-  device and is never a report item.
+  device.
 - **When Ana's phone sends it [sender]:** after a `scan` action of section 5.2 step 5, when the
   code carried `n`, and only if the DM's state allows a message bundle now: the DM was just
   created by this Add, or Ben has accepted Ana. Never while Ana's earlier request is pending (it
@@ -351,7 +353,9 @@ request, plan §7.5), or opens `plainbrowser://add/<handle>#k=…`:
 
 - No match, no code view on screen, or Plain inactive: nothing on the card. A request whose only
   message is a `met` shows in Requests as the handle with no preview line, with Accept, Delete,
-  Block and Report (placement §5); Report covers the account, since a `met` has no content.
+  Block and Report (placement §5). Report sends the signed `met` as the chosen item (protocol
+  §12 needs at least one), and its preview reads "This request is sent to Plain." No server
+  change: a `met` is an ordinary message body.
 - A `met` never changes trust (section 3).
 
 ### 5.5 Someone without Plain
@@ -545,7 +549,8 @@ Nothing else: no prompt, tip, badge or toast invites anyone to scan.
     written and the screen redraws with the new number.
   - The old pin and any held messages stay untouched until that commit succeeds.
   - Devices changed (same key): the number cannot choose a device list; Mark as Verified is left
-    out and the footer reads "Ben's devices changed. Accept or Verify in the conversation." 
+    out and the footer reads "Ben's devices changed. Accept it in the conversation." with a plain
+    accent button **Open Conversation**.
 
 ### 6.8 Motion and haptics inventory
 
@@ -562,7 +567,7 @@ All values exist in `Motion`; none is new.
 | Found card | system sheet, or `popoverOpen` in the form sheet | none | crossfade |
 | Verdict after a network wait | seal fades in `quick` | `success`; `failed` for a refusal or error. None when the verdict came from local state within the card's first frame | fade |
 | Add, Message, Accept | the scanner leaves; the conversation pushes | none | system |
-| Ben's row | `reflow` | `success`, only while the row is on screen and Plain is active | crossfade |
+| Ben's row | `reflow` | none: the row is the feedback, and Ben started no task | crossfade |
 
 The haptic rules hold: one per outcome; nothing for instant visible results; nothing from key
 commands or the pointer; the verdict's haptic plays after the camera has stopped (iOS may mute
@@ -650,7 +655,7 @@ Each answers a need; motion and symbols carry the rest.
 | Verified | person info row; VoiceOver for the seal | The key was checked | `checkmark.seal.fill` | as written; value the date |
 | You scanned Ben's code, and it matched. / You compared numbers with Ben. | person info footer | How it was checked | — | as written, by method |
 | Ben's devices changed. | found card, Compare Numbers | Why no change | — | protocol §5's wording |
-| Ben's devices changed. Accept or Verify in the conversation. | Compare Numbers footer | Where to act | — | as written |
+| Ben's devices changed. Accept it in the conversation. · Open Conversation | Compare Numbers footer | Where to act | — | as written |
 | Verify | person info, no seal | Act | — | as written |
 | Mark as Verified · Matches the number on Ben's phone? | Compare Numbers | Act, and what to check | — | as written |
 | Add / Message / Accept | found card, Ben's row | The next step | — | as written |
@@ -663,7 +668,7 @@ Each answers a need; motion and symbols carry the rest.
 | You blocked @ben. · Unblock | found card | Same, and the way out | — | placement §5's wording |
 | You're offline. / Cellular data is off for Plain. / Messages can't be reached right now. · Try Again | found card | Why, and retry | `failed` | existing wording |
 | Too many lookups. Try again in a few minutes. | found card | Why, and when | `failed` | as written, no button |
-| @ana scanned your code. | Ben's row | Who, and why now | `success` | as written |
+| @ana scanned your code. | Ben's row | Who, and why now | the row's arrival | as written |
 | Camera is off for Plain · Settings / Camera is restricted | toast | Blocked by a switch | — | existing wording |
 | Open Plain full screen to scan. / The camera is in use by another app. / The camera isn't available right now. | scanner | Why the camera stopped | — | as written |
 | Camera purpose string | iOS prompt | Why | — | section 7.1 |
@@ -675,7 +680,7 @@ Each answers a need; motion and symbols carry the rest.
 |---|---|
 | Check over 10 s | "Messages can't be reached right now." with Try Again; the camera stays stopped until Done |
 | Two codes in view | The first decoded wins; the rest are ignored until Done |
-| The same foreign code held in view | Its line and haptic once per scanner session |
+| The same foreign code held in view | Its line and haptic once while it stays in view |
 | Handle lookups | One per distinct handle per scanner session, plus up to 3 Try Again; the API's 60 an hour applies |
 | Add's commit refused (`not_allowed`) | The conversation's row "Couldn't add @ben." (api wording) with Try Again; the pin stays (section 5.2 step 5) |
 | Add's commit outcome unknown | The outbox retries the same commit; a repeat answers `duplicate` |
@@ -809,7 +814,7 @@ D3 and D4 need the TestFlight build, the only one with the default-browser entit
 - **`Plain/Info.plist`:** the camera string of section 7.1.
 - **`docs/research/permissions-states.md`:** a camera row for Scan a Code.
 - **`docs/research/haptics.md` and its checklist:** rows for the flip threshold, the verdict's
-  `success` and `failed`, the scanner's `nothingThere`, Ben's row `success`.
+  `success` and `failed`, the scanner's `nothingThere`; Ben's row plays none.
 
 ## 14. Open questions for the owner
 
@@ -838,3 +843,9 @@ the code and `met` carry over.
   defined, Compare Numbers bound to a snapshot of the key it shows; Add's DM commit owned by the
   outbox with no rollback; the verification method stored and named in the footer; the handle
   unbounded at accessibility sizes; scanner lines on an opaque paper capsule.
+- **Codex round 3** (2026-12-04, the last): adversarial, 1 blocking; UX and design, 3 blocking.
+  All taken in draft 4: a `met`-only request is reported with the `met` as its item (no server
+  change); devices-changed has a row in the scanner's table and Compare Numbers routes to the
+  conversation's Accept; a dismissed code can be scanned again once it leaves the viewfinder;
+  Ben's row plays no haptic. No fourth round was run (the brief's limit of 3); no finding is
+  left open.

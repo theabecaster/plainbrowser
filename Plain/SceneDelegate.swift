@@ -235,12 +235,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // App Intents run in this process; their commands come to the window that connected or
         // became active last (waiting ones arrive now).
         takeCommandInbox(in: windowScene)
+        // After the intro was seen this is one defaults read; no intro code runs. A link from
+        // another app (or a widget, a shortcut) opens at once: the intro waits for the next launch.
+        // So does a new window.
+        let showsIntro = pendingCommands.isEmpty && newWindowRequest == nil && pendingImportToken == nil
+            && IntroGate.shouldShow(arguments: arguments)
         // The launch splash, if this launch has one: its pictures and shaders start off the main
         // thread now, while the browser is built. A link from another app (or a widget, a
-        // shortcut) and a new window get none.
+        // shortcut) and a new window get none. Over the intro, the P's corner folds first.
         launchSplash = LaunchSplash(
             scene: windowScene, arguments: arguments, launchedForCommand: !pendingCommands.isEmpty || pendingImportToken != nil,
-            isNewWindow: newWindowRequest != nil
+            isNewWindow: newWindowRequest != nil, firstRun: showsIntro
         )
         launchSplash?.onEnd = { [weak self] ending in
             self?.launchSplash = nil
@@ -248,10 +253,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             UpdateIntroAttempt.shared.splashEnded(ending.rawValue)
         }
         observeUpdateIntroReplay(in: windowScene)
-        // After the intro was seen this is one defaults read; no intro code runs. A link from
-        // another app (or a widget, a shortcut) opens at once: the intro waits for the next launch.
-        // So does a new window.
-        if pendingCommands.isEmpty, newWindowRequest == nil, pendingImportToken == nil, IntroGate.shouldShow(arguments: arguments) {
+        if showsIntro {
             showIntro(in: windowScene)
         } else {
             showBrowser(in: windowScene)

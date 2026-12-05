@@ -1,4 +1,5 @@
 import BrowserCore
+import Soundtrack
 import CoreGraphics
 import Foundation
 import simd
@@ -198,5 +199,93 @@ nonisolated enum SplashMesh {
             }
         }
         return idx
+    }
+}
+
+/// The fold before the dive, on the first-run launch only (docs/decisions.md, "Launch splash: the
+/// fold first"): the ring's cut corner lies flat as paper on the first frame, turns over about
+/// the crease, coral side up, and lands as the icon's fold; a beat later the dive starts as on
+/// every other launch. Pure math: Core Animation plays it from these values, on the render
+/// server, and the haptics are scheduled from the same numbers.
+nonisolated enum SplashFold {
+    static let duration = FixedChoices.splashFoldDuration
+    static let settle = FixedChoices.splashFoldSettle
+    /// How much later the dive starts on a launch with the fold.
+    static var added: Double { duration + settle }
+    /// The intro mark's fold curve (`StemMarkView.assemble`): both folds move alike.
+    static let curve: (x1: Double, y1: Double, x2: Double, y2: Double) = (0.5, 0, 0.2, 1)
+    /// The turn counts as landed this close to flat: the paper is within 2 degrees of the ring,
+    /// which no eye separates from lying on it. The tap plays here.
+    static let landedProgress = 0.99
+    /// Keyframes for the half turn (a matrix interpolation would flatten the perspective halfway).
+    static let steps = 24
+    /// The eye's distance for the turn's perspective, in points: the intro mark's (1500 canvas
+    /// units), so the corner rises toward the viewer by the same amount.
+    static let eye = Double(1500 * SplashLayout.unit)
+    /// The fold's contact shadow on the ring comes in over this part of the turn, as the paper
+    /// nears the ring (the intro mark's, scaled to this turn), and is full by the landing.
+    static let shadowFrom = 0.6
+
+    /// How far the turn has got at `t` seconds after it starts, 0 to 1, on `curve`.
+    static func progress(at t: Double) -> Double {
+        let x = min(max(t / duration, 0), 1)
+        // Solve the curve's x(s) = x for s by bisection (x(s) rises monotonically), then y(s).
+        func bezier(_ s: Double, _ a: Double, _ b: Double) -> Double {
+            let u = 1 - s
+            return 3 * u * u * s * a + 3 * u * s * s * b + s * s * s
+        }
+        var lo = 0.0, hi = 1.0, s = x
+        for _ in 0..<40 {
+            let value = bezier(s, curve.x1, curve.x2) - x
+            if abs(value) < 1e-7 { break }
+            if value > 0 { hi = s } else { lo = s }
+            s = (lo + hi) / 2
+        }
+        return bezier(s, curve.y1, curve.y2)
+    }
+
+    /// When the turn lands (`landedProgress`), in seconds after it starts.
+    static let landTime: Double = {
+        var lo = 0.0, hi = duration
+        for _ in 0..<50 {
+            let mid = (lo + hi) / 2
+            if progress(at: mid) < landedProgress { lo = mid } else { hi = mid }
+        }
+        return hi
+    }()
+
+    /// The turn's angles for its keyframes, evenly spaced from flat (0) to folded (pi); the
+    /// timing function puts them on `curve`.
+    static var angles: [Double] {
+        (0...steps).map { Double.pi * Double($0) / Double(steps) }
+    }
+}
+
+/// What is felt with the fold and the dive (docs/decisions.md, "Launch splash: the fold first").
+/// Times are from each animation's own start, on its own clock, so feel and sight match.
+nonisolated enum SplashHaptics {
+    /// One crisp tap as the corner lands.
+    static func fold(slow k: Double = 1) -> HapticCue {
+        let tap = FixedChoices.splashFoldHaptic
+        return HapticCue("splashFold", taps: [.init(time: SplashFold.landTime * k, intensity: tap.intensity, sharpness: tap.sharpness)])
+    }
+
+    /// The build-up: taps from the camera's first movement to the opening clearing the screen,
+    /// closer together and stronger each time, the last and strongest as the zoom completes.
+    static func dive(slow k: Double = 1) -> HapticCue {
+        let n = max(FixedChoices.splashDiveHapticTaps, 2)
+        let span = SplashTimeline.duration - SplashTimeline.diveStart
+        let strength = FixedChoices.splashDiveHapticIntensity, sharp = FixedChoices.splashDiveHapticSharpness
+        let taps = (0..<n).map { i -> HapticCue.Tap in
+            let u = Double(i) / Double(n - 1)
+            // Rising toward the end: the strength builds slowly, then fast, as the zoom does.
+            let rise = u * u
+            return HapticCue.Tap(
+                time: (SplashTimeline.diveStart + span * pow(u, FixedChoices.splashDiveHapticSpacing)) * k,
+                intensity: strength.from + (strength.to - strength.from) * rise,
+                sharpness: sharp.from + (sharp.to - sharp.from) * u
+            )
+        }
+        return HapticCue("splashDive", taps: taps)
     }
 }

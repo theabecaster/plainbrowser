@@ -119,6 +119,7 @@ nonisolated final class SplashFlag: Sendable {
 import Darwin
 import DesignSystem
 import PerfSignposts
+import Soundtrack
 import UIKit
 import os
 
@@ -170,6 +171,15 @@ public final class LaunchSplash {
     private let art = SplashFuture<SplashArt>()
     private let kit = SplashFuture<SplashKit>()
     private let iris = SplashFuture<SplashIrisArt>()
+    /// The fold's pictures, on the first-run launch only (`SplashFold`).
+    private let foldArt = SplashFuture<SplashFoldArt>()
+    /// This launch turns the corner over before the dive: asked for, and not under Reduce Motion.
+    private let foldsFirst: Bool
+    /// When the fold's corner lands and the mark takes its place, once scheduled.
+    private var foldEnd: CFTimeInterval?
+    private var foldInterval: OSSignpostIntervalState?
+    /// The fold's and the dive's haptics (`SplashHaptics`); nil when they must not play.
+    private var haptics: HapticCuePlayer?
     private var window: SplashWindow?
     private var view: LaunchSplashView?
     private var content: () -> UIView? = { nil }
@@ -204,7 +214,9 @@ public final class LaunchSplash {
     /// Decides whether this launch has a splash and, if so, starts drawing its pictures and
     /// compiling its shaders off the main thread. Call it as early as the scene connects, before
     /// the browser is built: that work then runs while the main thread builds the first frame.
-    public init?(scene: UIWindowScene, arguments: [String], launchedForCommand: Bool, isNewWindow: Bool) {
+    /// - Parameter firstRun: the intro is under the splash: the corner folds before the dive
+    ///   (`FixedChoices.splashFoldsOnFirstRun`), except under Reduce Motion.
+    public init?(scene: UIWindowScene, arguments: [String], launchedForCommand: Bool, isNewWindow: Bool, firstRun: Bool = false) {
         let play = SplashGate.shouldPlay(
             arguments: arguments, alreadyPlayed: Self.decided, launchedForCommand: launchedForCommand, isNewWindow: isNewWindow
         )
@@ -218,9 +230,16 @@ public final class LaunchSplash {
         // The icon's world, as the Home Screen shows it (the same light and dark).
         let theme = SplashTheme.theme(for: debug.icon ?? AppIcons.current)
         let scale = scene.traitCollection.displayScale
-        let art = art, kit = kit
+        foldsFirst = firstRun && FixedChoices.splashFoldsOnFirstRun && !Motion.prefersCrossfade
+        let art = art, kit = kit, foldArt = foldArt
         DispatchQueue.global(qos: .userInitiated).async {
             art.fulfill(SplashArt.draw(theme: theme, scale: scale))
+        }
+        // Beside the splash's own pictures, on another thread, so they never delay those.
+        if foldsFirst {
+            DispatchQueue.global(qos: .userInitiated).async {
+                foldArt.fulfill(SplashFoldArt.draw(theme: theme, scale: scale))
+            }
         }
         // Reduce Motion fades; it needs no renderer.
         guard !Motion.prefersCrossfade, !debug.irisOnly else {
@@ -262,7 +281,17 @@ public final class LaunchSplash {
             Signposts.signposter.emitEvent(Signposts.launchSplash, "missed")
             return finish(.missed)
         }
-        let controller = SplashViewController(art: art)
+        // The fold's pictures too, if they are drawn by now; else this launch has no fold (the
+        // first frame never waits for them either).
+        var fold: SplashFoldArt?
+        if foldsFirst {
+            fold = foldArt.take()
+            if fold == nil {
+                Self.log.error("fold pictures not ready for the first frame: no fold")
+                Signposts.signposter.emitEvent(Signposts.launchSplashFold, "missed")
+            }
+        }
+        let controller = SplashViewController(art: art, fold: fold)
         let window = SplashWindow(windowScene: scene)
         window.windowLevel = Self.windowLevel
         window.backgroundColor = .clear
@@ -328,7 +357,14 @@ public final class LaunchSplash {
         view.layoutIfNeeded()
         guard let layout = view.layout else { return finish(.missed) }
         let elapsed = Self.processUptime() ?? 0
-        let delay = max(FixedChoices.splashMinimumTime - elapsed, FixedChoices.splashHandoff) + debug.hold
+        var delay = max(FixedChoices.splashMinimumTime - elapsed, FixedChoices.splashHandoff) + debug.hold
+        // The first-run launch: the corner folds first, when the dive would have started, and
+        // the dive starts once it has landed and settled.
+        if view.hasFold {
+            let foldStart = CACurrentMediaTime() + delay
+            playFold(at: foldStart)
+            delay += SplashFold.added * debug.slow
+        }
         let start = CACurrentMediaTime() + delay
         t0 = start
 
@@ -384,10 +420,35 @@ public final class LaunchSplash {
         }
     }
 
+    /// The fold, on the render server, and its tap on the same clock. Its interval ends when Core
+    /// Animation reports the landing: nothing runs on the main thread in between.
+    private func playFold(at start: CFTimeInterval) {
+        guard let view else { return }
+        let k = debug.slow
+        foldEnd = start + SplashFold.duration * k
+        foldInterval = Signposts.signposter.beginInterval(Signposts.launchSplashFold)
+        view.playFold(at: start, slow: k) { [weak self] in
+            guard let self, let foldInterval else { return }
+            Signposts.signposter.endInterval(Signposts.launchSplashFold, foldInterval, "landed")
+            self.foldInterval = nil
+        }
+        haptics = HapticCuePlayer.make()
+        haptics?.play(SplashHaptics.fold(slow: k), atHost: start)
+    }
+
     /// Chooses who draws the dive, once: the GPU renderer if it arrived in time, else Core Animation.
     private func choose(_ made: SplashRenderer?, why: String) {
         guard choosing, !ended, let t0, let view else {
             made?.cancel()   // already chosen; a late renderer is simply dropped
+            return
+        }
+        // The fold is still turning in Core Animation: the renderer's first frame (the mark as it
+        // lands) swaps in once it has landed, well before the dive (`splashFoldSettle`).
+        if let made, let foldEnd, CACurrentMediaTime() < foldEnd {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (foldEnd - CACurrentMediaTime())) { [weak self] in
+                guard let self else { return made.cancel() }
+                self.choose(made, why: why)
+            }
             return
         }
         choosing = false
@@ -420,6 +481,8 @@ public final class LaunchSplash {
             }
             view.playIris(t0: start, slow: k) { [weak self] in self?.finish(.iris) }
         }
+        // The dive's build-up, from the dive's own start.
+        haptics?.play(SplashHaptics.dive(slow: k), atHost: start)
         DispatchQueue.main.asyncAfter(deadline: .now() + (start - now) + FixedChoices.splashKeyboardAt * k) { [weak self] in
             self?.opening()
         }
@@ -462,6 +525,7 @@ public final class LaunchSplash {
         ended = true
         choosing = false
         wantsRenderer.clear()
+        haptics?.stop()
         content()?.layer.removeAnimation(forKey: Self.zoomKey)
         // After this turn: `end` runs inside the touch's hit test, and the keyboard's return is
         // not something to start from in there.
@@ -486,6 +550,11 @@ public final class LaunchSplash {
 
     private func remove(_ ending: Ending) {
         guard window != nil || onEnd != nil || splashInterval != nil else { return }
+        // A dive that ran to its end has played its last tap; one cut short stops at once.
+        if ending != .metal && ending != .iris { haptics?.stop() }
+        haptics = nil
+        if let foldInterval { Signposts.signposter.endInterval(Signposts.launchSplashFold, foldInterval, "\(ending.rawValue, privacy: .public)") }
+        foldInterval = nil
         wantsRenderer.clear()
         firstFrame?.cancel()
         firstFrame = nil

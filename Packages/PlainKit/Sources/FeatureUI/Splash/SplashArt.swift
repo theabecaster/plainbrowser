@@ -108,40 +108,37 @@ nonisolated struct SplashArt: Sendable {
 
     /// The ring, the stem and the fold in the icon's canvas. `pixelsPerUnit` sizes the shadows,
     /// which Core Graphics measures in pixels.
-    static func drawMark(_ ctx: CGContext, theme: SplashTheme, pixelsPerUnit k: CGFloat) {
+    static func drawMark(_ ctx: CGContext, theme: SplashTheme, pixelsPerUnit k: CGFloat, parts: MarkParts = .all) {
         let g = StemGeometry()
         let c = StemGeometry.center, box = StemGeometry.box, outer = StemGeometry.outer, inner = StemGeometry.inner
         let window = CGRect(x: c.x - inner, y: c.y - inner, width: 2 * inner, height: 2 * inner)
 
         // The shadow on the field. None in the window: the dawn is far behind the ring.
-        ctx.saveGState()
-        ctx.addRect(box.insetBy(dx: -400, dy: -400))
-        ctx.addEllipse(in: window)
-        ctx.clip(using: .evenOdd)
-        ctx.setShadow(offset: CGSize(width: 0, height: -markShadow.drop * k), blur: 2 * markShadow.blur * k,
-                      color: SplashColor(0x000000, alpha: markShadow.alpha).cgColor)
-        ctx.addPath(g.paper)
-        ctx.addPath(g.flap)
-        ctx.setFillColor(theme.paper[1].cgColor)
-        ctx.fillPath()
-        ctx.restoreGState()
+        if parts.contains(.fieldShadow) {
+            ctx.saveGState()
+            ctx.addRect(box.insetBy(dx: -400, dy: -400))
+            ctx.addEllipse(in: window)
+            ctx.clip(using: .evenOdd)
+            ctx.setShadow(offset: CGSize(width: 0, height: -markShadow.drop * k), blur: 2 * markShadow.blur * k,
+                          color: SplashColor(0x000000, alpha: markShadow.alpha).cgColor)
+            ctx.addPath(g.paper)
+            ctx.addPath(g.flap)
+            ctx.setFillColor(theme.paper[1].cgColor)
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
 
         // The paper: soft top-left light, warm lower right, and the flap's contact shadow (tight
         // at the hinge, softer under the lift).
+        guard parts.contains(.paper) || parts.contains(.flapShadow) || parts.contains(.flap) else { return }
         ctx.saveGState()
         ctx.addPath(g.paper)
         ctx.clip()
-        linear(ctx, theme.paper, [0, 0.5, 1], from: CGPoint(x: box.minX, y: box.minY),
-               to: CGPoint(x: box.minX + box.width * 0.35, y: box.maxY))
-        let white = SplashColor(0xFFFFFF)
-        radial(ctx, [white.alpha(theme.highlight), white.alpha(0)], [0, 1],
-               center: CGPoint(x: box.minX + 60, y: box.minY + 40), radius: outer * 1.2)
-        radial(ctx, [theme.paperWarm.alpha(0.38), theme.paperWarm.alpha(0)], [0, 1],
-               center: CGPoint(x: box.maxX, y: box.maxY), radius: outer * 1.6)
+        if parts.contains(.paper) { drawPaper(ctx, theme: theme) }
         // A blurred copy of the flap: the flap itself is drawn far off the picture and only its
         // shadow, thrown back by the same distance, lands on the paper.
         let far: CGFloat = 8192
-        for (dx, dy, deviation, opacity) in [(CGFloat(3), CGFloat(10), CGFloat(12), 0.28), (1, 3, 2.5, 0.36)] {
+        for (dx, dy, deviation, opacity) in [(CGFloat(3), CGFloat(10), CGFloat(12), 0.28), (1, 3, 2.5, 0.36)] where parts.contains(.flapShadow) {
             ctx.saveGState()
             ctx.setShadow(offset: CGSize(width: far + dx * k, height: -dy * k), blur: 2 * deviation * k,
                           color: theme.flapShade.alpha(opacity).cgColor)
@@ -154,6 +151,7 @@ nonisolated struct SplashArt: Sendable {
         ctx.restoreGState()
 
         // The fold, its underside up: crease to free edge.
+        guard parts.contains(.flap) else { return }
         ctx.saveGState()
         ctx.addPath(g.flap)
         ctx.clip()
@@ -161,6 +159,34 @@ nonisolated struct SplashArt: Sendable {
         linear(ctx, theme.curl, SplashTheme.curlStops, from: g.creasePoint,
                to: CGPoint(x: g.creasePoint.x - g.normal.x * reach, y: g.creasePoint.y - g.normal.y * reach))
         ctx.restoreGState()
+    }
+
+    /// What `drawMark` draws: all of it for the splash, parts for the fold's pictures.
+    struct MarkParts: OptionSet {
+        let rawValue: Int
+        /// The mark's soft shadow on the field (the ring, the stem and the flap's).
+        static let fieldShadow = MarkParts(rawValue: 1)
+        /// The ring's and the stem's paper.
+        static let paper = MarkParts(rawValue: 2)
+        /// The flap's contact shadow on the paper.
+        static let flapShadow = MarkParts(rawValue: 4)
+        /// The flap, underside up.
+        static let flap = MarkParts(rawValue: 8)
+        static let all: MarkParts = [.fieldShadow, .paper, .flapShadow, .flap]
+    }
+
+    /// The paper's fill in whatever the context is clipped to: the body, its top-left light and
+    /// warm lower right, across the whole mark's box (so the ring and its flat corner are one
+    /// sheet).
+    static func drawPaper(_ ctx: CGContext, theme: SplashTheme) {
+        let box = StemGeometry.box, outer = StemGeometry.outer
+        linear(ctx, theme.paper, [0, 0.5, 1], from: CGPoint(x: box.minX, y: box.minY),
+               to: CGPoint(x: box.minX + box.width * 0.35, y: box.maxY))
+        let white = SplashColor(0xFFFFFF)
+        radial(ctx, [white.alpha(theme.highlight), white.alpha(0)], [0, 1],
+               center: CGPoint(x: box.minX + 60, y: box.minY + 40), radius: outer * 1.2)
+        radial(ctx, [theme.paperWarm.alpha(0.38), theme.paperWarm.alpha(0)], [0, 1],
+               center: CGPoint(x: box.maxX, y: box.maxY), radius: outer * 1.6)
     }
 
     // MARK: View
@@ -345,5 +371,64 @@ nonisolated struct SplashIrisArt: Sendable {
             ctx.restoreGState()
         }) else { return nil }
         return SplashIrisArt(field: field, depth: depth, depthRect: rect)
+    }
+}
+
+/// The fold's pictures, for the first-run launch (`SplashFold`), drawn off the main thread beside
+/// `SplashArt` and from the same shapes, so that once the corner has landed they compose to the
+/// mark's own picture:
+///
+/// - `base`: the mark without its fold (the field shadow, the ring's and the stem's paper);
+/// - `shadow`: the fold's contact shadow on the paper, alone (it comes in as the paper lands);
+/// - `front`, `back`: the corner lying flat where the crease cut it, its paper side and its
+///   coral underside (the underside's gradient runs crease to free edge, so after the half turn
+///   it is the fold the icon shows). They cover `capFrame` only.
+///
+/// Only the first-run launch draws them: no other launch pays for them.
+nonisolated struct SplashFoldArt: Sendable {
+    let base: SplashBitmap
+    let shadow: SplashBitmap
+    let front: SplashBitmap
+    let back: SplashBitmap
+
+    /// The corner's picture, from the mark's corner (points): the cap's box and a point's margin,
+    /// on whole pixels.
+    static func capFrame(scale: CGFloat) -> CGRect {
+        let cap = StemGeometry().cap.boundingBoxOfPath
+        let a = SplashLayout.point(CGPoint(x: cap.minX, y: cap.minY)), b = SplashLayout.point(CGPoint(x: cap.maxX, y: cap.maxY))
+        let minX = ((a.x - 1) * scale).rounded(.down) / scale, minY = ((a.y - 1) * scale).rounded(.down) / scale
+        let maxX = ((b.x + 1) * scale).rounded(.up) / scale, maxY = ((b.y + 1) * scale).rounded(.up) / scale
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
+    static func draw(theme: SplashTheme, scale: CGFloat) -> SplashFoldArt? {
+        let s = max(scale, 1)
+        let tile = SplashLayout.tileFrame(scale: s), cap = capFrame(scale: s)
+        let k = s * SplashLayout.unit
+        let g = StemGeometry()
+        func picture(_ frame: CGRect, _ draw: (CGContext) -> Void) -> SplashBitmap? {
+            SplashBitmap(width: Int((frame.width * s).rounded()), height: Int((frame.height * s).rounded())) { ctx in
+                ctx.scaleBy(x: s, y: s)
+                ctx.translateBy(x: -frame.minX, y: -frame.minY)
+                ctx.scaleBy(x: SplashLayout.unit, y: SplashLayout.unit)
+                ctx.translateBy(x: -StemGeometry.box.minX, y: -StemGeometry.box.minY)
+                draw(ctx)
+            }
+        }
+        guard let base = picture(tile, { SplashArt.drawMark($0, theme: theme, pixelsPerUnit: k, parts: [.fieldShadow, .paper]) }),
+              let shadow = picture(tile, { SplashArt.drawMark($0, theme: theme, pixelsPerUnit: k, parts: .flapShadow) }),
+              let front = picture(cap, { ctx in
+                  ctx.addPath(g.cap)
+                  ctx.clip()
+                  SplashArt.drawPaper(ctx, theme: theme)
+              }),
+              let back = picture(cap, { ctx in
+                  ctx.addPath(g.cap)
+                  ctx.clip()
+                  let reach = StemGeometry.outer - StemGeometry.creaseDistance
+                  SplashArt.linear(ctx, theme.curl, SplashTheme.curlStops, from: g.creasePoint,
+                                   to: CGPoint(x: g.creasePoint.x + g.normal.x * reach, y: g.creasePoint.y + g.normal.y * reach))
+              }) else { return nil }
+        return SplashFoldArt(base: base, shadow: shadow, front: front, back: back)
     }
 }

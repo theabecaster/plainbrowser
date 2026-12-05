@@ -49,6 +49,20 @@ nonisolated struct EmbedProofResult: Codable, Sendable {
     var playbackState: String? = nil
     /// The signs of Instagram's own notice in place of a video (`updateMetrics`).
     var notice: String?
+    /// The first tap, until the player's own message said it plays (TikTok, YouTube). With
+    /// `playing` false it is a video that runs without sound.
+    var tapToPlayerPlayingMs: Double? = nil
+    /// The player said it plays before any tap: Plain's rule broken (nothing plays untapped).
+    var playedBeforeTap: Bool? = nil
+    /// TikTok's last word on its mute (`onMute`) and volume (0 to 100).
+    var playerMuted: Bool? = nil
+    var playerVolume: Int? = nil
+    /// The video's clock (ms) when TikTok last told it: it runs, sound or not.
+    var playerClockMs: Int? = nil
+    /// Whether WebKit held this embed's media for a touch (`EmbedHostPage.holdsMediaForTap`).
+    var holdsMediaForTap: Bool? = nil
+    /// The diagnostics probe's lines (`-PlainProofEmbedDiagnostics`), in ms of the frame's own clock.
+    var diagnostics: [String]? = nil
     var context: ProofContext
 }
 
@@ -180,15 +194,23 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
             verdict: proofs.embedResults[index]?.verdict, verdictSource: proofs.embedResults[index]?.verdictSource,
             autoVerdict: "none", index: index, context: proofs.context()
         )
-        guard let social = SocialLink(link.url), let page = EmbedHostPage(social) else {
+        guard let social = SocialLink(link.url), var page = EmbedHostPage(social) else {
             result?.failure = "not an embeddable link"
             updateMetrics()
             return
         }
+        // A look at the other media rule (the TikTok variants driver): `tap` has WebKit hold the
+        // media for a touch, `free` does not.
+        if social.platform == .tiktok, let rule = ProofsController.value(after: "-PlainProofTikTokMedia") {
+            page.holdsMediaForTap = rule == "tap"
+        }
+        result?.holdsMediaForTap = page.holdsMediaForTap
+        let diagnostics = ProcessInfo.processInfo.arguments.contains("-PlainProofEmbedDiagnostics")
+        if diagnostics { result?.diagnostics = [] }
         stage.backgroundColor = link.expectsVideo ? .black : Palette.paperCard
         shownAt = ContinuousClock.now
         loadInterval = Signposts.signposter.beginInterval(Signposts.proofEmbedLoad, id: Signposts.signposter.makeSignpostID(), "\(link.platform.rawValue)")
-        let webView = browser.session.pool.embedWebView(for: page, dark: link.expectsVideo, in: slot, observer: self)
+        let webView = browser.session.pool.embedWebView(for: page, dark: link.expectsVideo, in: slot, observer: self, diagnostics: diagnostics)
         webView.translatesAutoresizingMaskIntoConstraints = false
         stage.insertSubview(webView, belowSubview: standIn)
         NSLayoutConstraint.activate([
@@ -270,7 +292,9 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         guard let result else { return }
         proofs.embedResults[proofs.embedIndex] = result
         let all = proofs.embedResults.sorted { $0.key < $1.key }.map(\.value)
-        let name = "embeds-\(proofs.runStamp)"
+        // A look at one platform's variants is not the corpus walk: its own file.
+        let variant = ProofsController.value(after: "-PlainProofTikTokMedia")
+        let name = variant.map { "embedvariant-\($0)-\(proofs.runStamp)" } ?? "embeds-\(proofs.runStamp)"
         Task { [log = proofs.log] in await log.write(all, as: name) }
     }
 
@@ -336,7 +360,27 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
                 }
                 result?.measuredHeight = height
             case .player(_, let event, let value, _):
-                result?.playerEvents.append("\(Int(ms())) \(event.rawValue) \(value.map(String.init) ?? "-")")
+                switch event {
+                case .mute:
+                    result?.playerMuted = value == 1
+                case .volume:
+                    result?.playerVolume = value
+                case .clock:
+                    // Once a second: kept as the last value, not as a line each.
+                    result?.playerClockMs = value
+                    return
+                case .stateChange where value == 1:
+                    if let tap = result?.firstTapMs {
+                        if result?.tapToPlayerPlayingMs == nil { result?.tapToPlayerPlayingMs = ms() - tap }
+                    } else {
+                        result?.playedBeforeTap = true
+                    }
+                case .ready, .stateChange, .error, .playerError:
+                    break
+                }
+                if (result?.playerEvents.count ?? 0) < 60 {
+                    result?.playerEvents.append("\(Int(ms())) \(event.rawValue) \(value.map(String.init) ?? "-")")
+                }
             }
         case .leftEmbed(let url, let tapped):
             result?.leftEmbed.append("\(tapped ? "tap" : "auto") \(url?.absoluteString ?? "-")")
@@ -350,6 +394,9 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
             result?.processTerminated = true
             standIn.text = "The embed stopped.\nPrevious / Next reloads it."
             standIn.isHidden = false
+        case .probe(let line):
+            if (result?.diagnostics?.count ?? 0) < 160 { result?.diagnostics?.append("\(Int(ms())) \(line)") }
+            return
         case .evicted:
             webView = nil
         case .failed(let message):
@@ -369,16 +416,21 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         let expectsVideo = links[safe: proofs.embedIndex]?.expectsVideo ?? false
         let walls = ["/accounts/login", "/challenge", "/login", "consent."]
         if result.frameNavigations.dropFirst().contains(where: { url in walls.contains { url.contains($0) } }) { return "wall" }
+        // Nothing plays before the user's tap: a player that says otherwise fails the link.
+        if result.playedBeforeTap == true { return "autoplayed" }
         if result.playing { return result.enteredFullscreen ? "played-fullscreen" : "played" }
         if result.measuredHeight != nil, !expectsVideo { return "shown" }
         if result.failure != nil || result.processTerminated
-            || result.playerEvents.contains(where: { $0.contains(EmbedMessage.PlayerEvent.error.rawValue) }) { return "fallback" }
+            || result.playerEvents.contains(where: { $0.contains(" \(EmbedMessage.PlayerEvent.error.rawValue) ") || $0.contains(" \(EmbedMessage.PlayerEvent.playerError.rawValue) ") }) { return "fallback" }
         // Instagram's embed of a post it will not show (deleted, private, age-gated, embedding
         // off) loads but never sends its height.
         if result.platform == SocialLink.Platform.instagram.rawValue, result.iframeLoadMs != nil, result.measuredHeight == nil,
            ms() - (result.iframeLoadMs ?? 0) > 3000 { return "fallback" }
         // Nothing came in 15 s: the card stays (Plain's fallback for an embed that never loads).
         if result.iframeLoadMs == nil, ms() > 15000 { return "fallback" }
+        // The player says it plays and WebKit hears no sound: a video running silent (the Duo's
+        // TikTok embeds, 2026-12-05). Not a pass: a person would hear nothing.
+        if result.tapToPlayerPlayingMs != nil { return "played-silent" }
         if expectsVideo, result.firstTapMs != nil, result.iframeLoadMs != nil { return "unclassified" }
         return "none"
     }
@@ -412,7 +464,7 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         func value(_ number: Double?) -> String { number.map { String(Int($0)) } ?? "-" }
         metrics.text = """
         host \(value(result.hostLoadedMs)) · iframe \(value(result.iframeLoadMs)) · measure \(value(result.measureMs)) (\(value(result.measuredHeight)) pt)
-        tap \(value(result.firstTapMs)) · tap→play \(value(result.tapToPlayMs)) · fullscreen \(result.enteredFullscreen ? "yes" : "no")
+        tap \(value(result.firstTapMs)) · tap→play \(value(result.tapToPlayMs)) · player \(value(result.tapToPlayerPlayingMs))\(result.playerMuted == true ? " muted" : "") · fullscreen \(result.enteredFullscreen ? "yes" : "no")
         out \(result.leftEmbed.count) · refused \(result.refused.count) · frames \(result.frameNavigations.count)\(result.processTerminated ? " · ENDED" : "")
         suggested \(result.autoVerdict) · verdict \(result.verdict ?? "-")\(result.failure.map { " · \($0)" } ?? "")
         """
@@ -420,6 +472,7 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         metrics.accessibilityValue = "index=\(proofs.embedIndex);count=\(links.count);video=\(links[safe: proofs.embedIndex]?.expectsVideo ?? false ? 1 : 0)"
             + ";loaded=\(result.iframeLoadMs != nil || result.failure != nil ? 1 : 0);measured=\(result.measuredHeight != nil ? 1 : 0)"
             + ";tapped=\(result.firstTapMs != nil ? 1 : 0);taps=\(result.taps);playing=\(result.playing ? 1 : 0);auto=\(result.autoVerdict)"
+            + ";player=\(result.tapToPlayerPlayingMs != nil ? 1 : 0)"
             + ";stage=\(stage.proofFrame)"
     }
 }

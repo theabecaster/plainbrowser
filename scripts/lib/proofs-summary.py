@@ -120,6 +120,8 @@ def embed_status(result):
         if result.get("url", "") in READ_NOTICES:
             return "PASS", "shown (Instagram's notice, no player; this run's screenshot read)"
         return "LOOK", "Instagram's notice, or a player that never came up"
+    if verdict == "autoplayed":
+        return "FAIL", "played before any tap"
     errors = [e for e in result.get("playerEvents", []) if " error " in f" {e} "]
     if result.get("platform") == "youtube" and any(e.endswith(" 153") for e in errors):
         return "FAIL", "YouTube error 153"
@@ -130,6 +132,10 @@ def embed_status(result):
     if result.get("platform") != "instagram":
         if verdict == "played":
             return "PASS", verdict
+        if verdict == "played-silent":
+            # The player says it plays and WebKit hears no sound: a person hears nothing.
+            muted = " (the player says muted)" if result.get("playerMuted") else ""
+            return "FAIL", f"played without sound{muted}"
         return ("LOOK" if verdict in ("unclassified", "none") else "FAIL"), verdict
     if verdict in ("played", "shown", "fallback"):
         return "PASS", verdict
@@ -154,6 +160,24 @@ for position, result in enumerate(embeds):
         f"| {shot(f'embed-{index}')} |"
     )
 
+# TikTok variants (testTikTokVariants): the same links under each media rule, with the probe.
+variant_rows = []
+variant_probes = []
+for path in files("embedvariant-*.json"):
+    rule = os.path.basename(path).split("-")[1]
+    for result in load(path, []):
+        index = result.get("index", 0)
+        status, why = embed_status(result)
+        muted = result.get("playerMuted")
+        variant_rows.append(
+            f"| {rule} | {index + 1} | {status}: {why} | {ms(result.get('tapToPlayMs'))} | {ms(result.get('tapToPlayerPlayingMs'))} "
+            f"| {'-' if muted is None else ('yes' if muted else 'no')} | {result.get('playerVolume', '-')} "
+            f"| {result.get('playerClockMs', '-')} | {'; '.join(result.get('playerEvents', [])) or '-'} "
+            f"| {shot(f'tiktok-{rule}-{index}')} |"
+        )
+        if result.get("diagnostics"):
+            variant_probes.append((f"{rule}, link {index + 1}", result["diagnostics"]))
+
 # Cards
 cards = None
 for path in files("cards-*.json"):
@@ -167,16 +191,32 @@ if cards:
         context = build.get("context", {})
         networks.add(context.get("network", "unknown"))
         b = build.get("build", {})
+        # The card is ready when its text is; an older result has no text time, and its pass
+        # was for the whole card with its picture.
+        text = b.get("textMs")
+        if text is None and "textMs" not in b and b.get("failure") is None and "pictureMs" not in b:
+            text = (b.get("fetchMs") or 0) + (b.get("parseMs") or 0)
+        ok = b.get("failure") is None and text is not None and text < 1500
+        build["_text"], build["_ok"] = text, ok
+        picture = ms(b.get("pictureMs")) if b.get("pictureMs") is not None else (
+            ms(b.get("totalMs")) if "pictureMs" not in b and b.get("imageMs") else (b.get("pictureFailure") or "none"))
         card_rows.append(
-            f"| {build.get('platform')} | {build.get('url')} | {ms(b.get('totalMs'))} | {ms(b.get('fetchMs'))} "
-            f"| {ms(b.get('parseMs'))} | {ms(b.get('imageMs'))} | {b.get('failure') or '-'} | {mark(build.get('passed'))} |"
+            f"| {build.get('platform')} | {build.get('url')} | {ms(text)} | {ms(b.get('fetchMs'))} "
+            f"| {ms(b.get('parseMs'))} | {picture} | {b.get('failure') or '-'} | {mark(ok)} |"
         )
-    totals = sorted(b.get("build", {}).get("totalMs", 0) for b in builds)
-    passed = sum(1 for b in builds if b.get("passed"))
+    texts = sorted(b["_text"] for b in builds if b["_text"] is not None)
+    pictures = sorted(
+        b.get("build", {}).get("pictureMs") or b.get("build", {}).get("totalMs", 0)
+        for b in builds if b.get("build", {}).get("pictureMs") is not None
+        or ("pictureMs" not in b.get("build", {}) and b.get("build", {}).get("imageMs"))
+    )
+    passed = sum(1 for b in builds if b["_ok"])
     card_ok = bool(builds) and passed == len(builds)
     card_line = (
-        f"{mark(card_ok)}: {passed}/{len(builds)} under 1.5 s, median {ms(statistics.median(totals)) if totals else '-'} ms, "
-        f"max {ms(totals[-1]) if totals else '-'} ms"
+        f"{mark(card_ok)}: {passed}/{len(builds)} under 1.5 s, median {ms(statistics.median(texts)) if texts else '-'} ms, "
+        f"max {ms(texts[-1]) if texts else '-'} ms; picture (not part of the pass) "
+        f"{len(pictures)}/{len(builds)}, median {ms(statistics.median(pictures)) if pictures else '-'} ms, "
+        f"max {ms(pictures[-1]) if pictures else '-'} ms"
     )
     fb = cards.get("facebook") or {}
     if fb:
@@ -313,7 +353,7 @@ say("| Proof | Condition | Result |")
 say("|---|---|---|")
 say(f"| Instagram embeds | Each link plays inline after one tap with no wall, shows, or the fallback applies | {embed_line('instagram')} |")
 say(f"| TikTok and YouTube embeds | Inline after a real tap; no YouTube error 153 | {embed_line('tiktok-youtube')} |")
-say(f"| Card build | Each card ready under 1.5 s ({network}) | {card_line} |")
+say(f"| Card build | Each card's text ready under 1.5 s ({network}); the picture fades in after | {card_line} |")
 say("| Card build over LTE | The same over LTE | not run (an unattended run never changes the network) |")
 say(f"| Facebook oEmbed | Tokenless call answers, or the row stays tier C | {facebook} |")
 say(f"| Card-to-tab zoom | Lands on its card: recycled cell, deleted message, tab switch, relaunch | {'not run' if zoom_ok is None else mark(zoom_ok) + ' (cases below)'} |")
@@ -330,9 +370,26 @@ lines.extend(rows or ["| - | not run | | | | | | | |"])
 say("")
 say("First frame: Instagram's `MEASURE`, else the frame's load (WebKit reports no paint inside a cross-origin frame).")
 say("")
+if variant_rows:
+    say("## TikTok variants")
+    say("")
+    say("The four TikTok links under each media rule (`tap`: WebKit holds media for a touch; `free`: it does not), with the probe.")
+    say("")
+    say("| Rule | # | Verdict | Tap to sound ms | Tap to the player's playing ms | Muted | Volume | Clock ms | Player events | Screenshot |")
+    say("|---|---|---|---|---|---|---|---|---|---|")
+    lines.extend(variant_rows)
+    say("")
+    for title, probe in variant_probes:
+        say(f"<details><summary>Probe: {title}</summary>")
+        say("")
+        say("```")
+        lines.extend(probe)
+        say("```")
+        say("</details>")
+        say("")
 say("## Card build")
 say("")
-say("| Platform | Link | Total ms | Fetch | Parse | Image | Failure | Pass |")
+say("| Platform | Link | Text ready ms | Fetch | Parse | Picture ready ms | Failure | Pass |")
 say("|---|---|---|---|---|---|---|---|")
 lines.extend(card_rows or ["| - | not run | | | | | | |"])
 say("")

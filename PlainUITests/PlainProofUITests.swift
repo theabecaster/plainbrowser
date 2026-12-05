@@ -124,9 +124,37 @@ final class PlainProofUITests: XCTestCase {
         executionTimeAllowance = 2700
         let from = Int(environment["PLAIN_PROOF_EMBEDS_FROM"] ?? "") ?? 0
         let app = launch("embeds", reset: true, case: "embeds", extra: from > 0 ? ["-PlainProofEmbedStart", "\(from)"] : [])
+        let limit = Int(environment["PLAIN_PROOF_EMBEDS"] ?? "")
+        let (walked, count) = walkEmbeds(app, limit: limit, shot: "embed")
+        if walked < count {
+            throw XCTSkip("a partial walk (PLAIN_PROOF_EMBEDS): the summary marks it incomplete")
+        }
+    }
+
+    /// The four TikTok links twice, with the diagnostics probe: once with WebKit holding the media
+    /// for a touch (`tap`: what the Duo's first runs had, where the videos ran without sound) and
+    /// once without (`free`: what the embeds now use for TikTok). The summary's "TikTok variants"
+    /// table says which plays with sound and what the player and the frame reported.
+    func testTikTokVariants() throws {
+        executionTimeAllowance = 900
+        // The corpus' TikTok links (ProofCorpus.embeds: 30 Instagram, then 4 TikTok).
+        let first = 30, links = 4
+        for rule in ["tap", "free"] {
+            let app = launch("embeds", reset: true, case: "tiktok-\(rule)", extra: [
+                "-PlainProofEmbedStart", "\(first)", "-PlainProofTikTokMedia", rule, "-PlainProofEmbedDiagnostics",
+            ])
+            let (walked, _) = walkEmbeds(app, limit: links, shot: "tiktok-\(rule)")
+            XCTAssertEqual(walked, links, "the TikTok links walked with media rule \(rule)")
+            app.terminate()
+        }
+    }
+
+    /// Walks the embed screen from where it opened, up to `limit` links: for each, wait for it to
+    /// load, tap play once on a video, give it time, screenshot (`<shot>-<index>`), take the
+    /// screen's verdict. Returns how many it walked and the corpus' size.
+    private func walkEmbeds(_ app: XCUIApplication, limit: Int?, shot: String) -> (walked: Int, count: Int) {
         let metrics = app.staticTexts["embedMetrics"]
         XCTAssertTrue(metrics.waitForExistence(timeout: 20))
-        let limit = Int(environment["PLAIN_PROOF_EMBEDS"] ?? "")
         var walked = 0
         while true {
             let index = Int(state(metrics)["index"] ?? "") ?? -1
@@ -139,18 +167,23 @@ final class PlainProofUITests: XCTestCase {
             pause(3.5)
             if state(metrics)["video"] == "1", let stage = rect(state(metrics)["stage"]) {
                 tapPlay(app, in: stage)
-                if !wait(10, until: { state(metrics)["playing"] == "1" }) {
+                // Playing with sound, or the player's own word that it plays (a video running
+                // silent): a second tap on a running video would pause it.
+                let started = { self.state(metrics)["playing"] == "1" || self.state(metrics)["player"] == "1" }
+                if !wait(10, until: started) {
                     // A first tap that only showed the player's controls: one more, as a person would.
                     tapPlay(app, in: stage)
-                    wait(8) { state(metrics)["playing"] == "1" }
+                    wait(8, until: started)
                 }
+                // The sound may follow the player's word by a moment.
+                if state(metrics)["playing"] != "1" { wait(3) { state(metrics)["playing"] == "1" } }
                 // A moment of the playing frame in the screenshot.
                 pause(1.5)
             } else {
                 wait(4) { state(metrics)["measured"] == "1" }
             }
             print("EMBED \(index) \(metrics.value as? String ?? "-")")
-            attach(app, "embed-\(index)")
+            attach(app, "\(shot)-\(index)")
             app.buttons["verdict.auto"].tap()
             walked += 1
             if index >= count - 1 || walked >= (limit ?? count) { break }
@@ -158,9 +191,7 @@ final class PlainProofUITests: XCTestCase {
         }
         // The last verdict's write lands before the app goes.
         pause(1)
-        if walked < (Int(state(metrics)["count"] ?? "") ?? 0) {
-            throw XCTSkip("a partial walk (PLAIN_PROOF_EMBEDS): the summary marks it incomplete")
-        }
+        return (walked, Int(state(metrics)["count"] ?? "") ?? 0)
     }
 
     /// The player's own play button where WebKit exposes it (TikTok's sits low, off the middle).

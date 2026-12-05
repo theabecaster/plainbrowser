@@ -94,10 +94,10 @@ private let problemInk = Color(uiColor: UIColor { traits in
 
 // MARK: - Sign up
 
-/// Signing in and signing up on one sheet of paper
-/// (docs/research/messages.md §7, docs/research/messages-placement.md §5): the card stays on
-/// screen from the offer to the print, so the account is one object being filled in. Blank on
-/// the offer; the handle is written on it as it is typed; the print stamps it.
+/// Signing in and signing up on one sheet of paper (docs/research/messages-signin-flow.md): the
+/// offer, Continue with Email's two steps, the profile (name and username) and the print. The
+/// card shows on the offer, the profile and the print: blank on the offer, the username written
+/// on it as it is typed, stamped at the end. The email steps are fields only.
 struct PassportSignUpView: View {
     @Bindable var flow: PassportFlow
     var onDone: () -> Void

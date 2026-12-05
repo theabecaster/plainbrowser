@@ -87,8 +87,8 @@ struct StepView: View {
                         .font(.body.weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, IntroLayout.controlPadding)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(.rect)
+                        .frame(minHeight: 44)
+                        .contentShape(.rect.inset(by: -IntroLayout.targetOutset))
                 }
                 .padding(.trailing, IntroLayout.rowInset)
                 .accessibilityIdentifier("introSkip")

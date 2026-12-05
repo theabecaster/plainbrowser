@@ -70,8 +70,8 @@ public struct MusicToggle: View {
                         .foregroundStyle(ground == .sky ? Color.white : IntroStyle.text)
                         // Matched gaps with its neighbors, never under a 44 pt target.
                         .padding(.horizontal, IntroLayout.controlPadding)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(.rect)
+                        .frame(minHeight: 44)
+                        .contentShape(.rect.inset(by: -IntroLayout.targetOutset))
                 }
                 .accessibilityIdentifier(Self.identifier)
                 .accessibilityLabel("Music")

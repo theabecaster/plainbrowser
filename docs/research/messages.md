@@ -818,7 +818,7 @@ Each has a pass condition. A failure changes the plan before anything is built.
 | Share extension | Builds an Instagram card and sends within 5 s on LTE, no web view; killed at each step (after the handoff record, mid-send, after the server committed), the message is sent exactly once |
 | Backup restore | A phone restored from backup shows its full history and registers as a new device |
 | Load | 30k idle streams and 150 sends a second (100k users' daily peak, 10 % of them to full 32-member groups, about 900 queue rows a second) on one Railway service: under 1 GB of memory, p99 send-to-wake under 100 ms, Postgres under half its capacity. These numbers replace the cost table's hypotheses |
-| Embeds and memory | Two playing embeds and ten tabs on the Duo: no jetsam of the app; a killed embed recovers |
+| Embeds and memory | Two live embeds, one of them playing, and ten tabs on the Duo for 60 s: no jetsam of the app; a killed embed recovers. Two never play at once: WebKit pauses the first embed when the second starts (measured, `docs/research/messages-proofs.md`), which is what paging needs (§4: the embed on screen and the next) |
 | Card build | Instagram, YouTube, X cards ready under 1.5 s on the Duo over LTE |
 | Update intro | The device proofs of `docs/research/messages-update-intro.md` §8: an update over a real install, never twice, a pre-update backup, a fold mid-slice |
 

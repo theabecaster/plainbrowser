@@ -13,7 +13,7 @@ conversation can use the same zoom (gallery A/B below).
 | Facebook oEmbed | Card build (last row) | Tokenless call succeeds, or the row stays tier C |
 | Card build | Card build | Instagram, YouTube, X cards ready under 1.5 s on the Duo over LTE |
 | Card-to-tab zoom | Card to tab | Lands right with a recycled cell, a deleted message, a tab switch in between, after relaunch |
-| Embeds and memory | Embeds and memory | Two playing embeds and ten tabs: no jetsam; a killed embed recovers |
+| Embeds and memory | Embeds and memory | Two live embeds, one playing, and ten tabs for 60 s: no jetsam; a killed embed recovers |
 
 ## Run them on the Duo, unattended (lead)
 
@@ -39,7 +39,12 @@ scripts/proofs-duo.sh run-all ["note"]
 
 The drivers tap like a person (XCUITest's taps are touch events for WebKit) and take the screen's
 own verdict (`verdict.auto`, `autoVerdict()` in `EmbedProofViewController`). Nothing runs in an
-embed. Results go to `tmp/PlainProofResults/<run>` in the app's container, apart from the test
+embed. Every tap on an embed lands inside the part of it that shows (the screen reports where:
+`stage=` in its state), on the player's play button when WebKit exposes one there. Playing means
+WebKit says the media is not paused and the page makes sound (`ProofPlayback`): the public state
+alone reads `playing` for a video that never started. A reel Instagram covers with its own notice
+(a tap only opens the post on Instagram) counts as shown. Screenshots are of the screen Plain is
+on (the Duo's inner one when open), upright. Results go to `tmp/PlainProofResults/<run>` in the app's container, apart from the test
 store, so each driver can reset the store without losing the earlier results.
 
 ## Run them on the Duo by hand (fallback)
@@ -119,13 +124,17 @@ Check each case and that it lands right (the page settles exactly on the card, n
 ### Embeds and memory
 
 1. **Open 10 tabs** (ten big sites through the normal tab path, each shown so it loads).
-2. **Start**: a YouTube video and an Instagram reel load. Tap play on both, then leave them
-   playing at least 60 s (the status line counts seconds with both playing).
+2. **Start**: a YouTube video and an Instagram reel load. Tap play on the reel, then on the
+   YouTube video: the reel pauses (WebKit lets one page at a time make sound, so two embeds
+   never play at once; paging needs only the one on screen playing and the next one live).
+   Leave it at least 60 s (the status line counts `live`: seconds with both embeds live and one
+   playing).
 3. **Kill A** ends embed A's web content process on purpose (WebKit's Debug-only
    `_killWebContentProcess`): it shows "Tap to reload". Tap it, then play again. Same for B.
-4. **Stop** writes `memory-<run>-<time>.json` (both-playing seconds, peak app footprint, least
-   memory left, kills, reload times); the samples are in `memory-<run>-<time>.csv` (every second:
-   app footprint, memory left, each embed playing, live tab web views, live embeds).
+4. **Stop** writes `memory-<run>-<time>.json` (live seconds, both-playing seconds, taps, peak
+   app footprint, least memory left, kills, reload times); the samples are in
+   `memory-<run>-<time>.csv` (every second: app footprint, memory left, each embed playing, live
+   tab web views, live embeds, taps, and WebKit's raw state and sound for each embed).
 5. WebKit's own processes do not count in the app's footprint. From the Mac while it runs:
    `scripts/proofs-duo.sh processes` before Start, while both play, and after Stop (WebContent
    processes should be gone after Stop), or Instruments' Activity Monitor template on the device
@@ -133,8 +142,9 @@ Check each case and that it lands right (the page settles exactly on the card, n
 6. Jetsam: a run that never reached Stop leaves a marker; the list says "Last memory run ended
    abnormally" at the next launch and writes `memory-abnormal-<time>.json`.
 
-Pass: no jetsam of the app, both played together for 60 s, each killed embed showed "Tap to
-reload" and played again, and WebContent processes went after Stop.
+Pass: no jetsam of the app, both embeds live with one playing for 60 s, nothing played before
+its tap, each killed embed showed "Tap to reload" and played again, and WebContent processes went
+after Stop.
 
 ## Simulator results (msg-proofs lane, 2026-12-04)
 

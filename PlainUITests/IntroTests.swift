@@ -223,10 +223,17 @@ final class IntroTests: XCTestCase {
         // Ten quick taps end where an even count must: off. One more: on, heard and felt.
         for _ in 0..<10 { glyph.tap() }
         XCTAssertEqual(glyph.value as? String, "Off")
+        // Only what the last tap brings counts (the ten taps logged their own).
+        func count(_ needle: String) -> Int { soundtrackLog(app).components(separatedBy: needle).count - 1 }
+        func waitForMore(_ needle: String, than before: Int) {
+            for _ in 0..<50 where count(needle) <= before { pause(0.1) }
+            XCTAssertGreaterThan(count(needle), before, "no new \(needle): \(soundtrackLog(app))")
+        }
+        let unmuted = count("music:unmuted"), insideFelt = count("haptics:scene:inside:")
         glyph.tap()
         XCTAssertEqual(glyph.value as? String, "On")
-        waitForSoundtrack(app, "music:unmuted")
-        if felt { waitForSoundtrack(app, "haptics:scene:inside:") }
+        waitForMore("music:unmuted", than: unmuted)
+        if felt { waitForMore("haptics:scene:inside:", than: insideFelt) }
         XCTAssertEqual(soundtrackLog(app).components(separatedBy: "started:").count - 1, 1, soundtrackLog(app))
 
         // A step change's figure is felt with its scene, and Let's Go ends on one pluck.

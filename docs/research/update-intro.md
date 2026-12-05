@@ -360,7 +360,7 @@ flavor is a switch read in five places, each listed so onboarding's paths are un
 |---|---|---|
 | Steps | As today | `intro.slides`, fixed |
 | Start | Splash mark assembles, the AI check, icon previews, the default-browser refresh | None of these. The dawn is at the first slide's scene from the first frame. A slide that needs a check of its own (as Browse for Me needs the AI check) runs it in the instance's `check()`, before the slide is shown |
-| Top row | Rings, Skip | "New in Plain" in the rings' place. One slide: nothing else (the slide's own exit is the way out; two exits would repeat each other, state-rules principle 1). Two or more slides: the rings after the words, and Skip on every slide but the last, where the slide's own exit is the way out. The music glyphs (`IntroMusicGlyphs`: sound, then haptics) trailing, or leading Skip, on the intro's aligned row (`intro-haptics.md` §6, `intro-sound.md` "The music glyph"); they change the one saved choice, as Settings > Music does |
+| Top row | Rings, Skip | "New in Plain" in the rings' place. One slide: nothing else (the slide's own exit is the way out; two exits would repeat each other, state-rules principle 1). Two or more slides: the rings after the words, and Skip on every slide but the last, where the slide's own exit is the way out. The music's one glyph (`MusicToggle`: the music and the haptic music together) trailing, or leading Skip, on the intro's aligned row (`intro-haptics.md` §6, `intro-sound.md` "The music glyph"); they change the one saved choice, as Settings > Music does |
 | Last button | Per the step list | "Done", replacing the last slide's forward button (or added, for a step with none) |
 | End | `IntroGate.markSeen()` and the update intro's mark (§2.3), then `onFinish`; the browser is built under it | No `IntroGate.markSeen()` (the id was marked when the window showed). `onFinish(outcome)`; the browser already exists under it |
 
@@ -412,7 +412,7 @@ It caps at `.xxxLarge` (the row is 44 pt, as Skip's); at the accessibility sizes
 line above the slide's headline and scrolls with it. With two or more slides at the
 accessibility sizes, the rings stay in the row and the words move.
 
-**Rings that do not fit.** The row's controls keep their 44 pt targets first (the music glyphs,
+**Rings that do not fit.** The row's controls keep their 44 pt targets first (the music glyph,
 Skip). The rings take what is left. When the rings at the intro's size do not fit beside "New in
 Plain", the words move to the line above the headline (as at the accessibility sizes). When they
 still do not fit, the rings become one thin progress line in the rings' ink, filled to the
@@ -469,7 +469,9 @@ Every value is already in `IntroMotion` or `Motion`. Nothing new.
 - So a new update intro needs no music work: no render, no new cue, no new gain. A brand-new
   slide type plays its rung with no cues of its own until the sound lane gives it some.
 - The haptic companion follows the soundtrack's clock and already maps every rung
-  (`intro-haptics.md` §2.2); its glyph sits in the top row (§6 there). Nothing here designs either.
+  (`intro-haptics.md` §2.2). One glyph in the top row turns the music and the haptic music off
+  and on together, On at every launch and never saved (owner, 2026-12-05; `intro-sound.md`,
+  "The music glyph"). Nothing here designs either.
 
 ## 8. Accessibility
 

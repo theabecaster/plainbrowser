@@ -1,0 +1,125 @@
+#if os(iOS)
+import Foundation
+import Intents
+import MessagesCore
+import UserNotifications
+
+/// Turns a decision into what iOS shows (notifications spec §5 to §8): the content, the
+/// communication intent with the sender's name and avatar, and, with the filtering entitlement,
+/// the removal of rows. Used by the `PlainNotifications` extension only.
+public enum NotificationPresenter {
+    /// The content for one push. `original` is what iOS would show if the extension failed: the
+    /// generic row with the server's thread, badge and collapse id, all of which are kept.
+    public static func content(
+        for decision: NotificationDecision, original: UNNotificationContent, files: MessagesSharedFiles
+    ) async -> UNNotificationContent {
+        switch decision {
+        case .untouched:
+            return original
+        case .show(let plan):
+            return await content(for: plan, original: original, files: files)
+        case .clear(let thread, let through):
+            let center = UNUserNotificationCenter.current()
+            center.removeDeliveredNotifications(withIdentifiers: NotificationRows.read(await rows(center), thread: thread, through: through))
+            return empty(badge: original.badge)
+        case .unsend(let thread, let seq, let rebuild):
+            let center = UNUserNotificationCenter.current()
+            let ids = NotificationRows.showing(await rows(center), thread: thread, seq: seq)
+            if let rebuild, let id = ids.first {
+                // The same identifier replaces the row in place, passive and silent.
+                let rebuilt = await content(for: rebuild, original: original, files: files)
+                center.removeDeliveredNotifications(withIdentifiers: ids.filter { $0 != id })
+                try? await center.add(UNNotificationRequest(identifier: id, content: rebuilt, trigger: nil))
+            } else {
+                center.removeDeliveredNotifications(withIdentifiers: ids)
+            }
+            return empty(badge: original.badge)
+        case .nothing:
+            return empty(badge: original.badge)
+        }
+    }
+
+    /// What a filtered push returns: nothing to show, only the badge (needs
+    /// `com.apple.developer.usernotifications.filtering`; the server sends these pushes only to a
+    /// device that registered `filtering: true`).
+    static func empty(badge: NSNumber?) -> UNNotificationContent {
+        let c = UNMutableNotificationContent()
+        c.badge = badge
+        return c
+    }
+
+    static func rows(_ center: UNUserNotificationCenter) async -> [DeliveredRow] {
+        await center.deliveredNotifications().map(row)
+    }
+
+    static func row(_ n: UNNotification) -> DeliveredRow {
+        let content = n.request.content
+        return DeliveredRow(
+            identifier: n.request.identifier, thread: content.threadIdentifier,
+            seq: NotificationProcessor.info(userInfo: content.userInfo)?.s
+        )
+    }
+
+    static func content(for plan: NotificationPlan, original: UNNotificationContent, files: MessagesSharedFiles) async -> UNNotificationContent {
+        guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
+        c.title = plan.title
+        c.body = plan.body
+        c.subtitle = plan.subtitle ?? ""
+        // Lower, never raise: the plan's sound and level are already at most the server's.
+        c.sound = plan.sound ? (original.sound ?? .default) : nil
+        c.interruptionLevel = plan.passive ? .passive : .active
+        c.categoryIdentifier = NotificationChoices.category
+        if let conversation = plan.conversation {
+            c.userInfo[NotificationChoices.conversationKey] = conversation.uuidString
+        }
+        guard let sender = plan.sender else { return c }
+
+        // A communication notification (§7): the sender's name and avatar, a group's name and
+        // image. Plain has no contacts access, so a person is an app handle, `plain:@ana`.
+        let from = person(sender, files: files)
+        let group = plan.group
+        let intent = INSendMessageIntent(
+            recipients: group.map { $0.members.map { person($0, files: nil) } + [me] } ?? [me],
+            outgoingMessageType: .outgoingMessageText,
+            content: plan.body,
+            speakableGroupName: group?.name.map { INSpeakableString(spokenPhrase: $0) },
+            // The opaque per-device ref (wire §13): the conversation's name to nobody else.
+            conversationIdentifier: original.threadIdentifier,
+            serviceName: nil,
+            sender: from,
+            attachments: nil
+        )
+        if let image = files.avatar(named: group?.avatar).map(INImage.init(imageData:)) {
+            intent.setImage(image, forParameterNamed: \.speakableGroupName)
+        }
+        if plan.mentionsMe || plan.replyToMe || group != nil {
+            let metadata = INSendMessageIntentDonationMetadata()
+            metadata.mentionsCurrentUser = plan.mentionsMe
+            metadata.isReplyToCurrentUser = plan.replyToMe
+            metadata.recipientCount = (group?.members.count ?? 0) + 1
+            intent.donationMetadata = metadata
+        }
+        let interaction = INInteraction(intent: intent, response: nil)
+        interaction.direction = .incoming
+        try? await interaction.donate()
+        // Without the communication capability `updating` throws: the row then shows the plan's
+        // own title and text, which say the same without the avatar.
+        return (try? c.updating(from: intent)) ?? c
+    }
+
+    private static var me: INPerson {
+        INPerson(
+            personHandle: INPersonHandle(value: nil, type: .unknown), nameComponents: nil, displayName: nil, image: nil,
+            contactIdentifier: nil, customIdentifier: nil, isMe: true, suggestionType: .none
+        )
+    }
+
+    private static func person(_ p: NotificationPlan.Person, files: MessagesSharedFiles?) -> INPerson {
+        INPerson(
+            personHandle: INPersonHandle(value: "plain:@" + p.handle, type: .unknown), nameComponents: nil, displayName: p.name,
+            image: files?.avatar(named: p.avatar).map(INImage.init(imageData:)), contactIdentifier: nil,
+            customIdentifier: p.accountID.uuidString, isMe: false, suggestionType: .none
+        )
+    }
+}
+#endif

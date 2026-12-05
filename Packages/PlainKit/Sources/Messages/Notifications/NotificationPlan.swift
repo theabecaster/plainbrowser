@@ -1,0 +1,172 @@
+import Foundation
+import MessagesCore
+
+/// The fixed values of Messages' notifications on the device (docs/research/messages-notifications.md).
+/// The server's gates and counts are its own (`server/internal/devices/push.go`).
+public enum NotificationChoices {
+    /// The one category every message push carries (wire §13).
+    public static let category = "msg"
+    /// The inline reply action. One action only: a notification is for reading and answering.
+    public static let replyAction = "msg.reply"
+    /// Shown for any push the extension cannot verify or open, and under hidden previews (§6, §8).
+    public static let genericBody = "New message"
+    /// The title when no sender is known: the app's own name, as iOS would show it.
+    public static let genericTitle = "Plain"
+    /// `userInfo` members the extension adds for the app (local only; never sent anywhere):
+    /// the conversation id, so a tap or a reply needs no lookup.
+    public static let conversationKey = "plain.c"
+    /// The NSE's one fetch may take this long before the generic row shows (it has about 30 s in
+    /// all; a slow network must not leave the push unshown).
+    public static let fetchTimeout: TimeInterval = 8
+    /// A notification's text is cut here: a lock-screen row shows a few lines, and the extension
+    /// has 24 MB.
+    public static let maxBodyScalars = 300
+}
+
+/// What the push says about itself outside `p`: the server's choices, which the extension may
+/// lower and never raise.
+public struct PushPresentation: Equatable, Sendable {
+    public var sound: Bool
+    public var passive: Bool
+
+    public init(sound: Bool, passive: Bool) {
+        self.sound = sound
+        self.passive = passive
+    }
+}
+
+/// One notification, as plain values: what the extension shows for a push.
+public struct NotificationPlan: Equatable, Sendable {
+    public struct Person: Equatable, Sendable {
+        public var accountID: ID16
+        public var handle: String
+        public var name: String
+        public var avatar: String?
+    }
+
+    public struct Group: Equatable, Sendable {
+        public var name: String?
+        public var avatar: String?
+        /// The other members, for an unnamed group's title ("Ana, Ben and 2 more", made by iOS).
+        public var members: [Person]
+    }
+
+    /// The title when iOS has no intent to take one from.
+    public var title: String
+    public var body: String
+    public var subtitle: String?
+    public var sound: Bool
+    public var passive: Bool
+    /// The conversation, when the push was opened and verified.
+    public var conversation: ID16?
+    public var sender: Person?
+    public var group: Group?
+    public var mentionsMe = false
+    public var replyToMe = false
+
+    public static let generic = NotificationPlan(
+        title: NotificationChoices.genericTitle, body: NotificationChoices.genericBody, subtitle: nil, sound: false, passive: true
+    )
+}
+
+/// Builds the plan for a message push (notifications spec §5 to §8). Pure: no clock, no files.
+public enum NotificationComposer {
+    public static func plan(
+        info: Wire.PushPayload.Info, presentation: PushPresentation, outcome: NSEOutcome, snapshot: TrustSnapshot?, nowMs: UInt64
+    ) -> NotificationPlan {
+        guard case .show(let opened) = outcome, let snapshot, let conversation = snapshot.conversation(opened.header.conversationID),
+              let text = bodyText(opened.body)
+        else { return .generic }
+        let h = opened.header
+        let contact = snapshot.contact(h.senderAccount)
+        // A push for this account's own message is never sent (`self` pushes nothing); fail closed.
+        guard let contact else { return .generic }
+        let sender = person(contact)
+        let isGroup = conversation.kind == .group
+        let muted = (conversation.mutedUntil ?? 0) > nowMs
+
+        // Lower, never raise (§6). A Mentions row whose `ping` does not stand is shown quietly; a
+        // muted conversation interrupts only for a standing ping in a group (§5 precedence); a
+        // reaction never interrupts.
+        let pingStands = info.k == .mentions && opened.notify == .ping
+        var lowered = false
+        if info.k == .mentions, !pingStands { lowered = true }
+        if muted, !(isGroup && pingStands) { lowered = true }
+        if case .reaction = opened.body { lowered = true }
+
+        var plan = NotificationPlan(
+            title: isGroup ? (conversation.name ?? sender.name) : sender.name,
+            body: isGroup ? sender.name + ": " + text : text,
+            subtitle: subtitle(info: info, sender: sender, isGroup: isGroup),
+            sound: presentation.sound && !lowered,
+            passive: presentation.passive || lowered
+        )
+        plan.conversation = h.conversationID
+        plan.sender = sender
+        if isGroup {
+            plan.group = NotificationPlan.Group(
+                name: conversation.name, avatar: conversation.avatar,
+                members: conversation.members.compactMap { m in
+                    m.account == snapshot.accountID || m.account == h.senderAccount ? nil : snapshot.contact(m.account).map(person)
+                }
+            )
+        }
+        if pingStands {
+            // Each flag only when its own check passes (§6).
+            if let reply = h.reply, reply.senderAccount == snapshot.accountID { plan.replyToMe = true }
+            if case .text(let t, let mentions) = opened.body, mentions.contains(snapshot.accountID),
+               MessageText.mentions(handle: snapshot.selfHandle, in: t) { plan.mentionsMe = true }
+        }
+        return plan
+    }
+
+    /// The row an unsend rebuilds from the unsender's own previous message (§5 "Clearing and
+    /// unsend"): "Ana: <previous message>", passive and silent.
+    public static func rebuilt(previous: Body.UnsendPrevious, conversation id: ID16, snapshot: TrustSnapshot) -> NotificationPlan? {
+        guard let contact = snapshot.contact(previous.sender), let conversation = snapshot.conversation(id) else { return nil }
+        let sender = person(contact)
+        var plan = NotificationPlan(
+            title: conversation.kind == .group ? (conversation.name ?? sender.name) : sender.name,
+            body: sender.name + ": " + clipped(previous.text), subtitle: nil, sound: false, passive: true
+        )
+        plan.conversation = id
+        plan.sender = sender
+        return plan
+    }
+
+    static func person(_ c: TrustSnapshot.Contact) -> NotificationPlan.Person {
+        .init(accountID: c.accountID, handle: c.handle, name: c.name.isEmpty ? c.handle : c.name, avatar: c.avatar)
+    }
+
+    /// §8 Wording. Nil: a kind that is never shown.
+    static func bodyText(_ body: Body) -> String? {
+        switch body {
+        case .text(let text, _): clipped(text)
+        case .card(_, let text): firstLine(text) ?? "Sent a link"
+        case .media(let items, let text): firstLine(text) ?? (items.first?.type == .mp4 ? "Video" : "Photo")
+        case .reaction(_, _, let emoji, let remove): remove ? nil : "Reacted \(emoji) to your message"
+        default: nil
+        }
+    }
+
+    /// "4 new", "2 mentions", "Ana and 3 more · 9 new" (§8). Nothing for a single message.
+    static func subtitle(info: Wire.PushPayload.Info, sender: NotificationPlan.Person, isGroup: Bool) -> String? {
+        let n = info.n ?? 1, w = info.w ?? 0
+        guard n > 1 else { return nil }
+        if info.k == .mentions { return "\(n) mentions" }
+        if isGroup, w > 0 { return "\(sender.name) and \(w) more · \(n) new" }
+        return "\(n) new"
+    }
+
+    private static func firstLine(_ text: String?) -> String? {
+        guard let line = text?.split(separator: "\n", omittingEmptySubsequences: true).first else { return nil }
+        let s = clipped(String(line))
+        return s.isEmpty ? nil : s
+    }
+
+    static func clipped(_ text: String) -> String {
+        let s = MessageText.sanitized(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard s.unicodeScalars.count > NotificationChoices.maxBodyScalars else { return s }
+        return String(String.UnicodeScalarView(s.unicodeScalars.prefix(NotificationChoices.maxBodyScalars))) + "…"
+    }
+}

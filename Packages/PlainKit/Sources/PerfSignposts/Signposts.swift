@@ -728,6 +728,18 @@ public enum Signposts {
     /// Event: the import screen asked for files or the system's import sheet (message: which).
     public static let importChoose: StaticString = "import.choose"
 
+    // MARK: Messages: notifications and the Share extension (docs/state-rules.md, "Messages: notifications and sharing")
+
+    /// Interval: Reply on a notification, from the text arriving to the message handed to the
+    /// outbox and accepted (or the wait ending).
+    public static let messagesNotificationReply: StaticString = "messages.notification.reply"
+    /// Event: a tap on a message notification opened its conversation.
+    public static let messagesNotificationOpen: StaticString = "messages.notification.open"
+    /// Interval: the Share extension appearing, until its recipients are on screen.
+    public static let messagesShareOpen: StaticString = "messages.share.open"
+    /// Interval: Send in the Share extension, until every handoff record is published.
+    public static let messagesShareSend: StaticString = "messages.share.send"
+
     #if DEBUG
     // MARK: Messages phase 0 proofs (Debug only; docs/research/messages-proofs.md)
 

@@ -1,0 +1,217 @@
+#if os(iOS)
+import Foundation
+import MessagesCore
+import Observation
+import PerfSignposts
+import UserNotifications
+
+/// The app's side of Messages' notifications (notifications spec §4, §5): asking for permission
+/// once Messages is in use, handing the device token to `MessagesService`, the inline reply, a
+/// tap on a row, showing nothing while Plain is active, and clearing rows and the badge as the
+/// user reads.
+///
+/// The app target owns `UIApplication`: it passes `registerForRemoteNotifications` in, and
+/// forwards the token it gets back to `didRegister(token:)`.
+@MainActor
+public final class MessagesNotifications: NSObject, UNUserNotificationCenterDelegate {
+    /// The one instance, so the app delegate's token callback reaches it whenever it was made.
+    public private(set) static var current: MessagesNotifications?
+    /// A token that arrived before `install`.
+    private static var earlyToken: Data?
+
+    private let service: MessagesService
+    private let secrets: (any SecretStore)?
+    private let registerForRemote: @MainActor () -> Void
+    private let open: @MainActor (_ conversationID: String) -> Void
+    private let center = UNUserNotificationCenter.current()
+    private var token: Data?
+    private var registeredFor: String?
+    private var asked = false
+
+    /// - Parameters:
+    ///   - secrets: the shared Keychain store (for the push refs that name rows); nil in a
+    ///     fixtures run, which then clears nothing.
+    ///   - registerForRemote: `UIApplication.shared.registerForRemoteNotifications()`.
+    ///   - open: shows a conversation (a tap on its notification).
+    @discardableResult
+    public static func install(
+        service: MessagesService, secrets: (any SecretStore)?, registerForRemote: @escaping @MainActor () -> Void,
+        open: @escaping @MainActor (_ conversationID: String) -> Void
+    ) -> MessagesNotifications {
+        let n = MessagesNotifications(service: service, secrets: secrets, registerForRemote: registerForRemote, open: open)
+        current = n
+        n.center.delegate = n
+        n.center.setNotificationCategories([category])
+        n.token = earlyToken
+        n.observe()
+        return n
+    }
+
+    private init(
+        service: MessagesService, secrets: (any SecretStore)?, registerForRemote: @escaping @MainActor () -> Void,
+        open: @escaping @MainActor (String) -> Void
+    ) {
+        self.service = service
+        self.secrets = secrets
+        self.registerForRemote = registerForRemote
+        self.open = open
+    }
+
+    /// From `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`. Safe before `install`.
+    public static func didRegister(token: Data) {
+        if let current { current.didRegister(token: token) } else { earlyToken = token }
+    }
+
+    /// The `msg` category (wire §13): one action, Reply, and "New message" under hidden previews.
+    static var category: UNNotificationCategory {
+        UNNotificationCategory(
+            identifier: NotificationChoices.category,
+            actions: [
+                UNTextInputNotificationAction(
+                    identifier: NotificationChoices.replyAction, title: "Reply", options: [],
+                    textInputButtonTitle: "Send", textInputPlaceholder: "Message"
+                ),
+            ],
+            intentIdentifiers: ["INSendMessageIntent"],
+            hiddenPreviewsBodyPlaceholder: NotificationChoices.genericBody,
+            options: []
+        )
+    }
+
+    // MARK: Following the service
+
+    /// Re-runs on every change of the account, the conversations or the unread count.
+    private func observe() {
+        withObservationTracking {
+            apply()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observe() }
+        }
+    }
+
+    private func apply() {
+        let account = service.account.account
+        let ready: Bool = if case .ready = service.account { true } else { false }
+        let unread = service.unreadCount
+        let read = service.conversations.filter { $0.unreadCount == 0 }.map(\.id)
+
+        if ready, let account {
+            // Permission is asked once Messages is in use, never at launch and never again: a
+            // person who said no changes it in Settings (no nags).
+            if !asked {
+                asked = true
+                Task { await self.authorizeAndRegister() }
+            }
+            sendToken(for: account.id)
+            center.setBadgeCount(unread) { _ in }
+            clear(conversations: read)
+        } else if case .signedOut = service.account {
+            registeredFor = nil
+            center.setBadgeCount(0) { _ in }
+            center.removeAllDeliveredNotifications()
+        }
+    }
+
+    private func authorizeAndRegister() async {
+        let settings = await center.notificationSettings()
+        var allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+        if settings.authorizationStatus == .notDetermined {
+            allowed = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        }
+        // The token is asked for either way: with alerts off the server's pushes are dropped by
+        // iOS, and turning them on later needs no new registration.
+        _ = allowed
+        registerForRemote()
+    }
+
+    private func didRegister(token: Data) {
+        self.token = token
+        if case .ready(let account) = service.account { sendToken(for: account.id) }
+    }
+
+    /// Hands the token over once per account and token.
+    private func sendToken(for account: String) {
+        guard let token else { return }
+        let key = account + ":" + token.base64EncodedString()
+        guard registeredFor != key else { return }
+        registeredFor = key
+        service.registerPushToken(token, sandbox: PushEnvironment.isSandbox())
+    }
+
+    // MARK: Clearing
+
+    /// Removes the delivered rows of conversations with nothing unread (§5 "Clearing": read on
+    /// this device). The thread of a row is the conversation's push ref, recomputed here.
+    private func clear(conversations ids: [String]) {
+        guard let secrets, !ids.isEmpty else { return }
+        let center = center
+        Task.detached(priority: .utility) {
+            guard let secret = try? secrets.read(.pushSecret) else { return }
+            let threads = Set(ids.compactMap(ID16.init(uuidString:)).map { PushRef.ref(pushSecret: secret, conversation: $0) })
+            let delivered = await center.deliveredNotifications()
+            let gone = delivered.filter { threads.contains($0.request.content.threadIdentifier) }.map(\.request.identifier)
+            if !gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: gone) }
+        }
+    }
+
+    // MARK: UNUserNotificationCenterDelegate
+
+    /// While Plain is active nothing is presented: no banner, list row or sound, for every case
+    /// (§5 "Presentation override"). The app shows the message itself.
+    public nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        []
+    }
+
+    public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let content = response.notification.request.content
+        guard content.categoryIdentifier == NotificationChoices.category else { return }
+        let direct = content.userInfo[NotificationChoices.conversationKey] as? String
+        let thread = content.threadIdentifier
+        let action = response.actionIdentifier
+        let text = (response as? UNTextInputNotificationResponse)?.userText
+        await handle(action: action, text: text, conversation: direct, thread: thread)
+    }
+
+    private func handle(action: String, text: String?, conversation direct: String?, thread: String) async {
+        guard let conversation = direct ?? conversationID(forThread: thread) else { return }
+        switch action {
+        case NotificationChoices.replyAction:
+            let text = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            let interval = Signposts.signposter.beginInterval(Signposts.messagesNotificationReply)
+            defer { Signposts.signposter.endInterval(Signposts.messagesNotificationReply, interval) }
+            // The same send as the composer's: the store and the outbox, which retries by itself.
+            let thread = service.thread(for: conversation)
+            let id = service.send(OutgoingMessage(text: text), in: conversation)
+            // iOS may suspend the app once this returns, so wait, briefly, until the outbox has
+            // handed the message over. A slow network leaves it in the outbox for the next run.
+            let deadline = ContinuousClock.now + .seconds(NotificationChoices.replyWait)
+            while ContinuousClock.now < deadline {
+                if let delivery = thread.message(id)?.delivery, delivery != .sending { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        case UNNotificationDefaultActionIdentifier:
+            Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
+            open(conversation)
+        default:
+            break
+        }
+    }
+
+    /// A row the extension could not open carries no conversation id: find it by its ref.
+    private func conversationID(forThread thread: String) -> String? {
+        guard let secrets, let secret = try? secrets.read(.pushSecret) else { return nil }
+        return service.conversations.first {
+            ID16(uuidString: $0.id).map { PushRef.ref(pushSecret: secret, conversation: $0) } == thread
+        }?.id
+    }
+}
+
+extension NotificationChoices {
+    /// How long an inline reply keeps the app awake for its send (seconds). iOS gives a
+    /// notification action about 30 s; a send normally takes well under one.
+    public static let replyWait = 15
+}
+#endif

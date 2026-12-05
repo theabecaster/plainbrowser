@@ -498,9 +498,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func copy(_ message: ChatMessage) {
         Signposts.signposter.emitEvent(Signposts.messagesCopy)
         if message.text.isEmpty, let url = message.card?.url {
-            UIPasteboard.general.url = url
+            UIPasteboard.plain.url = url
         } else {
-            UIPasteboard.general.string = message.text
+            UIPasteboard.plain.string = message.text
         }
         Haptic.success.play(in: view)
     }
@@ -556,7 +556,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 })
             }
             actions.append(UIAction(title: MessagesWording.copyLink, image: UIImage(systemName: "link")) { [weak self] _ in
-                UIPasteboard.general.url = card.url
+                UIPasteboard.plain.url = card.url
                 Signposts.signposter.emitEvent(Signposts.messagesCopy)
                 Haptic.success.play(in: self?.view)
             })

@@ -7496,3 +7496,66 @@ hear the music, and someone with sound to tap to mute it. Details: `docs/researc
   clock either way. On is heard under VoiceOver (the user's explicit choice); Automatic is not.
 - **The tap plays the selection tick**, unlike the haptics glyph: on Silent the first tap changes
   nothing heard.
+
+## Messages: the interface (2026-12-05, msg-ui lane)
+
+The list, the conversation, the composer, cards, group info, the shell's entries and Send in
+Plain. Specs: `docs/research/messages.md` §4, §5 and §8, `messages-placement.md`. Where they were
+silent:
+
+- **One seam for data.** Every screen reads and writes through `FeatureUI.MessagesUIModel`
+  (`FeatureUI/Messages/MessagesUIModel.swift`). The engine joins through one adapter,
+  `ShellUI/Messages/MessagesService+UI.swift`; the made-up world of the captures and UI tests is
+  `MessagesFixtureModel` (`-PlainMessagesDesign [standard|empty|offline]`). The app sets
+  `MessagesEntry.service` once; without it (and outside the fixtures) Messages has no entry
+  anywhere. Rejected: `FeatureUI` importing `Messages`, which would put the engine under every
+  feature screen.
+- **Own bubbles are ink, not the accent.** Deep Lagoon by day, Paper by night, the text the other
+  one; other people's are a paper card with a hairline. Ink on paper is Plain's own look, and the
+  accent stays for what can be tapped (links, Send in Plain's ring, the unread dot). Rejected:
+  iMessage's blue, which made the screen read as Apple's.
+- **Bubbles have one corner radius (18 pt), no tails.** A run reads from its spacing (2 pt inside
+  a run, 10 pt between runs), the name on its first bubble and the avatar on its last in a group.
+- **Rows are measured off the main thread and laid out by a plain column layout**
+  (`ChatMeasurer`, `ChatCollectionLayout`): scrolling assigns frames and strings and finds rows
+  by binary search. The first window (200 messages) is measured at once so the conversation
+  opens on its bubbles; the rest follows off the main thread. Not inverted: the newest window is
+  shown at its end, and older pages keep the view on the same message. Rejected: self-sizing
+  cells, which measure text while scrolling.
+- **A card's picture is decoded off the main thread at the card's size and kept in a 48 MB
+  cache**; the blurred stand-in or the empty place shows until then, and the picture fades in.
+- **Times:** a line above the first message of a day and after an hour's silence ("Today 9:41
+  AM"); each message's own time is behind a pull toward the leading edge, as in Apple's Messages.
+- **The state line** sits under the user's last message ("Delivered", "Read") and under every
+  message that did not leave ("Not sent · Retry"; the bubble is dimmed). A message on its way
+  says nothing: the bubble is there.
+- **A message's menu is the system's context menu** with the six quick reactions as a palette on
+  top, then Open and Open on <platform> (cards), Reply, Copy, Edit, Unsend. The bubble lifts in
+  its own shape. Any-emoji reactions wait for a picker (not in this build).
+- **Send is not a morph yet.** The new bubble rises 18 pt from the composer and fades in (a fade
+  under Reduce Motion). The text-into-bubble morph of the motion table is not built.
+- **Pins and "marked unread" live on the device** in the adapter until the engine has them
+  (`UserDefaults`, memory). Groups can be read and written to through the engine today, not made
+  or managed: the controls for that show only with the `.groups` capability (the fixtures have
+  it). What the engine needs is listed in the lane's report.
+- **Messages on a phone is a child of the browser, not a modal sheet**, so a post's tab can grow
+  out of its card inside one view (the switcher's zoom, `CardZoomSource`). It rises from the
+  bottom edge and leaves the same way. On wide screens it is the side pane's fourth section, and
+  a card opens in the page beside the conversation with no zoom. A fold or unfold moves Messages
+  between the two with its conversation.
+- **The post frame is not built.** A YouTube card opens YouTube's own page, as decided. Every
+  other card opens the post's own address in the child tab (what the frame's "Open on <platform>"
+  would open), through one function, `BrowserViewController.postAddress(for:)`. The frame needs
+  a tab presentation in `WebEngine` (host page, address override, restore); the embeds and
+  `EmbedHostPage` stay Debug-only until then.
+- **A post tab's way back** (conversation and message) is kept per tab in the app's defaults and
+  read at launch; ways back of tabs that are gone are dropped.
+- **The page sheet:** Messages leads the places row. Five chips do not fit as equal cells, so in
+  a row of five each takes its caption's width and an equal share of the rest (the measured fix
+  of `messages-placement.md` §1). Unread shows as a second line under the chip ("2 new"). Send in
+  Plain is one row above the keep row, on a regular page with someone to send to; it opens a
+  sheet with the page's card, a line of text, recent conversations as avatars and every
+  conversation under them, and an explicit Send. Each picked conversation gets its own message.
+  The avatar Send row of the placement plan (3 taps) is not built; this path is 4.
+- **Out of Debug:** `PostCard`, `SocialLink`, `LinkFetchRules`, `CardBuilder`, the card zoom's
+  initializer on `TabGalleryTransition`, and their signposts.

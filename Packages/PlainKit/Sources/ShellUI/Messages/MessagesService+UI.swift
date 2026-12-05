@@ -26,7 +26,7 @@ final class MessagesServiceModel: MessagesUIModel {
 
     private static let pinnedKey = "messages.pinned"
 
-    init(service: MessagesService, defaults: UserDefaults = .standard) {
+    init(service: MessagesService, defaults: UserDefaults = TestIsolation.defaults) {
         self.service = service
         self.defaults = defaults
         pinned = Set((defaults.stringArray(forKey: Self.pinnedKey) ?? []).compactMap(UUID.init(uuidString:)))

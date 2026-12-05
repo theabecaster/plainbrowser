@@ -555,14 +555,14 @@ extension BrowserViewController {
         let openers = messagesUI.openers
         let pairs = Dictionary(uniqueKeysWithValues: openers.map { ($0.key.uuidString, $0.value) })
         guard let data = try? JSONEncoder().encode(pairs) else { return }
-        UserDefaults.standard.set(data, forKey: Self.openersKey)
+        TestIsolation.defaults.set(data, forKey: Self.openersKey)
     }
 
     private func loadMessagesOpeners() {
         let state = messagesUI
         guard !state.hasLoadedOpeners else { return }
         state.hasLoadedOpeners = true
-        guard let data = UserDefaults.standard.data(forKey: Self.openersKey),
+        guard let data = TestIsolation.defaults.data(forKey: Self.openersKey),
               let pairs = try? JSONDecoder().decode([String: MessagesOpener].self, from: data) else { return }
         for (key, opener) in pairs {
             // Openers of tabs that are gone are dropped.

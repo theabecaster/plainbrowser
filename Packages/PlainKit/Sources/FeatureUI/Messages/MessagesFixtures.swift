@@ -85,8 +85,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         let quote = replyingTo.flatMap { original in
             history[conversation]?.first { $0.id == original }.map { ChatQuote(of: $0) }
         }
+        // After everything in the made-up world (its clock is fixed): a send is the newest message.
+        let newest = conversations.map(\.date).max() ?? now
         let message = ChatMessage(
-            id: id, sender: me, isOwn: true, text: text, card: card, date: Date(), delivery: .sending, quote: quote,
+            id: id, sender: me, isOwn: true, text: text, card: card, date: max(Date(), newest.addingTimeInterval(1)), delivery: .sending, quote: quote,
             canEdit: !text.isEmpty, canUnsend: true
         )
         history[conversation, default: []].append(message)

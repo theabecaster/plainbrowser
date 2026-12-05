@@ -27,7 +27,7 @@ One public comment thread per host, inside Plain.
 
 | Spec | Assumption |
 |---|---|
-| Plan (`docs/research/messages.md`) | §3.1 privacy promise (amended here, owner decision 1), §7 Passport, §8 server, §10 safety, §12 phases |
+| Plan (`docs/research/messages.md`) | §3.1 privacy promise (amended for Site Comments, owner decision 1, decided), §7 Passport, §8 server, §10 safety, §12 phases |
 | Auth (`messages-auth.md`) | Sessions and their binding (§7); a banned session is restricted (§7.3); handles (§6.4); per-address keys are `HMAC-SHA256(RATE_KEY, address)`, IPv6 cut to /64 (§11) |
 | Wire (`messages-api.md`) | Conventions (§3): JSON, errors, `Plain-Client`, `Idempotency-Key`; `account_guard` as lock 1 (§5); blocks (§8) |
 | Moderation (`messages-moderation.md`) | Rules and categories (§3), the rate-counter mechanism (§4.2), owner push (§6.1), `plain-server` review (§6.2), ban (§7), retention and the child-safety procedure (§9), response time (§10) |
@@ -178,10 +178,11 @@ or on another phone a liked comment shows an empty heart, and a tap answers with
 
 The decided promise (plan §3.1) says "Plain never tells its server which pages you visit." Site
 Comments sends a host name on a tap, and the promise's "a server only for Messages" no longer
-holds. Proposed amendment, not in force until the owner accepts it (owner decision 1): "Plain has
-a server only for Messages and Site Comments. ... Plain never tells its server which pages you
-visit. When you open Site Comments, Plain asks for that site's comments by the site's name only
-(even a private one), without your account, and keeps no record of the request." Plus the
+holds. The amended promise, **decided by the owner on 2026-12-04** (owner decision 1) and now in
+plan §3.1: "Plain has a server only for Messages and Site Comments. ... Plain never tells its
+server which pages you visit. When you open Site Comments, Plain asks for that site's comments by
+the site's name only, without your account, and keeps no record of the request." The privacy page
+adds, in its details, that the name is sent even for a private host (section 4). Plus the
 friends-lookup limit above, and: "Your comments and replies are public with your handle. Like
 counts are public; Plain's server knows who liked, nobody else does." The retention lines of
 moderation §9 (holds, about 4 weeks of database history) apply to comment reports, and a
@@ -638,7 +639,8 @@ same holds.
   `--comment-report` and the likes step; §9 comment reports keep their text copy 90 days.
 - **Auth (`messages-auth.md` §8):** "an open report" includes an open comment report naming the
   account (its `author`). **Protocol:** none (a comment card is a `card`).
-- **Plan §9:** the privacy amendment (owner decision 1).
+- **Plan §3.1:** the promise text, amended on this branch (owner decision 1). **Plan §9:** a line
+  pointing to this doc's section 5.
 
 ## 12. In the app
 
@@ -719,10 +721,12 @@ public build", next to Messages' own gates.
 
 ## Owner decisions
 
-1. **The privacy promise amendment** (section 5, "Privacy text"). Recommended: yes, that text.
-   Without it the decided promise is false the first time someone opens Site Comments.
-2. **Site owners can switch their host off on request** (section 10). Recommended: yes, answered
-   within 7 days. Genius refused this and it became the story.
+1. **The privacy promise amendment** (section 5, "Privacy text"). **Decided (owner,
+   2026-12-04): yes**, in the words: "Plain has a server only for Messages and Site Comments. When
+   you open Site Comments, Plain asks for that site's comments by the site's name only, without
+   your account, and keeps no record of the request." Plan §3.1 is updated on this branch.
+2. **Site owners can switch their host off on request** (section 10). **Decided (owner,
+   2026-12-04): yes**, honored within 7 days.
 
 ## Review history
 

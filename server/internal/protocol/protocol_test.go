@@ -3,6 +3,7 @@ package protocol
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -230,4 +231,180 @@ func FuzzParsePrekey(f *testing.F) {
 			t.Fatalf("accepted a non-canonical prekey: %x", data)
 		}
 	})
+}
+
+// Protocol §15: commit vectors, and the validity table.
+func TestCommitVectors(t *testing.T) {
+	v := vectors(t)
+	for _, name := range []string{"commit_create", "commit_add", "commit_dm_create"} {
+		c, sig := hx(t, v[name]["c"]), hx(t, v[name]["sig"])
+		k, err := ParseCommit(c)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !bytes.Equal(k.Encode(), c) {
+			t.Fatalf("%s: re-encoding differs", name)
+		}
+		if h := CommitHash(c, sig); !bytes.Equal(h[:], hx(t, v[name]["commit_hash"])) {
+			t.Fatalf("%s: commit hash", name)
+		}
+	}
+	create, _ := ParseCommit(hx(t, v["commit_create"]["c"]))
+	if err := CheckCommit(create, nil, 0); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	add, _ := ParseCommit(hx(t, v["commit_add"]["c"]))
+	if err := CheckCommit(add, create.Members, KindGroup); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	if h := CommitHash(hx(t, v["commit_create"]["c"]), hx(t, v["commit_create"]["sig"])); add.PredHash != h {
+		t.Fatal("add does not chain to create")
+	}
+	dm, _ := ParseCommit(hx(t, v["commit_dm_create"]["c"]))
+	if err := CheckCommit(dm, nil, 0); err != nil {
+		t.Fatalf("dm create: %v", err)
+	}
+	var key [32]byte
+	copy(key[:], hx(t, v["commit_dm_create"]["actor_device_key"]))
+	if !VerifyCommit(key, hx(t, v["commit_dm_create"]["c"]), hx(t, v["commit_dm_create"]["sig"])) {
+		t.Fatal("dm create signature")
+	}
+	// A DM whose id is not the DM id of its two members.
+	wrong := *dm
+	wrong.Conversation[0] ^= 1
+	if CheckCommit(&wrong, nil, 0) == nil {
+		t.Fatal("a DM with another id passed")
+	}
+}
+
+func TestCommitValidity(t *testing.T) {
+	id := func(n byte) (out ids.ID) { out[0] = n; return out }
+	a, b, c, d := id(1), id(2), id(3), id(4)
+	base := []Member{{a, RoleAdmin}, {b, RoleMember}, {c, RoleMember}}
+	mk := func(op uint8, actor ids.ID, targets []ids.ID, members []Member) *Commit {
+		return &Commit{Kind: KindGroup, PredVersion: 1, NewVersion: 2, Op: op, ActorAccount: actor, Targets: targets, Members: members}
+	}
+	cases := []struct {
+		name string
+		k    *Commit
+		ok   bool
+	}{
+		{"add", mk(OpAdd, a, []ids.ID{d}, []Member{{a, RoleAdmin}, {b, RoleMember}, {c, RoleMember}, {d, RoleMember}}), true},
+		{"add by a member", mk(OpAdd, b, []ids.ID{d}, []Member{{a, RoleAdmin}, {b, RoleMember}, {c, RoleMember}, {d, RoleMember}}), false},
+		{"add as admin", mk(OpAdd, a, []ids.ID{d}, []Member{{a, RoleAdmin}, {b, RoleMember}, {c, RoleMember}, {d, RoleAdmin}}), false},
+		{"add one already in", mk(OpAdd, a, []ids.ID{b}, base), false},
+		{"add with an extra promotion", mk(OpAdd, a, []ids.ID{d}, []Member{{a, RoleAdmin}, {b, RoleAdmin}, {c, RoleMember}, {d, RoleMember}}), false},
+		{"add with no target", mk(OpAdd, a, nil, base), false},
+		{"remove", mk(OpRemove, a, []ids.ID{c}, []Member{{a, RoleAdmin}, {b, RoleMember}}), true},
+		{"remove self", mk(OpRemove, a, []ids.ID{a}, []Member{{b, RoleMember}, {c, RoleMember}}), false},
+		{"remove by a member", mk(OpRemove, b, []ids.ID{c}, []Member{{a, RoleAdmin}, {b, RoleMember}}), false},
+		{"remove one not in", mk(OpRemove, a, []ids.ID{d}, base), false},
+		{"leave", mk(OpLeave, b, []ids.ID{b}, []Member{{a, RoleAdmin}, {c, RoleMember}}), true},
+		{"leave, the only admin: lowest id becomes admin", mk(OpLeave, a, []ids.ID{a}, []Member{{b, RoleAdmin}, {c, RoleMember}}), true},
+		{"leave, the only admin: nobody promoted", mk(OpLeave, a, []ids.ID{a}, []Member{{b, RoleMember}, {c, RoleMember}}), false},
+		{"leave, the only admin: wrong one promoted", mk(OpLeave, a, []ids.ID{a}, []Member{{b, RoleMember}, {c, RoleAdmin}}), false},
+		{"leave naming another", mk(OpLeave, b, []ids.ID{c}, []Member{{a, RoleAdmin}, {b, RoleMember}}), false},
+		{"leave by a stranger", mk(OpLeave, d, []ids.ID{d}, base), false},
+		{"promote", mk(OpPromote, a, []ids.ID{b}, []Member{{a, RoleAdmin}, {b, RoleAdmin}, {c, RoleMember}}), true},
+		{"promote by a member", mk(OpPromote, b, []ids.ID{b}, []Member{{a, RoleAdmin}, {b, RoleAdmin}, {c, RoleMember}}), false},
+		{"demote the last admin", mk(OpDemote, a, []ids.ID{a}, []Member{{a, RoleMember}, {b, RoleMember}, {c, RoleMember}}), false},
+		{"demote changes another too", mk(OpDemote, a, []ids.ID{b}, []Member{{a, RoleAdmin}, {b, RoleMember}, {c, RoleAdmin}}), false},
+		{"create after create", &Commit{Kind: KindGroup, PredVersion: 1, NewVersion: 2, Op: OpCreate, ActorAccount: a, Members: base}, false},
+	}
+	for _, tc := range cases {
+		if err := CheckCommit(tc.k, base, KindGroup); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+	// The last member leaves: the list is empty.
+	solo := []Member{{a, RoleAdmin}}
+	if err := CheckCommit(mk(OpLeave, a, []ids.ID{a}, nil), solo, KindGroup); err != nil {
+		t.Errorf("last member leaves: %v", err)
+	}
+	// DMs have no commit after create.
+	dmAdd := mk(OpAdd, a, []ids.ID{d}, []Member{{a, RoleAdmin}, {b, RoleAdmin}, {d, RoleMember}})
+	if CheckCommit(dmAdd, []Member{{a, RoleAdmin}, {b, RoleAdmin}}, KindDM) == nil {
+		t.Error("a commit on a DM passed")
+	}
+	// Group create: the actor must be listed as admin.
+	if CheckCommit(&Commit{Kind: KindGroup, NewVersion: 1, Op: OpCreate, ActorAccount: a, Members: []Member{{a, RoleMember}}}, nil, 0) == nil {
+		t.Error("create by a non-admin passed")
+	}
+}
+
+func FuzzParseCommit(f *testing.F) {
+	v := vectors(f)
+	for _, name := range []string{"commit_create", "commit_add", "commit_dm_create"} {
+		f.Add(hx(f, v[name]["c"]))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		k, err := ParseCommit(data)
+		if err != nil {
+			return
+		}
+		if !bytes.Equal(k.Encode(), data) {
+			t.Fatal("a parsed commit does not re-encode to its bytes")
+		}
+		_ = CheckCommit(k, nil, 0)
+		_ = CheckCommit(k, k.Members, KindGroup)
+	})
+}
+
+// The wire fixture's bundle hash is real: recompute it.
+func TestBundleHashFixture(t *testing.T) {
+	raw, err := os.ReadFile("../../../docs/messages-fixtures/bundle-request.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		ClientID          string `json:"client_id"`
+		ConversationID    string `json:"conversation_id"`
+		MembershipVersion uint64 `json:"membership_version"`
+		MembershipHash    string `json:"membership_hash"`
+		Hash              string `json:"hash"`
+		Envelopes         []struct {
+			DeviceID string `json:"device_id"`
+			PrekeyID string `json:"prekey_id"`
+			Class    string `json:"class"`
+			Notify   string `json:"notify"`
+			Enc      string `json:"enc"`
+			CT       string `json:"ct"`
+		} `json:"envelopes"`
+	}
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	un := func(s string) []byte {
+		out, err := base64.RawURLEncoding.DecodeString(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	b := &Bundle{MembershipVersion: f.MembershipVersion}
+	b.ClientID, _ = ids.Parse(f.ClientID)
+	b.Conversation, _ = ids.Parse(f.ConversationID)
+	copy(b.MembershipHash[:], un(f.MembershipHash))
+	for _, e := range f.Envelopes {
+		env := Envelope{Class: ClassNames[e.Class], Notify: NotifyNames[e.Notify], CT: un(e.CT)}
+		env.Device, _ = ids.Parse(e.DeviceID)
+		copy(env.Prekey[:], un(e.PrekeyID))
+		copy(env.Enc[:], un(e.Enc))
+		if !LegalCT(len(env.CT), false) || !NotifyAllowed(env.Class, env.Notify) {
+			t.Fatalf("fixture envelope refused: ct %d", len(env.CT))
+		}
+		b.Envelopes = append(b.Envelopes, env)
+	}
+	// Any order in, one hash out.
+	b.Envelopes[0], b.Envelopes[1] = b.Envelopes[1], b.Envelopes[0]
+	if !b.Canonical() {
+		t.Fatal("not canonical")
+	}
+	if h := b.Hash(); !bytes.Equal(h[:], un(f.Hash)) {
+		t.Fatalf("bundle hash %x", h)
+	}
+	b.Envelopes[0].CT[0] ^= 1
+	if h := b.Hash(); bytes.Equal(h[:], un(f.Hash)) {
+		t.Fatal("the hash does not cover ct")
+	}
 }

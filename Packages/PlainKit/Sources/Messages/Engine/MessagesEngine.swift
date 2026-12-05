@@ -7,6 +7,8 @@ import os
 /// What the live engine is built from. Every outside thing is a seam, so tests script them.
 struct MessagesEngineConfiguration: Sendable {
     var server: FixedChoices.MessagesServer
+    /// Tests point the engine at a local server; nil is the server's own host.
+    var baseURL: URL?
     /// Where this server's files live (`Application Support/<storeName>`); nil keeps everything
     /// in memory (tests).
     var directory: URL?
@@ -97,9 +99,9 @@ actor MessagesEngine: MessagesBackend {
 
     init(_ config: MessagesEngineConfiguration) {
         self.config = config
-        apiBaseURL = config.server.apiBaseURL
+        apiBaseURL = config.baseURL ?? config.server.apiBaseURL
         clientHeader = config.clientHeader
-        api = MessagesAPI(baseURL: config.server.apiBaseURL, clientHeader: config.clientHeader, transport: config.transport)
+        api = MessagesAPI(baseURL: config.baseURL ?? config.server.apiBaseURL, clientHeader: config.clientHeader, transport: config.transport)
     }
 
     var nowMs: UInt64 { config.now() }

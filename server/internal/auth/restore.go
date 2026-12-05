@@ -158,6 +158,17 @@ func (s *Service) RestoreIdentities(ctx context.Context, tx pgx.Tx, list *Deleti
 		if err != nil {
 			return err
 		}
+		var email string
+		err = tx.QueryRow(ctx, `SELECT email FROM email_identities WHERE account_id = $1`, obj.AccountID).Scan(&email)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err == nil && bytes.Equal(s.emailTag(email), obj.Tag) {
+			if _, err := tx.Exec(ctx, `DELETE FROM email_identities WHERE account_id = $1`, obj.AccountID); err != nil {
+				return err
+			}
+			changed = true
+		}
 		for _, k := range keys {
 			if bytes.Equal(s.passkeyTag(k.cred), obj.Tag) {
 				if _, err := tx.Exec(ctx, `DELETE FROM passkeys WHERE id = $1`, k.id); err != nil {
@@ -176,7 +187,8 @@ func (s *Service) RestoreIdentities(ctx context.Context, tx pgx.Tx, list *Deleti
 		// sign in to it.
 		var methods int
 		if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM apple_identities WHERE account_id = $1)
-			+ (SELECT count(*) FROM passkeys WHERE account_id = $1)`, obj.AccountID).Scan(&methods); err != nil {
+			+ (SELECT count(*) FROM passkeys WHERE account_id = $1)
+			+ (SELECT count(*) FROM email_identities WHERE account_id = $1)`, obj.AccountID).Scan(&methods); err != nil {
 			return err
 		}
 		if methods == 0 {

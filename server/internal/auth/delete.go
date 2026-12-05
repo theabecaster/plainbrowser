@@ -141,6 +141,13 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 	if _, err := tx.Exec(ctx, `DELETE FROM passkeys WHERE account_id = $1`, a.ID); err != nil {
 		return err
 	}
+	// Email addresses and their codes: the address is kept only to sign in.
+	if _, err := tx.Exec(ctx, `DELETE FROM email_codes WHERE email IN (SELECT email FROM email_identities WHERE account_id = $1)`, a.ID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM email_identities WHERE account_id = $1`, a.ID); err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE account_id = $1 RETURNING id`, a.ID)
 	if err != nil {
 		return err

@@ -82,9 +82,11 @@ func (s *Service) HandleMethods(w http.ResponseWriter, r *http.Request) error {
 	}
 	out := struct {
 		Apple    bool      `json:"apple"`
+		Email    bool      `json:"email"`
 		Passkeys []passkey `json:"passkeys"`
 	}{Passkeys: []passkey{}}
-	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM apple_identities WHERE account_id = $1)`, sess.Account).Scan(&out.Apple); err != nil {
+	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM apple_identities WHERE account_id = $1),
+		EXISTS (SELECT 1 FROM email_identities WHERE account_id = $1)`, sess.Account).Scan(&out.Apple, &out.Email); err != nil {
 		return err
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT credential_id, created_at, last_used_at, be FROM passkeys WHERE account_id = $1 ORDER BY id`, sess.Account)

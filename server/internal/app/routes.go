@@ -22,6 +22,8 @@ func (a *App) routes() http.Handler {
 	app("POST /v1/auth/apple/nonce", au.HandleAppleNonce)
 	app("POST /v1/auth/apple", au.HandleApple)
 	app("POST /v1/auth/signup", au.HandleSignup)
+	app("POST /v1/auth/email/start", au.HandleEmailStart)
+	app("POST /v1/auth/email/finish", au.HandleEmailFinish)
 	app("POST /v1/auth/passkey/sign-in/begin", au.HandlePasskeySignInBegin)
 	app("POST /v1/auth/passkey/sign-in/finish", au.HandlePasskeySignInFinish)
 	app("POST /v1/auth/passkey/register/begin", au.HandlePasskeyRegisterBegin)
@@ -39,6 +41,7 @@ func (a *App) routes() http.Handler {
 	// Dev sign-in: the dev environment with its secret set, never prod.
 	if au.DevAuthEnabled() {
 		app("POST /v1/auth/dev", au.HandleDev)
+		app("POST /v1/dev/email-code", au.HandleDevEmailCode)
 	}
 	// The testers command over HTTP, under the same condition (ops/testers.go).
 	if ops.TestersEnabled(au) {

@@ -141,6 +141,7 @@ func (s *Service) devOnly(ctx context.Context, tx pgx.Tx, account ids.ID) (bool,
 	err := tx.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM apple_identities WHERE account_id = $1 AND client_id = 'dev' AND sub LIKE 'dev:%'),
 		(SELECT count(*) FROM apple_identities WHERE account_id = $1 AND NOT (client_id = 'dev' AND sub LIKE 'dev:%')) +
-		(SELECT count(*) FROM passkeys WHERE account_id = $1)`, account).Scan(&dev, &other)
+		(SELECT count(*) FROM passkeys WHERE account_id = $1) +
+		(SELECT count(*) FROM email_identities WHERE account_id = $1)`, account).Scan(&dev, &other)
 	return dev > 0 && other == 0, err
 }

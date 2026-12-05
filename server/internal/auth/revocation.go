@@ -125,6 +125,7 @@ func (s *Service) ExpireAuth(ctx context.Context) error {
 	for _, q := range []string{
 		`DELETE FROM auth_challenges WHERE expires_at <= $1`,
 		`DELETE FROM signup_tickets WHERE expires_at <= $1`,
+		`DELETE FROM email_codes WHERE expires_at <= $1`,
 		`DELETE FROM handles WHERE NOT active AND held_until <= $1`,
 		`UPDATE invites SET reserved_until = NULL, reserved_challenge = NULL WHERE reserved_until <= $1`,
 	} {

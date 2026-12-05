@@ -23,6 +23,7 @@ import (
 	"plainbrowser.com/server/internal/clock"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/mail"
 	"plainbrowser.com/server/internal/webauthn"
 )
 
@@ -80,6 +81,11 @@ type Service struct {
 	Apple  apple.API
 	Bucket bucket.Store
 	Hooks  Hooks
+	// Mail sends the email sign-in codes (email.go). Nil: email sign-in
+	// is off (503 email_unavailable).
+	Mail mail.Sender
+	// devCodes keeps the last code per address for the dev route.
+	devCodes devEmailCodes
 	// Sleep waits d or until ctx ends; the redeem delay uses it (auth
 	// §6.3). Tests replace it.
 	Sleep func(ctx context.Context, d time.Duration)

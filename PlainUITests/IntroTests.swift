@@ -654,9 +654,9 @@ final class IntroCaptureTests: XCTestCase {
         shot("9-search", app)
         // Settings > Music: the saved choice the glyphs also change.
         openSettings(app)
-        let music = app.buttons["settings.music.sound"]
-        if music.waitForExistence(timeout: 3) {
-            for _ in 0..<4 where !music.isHittable { app.swipeUp(velocity: .slow) }
+        let musicRow = app.buttons["settings.music.sound"]
+        if musicRow.waitForExistence(timeout: 3) {
+            for _ in 0..<4 where !musicRow.isHittable { app.swipeUp(velocity: .slow) }
             pause(0.6)
             shot("10-settings-music", app)
         }

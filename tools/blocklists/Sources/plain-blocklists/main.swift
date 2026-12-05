@@ -27,6 +27,10 @@
 //                   (default Packages/PlainKit/Sources/ContentBlocking/Resources/BlockLists).
 //   --cache DIR     Where downloads are kept (default build/blocklists, gitignored).
 //   --offline       Use the cached downloads instead of fetching.
+//   --reprocess     Fetch and convert nothing: run the top-frame step (see "The page the user
+//                   opened") on the lists already in --output and update manifest.json. For a
+//                   change to that step when the cached downloads are gone; regenerating
+//                   instead would change every list.
 //
 // Output is deterministic: the same downloads give byte-identical files, so an unchanged list keeps
 // its hash and the app keeps its compiled copy.
@@ -43,6 +47,7 @@ struct Options {
     var cache = "build/blocklists"
     var sources = "tools/blocklists/sources.json"
     var offline = false
+    var reprocess = false
 
     init(arguments: [String]) throws {
         var iterator = arguments.dropFirst().makeIterator()
@@ -59,6 +64,7 @@ struct Options {
             case "--cache": cache = try value()
             case "--sources": sources = try value()
             case "--offline": offline = true
+            case "--reprocess": reprocess = true
             default: throw ToolError("unknown option \(argument)")
             }
         }
@@ -171,16 +177,16 @@ func priorityRank(_ line: String, source: String) -> Int? {
 /// The longest start of `lines` that converts, with every exception line, to at most `maxRules`
 /// rules. Binary search over the converter, which is monotonic in the lines it gets.
 func fill(_ lines: [String], exceptions: [String], maxRules: Int) throws -> (chunk: Chunk, used: Int) {
-    func fits(_ count: Int) -> Chunk? {
-        let chunk = convert(Array(lines.prefix(count)) + exceptions)
+    func fits(_ count: Int) throws -> Chunk? {
+        let chunk = try convert(Array(lines.prefix(count)) + exceptions)
         return chunk.discarded == 0 && chunk.ruleCount <= maxRules ? chunk : nil
     }
-    if let all = fits(lines.count) { return (all, lines.count) }
+    if let all = try fits(lines.count) { return (all, lines.count) }
     var low = 0, high = lines.count // fits(low) holds (or low is 0); fits(high) does not.
     var best: Chunk?
     while high - low > 1 {
         let middle = (low + high) / 2
-        if let chunk = fits(middle) {
+        if let chunk = try fits(middle) {
             low = middle
             best = chunk
         } else {
@@ -208,16 +214,195 @@ struct Chunk {
     let discarded: Int
 }
 
-func convert(_ lines: [String]) -> Chunk {
+func convert(_ lines: [String]) throws -> Chunk {
     let result = ContentBlockerConverter().convertArray(
         rules: lines,
         // Safari 26 is the newest engine the converter knows; Plain needs iOS 27.2, which has it.
         safariVersion: .safari26,
         advancedBlocking: false
     )
-    return Chunk(
-        json: result.safariRulesJSON, ruleCount: result.safariRulesCount,
-        discarded: result.discardedSafariRules)
+    let protected = try protectTopFrameDocuments(result.safariRulesJSON)
+    return Chunk(json: protected.json, ruleCount: protected.ruleCount, discarded: result.discardedSafariRules)
+}
+
+// MARK: - The page the user opened
+
+// Adblock filters never block the page the user opened (the top-frame document) unless they say
+// `$document`. WebKit has no such default: a block rule without `resource-type` matches every
+// load, the page included, so EasyList's `.com/adv/` blocked a shop's ad landing page outright
+// (docs/decisions.md, "Content blocking lists", 2026-12-05). Every list with block rules gets one
+// rule that undoes them for top-frame documents, placed so that it reaches only the rules that
+// never meant to block a page:
+//
+//   1. block rules that are untyped or typed with more than `document` (default and negated-type
+//      filters), and what the converter puts before them, minus what is moved below
+//   2. the top-frame rule (`topFrameRule`)
+//   3. everything the converter put before the block rules but leading exceptions (which then
+//      reach nothing and are dropped): element hiding and its `$generichide`-style exceptions.
+//      Hiding is decided at the top-frame document's load, so above the top-frame rule it would
+//      be undone on every page. Those exceptions are narrowed to top-frame documents, so below the
+//      block rules they still undo only the hiding above them.
+//   4. block rules whose type is only `document` (explicit `$document` and `$subdocument`)
+//   5. the exceptions, then the converter's `$important` block rules and their exceptions, in
+//      their order. An important rule that could match a top-frame document is split into the
+//      same rule for every other load.
+//
+// `checkTopFrameDocuments` checks the result; the tool fails on any list that breaks it, and
+// BundledListTests checks the bundled lists the same way.
+
+/// The rule that keeps the page the user opened from being blocked by the rules before it.
+let topFrameRule = #"{"trigger":{"url-filter":".*","resource-type":["document"],"load-context":["top-frame"]},"action":{"type":"ignore-previous-rules"}}"#
+
+/// Every load type a rule without `resource-type` covers, but `document`.
+let nonDocumentTypes = ["image", "style-sheet", "script", "font", "media", "svg-document", "ping", "fetch", "websocket", "other"]
+
+let ignorePreviousRules = "ignore-previous-rules"
+
+/// One rule of a converted list: its JSON as written, and what the checks need from it.
+struct ListRule {
+    let raw: String
+    let action: [String: Any]
+    let trigger: [String: Any]
+
+    var type: String { action["type"] as? String ?? "" }
+    var resourceTypes: [String]? { trigger["resource-type"] as? [String] }
+    var loadContexts: [String]? { trigger["load-context"] as? [String] }
+
+    /// A block rule that can block the page the user opened.
+    var blocksTopFrameDocument: Bool {
+        type == "block" && (resourceTypes?.contains("document") ?? true) && (loadContexts?.contains("top-frame") ?? true)
+    }
+    var isDocumentOnly: Bool { resourceTypes == ["document"] }
+    var isTopFrameRule: Bool {
+        type == ignorePreviousRules && Set(trigger.keys) == ["url-filter", "resource-type", "load-context"]
+            && trigger["url-filter"] as? String == ".*" && resourceTypes == ["document"] && loadContexts == ["top-frame"]
+    }
+
+    init(raw: String, object: Any) throws {
+        guard let rule = object as? [String: Any], let action = rule["action"] as? [String: Any],
+              let trigger = rule["trigger"] as? [String: Any]
+        else { throw ToolError("a rule is not {trigger, action}: \(raw.prefix(200))") }
+        self.raw = raw
+        self.action = action
+        self.trigger = trigger
+    }
+
+    init(action: [String: Any], trigger: [String: Any]) throws {
+        let data = try JSONSerialization.data(
+            withJSONObject: ["trigger": trigger, "action": action], options: [.sortedKeys, .withoutEscapingSlashes])
+        try self.init(raw: String(decoding: data, as: UTF8.self), object: ["trigger": trigger, "action": action])
+    }
+
+    func with(_ changes: [String: [String]]) throws -> ListRule {
+        try ListRule(action: action, trigger: trigger.merging(changes) { $1 })
+    }
+}
+
+/// The top-level elements of a JSON array, each as written.
+func elements(ofArray json: String) throws -> [String] {
+    let bytes = Array(json.utf8)
+    var elements: [String] = []
+    var depth = 0, start = 0, inString = false, escaped = false
+    for (index, byte) in bytes.enumerated() {
+        if inString {
+            if escaped { escaped = false } else if byte == UInt8(ascii: "\\") { escaped = true } else if byte == UInt8(ascii: "\"") { inString = false }
+            continue
+        }
+        switch byte {
+        case UInt8(ascii: "\""): inString = true
+        case UInt8(ascii: "["), UInt8(ascii: "{"):
+            depth += 1
+            if depth == 2 { start = index }
+        case UInt8(ascii: "]"), UInt8(ascii: "}"):
+            if depth == 2 { elements.append(String(decoding: bytes[start...index], as: UTF8.self)) }
+            depth -= 1
+        default: break
+        }
+    }
+    return elements
+}
+
+func parseRules(_ json: String) throws -> [ListRule] {
+    guard let objects = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [Any] else {
+        throw ToolError("a converted list is not a JSON array")
+    }
+    let raws = try elements(ofArray: json)
+    guard raws.count == objects.count else { throw ToolError("could not split a converted list into rules") }
+    return try zip(raws, objects).map { try ListRule(raw: $0, object: $1) }
+}
+
+/// Puts `topFrameRule` into a converted list with block rules, ordered as described above, and
+/// checks the result. A list without block rules comes back as it was. Running it again on its own
+/// output changes nothing.
+func protectTopFrameDocuments(_ json: String) throws -> (json: String, ruleCount: Int) {
+    let rules = try parseRules(json).filter { !$0.isTopFrameRule }
+    guard let firstBlock = rules.firstIndex(where: { $0.type == "block" }) else {
+        try checkTopFrameDocuments(rules)
+        return ("[" + rules.map(\.raw).joined(separator: ",") + "]", rules.count)
+    }
+    let blocksEnd = rules[firstBlock...].firstIndex { $0.type != "block" } ?? rules.endIndex
+    let blocks = rules[firstBlock..<blocksEnd]
+
+    var above: [ListRule] = []
+    for rule in rules[..<firstBlock].drop(while: { $0.type == ignorePreviousRules }) {
+        switch rule.type {
+        case "css-display-none":
+            above.append(rule)
+        case ignorePreviousRules:
+            // Below the block rules, an exception for hiding must reach the page's load only.
+            guard rule.resourceTypes?.contains("document") ?? true, rule.loadContexts?.contains("top-frame") ?? true else {
+                throw ToolError("an exception before the block rules does not apply to pages: \(rule.raw.prefix(200))")
+            }
+            above.append(try rule.with(["resource-type": ["document"], "load-context": ["top-frame"]]))
+        default:
+            throw ToolError("unexpected \(rule.type) rule before the block rules: \(rule.raw.prefix(200))")
+        }
+    }
+
+    var rest: [ListRule] = []
+    for rule in rules[blocksEnd...] {
+        guard rule.blocksTopFrameDocument, !rule.isDocumentOnly else {
+            rest.append(rule)
+            continue
+        }
+        // An `$important` rule after the exceptions: the same rule for every other load.
+        let others = (rule.resourceTypes ?? nonDocumentTypes).filter { $0 != "document" }
+        if !others.isEmpty { rest.append(try rule.with(["resource-type": others])) }
+        if rule.loadContexts?.contains("child-frame") ?? true {
+            rest.append(try rule.with(["resource-type": ["document"], "load-context": ["child-frame"]]))
+        }
+    }
+
+    let topFrame = try ListRule(raw: topFrameRule, object: JSONSerialization.jsonObject(with: Data(topFrameRule.utf8)))
+    let ordered = blocks.filter { !$0.isDocumentOnly } + [topFrame] + above + blocks.filter(\.isDocumentOnly) + rest
+    try checkTopFrameDocuments(ordered)
+    return ("[" + ordered.map(\.raw).joined(separator: ",") + "]", ordered.count)
+}
+
+/// Fails unless the list keeps the page the user opened as Adblock does: with block rules, exactly
+/// one `topFrameRule`, every block rule that could block a page without being `document`-only
+/// before it, and every `document`-only block rule, hiding rule and other exception after it.
+/// Without block rules, no `topFrameRule` (it would undo hiding on every page).
+func checkTopFrameDocuments(_ rules: [ListRule]) throws {
+    let known: Set<String> = ["block", "css-display-none", ignorePreviousRules]
+    if let unknown = rules.first(where: { !known.contains($0.type) }) {
+        throw ToolError("no place decided for \(unknown.type) rules relative to the top-frame rule (main.swift)")
+    }
+    let topFrame = rules.indices.filter { rules[$0].isTopFrameRule }
+    guard rules.contains(where: { $0.type == "block" }) else {
+        guard topFrame.isEmpty else { throw ToolError("a list without block rules has the top-frame rule") }
+        return
+    }
+    guard topFrame.count == 1, let position = topFrame.first else {
+        throw ToolError("a list with block rules has \(topFrame.count) top-frame rules, not 1")
+    }
+    for (index, rule) in rules.enumerated() where index != position {
+        let mustBeAbove = rule.blocksTopFrameDocument && !rule.isDocumentOnly
+        let mustBeBelow = rule.type != "block" || rule.isDocumentOnly
+        if mustBeAbove && index > position || mustBeBelow && index < position {
+            throw ToolError("rule \(index) is on the wrong side of the top-frame rule (\(position)): \(rule.raw.prefix(200))")
+        }
+    }
 }
 
 /// Splits `blocking` into the fewest parts whose converted lists each hold at most `maxRules`
@@ -230,7 +415,7 @@ func split(blocking: [String], exceptions: [String], maxRules: Int) throws -> [C
     while true {
         var groups = Array(repeating: [String](), count: parts)
         for (index, line) in blocking.enumerated() { groups[index % parts].append(line) }
-        let chunks = groups.map { convert($0 + exceptions) }
+        let chunks = try groups.map { try convert($0 + exceptions) }
         // A part that lost rules to the converter's own limit counts as over the limit too.
         let largest = chunks.map { $0.ruleCount + $0.discarded }.max() ?? 0
         if largest <= maxRules && chunks.allSatisfy({ $0.discarded == 0 }) { return chunks }
@@ -313,6 +498,7 @@ func run() async throws {
     guard ProcessInfo.processInfo.environment["SWIFT_DETERMINISTIC_HASHING"] == "1" else {
         throw ToolError("set SWIFT_DETERMINISTIC_HASHING=1 (tools/blocklists/generate.sh does)")
     }
+    if options.reprocess { return try reprocess(options) }
     let fileManager = FileManager.default
     let cache = URL(fileURLWithPath: options.cache, isDirectory: true)
     let output = URL(fileURLWithPath: options.output, isDirectory: true)
@@ -416,6 +602,33 @@ func run() async throws {
     try Data(notice(sources: fetched, converter: converter).utf8)
         .write(to: output.appendingPathComponent("NOTICE.txt"))
     print("Wrote \(lists.count) lists, \(lists.map(\.ruleCount).reduce(0, +)) rules, to \(output.path)")
+}
+
+/// `--reprocess`: the top-frame step on the lists in the output folder, in place.
+func reprocess(_ options: Options) throws {
+    let output = URL(fileURLWithPath: options.output, isDirectory: true)
+    let manifestURL = output.appendingPathComponent("manifest.json")
+    let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifestURL))
+    var lists: [Manifest.ListEntry] = []
+    for list in manifest.lists {
+        let file = output.appendingPathComponent(list.file)
+        let protected = try protectTopFrameDocuments(String(decoding: try Data(contentsOf: file), as: UTF8.self))
+        guard protected.ruleCount <= manifest.maxRulesPerList else {
+            throw ToolError("\(list.name): \(protected.ruleCount) rules, over \(manifest.maxRulesPerList)")
+        }
+        let data = Data(protected.json.utf8)
+        try data.write(to: file)
+        lists.append(.init(
+            name: list.name, file: list.file, sha256: sha256Hex(data), ruleCount: protected.ruleCount,
+            bytes: data.count, kind: list.kind))
+        print("\(list.name): \(list.ruleCount) -> \(protected.ruleCount) rules\(list.sha256 == sha256Hex(data) ? " (unchanged)" : "")")
+    }
+    let updated = Manifest(
+        formatVersion: manifest.formatVersion, converter: manifest.converter,
+        maxRulesPerList: manifest.maxRulesPerList, sources: manifest.sources, lists: lists)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    try encoder.encode(updated).write(to: manifestURL)
 }
 
 do {

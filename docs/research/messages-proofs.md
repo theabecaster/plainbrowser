@@ -42,8 +42,12 @@ own verdict (`verdict.auto`, `autoVerdict()` in `EmbedProofViewController`). Not
 embed. Every tap on an embed lands inside the part of it that shows (the screen reports where:
 `stage=` in its state), on the player's play button when WebKit exposes one there. Playing means
 WebKit says the media is not paused and the page makes sound (`ProofPlayback`): the public state
-alone reads `playing` for a video that never started. A reel Instagram covers with its own notice
-(a tap only opens the post on Instagram) counts as shown. Screenshots are of the screen Plain is
+alone reads `playing` for a video that never started. A reel Instagram replaces with its own notice
+(no player; a tap only opens the post on Instagram) stays unclassified on the screen, which
+records the signs of it; the summary counts it as shown once its screenshot has been read and
+the link is listed in `READ_NOTICES` (`scripts/lib/proofs-summary.py`). Every result carries the
+harness version (`ProofContext.harness`): the summary never scores an older result by today's
+rules. Screenshots are of the screen Plain is
 on (the Duo's inner one when open), upright. Results go to `tmp/PlainProofResults/<run>` in the app's container, apart from the test
 store, so each driver can reset the store without losing the earlier results.
 

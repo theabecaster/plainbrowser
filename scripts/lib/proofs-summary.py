@@ -95,9 +95,28 @@ for result in embeds:
     systems.add(context.get("system", ""))
 
 
+# The harness version whose measures this summary scores (ProofContext.harnessVersion).
+HARNESS = 2
+
+# Reels whose screenshot a person has read: Instagram draws its own notice in place of the video
+# (no player; a tap opens the post on Instagram). The screen sees only the signs of it (`notice`
+# in the result), which a player that never came up would also give, so a link counts as shown
+# only when it is listed here. Add a link after reading its screenshot, with the date.
+READ_NOTICES = {
+    "https://www.instagram.com/reel/DfWzUuNAeGd/": "2026-12-04",
+}
+
+
 def embed_status(result):
     """PASS, FAIL or LOOK (the screenshot decides) for one link, with why."""
     verdict = result.get("verdict") or result.get("autoVerdict") or "none"
+    if verdict.startswith("played") and result.get("context", {}).get("harness", 1) < HARNESS:
+        return "LOOK", "played, by an older harness whose playing signal was not reliable"
+    if result.get("notice") and verdict in ("unclassified", "none"):
+        read = READ_NOTICES.get(result.get("url", ""))
+        if read:
+            return "PASS", f"shown (Instagram's notice, no player; screenshot read {read})"
+        return "LOOK", "Instagram's notice, or a player that never came up"
     errors = [e for e in result.get("playerEvents", []) if " error " in f" {e} "]
     if result.get("platform") == "youtube" and any(e.endswith(" 153") for e in errors):
         return "FAIL", "YouTube error 153"
@@ -109,9 +128,6 @@ def embed_status(result):
         if verdict == "played":
             return "PASS", verdict
         return ("LOOK" if verdict in ("unclassified", "none") else "FAIL"), verdict
-    if verdict == "shown" and result.get("notice"):
-        # Instagram's own notice over a video it does not play in an embed: the post shows.
-        return "PASS", "shown (Instagram's notice, no player)"
     if verdict in ("played", "shown", "fallback"):
         return "PASS", verdict
     if verdict in ("wall", "played-fullscreen"):
@@ -193,7 +209,8 @@ for case, test, title in cases:
     else:
         # On its card: the card on screen, and not moved by over a point since the zoom was aimed.
         landed = bool(backs) and all(
-            e.get("end") == "card" and not e.get("fades") and e.get("cardOnScreen") and (e.get("cardShift") or 0) <= 1
+            e.get("end") == "card" and not e.get("fades") and e.get("cardOnScreen")
+            and e.get("cardShift") is not None and e.get("cardShift") <= 1
             for e in backs if e.get("end") == "card"
         ) and any(e.get("end") == "card" for e in backs)
     if test_outcome == "Skipped" and case == "interrupt":
@@ -211,6 +228,8 @@ for case, test, title in cases:
     timings = ", ".join(
         f"{e.get('kind')}→{e.get('end')}{' fade' if e.get('fades') else ''} {ms(e.get('ms'))} ms"
         + (f" (card moved {e.get('cardShift'):.0f} pt)" if (e.get("cardShift") or 0) > 1 else "")
+        + (" (no card shift recorded)" if e.get("kind") == "back" and e.get("end") == "card" and not e.get("fades")
+           and e.get("cardShift") is None else "")
         for e in events
     )
     zoom_rows.append(f"| {title} | {status} | {timings or '-'} | {shot('zoom-' + case) if case != 'back' else shot('zoom-button') + ' ' + shot('zoom-swipe')} |")
@@ -222,7 +241,7 @@ for path in files("memory-*.json"):
         continue
     memory = load(path, None)
 abnormal = files("memory-abnormal-*.json")
-if memory and "liveSeconds" not in memory and "taps" not in memory:
+if memory and memory.get("context", {}).get("harness", 1) < HARNESS:
     # An older harness: its playing signal read true for a video that never started.
     memory_ok = False
     memory_line = "INCONCLUSIVE: a result from an older harness, whose playing signal was not reliable; run it again"

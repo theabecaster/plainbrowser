@@ -47,7 +47,7 @@ nonisolated struct EmbedProofResult: Codable, Sendable {
     /// WebKit's playback state when last asked after the tap (`ProofPlayback.state`): `none`
     /// means the embed holds no media at all.
     var playbackState: String? = nil
-    /// Why a video counts as shown, not played (Instagram's own notice over it).
+    /// The signs of Instagram's own notice in place of a video (`updateMetrics`).
     var notice: String?
     var context: ProofContext
 }
@@ -377,11 +377,6 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         // off) loads but never sends its height.
         if result.platform == SocialLink.Platform.instagram.rawValue, result.iframeLoadMs != nil, result.measuredHeight == nil,
            ms() - (result.iframeLoadMs ?? 0) > 3000 { return "fallback" }
-        // Instagram's own notice in place of a video it does not play in an embed: the post shows
-        // (it sent its height), the embed holds no media at all (WebKit's state is `none`, so no
-        // tap could have missed a player), and every tap asks for the post's own page on Instagram.
-        if expectsVideo, result.measuredHeight != nil, result.firstTapMs != nil, result.playbackState == "none",
-           asksForOwnPost(result) { return "shown" }
         // Nothing came in 15 s: the card stays (Plain's fallback for an embed that never loads).
         if result.iframeLoadMs == nil, ms() > 15000 { return "fallback" }
         if expectsVideo, result.firstTapMs != nil, result.iframeLoadMs != nil { return "unclassified" }
@@ -404,8 +399,15 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
     private func updateMetrics() {
         guard var result else { return }
         result.autoVerdict = autoVerdict()
-        result.notice = result.autoVerdict == "shown" && (links[safe: proofs.embedIndex]?.expectsVideo ?? false)
-            ? "Instagram shows its own notice, no player: a tap opens the post on Instagram" : nil
+        // What Instagram's own notice in place of a video looks like from here: the post shows (it
+        // sent its height), the embed holds no media at all (WebKit's state is `none`) and every
+        // tap asks for the post's own page on Instagram. A player that never came up reads the
+        // same, so the verdict stays unclassified: the summary counts the link as shown only
+        // once its screenshot has been read (`READ_NOTICES` in proofs-summary.py).
+        let expectsVideo = links[safe: proofs.embedIndex]?.expectsVideo ?? false
+        result.notice = expectsVideo && result.autoVerdict == "unclassified" && result.measuredHeight != nil
+            && result.playbackState == "none" && asksForOwnPost(result)
+            ? "no player in the embed; every tap opens the post on Instagram" : nil
         self.result = result
         func value(_ number: Double?) -> String { number.map { String(Int($0)) } ?? "-" }
         metrics.text = """

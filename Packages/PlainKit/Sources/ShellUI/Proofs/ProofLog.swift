@@ -137,6 +137,12 @@ nonisolated struct ProofContext: Codable, Sendable {
     var note: String
     var system: String
     var date: Date
+    /// How the proofs measure, bumped when a measure changes meaning, so the summary never
+    /// scores an older result by today's rules. 2: playing needs sound, the memory proof counts
+    /// live seconds, a back zoom records its card's shift.
+    var harness = ProofContext.harnessVersion
+
+    static let harnessVersion = 2
 }
 
 /// Watches the network path for the results' `network` field, off the main thread.

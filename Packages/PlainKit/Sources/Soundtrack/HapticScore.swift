@@ -22,19 +22,21 @@ struct HapticNote: Sendable, Equatable {
     var duration = 0.0
     /// Core Haptics' decay time for a pluck.
     var decay = 0.0
-    /// The bass note nearest its bar's first beat: the one kept when a held scene thins.
+    /// A pluck struck with a tap on its onset: the tap defines the beat, the pluck is its tail
+    /// (at `introHapticsBassTailLevel` of the tap).
+    var struck = false
+    /// The bass note nearest its bar's first beat: the chord change, struck harder
+    /// (`introHapticsDownbeat`).
     var anchorsBar = false
 
     /// How long the motor is on for it.
     var length: Double { duration > 0 ? duration : FixedChoices.introHapticsTransientLength }
 }
 
-/// A scene on the music's clock: where it begins to sound, and where its age counts from (a
-/// scene's start, or the glyph turned on).
+/// A scene on the music's clock: where it begins to sound.
 struct HapticSpan: Sendable, Equatable {
     var scene: String
     var startBeat: Double
-    var ageOrigin: Double
 }
 
 /// A slide change's figure, scheduled by the soundtrack.
@@ -52,14 +54,17 @@ struct HapticArrangement: Sendable, Equatable {
     var stingers: [HapticStinger] = []
 }
 
-/// The soundtrack's notes as touches: the bass as plucks, the cross-stick as taps, each slide
-/// change's figure as four rising taps, the ending as one pluck. Pure: notes in, touches out.
+/// The soundtrack's notes as touches: the bass as struck plucks (the downbeat's the strongest),
+/// the cross-stick as taps (the guitar's strums where the brushes rest), each slide change's
+/// figure as four rising taps, the ending as one pluck. Pure: notes in, touches out.
 /// The musical values (tempo, loop, notes, each scene's stems) come from score.json; what Plain
 /// decides about the feel is in `FixedChoices` (`introHaptics…`).
 struct HapticScore: Sendable {
     struct Voices: Sendable, Equatable {
         var bass: Bool
         var rhythm: Bool
+        /// The guitar's strums are the rhythm (the brushes rest).
+        var strums = false
     }
 
     var bpm: Double
@@ -68,6 +73,8 @@ struct HapticScore: Sendable {
     /// One pass of the loop, each sorted by beat.
     var bass: [HapticNote]
     var rhythm: [HapticNote]
+    /// The guitar's strums that the bass does not double, as rhythm taps.
+    var strums: [HapticNote]
     /// Scene name to the voices felt in it.
     var scenes: [String: Voices]
     /// A figure's clip to its notes' onsets, in beats from the clip's start.
@@ -123,6 +130,7 @@ struct HapticScore: Sendable {
 
         let bassIndex = file.stems.firstIndex { $0.name == "bass" }
         let brushesIndex = file.stems.firstIndex { $0.name == "brushes" }
+        let guitarIndex = file.stems.firstIndex { $0.name == "guitar" }
         var bass = (bassIndex.map { file.stems[$0].notes } ?? []).map { note in
             let c = FixedChoices.self
             let contour = min(1, max(0, Double(note.pitch - c.introHapticsBassSharpness.lowPitch) / Double(c.introHapticsBassSharpness.octave)))
@@ -131,7 +139,8 @@ struct HapticScore: Sendable {
                 intensity: min(c.introHapticsLoopIntensityCap, c.introHapticsBassIntensity.base + c.introHapticsBassIntensity.span * Double(note.velocity) / 127),
                 sharpness: c.introHapticsBassSharpness.low + (c.introHapticsBassSharpness.high - c.introHapticsBassSharpness.low) * contour,
                 duration: note.lengthBeats >= 1 ? c.introHapticsBassDuration : c.introHapticsBassPickupDuration,
-                decay: c.introHapticsBassDecay
+                decay: c.introHapticsBassDecay,
+                struck: true
             )
         }.sorted { $0.beat < $1.beat }
         // The note nearest each bar's first beat, across the loop's seam too.
@@ -140,16 +149,39 @@ struct HapticScore: Sendable {
             func distance(_ beat: Double) -> Double { min(abs(beat - downbeat), loop - abs(beat - downbeat)) }
             if let index = bass.indices.min(by: { distance(bass[$0].beat) < distance(bass[$1].beat) }), distance(bass[index].beat) < 1 {
                 bass[index].anchorsBar = true
+                bass[index].intensity = max(bass[index].intensity, FixedChoices.introHapticsDownbeat.intensity)
+                bass[index].sharpness = min(1, bass[index].sharpness + FixedChoices.introHapticsDownbeat.sharpness)
             }
         }
         self.bass = bass
+        func rhythmIntensity(_ velocity: Int) -> Double {
+            min(FixedChoices.introHapticsLoopIntensityCap,
+                FixedChoices.introHapticsRhythmIntensity.base + FixedChoices.introHapticsRhythmIntensity.span * Double(velocity) / 127)
+        }
+        // A strum is the guitar's onsets within `introHapticsGuitarStrumBeats` of its first.
+        let window = FixedChoices.introHapticsGuitarStrumBeats
+        var strums: [HapticNote] = []
+        let guitar = (file.stems.first { $0.name == "guitar" }?.notes ?? []).sorted { $0.onsetBeats < $1.onsetBeats }
+        var strumStart = -Double.infinity
+        for note in guitar {
+            let beat = inLoop(note.onsetBeats)
+            if beat - strumStart < window, !strums.isEmpty {
+                strums[strums.count - 1].intensity = max(strums[strums.count - 1].intensity, rhythmIntensity(note.velocity))
+                continue
+            }
+            strumStart = beat
+            strums.append(HapticNote(beat: beat, voice: .rhythm, intensity: rhythmIntensity(note.velocity), sharpness: FixedChoices.introHapticsRhythmSharpness))
+        }
+        func doubled(_ beat: Double) -> Bool {
+            bass.contains { min(abs($0.beat - beat), loop - abs($0.beat - beat)) < window }
+        }
+        self.strums = strums.filter { !doubled($0.beat) }
         rhythm = (brushesIndex.map { file.stems[$0].notes } ?? [])
             .filter { $0.drum == FixedChoices.introHapticsRhythmDrum }
             .map { note in
                 HapticNote(
                     beat: inLoop(note.onsetBeats), voice: .rhythm,
-                    intensity: min(FixedChoices.introHapticsLoopIntensityCap,
-                                   FixedChoices.introHapticsRhythmIntensity.base + FixedChoices.introHapticsRhythmIntensity.span * Double(note.velocity) / 127),
+                    intensity: rhythmIntensity(note.velocity),
                     sharpness: FixedChoices.introHapticsRhythmSharpness
                 )
             }
@@ -157,7 +189,9 @@ struct HapticScore: Sendable {
         scenes = file.scenes.mapValues { gains in
             Voices(
                 bass: bassIndex.map { $0 < gains.count && gains[$0] > 0 } ?? false,
-                rhythm: brushesIndex.map { $0 < gains.count && gains[$0] > 0 } ?? false
+                rhythm: brushesIndex.map { $0 < gains.count && gains[$0] > 0 } ?? false,
+                strums: !(brushesIndex.map { $0 < gains.count && gains[$0] > 0 } ?? false)
+                    && (guitarIndex.map { $0 < gains.count && gains[$0] > 0 } ?? false)
             )
         }
         // A figure's tune: its first few lead notes, in order.
@@ -175,27 +209,23 @@ struct HapticScore: Sendable {
     // MARK: A scene's felt life
 
     /// The scene's touches from `from` (inclusive) to `until`, with beats counted from the
-    /// transport's start. Each touch is chosen by the scene's age at its own onset: the full
-    /// companion for `introHapticsFullTime`, one pluck a bar for `introHapticsThinTime`, then
-    /// nothing. So a scene entered anywhere in the loop thins and stops at exact times.
+    /// transport's start, for at most `introHapticsPatternLength` seconds: a scene is felt as
+    /// long as it plays, one pattern at a time.
     func life(_ span: HapticSpan, from: Double, until: Double = .infinity) -> [HapticNote] {
         guard let voices = scenes[span.scene], !FixedChoices.introHapticsQuietScenes.contains(span.scene),
-              voices.bass || voices.rhythm else { return [] }
-        let full = FixedChoices.introHapticsFullTime
-        let felt = full + FixedChoices.introHapticsThinTime
-        let first = max(from, span.startBeat, span.ageOrigin)
-        let last = min(until, span.ageOrigin + felt / secondsPerBeat)
+              voices.bass || voices.rhythm || voices.strums else { return [] }
+        let first = max(from, span.startBeat)
+        let last = min(until, first + FixedChoices.introHapticsPatternLength / secondsPerBeat)
         guard first < last else { return [] }
         let loop = Double(loopBeats)
+        let sources = [voices.bass ? bass : [], voices.rhythm ? rhythm : [], voices.strums ? strums : []]
         var notes: [HapticNote] = []
         var pass = (first / loop).rounded(.down)
         while pass * loop < last {
-            for source in [voices.bass ? bass : [], voices.rhythm ? rhythm : []] {
+            for source in sources {
                 for var note in source {
                     note.beat += pass * loop
                     guard note.beat >= first, note.beat < last else { continue }
-                    let age = (note.beat - span.ageOrigin) * secondsPerBeat
-                    guard age < full || (note.voice == .bass && note.anchorsBar) else { continue }
                     notes.append(note)
                 }
             }
@@ -328,6 +358,8 @@ struct HapticPattern: Sendable, Equatable {
         var sharpness: Double
         var duration = 0.0
         var decay = 0.0
+        /// A tap on the onset, the continuous part as its tail (`HapticNote.struck`).
+        var struck = false
     }
 
     var touches: [Touch]
@@ -337,7 +369,10 @@ struct HapticPattern: Sendable, Equatable {
     /// - Parameter startBeat: the beat the pattern's time 0 is.
     init(_ notes: [HapticNote], startBeat: Double, secondsPerBeat: Double) {
         touches = notes.map {
-            Touch(time: max(0, ($0.beat - startBeat) * secondsPerBeat), intensity: $0.intensity, sharpness: $0.sharpness, duration: $0.duration, decay: $0.decay)
+            Touch(
+                time: max(0, ($0.beat - startBeat) * secondsPerBeat), intensity: $0.intensity, sharpness: $0.sharpness,
+                duration: $0.duration, decay: $0.decay, struck: $0.struck && $0.duration > 0
+            )
         }
     }
 
@@ -351,16 +386,25 @@ struct HapticPattern: Sendable, Equatable {
     /// The AHAP dictionary (`CHHapticPattern(dictionary:)` takes it as is).
     var ahap: [String: Any] {
         func parameter(_ id: String, _ value: Double) -> [String: Any] { ["ParameterID": id, "ParameterValue": Self.rounded(value)] }
-        let events: [[String: Any]] = touches.map { touch in
-            var event: [String: Any] = ["Time": Self.rounded(touch.time), "EventType": touch.duration > 0 ? "HapticContinuous" : "HapticTransient"]
-            var parameters = [parameter("HapticIntensity", touch.intensity), parameter("HapticSharpness", touch.sharpness)]
-            if touch.duration > 0 {
-                event["EventDuration"] = Self.rounded(touch.duration)
-                // A pluck: full at once, then dying away; never held.
-                parameters += [parameter("AttackTime", 0), parameter("DecayTime", touch.decay), parameter("Sustained", 0)]
-            }
-            event["EventParameters"] = parameters
-            return ["Event": event]
+        func tap(_ touch: Touch) -> [String: Any] {
+            ["Event": [
+                "Time": Self.rounded(touch.time), "EventType": "HapticTransient",
+                "EventParameters": [parameter("HapticIntensity", touch.intensity), parameter("HapticSharpness", touch.sharpness)],
+            ] as [String: Any]]
+        }
+        let events: [[String: Any]] = touches.flatMap { touch -> [[String: Any]] in
+            guard touch.duration > 0 else { return [tap(touch)] }
+            let level = touch.struck ? touch.intensity * FixedChoices.introHapticsBassTailLevel : touch.intensity
+            // A pluck: full at once, then dying away; never held. A struck one is a tap with
+            // the pluck as its tail.
+            let pluck: [String: Any] = ["Event": [
+                "Time": Self.rounded(touch.time), "EventType": "HapticContinuous", "EventDuration": Self.rounded(touch.duration),
+                "EventParameters": [
+                    parameter("HapticIntensity", level), parameter("HapticSharpness", touch.sharpness),
+                    parameter("AttackTime", 0), parameter("DecayTime", touch.decay), parameter("Sustained", 0),
+                ],
+            ] as [String: Any]]
+            return touch.struck ? [tap(touch), pluck] : [pluck]
         }
         return ["Version": 1.0, "Pattern": events]
     }

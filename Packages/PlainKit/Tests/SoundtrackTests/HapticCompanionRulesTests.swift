@@ -102,9 +102,10 @@ import Testing
         let expected = score.bass.first { 100 + $0.beat * beat >= segment.startHost }!
         #expect(abs(heard - (100 + expected.beat * beat)) < 1e-6)
         #expect(segment.pattern.touches.allSatisfy { $0.time >= 0 })
-        // The whole felt life in one pattern: 40 s from the scene's beat, under 100 touches.
-        #expect(segment.pattern.touches.count < 100)
-        #expect(segment.startHost + segment.pattern.touches.last!.time < 140)
+        // One pattern covers the pattern length, under 120 touches; a refresh is due before its end.
+        #expect(segment.pattern.touches.count < 120)
+        #expect(segment.pattern.touches.last!.time < FixedChoices.introHapticsPatternLength)
+        #expect(driver.wakes.contains { $0.wake == .refresh(segment.revision) })
     }
 
     @Test func noTapticEngineMeansNothingIsMade() {
@@ -131,14 +132,14 @@ import Testing
         #expect(driver.engineStarts == 0)
         // Still available: the glyph shows, in its off state.
         #expect(driver.rules.isAvailable)
-        // Turned on mid-scene: the engine starts and the scene's age counts from there.
+        // Turned on mid-scene: the engine starts and the scene is felt from there.
         driver.now = 130
         #expect(driver.send(.conditions(.init(on: true))) == [.startEngine(generation: 1)])
         driver.send(.engineStarted(generation: 1))
         driver.advance()
         let segment = driver.plays[0]
         #expect(abs(segment.startHost - 130.025) < 1e-9)
-        // 40 s from the turn-on, not from the scene's start (which would leave 10 s of thin).
+        // A full pattern from the turn-on.
         let last = segment.startHost + segment.pattern.touches.last!.time
         #expect(last > 165 && last < 170.1)
         #expect(segment.pattern.touches.filter { $0.time < 20 }.count > 40)
@@ -161,11 +162,16 @@ import Testing
         #expect(abs(segment.startHost - 103.025) < 1e-9)
         // The four taps, rising, on the figure's onsets.
         let taps = segment.pattern.touches.filter { $0.intensity == FixedChoices.introHapticsStingerIntensity && $0.duration == 0 }
-        #expect(zip(taps.prefix(4).map(\.sharpness), [0.35, 0.45, 0.55, 0.65]).allSatisfy { abs($0 - $1) < 1e-9 })
+        #expect(zip(taps.prefix(4).map(\.sharpness), [0.6, 0.7, 0.8, 0.9]).allSatisfy { abs($0 - $1) < 1e-9 })
         #expect(abs(segment.startHost + taps[0].time - (100 + target * beat)) < 1e-6)
-        // What is left of the outgoing scene (bass alone) comes first; the cross-stick only after.
+        // What is left of the outgoing scene (bass and the guitar's strums) comes first; the
+        // cross-stick only after.
         let swap = 100 + target * beat - segment.startHost
-        #expect(segment.pattern.touches.filter { $0.time < swap }.allSatisfy { $0.duration > 0 })
+        let strums = Set(score.strums.map { ($0.beat * 1000).rounded() })
+        #expect(segment.pattern.touches.filter { $0.time < swap && $0.duration == 0 }.allSatisfy { touch in
+            let heard = (segment.startHost + touch.time - 100) / beat
+            return strums.contains((heard.truncatingRemainder(dividingBy: 32) * 1000).rounded())
+        })
         #expect(segment.pattern.touches.contains { $0.time > swap && $0.duration == 0 && $0.sharpness == FixedChoices.introHapticsRhythmSharpness })
     }
 
@@ -219,17 +225,27 @@ import Testing
         #expect(taps(driver.plays[2]) == 0)
     }
 
-    @Test func aHeldSceneIsOnePatternThatThinsAndEnds() {
-        let driver = live("browseForMe")
-        let segment = driver.plays[0]
-        let full = segment.pattern.touches.filter { segment.startHost + $0.time < 120 }
-        let thin = segment.pattern.touches.filter { segment.startHost + $0.time >= 120 }
-        #expect(full.count >= 42)
-        #expect(thin.count <= 8 && !thin.isEmpty)
-        #expect(thin.allSatisfy { $0.duration > 0 })
-        #expect(segment.startHost + segment.pattern.touches.last!.time < 140)
-        // Nothing wakes it later: after 40 s it rests until the next scene.
-        #expect(driver.wakes.isEmpty)
+    /// The owner, on the Duo: "keep them going the whole time". A held slide is felt in full as
+    /// long as it plays: each pattern is replaced by a fresh one before it runs out, with no gap
+    /// and no touch felt twice.
+    @Test func aHeldScenePlaysOnWithFreshPatterns() {
+        var driver = live("browseForMe")
+        var felt: [(start: Double, end: Double)] = []
+        for _ in 0..<10 {
+            let current = driver.plays.last!
+            let count = driver.plays.count
+            driver.advance(FixedChoices.introHapticsRefresh)
+            #expect(driver.plays.count == count + 1)
+            let next = driver.plays.last!
+            felt += current.pattern.touches.filter { current.startHost + $0.time < next.startHost }
+                .map { (current.startHost + $0.time, current.startHost + $0.time + max($0.duration, FixedChoices.introHapticsTransientLength)) }
+        }
+        // Five minutes of the scene: touches all the way, never more than a second apart.
+        #expect(felt.last!.start > 100 + 9 * FixedChoices.introHapticsRefresh)
+        let sorted = felt.sorted { $0.start < $1.start }
+        #expect(zip(sorted, sorted.dropFirst()).allSatisfy { $1.start - $0.start >= FixedChoices.introHapticsMinimumGap - 1e-6 && $1.start - $0.start < 1 })
+        #expect(HapticScore.worstOnTime(felt, window: 20) <= FixedChoices.introHapticsMaxDuty * 20 + 1e-6)
+        #expect(driver.engineStarts == 1 && !driver.commands.contains(.stopPlayer))
     }
 
     @Test func typingAHandleIsStill() {
@@ -271,7 +287,8 @@ import Testing
         driver.advance()
         let moved = driver.plays[1]
         let touch = moved.startHost + moved.pattern.touches[0].time - 100 - 0.2
-        #expect(score.bass.contains { abs($0.beat * beat - touch) < 1e-6 })
+        let notes = score.bass + score.rhythm + score.strums
+        #expect(notes.contains { abs($0.beat * beat - touch.truncatingRemainder(dividingBy: 32 * beat)) < 1e-6 })
     }
 
     /// The route's latency grows just after a touch was felt: the same note, now due again a
@@ -414,13 +431,13 @@ import Testing
             #expect(driver.send(.conditions(condition)) == [.stopPlayer, .stopEngine])
             #expect(driver.rules.engine == .off)
             driver.now = 110
-            // Back: a new engine, and the scene from where the music is, its age kept.
+            // Back: a new engine, and the scene from where the music is.
             #expect(driver.send(.conditions(.init())) == [.startEngine(generation: 2)])
             driver.send(.engineStarted(generation: 2))
             driver.advance()
             let segment = driver.plays.last!
             #expect(segment.engineGeneration == 2)
-            #expect(segment.startHost + segment.pattern.touches.last!.time < 140)
+            #expect(segment.startHost + segment.pattern.touches.last!.time < 110.03 + FixedChoices.introHapticsPatternLength)
         }
     }
 
@@ -559,7 +576,7 @@ import Testing
         #expect(made.count == 1)
         let pluck = driver.plays.last!
         #expect(pluck.kind == .ending)
-        #expect(pluck.pattern.touches == [.init(time: 0, intensity: 0.38, sharpness: 0.10, duration: 0.20, decay: 0.8)])
+        #expect(pluck.pattern.touches == [.init(time: 0, intensity: 1.0, sharpness: 0.10, duration: 0.20, decay: 0.8)])
         #expect(abs(pluck.startHost - (100 + (clipBeat + 1) * beat)) < 1e-6)
         // At least a beat after the tap, so clear of Let's Go's success.
         #expect(pluck.startHost - 110 >= beat)

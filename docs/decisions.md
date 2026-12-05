@@ -7443,3 +7443,31 @@ the app, with no question and no page first. Research, sources and measurements:
   written (found with `-PlainIdleProbe`: `_UIDragSourceLiftEffect`). Not an app regression: it
   fails the same at the commit after it landed and before the PlainSQLite merge. Same rule as the
   other menu-only tests ("UI test idle stalls"); users keep the drag.
+
+## Intro haptics: stronger, defined, and on for the whole slide (2026-12-05, intro-sound-glyph lane)
+
+The owner, on the Duo, in three passes: "stronger to accentuate the music more"; then "more
+strong, better felt and defined"; then "push the limits of the haptics for this feature, but keep
+it high quality and good haptics that match the music; keep them going the whole time, it feels
+like it goes away". Replaces the strengths, the bass's shape and the held-slide rule of
+"Intro haptics: the music, felt" (2026-12-04). Details: `docs/research/intro-haptics.md` §2.
+
+- **Strength:** bass 0.75 + 0.25 × velocity, cross-stick 0.60 + 0.20 × velocity, figures 0.90,
+  the ending 1.0; the loop's cap 0.95, the peak 1.0. Was 0.30 to 0.45: lighter than the UI's
+  `tap`. UI haptics still win through the 180 ms quiet after each one, not by being stronger.
+- **Definition:** sharper everywhere (bass 0.25 to 0.55 by pitch, cross-stick 0.80, figures 0.60
+  rising 0.10). A bass note is a transient on its onset with a 0.06 s tail (0.04 s for pickups)
+  at 0.6 of it, not a 0.12 s swell, so every hit is crisp and lands on the note heard.
+- **More of the music, every hit on a note:** the bass note on each bar's beat 1 (the chord
+  change) is struck at 1.0 and a little crisper; where the brushes rest (`promise`, `update-1`),
+  the guitar's strums the bass does not double are the rhythm's taps. The splash joins the
+  quiet scenes (the guitar alone there; the mark's `tap` is its haptic). Still generated from
+  `score.json`, so the feel follows the music when it is reworked.
+- **A held slide plays on:** no more 20 s full, 20 s thin, then nothing. One pattern covers 40 s
+  and a fresh one replaces it after 30 s, carrying what was handed over, so the spacing and duty
+  hold across swaps. The glyph is the way to stop it.
+- **Limits kept:** 60 ms spacing, the motor on at most 20 % of any 20 s, quiet under the
+  keyboard and a sheet, off with other audio, Low Power, a hot phone or no Taptic Engine. The
+  owner allowed 35 % and 40 ms; the music does not need them (measured about 10 % duty, 2.2
+  touches a second, never closer than 0.30 s). Energy: an estimate of about 0.1 W while a slide
+  is up, under 1 % of the battery an hour; to be measured on the Duo.

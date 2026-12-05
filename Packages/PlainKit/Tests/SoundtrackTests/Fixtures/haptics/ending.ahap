@@ -6,7 +6,7 @@
         "EventParameters" : [
           {
             "ParameterID" : "HapticIntensity",
-            "ParameterValue" : 0.38
+            "ParameterValue" : 1
           },
           {
             "ParameterID" : "HapticSharpness",

@@ -76,7 +76,14 @@ final class UpdateIntroTests: XCTestCase {
         shot("update-messages-line-\(tag)")
         XCTAssertTrue(app.staticTexts["updateIntroNewInPlain"].exists, "the step stays")
         XCTAssertTrue(app.buttons["introNotNow"].exists)
-        // The system's sheet, if it came up, goes with the app.
+        // The system's alert (the simulator has no Apple Account) is SpringBoard's and outlives
+        // the app: closed here, or it sits over the next test's launch.
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let close = springboard.alerts.buttons["Close"].exists ? springboard.alerts.buttons["Close"] : springboard.buttons["Close"]
+        if close.waitForExistence(timeout: 5) {
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5), "the system's sign-in alert stayed")
+        }
         app.terminate()
     }
 

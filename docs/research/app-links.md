@@ -14,11 +14,11 @@ Status: plan, for the lead's review. Nothing here is built yet.
 
 - **Tapped links in a page already work like Safari, through WebKit.** When the delegate answers
   `.allow` to a main-frame navigation that a user gesture started, and the target host differs
-  from the page's, WebKit asks LaunchServices to open it as an app link and cancels the load
-  when an app took it. Same-host taps, back/forward, and every load Plain starts itself
-  (`load(_:)`: the address bar, links from other apps, Messages, restores) never try the app.
-  Source: WebKit (section 2.1).
-- **Plain's own loads need Plain's own check.** For a link from the system, a chat or a
+  from the page's, WebKit asks LaunchServices to open it as an app link and drops the load when
+  an app took it. Same-host taps, back/forward, and every load Plain starts itself (`load(_:)`:
+  the address bar, links from other apps, Messages, restores) never try the app. Source: WebKit
+  (section 2.1).
+- **Plain's own loads need Plain's own check.** For a link from another app, a chat or a
   comment, Plain calls `UIApplication.open(url, options: [.universalLinksOnly: true])` first.
   It opens the app and answers true, or answers false without showing anything when no
   installed app claims the link. Only on false does Plain open its tab. Measured in the
@@ -27,14 +27,16 @@ Status: plan, for the lead's review. Nothing here is built yet.
   its app; Plain only receives links no app claimed, and most of those that end in an app go
   through a tracker first (`t.co`, `l.instagram.com`, mail and ad click tracking). Safari
   follows such a chain into the app; Plain's own loads cannot, because WebKit never tries app
-  links for loads the app started. Plain checks each cross-site hop of a load it started from
-  outside, before the first page commits, with the same call.
-- **The way back to Plain** is Safari's: a long press on a page link and Open in New Tab (Plain's
-  own load never hands off), and, after a handoff from outside, the app's own "open in browser"
-  or the system's back link. When the same link comes back from the app, Plain loads it and
-  remembers the site; a page of that site then offers "Open in App" in its page sheet.
-- **Custom schemes keep one question**, Safari's: "Open in “Spotify”?" for a known scheme,
-  "Open in another app?" otherwise. Mail, Messages, phone and FaceTime links a user taps open at
+  links for loads the app started. Plain checks each GET redirect of a load it started from
+  outside, before the page commits, with the same call. The simulator shows the redirect
+  reaches `decidePolicyFor` with its new address, so this needs no private API.
+- **The way back to Plain** is Safari's: a long press on a page link, then Open in New Tab
+  (Plain's own load never hands off); after a handoff from outside, the app's own "open in
+  browser" or the system's link at the top right, which iOS remembers per domain. Plain adds no
+  setting and no remembered list of its own; it only refuses to send the same link back to the
+  same app within a minute (no ping-pong).
+- **Custom schemes keep one question**, in Safari's words but without an app name Plain cannot
+  verify: "Open in another app?". Mail, Messages, phone and FaceTime links the user taps open at
   once (iOS asks before a call itself). Shortcuts links always ask.
 
 ## 2. Findings
@@ -113,10 +115,12 @@ launch; times are from the call to the completion handler.
 | check `apps.apple.com`, `podcasts.apple.com` (app absent in the simulator) | false | 20 to 161 ms |
 | `WKWebView.load` of the Maps link (app-started load) | page loaded in the web view (it redirected to `/search`), Maps not opened | — |
 | A page's script sets `location.href` to the Maps link (no gesture) | page loaded in the web view, Maps not opened | — |
+| Server redirect during an app-started load (`/?q=Paris` 302 to `/search?query=Paris`) | `decidePolicyFor` called again for the redirect request (type `.other`, main frame) before commit | — |
 | `canOpenURL("maps://")` | true, with a deprecation warning at build | 16 ms |
 
 A false answer comes back fast (161 ms at worst, cold); a true answer comes after the app is
-opening and can take longer (385 ms at worst).
+opening and can take longer (385 ms at worst). A server redirect reaches the delegate's
+navigation-action decision with the new request, so Plain can check a hop with public API.
 
 The simulator has none of the apps the owner means (Spotify, Instagram, YouTube), and no App
 Store or Music. What it shows: the call is fast enough to make before opening a tab, a link no
@@ -133,204 +137,240 @@ it and Plain does nothing more; on false Plain goes on as written.
 
 | Source | https link | Custom scheme |
 |---|---|---|
-| Another app, a notification or the system hands Plain a link (default browser) | Check before any tab exists. False: today's new tab. | Ignored (today) |
-| A redirect of a load Plain started from outside (the row above, a chat, a comment) | Check each main-frame hop to another site before the first page commits, at most 5 hops. True: the tab Plain made for it closes (4.3). | As a page navigation without a tap (below) |
-| User taps a link in a page, to another host | WebKit: the app if one claims it, else the page. Unchanged | Mail, Messages, phone, FaceTime, Maps, App Store: open at once. Shortcuts: ask. Any other: ask (4.2) |
+| Another app or a notification hands Plain a web link (`scene(_:openURLContexts:)` and a cold launch's URL contexts: source `.otherApp`) | Check before any tab exists. False: today's new tab | Ignored (today) |
+| Handoff, Spotlight, Siri, Shortcuts, widgets (`SystemActivity`, `NSUserActivity`: source `.system`) | Never checked: the user asked for Plain | — |
+| A redirect of a load Plain started from outside or from a chat or comment link (4.2) | Check each GET hop, at most 5 checks, before the page commits. True: the tab Plain made for it closes (4.4) | As a page navigation without a tap |
+| User taps a link in a page, to another host | WebKit: the app if one claims it, else the page. Unchanged | Mail, Messages, phone, FaceTime: open at once. Shortcuts: ask. Any other: ask (4.3) |
 | User taps a link in a page, same host | Stays in Plain (WebKit) | as above |
-| A page navigates without a tap (script, meta refresh, redirect after commit) | Stays in Plain (WebKit) | Ask, at most 2 per 10 s per tab, only for the tab on screen, never from a subframe; after one Cancel, only a tap may ask again on that page |
-| `target=_blank` / `window.open` from a tap | WebKit: the app (no child tab) when the hosts differ | as a tap |
+| A page navigates without a tap (script, meta refresh, redirect after commit) | Stays in Plain (WebKit) | Ask, at most 2 per 10 s per tab, only for the tab on screen; never from a subframe without a tap; after one Cancel, only a tap may ask again on that page (4.6) |
+| `target=_blank` / `window.open` from a tap | WebKit: the app, no child tab, when the hosts differ | as a tap |
 | Messages: a link in a bubble | Check. False: a child tab whose opener is the conversation (messages.md §4) | Ask, as a tap |
-| Messages: a post card | The post frame, never the app (messages.md §4: the reason Messages exists). Long press adds **Open in App** (check; false: the full site in the frame's tab) | — |
+| Messages: a post card | The post frame, never the app (messages.md §4, owner's design: the friend left Instagram). Long press adds **Open in App** (check; false: the full site in a child tab). Open question for the owner in 4.8 | — |
 | Messages: links inside the post frame | The full site in the same tab (messages.md §6, unchanged) | Refused (unchanged) |
-| Site Comments: a link in a comment | Check. False: a **new tab** next to the current one, shown, of the window's mode | Ask, as a tap |
-| Address bar, favorites, history, reading list, Handoff, Shortcuts/Spotlight/widgets, restore, back/forward, reload | Never checked (Safari: typed and saved links stay) | — |
+| Site Comments: a link in a comment | Check. False: a **new tab** after the current one, shown, of the window's mode and profile | Ask, as a tap |
+| Address bar, favorites, history, reading list, restore, back/forward, reload | Never checked (Safari: typed and saved links stay) | — |
 | Long press on a link: Open in New Tab / Private Tab / Background / Other Pane / New Window, and the link preview | Never checked: this is the "open in Plain instead" path | — |
 | `intent:` (Android) links | — | A tap loads its `S.browser_fallback_url` in the tab when that is http(s); otherwise nothing |
-| `plainbrowser:` (Plain's own, branch `messages`) and Plain's own domain | Handled inside Plain, never checked or handed off | Handled inside Plain |
+| `plainbrowser:` (Plain's own, branch `messages`) and Plain's own domain | Handled inside Plain, never checked | Handled inside Plain |
 
-Never checked by Plain's own code: the search engine's results and home pages (Chrome's rule;
-the Google app claims google.com search), a site the user brought back to Plain (4.4), and any
-link while Plain is not active (the check waits for the scene to be active).
+Plain's checks skip: Plain's own domain (`plainbrowser.com` and its subdomains, exact suffix
+match on the host); the search engine's results and home pages (Chrome's rule: the Google app
+claims google.com search, and a search typed in Plain must stay in Plain); and any link while
+the window's scene is not in the foreground (the check waits for it to be active, as a cold
+launch's link already waits for the saved tabs). These exceptions are Plain's checks only: a
+tap on a page follows WebKit, as in Safari, which has no such exception either.
 
-### 4.2 The custom-scheme question
+### 4.2 The redirect check, exactly
 
-Safari's alert, Plain's existing presenter (`EngineHost.tab(_:openExternally:)`):
+- **Who owns it.** Only a load Plain starts for `.otherApp`, a chat link or a comment link,
+  into the tab it made for that link. The slot keeps an `AppLinkRedirectWindow` with a
+  generation number, the URLs already checked, and a check count.
+- **What counts as a hop.** A main-frame `decidePolicyFor` with `navigationType == .other`,
+  method GET, while the window is open, for a URL not yet checked. Same-host hops count too:
+  Maps claims `/?q=` and not `/place` (section 3), so the path decides, not the host.
+- **What ends it.** The first commit, a failure, a stop, any user action in the tab (a tap on
+  the page, typing in the field, Back), any other load in the tab, the tab closing, or 5 checks.
+  Every end bumps the generation.
+- **POST and sign-in.** A hop that is not GET (a 307 or 308 keeping a POST, a form
+  resubmission) is never checked and ends the window: Plain never replays a request as a URL.
+  A 303 after a POST becomes GET, but the POST already ended the window. Popups and child tabs
+  never get a window, so sign-in popups and their callbacks are untouched.
+- **Answering WebKit.** The hop's decision handler is wrapped in a one-shot. Plain answers
+  `.cancel` when the check says true, `.allow` when false. If the window ended while the check
+  was out (generation changed, slot gone, tab closed), it answers `.cancel` for a gone slot
+  and `.allow` otherwise, and a late true does not close the tab (4.4).
+- **Cost.** Only outside loads with a hop pay it: 4 to 161 ms per checked hop (section 3), off
+  the main thread's work (the call is async; the main thread only starts it).
 
-- Title: **Open in “Spotify”?** when the scheme is in Plain's short table of well-known apps
-  (`EngineChoices.knownAppSchemes`, below), otherwise **Open in another app?** No message.
-- Buttons: **Cancel**, **Open** (preferred).
-- If the open fails (no app has the scheme): a toast, **No app can open this link.** Once per
-  tab per page.
+### 4.3 The custom-scheme question
+
+Plain's existing presenter (`EngineHost.tab(_:openExternally:)`), unchanged in words:
+
+- Title **Open in another app?**, no message, buttons **Cancel** and **Open** (preferred).
+  Safari names the app; Plain cannot know which app owns a scheme (any app may register
+  `spotify:`, and `canOpenURL` is deprecated in iOS 27), so it names none.
+- If the open fails: a toast, **Couldn't open this link.** Once per tab per page.
 - Not asked for mail (`mailto`), Messages (`sms`), phone and FaceTime (`tel`, `telprompt`,
-  `facetime`, `facetime-audio`; iOS shows its own call confirmation), Apple Maps (`maps`) and
-  App Store (`itms-apps`, `itms-appss`) links **the user tapped**. Untapped, they ask like any
-  other scheme.
+  `facetime`, `facetime-audio`) links **the user tapped**: the composer can be cancelled and iOS
+  confirms calls itself (Chrome and Firefox do the same). Untapped, they ask like any other.
 - Always asked for `shortcuts:` and `workflow:`: they run automations (Chrome's rule).
-- Not remembered. Safari does not remember it, a remembered yes would let any page of the site
-  open the app untapped later, and the tap that asks is already the user's intent. ("Per-site
-  choices remembered automatically" applies to choices that change how a site loads; this one
-  is a single hand-off.)
+- Maps (`maps:`) and App Store (`itms-apps:`) schemes ask, as today; whether Safari asks for a
+  tapped one is a device check (section 9). Their https forms (`maps.apple.com`,
+  `apps.apple.com`) are universal links and follow 4.1.
+- Not remembered. Safari does not remember it, and a remembered yes would let the site open the
+  app later without a tap.
+- "Tapped" means `navigationType == .linkActivated`, or a new-window action (WebKit asks for new
+  windows only from a gesture, since `javaScriptCanOpenWindowsAutomatically` is off). A subframe
+  may ask only from a tap (today's rule; an embedded map's "Open in app" button is a real case).
 
-Known names, chosen because their scheme is owned by that app and appears on the web (the table
-names an app only for its own scheme; anything else gets the generic title):
-`spotify` Spotify, `instagram` Instagram, `fb` Facebook, `twitter` X, `youtube` YouTube,
-`whatsapp` WhatsApp, `tg` Telegram, `zoomus`/`zoomups` Zoom, `msteams` Teams, `slack` Slack,
-`discord` Discord, `comgooglemaps` Google Maps, `waze` Waze, `uber` Uber, `venmo` Venmo,
-`snapchat` Snapchat, `tiktok` TikTok, `barcelona` Threads. A name with no installed app still
-fails into the toast; the table never claims an app is installed.
-
-### 4.3 The tab after a handoff
+### 4.4 The tab after a handoff
 
 | Case | What the user sees |
 |---|---|
-| Link from outside, chat link, comment link: the app has it | No tab is made. The app opens. Coming back, Plain is as it was. |
-| Redirect hop handed off (the tab exists, nothing committed) | The tab closes without the Reopen toast (it never showed a page; navigation, not a close by hand) and the tab before it is shown again. A Messages child tab goes back to the conversation (its Back target). If it was the window's only tab, the window's fallback applies (state-rules §6, "Closing a tab"). |
+| Link from another app, chat link, comment link: the app has it | No tab is made. The app opens. Coming back, Plain is as it was. |
+| A redirect hop handed off | The new tab was on screen for the hops (its progress bar showing, as Safari shows its tab while a tracker redirects). It closes without the Reopen toast (it never showed a page; that is navigation, not a close by hand) and the tab before it shows again. A chat's child tab returns to the conversation (its Back target). As the window's only tab, the window's fallback applies (state-rules §6, "Closing a tab"). Only while the window that started the check is still open (generation unchanged). |
 | Tapped page link handed off by WebKit | The page stays as it was; the provisional load ends silently (error 102). A `target=_blank` tap makes no child tab. |
-| Check slower than `EngineChoices.appLinkArrivalWait` (1 s) | The tab opens and loads; if the answer is then true, the tab follows the redirect rule above (closes when nothing committed, else stays). |
+| The check has not answered after `appLinkArrivalWait` (3 s) | A failure fallback, not the normal path (no-app answers took 161 ms at worst): the tab opens and loads. A true answer after that leaves the tab as it is; the app opens on top. |
 
-### 4.4 Back to Plain, and back to the app
+### 4.5 Back to Plain, and back to the app
 
 - **From a page:** long press the link, Open in New Tab (Safari's way). Plain's own load never
   hands off.
-- **After a handoff from outside:** the app's "open in browser" item or the system's back link
-  sends the link to Plain again. When Plain handed that exact URL to an app in the last 60 s
-  (`EngineChoices.appLinkReturnWindow`), it loads it in a tab instead of checking again (no
-  ping-pong), and remembers the site (regular tabs; in memory for private) as "stay in Plain".
-  Plain's checks skip that site from then on. iOS keeps its own per-domain choice for WebKit's
-  path and for the check (section 2.2); Plain's memory covers the case where the app keeps
-  sending the link back.
-- **Back to the app:** on a page of a remembered site, the page sheet's Site Settings menu shows
-  **Open in App** (`arrow.up.forward.app`). It forgets the site and checks this page's URL; if
-  no app takes it, the toast says **No app opened this link.** and the site stays forgotten.
-  Nowhere else: a site never handed off has nothing to undo, and Plain cannot know which pages
-  an app claims without trying.
+- **After a handoff from outside:** iOS's link at the top right of the app (the site's name)
+  opens the link in the default browser and, per Apple, iOS keeps that choice for the domain;
+  the app's own "open in browser" does the same without the memory. Either sends Plain the URL
+  again as `.otherApp`. Plain keeps, in memory only, the URLs it handed to an app in the last
+  60 s (`appLinkReturnWindow`, never written to disk); such a URL arriving again loads in a tab
+  without a check. Nothing is remembered per site: whether iOS's own per-domain choice also
+  makes the check answer false is a device check (section 9). If it does not, the next link to
+  that domain goes to the app again, which is what Safari does after a plain "open in browser".
+- **Back to the app:** the site's own banner or button (usually a custom scheme or a link to
+  another host), or a link from outside once more. Plain adds no Open in App control on pages:
+  it cannot know which pages an app claims without opening it, and a control that may do
+  nothing does not earn its place.
 
-### 4.5 Private browsing
+### 4.6 Private browsing
 
-- Plain's own checks run for links from outside even when the window is private (D11 = B): the
+- Plain's check runs for links from other apps even when the window is private (D11 = B): the
   link came from another app, and the app it belongs to learns nothing of the private session.
-  If no app takes it, it opens in a new private tab, as today.
-- Redirect checks do not run in private tabs: the chain started from a private load.
+  If no app takes it, it opens in a new private tab, as today. Messages and Site Comments are
+  not part of private browsing (Site Comments is hidden in private tabs; Messages is its own
+  place), so their links are checked the same way.
+- No redirect window in private tabs: nothing that loads in a private tab is handed to an app
+  by Plain.
 - Taps in a private page follow WebKit, like Safari's Private Browsing (to confirm on the
   device, section 9). Chrome, Firefox and Brave block app links in private tabs with the
-  private policy value; Plain keeps not using it (decisions.md) and keeps Safari's behaviour.
-- Custom-scheme questions in private tabs: same as regular.
+  private policy value; Plain keeps not using it (decisions.md).
+- The return list keeps no private-tab URL (none is ever handed off by Plain from one).
 
-### 4.6 Abuse
+### 4.7 Abuse
 
 | Threat | Answer |
 |---|---|
-| A page loops app prompts | 2 per 10 s per tab (today), tab on screen only, no subframes; after a Cancel the page may ask again only from a tap (new: `ExternalPromptGate`, reset by a navigation) |
-| A redirect chain bounces to the App Store or an app | Untapped chains never hand off in WebKit; Plain's redirect check runs only for loads Plain started from outside, at most 5 hops, and only before the first commit |
-| `itms-apps:` from an ad's script | Asks (untapped), rate-limited, and the Cancel rule stops repeats |
+| A page loops app prompts | 2 per 10 s per tab (today), tab on screen only; after a Cancel, only a tap may ask again until the next navigation the user starts (a tap or a load from Plain; never a script or a reload) |
+| A redirect chain bounces to the App Store or an app | Untapped chains never hand off in WebKit; Plain's redirect check runs only for loads Plain started from outside, GET only, at most 5 checks, only before the first commit |
+| `itms-apps:` from an ad's script | Asks, rate-limited, and the Cancel rule stops repeats |
 | `tel:` / `sms:` / `facetime:` from script | Asks; a tapped one goes straight to iOS, which confirms calls itself |
-| `shortcuts:` | Always asks |
+| `shortcuts:` | Always asks. Its https form (`icloud.com/shortcuts/...`) opens the Shortcuts app's import screen (section 3), which runs nothing |
 | `intent:` | Never handed to iOS; only an http(s) fallback loads |
-| A site spoofs a known name | The name comes from the scheme in Plain's table, never from the page |
-| Ping-pong with an app that sends links back | `appLinkReturnWindow` and the remembered site |
+| Ping-pong with an app that sends links back | `appLinkReturnWindow` |
+
+### 4.8 For the owner
+
+Post cards open Plain's frame by design (messages.md §4), even when the platform's app is
+installed. Options: (A) keep the frame, with Open in App in the card's long press (this plan);
+(B) a card opens the app when installed, the frame otherwise. A is the Messages plan as written.
 
 ## 5. State-rules additions (docs/state-rules.md §6, new "Links that belong to an app")
 
 | Control or event | Shows when | Never |
 |---|---|---|
-| Open in App (Site Settings menu) | A page of a site Plain remembered as "stay in Plain" | Any other site; the start screen; error pages |
-| "Open in …?" alert | A custom-scheme navigation as in 4.2, tab on screen | Subframes; background tabs; after a Cancel without a new tap |
-| Toast "No app can open this link." | A custom-scheme open failed | More than once per tab per page |
-| Toast "No app opened this link." | Open in App found no app | — |
-| A new tab for a link from outside | The check answered false (or timed out) | When the app took the link |
+| "Open in another app?" alert | A custom-scheme navigation as in 4.3, tab on screen | Untapped subframes; background tabs; after a Cancel until a navigation the user starts |
+| Toast "Couldn't open this link." | A custom-scheme open the user confirmed failed | More than once per tab per page |
+| Open in App (post card's long press) | Every card | Elsewhere |
+| A new tab for a link from another app | The check answered false, or `appLinkArrivalWait` passed | When the app took the link |
+| A tab Plain made for an outside link closes by itself | A redirect hop went to an app before anything committed | After a commit, a user action, or a new load in the tab |
 
 ## 6. FixedChoices (`EngineChoices`, each with its reason)
 
 | Name | Value | Reason |
 |---|---|---|
-| `appLinkArrivalWait` | 1 s | No-app answers came in 161 ms at worst and app answers in 385 ms (section 3), so a slow answer most likely means an app is opening; past 1 s the link must not stay off screen any longer. |
-| `appLinkRedirectHops` | 5 | Trackers use one to three hops; a longer chain is a loop or an ad bounce. |
+| `appLinkArrivalWait` | 3 s | A failure fallback only: no-app answers came in 161 ms at worst and app answers in 385 ms (section 3); a link must never be lost when the system never answers. |
+| `appLinkRedirectChecks` | 5 | Trackers use one to three hops; more is a loop or an ad bounce. |
 | `appLinkReturnWindow` | 60 s | Long enough for "open in browser" in the app; short enough that a later share of the same link tries the app again. |
-| `directSchemes` | mailto, sms, tel, telprompt, facetime, facetime-audio, maps, itms-apps, itms-appss | Apple's own apps; iOS confirms calls; a tap is the intent (Safari, Chrome). |
+| `directSchemes` | mailto, sms, tel, telprompt, facetime, facetime-audio | A tap is the intent; the composer can be cancelled and iOS confirms calls (Chrome, Firefox). |
 | `alwaysAskSchemes` | shortcuts, workflow | They run automations (Chrome). |
-| `knownAppSchemes` | the table in 4.2 | Safari names the app; Plain can only name a scheme's owner it knows. |
 | `externalAppLimit` / `externalAppWindow` | 2 / 10 s (kept) | firefox-ios `PopupThrottler` numbers. |
 
 ## 7. Signposts (`PerfSignposts`)
 
 - Interval `appLink.check`: from the call to the answer; message `<source> opened|web|late`
-  (source: outside, redirect, chat, comments, card, openInApp).
-- Event `appLink.handoff`: WebKit handed a tapped page link to an app (seen as error 102 on a
-  tapped cross-host navigation).
+  (source: otherApp, redirect, chat, comments, card).
 - Event `appLink.return`: a link came back within the return window and loaded in Plain.
+- Event `appLink.tabClosed`: a redirect handoff closed the tab Plain made.
 - Kept: `engine.prompt` "external" for the custom-scheme question; `link.fromOtherApp`.
+- Not added: an event for WebKit's own tapped handoff. Its only sign is error 102, which a
+  download also gives, so a count would mislead.
 
 ## 8. Tests
 
-**Unit (`NavigationRulesTests`, new `AppLinkRulesTests`)**
-- Scheme classes: direct, always-ask, known name, generic, `intent:`, in-page, Plain's own.
+**Unit (`NavigationRulesTests`, new `AppLinkRulesTests`), with an injected checker
+(`AppLinkOpening` protocol: answers true, false, late, or never)**
+- Scheme classes: direct, always-ask, generic, `intent:`, in-page, Plain's own.
 - `intent:` fallback parsing: http(s) fallback taken, other schemes and missing fallback refused,
   percent-encoding.
-- Check eligibility: each source of 4.1 (outside, redirect hop, chat, comments, card; never for
-  typed, restore, back/forward, long-press opens), private redirects off, search engine results
-  and Plain's own host excluded, remembered sites excluded.
-- Redirect window: counts cross-site hops only, stops at 5, closes on first commit.
-- Return window: a URL handed off 59 s ago loads and remembers; 61 s ago checks again.
-- Prompt gate: after Cancel, an untapped navigation is refused, a tapped one asks, a navigation
-  resets it.
-- `knownAppSchemes` names only exact schemes.
+- Sources: `.otherApp`, chat, comments, card are checked; `.system`, typed, restore,
+  back/forward, long-press opens are not; private tabs get no redirect window; search results,
+  search home and Plain's own host (and a look-alike `plainbrowser.com.evil.example`) handled.
+- Redirect window: GET same-host and cross-host hops checked once each, at most 5; POST, a
+  user action, a new load, a commit and a closed tab end it; a late answer after the end
+  neither closes the tab nor answers the handler twice; the handler is always answered.
+- Arrival: true makes no tab; false makes one; no answer makes one at 3 s; a late true then
+  leaves it; a link that arrives while the scene is inactive waits.
+- Return window: a URL handed off 59 s ago loads unchecked; at 61 s it is checked again.
+- Prompt gate: after Cancel, an untapped navigation does not ask, a tapped one does; a script
+  navigation or reload does not reset it; a tap-started navigation does.
 
 **UI tests (simulator, `AppLinkTests`, the local test server)**
-- `simctl openurl` a `maps.apple.com` link: Maps comes to the front, Plain's tab count is
-  unchanged.
-- `simctl openurl` the test server's page: a new tab with it (false path).
-- `simctl openurl` a test-server URL that 302s to `maps.apple.com`: Maps opens; the tab Plain
-  made is gone and the previous tab is on screen.
-- Tap a `spotify:` link on a test page: "Open in “Spotify”?"; Cancel; a script retry does not ask.
+- `simctl openurl` a test-server URL that 302s to `https://maps.apple.com/?q=Paris`: Maps comes
+  to the front; the tab Plain made is gone; the previous tab is on screen. (A claimed link
+  itself cannot test the arrival path: the system sends it to Maps without Plain.)
+- The same through a same-host hop to a claimed path is covered by the unit tests (the
+  simulator has no app with a same-host redirect).
+- A debug-only launch argument `-PlainOpenFromOtherApp <url>` calls the `.otherApp` entry: with
+  the Maps link, Maps opens and no tab is made; with the test server's page, a new tab.
+- `simctl openurl` a test-server page: a new tab with it (false path, timed with
+  `appLink.check`).
+- Tap a `spotify:` link on a test page: "Open in another app?"; Cancel; a script retry does not
+  ask; Open with no such app shows "Couldn't open this link."
 - Tap a `shortcuts:` link: asks. Tap a `mailto:` link: no Plain alert.
-- Tap an unknown scheme, Open: the toast "No app can open this link."
-- Smoke on one phone.
+- Smoke on one phone; `scripts/matrix.sh --quick` for the alert and toast; `scripts/perf-gate.sh`
+  before the merge, as for every change.
 
 ## 9. Device checks (owner's at-home list, TestFlight build: it has the entitlement)
 
 1. With Spotify, Instagram and YouTube installed, Plain as default browser: a `t.co` or
-   `l.instagram.com` link from Messages (Apple's) opens the app, no Plain tab left.
+   `l.instagram.com` link from Apple's Messages opens the app; no Plain tab is left.
 2. A tapped cross-site link to `open.spotify.com` in a page opens Spotify; a same-site tap on
    spotify.com stays; a `target=_blank` one leaves no tab.
-3. In the app, its "open in browser" (or the system's back link): the page loads in Plain, and
-   the next link to that site from outside stays in Plain; Site Settings shows Open in App.
-4. A tapped cross-site link in a private tab: does it open the app (as Safari Private)?
-5. Plain cold-launched by a claimed link via a tracker: the app opens without a stuck splash.
-6. `tel:` tapped: only iOS's call confirmation.
-7. Latency of the check on the Duo with ~100 apps installed (`appLink.check`).
+3. In Spotify after a handoff, the site link at the top right: the page loads in Plain; then a
+   new outside link to that domain: does the check answer false (iOS's memory) or open Spotify?
+4. A tapped cross-site link in a private tab: does it open the app, as in Safari Private?
+5. Plain cold-launched by a tracker link to a claimed app: the app opens; no stuck splash.
+6. `tel:` tapped: only iOS's call confirmation. `maps:` and `itms-apps:` tapped in Safari: does
+   Safari ask? Match it.
+7. `appLink.check` latency on the Duo with many apps installed.
 
 ## 10. Implementation plan (next round)
 
-1. **Rules (WebEngine, pure):** `NavigationRules` gains `ExternalScheme` (direct, alwaysAsk,
-   named, generic, intent, own) and `intentFallback(_:)`; new `AppLinkRules`
-   (`shouldCheck(source:url:isPrivate:rememberedStay:searchEngine:)`, redirect window and return
-   window as small value types, `ExternalPromptGate`). `EngineChoices` gets section 6's values.
-   Unit tests first.
-2. **The check (ShellUI):** `EngineHost.tryAppLink(_ url: URL, source:) async -> Bool` on
-   `BrowserViewController`, calling `UIApplication.shared.open(_:options:)` with
-   `.universalLinksOnly`, waiting for an active scene, recording the return window, with the
-   `appLink.check` signpost.
-3. **Links from outside:** `open(externalURL:)` (`BrowserViewController+SignIn.swift`) asks the
-   check first, opens the tab on false or after `appLinkArrivalWait`.
-4. **Redirect hops:** `Slot` keeps an `AppLinkRedirectWindow` set by the loads in 3, 6 and 7;
-   `TabWebViewHandler.decidePolicyFor` calls the host asynchronously for a qualifying hop and
-   answers `.cancel` (then closes the uncommitted tab through the host) or `.allow`. Window ends
-   at `didCommit`.
-5. **Custom schemes:** `TabWebViewHandler` passes "tapped" (`navigationType == .linkActivated`
-   or a new-window action) to `openExternally`; the pool applies direct / always-ask / gate; the
-   presenter titles with the known name; failure toast.
-6. **Stay in Plain:** `SiteAppLinkStore` beside `SiteContentModeStore` (persistent for regular,
-   in memory for private, `SiteChoices`); Site Settings menu item Open in App
-   (`SiteSettingsRules`).
-7. **Entry for Messages and Comments:** `BrowserViewController.openLink(_:from: LinkSource)`
+1. **Rules (WebEngine, pure), tests first:** `NavigationRules` gains `ExternalScheme` (direct,
+   alwaysAsk, generic, intent, own) and `intentFallback(_:)`. New `AppLinkRules.swift`:
+   `LinkSource` (otherApp, system, chat, comments, card), `shouldCheck(source:url:isPrivate:
+   searchEngine:)`, `AppLinkRedirectWindow` (generation, checked URLs, count, `end()`),
+   `AppLinkReturnList` (in memory, 60 s), `ExternalPromptGate`. `EngineChoices` gets section 6.
+2. **The check (ShellUI):** `AppLinkOpening` protocol, live type calling
+   `UIApplication.shared.open(_:options:completionHandler:)` with `.universalLinksOnly`; waits
+   for a foreground-active scene; records the return list; `appLink.check` signpost.
+3. **Provenance:** `PlainCommand.open(URL)` gains a source: `PlainLink.command(from:)` (URL
+   contexts, cold and warm) gives `.otherApp`; `SystemActivity` gives `.system`. Only
+   `.otherApp` runs the check in `open(externalURL:source:)`
+   (`BrowserViewController+SignIn.swift`), which makes the tab on false or at the wait's end.
+4. **Redirect hops:** `Slot.appLinkWindow`, opened by the loads in 3 and 7.
+   `TabWebViewHandler.decidePolicyFor` calls the host asynchronously for a hop through a
+   one-shot handler; `didCommit`, failures, stops, user actions and new loads end the window.
+   On true, `pool.host` closes the tab when the generation still matches (no Reopen toast;
+   `appLink.tabClosed`).
+5. **Custom schemes:** `TabWebViewHandler` passes "tapped" to `openExternally`; the pool applies
+   direct / always-ask / gate; the presenter keeps its title; the failure toast.
+6. **Entry for Messages and Comments:** `BrowserViewController.openLink(_:from: LinkSource)`
    (`.chat(conversation:message:)`, `.comments`, `.card`) runs the check, then opens the child
-   tab or the new tab. Dev gets the entry and its tests; the `messages` and `site-comments`
-   lanes call it.
-8. Docs: decisions.md entry (supersedes "Universal links: left to WebKit" in part: WebKit keeps
-   taps; Plain adds the check for its own loads), state-rules §6 table, ui-reference prompt
-   strings, architecture.md "external apps" line.
-9. Gates: unit suites, `AppLinkTests` and Smoke on one phone; no perf A/B needed (no hot path;
-   the check is off the tab-switch and scroll paths), but `appLink.check` is logged.
+   tab or the new tab, opening a redirect window for the load. Dev gets the entry and its tests;
+   the `messages` and `site-comments` lanes call it.
+7. **Docs:** a decisions.md entry ("Links that belong to an app", superseding "Universal links:
+   left to WebKit" in part: WebKit keeps taps; Plain checks its own loads), state-rules §6 table,
+   ui-reference prompt and toast strings, architecture.md's "external apps" line.
+8. **Gates:** the unit suites, `AppLinkTests`, Smoke on one phone, matrix quick for the alert
+   and toast, perf-gate.
 
 ## 11. Review
 

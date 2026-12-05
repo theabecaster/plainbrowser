@@ -551,8 +551,9 @@ final class IntroCaptureTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainForceDefaultBrowserPrompts", "-PlainAlternateIcons", "on"]
-        // The music runs (output at zero), as it does for a real user: the captures show the intro with it.
-        app.launchArguments += ["-PlainSoundtrack", "silent"]
+        // The music runs (output at zero), as it does for a real user: the captures show the intro
+        // with it, and with both music glyphs (the haptics glyph needs a stand-in Taptic Engine).
+        app.launchArguments += ["-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake"]
         // `TEST_RUNNER_PLAIN_CAPTURE_AI` adds the Browse for Me step in that state (`available`).
         if let ai = ProcessInfo.processInfo.environment["PLAIN_CAPTURE_AI"] { app.launchArguments += ["-PlainAIAvailability", ai] }
         app.launch()
@@ -562,6 +563,15 @@ final class IntroCaptureTests: XCTestCase {
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         pause(1.6)
         shot("1-promise", app)
+        // The music glyph Off, then On again (its two looks).
+        let music = app.descendants(matching: .any)["introMusicToggle"].firstMatch
+        if music.exists {
+            music.tap()
+            pause(0.6)
+            shot("1b-promise-music-off", app)
+            music.tap()
+            pause(0.4)
+        }
         next.tap()
         pause(2.2)
         shot("2-inside", app)

@@ -43,7 +43,7 @@ public struct HapticMusicToggle: View {
             if companion.isAvailable {
                 Button {
                     // No haptic of its own: the answer is in the hand (or its absence).
-                    withAnimation(Motion.quick) { companion.toggle() }
+                    withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.quick) { companion.toggle() }
                 } label: {
                     Image(systemName: companion.isOn ? Self.onSymbol : Self.offSymbol)
                         // Skip's weight and size, up to the largest plain text size; past that the
@@ -66,7 +66,7 @@ public struct HapticMusicToggle: View {
                 .transition(.opacity)
             }
         }
-        .animation(Motion.quick, value: companion.isAvailable)
+        .animation(reduceMotion ? IntroMotion.crossfade : Motion.quick, value: companion.isAvailable)
     }
 }
 #endif

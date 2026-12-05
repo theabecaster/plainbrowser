@@ -1,0 +1,90 @@
+#if os(iOS) && DEBUG
+import DesignSystem
+import SwiftUI
+
+/// Report a comment: what is being sent, one category, an optional note, Send. A sheet over the
+/// thread with the sheets' pinned header (Cancel, the title, Send). Once the server accepts the
+/// report the sheet closes and the comment leaves the reporter's view.
+struct SiteCommentReportView: View {
+    let comment: SiteComment
+    let model: SiteCommentsModel
+    @State private var category: SiteCommentReportCategory?
+    @State private var note = ""
+    @State private var isSending = false
+    @State private var failed = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                // What Plain will read: the comment, as it is now.
+                Section {
+                    VStack(alignment: .leading, spacing: Spacing.xxs) {
+                        Text("@\(comment.handle ?? "")").font(.footnote.weight(.semibold))
+                        Text(comment.body).font(.subheadline).lineLimit(3)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                .paperRows()
+                Section {
+                    ForEach(SiteCommentReportCategory.allCases) { item in
+                        Button { category = item } label: {
+                            HStack {
+                                Text(item.title).foregroundStyle(Style.ink)
+                                Spacer(minLength: Spacing.s)
+                                if category == item {
+                                    Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Style.accent)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(category == item ? .isSelected : [])
+                    }
+                }
+                .paperRows()
+                Section {
+                    TextField(String(localized: "Add a note (optional)"), text: $note, axis: .vertical)
+                        .lineLimit(2...4)
+                        .onChange(of: note) { _, text in
+                            if text.unicodeScalars.count > SiteCommentsChoices.noteLimit {
+                                note = String(String.UnicodeScalarView(text.unicodeScalars.prefix(SiteCommentsChoices.noteLimit)))
+                            }
+                        }
+                        .accessibilityIdentifier("siteCommentReport.note")
+                } footer: {
+                    Text(failed ? String(localized: "Couldn't send the report.") : String(localized: "Plain reads every report within 24 hours."))
+                        .foregroundStyle(failed ? Style.ink : Style.inkSecondary)
+                }
+                .paperRows()
+            }
+            .paperSheet()
+            .sheetTitle(String(localized: "Report")) {
+                Button(String(localized: "Cancel")) { dismiss() }
+                    .buttonStyle(SheetHeaderButtonStyle(alignment: .leading))
+            } trailing: {
+                Button(String(localized: "Send")) { send() }
+                    .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
+                    .disabled(category == nil || isSending)
+                    .accessibilityIdentifier("siteCommentReport.send")
+            }
+        }
+        .tint(Style.accent)
+        .presentationSizing(.form)
+        .accessibilityIdentifier("siteCommentReportSheet")
+    }
+
+    private func send() {
+        guard let category, !isSending else { return }
+        isSending = true
+        failed = false
+        Task {
+            // On success the model closes this sheet and the comment collapses out of view.
+            if await !model.sendReport(comment, category: category, note: note) {
+                isSending = false
+                failed = true
+            }
+        }
+    }
+}
+#endif

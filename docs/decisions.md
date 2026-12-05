@@ -7216,90 +7216,34 @@ Supersedes "GRDB for storage" (2026-11-26).
 - **Kept from GRDB under MIT:** the copied code listed under "PlainSQLite, Plain's own SQLite
   layer" (date coding, binding algorithm, conversions, the migrator's statement sequence), each
   file with GRDB's notice.
-||||||| parent of d1d47b49 (Docs: the intro soundtrack as built, its decision entry, the first-run music rule, the module)
 
-## Intro soundtrack (2026-12-04, msg-intro-sound lane)
 
-Owner: the onboarding intro, the update intros and Passport's sign-up get "a premium background
-soundtrack": real instruments, soft jazz such as bossa nova, matched to the screens' animations,
-holding musically while a slide stays up. Research and plan: `docs/research/intro-sound.md`.
 
-- **Layers, not sections.** One 8-bar bossa loop in D at 96 BPM (20 s exactly), as five stems
-  (nylon guitar, upright bass, brushes and shaker, Rhodes, vibraphone) that play in sample sync for
-  the whole intro. A slide is a mix of them. A slide change moves the mix on the tap and lands a
-  short vibraphone figure on the next eighth note (at most about 0.34 s later). The UI never waits
-  for the music and no animation reads its clock. Rejected: a mixed loop per slide with
-  bar-aligned changes (a change would wait up to 2.5 s, or cut mid-bar).
-- **Update intros of any length with no new render:** five scenes as a ladder; the slide count
-  picks the rungs at run time (`SoundtrackCue.update(slide:of:)`). Onboarding keeps its own
-  scenes.
-- **`AVAudioEngine`, streaming.** One `AVAudioPlayerNode` per stem and four one-shot voices,
-  started on one sample; loops are file segments queued back to back (a few MB of memory instead
-  of 38 MB decoded). Each stem file holds 0.5 s of the loop's end before the loop and of its
-  start after it, so AAC decodes the seam with its real neighbors. Rejected: `AVAudioPlayer` (no
-  shared clock for stems and beat-exact one-shots).
-- **`.ambient`, and no mute control.** The Silent switch silences it, the volume buttons set its
-  level, it mixes with and never interrupts the user's audio, and it stays silent when their
-  audio is already playing, under VoiceOver, during a call, when Plain is not in front, after
-  headphones are pulled and while a page plays sound. Plain never deactivates the session or puts
-  a category back, so it can never undo a session WebKit took. A setting would be one more
-  control on every slide for a quiet sound that ends with its screen.
-- **Off the main thread, nothing at launch.** A new leaf module `Soundtrack` (AVFAudio only, no
-  dependency): pure rules (`SoundtrackRules`), the graph, and a player actor on its own serial
-  queue. The files open after the first frame; the engine is released when the music ends. A
-  launch with no intro runs none of it.
-- **A clock others can follow.** The transport publishes its timeline and every transition
-  (`Soundtrack.events()`), and runs with no audio under VoiceOver and after a failure, for the
-  haptic companion (`docs/research/intro-haptics.md`). `score.json` beside the clips carries every
-  note of the score.
-- **Sources.** Rendered offline by `scripts/make-soundtrack.sh` with FluidSynth 2.6.3 (LGPL, a
-  render tool only: not linked, not shipped) from MuseScore_General.sf3 (MIT: FluidR3 by Frank
-  Wen, FluidR3Mono by Michael Cowgill, adapted by S. Christian Collins, with samples from Ethan
-  Winer and Michael Schorsch). The soundfont is never committed; only the rendered clips ship.
-  Its acknowledgements must ship with derivatives: they are
-  `Soundtrack/Resources/Soundtrack/NOTICE.txt`, shown in Settings > About as "Intro Music". Polish
-  is Apple's own EQ and reverb. `scripts/check-soundtrack.sh` holds the shipped files to their
-  budget: 2 MB, scenes at -22 to -18 LUFS, true peak under -1 dBTP in the worst case that can
-  sound, no click at any loop seam.
-- **Tests make no sound.** Isolated runs have no soundtrack; `-PlainSoundtrack silent` runs the
-  whole engine with its output at zero and logs what it did for the UI tests.
+## Site Comments: the design, as a Debug-only prototype (2026-12-04, comments-design lane)
 
-## Intro haptics: the music, felt (2026-12-04, msg-intro-haptics lane)
-
-Owner: use haptics "to play the highest-quality equivalent of the music, or something that
-complements the music so it can also be played along", with "a small switch on the screen where it
-is used; a glyph is good enough". Research and plan: `docs/research/intro-haptics.md`.
-
-- **Not audible music from the Taptic Engine.** The MacBook trick needs a private framework and
-  per-sample control; Core Haptics gives events with an intensity and a sharpness. Not built.
-- **The companion is generated at run time from `score.json`**, so the feel can never drift from
-  the music: bass notes as short round plucks, the brushes' cross-stick as light taps, a slide
-  change's figure as four rising taps, one pluck on the ending's chord. No haptic asset ships.
-- **Limits, checked by the generator's tests:** about 2.2 touches a second, the motor on under
-  18 % of any 20 s (limit 20 %), no touch within 60 ms of another or while a pluck still sounds,
-  every intensity at or under 0.42 (0.45 for an accent). Pickup bass notes get a 0.08 s pluck
-  (held ones 0.12 s): with the plan's single 0.12 s the real bass line (32 notes a loop, not the
-  24 estimated) measured 21 %.
-- **A held slide:** full for 20 s, one pluck a bar for 20 s, then nothing until the next slide.
-- **Plays whenever the music's clock runs, Silent or not:** iOS cannot tell an app the Silent
-  switch's state (Apple QA1417). Under VoiceOver it plays (the clock runs with no sound). Off
-  while the user's audio or a page's sound plays, in Low Power Mode, on a hot phone, with no
-  Taptic Engine. Quiet for 180 ms after any UI haptic, while the keyboard is up, under a sheet,
-  and while Plain is not active.
-- **One engine per run, off the main thread:** `CHHapticEngine(audioSession: nil)`, haptics only,
-  started when the music's clock starts and released when the run ends (after the ending's
-  pluck, about a second after Let's Go). One pattern at a time; every decision replaces it from
-  25 ms ahead and nothing handed over is ever moved. Nothing before the first frame.
-- **The one exception to "haptics follow iOS":** a glyph on the screens with music
-  (`HapticMusicToggle`), immediately before Skip, on by default, one remembered choice
-  (`PlainIntroHapticsOff`). Not in Settings: it acts on those screens only.
-- **The symbol is `apple.haptics.and.music.note` (and `.slash`).** The SF Symbols catalog does
-  restrict it: "may not be modified and may only be used to refer to music based haptic feedback
-  for software that is compatible with the Core Haptics API". That is this use exactly, so it is
-  kept, unmodified (tinted only). The plan's fallback (`iphone.radiowaves.left.and.right`,
-  `iphone.slash`) is restricted too ("only ... to refer to Apple's iPhone") and would mean the
-  feature less exactly. Listed for the owner as a pick.
-- **One call site for both:** `IntroMusic.begin` returns an `IntroMusicRun` that starts, moves
-  and ends the soundtrack and the companion together and installs the UI-haptic observer, so the
-  update intros and Passport cannot start one without the other.
-- No dependency added: Core Haptics is a system framework.
+- **What:** Site Comments' interface is designed in Plain's own components on fake data, before
+  the feature is built: `FeatureUI/SiteComments/` (the sheet, composer, report sheet, Messages
+  card, a model with a client protocol and a scripted client) and `ShellUI/Design/` (the
+  `-PlainDesign` launch flag, a list of states, the page sheet's row). All of it is under
+  `#if DEBUG`: nothing is compiled into Release (checked with a Release build). Phase 1b builds
+  on it. Captures and the index: `docs/research/site-comments-design.md`.
+- **A flat thread on paper, not cards.** Comments are text in one column (16 pt margins, at most
+  680 pt wide, as the summary's), hairlines between top-level comments, replies indented 16 pt.
+  Why: a thread is for reading; a card, avatar or badge per comment would be chrome on every row.
+- **One action line per comment, quiet.** The sub-thread's button ("2 Replies") leads it; Reply,
+  the heart and the menu end it, in ink secondary. The accent marks state and the way in: a
+  liked heart, the sub-thread's button, links, Post. Why: Reply in the accent on every row read
+  as noise, and a second line for "2 Replies" cost 44 pt per comment.
+- **"Public. Not affiliated with this site." scrolls with the thread** as its first line. Why:
+  pinned, it cost every screen a line for good; at the top it is read at every opening.
+- **No new motion values.** Rows arrive on `suggestionFade`, the list makes and closes room on
+  `reflow`, small changes on `quick`, the heart's pop returns on `cardReturn`, a state replaces
+  another as the import screen's steps do (`stepFadeOut`, then `suggestionFade`).
+- **The sheet:** medium and large detents with a grabber in a compact window (large at once
+  under 700 pt), the one centered form sheet in a regular one (with a medium detent a form sheet
+  hangs from the bottom edge).
+- **Left for phase 1b** (the prototype stands in): `CommentHost` and `ControlRules.siteComments`,
+  the shared link parser and Plain's link menu on a link (the text becomes a `UITextView`),
+  links opening through the shared entry point, the Passport screen, signposts and the
+  `commentsSheetMs` budget, VoiceOver focus returning to the invoking control, the haptics
+  inventory rows.

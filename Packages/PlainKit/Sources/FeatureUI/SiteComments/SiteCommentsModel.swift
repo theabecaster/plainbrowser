@@ -1,0 +1,735 @@
+#if os(iOS) && DEBUG
+import BrowserCore
+import DesignSystem
+import Foundation
+import Observation
+import SwiftUI
+import UIKit
+
+/// A page of a thread, as the server's read answers it (section 11).
+nonisolated public struct SiteCommentsPage: Sendable {
+    public var comments: [SiteComment]
+    public var hasMore: Bool
+    /// `read_only`: the list shows, and nobody posts, replies or likes.
+    public var isReadOnly: Bool
+
+    public init(comments: [SiteComment], hasMore: Bool = false, isReadOnly: Bool = false) {
+        self.comments = comments
+        self.hasMore = hasMore
+        self.isReadOnly = isReadOnly
+    }
+}
+
+/// Why a read gave no page.
+nonisolated public enum SiteCommentsReadError: Error, Equatable, Sendable {
+    case failed(SiteCommentsLoadFailure)
+    case off(SiteCommentsOff)
+}
+
+/// A like, delete or report that did not go through.
+nonisolated public enum SiteCommentsActionError: Error, Sendable {
+    case offline, server
+}
+
+/// Where Site Comments come from. The prototype's is scripted (`SiteCommentsDesign`); phase 1b's
+/// is `CommentsClient`, an actor on its own ephemeral session for reads (section 12).
+nonisolated public protocol SiteCommentsClient: Sendable {
+    func read(host: String, after: UUID?) async throws(SiteCommentsReadError) -> SiteCommentsPage
+    func replies(to parent: UUID, after: UUID?) async throws(SiteCommentsActionError) -> SiteCommentsPage
+    /// Posts `comment` (its id is the retry key) and answers the stored comment.
+    func post(_ comment: SiteComment, host: String, parent: UUID?) async throws(SiteCommentsPostFailure) -> SiteComment
+    /// Answers the server's truth: whether it is liked now, and the count.
+    func setLiked(_ liked: Bool, comment: UUID) async throws(SiteCommentsActionError) -> (isLiked: Bool, count: Int)
+    func delete(_ comment: UUID) async throws(SiteCommentsActionError)
+    func report(_ comment: UUID, category: SiteCommentReportCategory, note: String) async throws(SiteCommentsActionError)
+    /// One comment by its id (a card in Messages), with its parent for a reply; nil when it is gone.
+    func one(_ comment: UUID, host: String) async -> (comment: SiteComment, parent: SiteComment?)?
+}
+
+/// One top-level comment and what the sheet knows of its sub-thread.
+nonisolated public struct SiteCommentThread: Identifiable, Equatable, Sendable {
+    public var root: SiteComment
+    /// The replies loaded so far, oldest first.
+    public var replies: [SiteComment] = []
+    public var isExpanded = false
+    /// More replies exist than are loaded: "More Replies" shows under the last one.
+    public var hasMoreReplies = false
+    /// The last reply the server's pages gave: the next page starts after it. Replies posted
+    /// here (`posted`) are not part of the pages; they stay after the loaded ones.
+    public var cursor: UUID?
+    public var didLoadReplies = false
+    public var posted: Set<UUID> = []
+    /// Opened at a shared reply: the reply alone under its parent, with the rest one tap above it.
+    public var earlierReplies = 0
+
+    public var id: UUID { root.id }
+
+    public init(root: SiteComment) {
+        self.root = root
+    }
+}
+
+/// What an action needs before it can run: a tap while signed out opens the Passport screen, and
+/// after sign-in the sheet does it once.
+nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
+    case comment
+    case reply(UUID)
+    case like(UUID)
+    case report(UUID)
+}
+
+/// The Site Comments sheet's state: one host's thread, the composer and what each action may do.
+/// The sheet's data lives here, in memory, and goes when the sheet closes (`close`): every answer
+/// that arrives later is dropped.
+@MainActor @Observable public final class SiteCommentsModel {
+    public let host: String
+    public private(set) var phase = SiteCommentsPhase.loading
+    /// The thread is still loading after `SiteCommentsChoices.loadingDelay`.
+    public private(set) var showsSpinner = false
+    public private(set) var threads: [SiteCommentThread] = []
+    /// More top-level comments exist than are loaded: the next page loads as the last one shows.
+    public private(set) var hasMore = false
+    public private(set) var isReadOnly = false
+    public private(set) var account: SiteCommentsAccount
+
+    // The composer.
+    public var draft = ""
+    /// The comment being replied to: its sub-thread's root and the handle the capsule names.
+    public private(set) var replyTarget: (thread: UUID, handle: String)?
+    public private(set) var isPosting = false
+    public private(set) var postFailure: SiteCommentsPostFailure?
+    /// Bumped to put the caret in the field (Reply, a failed post's text coming back).
+    public private(set) var focusRequests = 0
+
+    /// A like or a delete that failed, in one line.
+    public private(set) var toast: String?
+    /// The comment the sheet was opened at (a card in Messages): its ground holds the accent.
+    public private(set) var highlighted: UUID?
+    /// The shared comment is gone: one line above the thread says so.
+    public private(set) var showsGoneNotice = false
+    /// Bumped with the comment the list should scroll to (a new post, the shared comment):
+    /// `atTop` puts it at the list's top (a comment opened from a card: its first line is never
+    /// above the header, however long it is), else it is brought to the middle. `reply` is the
+    /// shared reply under that comment: where the parent alone fills the sheet (the accessibility
+    /// sizes), the list goes to the reply itself.
+    public private(set) var scrollTarget: (id: UUID, atTop: Bool, request: Int, reply: UUID?)?
+    public var reporting: SiteComment?
+
+    @ObservationIgnored public var onDone: () -> Void = {}
+    /// A link in a comment was tapped: the shell opens it in a new tab and closes the sheet.
+    @ObservationIgnored public var onOpenLink: (URL) -> Void = { _ in }
+    /// A signed-out tap on an action that needs an account: the shell shows the Passport screen,
+    /// and after a sign-in calls `signedIn(as:resuming:)`.
+    @ObservationIgnored public var onNeedsPassport: (SiteCommentsIntent) -> Void = { _ in }
+    @ObservationIgnored public var onSendInMessages: (SiteComment) -> Void = { _ in }
+    @ObservationIgnored public var onBlock: (String) -> Void = { _ in }
+    /// The first answer is on screen: rows, the empty state, a failure or an off state.
+    @ObservationIgnored public var onFirstShown: (() -> Void)?
+    /// The sheet is gone.
+    @ObservationIgnored public var onClosed: (() -> Void)?
+
+    @ObservationIgnored private let client: any SiteCommentsClient
+    @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored private let tintHold: Duration
+    @ObservationIgnored private var openAt: UUID?
+    @ObservationIgnored private var spinner: Task<Void, Never>?
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
+    /// Everything on its way to or from the client, cancelled when the sheet closes.
+    @ObservationIgnored private var work: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var isClosed = false
+    /// Bumped by each read that replaces the thread: an answer for an older thread is dropped.
+    @ObservationIgnored private var generation = 0
+    /// Sub-threads with a page of replies on its way: one request per thread at a time.
+    @ObservationIgnored private var loadingReplies: Set<UUID> = []
+    @ObservationIgnored private var isLoadingMore = false
+    /// Per comment: the newest like tap (only its answer counts) and the last state the server
+    /// confirmed (what a failure goes back to).
+    @ObservationIgnored private var likeTaps: [UUID: Int] = [:]
+    @ObservationIgnored private var confirmedLikes: [UUID: (isLiked: Bool, count: Int)] = [:]
+    /// The post that failed: Try Again with the same words sends the same id (the retry key), so
+    /// a post whose answer was lost is never stored twice.
+    @ObservationIgnored private var failedPost: (id: UUID, text: String, thread: UUID?)?
+
+    /// - Parameter openAt: the comment a Messages card named; the sheet opens at it.
+    public init(
+        host: String, account: SiteCommentsAccount, client: any SiteCommentsClient, openAt: UUID? = nil,
+        tintHold: Duration = SiteCommentsChoices.sharedTintHold, now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.host = host
+        self.account = account
+        self.client = client
+        self.openAt = openAt
+        self.tintHold = tintHold
+        self.now = now
+    }
+
+    public var currentDate: Date { now() }
+
+    /// The sheet closed: nothing on its way may change the thread, play a haptic or keep the
+    /// model alive.
+    public func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        spinner?.cancel()
+        toastTask?.cancel()
+        work.values.forEach { $0.cancel() }
+        work = [:]
+        onClosed?()
+        onClosed = nil
+    }
+
+    /// Runs `operation` until it ends or the sheet closes.
+    private func run(_ operation: @escaping @MainActor () async -> Void) {
+        guard !isClosed else { return }
+        let id = UUID()
+        work[id] = Task { [weak self] in
+            await operation()
+            self?.work[id] = nil
+        }
+    }
+
+    // MARK: What can act (one predicate per action: the buttons, the menu and VoiceOver)
+
+    private var isSignedIn: Bool {
+        if case .signedIn = account { true } else { false }
+    }
+
+    /// Reply and Like: signed out they lead to sign-in; signed in, while the thread takes writes.
+    public var offersWriting: Bool {
+        switch account {
+        case .signedOut: true
+        case .signedIn: !isReadOnly
+        case .banned: false
+        }
+    }
+
+    public func canReply(_ comment: SiteComment) -> Bool {
+        offersWriting && comment.state == .visible && !comment.isPending
+    }
+
+    /// The heart shows where Like does, and on a comment this phone liked (Unlike, in every mode).
+    public func showsHeart(_ comment: SiteComment) -> Bool {
+        guard comment.state == .visible, !comment.isPending else { return false }
+        return offersWriting || (comment.isLiked && isSignedIn)
+    }
+
+    /// Report: signed out (it leads to sign-in) and signed in, in every mode; never one's own.
+    public func canReport(_ comment: SiteComment) -> Bool {
+        guard comment.state == .visible, !comment.isOwn, !comment.isPending else { return false }
+        if case .banned = account { return false }
+        return true
+    }
+
+    public func canDelete(_ comment: SiteComment) -> Bool {
+        comment.isOwn && isSignedIn && comment.state == .visible && !comment.isPending
+    }
+
+    public func canSendInMessages(_ comment: SiteComment) -> Bool {
+        guard comment.state == .visible, !comment.isPending, case .signedIn(_, let hasConversations) = account else { return false }
+        return hasConversations
+    }
+
+    public func canBlock(_ comment: SiteComment) -> Bool {
+        isSignedIn && !comment.isOwn && comment.state == .visible && comment.handle != nil
+    }
+
+    // MARK: The account
+
+    /// The Passport screen closed signed in: the sheet is as it was, and what the tap asked for
+    /// happens once (Like is done, Reply and the composer take the caret, Report opens).
+    public func signedIn(as account: SiteCommentsAccount, resuming intent: SiteCommentsIntent?) {
+        self.account = account
+        guard isSignedIn, let intent else { return }
+        switch intent {
+        case .comment: focusField()
+        case .reply(let id): if let comment = comment(id) { reply(to: comment) }
+        case .like(let id): if let comment = comment(id), !comment.isLiked { toggleLike(comment) }
+        case .report(let id): if let comment = comment(id) { report(comment) }
+        }
+    }
+
+    // MARK: Reading
+
+    public func load() async {
+        guard !isClosed else { return }
+        generation += 1
+        let generation = generation
+        phase = .loading
+        showsSpinner = false
+        spinner?.cancel()
+        spinner = Task { [weak self] in
+            try? await Task.sleep(for: SiteCommentsChoices.loadingDelay)
+            guard let self, !Task.isCancelled, self.phase == .loading else { return }
+            withAnimation(SiteCommentsMotion.arrive) { self.showsSpinner = true }
+        }
+        let result: Result<SiteCommentsPage, SiteCommentsReadError>
+        do {
+            result = .success(try await client.read(host: host, after: nil))
+        } catch {
+            result = .failure(error)
+        }
+        spinner?.cancel()
+        guard !isClosed, !Task.isCancelled, generation == self.generation else { return }
+        show(result)
+        if case .success = result, let openAt {
+            self.openAt = nil
+            await open(at: openAt)
+        }
+        onFirstShown?()
+        onFirstShown = nil
+    }
+
+    /// The thread's own state: a later read can turn an open thread off (it wins over the list).
+    public func show(_ result: Result<SiteCommentsPage, SiteCommentsReadError>) {
+        let wasLoading = phase == .loading
+        let next: SiteCommentsPhase
+        switch result {
+        case .success: next = .thread
+        case .failure(.failed(let failure)): next = .failed(failure)
+        case .failure(.off(let off)): next = .off(off)
+        }
+        generation += 1
+        loadingReplies = []
+        isLoadingMore = false
+        likeTaps = [:]
+        confirmedLikes = [:]
+        // From nothing the state fades in; from another state, the old one leaves first.
+        withAnimation(wasLoading ? SiteCommentsMotion.arrive : SiteCommentsMotion.stateLeave) {
+            showsSpinner = false
+            phase = next
+            if case .success(let page) = result {
+                threads = page.comments.map(SiteCommentThread.init)
+                hasMore = page.hasMore
+                isReadOnly = page.isReadOnly
+            } else {
+                threads = []
+                hasMore = false
+                replyTarget = nil
+                postFailure = nil
+            }
+        }
+    }
+
+    /// The last loaded comment is on screen: the next page, ranked within itself and appended,
+    /// so nothing on screen moves.
+    public func loadMore() {
+        guard hasMore, !isLoadingMore, phase == .thread, let last = threads.last else { return }
+        isLoadingMore = true
+        let generation = generation
+        run { [weak self] in
+            guard let self else { return }
+            let page = try? await self.client.read(host: self.host, after: last.id)
+            guard !self.isClosed, generation == self.generation else { return }
+            self.isLoadingMore = false
+            // A failed page keeps `hasMore`: scrolling to the end again asks again.
+            guard let page else { return }
+            let known = Set(self.threads.map(\.id))
+            withAnimation(SiteCommentsMotion.arrive) {
+                self.threads += page.comments.filter { !known.contains($0.id) }.map(SiteCommentThread.init)
+                self.hasMore = page.hasMore
+            }
+        }
+    }
+
+    /// Opens the thread at a shared comment: scrolled to, its ground tinted for a moment. A shared
+    /// reply shows under its parent alone, with the rest of the sub-thread one tap above it. A
+    /// comment that is gone leaves the thread at its top, with one line saying so.
+    private func open(at id: UUID) async {
+        if position(of: id) == nil {
+            let found = await client.one(id, host: host)
+            guard !isClosed else { return }
+            guard let found else {
+                showsGoneNotice = true
+                return
+            }
+            if let parent = found.parent {
+                var thread = threads.first { $0.id == parent.id } ?? SiteCommentThread(root: parent)
+                thread.replies = [found.comment]
+                thread.isExpanded = true
+                thread.earlierReplies = max(0, parent.replyCount - 1)
+                threads.removeAll { $0.id == parent.id }
+                threads.insert(thread, at: 0)
+            } else {
+                threads.insert(SiteCommentThread(root: found.comment), at: 0)
+            }
+        }
+        // A shared reply shows with its parent: the parent at the top, the reply right under it.
+        if let (thread, reply) = position(of: id) { scroll(to: reply == nil ? id : threads[thread].id, atTop: true, reply: reply == nil ? nil : id) }
+        highlighted = id
+        run { [weak self, tintHold] in
+            try? await Task.sleep(for: tintHold)
+            guard let self, !self.isClosed else { return }
+            withAnimation(SiteCommentsMotion.inPlace) { self.highlighted = nil }
+        }
+    }
+
+    /// Opens or closes a sub-thread in place. The button answers at once; the first opening
+    /// loads the first replies, which arrive under it.
+    public func toggleReplies(of id: UUID) {
+        guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
+        let opens = !threads[index].isExpanded
+        withAnimation(SiteCommentsMotion.reflow) { threads[index].isExpanded = opens }
+        if opens, !threads[index].didLoadReplies, threads[index].earlierReplies == 0 { loadReplies(of: id) }
+    }
+
+    public func moreReplies(of id: UUID) {
+        loadReplies(of: id)
+    }
+
+    /// The next page of a sub-thread's replies (the first, or the whole sub-thread in the place of
+    /// a lone shared reply). One request per sub-thread at a time; a reply already on screen is
+    /// never added twice; replies posted here stay last.
+    private func loadReplies(of id: UUID) {
+        guard let thread = threads.first(where: { $0.id == id }), !loadingReplies.contains(id) else { return }
+        loadingReplies.insert(id)
+        let fromStart = thread.earlierReplies > 0 || !thread.didLoadReplies
+        let cursor = fromStart ? nil : thread.cursor
+        let generation = generation
+        run { [weak self] in
+            guard let self else { return }
+            let result: Result<SiteCommentsPage, SiteCommentsActionError>
+            do throws(SiteCommentsActionError) {
+                result = .success(try await self.client.replies(to: id, after: cursor))
+            } catch {
+                result = .failure(error)
+            }
+            guard !self.isClosed, generation == self.generation else { return }
+            self.loadingReplies.remove(id)
+            guard let index = self.threads.firstIndex(where: { $0.id == id }) else { return }
+            switch result {
+            case .success(let page):
+                withAnimation(SiteCommentsMotion.reflow) {
+                    let thread = self.threads[index]
+                    let local = thread.replies.filter { thread.posted.contains($0.id) }
+                    let loaded = fromStart ? [] : thread.replies.filter { !thread.posted.contains($0.id) }
+                    let known = Set((loaded + local).map(\.id))
+                    self.threads[index].replies = loaded + page.comments.filter { !known.contains($0.id) } + local
+                    self.threads[index].hasMoreReplies = page.hasMore
+                    self.threads[index].cursor = page.comments.last?.id ?? cursor
+                    self.threads[index].didLoadReplies = true
+                    self.threads[index].earlierReplies = 0
+                }
+            case .failure(let error):
+                self.show(toast: Self.message(error, else: SiteCommentsWording.message(SiteCommentsLoadFailure.server)))
+            }
+        }
+    }
+
+    // MARK: The composer
+
+    public var charactersLeft: Int { SiteCommentsChoices.bodyLimit - draft.unicodeScalars.count }
+    public var showsCounter: Bool { draft.unicodeScalars.count > SiteCommentsChoices.counterFrom }
+    private var trimmedDraft: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    public var hasText: Bool { !trimmedDraft.isEmpty }
+    /// A limit holds Post until its wait has passed (the line under the field says how long).
+    public var isLimited: Bool {
+        if case .limited = postFailure { true } else { false }
+    }
+    public var canPost: Bool { hasText && charactersLeft >= 0 && !isPosting && !isLimited }
+
+    /// The draft was edited: a line about the words that were refused no longer applies. A limit
+    /// stays (it is about the account, not the words).
+    public func draftChanged() {
+        guard postFailure != nil, !isLimited, failedPost?.text != trimmedDraft else { return }
+        withAnimation(SiteCommentsMotion.quick) { postFailure = nil }
+    }
+
+
+    /// Reply on a comment or a reply: the capsule names it, the field takes the caret.
+    public func reply(to comment: SiteComment) {
+        guard let handle = comment.handle, let (thread, _) = position(of: comment.id) else { return }
+        guard isSignedIn else { return onNeedsPassport(.reply(comment.id)) }
+        withAnimation(SiteCommentsMotion.quick) {
+            replyTarget = (threads[thread].id, handle)
+            postFailure = nil
+        }
+        focusRequests += 1
+    }
+
+    /// Puts the caret in the field.
+    public func focusField() {
+        focusRequests += 1
+    }
+
+    public func cancelReply() {
+        withAnimation(SiteCommentsMotion.quick) { replyTarget = nil }
+    }
+
+    public func signIn() {
+        onNeedsPassport(.comment)
+    }
+
+    /// Posts the draft. The comment shows at once, faded, at the top of the list (its sub-thread
+    /// for a reply); the field is empty and disabled until the server answers, so a failure that
+    /// returns the text never overwrites a newer draft.
+    public func post() {
+        guard canPost, case .signedIn(let handle, _) = account else { return }
+        let text = trimmedDraft
+        let target = replyTarget.flatMap { target in threads.contains { $0.id == target.thread } ? target : nil }
+        var replyTo: String?
+        if let target, let thread = threads.first(where: { $0.id == target.thread }), thread.root.handle != target.handle {
+            replyTo = target.handle
+        }
+        // The same words to the same place after a failure: the same comment, sent again.
+        let retried = failedPost.flatMap { $0.text == text && $0.thread == target?.thread ? $0.id : nil }
+        failedPost = nil
+        let pending = SiteComment(
+            id: retried ?? UUID(), handle: handle, isOwn: true, replyTo: replyTo, body: text, created: now(), isPending: true
+        )
+        withAnimation(SiteCommentsMotion.reflow) {
+            if let target, let index = threads.firstIndex(where: { $0.id == target.thread }) {
+                threads[index].replies.append(pending)
+                threads[index].posted.insert(pending.id)
+                threads[index].root.replyCount += 1
+                threads[index].isExpanded = true
+            } else {
+                threads.insert(SiteCommentThread(root: pending), at: 0)
+            }
+            draft = ""
+            replyTarget = nil
+            postFailure = nil
+            isPosting = true
+        }
+        // A reply into a sub-thread not read yet: its earlier replies load above the new one.
+        if let target, let thread = threads.first(where: { $0.id == target.thread }), !thread.didLoadReplies,
+           thread.earlierReplies == 0, thread.root.replyCount > thread.posted.count {
+            loadReplies(of: target.thread)
+        }
+        scroll(to: pending.id, atTop: target == nil)
+        run { [weak self] in
+            guard let self else { return }
+            let result: Result<SiteComment, SiteCommentsPostFailure>
+            do throws(SiteCommentsPostFailure) {
+                result = .success(try await self.client.post(pending, host: self.host, parent: target?.thread))
+            } catch {
+                result = .failure(error)
+            }
+            guard !self.isClosed else { return }
+            switch result {
+            case .success(let stored):
+                withAnimation(SiteCommentsMotion.quick) {
+                    self.update(pending.id) { $0 = stored }
+                    self.isPosting = false
+                }
+                Haptic.success.play()
+            case .failure(let failure):
+                self.failedPost = (pending.id, text, target?.thread)
+                withAnimation(SiteCommentsMotion.reflow) {
+                    self.remove(pending.id)
+                    self.isPosting = false
+                    self.draft = text
+                    self.replyTarget = target
+                    self.postFailure = failure
+                }
+                self.focusRequests += 1
+                Haptic.failed.play()
+                if case .limited(let seconds) = failure { self.endLimit(after: seconds) }
+            }
+        }
+    }
+
+    /// The limit's wait has passed: its line goes and Post is back.
+    private func endLimit(after seconds: Int) {
+        run { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, !self.isClosed, !Task.isCancelled, self.isLimited else { return }
+            withAnimation(SiteCommentsMotion.quick) { self.postFailure = nil }
+        }
+    }
+
+    // MARK: A comment's actions
+
+    /// Like or unlike: the heart answers at once. Taps in a row each go to the server; only the
+    /// newest one's answer is shown, and a failure goes back to what the server last confirmed.
+    public func toggleLike(_ comment: SiteComment) {
+        guard isSignedIn else { return onNeedsPassport(.like(comment.id)) }
+        guard let current = self.comment(comment.id) else { return }
+        let id = current.id
+        let liked = !current.isLiked
+        if confirmedLikes[id] == nil { confirmedLikes[id] = (current.isLiked, current.likeCount) }
+        let tap = (likeTaps[id] ?? 0) + 1
+        likeTaps[id] = tap
+        Haptic.selection.play()
+        withAnimation(SiteCommentsMotion.like) {
+            update(id) {
+                $0.isLiked = liked
+                $0.likeCount = max(0, $0.likeCount + (liked ? 1 : -1))
+            }
+        }
+        let generation = generation
+        run { [weak self] in
+            guard let self else { return }
+            let result: Result<(isLiked: Bool, count: Int), SiteCommentsActionError>
+            do throws(SiteCommentsActionError) {
+                result = .success(try await self.client.setLiked(liked, comment: id))
+            } catch {
+                result = .failure(error)
+            }
+            guard !self.isClosed, generation == self.generation else { return }
+            // The server's answer is the truth (the heart is this phone's memory).
+            if case .success(let answer) = result { self.confirmedLikes[id] = answer }
+            guard self.likeTaps[id] == tap, let confirmed = self.confirmedLikes[id] else { return }
+            self.likeTaps[id] = nil
+            self.confirmedLikes[id] = nil
+            withAnimation(SiteCommentsMotion.like) {
+                self.update(id) {
+                    $0.isLiked = confirmed.isLiked
+                    $0.likeCount = confirmed.count
+                }
+            }
+            if case .failure(let error) = result {
+                self.show(toast: Self.message(error, else: String(localized: "Couldn't like.")))
+            }
+        }
+    }
+
+    /// Deletes one's own comment, with no confirmation (it affects one item). A reply, or a
+    /// comment without replies, goes; a comment with replies stays as "Deleted comment". A
+    /// failure puts back that one comment, where it was, and nothing else.
+    public func delete(_ comment: SiteComment) {
+        guard let (thread, reply) = position(of: comment.id) else { return }
+        let stored = reply.map { threads[thread].replies[$0] } ?? threads[thread].root
+        let removed = threads[thread]
+        let root = removed.id
+        let keepsPlace = reply == nil && stored.replyCount > 0
+        Haptic.close.play()
+        if keepsPlace {
+            withAnimation(SiteCommentsMotion.inPlace) {
+                threads[thread].root.state = .deleted
+                threads[thread].root.handle = nil
+                threads[thread].root.body = ""
+                threads[thread].root.isOwn = false
+            }
+        } else {
+            withAnimation(SiteCommentsMotion.reflow) { remove(comment.id) }
+        }
+        let generation = generation
+        run { [weak self] in
+            guard let self else { return }
+            var failure: SiteCommentsActionError?
+            do throws(SiteCommentsActionError) {
+                try await self.client.delete(comment.id)
+            } catch {
+                failure = error
+            }
+            guard !self.isClosed, generation == self.generation, let failure else { return }
+            withAnimation(keepsPlace ? SiteCommentsMotion.inPlace : SiteCommentsMotion.reflow) {
+                if let index = self.threads.firstIndex(where: { $0.id == root }) {
+                    if let reply {
+                        self.threads[index].replies.insert(stored, at: min(reply, self.threads[index].replies.count))
+                        self.threads[index].root.replyCount += 1
+                    } else {
+                        // "Deleted comment" turns back into the comment; its sub-thread as it is now.
+                        let replyCount = self.threads[index].root.replyCount
+                        self.threads[index].root = stored
+                        self.threads[index].root.replyCount = replyCount
+                    }
+                } else if reply == nil {
+                    self.threads.insert(removed, at: min(thread, self.threads.count))
+                }
+            }
+            self.show(toast: Self.message(failure, else: String(localized: "Couldn't delete.")))
+        }
+    }
+
+    public func report(_ comment: SiteComment) {
+        guard isSignedIn else { return onNeedsPassport(.report(comment.id)) }
+        reporting = comment
+    }
+
+    /// Sends the report. Once the server accepts it, the comment leaves the reporter's view, and
+    /// the report sheet closes if it is still this comment's.
+    public func sendReport(_ comment: SiteComment, category: SiteCommentReportCategory, note: String) async -> Bool {
+        do throws(SiteCommentsActionError) {
+            try await client.report(comment.id, category: category, note: note)
+        } catch {
+            return false
+        }
+        guard !isClosed else { return true }
+        if reporting?.id == comment.id { reporting = nil }
+        Haptic.success.play()
+        withAnimation(SiteCommentsMotion.reflow) { remove(comment.id) }
+        return true
+    }
+
+    /// Blocks the author (the Messages block): their comments and replies leave the view.
+    public func block(_ comment: SiteComment) {
+        guard let handle = comment.handle else { return }
+        onBlock(handle)
+        withAnimation(SiteCommentsMotion.reflow) {
+            threads.removeAll { $0.root.handle == handle }
+            for index in threads.indices {
+                let before = threads[index].replies.count
+                threads[index].replies.removeAll { $0.handle == handle }
+                threads[index].root.replyCount = max(0, threads[index].root.replyCount - (before - threads[index].replies.count))
+            }
+            if let target = replyTarget, target.handle == handle || !threads.contains(where: { $0.id == target.thread }) {
+                replyTarget = nil
+            }
+        }
+    }
+
+    public func copy(_ comment: SiteComment) {
+        UIPasteboard.plain.string = comment.body
+        Haptic.success.play()
+    }
+
+    // MARK: Pieces
+
+    /// A failed action's one line: offline names itself, anything else is the action's own.
+    private static func message(_ error: SiteCommentsActionError, else other: String) -> String {
+        switch error {
+        case .offline: SiteCommentsWording.message(SiteCommentsLoadFailure.offline)
+        case .server: other
+        }
+    }
+
+    private func position(of id: UUID) -> (thread: Int, reply: Int?)? {
+        for (index, thread) in threads.enumerated() {
+            if thread.id == id { return (index, nil) }
+            if let reply = thread.replies.firstIndex(where: { $0.id == id }) { return (index, reply) }
+        }
+        return nil
+    }
+
+    /// The comment as the thread has it now.
+    private func comment(_ id: UUID) -> SiteComment? {
+        position(of: id).map { thread, reply in reply.map { threads[thread].replies[$0] } ?? threads[thread].root }
+    }
+
+    private func update(_ id: UUID, _ change: (inout SiteComment) -> Void) {
+        guard let (thread, reply) = position(of: id) else { return }
+        if let reply { change(&threads[thread].replies[reply]) } else { change(&threads[thread].root) }
+    }
+
+    private func remove(_ id: UUID) {
+        guard let (thread, reply) = position(of: id) else { return }
+        if let reply {
+            threads[thread].replies.remove(at: reply)
+            threads[thread].posted.remove(id)
+            threads[thread].root.replyCount = max(0, threads[thread].root.replyCount - 1)
+            if threads[thread].root.replyCount == 0 { threads[thread].isExpanded = false }
+        } else {
+            threads.remove(at: thread)
+            if replyTarget?.thread == id { replyTarget = nil }
+        }
+    }
+
+    /// Brings a comment into view.
+    public func scroll(to id: UUID, atTop: Bool = false, reply: UUID? = nil) {
+        scrollTarget = (id, atTop, (scrollTarget?.request ?? 0) + 1, reply)
+    }
+
+    /// One line over the list's foot for `FixedChoices.toastDuration`; a newer one replaces it.
+    public func show(toast message: String) {
+        guard !isClosed else { return }
+        toastTask?.cancel()
+        withAnimation(SiteCommentsMotion.quick) { toast = message }
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: FixedChoices.toastDuration)
+            guard !Task.isCancelled else { return }
+            withAnimation(SiteCommentsMotion.quick) { self?.toast = nil }
+        }
+    }
+}
+#endif

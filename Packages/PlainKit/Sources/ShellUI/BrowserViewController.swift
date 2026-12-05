@@ -2172,6 +2172,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         default: rows.append(.chips(keep))
         }
         if rules.zoom { rows.append(.stepper(zoomActions(for: tab))) }
+        #if DEBUG
+        // The Site Comments design prototype's row (`-PlainDesign`; `Design/`).
+        if let row = designSiteCommentsRow(for: tab) { rows.append(row) }
+        #endif
         if rules.savePDF { rows += pdfMenuItems(for: tab).compactMap { ($0 as? UIAction).map { .action($0) } } }
         let paneItems = paneMenuItems(for: tab, rules: rules) + sidePaneMenuItems(rules)
         rows += paneItems.compactMap { ($0 as? UIAction).map { .action($0) } }

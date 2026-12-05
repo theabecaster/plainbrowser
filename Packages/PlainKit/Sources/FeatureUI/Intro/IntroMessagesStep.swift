@@ -143,9 +143,12 @@ struct MessagesConversation: View {
 struct MessagesButtons: View {
     @Bindable var model: IntroModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The large glass button's height as drawn: Apple's button and Not Now take it too, so the
+    /// three are the same height at every text size.
+    @State private var buttonHeight: CGFloat = MessagesButtons.height
 
-    /// The buttons' one height: the large glass button's.
-    static let height: CGFloat = 50
+    /// The buttons' height before the glass button is measured.
+    static let height: CGFloat = 52
 
     var body: some View {
         VStack(spacing: 8) {
@@ -160,18 +163,19 @@ struct MessagesButtons: View {
             }
             // Apple's own control (black on light, white on dark), as its guidelines ask.
             AppleContinueButton(busy: model.messagesPending == .apple) { model.startPassport(.apple) }
-                .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height)
+                .frame(maxWidth: .infinity, minHeight: buttonHeight, maxHeight: buttonHeight)
             Button { model.startPassport(.passkey) } label: {
                 label("Use a Passkey", symbol: "person.badge.key.fill", method: .passkey, color: .white)
             }
             .introPrimaryButton()
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { buttonHeight = $0 })
             .accessibilityIdentifier("introMessagesPasskey")
             // The intro's quiet Not Now, as wide and tall as the buttons above it.
             Button { model.messagesNotNow() } label: {
                 Text("Not Now")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(IntroStyle.text.opacity(0.7))
-                    .frame(maxWidth: .infinity, minHeight: Self.height)
+                    .frame(maxWidth: .infinity, minHeight: buttonHeight)
                     .contentShape(.rect)
             }
             .accessibilityIdentifier("introNotNow")
@@ -190,7 +194,7 @@ struct MessagesButtons: View {
             }
         }
         .foregroundStyle(color)
-        .frame(maxWidth: .infinity, minHeight: Self.height - 14)
+        .frame(maxWidth: .infinity, minHeight: 36)
         .accessibilityValue(model.messagesPending == method ? "In progress" : "")
     }
 }
@@ -239,7 +243,8 @@ private struct AppleContinueButton: UIViewRepresentable {
         context.coordinator.button?.removeFromSuperview()
         let button = ASAuthorizationAppleIDButton(
             authorizationButtonType: .continue, authorizationButtonStyle: colorScheme == .dark ? .white : .black)
-        button.cornerRadius = MessagesButtons.height / 2
+        // A capsule at any height, as the glass button beside it.
+        button.cornerRadius = 100
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addTarget(context.coordinator, action: #selector(Coordinator.tapped), for: .touchUpInside)
         button.accessibilityIdentifier = "introMessagesApple"

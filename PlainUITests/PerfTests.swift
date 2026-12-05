@@ -56,6 +56,31 @@ final class PerfTests: XCTestCase {
 
     // MARK: The reference (not budgeted)
 
+    /// The first-run intro with its soundtrack running (the whole engine, output at zero): the
+    /// first frame, the splash and the step changes keep their timings with the music on. Not in
+    /// the gate's plan: the intro shows by argument in Debug builds only. Run by hand for an A/B
+    /// against a build without the soundtrack (docs/research/intro-sound.md §8).
+    func testIntroWithSoundtrack() throws {
+        let names = [Signposts.launchFirstFrame, Signposts.introSplash, Signposts.introStep]
+        let metrics = names.map {
+            XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name($0))
+        }
+        measure(metrics: metrics, options: options) {
+            let app = XCUIApplication.isolated()
+            app.launchArguments += ["-PlainShowIntro", "-PlainAlternateIcons", "on", "-PlainSoundtrack", "silent"]
+            app.launch()
+            // Two step changes with the music playing: promise to inside, inside to icon.
+            for step in ["inside", "icon"] {
+                let next = app.buttons["introNext"]
+                XCTAssertTrue(next.waitForExistence(timeout: 10), "the intro did not show")
+                next.tap()
+                XCTAssertTrue(app.otherElements["intro.\(step)"].waitForExistence(timeout: 5), "no \(step) step")
+            }
+            // The last step's interval ends when its parts have settled.
+            Thread.sleep(forTimeInterval: 1.2)
+        }
+    }
+
     /// The perf reference runs only when asked (`TEST_RUNNER_PLAIN_PERF_REFERENCE=1`): it measures
     /// UIKit's floor on the device, not Plain, so the gate's every run doesn't need it.
     private func requireReference() throws {

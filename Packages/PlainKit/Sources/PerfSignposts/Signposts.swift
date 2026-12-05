@@ -559,6 +559,15 @@ public enum Signposts {
     public static let introFinish: StaticString = "intro.finish"
     /// Event: the intro was skipped; the message names the step it was skipped from.
     public static let introSkip: StaticString = "intro.skip"
+    /// Interval (off the main thread): the intro soundtrack starting, from the decision to the
+    /// players started; the message says "audio" or "clock" (no sound: VoiceOver, a failure).
+    public static let soundtrackStart: StaticString = "soundtrack.start"
+    /// Event: the soundtrack moved to a slide's scene; the message names the scene and how long
+    /// after the tap its figure lands, in ms ("none" when tapping fast skipped it).
+    public static let soundtrackScene: StaticString = "soundtrack.scene"
+    /// Interval: the soundtrack ending (the fade, or the ending chord ringing out) until its
+    /// engine is released; the message names the ending.
+    public static let soundtrackEnd: StaticString = "soundtrack.end"
     /// Interval: an app icon change, from the pick until the system confirms it.
     public static let appIconChange: StaticString = "appIcon.change"
     /// Event: Set as Default Browser was tapped (intro step or the empty-tab card).

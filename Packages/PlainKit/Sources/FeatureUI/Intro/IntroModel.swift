@@ -55,8 +55,9 @@ final class IntroModel {
 
     /// Runs on every step change, for the view controller's mark, field and VoiceOver.
     @ObservationIgnored var onStepChange: ((Step?) -> Void)?
-    /// Runs once when the user finishes or skips.
-    @ObservationIgnored var onFinish: (() -> Void)?
+    /// Runs once when the user finishes or skips; true for a completion (Let's Go), false for
+    /// Skip, Not Now and Set as Default.
+    @ObservationIgnored var onFinish: ((Bool) -> Void)?
     @ObservationIgnored private var didFinish = false
 
     init(defaultBrowserStep: Bool, iconStep: Bool, icon: AppIconChoice) {
@@ -153,7 +154,7 @@ final class IntroModel {
         didFinish = true
         if completed { Haptic.success.play() }
         go(to: nil)
-        onFinish?()
+        onFinish?(completed)
     }
 
     private func go(to next: Step?) {

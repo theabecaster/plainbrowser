@@ -158,6 +158,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     /// The first-run intro's window, above the browser's, only while the intro is up.
     private var introWindow: UIWindow?
+    /// This scene showed the intro: its music (and its ending's ring) is this scene's to cut.
+    private var showedIntro = false
     /// The browser was built (on launch, or when the intro finished).
     private var browserShown = false
     private weak var browser: BrowserViewController?
@@ -240,6 +242,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// takes focus and the keyboard rises) while the intro dissolves off the top.
     private func showIntro(in windowScene: UIWindowScene) {
         let intro = IntroViewController(aiAvailability: OnDeviceAI.availabilityCheck())
+        showedIntro = true
         let window = UIWindow(windowScene: windowScene)
         window.windowLevel = .normal + 1
         AppAppearance.prepare(window)
@@ -492,6 +495,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         while let command = pendingCommands.first {
             if case .search = command, !addressBarReady { return }
             pendingCommands.removeFirst()
+            // The command's page is the change: the intro's ending, if it still rings, goes.
+            IntroMusic.commandArrived()
             browser.perform(command)
         }
     }
@@ -575,6 +580,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// Intents wait in the inbox for the next window.
     func sceneDidDisconnect(_ scene: UIScene) {
         launchSplash?.sceneDidLeave()
+        if showedIntro { IntroMusic.introSceneDisconnected() }
         CommandInbox.shared.handler = nil
         browser?.privateSceneDidLeave()
         session?.sceneDidDisconnect()
@@ -818,6 +824,8 @@ enum TestIsolationMarker {
         HapticSetup.installLog(in: window)
         // `-PlainBarLog`: how the phone bar placed Forward, for StateRulesTests.
         BarLog.install(in: window)
+        // `-PlainSoundtrack silent`: what the intro's music did, for IntroTests.
+        SoundtrackLog.install(in: window)
         #if DEBUG
         BrowserWindow.keyEventReached = {
             keyEvents += 1

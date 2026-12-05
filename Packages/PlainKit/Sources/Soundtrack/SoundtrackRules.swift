@@ -1,0 +1,299 @@
+import Foundation
+
+/// How a run of music ends.
+public enum SoundtrackEnding: Sendable, Equatable {
+    /// A completion (Let's Go, Done): the stems fade and the ending chord lands and rings out.
+    case resolve
+    /// Any other way out (Skip, Not Now): a fade, no chord.
+    case fade
+    /// A link arriving, the scene going away: silent at once.
+    case cut
+}
+
+/// A one-shot that is not a slide change.
+public enum SoundtrackAccent: Sendable, Equatable {
+    /// The Passport print's stamp. Lands at once, off the grid.
+    case stamp
+}
+
+/// Whether sound is coming out, and if not, why.
+public enum SoundtrackAudibility: Sendable, Equatable {
+    public enum Reason: String, Sendable {
+        /// VoiceOver is speaking the screen. The clock still runs.
+        case voiceOver
+        /// The user's own audio is playing.
+        case otherAudio
+        /// Plain is not in front (an alert, the app switcher, the background).
+        case inactive
+        /// A call, Siri, an alarm.
+        case interrupted
+        /// Headphones were pulled. The clock still runs.
+        case routeLost
+        /// A page is playing sound: it owns the audio session.
+        case pageAudio
+        /// The engine or a file failed. The clock still runs.
+        case failed
+    }
+    /// No run.
+    case off
+    case playing
+    case silent(Reason)
+}
+
+/// Why a transport stopped.
+public enum SoundtrackStopReason: String, Sendable {
+    case ended, replaced, voiceOver, otherAudio, inactive, interrupted, routeLost, pageAudio, failed, routeChanged
+}
+
+/// The soundtrack's decisions, with no audio and no clock in it: events in, commands out
+/// (docs/research/intro-sound.md §6, "Conditions"). The player owns one and does what it says.
+///
+/// A *run* is one presentation's music. While it is live, a *transport* (the clock, with or
+/// without sound) runs whenever the conditions allow; each transport has its own generation.
+struct SoundtrackRules: Sendable {
+    /// What runs: nothing, the clock alone (followers such as haptics may still play), or the
+    /// clock with sound.
+    enum Mode: Sendable, Equatable { case none, clock, audio }
+
+    enum Phase: Sendable, Equatable {
+        case idle
+        case live(run: Int, cue: SoundtrackCue)
+        /// A resolve or a fade is playing out. Owned here, not by the screen that asked.
+        case ending(run: Int)
+    }
+
+    struct Conditions: Sendable, Equatable {
+        var foreground = true
+        var active = true
+        var voiceOver = false
+        var interrupted = false
+        // For the rest of the run once set:
+        var otherAudio = false
+        var routeLost = false
+        var pageAudio = false
+        var failed = false
+    }
+
+    enum Event: Sendable, Equatable {
+        case begin(run: Int, cue: SoundtrackCue, otherAudio: Bool, pageAudio: Bool)
+        case move(run: Int, cue: SoundtrackCue)
+        case accent(run: Int, SoundtrackAccent)
+        case end(run: Int, SoundtrackEnding)
+        /// The run's owner went away without ending it.
+        case released(run: Int)
+        /// Whatever is sounding goes at once, also a ringing end (a link arrived).
+        case cutAll
+        /// The fade or the ending's ring is over.
+        case endingFinished(generation: Int)
+        case foreground(Bool)
+        case active(Bool)
+        case voiceOver(Bool)
+        case interrupted(Bool)
+        /// Read again on a return from the background.
+        case otherAudio(Bool)
+        case routeLost
+        case pageAudioBegan
+        /// The engine or a file failed for this transport.
+        case failed(generation: Int)
+        /// The engine stopped itself for a new route or rate.
+        case configurationChanged(generation: Int)
+    }
+
+    enum Fade: Sendable, Equatable {
+        /// 60 ms: silent at once, with no click.
+        case cut
+        /// The duck's length: the user's audio began.
+        case quick
+    }
+
+    enum Command: Sendable, Equatable {
+        case start(generation: Int, audio: Bool, cue: SoundtrackCue, ducked: Bool)
+        case scene(SoundtrackCue)
+        case accent(SoundtrackAccent)
+        case duck(Bool)
+        /// Fade the stems (and for a resolve, land the ending), then report `endingFinished`.
+        case finish(SoundtrackEnding)
+        case stop(SoundtrackStopReason, Fade)
+    }
+
+    private(set) var phase = Phase.idle
+    private(set) var conditions = Conditions()
+    private(set) var mode = Mode.none
+    private(set) var generation = 0
+    private(set) var ducked = false
+
+    var audibility: SoundtrackAudibility {
+        guard phase != .idle else { return .off }
+        let c = conditions
+        if c.pageAudio { return .silent(.pageAudio) }
+        if c.otherAudio { return .silent(.otherAudio) }
+        if c.interrupted { return .silent(.interrupted) }
+        if !c.foreground || !c.active { return .silent(.inactive) }
+        if c.voiceOver { return .silent(.voiceOver) }
+        if c.failed { return .silent(.failed) }
+        if c.routeLost { return .silent(.routeLost) }
+        return mode == .audio ? .playing : .silent(.inactive)
+    }
+
+    private var wanted: Mode {
+        let c = conditions
+        if !c.foreground || c.interrupted || c.otherAudio || c.pageAudio { return .none }
+        if c.voiceOver || c.failed || c.routeLost { return .clock }
+        return .audio
+    }
+
+    private var stopReason: SoundtrackStopReason {
+        let c = conditions
+        if c.pageAudio { return .pageAudio }
+        if c.otherAudio { return .otherAudio }
+        if c.interrupted { return .interrupted }
+        if !c.foreground { return .inactive }
+        if c.voiceOver { return .voiceOver }
+        if c.failed { return .failed }
+        if c.routeLost { return .routeLost }
+        return .ended
+    }
+
+    mutating func handle(_ event: Event) -> [Command] {
+        switch event {
+        case let .begin(run, cue, otherAudio, pageAudio):
+            var commands: [Command] = []
+            if mode != .none { commands.append(.stop(.replaced, .cut)) }
+            mode = .none
+            phase = .live(run: run, cue: cue)
+            conditions.otherAudio = otherAudio
+            conditions.pageAudio = pageAudio
+            conditions.routeLost = false
+            conditions.failed = false
+            return commands + reconcile()
+
+        case let .move(run, cue):
+            guard case .live(run, let current) = phase, cue != current else { return [] }
+            phase = .live(run: run, cue: cue)
+            return mode == .none ? [] : [.scene(cue)]
+
+        case let .accent(run, accent):
+            guard case .live(run, _) = phase, mode != .none else { return [] }
+            return [.accent(accent)]
+
+        case let .end(run, ending):
+            switch phase {
+            case .live(run, _):
+                if mode == .none {
+                    phase = .idle
+                    return []
+                }
+                if ending == .cut { return stopAll(.ended) }
+                phase = .ending(run: run)
+                return [.finish(ending)]
+            case .ending(run):
+                // Only upward: a cut silences a ringing end; a second resolve or fade does nothing.
+                return ending == .cut ? stopAll(.ended) : []
+            default:
+                return []
+            }
+
+        case let .released(run):
+            // After an ending began, the ring-out is not the owner's to cut.
+            guard case .live(run, _) = phase else { return [] }
+            return stopAll(.ended)
+
+        case .cutAll:
+            return phase == .idle ? [] : stopAll(.ended)
+
+        case let .endingFinished(finished):
+            guard case .ending = phase, finished == generation else { return [] }
+            return stopAll(.ended)
+
+        case let .foreground(value):
+            conditions.foreground = value
+            // Back in front: an interruption that never reported its end is over.
+            if value { conditions.interrupted = false }
+            return conditionsChanged()
+        case let .active(value):
+            conditions.active = value
+            return conditionsChanged()
+        case let .voiceOver(value):
+            conditions.voiceOver = value
+            return conditionsChanged()
+        case let .interrupted(value):
+            conditions.interrupted = value
+            return conditionsChanged()
+        case let .otherAudio(value):
+            // Once theirs has played during a transport, the run stays silent; a silent run only
+            // looks again when Plain comes back to the front.
+            guard phase != .idle, value || mode == .none else { return [] }
+            conditions.otherAudio = value
+            return conditionsChanged()
+        case .routeLost:
+            guard phase != .idle else { return [] }
+            conditions.routeLost = true
+            return conditionsChanged()
+        case .pageAudioBegan:
+            guard phase != .idle else { return [] }
+            conditions.pageAudio = true
+            return conditionsChanged()
+        case let .failed(failed):
+            guard failed == generation, mode == .audio else { return [] }
+            conditions.failed = true
+            return conditionsChanged()
+        case let .configurationChanged(changed):
+            guard changed == generation, mode == .audio, case let .live(_, cue) = phase else {
+                // During an ending there is nothing to rebuild for: let it go.
+                if changed == generation, mode == .audio, case .ending = phase { return stopAll(.routeChanged) }
+                return []
+            }
+            generation += 1
+            ducked = wantsDuck
+            return [.stop(.routeChanged, .cut), .start(generation: generation, audio: true, cue: cue, ducked: ducked)]
+        }
+    }
+
+    private var wantsDuck: Bool { !conditions.active }
+
+    private mutating func stopAll(_ reason: SoundtrackStopReason) -> [Command] {
+        let commands: [Command] = mode == .none ? [] : [.stop(reason, .cut)]
+        mode = .none
+        phase = .idle
+        return commands
+    }
+
+    private mutating func conditionsChanged() -> [Command] {
+        switch phase {
+        case .idle:
+            return []
+        case .live:
+            return reconcile()
+        case .ending:
+            // An ending does not restart or change its kind: it rings on, ducks, or goes.
+            if wanted != mode { return stopAll(stopReason) }
+            return duckIfNeeded()
+        }
+    }
+
+    /// Brings the transport to what the conditions want. Any change of mode is a stop and, when
+    /// something should run, a fresh start from bar 1 with a new generation.
+    private mutating func reconcile() -> [Command] {
+        guard case let .live(_, cue) = phase else { return [] }
+        let wanted = wanted
+        guard wanted != mode else { return duckIfNeeded() }
+        var commands: [Command] = []
+        if mode != .none {
+            let reason = stopReason
+            commands.append(.stop(reason, reason == .otherAudio ? .quick : .cut))
+        }
+        mode = wanted
+        if wanted != .none {
+            generation += 1
+            ducked = wantsDuck
+            commands.append(.start(generation: generation, audio: wanted == .audio, cue: cue, ducked: ducked))
+        }
+        return commands
+    }
+
+    private mutating func duckIfNeeded() -> [Command] {
+        guard mode != .none, wantsDuck != ducked else { return [] }
+        ducked = wantsDuck
+        return [.duck(ducked)]
+    }
+}

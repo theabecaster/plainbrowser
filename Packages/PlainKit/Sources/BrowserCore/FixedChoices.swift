@@ -135,6 +135,45 @@ public enum FixedChoices {
     /// Pro 13-inch in landscape, 1376 pt) the words and the picture drift into two islands, so the
     /// pair keeps to the middle. The Duo's inner screen (951) and an iPad mini (1133) are near it.
     public static let introWideMaxWidth: Double = 1000
+    // MARK: Intro soundtrack (docs/research/intro-sound.md)
+
+    /// The first-run intro (and later the update intros and Passport's sign-up) play a quiet
+    /// bossa under their slides (the owner's ask, 2026-12-04). No switch of Plain's: the Silent
+    /// switch silences it and the volume buttons set its level.
+    public static let soundtrackEnabled = true
+    /// The music never starts at full level: it comes in over this long, which is also time to
+    /// reach the volume buttons.
+    public static let soundtrackFadeIn: Double = 1.2
+    /// A slide change's mix moves over this long: it ends as the new step's parts settle
+    /// (`IntroMotion.stepSettle`, 0.72 s).
+    public static let soundtrackSceneFade: Double = 0.6
+    /// The stems fade out over the step's lift (0.22 s) plus the dissolve (0.5 s): silent when
+    /// the intro is gone.
+    public static let soundtrackEndFade: Double = 0.7
+    /// Out when Plain is no longer in front (an alert, the app switcher), or the user's own audio
+    /// starts: faster out than back in.
+    public static let soundtrackDuckFade: Double = 0.4
+    public static let soundtrackReturnFade: Double = 0.6
+    /// "At once" for sound: short enough to read as a cut, long enough not to click. Also the
+    /// least time before an ending chord, so a cleared stinger is gone before it lands.
+    public static let soundtrackCutFade: Double = 0.06
+    /// How far ahead the players' shared start is set once the engine runs, so every player is
+    /// told its first sample before that sample comes.
+    public static let soundtrackStartLead: Double = 0.05
+    /// A one-shot is scheduled two I/O buffers plus this margin ahead (never more than the cut
+    /// fade), so it is never asked for a moment already rendered.
+    public static let soundtrackSchedulingMargin: Double = 0.01
+    /// Moving levels are stepped this often; the mixer smooths between steps (a 0.4 s ramp stays
+    /// within -40 dB of the ideal one, SoundtrackGraphTests).
+    public static let soundtrackLevelStep: Double = 0.005
+    /// The engine is released this long after a fade has ended, so its last buffer is out.
+    public static let soundtrackReleasePadding: Double = 0.03
+    /// A slide change's figure is skipped when the last one began under this many beats before:
+    /// tapping Next quickly gives a moving mix, not a pile of figures.
+    public static let soundtrackStingerGapBeats: Double = 2
+    /// VoiceOver speaks every step: no music under it (there is no mute to find first).
+    public static let soundtrackSilentUnderVoiceOver = true
+
     /// The intro's default-browser step and the empty-tab "Set as Default Browser" card. On since
     /// Apple granted Plain the default-browser entitlement (`com.apple.developer.web-browser`,
     /// 2026-12-02): without it Plain could not be chosen as the default, so the prompts would have

@@ -3,6 +3,7 @@ import BrowserCore
 import DesignSystem
 import os
 import PerfSignposts
+import Soundtrack
 import SwiftUI
 import UIKit
 
@@ -43,6 +44,9 @@ public final class IntroViewController: UIViewController {
     private var aiCheck: Task<Void, Never>?
     private var foregroundObserver: (any NSObjectProtocol)?
     private var defaultBrowserObserver: (any NSObjectProtocol)?
+    /// The intro's music (docs/research/intro-sound.md). It follows the steps; nothing here
+    /// waits for it. Released without an end (the scene going away), it is cut.
+    private var music: SoundtrackRun?
 
     /// - Parameter aiAvailability: the model's availability, read once before the first step
     ///   (it decides whether the Browse for Me step shows) and again while that step needs it.
@@ -100,7 +104,7 @@ public final class IntroViewController: UIViewController {
         splashTap.cancelsTouchesInView = false
         view.addGestureRecognizer(splashTap)
         model.onStepChange = { [weak self] step in self?.stepChanged(to: step) }
-        model.onFinish = { [weak self] in self?.finished() }
+        model.onFinish = { [weak self] completed in self?.finished(completed: completed) }
         // Icon previews decode off the main thread now, so the icon step has them when it comes.
         Task { [model] in await model.loadPreviews() }
         // The model's answer comes in during the splash, so the steps are known before the first.
@@ -231,6 +235,8 @@ public final class IntroViewController: UIViewController {
     @objc private func firstFrameDidCommit(_ link: CADisplayLink) {
         link.invalidate()
         firstFrameCommitted = true
+        // The first frame is out: the music's files open now, off the main thread.
+        Soundtrack.shared.prepare()
         if !waitsForLaunchSplash { playSplash() }
     }
 
@@ -253,6 +259,8 @@ public final class IntroViewController: UIViewController {
     private func playSplash() {
         isSplashing = true
         splashInterval = Signposts.signposter.beginAnimationInterval(Signposts.introSplash)
+        // One guitar fades in as the mark assembles. The splash never waits for it.
+        music = Soundtrack.shared.begin(.splash)
         mark.isHidden = false
         mark.assemble(onLanded: { Haptic.tap.play() }, completion: { [weak self] in
             // Held: only a tap ends the splash (`holdsSplash`).
@@ -343,8 +351,10 @@ public final class IntroViewController: UIViewController {
         case .promise: moveMark(to: .promise)
         default: moveMark(to: .gone)
         }
-        if step != nil {
+        if let step {
             UIAccessibility.post(notification: .screenChanged, argument: nil)
+            // The mix moves with the step; its figure lands inside the step's entrance.
+            music?.move(to: Self.cue(for: step))
         }
         // On the Browse for Me step the answer is read again (the model may have finished
         // downloading meanwhile); elsewhere no checks run.
@@ -415,7 +425,23 @@ public final class IntroViewController: UIViewController {
 
     // MARK: Finish
 
-    private func finished() {
+    /// The scene each step plays: the band grows as the sun climbs.
+    private static func cue(for step: IntroModel.Step) -> SoundtrackCue {
+        switch step {
+        case .promise: .promise
+        case .inside: .inside
+        case .icon: .icon
+        case .blocking: .blocking
+        case .browseForMe: .browseForMe
+        case .defaultBrowser: .defaultBrowser
+        }
+    }
+
+    private func finished(completed: Bool) {
+        // On the tap: a completion resolves (the ending chord lands as the dissolve runs and
+        // rings out over the search field); Skip, Not Now and Set as Default fade. The ring-out
+        // is the soundtrack's own, so it outlives this window.
+        music?.end(completed ? .resolve : .fade)
         IntroGate.markSeen()
         view.isUserInteractionEnabled = false
         moveMark(to: .gone)

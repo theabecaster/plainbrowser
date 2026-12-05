@@ -107,6 +107,79 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(again)
     }
 
+    // MARK: Soundtrack (docs/research/intro-sound.md)
+
+    /// What the intro's music did, from the log `-PlainSoundtrack silent` shows: the whole engine
+    /// runs with its output at zero, so the test Macs stay quiet.
+    private func soundtrackLog(_ app: XCUIApplication) -> String {
+        app.descendants(matching: .any)["soundtrackLog"].firstMatch.value as? String ?? ""
+    }
+
+    private func waitForSoundtrack(_ app: XCUIApplication, _ entry: String, timeout: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if soundtrackLog(app).contains(entry) { return }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        XCTFail("the soundtrack never logged \(entry): \(soundtrackLog(app))", file: file, line: line)
+    }
+
+    /// The music starts with the splash, moves to each step's scene with the step, resolves on
+    /// Let's Go and is gone by itself. The intro moves exactly as without it.
+    func testSoundtrackFollowsTheIntro() {
+        let app = launch(["-PlainSoundtrack", "silent"])
+        XCTAssertTrue(app.buttons["introNext"].waitForExistence(timeout: 8), "the intro did not show")
+        waitForSoundtrack(app, "started:audio")
+        waitForSoundtrack(app, "scene:promise")
+        for (step, scene) in [("promise", "inside"), ("inside", "icon"), ("icon", "blocking")] {
+            tapNext(app, step: step)
+            waitForSoundtrack(app, "scene:\(scene)")
+        }
+        let go = app.buttons["introLetsGo"]
+        XCTAssertTrue(go.waitForExistence(timeout: 5))
+        go.tap()
+        // The UI does not wait for the music: the search field is up while the ending rings.
+        assertSearchFieldFocused(app)
+        waitForSoundtrack(app, "ending:resolve")
+        waitForSoundtrack(app, "clip:ending")
+        // The ending rings out (about 5 s), then the engine is released.
+        waitForSoundtrack(app, "stopped:ended", timeout: 12)
+        // The footprint a moment after the engine is released, for the report.
+        waitForSoundtrack(app, "memOff:")
+        let log = soundtrackLog(app)
+        print("SOUNDTRACK LOG: \(log)")
+        XCTAssertTrue(log.contains(" off "), "the soundtrack is not off at the end: \(log)")
+        XCTAssertTrue(log.contains("playing"), "it never played: \(log)")
+        // Each scene in order, and a figure with a step change.
+        let scenes = log.split(separator: " ").filter { $0.hasPrefix("scene:") }.map(String.init)
+        XCTAssertEqual(scenes, ["scene:splash", "scene:promise", "scene:inside", "scene:icon", "scene:blocking"])
+        XCTAssertTrue(log.contains("clip:step-"), "no figure on a step change: \(log)")
+        // One transport for the whole intro.
+        XCTAssertEqual(log.components(separatedBy: "started:").count - 1, 1, "the music restarted: \(log)")
+    }
+
+    /// Skip fades the music with no ending chord.
+    func testSkipFadesTheSoundtrack() {
+        let app = launch(["-PlainSoundtrack", "silent"])
+        let skip = app.buttons["introSkip"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 8), "the intro did not show")
+        waitForSoundtrack(app, "started:audio")
+        skip.tap()
+        assertSearchFieldFocused(app)
+        waitForSoundtrack(app, "stopped:ended")
+        waitForSoundtrack(app, " off")
+        let log = soundtrackLog(app)
+        XCTAssertTrue(log.contains("ending:fade"), log)
+        XCTAssertFalse(log.contains("clip:ending"), "an ending chord on Skip: \(log)")
+    }
+
+    /// Isolated runs make no soundtrack unless they ask: no engine, no log.
+    func testNoSoundtrackInOrdinaryTestRuns() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["introNext"].waitForExistence(timeout: 8), "the intro did not show")
+        XCTAssertFalse(app.descendants(matching: .any)["soundtrackLog"].exists)
+    }
+
     /// Where the icon can't change (an iPhone app on a Mac; `-PlainAlternateIcons off` here), the
     /// intro has no icon step: "What's inside" goes straight on to the blocking demo, and Settings
     /// has no App Icon row.
@@ -301,6 +374,8 @@ final class IntroCaptureTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainForceDefaultBrowserPrompts", "-PlainAlternateIcons", "on"]
+        // The music runs (output at zero), as it does for a real user: the captures show the intro with it.
+        app.launchArguments += ["-PlainSoundtrack", "silent"]
         // `TEST_RUNNER_PLAIN_CAPTURE_AI` adds the Browse for Me step in that state (`available`).
         if let ai = ProcessInfo.processInfo.environment["PLAIN_CAPTURE_AI"] { app.launchArguments += ["-PlainAIAvailability", ai] }
         app.launch()

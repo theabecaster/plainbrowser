@@ -9,6 +9,8 @@ median of each test's iterations. SHA ends in `-dirty` when the tree had uncommi
 - `device` rows come from the phone and are held to `perf/budgets.json`.
 - `sim-ab` rows are a pair from an interleaved A/B on one simulator (base, then the change),
   with only the tests that were run; the gate does not read them.
+  Since 2026-12-04 `scripts/perf-ab.sh` writes them: the pooled median of every round's
+  iterations, the verdicts in the result cell (docs/research/sim-accuracy.md).
 
 Columns: launch = cold launch until responsive (ms), field = `main` to search field focused (ms),
 hitch = page scroll hitch ratio (ms/s), gallery = tabs button to gallery settled (`gallery.show`, ms),
@@ -102,3 +104,5 @@ since, and it passes alone). Gallery tab reads ~1.5 s against ~0.6 s for the gal
 | 2026-12-03 23:15 | 9089eb0d | device | 215.6 | 185.5 | 0 | 324.8 | 309.9 | 221.3 | 549.1 | 4.5 | 62 | 308 | 536.8 | 66.5 | 0 | iOS 27.3 (24C5049f) | pass |
 | 2026-12-04 13:55 | 5f524028 | device | 211.7 | 182.5 | 0 | 324 | 310.5 | 221.6 | 550.3 | 4.1 | 59 | 307.5 | 545.8 | 68.6 | 0 | iOS 27.3 (24C5049f) | pass |
 | 2026-12-04 19:15 | 8b89379 | sim | 748.7 | 330.3 | n/a | 299.8 | 292.3 | 561.3 | 487 | 4.7 | 52 | 301.6 | 487 | 52.5 | n/a | iOS 27.2 (24B91016s) | pass |
+| 2026-12-04 20:55 | 6a68f25c | sim-ab | 691.4 | 311.7 | n/a | 299.8 | 298.9 | 493.7 | 468.4 | 5 | 53 | 302.1 | 482.1 | 52.2 | n/a | iOS 27.2 (24B91016s) | A/B base for 6a68f25c (scripts/perf-ab.sh, 6 rounds on one test Mac, load 2.50-7.49) |
+| 2026-12-04 20:55 | 6a68f25c | sim-ab | 696.5 | 312.3 | n/a | 299.8 | 291.5 | 490 | 468.9 | 4.5 | 54 | 302.6 | 479.8 | 52.2 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 6 rounds on one test Mac, load 2.50-7.49) |

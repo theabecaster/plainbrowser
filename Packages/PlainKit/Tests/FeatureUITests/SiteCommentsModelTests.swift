@@ -317,7 +317,7 @@ import Testing
         model.accountChanged(.banned(rule: nil))
         #expect(model.replyTarget == nil)
         #expect(!model.canReply(ana) && !model.canReport(ana))
-        #expect(SiteCommentsWording.banned(rule: 6) == "Your account was ended for breaking rule 6.")
+        #expect(SiteCommentsWording.banned(rule: 6) == "Your account was closed for breaking a rule: Spam and scams.")
         model.accountChanged(.signedOut)
         #expect(model.offersWriting && model.canReport(ana))
         model.close()

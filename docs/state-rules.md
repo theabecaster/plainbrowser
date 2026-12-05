@@ -643,7 +643,7 @@ Rules: `docs/messages-moderation.md` §4.3, §5, §7.4; placement §5 and §8. C
 | What | Shows when | Never |
 |---|---|---|
 | Report… (message menu) | A message someone else sent, received on this device with text or a card, under 30 days old (its evidence is kept 30 days) | On own messages, unsent or unreadable ones, or older ones (nothing could be verified) |
-| Report sheet | Category (none picked at first), then the messages that go ("These messages are sent to Plain."): the reported ones with a filled check, then "Includes 10 Messages Around It", which lists the context (10 each side, 40 items at most, an edit counting as an item) in place, each with a plus (a tap reports it too). A tap on a context message reports it too; the last reported one can't be unchosen. Note (optional, 280). "Block @ana" switch while exactly one person is reported and not blocked. Send is enabled with a category. Sending: a spinner in Send's place, Cancel stays, swipe-down off | No step two, no second confirmation: the preview is the confirmation |
+| Report sheet | "What Plain gets" first: the reported ones with a filled check, then "Show Nearby Messages", which lists the context (10 each side, 40 items at most, an edit counting as an item) in place, each with a plus (a tap reports it too); the footer says it in numbers ("Plain gets this message and 10 messages near it, so it can see what happened."). Then "Why are you reporting this?" with the categories, none picked at first. A tap on a context message reports it too; the last reported one can't be unchosen. Note (optional, 280). "Block @ana" switch while exactly one person is reported and not blocked. Send is enabled with a category. Sending: a spinner in Send's place, Cancel stays, swipe-down off | No step two, no second confirmation: the preview is the confirmation |
 | Report sent | "Sent to Plain." with a check that lands (`success`), or "Report will send when you're online." with a clock; the sheet closes after 0.9 s. A block sent with it that failed keeps the sheet up: "Couldn't block @ana." with Done and Block | A count, a status for later (phase 1 has none) |
 | Report over the limit | Send disabled, the footer says "You can send more reports tomorrow. You can still block.", and the switch becomes a Block button | Retry |
 | Report with nothing to send (a person with no reportable message) | "No messages to report." with Block | Send |
@@ -959,10 +959,10 @@ Signposts: `messages.notification.reply` (interval), `messages.notification.open
 | "Add a message…" | With the picker | A note with a link is optional. |
 | Search | With the picker; filters by name and handle | Past a screenful of conversations. |
 | A conversation row | Accepted conversations, most recent first: avatar, name, "@handle" or "4 people", and a circle that fills when picked. A tap picks or unpicks; several picks are separate sends | Picked state on the row itself. |
-| "No conversations yet. Start one in Plain." | Signed in with no conversation; no Send, no picker | One sentence, no dead control. |
+| "No conversations yet. Start one in Plain, then share this again." | Signed in with no conversation; no Send, no picker | One sentence, no dead control. |
 | "Plain can send links and text." | The shared item holds neither | — |
-| "Sign in to Messages in Plain first." + Save for Later | Signed out. Save for Later only with something to save | An extension cannot open Plain; the item is kept 7 days and offered once after sign-in. |
-| The outcome | A filled check and "Sends when you open Plain" (or "Saved for later"), alone, for 1.6 s, then the sheet closes | It never promises a delivery time. |
+| "Open Plain and sign in to Messages to send this." + Save for Later | Signed out. Save for Later only with something to save | An extension cannot open Plain; the item is kept 7 days and offered once after sign-in. |
+| The outcome | A filled check and "It sends the next time you open Plain." (or "Saved for later"), alone, for 2.2 s (4.5 s under VoiceOver, so the announcement is heard), then the sheet closes | It never promises a delivery time. |
 
 Signposts: `messages.share.open`, `messages.share.send` (intervals).
 

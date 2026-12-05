@@ -8573,3 +8573,19 @@ button, not two separate controls." This replaces the same day's three-choice mu
   after a lock or an interruption, a page's audio taking over.
 - **The lobby** is being removed by another lane; its glyph was only kept compiling (one tap
   toggles the same choice).
+
+## Messages UX pass: report, block, Site Comments, the intro's line, Share (2026-12-05, msg-ux-rest lane)
+
+Owner, after the Duo test: "user friendly to all users, ... not to stick to rules that in the end
+make it all confusing." Every changed line and the reason for it: `docs/research/messages-ux-pass-rest.md`.
+- **A ban names the rule, never its number.** "Reason: Harassment." A number means nothing to the
+  person reading it.
+- **The report sheet shows what goes before it asks why.** "What Plain gets" comes first, with a
+  footer that counts the message and the nearby ones. "Why are you reporting this?" comes
+  second. The spec put the categories first. People sending part of a private chat should see it
+  before they choose.
+- **The intro's privacy line in plain words.** This lane wrote "Not even Plain can read your
+  chats."; msg-signup-simple's "Only you and your friends can read them." landed first and is
+  kept, so it matches the sign-in sheet. Either way, no "End-to-end encrypted.".
+- **Site Comments names the site:** "Not run by nytimes.com." replaces "Not affiliated with
+  this site." (the line keeps the owner's place and scroll).

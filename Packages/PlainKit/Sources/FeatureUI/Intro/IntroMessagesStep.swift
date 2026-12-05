@@ -63,7 +63,8 @@ struct MessagesStep: View {
                 column(picture: false).padding(.vertical, 8)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .scrollIndicators(.hidden)
+            // Only at the largest text sizes: the bar shows the words go on under the buttons.
+            .scrollIndicatorsFlash(onAppear: true)
         }
     }
 

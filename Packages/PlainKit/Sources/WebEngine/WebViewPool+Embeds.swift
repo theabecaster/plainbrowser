@@ -1,11 +1,11 @@
-#if canImport(UIKit) && DEBUG
+#if canImport(UIKit)
 import BrowserCore
 import UIKit
 import WebKit
 
 /// The official embeds' web views (docs/research/messages.md §6, "Its own web view configuration",
-/// and §4, "No preloading"), for the Messages phase 0 proofs (docs/research/messages-proofs.md).
-/// Debug only until Messages is built.
+/// and §4, "No preloading"), for the post frame (`PostFrame`) and the Debug proofs
+/// (docs/research/messages-proofs.md).
 ///
 /// Each embed gets a configuration of its own: a non-persistent data store (no cookies: every
 /// embed is seen logged out and no platform learns who opened it), no content rule lists and no
@@ -15,14 +15,16 @@ import WebKit
 /// owns every web view; at most `EmbedChoices.maxLive` live at once, and a new one evicts the
 /// oldest.
 public enum EmbedChoices {
-    /// Two: a conversation's Reels-style paging keeps the one on screen and the next
-    /// (docs/research/messages.md §4).
-    public static let maxLive = 2
+    /// `FixedChoices.postFrameMaxLiveEmbeds` (docs/research/messages.md §4).
+    public static let maxLive = FixedChoices.postFrameMaxLiveEmbeds
+    #if DEBUG
     /// How long the memory proof's kill waits for WebKit to tell of the process' end before it
     /// tries the next way: a crash is told within a few hundred ms where it is told at all.
     public static let killWait: Duration = .seconds(3)
+    #endif
 }
 
+#if DEBUG
 /// What `killEmbedProcess` did.
 public struct EmbedKill: Sendable {
     /// The delegate heard the process end.
@@ -30,6 +32,7 @@ public struct EmbedKill: Sendable {
     /// The process id, each way tried and what came of it.
     public var how: String
 }
+#endif
 
 /// Where a screen keeps one embed web view.
 public struct EmbedSlot: Hashable, Sendable {
@@ -76,13 +79,15 @@ final class EmbedEntry {
     let handler: EmbedHandler
     let page: EmbedHostPage
     let dark: Bool
+    let framed: Bool
 
-    init(slot: EmbedSlot, webView: WKWebView, handler: EmbedHandler, page: EmbedHostPage, dark: Bool) {
+    init(slot: EmbedSlot, webView: WKWebView, handler: EmbedHandler, page: EmbedHostPage, dark: Bool, framed: Bool) {
         self.slot = slot
         self.webView = webView
         self.handler = handler
         self.page = page
         self.dark = dark
+        self.framed = framed
     }
 }
 
@@ -91,10 +96,11 @@ extension WebViewPool {
     /// released first; with `EmbedChoices.maxLive` already live, the oldest is evicted (its
     /// observer hears `.evicted`). The caller puts the view on screen and releases the slot
     /// after.
-    /// `diagnostics` adds the listening probe to every frame (a look at a failing embed; never
-    /// for a pass).
+    /// `framed`: the post frame's page (`EmbedHostPage.html`). `diagnostics` adds the listening
+    /// probe to every frame (a look at a failing embed; never for a pass; Debug builds only).
     public func embedWebView(
-        for page: EmbedHostPage, dark: Bool, in slot: EmbedSlot, observer: any EmbedObserver, diagnostics: Bool = false
+        for page: EmbedHostPage, dark: Bool, in slot: EmbedSlot, observer: any EmbedObserver, framed: Bool = false,
+        diagnostics: Bool = false
     ) -> WKWebView {
         releaseEmbedWebView(in: slot)
         while embeds.count >= EmbedChoices.maxLive {
@@ -120,6 +126,7 @@ extension WebViewPool {
         ))
         // A weak hop: the controller keeps its handlers.
         controller.add(WeakEmbedMessages(handler), contentWorld: world, name: EmbedHostPage.handlerName)
+        #if DEBUG
         if diagnostics {
             let probeWorld = WKContentWorld.world(name: EmbedHostPage.probeWorldName)
             controller.addUserScript(WKUserScript(
@@ -127,9 +134,12 @@ extension WebViewPool {
             ))
             controller.add(WeakEmbedProbe(handler), contentWorld: probeWorld, name: EmbedHostPage.probeHandlerName)
         }
+        #endif
         configuration.userContentController = controller
         let webView = WKWebView(frame: .zero, configuration: configuration)
+        #if DEBUG
         webView.isInspectable = true
+        #endif
         webView.navigationDelegate = handler
         webView.uiDelegate = handler
         webView.allowsBackForwardNavigationGestures = false
@@ -137,7 +147,9 @@ extension WebViewPool {
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.contentInsetAdjustmentBehavior = .never
-        let entry = EmbedEntry(slot: slot, webView: webView, handler: handler, page: page, dark: dark)
+        // A framed player fills its page: nothing to scroll, and no rubber band under a video.
+        if framed, !page.measuresItself { webView.scrollView.isScrollEnabled = false }
+        let entry = EmbedEntry(slot: slot, webView: webView, handler: handler, page: page, dark: dark, framed: framed)
         embeds.append(entry)
         loadHost(entry)
         return webView
@@ -158,6 +170,7 @@ extension WebViewPool {
     /// How many embed web views are live.
     public var liveEmbedCount: Int { embeds.count }
 
+    #if DEBUG
     /// How many tabs have a live web view (the memory proof's samples).
     public var liveTabWebViewCount: Int { liveWebViewCount }
 
@@ -210,10 +223,11 @@ extension WebViewPool {
         }
         return EmbedKill(ended: false, how: steps.joined(separator: "; "))
     }
+    #endif
 
     private func loadHost(_ entry: EmbedEntry) {
         entry.handler.expectsHost = true
-        entry.webView.loadHTMLString(entry.page.html(dark: entry.dark), baseURL: EmbedHostPage.baseURL)
+        entry.webView.loadHTMLString(entry.page.html(dark: entry.dark, framed: entry.framed), baseURL: EmbedHostPage.baseURL)
     }
 
     private func discardEmbed(_ entry: EmbedEntry) {
@@ -315,12 +329,15 @@ final class EmbedHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         report(.message(message))
     }
 
+    #if DEBUG
     fileprivate func probed(_ body: Any) {
         guard let line = body as? String else { return }
         report(.probe(String(line.prefix(400))))
     }
+    #endif
 }
 
+#if DEBUG
 /// The probe's message handler (diagnostics only): any frame, the probe's own world.
 @MainActor
 private final class WeakEmbedProbe: NSObject, WKScriptMessageHandler {
@@ -335,6 +352,7 @@ private final class WeakEmbedProbe: NSObject, WKScriptMessageHandler {
         handler?.probed(message.body)
     }
 }
+#endif
 
 /// The script message handler, holding the embed's handler weakly.
 @MainActor

@@ -71,9 +71,12 @@ extension BrowserViewController {
         let neighbours = tabs.neighbours(of: tab.id)
         state.hasPrevious = neighbours.previous != nil
         state.hasNext = neighbours.next != nil
+        state.isPostFrame = tab.showsPostFrame
         if let url = pageAddress {
             let scheme = url.scheme?.lowercased()
-            state.isWebPage = scheme == "http" || scheme == "https"
+            // A post frame is Plain's page around an embed: the controls that act on a web page
+            // (Reader, Translate, Hide Items, the site's settings) have nothing to act on.
+            state.isWebPage = (scheme == "http" || scheme == "https") && !tab.showsPostFrame
             state.isRecordable = LiveAddressBarData.isRecordable(url)
             state.isCookieBannersOff = session.cookieBanners.isOff(for: url, isPrivate: tab.isPrivate)
             state.hiddenItemCount = session.pool.hiddenItemCount(for: tab)

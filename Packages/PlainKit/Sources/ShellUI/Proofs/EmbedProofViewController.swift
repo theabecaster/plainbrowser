@@ -194,11 +194,13 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
             verdict: proofs.embedResults[index]?.verdict, verdictSource: proofs.embedResults[index]?.verdictSource,
             autoVerdict: "none", index: index, context: proofs.context()
         )
-        guard let social = SocialLink(link.url), var page = EmbedHostPage(social) else {
+        // X stays out of the proofs' walk, as measured (its embed is checked in the post frame).
+        guard let social = SocialLink(link.url), social.platform != .x else {
             result?.failure = "not an embeddable link"
             updateMetrics()
             return
         }
+        var page = EmbedHostPage(social)
         // A look at the other media rule (the TikTok variants driver): `tap` has WebKit hold the
         // media for a touch, `free` does not.
         if social.platform == .tiktok, let rule = ProofsController.value(after: "-PlainProofTikTokMedia") {

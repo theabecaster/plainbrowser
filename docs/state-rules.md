@@ -1037,3 +1037,21 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Info: group name, Add People, Remove, Leave Group | A group, the data can manage groups, and (name, add, remove) the user is its admin | `messages.info` |
 | Info: Mute, Delete Conversation | Always (Delete for a DM) | `messages.info` |
 | Back on a post tab's first page | The tab was opened from a card: zooms back into the card, fades when the card is gone, lands on the list when the conversation is gone | `messages.backToConversation` |
+
+### The post frame (msg-post-frame lane, 2026-12-05)
+
+A card of Instagram, TikTok or X opens in Plain's post frame in its tab (`FixedChoices.postFramePlatforms`;
+`docs/research/messages.md` §4 and §6). YouTube and every other address open as pages. Code:
+`WebEngine/PostFrame.swift`, `ShellUI/Messages/PostFrameView.swift`. Signposts: `Signposts+PostFrame.swift`.
+
+| Control or state | Shows when | Not when |
+|---|---|---|
+| The frame: header (platform symbol, author, handle and platform) over the embed | The tab's page is the frame (`Tab.showsPostFrame`). Black under a video, Plain's ground under a post. The address field shows the post's real address | The user went on to the full site |
+| "Open in <platform>" (header) | The frame shows the embed, loads it, or waits for a tap to reload. The platform's app when it is installed and claims the address, else the full site in this tab (`postFrame.openInApp`, `postFrame.leave`) | The fallback is up: it has the button itself |
+| A spinner in the stage, the bar's progress and Stop | The embed is loading (`postFrame.load`). Stop ends the bar's wait only | |
+| The fallback: "<Platform> can't show this post here.", Open in <platform>, Try Again | The platform will not show the post (removed, private, age-gated, embedding off, a wall, no answer in 15 s) | |
+| "Tap to reload" | The embed's web view went: its process ended, or a third embed took its place (`postFrame.reload`) | |
+| Reload | Reloads the embed | |
+| Back | The frame's first page: the conversation, as every post tab. The full site's first page: the frame again (`postFrame.return`), then the conversation | |
+| Share, Copy Link, Send in Plain, Favorite, Read Later | As on a page, with the post's real address | |
+| Reader, Find on Page, Translate, Zoom, Hide Distracting Items, Page Appearance, Desktop Site, Cookie Banners, Print, Summarize Page | Never in the frame (`ChromeState.isPostFrame`): they act on a web page, and the frame is Plain's own. They return on the full site | |

@@ -175,7 +175,8 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
     @objc private func start() {
         guard let browser, sampler == nil else { return }
         for (index, url) in embedLinks.enumerated() {
-            guard let link = SocialLink(url), let page = EmbedHostPage(link) else { continue }
+            guard let link = SocialLink(url) else { continue }
+            let page = EmbedHostPage(link)
             let webView = browser.session.pool.embedWebView(for: page, dark: true, in: slots[index], observer: self)
             webView.translatesAutoresizingMaskIntoConstraints = false
             stages[index].insertSubview(webView, belowSubview: covers[index])

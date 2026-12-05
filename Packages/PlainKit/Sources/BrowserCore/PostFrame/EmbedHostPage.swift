@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 
 /// Plain's local host page around an official embed (docs/research/messages.md §6, "Rules for the
@@ -6,7 +5,7 @@ import Foundation
 /// so the embed sees Plain's page as its parent (YouTube needs that Referer; TikTok refuses a
 /// direct load). The page makes no request of its own; the embed is never restyled, hidden or
 /// scripted. Its one script (`bridge`) runs in its own content world and only listens.
-/// Debug only until Messages is built (Messages phase 0 proofs).
+/// The post frame (`WebEngine.PostFrame`) and the Debug proofs load it.
 public struct EmbedHostPage: Sendable {
     /// The base URL the host page loads under.
     public static let baseURL = URL(string: "https://plainbrowser.com/")!
@@ -32,12 +31,14 @@ public struct EmbedHostPage: Sendable {
     /// a link whose player reports playing before the first tap. A screen may set it for a look
     /// at the other behavior (the TikTok variants driver).
     public var holdsMediaForTap: Bool
+    #if DEBUG
     /// The probe's world and handler (`probe`), Debug diagnostics only.
     public static let probeWorldName = "PlainEmbedProbe"
     public static let probeHandlerName = "plainEmbedProbe"
+    #endif
 
-    /// The host page for `link`, or nil for a platform without an embed in the proofs (X).
-    public init?(_ link: SocialLink) {
+    /// The host page for `link`. Every recognized platform has one.
+    public init(_ link: SocialLink) {
         self.link = link
         switch link.platform {
         case .instagram:
@@ -63,13 +64,30 @@ public struct EmbedHostPage: Sendable {
             measuresItself = false
             holdsMediaForTap = true
         case .x:
-            return nil
+            // The frame `widgets.js` itself makes for a post, loaded directly: no script of X's
+            // runs in Plain's page. `dnt`: X's own "do not use this view to tailor ads".
+            embedURL = URL(string: "https://platform.twitter.com/embed/Tweet.html?id=\(link.id)&dnt=true")!
+            embedOrigin = "https://platform.twitter.com"
+            // A post with a picture, until its resize message says.
+            aspectRatio = 0.8
+            measuresItself = true
+            holdsMediaForTap = true
         }
     }
 
-    /// The page's HTML. `dark`: the black ground for video, else paper.
-    public func html(dark: Bool) -> String {
-        let ground = dark ? "#000000" : "#FFF6E6"
+    /// The iframe's address: X's embed takes its light or dark look from the address.
+    func source(dark: Bool) -> String {
+        link.platform == .x ? embedURL.absoluteString + "&theme=\(dark ? "dark" : "light")" : embedURL.absoluteString
+    }
+
+    /// The page's HTML. `dark`: the black ground for video, else paper. `framed` (the post
+    /// frame): the ground is the frame's own, seen through the page, and an embed that does not
+    /// size itself (a player) fills the page instead of keeping its ratio at full width, so the
+    /// whole player and its controls are on screen without a scroll.
+    public func html(dark: Bool, framed: Bool = false) -> String {
+        let ground = framed ? "transparent" : dark ? "#000000" : "#FFF6E6"
+        let size = framed && !measuresItself
+            ? "height:100vh;" : "aspect-ratio:\(String(format: "%.4f", aspectRatio));"
         // The iframe may use autoplay (after the user's tap), encrypted media, picture in picture
         // and full screen; never the camera, microphone or location.
         return """
@@ -79,9 +97,9 @@ public struct EmbedHostPage: Sendable {
         <meta name="referrer" content="strict-origin-when-cross-origin">
         <style>
         html,body{margin:0;padding:0;background:\(ground);}
-        #embed{display:block;border:0;width:100%;aspect-ratio:\(String(format: "%.4f", aspectRatio));}
+        #embed{display:block;border:0;width:100%;\(size)}
         </style></head>
-        <body><iframe id="embed" src="\(Self.escapeHTML(embedURL.absoluteString))" \
+        <body><iframe id="embed" src="\(Self.escapeHTML(source(dark: dark)))" \
         allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen \
         referrerpolicy="strict-origin-when-cross-origin" title="\(Self.escapeHTML(link.platform.displayName))"></iframe></body></html>
         """
@@ -127,6 +145,14 @@ public struct EmbedHostPage: Sendable {
               frame.style.aspectRatio = "auto";
               frame.style.height = height + "px";
               send({kind: "measure", height: height, ms: performance.now()});
+            } else if (platform === "x" && data["twttr.embed"] && typeof data["twttr.embed"] === "object"
+                && data["twttr.embed"].method === "twttr.private.resize" && Array.isArray(data["twttr.embed"].params)
+                && data["twttr.embed"].params[0] && typeof data["twttr.embed"].params[0].height === "number") {
+              // X's embed tells its height as `widgets.js` would hear it.
+              const height = clampHeight(data["twttr.embed"].params[0].height);
+              frame.style.aspectRatio = "auto";
+              frame.style.height = height + "px";
+              send({kind: "measure", height: height, ms: performance.now()});
             } else if (platform === "tiktok" && data["x-tiktok-player"] === true && typeof data.type === "string") {
               // TikTok's embed player messages (developers.tiktok.com/doc/embed-player): ready,
               // state, error, and what tells a video that runs without sound (mute, volume) or
@@ -158,6 +184,7 @@ public struct EmbedHostPage: Sendable {
         """
     }
 
+    #if DEBUG
     /// A listener for a look at what an embed does (Debug diagnostics, off unless a proof asks:
     /// `-PlainProofEmbedDiagnostics`; never part of a pass). It runs in every frame, in a content
     /// world of its own, and only listens: it shares the page's document but none of its script,
@@ -224,6 +251,7 @@ public struct EmbedHostPage: Sendable {
         })();
         """
     }
+    #endif
 
     static func escapeHTML(_ text: String) -> String {
         var out = ""
@@ -253,7 +281,7 @@ public struct EmbedHostPage: Sendable {
 public enum EmbedMessage: Equatable, Sendable {
     /// The iframe finished loading, `ms` after the host page started.
     case frameLoad(ms: Double)
-    /// Instagram's `MEASURE`: the embed's height, clamped to 200...4000.
+    /// Instagram's `MEASURE` or X's resize: the embed's height, clamped to 200...4000.
     case measure(height: Double, ms: Double)
     /// A player's state or error (TikTok, YouTube). YouTube states: -1 unstarted, 0 ended,
     /// 1 playing, 2 paused, 3 buffering, 5 cued; TikTok: -1 init, 0 ended, 1 playing, 2 paused,
@@ -301,4 +329,3 @@ public enum EmbedMessage: Equatable, Sendable {
         }
     }
 }
-#endif

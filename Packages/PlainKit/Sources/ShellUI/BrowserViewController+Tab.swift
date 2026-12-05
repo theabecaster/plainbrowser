@@ -330,6 +330,7 @@ extension BrowserViewController {
             self.archiveIdleTabs()
             self.startMessagesIfNeeded()
             #if DEBUG
+            self.startPostFrameIfRequested()
             self.startProofsIfRequested()
             self.startDesignIfRequested()
             self.startPassportIfRequested()
@@ -1212,8 +1213,11 @@ struct TabSnapshot: Equatable {
     var darkPagesDocument: String?
     /// The status area's ground over a page converted in place (`Tab.statusGround`).
     var statusGround: UIColor?
+    /// The tab's page is its post frame (`Tab.showsPostFrame`).
+    var showsPostFrame: Bool
 
     init(_ tab: Tab) {
+        showsPostFrame = tab.showsPostFrame
         url = tab.url
         title = tab.title
         isLoading = tab.isLoading

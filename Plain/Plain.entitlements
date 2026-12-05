@@ -32,9 +32,9 @@
 	<key>aps-environment</key>
 	<string>development</string>
 	<!-- Messages (docs/messages-auth.md §3, §4, §7.1). Sign in with Apple for the Passport.
-	     Associated domains: passkeys on Plain's own relying party, and Passport links
-	     (/@handle) opening Plain (iOS ignores universal links for a default
-	     browser, so there the link opens Plain only through the page's button). The Keychain group is shared with the
+	     Associated domains: passkeys on Plain's own relying party. No applinks: iOS ignores
+	     universal links for a default browser, so Passport links (/@handle) arrive as pages
+	     Plain is asked to open, and Plain recognises them itself. The Keychain group is shared with the
 	     Messages extensions (project.yml, PLAIN_KEYCHAIN_GROUP). -->
 	<key>com.apple.developer.applesignin</key>
 	<array>
@@ -43,7 +43,6 @@
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>webcredentials:plainbrowser.com</string>
-		<string>applinks:plainbrowser.com</string>
 	</array>
 	<key>keychain-access-groups</key>
 	<array>

@@ -172,7 +172,15 @@ public final class AppLinkCenter {
                 arrivals[id]?.tabBrowser = browser
                 arrivals[id]?.isLate = true
             case .load(let id):
-                arrivals.removeValue(forKey: id)?.tab?.resolveAppHold(opened: false)
+                guard let arrival = arrivals.removeValue(forKey: id), let tab = arrival.tab else { continue }
+                if let made = arrival.tabBrowser, isConnected(made) {
+                    tab.resolveAppHold(opened: false)
+                } else if tab.isHeldForApp, let browser = browser(for: arrival) {
+                    // The window that showed the unloaded tab closed: the link, still waited
+                    // for, loads in the window the user is in.
+                    tab.endAppHandoff()
+                    browser.showArrival(arrival.url, offersRedirects: true)
+                }
             case .close(let id):
                 guard let arrival = arrivals.removeValue(forKey: id), let tab = arrival.tab,
                       tab.resolveAppHold(opened: true) == .closes else { continue }
@@ -186,10 +194,12 @@ public final class AppLinkCenter {
     /// (a closed scene keeps its views, so the scene itself is asked). Nil with no window left:
     /// the link is dropped, as a link to an app with no scene is.
     private func browser(for arrival: Arrival) -> BrowserViewController? {
-        [arrival.browser, activeBrowser].compactMap { $0 }.first { browser in
-            guard let scene = browser.viewIfLoaded?.window?.windowScene else { return false }
-            return scene.activationState != .unattached
-        }
+        [arrival.browser, activeBrowser].compactMap { $0 }.first(where: isConnected)
+    }
+
+    private func isConnected(_ browser: BrowserViewController) -> Bool {
+        guard let scene = browser.viewIfLoaded?.window?.windowScene else { return false }
+        return scene.activationState != .unattached
     }
 
     // MARK: The tab before

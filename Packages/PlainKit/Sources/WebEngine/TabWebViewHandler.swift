@@ -65,6 +65,8 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             )
             return
         case .inPage:
+            // A main-frame `blob:` or `about:` document is a navigation too (`navigationCount`).
+            if isMainFrame { tab.navigationCount &+= 1 }
             decisionHandler(.allow, preferences)
             return
         case .web:

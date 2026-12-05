@@ -1,0 +1,570 @@
+import BrowserCore
+import Foundation
+@testable import Soundtrack
+import Testing
+
+/// The haptic companion's decisions (docs/research/intro-haptics.md §2 to §4): when the engine
+/// runs, what is handed to it and when, the one level, the endings, and what never happens.
+@Suite struct HapticCompanionRulesTests {
+    private typealias Command = HapticCompanionRules.Command
+    private typealias Wake = HapticCompanionRules.Wake
+
+    /// The rules with a clock: commands are kept in order, wakes fire when their time comes.
+    private struct Driver {
+        var rules = HapticCompanionRules()
+        var now = 100.0
+        var commands: [Command] = []
+        var wakes: [(at: Double, wake: Wake)] = []
+
+        @discardableResult mutating func send(_ event: HapticCompanionRules.Event) -> [Command] {
+            let made = rules.handle(event, now: now)
+            var kept: [Command] = []
+            for command in made {
+                if case let .wake(wake, after) = command { wakes.append((now + after, wake)) } else { kept.append(command) }
+            }
+            commands += kept
+            return kept
+        }
+
+        @discardableResult mutating func send(_ event: SoundtrackEvent) -> [Command] { send(.soundtrack(event)) }
+
+        /// Fires every wake due by `seconds` from now, in time order, and moves the clock there.
+        @discardableResult mutating func advance(_ seconds: Double = 0) -> [Command] {
+            let end = now + seconds
+            let before = commands.count
+            while let index = wakes.indices.filter({ wakes[$0].at <= end }).min(by: { wakes[$0].at < wakes[$1].at }) {
+                let (at, wake) = wakes.remove(at: index)
+                now = max(now, at)
+                send(.wake(wake))
+            }
+            now = end
+            return Array(commands[before...])
+        }
+
+        var plays: [HapticSegment] {
+            commands.compactMap { if case let .play(segment) = $0 { segment } else { nil } }
+        }
+
+        var engineStarts: Int { commands.filter { if case .startEngine = $0 { true } else { false } }.count }
+        var engineStops: Int { commands.filter { $0 == .stopEngine }.count }
+    }
+
+    private let score: HapticScore
+    private let beat = 0.625
+
+    init() throws {
+        score = try HapticScore.load(from: #require(SoundtrackScore.directory))
+    }
+
+    private func timeline(_ generation: Int = 1, at seconds: Double = 100, latency: Double = 0) -> SoundtrackTimeline {
+        SoundtrackTimeline(
+            generation: generation, beatZeroHostTime: UInt64(HostClock.ticks(forSeconds: seconds)), bpm: 96, loopBeats: 32,
+            outputLatency: latency, hasAudio: true
+        )
+    }
+
+    /// A run on `scene` with the engine ready and its first pattern handed over.
+    private func live(_ scene: String = "inside", on: Bool = true, capable: Bool = true) -> Driver {
+        var driver = Driver()
+        driver.rules.score = score
+        driver.send(.begin)
+        driver.send(.capable(capable))
+        driver.send(.conditions(.init(on: on)))
+        driver.send(.started(timeline()))
+        driver.send(.scene(generation: 1, scene: scene, atBeat: 0))
+        if case let .starting(generation) = driver.rules.engine { driver.send(.engineStarted(generation: generation)) }
+        driver.advance()
+        return driver
+    }
+
+    // MARK: Starting
+
+    @Test func theEngineStartsWithTheMusicAndPlaysTheScene() {
+        var driver = Driver()
+        driver.rules.score = score
+        // Nothing before a run.
+        #expect(driver.send(.capable(true)) == [.available(true)])
+        #expect(driver.send(.begin) == [])
+        #expect(driver.send(.conditions(.init())) == [])
+        // The music's clock starts: so does the engine.
+        #expect(driver.send(.started(timeline())) == [.startEngine(generation: 1)])
+        #expect(driver.send(.scene(generation: 1, scene: "promise", atBeat: 0)) == [])
+        driver.now = 100.2
+        #expect(driver.send(.engineStarted(generation: 1)) == [])
+        let made = driver.advance()
+        #expect(made.count == 1)
+        let segment = driver.plays[0]
+        #expect(segment.kind == .scene && segment.scene == "promise" && segment.engineGeneration == 1)
+        // A late engine: the pattern is the scene's suffix, a lead from now. Nothing waits.
+        #expect(abs(segment.startHost - (100.2 + FixedChoices.introHapticsLead)) < 1e-9)
+        let first = segment.pattern.touches[0]
+        let heard = segment.startHost + first.time
+        let expected = score.bass.first { 100 + $0.beat * beat >= segment.startHost }!
+        #expect(abs(heard - (100 + expected.beat * beat)) < 1e-6)
+        #expect(segment.pattern.touches.allSatisfy { $0.time >= 0 })
+        // The whole felt life in one pattern: 40 s from the scene's beat, under 100 touches.
+        #expect(segment.pattern.touches.count < 100)
+        #expect(segment.startHost + segment.pattern.touches.last!.time < 140)
+    }
+
+    @Test func noTapticEngineMeansNothingIsMade() {
+        var driver = live(capable: false)
+        #expect(driver.engineStarts == 0)
+        #expect(driver.plays.isEmpty)
+        #expect(!driver.rules.isAvailable)
+        #expect(driver.commands.contains(.available(false)))
+        driver.send(.scene(generation: 1, scene: "icon", atBeat: 8))
+        #expect(driver.advance().isEmpty)
+    }
+
+    @Test func aMissingScoreMeansNothingIsMade() {
+        var driver = Driver()
+        driver.send(.begin)
+        driver.send(.capable(true))
+        driver.send(.started(timeline()))
+        #expect(driver.engineStarts == 0)
+        #expect(!driver.rules.isAvailable)
+    }
+
+    @Test func theGlyphOffAtTheStartNeverStartsTheEngine() {
+        var driver = live(on: false)
+        #expect(driver.engineStarts == 0)
+        // Still available: the glyph shows, in its off state.
+        #expect(driver.rules.isAvailable)
+        // Turned on mid-scene: the engine starts and the scene's age counts from there.
+        driver.now = 130
+        #expect(driver.send(.conditions(.init(on: true))) == [.startEngine(generation: 1)])
+        driver.send(.engineStarted(generation: 1))
+        driver.advance()
+        let segment = driver.plays[0]
+        #expect(abs(segment.startHost - 130.025) < 1e-9)
+        // 40 s from the turn-on, not from the scene's start (which would leave 10 s of thin).
+        let last = segment.startHost + segment.pattern.touches.last!.time
+        #expect(last > 165 && last < 170.1)
+        #expect(segment.pattern.touches.filter { $0.time < 20 }.count > 40)
+    }
+
+    // MARK: One pattern at a time
+
+    @Test func aSceneAndItsFigureMakeOnePattern() {
+        var driver = live("promise")
+        driver.now = 103
+        let nowBeat = 3 / beat
+        let target = (nowBeat * 2).rounded(.up) / 2 + 0.5
+        driver.send(.scene(generation: 1, scene: "inside", atBeat: target))
+        driver.send(.oneShot(generation: 1, id: 1, clip: "step-1", atBeat: target, hostTime: 0))
+        let made = driver.advance()
+        #expect(made.count == 1)
+        let segment = driver.plays[1]
+        #expect(segment.scene == "inside")
+        #expect(segment.revision == driver.plays[0].revision + 1)
+        #expect(abs(segment.startHost - 103.025) < 1e-9)
+        // The four taps, rising, on the figure's onsets.
+        let taps = segment.pattern.touches.filter { $0.intensity == FixedChoices.introHapticsStingerIntensity && $0.duration == 0 }
+        #expect(zip(taps.prefix(4).map(\.sharpness), [0.35, 0.45, 0.55, 0.65]).allSatisfy { abs($0 - $1) < 1e-9 })
+        #expect(abs(segment.startHost + taps[0].time - (100 + target * beat)) < 1e-6)
+        // What is left of the outgoing scene (bass alone) comes first; the cross-stick only after.
+        let swap = 100 + target * beat - segment.startHost
+        #expect(segment.pattern.touches.filter { $0.time < swap }.allSatisfy { $0.duration > 0 })
+        #expect(segment.pattern.touches.contains { $0.time > swap && $0.duration == 0 && $0.sharpness == FixedChoices.introHapticsRhythmSharpness })
+    }
+
+    @Test func everyDecisionStartsALeadFromNowAndNothingIsMoved() {
+        var driver = live()
+        var expected = [driver.plays[0].startHost]
+        // Decisions at every moment of a lead window: each is one new pattern from its own now.
+        for step in 0..<12 {
+            driver.now = 105 + Double(step) * 0.004
+            driver.send(.scene(generation: 1, scene: step % 2 == 0 ? "icon" : "blocking", atBeat: 9 + Double(step) * 0.5))
+            driver.advance()
+            expected.append(driver.now + FixedChoices.introHapticsLead)
+        }
+        #expect(driver.plays.count == 13)
+        #expect(zip(driver.plays.map(\.startHost), expected).allSatisfy { abs($0 - $1) < 1e-9 })
+        #expect(driver.plays.map(\.revision) == Array(driver.plays[0].revision..<driver.plays[0].revision + 13))
+        // The engine was never stopped or restarted for it, and no pattern was stopped early.
+        #expect(driver.engineStarts == 1)
+        #expect(!driver.commands.contains(.stopPlayer))
+    }
+
+    @Test func theGapHoldsAcrossASwapOfPatterns() {
+        var driver = live("inside")
+        // A decision just after a touch was handed over: the next pattern's first touch keeps
+        // its distance from it.
+        let first = driver.plays[0]
+        let touch = first.pattern.touches[3]
+        driver.now = first.startHost + touch.time + 0.01 - FixedChoices.introHapticsLead
+        driver.send(.latency(generation: 1, seconds: 0))
+        driver.advance()
+        let second = driver.plays[1]
+        let next = second.startHost + second.pattern.touches[0].time
+        #expect(next - (first.startHost + touch.time) >= max(FixedChoices.introHapticsMinimumGap, touch.duration) - 1e-6)
+    }
+
+    @Test func aCancelledFigureIsRebuiltWithoutItsTaps() {
+        var driver = live()
+        driver.now = 104
+        driver.send(.scene(generation: 1, scene: "icon", atBeat: 7))
+        driver.send(.oneShot(generation: 1, id: 5, clip: "step-2", atBeat: 7, hostTime: 0))
+        driver.advance()
+        func taps(_ segment: HapticSegment) -> Int { segment.pattern.touches.filter { $0.intensity == FixedChoices.introHapticsStingerIntensity && $0.duration == 0 }.count }
+        #expect(taps(driver.plays[1]) == 4)
+        driver.now = 104.1
+        // Another id: nothing to do.
+        #expect(driver.send(.cancelled(generation: 1, ids: [9])) == [])
+        #expect(driver.advance().isEmpty)
+        driver.send(.cancelled(generation: 1, ids: [5]))
+        driver.advance()
+        #expect(driver.plays.count == 3)
+        #expect(taps(driver.plays[2]) == 0)
+    }
+
+    @Test func aHeldSceneIsOnePatternThatThinsAndEnds() {
+        let driver = live("browseForMe")
+        let segment = driver.plays[0]
+        let full = segment.pattern.touches.filter { segment.startHost + $0.time < 120 }
+        let thin = segment.pattern.touches.filter { segment.startHost + $0.time >= 120 }
+        #expect(full.count >= 42)
+        #expect(thin.count <= 8 && !thin.isEmpty)
+        #expect(thin.allSatisfy { $0.duration > 0 })
+        #expect(segment.startHost + segment.pattern.touches.last!.time < 140)
+        // Nothing wakes it later: after 40 s it rests until the next scene.
+        #expect(driver.wakes.isEmpty)
+    }
+
+    @Test func typingAHandleIsStill() {
+        var driver = live("messages")
+        driver.now = 105
+        driver.send(.scene(generation: 1, scene: "passportHandle", atBeat: 9))
+        driver.advance()
+        // The scene before it plays out to the swap; nothing after.
+        let handle = driver.plays[1]
+        #expect(handle.pattern.touches.allSatisfy { handle.startHost + $0.time < 100 + 9 * beat })
+        driver.now = 107
+        driver.send(.scene(generation: 1, scene: "passportHandle", atBeat: 12))
+        // Back to the print: felt again, with a fresh age.
+        driver.now = 110
+        driver.send(.scene(generation: 1, scene: "passportPrint", atBeat: 16.5))
+        driver.advance()
+        let print = driver.plays.last!
+        #expect(print.scene == "passportPrint")
+        #expect(print.pattern.touches.count > 40)
+        #expect(print.pattern.touches.allSatisfy { print.startHost + $0.time >= 100 + 16.5 * beat - 1e-6 })
+    }
+
+    @Test func theRoutesLatencyMovesTheTouchesToTheSoundHeard() {
+        var driver = Driver()
+        driver.rules.score = score
+        driver.send(.begin)
+        driver.send(.capable(true))
+        driver.send(.started(timeline(latency: 0.15)))
+        driver.send(.scene(generation: 1, scene: "promise", atBeat: 0))
+        driver.send(.engineStarted(generation: 1))
+        driver.advance()
+        let segment = driver.plays[0]
+        // The first bass note is heard 150 ms after it is rendered: the pluck lands there.
+        #expect(abs(segment.startHost + segment.pattern.touches[0].time - (100 + score.bass[0].beat * beat + 0.15)) < 1e-6)
+        #expect(abs(HapticCompanionRules.beat(heardAt: HapticCompanionRules.heardSeconds(ofBeat: 7.25, in: timeline(latency: 0.15)), in: timeline(latency: 0.15)) - 7.25) < 1e-6)
+        // AirPods connect mid-run: rebuilt for the new latency.
+        driver.now = 102
+        driver.send(.latency(generation: 1, seconds: 0.2))
+        driver.advance()
+        let moved = driver.plays[1]
+        let touch = moved.startHost + moved.pattern.touches[0].time - 100 - 0.2
+        #expect(score.bass.contains { abs($0.beat * beat - touch) < 1e-6 })
+    }
+
+    // MARK: The level
+
+    @Test func aUIHapticQuietsTheMusicBriefly() {
+        var driver = live()
+        driver.now = 101
+        #expect(driver.send(.uiHaptic(at: 100.998)) == [.mute(true)])
+        #expect(driver.rules.muted)
+        // Another one extends it.
+        driver.now = 101.1
+        #expect(driver.send(.uiHaptic(at: 101.1)) == [])
+        #expect(driver.advance(0.15) == [])
+        #expect(driver.advance(0.04) == [.mute(false)])
+        #expect(abs(driver.now - 101.29) < 1e-9)
+        #expect(!driver.rules.muted)
+    }
+
+    @Test func aPatternMadeDuringADuckStartsMuted() {
+        var driver = live("promise")
+        driver.now = 103
+        driver.send(.uiHaptic(at: 103))
+        driver.send(.scene(generation: 1, scene: "inside", atBeat: 5.5))
+        driver.send(.oneShot(generation: 1, id: 1, clip: "step-1", atBeat: 5.5, hostTime: 0))
+        let made = driver.advance()
+        // The level was set before the pattern was handed over, and is still set.
+        #expect(driver.commands.firstIndex(of: .mute(true))! < driver.commands.firstIndex(of: made[0])!)
+        #expect(driver.rules.muted)
+        #expect(driver.advance(0.2) == [.mute(false)])
+    }
+
+    @Test func holdsStack() {
+        var driver = live()
+        #expect(driver.send(.ducked(generation: 1, true)) == [.mute(true)])
+        driver.send(.uiHaptic(at: 100))
+        // The duck passes; Plain is still inactive.
+        #expect(driver.advance(0.3) == [])
+        #expect(driver.send(.conditions(.init(sheet: true))) == [])
+        #expect(driver.send(.ducked(generation: 1, false)) == [])
+        #expect(driver.send(.conditions(.init(keyboard: true))) == [])
+        #expect(driver.send(.conditions(.init())) == [.mute(false)])
+        // The pattern kept its place through all of it: nothing was stopped or rebuilt.
+        #expect(driver.plays.count == 1)
+        #expect(!driver.commands.contains(.stopPlayer))
+    }
+
+    // MARK: The glyph and the device
+
+    @Test func theGlyphOffStopsThePatternAndKeepsTheEngine() {
+        var driver = live()
+        #expect(driver.send(.conditions(.init(on: false))) == [.stopPlayer])
+        // Nothing more is scheduled while it is off.
+        driver.now = 104
+        driver.send(.scene(generation: 1, scene: "icon", atBeat: 7))
+        #expect(driver.advance().isEmpty)
+        // Ten taps in two seconds: one engine, a consistent end.
+        for tap in 0..<10 {
+            driver.now = 105 + Double(tap) * 0.2
+            driver.send(.conditions(.init(on: tap % 2 == 0)))
+            driver.advance()
+        }
+        #expect(driver.engineStarts == 1 && driver.engineStops == 0)
+        #expect(driver.commands.last == .stopPlayer)
+        driver.send(.conditions(.init(on: true)))
+        driver.advance()
+        #expect(driver.plays.last!.scene == "icon")
+        #expect(abs(driver.plays.last!.startHost - (driver.now + 0.025)) < 1e-9)
+    }
+
+    @Test func lowPowerAndHeatStopTheEngineUntilTheyPass() {
+        for condition in [HapticCompanionRules.Conditions(lowPower: true), .init(hot: true)] {
+            var driver = live()
+            #expect(driver.send(.conditions(condition)) == [.stopPlayer, .stopEngine])
+            #expect(driver.rules.engine == .off)
+            driver.now = 110
+            // Back: a new engine, and the scene from where the music is, its age kept.
+            #expect(driver.send(.conditions(.init())) == [.startEngine(generation: 2)])
+            driver.send(.engineStarted(generation: 2))
+            driver.advance()
+            let segment = driver.plays.last!
+            #expect(segment.engineGeneration == 2)
+            #expect(segment.startHost + segment.pattern.touches.last!.time < 140)
+        }
+    }
+
+    @Test func staleGenerationsDoNothing() {
+        var driver = live()
+        let before = driver.commands.count
+        // An old transport's events.
+        driver.send(.scene(generation: 0, scene: "icon", atBeat: 4))
+        driver.send(.oneShot(generation: 0, id: 1, clip: "step-1", atBeat: 4, hostTime: 0))
+        driver.send(.cancelled(generation: 0, ids: [1]))
+        driver.send(.ducked(generation: 0, true))
+        driver.send(.latency(generation: 0, seconds: 0.3))
+        driver.send(.ending(generation: 0, .fade))
+        driver.send(.stopped(generation: 0, reason: .ended))
+        // An old engine's reports.
+        driver.send(.engineStarted(generation: 0))
+        driver.send(.engineFailed(generation: 7))
+        driver.send(.engineStopped(generation: 7))
+        driver.advance()
+        #expect(driver.commands.count == before)
+        #expect(driver.rules.phase == .live && driver.rules.engine == .ready(1))
+    }
+
+    @Test func theEngineRecoversOnceThenTheRunGoesWithout() {
+        var driver = live()
+        // The system stopped it (or reset the haptic server): one restart, from where the music is.
+        #expect(driver.send(.engineStopped(generation: 1)) == [.stopPlayer, .stopEngine, .startEngine(generation: 2)])
+        driver.send(.engineStarted(generation: 2))
+        driver.advance()
+        #expect(driver.plays.count == 2)
+        #expect(driver.rules.isAvailable)
+        // Again: off for the run, and the glyph goes.
+        #expect(driver.send(.engineStopped(generation: 2)) == [.stopPlayer, .stopEngine, .available(false)])
+        driver.send(.scene(generation: 1, scene: "icon", atBeat: 9))
+        #expect(driver.advance().isEmpty)
+        // The next run starts clean.
+        #expect(driver.send(.begin) == [.available(true)])
+        #expect(driver.send(.started(timeline(2, at: 200))) == [.startEngine(generation: 3)])
+    }
+
+    @Test func anEngineThatCannotStartOrPlayIsOffForTheRun() {
+        var driver = Driver()
+        driver.rules.score = score
+        driver.send(.begin)
+        driver.send(.capable(true))
+        driver.send(.started(timeline()))
+        #expect(driver.send(.engineFailed(generation: 1)) == [.stopPlayer, .stopEngine, .available(false)])
+        #expect(driver.send(.scene(generation: 1, scene: "inside", atBeat: 0)) == [])
+        #expect(driver.advance().isEmpty)
+        #expect(driver.engineStarts == 1)
+    }
+
+    // MARK: The transport
+
+    @Test func aStoppedTransportReleasesTheEngineAndANewOneStartsFresh() {
+        var driver = live()
+        // The background, a call: the music's clock stops.
+        #expect(driver.send(.stopped(generation: 1, reason: .inactive)) == [.stopPlayer, .stopEngine])
+        #expect(driver.rules.phase == .live)
+        // Back: a new timeline from bar 1, a new engine, a fresh age.
+        driver.now = 150
+        #expect(driver.send(.started(timeline(2, at: 150))) == [.startEngine(generation: 2)])
+        driver.send(.scene(generation: 2, scene: "inside", atBeat: 0))
+        driver.send(.engineStarted(generation: 2))
+        driver.advance()
+        let segment = driver.plays.last!
+        #expect(segment.pattern.touches.count > 50)
+        #expect(segment.startHost + segment.pattern.touches.last!.time > 185)
+    }
+
+    @Test func theUsersAudioOrAPagesSoundStopsItForTheRun() {
+        for reason in [SoundtrackStopReason.otherAudio, .pageAudio] {
+            var driver = live()
+            #expect(driver.send(.stopped(generation: 1, reason: reason)) == [.stopPlayer, .stopEngine])
+            // The soundtrack sends no new transport in this run: nothing more happens.
+            #expect(driver.advance(60).isEmpty)
+            #expect(driver.rules.engine == .off)
+        }
+    }
+
+    @Test func aRunThatEndsByItselfIsOver() {
+        var driver = live()
+        #expect(driver.send(.stopped(generation: 1, reason: .ended)) == [.stopPlayer, .stopEngine])
+        #expect(driver.rules.phase == .ended)
+        #expect(driver.send(.scene(generation: 1, scene: "icon", atBeat: 4)) == [])
+        #expect(driver.send(.uiHaptic(at: 100)) == [])
+        #expect(driver.advance(5).isEmpty)
+    }
+
+    @Test func aTransportNobodyAnnouncedIsANewRun() {
+        var driver = live()
+        driver.send(.end(.fade))
+        #expect(driver.rules.phase == .ended)
+        #expect(driver.send(.started(timeline(2, at: 300))) == [.startEngine(generation: 2)])
+        #expect(driver.rules.phase == .live)
+    }
+
+    // MARK: Endings
+
+    @Test func aFadeOrACutStopsAtOnce() {
+        for ending in [SoundtrackEnding.fade, .cut] {
+            var driver = live()
+            #expect(driver.send(.end(ending)) == [.stopPlayer, .stopEngine])
+            #expect(driver.rules.phase == .ended)
+            // Nothing schedules again, whatever still arrives from the soundtrack.
+            driver.send(.ending(generation: 1, ending))
+            driver.send(.scene(generation: 1, scene: "icon", atBeat: 4))
+            driver.send(.oneShot(generation: 1, id: 3, clip: "ending", atBeat: 6, hostTime: 0))
+            driver.send(.stopped(generation: 1, reason: .ended))
+            #expect(driver.advance(10).isEmpty)
+        }
+    }
+
+    @Test func aResolvePlaysOnePluckOnTheChordThenReleases() {
+        var driver = live()
+        driver.now = 110
+        // The scene's pattern stops at once.
+        #expect(driver.send(.end(.resolve)) == [.stopPlayer])
+        #expect(driver.rules.phase == .resolving)
+        // The soundtrack says the same: nothing twice.
+        #expect(driver.send(.ending(generation: 1, .resolve)) == [])
+        driver.now = 110.01
+        // The ending clip is scheduled for the next eighth; its chord is a beat later.
+        let clipBeat = 16.5
+        let made = driver.send(.oneShot(generation: 1, id: 9, clip: "ending", atBeat: clipBeat, hostTime: 0))
+        #expect(made.count == 1)
+        let pluck = driver.plays.last!
+        #expect(pluck.kind == .ending)
+        #expect(pluck.pattern.touches == [.init(time: 0, intensity: 0.38, sharpness: 0.10, duration: 0.20, decay: 0.8)])
+        #expect(abs(pluck.startHost - (100 + (clipBeat + 1) * beat)) < 1e-6)
+        // At least a beat after the tap, so clear of Let's Go's success.
+        #expect(pluck.startHost - 110 >= beat)
+        // A slide's figure arriving now is not felt.
+        #expect(driver.send(.oneShot(generation: 1, id: 10, clip: "step-1", atBeat: 17, hostTime: 0)) == [])
+        // The 0.5 s wait does nothing once the clip came.
+        #expect(driver.advance(0.6).isEmpty)
+        // Released when the pluck has died away, well inside 1.5 s of the tap.
+        let rest = driver.advance(1)
+        #expect(rest == [.stopPlayer, .stopEngine])
+        #expect(driver.now - 110 <= 1.61)
+        #expect(pluck.startHost + 0.2 + FixedChoices.introHapticsLead - 110 < 1.5)
+        #expect(driver.rules.phase == .ended)
+        // The soundtrack's own stop, seconds later, changes nothing.
+        #expect(driver.send(.stopped(generation: 1, reason: .ended)) == [])
+    }
+
+    @Test func aResolveWithNoEndingClipJustEnds() {
+        var driver = live()
+        driver.send(.end(.resolve))
+        #expect(driver.advance(0.49).isEmpty)
+        #expect(driver.advance(0.02) == [.stopPlayer, .stopEngine])
+        #expect(driver.rules.phase == .ended)
+    }
+
+    @Test func aCutRetiresThePluck() {
+        var driver = live()
+        driver.send(.end(.resolve))
+        driver.send(.oneShot(generation: 1, id: 9, clip: "ending", atBeat: 4, hostTime: 0))
+        // A second resolve or a fade does not change an ending; a cut does.
+        #expect(driver.send(.end(.fade)) == [])
+        #expect(driver.send(.end(.cut)) == [.stopPlayer, .stopEngine])
+        #expect(driver.rules.phase == .ended)
+        #expect(driver.advance(3).isEmpty)
+
+        // The soundtrack cancelling the ending's clip does the same.
+        var other = live()
+        other.send(.end(.resolve))
+        other.send(.oneShot(generation: 1, id: 9, clip: "ending", atBeat: 4, hostTime: 0))
+        #expect(other.send(.cancelled(generation: 1, ids: [9])) == [.stopPlayer, .stopEngine])
+        // And so does its transport stopping (a link arrived).
+        var third = live()
+        third.send(.end(.resolve))
+        #expect(third.send(.stopped(generation: 1, reason: .ended)) == [.stopPlayer, .stopEngine])
+        #expect(third.rules.phase == .ended)
+    }
+
+    @Test func aResolveWithTheGlyphOffOrNoEngineJustEnds() {
+        var off = live()
+        off.send(.conditions(.init(on: false)))
+        #expect(off.send(.end(.resolve)) == [.stopPlayer, .stopEngine])
+        #expect(off.rules.phase == .ended)
+        var none = live(capable: false)
+        #expect(none.send(.end(.resolve)) == [])
+        #expect(none.rules.phase == .ended)
+    }
+
+    @Test func theSoundtracksOwnEndingEndsARunThePresenterDidNot() {
+        var driver = live()
+        #expect(driver.send(.ending(generation: 1, .fade)) == [.stopPlayer, .stopEngine])
+        #expect(driver.rules.phase == .ended)
+    }
+
+    @Test func aNewRunCutsAnEndingStillPending() {
+        var driver = live()
+        driver.send(.end(.resolve))
+        driver.send(.oneShot(generation: 1, id: 9, clip: "ending", atBeat: 4, hostTime: 0))
+        #expect(driver.send(.begin) == [.stopPlayer, .stopEngine])
+        #expect(driver.rules.phase == .live)
+        // The old ending's wakes do nothing to the new run.
+        driver.send(.started(timeline(2, at: 100.5)))
+        driver.send(.engineStarted(generation: 2))
+        #expect(driver.advance(3).allSatisfy { if case .play = $0 { true } else { false } })
+        #expect(driver.rules.phase == .live && driver.rules.engine == .ready(2))
+    }
+
+    // MARK: Clocks
+
+    @Test func theTightestClockSampleWins() {
+        // (host before, engine, host after): the middle sample was read with no gap.
+        let offset = HapticClock.offset([(10, 55.2, 10.4), (11, 56.0001, 11.0002), (12, 57.3, 12.1)])
+        #expect(abs(offset! - (56.0001 - 11.0001)) < 1e-9)
+        #expect(HapticClock.offset([]) == nil)
+    }
+}

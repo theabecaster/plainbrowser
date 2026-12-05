@@ -174,6 +174,77 @@ public enum FixedChoices {
     /// VoiceOver speaks every step: no music under it (there is no mute to find first).
     public static let soundtrackSilentUnderVoiceOver = true
 
+    // MARK: Intro haptic music (docs/research/intro-haptics.md)
+
+    /// The intro's music is also felt: a haptic companion made from the soundtrack's own notes
+    /// (the owner's ask, 2026-12-04). It plays whenever the music's clock runs, Silent or not.
+    public static let introHapticsEnabled = true
+    /// On until the glyph turns it off: it is the point of these screens with the phone on
+    /// Silent, and the glyph that stops it is in view from the first step.
+    public static let introHapticsDefaultOn = true
+    /// The user-defaults key of the one remembered choice (onboarding, update intros, Passport).
+    public static let introHapticsOffKey = "PlainIntroHapticsOff"
+    /// A bass note is a short round pluck, never a buzz. A note held a beat or more gets the long
+    /// pluck; the short pickup notes between get the short one, which keeps the motor on under
+    /// `introHapticsMaxDuty`.
+    public static let introHapticsBassDuration: Double = 0.12
+    public static let introHapticsBassPickupDuration: Double = 0.08
+    /// Louder notes are felt a little more: intensity = base + span x velocity (0 to 1).
+    public static let introHapticsBassIntensity: (base: Double, span: Double) = (0.30, 0.12)
+    /// The bass line's contour, not its pitch: sharpness from `low` at D2 (MIDI 38) to `high` an
+    /// octave up.
+    public static let introHapticsBassSharpness: (low: Double, high: Double, lowPitch: Int, octave: Int) = (0.05, 0.30, 38, 12)
+    /// How fast a pluck dies away (Core Haptics' decay time, 0 to 1).
+    public static let introHapticsBassDecay: Double = 0.5
+    /// The brushes' cross-stick: light and crisp, clearly not the bass.
+    public static let introHapticsRhythmIntensity: (base: Double, span: Double) = (0.22, 0.10)
+    public static let introHapticsRhythmSharpness: Double = 0.60
+    /// The drum in score.json that is felt (not the shaker or the swirl: constant eighths buzz).
+    public static let introHapticsRhythmDrum = "sideStick"
+    /// A slide change's figure: four small taps rising in sharpness.
+    public static let introHapticsStingerIntensity: Double = 0.38
+    public static let introHapticsStingerSharpness: (first: Double, step: Double) = (0.35, 0.10)
+    public static let introHapticsStingerNotes = 4
+    /// One warm close on the ending's chord.
+    public static let introHapticsEnding: (duration: Double, intensity: Double, sharpness: Double, decay: Double) = (0.20, 0.38, 0.10, 0.8)
+    /// Lighter than the UI's light `tap` on the device (tuned by the owner's demo).
+    public static let introHapticsLoopIntensityCap: Double = 0.42
+    public static let introHapticsPeakIntensity: Double = 0.45
+    /// A pluck, never a buzz.
+    public static let introHapticsMaxContinuous: Double = 0.20
+    /// The motor is on for at most this share of any 20 s: felt as music, not as a phone that
+    /// keeps vibrating. A transient counts as `introHapticsTransientLength`.
+    public static let introHapticsMaxDuty: Double = 0.20
+    public static let introHapticsTransientLength: Double = 0.03
+    /// Two touches this close read as one, as in the UI. A touch also never starts while a pluck
+    /// still sounds, so two never stack into something stronger than either.
+    public static let introHapticsMinimumGap: TimeInterval = hapticMinimumGap
+    /// A held slide is felt in full this long, then thinned to one pluck a bar this long, then
+    /// not at all (HIG: a haptic that repeats becomes tiresome).
+    public static let introHapticsFullTime: Double = 20
+    public static let introHapticsThinTime: Double = 20
+    /// After a UI haptic the music is quiet this long: the UI haptic is felt alone, and the
+    /// music is back on its next note.
+    public static let introHapticsDuckHold: Double = 0.18
+    /// How long a resolve waits for the ending's clip to be scheduled before it just ends.
+    public static let introHapticsEndingWait: Double = 0.5
+    /// A new pattern starts this far ahead, so its first touch is never asked for the past.
+    public static let introHapticsLead: Double = 0.025
+    /// The design target for felt against heard (judged on the device).
+    public static let introHapticsSyncTarget: Double = 0.02
+    /// One recovery of the haptic engine per run; after that the intro matters more.
+    public static let introHapticsEngineRestarts = 1
+    /// The user asked the phone to save power: decorative haptics are the first thing to drop.
+    public static let introHapticsOffInLowPower = true
+    /// The same for a hot phone: off at `ProcessInfo.ThermalState.serious` and above.
+    public static let introHapticsOffAtSeriousThermal = true
+    /// iOS cannot tell an app the Silent switch's state (Apple QA1417), so the companion plays
+    /// along with the music instead of only when it is muted.
+    public static let introHapticsFollowSilentSwitch = false
+    /// Scenes with no companion though their bass plays: typing a handle (the keyboard has its
+    /// own key haptics, which Plain cannot observe).
+    public static let introHapticsQuietScenes: Set<String> = ["passportHandle"]
+
     /// The intro's default-browser step and the empty-tab "Set as Default Browser" card. On since
     /// Apple granted Plain the default-browser entitlement (`com.apple.developer.web-browser`,
     /// 2026-12-02): without it Plain could not be chosen as the default, so the prompts would have

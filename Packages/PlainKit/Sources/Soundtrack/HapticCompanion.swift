@@ -1,0 +1,270 @@
+import BrowserCore
+import Foundation
+import Observation
+import PerfSignposts
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// The intro's music, felt (docs/research/intro-haptics.md): a haptic companion made from the
+/// soundtrack's own notes. The bass is felt as short plucks, the cross-stick as light taps, each
+/// slide change's figure as four rising taps. It follows the soundtrack's clock, plays whenever
+/// that clock runs (Silent or not: iOS cannot tell an app the switch's state), and always steps
+/// aside for Plain's UI haptics.
+///
+/// Everything felt happens off the main thread (`HapticCompanionPlayer`); this is only the main
+/// actor's face of it: the glyph's two values and the calls a screen with music makes. A screen
+/// calls `begin` beside `Soundtrack.begin` and `end` beside `SoundtrackRun.end`.
+///
+/// Nothing here runs unless a screen with music shows: `shared` is made on first use.
+@MainActor
+@Observable
+public final class HapticCompanion {
+    public static let shared = HapticCompanion()
+
+    /// Off, running with a recorder instead of an engine (UI tests), on, or on with a log of
+    /// every engine call (the device proofs).
+    public enum Mode: Sendable, Equatable { case off, fake, live, liveLog }
+
+    /// Whether the companion can play on this screen now: the glyph shows only then. False with
+    /// no Taptic Engine, in Low Power Mode, on a hot phone, while the user's own audio or a
+    /// page's sound plays, after the engine failed, and outside a run.
+    public private(set) var isAvailable = false
+    /// The glyph's choice: one for onboarding, every update intro and Passport, remembered.
+    public private(set) var isOn: Bool
+    /// What the recorder or the engine did, one line each (`fake` and `liveLog` only).
+    @ObservationIgnored public var onLog: (@MainActor (String) -> Void)?
+
+    @ObservationIgnored private let mode: Mode
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let soundtrack: Soundtrack?
+    @ObservationIgnored private let backend: HapticBackend?
+    @ObservationIgnored private var messages: AsyncStream<HapticCompanionPlayer.Message>.Continuation?
+    @ObservationIgnored private var forwarder: Task<Void, Never>?
+    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+    @ObservationIgnored private var conditions = HapticCompanionRules.Conditions()
+    /// A run of music is on screen (between `begin` and `end`).
+    @ObservationIgnored private var isLive = false
+    /// The hardware, the score and the engine allow it (reported by the player).
+    @ObservationIgnored private var canPlay = false
+    @ObservationIgnored private var injected: Set<String> = []
+    /// The soundtrack's audibility: the user's own audio or a page's sound keeps the run still.
+    @ObservationIgnored var audibility = SoundtrackAudibility.off {
+        didSet { refresh() }
+    }
+
+    /// The app's companion: its mode read from the launch, following `Soundtrack.shared`.
+    public convenience init() {
+        let arguments = ProcessInfo.processInfo.arguments
+        self.init(mode: Self.launchMode(arguments: arguments), defaults: TestIsolation.defaults, soundtrack: .shared, backend: nil)
+        #if DEBUG
+        if let index = arguments.firstIndex(of: "-PlainIntroHapticsInject"), index + 1 < arguments.count {
+            injected = Set(arguments[index + 1].split(separator: ",").map(String.init))
+        }
+        #endif
+    }
+
+    /// - Parameters:
+    ///   - soundtrack: the music to follow. nil: the caller feeds `receive` and `audibility` (tests).
+    ///   - backend: nil: the recorder for `fake`, the Taptic Engine otherwise.
+    init(mode: Mode, defaults: UserDefaults, soundtrack: Soundtrack?, backend: HapticBackend?) {
+        self.mode = mode
+        self.defaults = defaults
+        self.soundtrack = soundtrack
+        self.backend = backend
+        isOn = Self.storedChoice(in: defaults)
+        conditions.on = isOn
+    }
+
+    isolated deinit {
+        // The player's loop ends with its stream; it stops and releases the engine.
+        messages?.finish()
+        forwarder?.cancel()
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    /// Off when `FixedChoices.introHapticsEnabled` is false and in isolated test runs, unless
+    /// `-PlainIntroHaptics fake` asks for the whole companion with a recorder in place of the
+    /// engine, or `-PlainIntroHaptics live-log` for the real engine with a log (device proofs).
+    public nonisolated static func launchMode(arguments: [String]) -> Mode {
+        guard FixedChoices.introHapticsEnabled else { return .off }
+        guard TestIsolation.mode(for: arguments) != .off else { return .live }
+        guard let index = arguments.firstIndex(of: "-PlainIntroHaptics"), index + 1 < arguments.count else { return .off }
+        switch arguments[index + 1] {
+        case "fake": return .fake
+        case "live-log": return .liveLog
+        default: return .off
+        }
+    }
+
+    static func storedChoice(in defaults: UserDefaults) -> Bool {
+        guard defaults.object(forKey: FixedChoices.introHapticsOffKey) != nil else { return FixedChoices.introHapticsDefaultOn }
+        return !defaults.bool(forKey: FixedChoices.introHapticsOffKey)
+    }
+
+    // MARK: The glyph
+
+    /// Flips the choice and remembers it. Off: what plays is muted and stopped at once. On: the
+    /// music is felt again from its next note.
+    public func toggle() {
+        setOn(!isOn)
+    }
+
+    public func setOn(_ on: Bool) {
+        guard on != isOn else { return }
+        isOn = on
+        defaults.set(!on, forKey: FixedChoices.introHapticsOffKey)
+        Signposts.signposter.emitEvent(Signposts.introHapticsToggle, "\(on ? "on" : "off", privacy: .public)")
+        conditions.on = on
+        sendConditions()
+    }
+
+    // MARK: A run of music
+
+    /// Finds out, off the main thread, whether this device can play, so the glyph is there with
+    /// the first slide. Call it once the first frame is on screen; `begin` does the same work.
+    public func prepare() {
+        send(.prepare)
+    }
+
+    /// A run of music begins: call it just before `Soundtrack.begin`.
+    public func begin() {
+        guard mode != .off else { return }
+        isLive = true
+        observeApp()
+        readConditions()
+        send(.event(.begin))
+        sendConditions()
+        refresh()
+    }
+
+    /// The run ended: call it beside `SoundtrackRun.end`, with the same ending. What plays stops
+    /// at once; after a resolve one pluck lands on the ending's chord. `.cut` also retires that.
+    public func end(_ ending: SoundtrackEnding) {
+        messages?.yield(.event(.end(ending)))
+        guard isLive else { return }
+        isLive = false
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
+        conditions.sheet = false
+        conditions.keyboard = false
+        refresh()
+    }
+
+    /// A UI haptic played: the music is quiet for a moment, so the UI haptic is felt alone.
+    /// (FeatureUI wires `Haptic.observe` to it; the UI haptic is never delayed for it.)
+    public func uiHapticPlayed() {
+        guard isLive || messages != nil else { return }
+        messages?.yield(.event(.uiHaptic(at: HostClock.seconds(forTicks: HostClock.now))))
+    }
+
+    /// A sheet of Plain's went up over the step, or came down: quiet while it is up.
+    public func setSheetUp(_ up: Bool) {
+        guard isLive, conditions.sheet != up else { return }
+        conditions.sheet = up
+        sendConditions()
+    }
+
+    // MARK: The player
+
+    /// An event of the soundtrack's (the forwarder's, and the tests').
+    func receive(_ event: SoundtrackEvent) {
+        send(.event(.soundtrack(event)))
+    }
+
+    /// Everything sent so far has been handled, and what that made the player report (tests).
+    func settle() async {
+        guard let messages else { return }
+        for _ in 0..<3 {
+            await withCheckedContinuation { messages.yield(.settled($0)) }
+            await Task.yield()
+        }
+    }
+
+    private func send(_ message: HapticCompanionPlayer.Message) {
+        guard mode != .off else { return }
+        continuation().yield(message)
+    }
+
+    /// The player, its message stream and the soundtrack's events, made on first use.
+    private func continuation() -> AsyncStream<HapticCompanionPlayer.Message>.Continuation {
+        if let messages { return messages }
+        let (stream, continuation) = AsyncStream.makeStream(of: HapticCompanionPlayer.Message.self)
+        messages = continuation
+        var log: (@Sendable (String) -> Void)?
+        if mode == .fake || mode == .liveLog {
+            log = { [weak self] line in
+                Task { @MainActor in self?.onLog?(line) }
+            }
+        }
+        let backend = backend ?? (mode == .fake ? HapticBackend.recording(HapticRecording(log: log)) : HapticBackend.engine(log: log))
+        let player = HapticCompanionPlayer(backend: backend, inbox: continuation) { [weak self] canPlay in
+            Task { @MainActor in
+                self?.canPlay = canPlay
+                self?.refresh()
+            }
+        }
+        Task.detached { await player.run(stream) }
+        if let soundtrack {
+            // Straight to the player's queue: the main thread is not in the music's path.
+            let events = soundtrack.events()
+            forwarder = Task.detached {
+                for await event in events { continuation.yield(.event(.soundtrack(event))) }
+            }
+            trackAudibility(of: soundtrack)
+        }
+        return continuation
+    }
+
+    private func trackAudibility(of soundtrack: Soundtrack) {
+        audibility = withObservationTracking {
+            soundtrack.audibility
+        } onChange: { [weak self, weak soundtrack] in
+            Task { @MainActor in
+                guard let self, let soundtrack else { return }
+                self.trackAudibility(of: soundtrack)
+            }
+        }
+    }
+
+    private func refresh() {
+        let silentForTheRun = audibility == .silent(.otherAudio) || audibility == .silent(.pageAudio)
+        let available = mode != .off && isLive && canPlay && !silentForTheRun
+            && !(FixedChoices.introHapticsOffInLowPower && conditions.lowPower)
+            && !(FixedChoices.introHapticsOffAtSeriousThermal && conditions.hot)
+        if available != isAvailable { isAvailable = available }
+    }
+
+    // MARK: What the device is doing
+
+    private func sendConditions() {
+        send(.event(.conditions(conditions)))
+        refresh()
+    }
+
+    private func readConditions() {
+        let process = ProcessInfo.processInfo
+        conditions.lowPower = process.isLowPowerModeEnabled || injected.contains("lowPower")
+        conditions.hot = process.thermalState == .serious || process.thermalState == .critical || injected.contains("serious")
+    }
+
+    private func observeApp() {
+        guard observers.isEmpty else { return }
+        func observe(_ name: Notification.Name, _ change: @escaping @MainActor (HapticCompanion) -> Void) {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    change(self)
+                    self.sendConditions()
+                }
+            })
+        }
+        observe(.NSProcessInfoPowerStateDidChange) { $0.readConditions() }
+        observe(ProcessInfo.thermalStateDidChangeNotification) { $0.readConditions() }
+        #if canImport(UIKit)
+        // The keyboard plays its own key haptics, which Plain cannot observe: quiet while it is up.
+        observe(UIResponder.keyboardWillShowNotification) { $0.conditions.keyboard = true }
+        observe(UIResponder.keyboardWillHideNotification) { $0.conditions.keyboard = false }
+        #endif
+    }
+}

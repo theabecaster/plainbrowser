@@ -149,7 +149,7 @@ Each entry: what was chosen, and why. Newest last.
   `$document` block without turning ad blocking off for the site (uBlock Origin's strict-blocking
   page offers Proceed and "don't warn me again"; Plain remembers per site without a checkbox).
   The error page says "Plain blocked this page: it's on a list of ad and tracker sites." with
-  Go Back (when the tab can) and Open Anyway. Open Anyway remembers the site (`SiteKey`: no
+  Go Back (to the page the blocked load left, or as Back) and Open Anyway. Open Anyway remembers the site (`SiteKey`: no
   `www.`, subdomains included; a private tab's choice is the private session's only) and loads the
   page; Site Settings shows "Open Blocked Pages", checked, to forget it.
   - **Mechanism: a pages list that is detached, not recompiled.** The tool moves every block rule

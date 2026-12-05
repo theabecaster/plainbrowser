@@ -810,12 +810,15 @@ extension BrowserViewController {
                     self?.session.blocker.openPageAnyway(host: host, isPrivate: isPrivate)
                     tab?.load(retry)
                 }
-                if tab.canGoBack {
+                // Go Back: to the page the blocked load left (still under the error page), else
+                // what Back does.
+                if tab.pageUnderFailedLoad != nil || canGoBack {
                     state.show(.init(
                         message: PageStateView.message(for: error), button: "Go Back",
-                        action: { [weak tab] in
+                        action: { [weak self, weak tab] in
                             Signposts.signposter.emitEvent(Signposts.pageStateAction, "go back")
-                            tab?.goBack()
+                            guard let tab else { return }
+                            if tab.pageUnderFailedLoad != nil { tab.leaveFailedLoad() } else { self?.performBack() }
                         },
                         secondary: ("Open Anyway", openAnyway)
                     ))

@@ -35,6 +35,15 @@ final class BlockedPageCaptureTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         shot("blocked-page")
 
+        // Go Back: Page A again, as it was.
+        app.buttons["pageState.button"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 5))
+        XCTAssertFalse(message.exists)
+
+        app.buttons["addressPill"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        field.typeText(server.address("/_meetups/r.php?click_id=1") + "\n")
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
         app.buttons["pageState.secondary"].tap()
         XCTAssertTrue(app.webViews.staticTexts["Ad Landing"].waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 1)

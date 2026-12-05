@@ -51,6 +51,12 @@ func TestEmailSignUpAndSignIn(t *testing.T) {
 	if len(sent) != 1 || !strings.HasSuffix(sent[0].Subject, "is your Plain code") {
 		t.Fatalf("mail %v", sent)
 	}
+	// The code leads the subject and the text, and the last line binds it to the web host.
+	code := codeInMail.FindString(sent[0].Subject)
+	if !strings.HasPrefix(sent[0].Text, "Your Plain code is "+code) || !strings.HasSuffix(sent[0].Text, "@plainbrowser.com #"+code+"\n") ||
+		!strings.Contains(sent[0].HTML, code) {
+		t.Fatalf("template %q", sent[0].Text)
+	}
 	if e.count(`SELECT count(*) FROM email_codes`) != 0 {
 		t.Fatal("a used code was kept")
 	}

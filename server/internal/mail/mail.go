@@ -22,6 +22,8 @@ type Message struct {
 	To      string
 	Subject string
 	Text    string
+	// HTML is the same message as simple HTML; empty sends text only.
+	HTML string
 }
 
 // Sender sends a message, or says why it could not.
@@ -69,7 +71,11 @@ func (r Resend) Send(ctx context.Context, m Message) error {
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
 	}
-	body, err := json.Marshal(map[string]any{"from": r.From, "to": []string{m.To}, "subject": m.Subject, "text": m.Text})
+	payload := map[string]any{"from": r.From, "to": []string{m.To}, "subject": m.Subject, "text": m.Text}
+	if m.HTML != "" {
+		payload["html"] = m.HTML
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}

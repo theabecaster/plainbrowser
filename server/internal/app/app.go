@@ -428,7 +428,8 @@ func (a *App) buildAuth() error {
 		Pool: a.Pool, Clock: deps.Clock, Log: deps.Log,
 		Cfg: auth.Config{Env: cfg.Env, AppleAudiences: cfg.AppleAudiences,
 			Passkey:      webauthn.Params{RPID: cfg.PasskeyRPID, Origin: cfg.PasskeyOrigin},
-			TombstoneKey: cfg.TombstoneKey, RateKey: cfg.RateKey, DevAuthSecret: cfg.DevAuthSecret},
+			TombstoneKey: cfg.TombstoneKey, RateKey: cfg.RateKey, DevAuthSecret: cfg.DevAuthSecret,
+			MailDomain: mailDomain(cfg)},
 		Keys: apple.NewKeyCache(deps.AppleKeys, deps.Clock.Now), Apple: deps.Apple,
 		Bucket: deps.Bucket, Hooks: deps.Hooks, Mail: deps.Mail,
 		Sleep: func(ctx context.Context, d time.Duration) {
@@ -502,4 +503,16 @@ func (a *App) buildAuth() error {
 	}})
 	a.deps = deps
 	return nil
+}
+
+// mailDomain is the host the sign-in email's code is bound to: the web
+// host when routing by host, else the environment's own.
+func mailDomain(cfg config.Config) string {
+	if cfg.WebHost != "" {
+		return cfg.WebHost
+	}
+	if cfg.Env == "dev" {
+		return "dev.plainbrowser.com"
+	}
+	return "plainbrowser.com"
 }

@@ -222,7 +222,7 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	}
 	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if err := s.mailer().Send(sendCtx, emailCodeMessage(email, code)); err != nil {
+	if err := s.mailer().Send(sendCtx, EmailCodeMessage(email, code, s.Cfg.MailDomain)); err != nil {
 		s.Log.Error("email code not sent", "err", err)
 		// The code cannot arrive: it goes, so a resend is not held back.
 		_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `DELETE FROM email_codes WHERE email = $1 AND created_at = $2`, email, now)
@@ -235,13 +235,26 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-func emailCodeMessage(email, code string) mail.Message {
-	return mail.Message{
-		To:      email,
-		Subject: code + " is your Plain code",
-		Text: "Your Plain sign-in code is " + code + ".\n\n" +
-			"It works for 10 minutes. If you didn't ask for it, you can ignore this email.\n",
+// EmailCodeMessage is the sign-in email (auth §4A): the code first, in the
+// subject and the first line, so iOS offers it above the keyboard; a short
+// body; and the domain-bound last line ("@plainbrowser.com #123456"), the
+// format iOS and browsers read to offer a code only on that domain. domain
+// empty leaves that line out.
+func EmailCodeMessage(to, code, domain string) mail.Message {
+	text := "Your Plain code is " + code + "\n\n" +
+		"Enter it in Plain to continue. It works for 10 minutes.\n\n" +
+		"If you didn't ask for this code, you can ignore this email. No one can sign in without it.\n"
+	html := `<!doctype html><html><body style="margin:0;padding:24px;background:#f6f4ef;font-family:-apple-system,Helvetica,Arial,sans-serif;color:#1c1b19">` +
+		`<p style="margin:0 0 16px;font-size:16px">Your Plain code is</p>` +
+		`<p style="margin:0 0 24px;font-size:34px;font-weight:700;letter-spacing:6px;font-family:Menlo,monospace">` + code + `</p>` +
+		`<p style="margin:0 0 16px;font-size:16px">Enter it in Plain to continue. It works for 10 minutes.</p>` +
+		`<p style="margin:0;font-size:14px;color:#6b6760">If you didn't ask for this code, you can ignore this email. No one can sign in without it.</p>`
+	if domain != "" {
+		text += "\n@" + domain + " #" + code + "\n"
+		html += `<p style="margin:24px 0 0;font-size:12px;color:#8a867e">@` + domain + ` #` + code + `</p>`
 	}
+	html += `</body></html>`
+	return mail.Message{To: to, Subject: code + " is your Plain code", Text: text, HTML: html}
 }
 
 type emailFinishRequest struct {

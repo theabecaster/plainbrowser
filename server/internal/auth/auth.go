@@ -42,6 +42,9 @@ type Config struct {
 	// DevAuthSecret enables POST /v1/auth/dev in the dev environment
 	// (dev.go). Empty: no such route.
 	DevAuthSecret string
+	// MailDomain is the web host the sign-in email binds its code to (the
+	// "@plainbrowser.com #123456" line). Empty: no such line.
+	MailDomain string
 }
 
 // Hooks are the parts of other specs that auth's transactions call. The

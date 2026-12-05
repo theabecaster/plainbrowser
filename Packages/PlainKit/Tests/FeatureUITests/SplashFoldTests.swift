@@ -4,6 +4,7 @@ import Testing
 @testable import BrowserCore
 @testable import FeatureUI
 import Soundtrack
+import simd
 
 /// The first-run launch's fold before the dive (docs/decisions.md, "Launch splash: the fold
 /// first"): its timing, its pictures and what is felt with it. The motion itself is checked in a
@@ -35,6 +36,43 @@ import Soundtrack
         let angles = SplashFold.angles
         #expect(angles.count == SplashFold.steps + 1 && angles.first == 0 && abs((angles.last ?? 0) - .pi) < 1e-12)
         #expect(SplashFold.shadowFrom < SplashFold.landTime / SplashFold.duration)
+    }
+
+    // MARK: The roll (Pteron's sticker peel, on the P's corner)
+
+    /// The shader's `bend`, in Swift: where a point of the corner goes.
+    private func bend(_ x: SIMD2<Float>, _ u: SplashFoldUniforms) -> SIMD3<Float> {
+        let d = SIMD2(u.peel.z, u.peel.w), p = u.curl.x, r = u.curl.y, phiMax = u.curl.z
+        let s = p - simd_dot(x - SIMD2(u.peel.x, u.peel.y), d)
+        guard s > 0 else { return SIMD3(x, 0) }
+        let phi = min(s / r, phiMax), e = s - r * phi
+        let along = r * sin(phi) + e * cos(phi)
+        let xy = x + d * (s - along)
+        return SIMD3(xy.x, xy.y, r * (1 - cos(phi)) + e * sin(phi))
+    }
+
+    @Test func theCornerStartsFlatAndLandsAsTheFold() {
+        let layout = SplashLayout(size: CGSize(width: 402, height: 874), scale: 3)
+        let g = StemGeometry()
+        // A point of the corner, past the crease, and its mirror over the crease (the flap's).
+        let q = CGPoint(x: g.creasePoint.x + g.normal.x * 40 + g.axis.x * 60, y: g.creasePoint.y + g.normal.y * 40 + g.axis.y * 60)
+        let m = CGPoint(x: g.creasePoint.x - g.normal.x * 40 + g.axis.x * 60, y: g.creasePoint.y - g.normal.y * 40 + g.axis.y * 60)
+        func screen(_ c: CGPoint) -> SIMD2<Float> {
+            let p = SplashLayout.point(c, from: layout.markRect.origin)
+            return SIMD2(Float(p.x), Float(p.y))
+        }
+        let start = bend(screen(q), SplashFold.uniforms(at: 0, layout: layout))
+        #expect(start == SIMD3(screen(q), 0))
+        let end = bend(screen(q), SplashFold.uniforms(at: SplashFold.duration, layout: layout))
+        #expect(simd_distance(SIMD2(end.x, end.y), screen(m)) < 0.3)
+        #expect(end.z < 0.2)
+        // Midway it is up off the ring, toward the viewer.
+        let tip = CGPoint(x: g.creasePoint.x + g.normal.x * 70, y: g.creasePoint.y + g.normal.y * 70)
+        #expect(bend(screen(tip), SplashFold.uniforms(at: SplashFold.duration * 0.5, layout: layout)).z > 2)
+        // The ring itself (inside the crease) never moves.
+        let ring = CGPoint(x: g.creasePoint.x - g.normal.x * 10, y: g.creasePoint.y - g.normal.y * 10)
+        #expect(bend(screen(ring), SplashFold.uniforms(at: SplashFold.duration, layout: layout)).z == 0)
+        #expect(MemoryLayout<SplashFoldUniforms>.stride == 7 * 16)
     }
 
     // MARK: Haptics

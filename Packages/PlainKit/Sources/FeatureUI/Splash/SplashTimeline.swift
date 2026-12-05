@@ -289,3 +289,48 @@ nonisolated enum SplashHaptics {
         return HapticCue("splashDive", taps: taps)
     }
 }
+
+/// Mirrors `Uniforms` in `splashFoldShaderSource`, field for field.
+nonisolated struct SplashFoldUniforms {
+    var view: SIMD4<Float>
+    var rect: SIMD4<Float>
+    var peel: SIMD4<Float>
+    var curl: SIMD4<Float>
+    var shade: SIMD4<Float>
+    var tile: SIMD4<Float>
+    var hole: SIMD4<Float>
+}
+
+nonisolated extension SplashFold {
+    /// Vertices per side of the corner's mesh (`splashFoldShaderSource`): under 2 pt a cell over
+    /// its picture, so the roll's arc spans several cells until it tightens to the crease. A
+    /// constant: no screen changes what the fold costs.
+    static let grid = 48
+    /// The roll's radius as the turn starts and as it lands (points): a soft curl of paper that
+    /// tightens to a crease, so the landed corner lies flat on the ring as the icon's fold does.
+    static let roll: (from: Float, to: Float) = (5, 0.05)
+    /// The corner's shadow on the ring while it is up, and how far it falls per point of height.
+    static let cornerShadow: Float = 0.3
+    static let shadowReach: Float = 0.5
+
+    /// The fold's uniforms `f` seconds into the turn (clamped to the turn).
+    static func uniforms(at f: Double, layout: SplashLayout) -> SplashFoldUniforms {
+        let u = Float(layout.unit)
+        let n = SplashGeometry.normal
+        let progress = Float(progress(at: f))
+        let reach = Float(StemGeometry.outer - StemGeometry.creaseDistance) * u
+        let tip = SIMD2(Float(layout.center.x + n.x * StemGeometry.outer * layout.unit),
+                        Float(layout.center.y + n.y * StemGeometry.outer * layout.unit))
+        let rect = SplashFoldArt.capFrame(scale: layout.scale).offsetBy(dx: layout.markRect.minX, dy: layout.markRect.minY)
+        let baked = Float(SplashTimeline.smooth((f / duration - shadowFrom) / (landTime / duration - shadowFrom)))
+        return SplashFoldUniforms(
+            view: SIMD4(Float(layout.size.width / 2), Float(layout.size.height / 2), Float(layout.size.width), Float(layout.size.height)),
+            rect: SIMD4(Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height)),
+            peel: SIMD4(tip.x, tip.y, -Float(n.x), -Float(n.y)),
+            curl: SIMD4(reach * progress, roll.from + (roll.to - roll.from) * progress, .pi, Float(eye)),
+            shade: SIMD4(cornerShadow, shadowReach, baked, 0),
+            tile: SIMD4(Float(layout.tileRect.minX), Float(layout.tileRect.minY), Float(layout.tileRect.width), Float(layout.tileRect.height)),
+            hole: SIMD4(Float(layout.center.x), Float(layout.center.y), Float(layout.holeRadius), 0)
+        )
+    }
+}

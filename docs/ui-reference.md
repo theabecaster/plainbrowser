@@ -396,3 +396,12 @@ and the two-finger scrub closes the search field or the overview.
 - Widgets, controls and shortcuts use the app's own words and actions: "Search in Plain", "New Tab", "New Private Tab", "Open Favorite", "Show Tabs", "Open URL". Each ends on the screen a tap in Plain would reach; none adds a mode of its own.
 - The search widget is paper and the brand's dawn window, with the field drawn like the resting pill and favorites as the monogram discs from above the keyboard. Tinted and clear Home Screens get the same shapes as outlines in the tint.
 - Only favorites appear in Spotlight. Nothing from a private tab leaves the app (no Spotlight, no Handoff).
+
+## Passport (2026-12-05, msg-passport lane)
+
+- The Passport is a paper sheet with the pinned header, opened from Messages, never from Settings. Signed out it is one screen: the card, "Messages", one line, Continue with Apple and Use a Passkey.
+- The card is a fixed object (ID-1, at most 400 pt wide): its text does not follow Dynamic Type. At the accessibility sizes the Passport adds Handle, Member Since and Number rows that do.
+- The card's back is Brand paper with ink modules in every appearance, with nothing over the code.
+- Rows sit on the thing they act on: the profile, then friends (Scan a Code, Share My Link, Add a Friend, Requests), then Messages' privacy rows, then Sign Out and Delete Account last. Destructive actions confirm with the sentence that names the loss.
+- Settings > About gains Share Plain, first in its section: it shares one link and nothing else.
+- State is shown by the field's ring (hairline, accent, red), a symbol at its end and at most one line under it. The line keeps its height while empty, so nothing moves when it arrives.

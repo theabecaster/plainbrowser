@@ -535,7 +535,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     private static func commands(urls: [URL], activities: [NSUserActivity]) -> [PlainCommand] {
-        urls.compactMap(PlainLink.command(from:)) + activities.compactMap(SystemActivity.command(from:))
+        // Passport's own-scheme links (add a friend, an invite) travel as an open command, so
+        // they wait for the browser like any link and the Passport takes them there.
+        urls.compactMap { url in PassportLink.isPassportLink(url) ? .open(url, from: .otherApp) : PlainLink.command(from: url) }
+            + activities.compactMap(SystemActivity.command(from:))
     }
 
     func sceneWillResignActive(_ scene: UIScene) {

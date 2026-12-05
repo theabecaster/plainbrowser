@@ -405,9 +405,10 @@ shows every held report, open or closed, so a hold is seen daily.
 
 **Alpha procedure for apparent child abuse material.** It exists before the alpha accepts any
 report. (1) Do not copy the report's text out of the terminal, and do not fetch any attachment.
-(2) `reports hold <id> on`. (3) `ban` the account with rule 1. (4) The same day, contact the
-escalation contact the owner has named and follow their instruction on reporting to the
-authorities. (5) Leave the report on hold until that contact says to release it. The lawyer's
+(2) `reports hold <id> on`. (3) `ban` the account with rule 1. (4) The same day, the escalation
+contact files a report with NCMEC's CyberTipline, the US channel for online services that learn of
+apparent child sexual abuse material. During the alpha the escalation contact is the owner
+(owner decision, 2026-12-04). (5) Leave the report on hold until a lawyer says to release it. The lawyer's
 read replaces this procedure before the first public build (section 14).
 
 ## 10. Response time
@@ -549,9 +550,8 @@ Go tests with the fake clock and a local Postgres; two-worker tests for every ra
 
 ## Open questions for the owner
 
-1. **The escalation contact for child-safety reports** (section 9). The Child safety category
-   accepts reports from the first alpha build, so the owner names the contact before it.
-   Recommendation: the lawyer of plan section 10.
+1. **The escalation contact for child-safety reports** (section 9). **Answered (owner,
+   2026-12-04):** the owner, for the alpha. A lawyer is named before the first public build.
 2. **A second moderator before the first public build** (section 14). Nothing in the alpha
    needs this.
 

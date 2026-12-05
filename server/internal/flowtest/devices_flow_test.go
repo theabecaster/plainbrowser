@@ -403,7 +403,7 @@ func TestEnrollRemoveAndRevocation(t *testing.T) {
 		t.Fatal("the removed device was not revoked")
 	}
 	// Its retired prekeys record the watermark: its last_q at that moment
-	// (it had received three device_list rows).
+	// (it had received the two lists published after its own).
 	if e.count(`SELECT count(*) FROM prekeys WHERE device_id = $1 AND watermark = 2`, more[0].id) != 5 {
 		t.Fatalf("watermark: %d", e.count(`SELECT max(watermark) FROM prekeys WHERE device_id = $1`, more[0].id))
 	}

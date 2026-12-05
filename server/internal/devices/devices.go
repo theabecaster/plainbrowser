@@ -406,9 +406,20 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 	}
 	// The list reaches the account's own remaining devices and every device
 	// of every account that shares a conversation with it.
-	targets, err := s.audienceOf(ctx, tx, account)
+	audience, err := s.audienceOf(ctx, tx, account)
 	if err != nil {
 		return 0, err
+	}
+	// Not the device that published it: it holds the list already.
+	self := p.deviceID
+	if p.kind == publishUpdate {
+		self = *p.sess.Device
+	}
+	targets := audience[:0]
+	for _, d := range audience {
+		if d != self {
+			targets = append(targets, d)
+		}
 	}
 	if err := s.Enqueue(ctx, tx, targets, Row{Kind: "device_list", At: now, Body: map[string]any{
 		"account_id": account, "list": p.list}}); err != nil {

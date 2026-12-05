@@ -145,7 +145,9 @@ func (s *Service) HandleApple(w http.ResponseWriter, r *http.Request) error {
 	if err := body(w, r, &req); err != nil {
 		return err
 	}
-	if len(req.AuthorizationCode) > 512 {
+	// A body without a nonce has nothing to claim. An empty identity token
+	// is left to the verifier, after the nonce claim (auth §4.2, §4.3).
+	if len(req.AuthorizationCode) > 512 || req.Nonce == "" {
 		return errBadRequest
 	}
 	if req.Purpose != "sign_in" && req.Purpose != "reauth" && req.Purpose != "link" {

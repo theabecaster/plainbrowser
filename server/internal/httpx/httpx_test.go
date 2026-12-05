@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -259,7 +260,7 @@ func TestUnavailableErrorsAre503(t *testing.T) {
 // A panic after the headers went out cannot become a 500 body: the stream
 // is aborted, and the request counts as failed.
 func TestPanicAfterHeadersAborts(t *testing.T) {
-	var buf bytes.Buffer
+	var buf lockedBuffer
 	stats := &Stats{}
 	mw := &Middleware{Log: slog.New(slog.NewJSONHandler(&buf, nil)), Now: time.Now, Stats: stats}
 	srv := httptest.NewServer(mw.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -277,10 +278,33 @@ func TestPanicAfterHeadersAborts(t *testing.T) {
 	if err == nil {
 		t.Fatal("the cut-off body read as a whole answer")
 	}
+	// The client sees the cut before the server's goroutine has logged.
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && !strings.Contains(buf.String(), `"status":500`); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if total, failed := stats.Last10Min(time.Now()); total != 1 || failed != 1 {
 		t.Fatalf("stats %d %d", total, failed)
 	}
 	if !strings.Contains(buf.String(), `"status":500`) {
 		t.Fatalf("log: %s", buf.String())
 	}
+}
+
+// lockedBuffer is a log sink a test may read while the server's goroutine
+// still writes its last line.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

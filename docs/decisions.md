@@ -7469,8 +7469,8 @@ like it goes away". Replaces the strengths, the bass's shape and the held-slide 
   hold across swaps. The glyph is the way to stop it.
 - **Limits kept:** 60 ms spacing, the motor on at most 20 % of any 20 s, quiet under the
   keyboard and a sheet, off with other audio, Low Power, a hot phone or no Taptic Engine. The
-  owner allowed 35 % and 40 ms; the music does not need them (measured about 10 % duty, 2.2
-  touches a second, never closer than 0.30 s). Energy: an estimate of about 0.1 W while a slide
+  owner allowed 35 % and 40 ms; the music does not need them (measured about 10 % duty, about 2
+  touches a second, never closer than 0.28 s, on the 16-bar score too). Energy: an estimate of about 0.1 W while a slide
   is up, under 1 % of the battery an hour; to be measured on the Duo.
 
 ## Intro music: a glyph to mute it or hear it on Silent (2026-12-05, intro-sound-glyph lane)
@@ -7496,6 +7496,365 @@ hear the music, and someone with sound to tap to mute it. Details: `docs/researc
   clock either way. On is heard under VoiceOver (the user's explicit choice); Automatic is not.
 - **The tap plays the selection tick**, unlike the haptics glyph: on Silent the first tap changes
   nothing heard.
+
+## Messages: test friends on the dev server (2026-12-05, msg-testers lane)
+
+So the owner has someone to talk to on the dev server, there are three test friends, `@plain.ana`,
+`@plain.robin` and `@plain.kai`. They are real accounts with real keys: every message to and from
+them is sealed and signed by protocol v1, the same as between two phones. Dev only.
+
+- **`plain-server testers [--invites n] [name ...]`** (`server/internal/ops/testers.go`) refuses
+  to run unless `PLAIN_ENV` is `dev`. It mints `n` owner invite codes (default 1) and makes each
+  friend's account: the account that the dev sign-in `friend_<name>` reaches (`auth/dev.go`),
+  holding the handle `plain.<name>`. Handles that start with `plain` are reserved (auth §6.4 rule 6),
+  so no real person can take one, and only this owner command can assign them. Running it again is
+  safe. It prints only the invite codes and the handles.
+- **`POST /v1/dev/testers`** `{"secret", "invites"}` runs the same code over HTTP, because the
+  dev container is not reachable by `railway ssh` overnight. It exists under the same condition as
+  `POST /v1/auth/dev` (dev, secret set), a wrong secret answers 404, and it returns
+  `{"invites": [...], "handles": [...]}`.
+- **Keys are made by the bot, not the command.** `tools/plain-friends` signs in with
+  `POST /v1/auth/dev`. It generates the account key, the device key and five prekey windows on its
+  own machine, then publishes them with `POST /v1/account/identity`, the app's own path. No private
+  key ever passes through the server or a terminal. If its session ends, it signs in again and
+  enrolls as a returning device (protocol §5).
+- **The bot is its own Go client of the protocol** (`tools/plain-friends/proto`), written from
+  the spec with Go's standard library: device lists and pins, prekeys, HPKE sign-then-seal,
+  opening, commits with the §10 validity table, and the bundle hash. A conformance test checks it
+  against `protocol-vectors.json` and the wire fixtures. It produces the same canonical bytes,
+  verifies every signature, opens every `ct` and refuses the tampered vectors.
+- **How a friend behaves:** it accepts every DM and group request, sends a read receipt, shows
+  typing, and replies in 3 to 5 s with short text in its own voice. About a third of the time it
+  reacts first. Sometimes it quotes your message. From its third reply on it shares post cards:
+  Instagram, YouTube, TikTok and X links from the proofs corpus, only the public ones. In each
+  conversation it misspells one message and then edits it, and later sends one "wrong chat"
+  message and unsends it. After two replies, ana starts the group "Saturday ☀️" with the owner,
+  robin and kai. Friends answer each other only once, to a group's first message, so they never
+  loop. In a group, ana always answers the owner. Each other friend answers half the time, a few
+  seconds apart.
+- **Where it runs: m6desk, under a LaunchAgent** (`com.plainbrowser.plain-friends`). m6desk is
+  always on, logs in by itself and restarts after a power cut. Its disk keeps each friend's keys
+  and queue position across restarts (state in `~/Library/Application Support/plain-friends`,
+  mode 0600). A Railway service would lose them on every deploy unless it had a volume. Then each
+  restart would show up as "Ana added a device." The dev sign-in secret lives only in m6desk's
+  login Keychain (`plain-dev-auth-secret`), and the bot reads it only to sign in.
+- **What it skips, on purpose:** attachments (`media`), resend requests, and queue-relative device
+  removal. It accepts a device key from any list it ever accepted. A friend accepts an identity
+  change or a fork by itself, as a person tapping Accept would, and logs it.
+## Messages: safety in the app (2026-12-05, msg-safety lane)
+
+Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §12, §14. Rules:
+`docs/state-rules.md`, "Messages safety". Code: `FeatureUI/MessagesSafety/`.
+
+- **No Settings > Messages (lead, 2026-12-05).** Placement §10 says "No Messages switch in
+  Settings" and the Passport holds the account. Blocked, Read Receipts and Notifications are
+  `MessagesPrivacyRows` for the Passport's list; Delete Account stays in the Passport's flow.
+- **No "who can add me" (lead approved).** Anyone with your handle or link can send one request,
+  and a group add by someone you have not accepted becomes a request. Requests never push and
+  Block is final, so a choice would add a setting without adding safety
+  (`FixedChoices.messagesRequestsFromAnyone`).
+- **What a report sends is computed and shown, not configured.** The first reported message is
+  the one long-pressed (a conversation: its latest message from someone else; a person: their
+  latest). Context is the 10 received messages each side of every reported one, nearest kept
+  when more than 40 qualify (`ReportSelection`). Only received messages with text are listed:
+  own messages could never verify (protocol §12), and the sheet shows exactly what goes, so the
+  preview is the confirmation. The sheet opens on the reported message; "Includes 10 Messages Around
+  lists the context in place, so nothing goes unseen and the long list never hides what was
+  long-pressed. A tap on a context message reports it too. Limits count items as the server
+  does: an edited message is one item plus one per edit (10 reported items from 5 people, 40
+  context items).
+- **Report and Block in one sheet.** A "Block @ana" switch while one person is reported; the
+  block runs after the report is stored, so the evidence is never lost to it. Over the daily
+  limit the switch becomes a Block button, as the spec's words promise ("You can still block.").
+- **The note is normalized on the phone** before signing: line breaks become spaces, the
+  characters the owner's tool would escape are dropped, the ends trimmed, cut to 280 scalars and
+  1,120 bytes (`ReportNote`), matching the server's check.
+- **Limit words** for the other limits name the wait from `retry_after_s`, rounded up ("in 12
+  minutes", "in 2 hours"); reports keep the spec's "tomorrow". Sends never show a limit: the
+  outbox waits.
+- **The ban notice** names the rule and its title from §3, links `plainbrowser.com/support`, and
+  offers only Sign Out and Delete Account. `GET /v1/account/status` now answers `since` as the
+  spec says (it was missing).
+- **The engine seam is a protocol** (`MessagesSafetyEngine`), which `MessagesService` meets, so
+  the sheet's model is tested against the preview engine with failures on demand.
+## Intro music: always recoverable, one saved choice, fades, timing (2026-12-05, intro-glyph-fix lane)
+
+The owner's Duo, after the music glyph landed: one tap (Automatic to Off) silenced the music and
+the haptics and hid both glyphs for the run; a run that began with the music Off was dead; after
+a lock nothing came back; the haptics did not feel in time. Details: `docs/research/intro-sound.md`
+("Conditions", "The music glyph", "Fades", "Device trace") and `docs/research/intro-haptics.md`
+(§2.3a, §2.3b).
+
+- **Root cause of the dead runs:** the session-ownership check (review round 1 of the glyph
+  lane) compared the session's options with the options Plain asked for; iOS reports `.ambient`
+  as mixing with others, so Plain's own next session call read as "a page took the session" and
+  silenced the run for good, glyphs hidden. Now the check compares with what the session
+  reported after Plain set it, and Off never touches the session.
+- **Plain's own changes are never other audio:** the silence-secondary-audio hint is believed
+  only when `isOtherAudioPlaying` says another app plays, and never within 1 s of Plain's own
+  audio change (its category, its engine, the haptic engine); then Plain only asks again.
+- **Always recoverable:** other audio ending brings the music back (asked every 2 s while
+  silent for it, and at the hint's end); "its end is not waited for" is gone, it left no way
+  back. Becoming active ends an interruption whose end iOS never reported. A run that begins
+  Off is a live clock run (haptics and both glyphs). A glyph never hides for a choice.
+- **One saved choice:** every glyph and Settings > Music (new: Sound, Haptic Music) change the
+  same saved values. A screen-local rule was asked for and reversed the same day ("too
+  complicated").
+- **Fades, never cuts,** on equal-power curves: in 1.6 s (warm-up hidden in its quiet start,
+  from the first rendered sample), mute 1.2 s, other audio 0.8 s, resign 0.5 s, takeover 0.3 s;
+  cuts only for a call (iOS) and headphones pulled. The haptics follow by intensity.
+- **Timing:** touches at the sound's output time (render + `outputLatency` + one I/O buffer −
+  Taptic delay, 0 until measured), beat 0 re-anchored from the audio engine's clock after the
+  first buffer and each loop, a fresh pattern each loop. Debug: `-PlainIntroHapticsOffsetMs`,
+  `-PlainSoundtrackTrace`.
+- **Top row aligned:** the controls sit `rowInset` (8 pt) inside the window's top and trailing
+  edges, with matched 20 pt gaps (`controlPadding` 10 each side) and 44 pt targets on one center
+  line with the rings; Skip's word as far from the edge as the first ring.
+
+## Intro music, redone as a played quartet (2026-12-05, intro-live-music lane)
+
+The owner, on the Duo: "the music sounds too MIDI; I want something more like live music; it
+needs to be redone." Supersedes "Sources" in the intro soundtrack entry of 2026-12-04. Detail and
+numbers: `docs/research/intro-sound.md` §9 and §11.
+
+- **Same piece, new players.** Key, tempo, chords, scenes, loudness targets, the figures, the
+  ending and the engine are unchanged. The render script now plays the score as a band would and
+  renders it with sfizz from multisampled recordings; one convolved room, gentle glue and a
+  little saturation replace the plate reverb.
+- **16 bars, 40 s (owner).** The eight chords twice, A A', so a held slide hears the loop half as
+  often. The size budget goes from 2 MB to 3.5 MB; 3.09 MB ships. For the app this is data only
+  (`score.json`: `loopBeats` 64, `loopFrames` 1 920 000); the haptics read the same file.
+- **Timing is measured.** The guitar's place in the bar comes from GuitarSet's bossa nova comping
+  (annotations only, owner-approved); the rest from the lead's research
+  (`live-music-techniques`): the accent on 3, every chord change pushed an eighth, a fixed lag
+  per player, a slow shared drift. Where GuitarSet and the research disagreed (the research had
+  the bar's later eighths 12 and 18 ms early; guitarists play them 3 to 9 ms late), the guitar
+  and bass follow the measurement and the percussion follows the research at half strength, so
+  no two players are more than about 20 ms apart.
+- **Libraries and licenses.** Only rendered audio ships; nothing below is in the app or the repo.
+  | Library | License |
+  |---|---|
+  | FreePats Spanish Classical Guitar (nylon guitar) | CC0 1.0 |
+  | Karoryfer Shinyguitar (guitar hand noises only) | CC0 1.0 |
+  | Karoryfer Sneakybass (upright bass) | CC0 1.0 |
+  | Karoryfer Swirly Drums (brushes, close microphones) | CC0 1.0 |
+  | Versilian VCSL (small shaker, vibraphone with soft mallets) | CC0 1.0 |
+  | jRhodes3d, Jeff Learman (Rhodes) | Samples CC BY; music made with them CC0 |
+  | Voxengo IM Reverbs, "Small Drum Room" (the room) | Free for any use, commercial included; not redistributed |
+  | GuitarSet, Xi et al. (timing measurements) | CC BY 4.0 |
+  | sfizz (the sampler, a render tool) | BSD 2-Clause; not linked or shipped |
+- **The guitar is a substitution.** The owner named quartertone's ClassicalGuitar-multisampled
+  (Freesound pack 11573, CC BY 4.0). Freesound gives pack downloads only to a signed-in account,
+  and the lane does not sign in or ask for credentials. FreePats' guitar is CC0 (read on its own
+  page), a real nylon guitar sampled at nearly every semitone, with one velocity and no noises;
+  the noises come from Shinyguitar. If the owner downloads the Freesound pack, the guitar's
+  sampler is one function in `scripts/soundtrack.swift`.
+- **Credits (owner: "remember to update credits").** Settings > About > Intro Music is now a
+  list of rows, not a text file: Guitar (Spanish Classical Guitar, FreePats · CC0 1.0), Guitar
+  Hand Noises (Shinyguitar, Karoryfer Samples · CC0 1.0), Bass (Sneakybass, Karoryfer Samples ·
+  CC0 1.0), Brushes (Swirly Drums, Karoryfer Samples · CC0 1.0), Shaker and Vibraphone (VCSL,
+  Versilian Studios · CC0 1.0), Rhodes (jRhodes3d by Jeff Learman · CC BY 4.0), Room (IM
+  Reverbs, Voxengo · free to use), Timing (GuitarSet by Xi, Bittner, Pauwels, Ye and Bello ·
+  CC BY 4.0). Each row opens its source's page, in the Source Code row's style. CC0 sources are
+  credited as a courtesy; the two CC BY ones because they ask. Nothing is credited that is not in
+  the recording: sfizz is a tool, and the MuseScore_General notice went with the soundfont. The
+  same list ships as `Soundtrack/NOTICE.txt`; a test keeps the two the same.
+- **Nothing is left to the sampler's chance.** Which take, which fret, how bright and how far
+  into the attack are drawn from a seed in the script, so a render repeats.
+- **Felt notes are exported as heard (lead, after the owner felt the haptics off the beat).** For
+  the bass's notes and the brush taps, `score.json`'s onset is the attack's peak measured in the
+  rendered audio, and its velocity the strength heard there; same fields, no schema change. The
+  bass's pluck now lands on its note (its samples were lined up by the finger's touch, up to
+  60 ms early). The render fails when an attack has no note; the numbers are in
+  `docs/research/intro-sound.md` §11.
+## Site Comments: the shipping feature (2026-12-05, site-comments lane)
+
+Spec `docs/research/site-comments.md`; design `docs/research/site-comments-design.md`. The Debug
+prototype became the feature: `FeatureUI/SiteComments/` is out of `DEBUG`, `ShellUI/Design/` and
+`-PlainDesign` are gone. What the spec left open, and what was chosen:
+
+- **Where the pieces live.** `BrowserCore/SiteComments/`: `CommentHost` (the key), `CommentLinks`
+  (the link parser), `CommentRank`, `SiteCommentLink` (the card's address),
+  `ControlRules.siteComments`, `FixedChoices` values. `Messages/SiteComments/`: `CommentsClient`
+  (the calls), `CommentFriends` (the lookup), `CommentLikes`, `SiteCommentsFeed` (ranking, blocks,
+  hearts). `ShellUI/SiteComments/`: the row, the sheet's presentation, and the adapter from the
+  feed to the sheet's `SiteCommentsClient`. Why the adapter: `FeatureUI` does not depend on
+  `Messages`, and the sheet stays testable on a scripted client.
+- **Reads are a separate session by construction.** `CommentsClient` owns an ephemeral
+  `URLSession` with no cookie store, no credential store and no cache; read requests are built
+  without `Authorization` and never pass through `MessagesService.authorizedData`. Writes only go
+  through it. A test with a `URLProtocol` stub holds both.
+- **The top-level domain list is a Swift literal** generated from the server's copy of IANA's
+  list (`server/internal/handles/tlds-alpha-by-domain.txt`), not a bundled resource. Why:
+  `BrowserCore` has no resource bundle, and a bundle would reach the widget extension too. A
+  test fails when the two lists differ. The set is built once, on the first page sheet that asks.
+- **The host comes from Foundation's `URL`**, which gives it in IDNA's ASCII form. A host with
+  an escaped ASCII character has no key (the server would read it differently).
+- **The row needs Messages wired** (`BrowserViewController.siteCommentsHooks.messages`): it gives
+  the API host and the session. A window without it has no row.
+- **The liked hearts are one small file** (`SiteComments/likes.json` in Plain's data folder, which
+  the app names through `SiteCommentsHooks.dataDirectory`; a temporary one in an isolated run), not rows in the
+  Messages database: the database is msg-core's this phase, and the data is a set of ids. It
+  holds one account's ids; another account, a sign-out (seen at the next read) and Clear History
+  and Data erase it. At most 5,000 ids.
+- **A draft per host and "came from this comment"** are dictionaries on the window's
+  `SiteCommentsUIState`: in memory, gone with the app.
+- **What an answer says beyond its action** (`SiteCommentsChange`): `read_only` on a post turns
+  the composer into "Commenting is paused right now." and keeps the draft; `comments_off` reads
+  the thread again, so the off state shows alone; `session_invalid` shows "Sign In to Comment";
+  `account_banned` the ban's line; `not_found` on a like, a reply or a report removes the
+  comment with "This comment is no longer here.". None of these shows a failure line.
+- **`host_busy` reads as a limit:** "You can post again in 40 s." with the server's wait.
+  `malformed` and `too_large` read as "This comment can't be posted." (the app's counter keeps
+  both from happening).
+- **A ban whose rule is not known yet** reads "Your account was ended."; the rule's sentence
+  replaces it when `MessagesService.bannedRule` arrives.
+- **Block failed:** the comments stay hidden for this sheet, and a toast says "Couldn't block
+  @ana.".
+- **A read gives up after 15 s** (`commentsReadTimeout`), then "Site Comments couldn't load."
+- **The friends lookup drops what is not a friend's.** The eight answers include fillers and
+  can include a stranger sharing a friend's 4-byte tag: only comments whose author is a friend
+  join the first page. A failed lookup is silent; the page stands without it.
+- **Mode precedence on a read:** `global_off`, then `opted_out`, `off`, `read_only`, `slow`,
+  `open`. With the service off everywhere the sheet says so, also for an opted-out host.
+- **`replies`, `get` and `one` answer `403 comments_off`** for a hidden thread; only `read`
+  names the mode. The sheet then reads again and shows the state `read` names.
+- **One like request per comment at a time** (review): taps during a request change the heart
+  at once, and the last state is sent when the request has answered, so the server never sees
+  an unlike before its like.
+- **A sign-in in the open sheet marks one's own comments by handle** (handles are unique), so
+  Delete shows and Report goes on rows read signed out. Their hearts stay empty until tapped
+  (the heart is the phone's memory; accepted in the spec).
+- **A post still away when the sheet closes** leaves its words as the host's draft. If it did
+  arrive, sending them again answers "You already posted this.".
+- **A page of which nothing shows** (every comment by a blocked account) is followed by the
+  next, at most 5 times in a row.
+- **Coming back from a link** to a comment that was not on the first page fetches it with `one`
+  (no account), with no tint and no "no longer here" line if it has gone.
+- **The word filter ships empty.** `blocked-words.txt` is the owner's list; the alpha's writers
+  are invited. The owner fills it before any wider build.
+- **Server:** `reply_count` counts replies a reader can see (a hold, a ban and their reversals
+  move it); an existing comment id is resolved before the body is checked; every comment route
+  has the 16 KiB limit.
+- **Signposts:** `comments.open`, `comments.sheet` (the budgeted part: tap to the sheet's first
+  frame), `comments.page`, `comments.replies`, `comments.post`, `comments.like`,
+  `comments.friends`, `comments.link` (an event; the new tab's load has its own intervals).
+- **UI tests:** `-PlainTestComments <state>` gives the sheet a scripted client (Debug only);
+  `-PlainTestCommentsOpen` opens it by itself, `-PlainTestCommentsHost` names the host.
+- **No dependency added.**
+- **Left for later:** the long press on a link (Plain's link menu); VoiceOver focus after a
+  delete; the `commentsSheetMs` budget's perf test; the haptics inventory's rows.
+
+## Messages: push environments (2026-12-05, msg-push lane)
+
+Which APNs host a device token belongs to follows how the build was **signed**, not its
+configuration. So the app reads it from the profile it was signed with (`aps-environment` in
+`embedded.mobileprovision`, `PushEnvironment`) and sends it with the token
+(`PUT /v1/devices/me/push`, `environment`); the server stores it per device and sends each push
+to that host. No profile in the bundle means Apple re-signed the build: production.
+
+| Build | Server | Signed with | Token | APNs host |
+|---|---|---|---|---|
+| Simulator | dev | nothing | sandbox | sandbox (delivery needs a Mac with Apple silicon signed in; not relied on) |
+| Plain Dev, Debug or Release, installed by `scripts/install-duo.sh` or Xcode | dev | development profile | sandbox | `api.sandbox.push.apple.com` |
+| Plain Dev, ad hoc export | dev | distribution profile | production | `api.push.apple.com` |
+| Plain from TestFlight or the App Store | production | Apple | production | `api.push.apple.com` |
+
+- **The entitlement files keep `aps-environment` = `development`.** A development profile grants
+  only that value, so a Release Plain Dev signed for the Duo with `production` in the file fails
+  to sign. Xcode's export for TestFlight and the App Store rewrites it to `production`. So a
+  Release build installed on the Duo gets a **sandbox** token; "Release means production" holds
+  only for builds Apple or a distribution profile signs.
+- **Keys.** The dev server holds the dev APNs key and gets sandbox tokens from every
+  development-signed Plain Dev; the production server holds the production key. An APNs key
+  scoped to one environment refuses the other: an ad hoc Plain Dev (production token, dev
+  server) needs a key that covers both, or stays without push. Not needed today.
+- **One token, one device.** A token names one install. When a device registers it, any other
+  device row holding it loses it (another account signed in on this phone before, and its sign-out
+  never reached the server), so that account's messages stop alerting this phone.
+- Rejected: choosing by `#if DEBUG` (a Release build signed for development would register a
+  sandbox token as production, and APNs answers `BadDeviceToken`); a build setting per
+  configuration (the same mistake, earlier).
+
+## Messages: extensions (2026-12-05, msg-push lane)
+
+`PlainNotifications` (Notification Service Extension) and `PlainShare` (Share extension), thin
+wrappers over `Packages/PlainKit/Sources/Messages/Notifications/`. Specs:
+`docs/research/messages-notifications.md`, `docs/messages-protocol.md` §8 and §14,
+`docs/messages-storage.md` S6.20 to S6.22, `docs/research/messages-placement.md` §4.
+
+- **What they share with the app:** the App Group (`PLAIN_APP_GROUP`: the trust snapshot, its
+  avatars, the `session` file, handoff records) and one Keychain group (`PLAIN_KEYCHAIN_GROUP`:
+  device keys, prekeys, the session token, the push secret, the snapshot key; never the account
+  key). `MessagesSharedEnvironment` reads the names from each process's Info.plist. The
+  extensions also carry the app's bundle id and the server (`PlainAppBundleID`,
+  `PlainMessagesAPI`: dev for Plain Dev, production otherwise, picked by the bundle suffix).
+- **`Messages/session`** (storage S11.6 left its bytes open): UTF-8 JSON `{"v": 1, "signed_in",
+  "generation", "account_id", "device_id"}`, published by durable rename (`MessagesSessionFile`).
+  It carries the two ids auth §7.6 puts in the token item's attributes, so an extension checks
+  the snapshot against them without a Keychain attribute query.
+- **The extension only displays.** `NotificationProcessor` runs protocol §8 "Opening in the
+  NSE" and `NotificationComposer` the wording of the notifications spec §8. It may lower a push
+  (passive, silent) and never raises one: an unverifiable ping, a reaction, and a conversation
+  the snapshot says is muted (except a standing mention or reply in a muted group) are shown
+  quietly. Anything it cannot verify is "New message", passive and silent, in the server's row.
+  The generic row has no title, so iOS shows the app's name ("Plain", "Plain Dev").
+- **Mute is enforced twice:** by the server (no job, and a job dropped at send time) and again by
+  the extension from the snapshot, which covers a push already on its way when the mute was set.
+- **Communication notifications:** the extension donates an incoming `INSendMessageIntent`
+  (sender `plain:@handle`, name, avatar from the snapshot's files; a group's name and picture)
+  and updates the content from it. Needs `com.apple.developer.usernotifications.communication`
+  on the app and `INSendMessageIntent` in its `NSUserActivityTypes`; without the entitlement the
+  row shows the same title and text without the avatar.
+- **No filtering entitlement yet** (Apple grants it by request): the app registers `filtering:
+  false`, so the server sends no clear or unsend pushes. The code for both is in place and
+  tested (`NotificationDecision.clear`, `.unsend`).
+- **This lane never prompts.** The one permission prompt is the Passport's, after the first
+  send (`PassportNotifications.askAfterFirstSend()`), which then calls
+  `MessagesPush.registerIfAuthorized()`. The same check runs when Messages becomes ready and each
+  time Plain becomes active, so a grant made in the Settings app gets its token without a prompt.
+  Without permission no token is registered, and the server sends this device nothing. Nothing
+  shows while Plain is active.
+- **Clearing on this device:** when a conversation's unread count goes from above zero to zero
+  while Plain runs, its delivered rows are removed (the thread is the conversation's push ref).
+  A count that was never above zero clears nothing: after a push, the app may not have fetched
+  the message yet. The badge is the service's unread count, set only while the engine is
+  connected (before that the last push's badge is the better number). Simpler than the spec's
+  "rows with `s` ≤ the read seq", which needs the read seq from the engine; the two differ only
+  while part of a conversation is read, where the rows stay.
+- **Inline reply** is one action, Reply. It sends through `MessagesService.send`, the composer's
+  path (store and outbox), and holds the app up to 15 s until the message has left `sending`.
+  It does not mark the conversation read: only showing a message does.
+- **The Share extension writes records and never sends** (phase 1). One handoff record per
+  picked conversation, durable before the sheet closes, then a Darwin notification; the app
+  imports them into its outbox when it becomes ready, at each foreground and on that
+  notification. Why not seal and send in the extension, as the spec allows: it needs the sender
+  pipeline (device lists, sealing, the outbox's retry rules) a second time in a process iOS may
+  kill at any moment, and exactly-once then rests on `bundle.bin`. With one sender the record's
+  client id is enough. Cost: a share goes out when Plain next runs, so the sheet says "Sends
+  when you open Plain" (the spec's "Queued" said less).
+- **It lists every accepted conversation, groups too.** The spec limited the extension to
+  one-to-one because it would have had to handle commits; the app sends, so a group is an
+  ordinary send. Several picks are separate sends, never a new group. A DM whose contact is
+  blocked or whose key changed is left out (fail closed).
+- **Links and text only** (`NSExtensionActivationRule`: one web URL or page, or text). Photos and
+  video come with media messages. A link is sent as a card of only its address (and the title
+  the sharing app gave), which the app completes; the extension loads nothing.
+- **Signed out:** "Sign in to Messages in Plain first." with Save for Later (S6.22, 7 days).
+- **Import goes through `HandoffOutbox`**, one call that takes the record's own client id and
+  answers once the outbox row is durable (or the id is already known). The engine is to
+  implement it (asked of msg-core); until then `ServiceHandoffOutbox` stands in through
+  `MessagesService.send`, which makes its own id and returns before the row is durable. With
+  the stand-in a crash in the instant between the send and the record's deletion can send a
+  share twice, and one before the outbox commit can lose it. A record whose conversation this
+  device does not list is kept for the next pass and dropped at 30 days (protocol §14 rule 6).
+- **Picks belong to a session:** each listed conversation carries the session it was read under
+  (generation, account, device), and Send refuses a pick of another one, so a sign-out and
+  another sign-in while the sheet is open sends nothing.
+- **The trust state is read after the extension's fetch,** so a block, a revocation or a mute
+  published while the network was slow decides what shows.
+- Fixed values: `NotificationChoices`, `ShareChoices`, `ShareTargets.recentsLimit`,
+  `HandoffStore`'s lifetimes, each with its reason in place.
 
 ## Messages: the interface (2026-12-05, msg-ui lane)
 
@@ -7559,3 +7918,4 @@ silent:
   The avatar Send row of the placement plan (3 taps) is not built; this path is 4.
 - **Out of Debug:** `PostCard`, `SocialLink`, `LinkFetchRules`, `CardBuilder`, the card zoom's
   initializer on `TabGalleryTransition`, and their signposts.
+||||||| b6c7f4c2

@@ -47,12 +47,18 @@ plain-server status [--database <url>]
 plain-server reports list|show <id> [--database <url>]
 plain-server reports close <id> --outcome no_action|banned [--note <text>]
 plain-server reports hold <id> on|off --reason <text>
-plain-server ban <account_id|@handle> --rule <1-9> (--report <id> | --reason <text>)
+plain-server ban <account_id|@handle> --rule <1-9> (--report <id> | --comment-report <id> | --reason <text>)
 plain-server unban <account_id>
 plain-server invite mint [--count n] | invite hold <@handle> | invite release <@handle>
 plain-server away <RFC 3339 time>|off
 plain-server gate off
 plain-server moderators add|remove <@handle>
+plain-server comments show <id> [--database <url>]
+plain-server comments hold <id> | comments remove <id> --rule <1-10> | comments restore <id>
+plain-server comments host <host> open|slow|off [--reason <text>]
+plain-server comments optout <host> add|remove [--note <text>]
+plain-server comments mode on|read-only|off
+plain-server testers [--invites n] [name ...]   (dev only: owner invites and the plain.<name> test friends)
 `
 
 // ReadOnlyCommand reports whether args name a command that only reads.
@@ -60,7 +66,8 @@ func ReadOnlyCommand(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
-	return args[0] == "status" || (args[0] == "reports" && len(args) > 1 && (args[1] == "list" || args[1] == "show"))
+	return args[0] == "status" || (args[0] == "reports" && len(args) > 1 && (args[1] == "list" || args[1] == "show")) ||
+		(args[0] == "comments" && len(args) > 1 && args[1] == "show")
 }
 
 // parse splits args into positionals and --flag value pairs.
@@ -90,7 +97,7 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		return errors.New("no command")
 	}
 	if e.ReadOnly && !ReadOnlyCommand(pos) {
-		return errors.New("--database is for status, reports list and reports show only")
+		return errors.New("--database is for status, reports list, reports show and comments show only")
 	}
 	arg := func(i int) string {
 		if i < len(pos) {
@@ -112,6 +119,8 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		case "hold":
 			return e.reportsHold(ctx, arg(2), arg(3), flags["reason"])
 		}
+	case "comments":
+		return e.commentsRun(ctx, pos, flags)
 	case "ban":
 		return e.ban(ctx, arg(1), flags)
 	case "unban":
@@ -129,6 +138,8 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		if arg(1) == "off" {
 			return e.gateOff(ctx)
 		}
+	case "testers":
+		return e.testers(ctx, pos[1:], flags["invites"])
 	case "moderators":
 		if arg(1) == "add" || arg(1) == "remove" {
 			return e.moderators(ctx, arg(2), arg(1) == "add")
@@ -237,7 +248,7 @@ func (e *Env) reportsList(ctx context.Context) error {
 			e.handleOf(ctx, r.Reporter), r.Items, hold, strings.Join(names, " "))
 	}
 	e.printf("%d reports\n", len(list))
-	return nil
+	return e.commentReportsList(ctx)
 }
 
 // reportsShow prints one report (moderation 6.3): only what the reporter's
@@ -245,6 +256,11 @@ func (e *Env) reportsList(ctx context.Context) error {
 // each time, from the stored request and the list history. It writes no
 // file.
 func (e *Env) reportsShow(ctx context.Context, id string) error {
+	if cr, err := e.commentReport(ctx, id); err != nil {
+		return err
+	} else if cr != nil {
+		return e.commentReportShow(ctx, cr)
+	}
 	r, err := e.report(ctx, id)
 	if err != nil {
 		return err
@@ -349,6 +365,11 @@ func (e *Env) reportsClose(ctx context.Context, id, outcome, note string) error 
 	if outcome != "no_action" && outcome != "banned" {
 		return errors.New("--outcome is no_action or banned")
 	}
+	if cr, err := e.commentReport(ctx, id); err != nil {
+		return err
+	} else if cr != nil {
+		return e.commentReportClose(ctx, cr, outcome, note)
+	}
 	r, err := e.report(ctx, id)
 	if err != nil {
 		return err
@@ -380,6 +401,11 @@ func (e *Env) reportsHold(ctx context.Context, id, onOff, reason string) error {
 	if (onOff != "on" && onOff != "off") || reason == "" {
 		return errors.New("reports hold <id> on|off --reason <text>")
 	}
+	if cr, err := e.commentReport(ctx, id); err != nil {
+		return err
+	} else if cr != nil {
+		return e.commentReportHold(ctx, cr, onOff, reason)
+	}
 	r, err := e.report(ctx, id)
 	if err != nil {
 		return err
@@ -403,9 +429,15 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 	if err != nil || rule < 1 || rule > 9 {
 		return errors.New("--rule <1-9> is needed")
 	}
-	report, reason := flags["report"], flags["reason"]
-	if (report == "") == (reason == "") {
-		return errors.New("exactly one of --report <id> and --reason <text> is needed")
+	report, commentReport, reason := flags["report"], flags["comment-report"], flags["reason"]
+	given := 0
+	for _, f := range []string{report, commentReport, reason} {
+		if f != "" {
+			given++
+		}
+	}
+	if given != 1 {
+		return errors.New("exactly one of --report <id>, --comment-report <id> and --reason <text> is needed")
 	}
 	id, err := e.account(ctx, who)
 	if err != nil {
@@ -427,6 +459,12 @@ func (e *Env) ban(ctx context.Context, who string, flags map[string]string) erro
 			return errors.New("refused: the report holds no chosen item that verifies and was sent by that account. Nothing changed")
 		}
 		reportID = &r.ID
+	} else if commentReport != "" {
+		// The comment report is the evidence: the reported comment's author
+		// must be the account (site-comments §10).
+		if reportID, err = e.commentReportForBan(ctx, commentReport, id); err != nil {
+			return err
+		}
 	} else {
 		var exists bool
 		if err := e.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1)`, id).Scan(&exists); err != nil {

@@ -552,15 +552,33 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 	if err != nil || len(raw) < 16 || len(raw) > 128 || (req.Environment != "sandbox" && req.Environment != "production") || len(req.PushSecret) != 32 {
 		return httpx.ErrMalformed
 	}
-	tag, err := s.Pool.Exec(ctx, `UPDATE devices SET push_token = $2, push_environment = $3, push_secret = $4, push_filtering = $5
-		WHERE device_id = $1 AND in_list AND signed_out_at IS NULL
-		  AND EXISTS (SELECT 1 FROM sessions WHERE id = $6 AND device_id = $1 AND expires_at > $7)`,
-		*sess.Device, hex.EncodeToString(raw), req.Environment, []byte(req.PushSecret), req.Filtering, sess.ID, s.now())
+	token := hex.EncodeToString(raw)
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		// Two devices registering one token at once take turns, so the
+		// second one's cleanup sees the first one's row.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "push_token:"+token); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE devices SET push_token = $2, push_environment = $3, push_secret = $4, push_filtering = $5
+			WHERE device_id = $1 AND in_list AND signed_out_at IS NULL
+			  AND EXISTS (SELECT 1 FROM sessions WHERE id = $6 AND device_id = $1 AND expires_at > $7)`,
+			*sess.Device, token, req.Environment, []byte(req.PushSecret), req.Filtering, sess.ID, s.now())
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return httpx.ErrSessionInvalid
+		}
+		// One token, one device: an APNs token names one install of the app, so
+		// a device row that still holds it (another account signed in on this
+		// phone before, and its sign-out never reached the server) loses it,
+		// and that account's messages stop alerting this phone.
+		_, err = tx.Exec(ctx, `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false
+			WHERE push_token = $2 AND device_id <> $1`, *sess.Device, token)
+		return err
+	})
 	if err != nil {
 		return err
-	}
-	if tag.RowsAffected() != 1 {
-		return httpx.ErrSessionInvalid
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil

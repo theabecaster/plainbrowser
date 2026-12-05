@@ -1,3 +1,4 @@
+import Messages
 import ShellUI
 import UIKit
 
@@ -20,6 +21,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         options: UIScene.ConnectionOptions
     ) -> UISceneConfiguration {
         UISceneConfiguration(name: "Default", sessionRole: connectingSceneSession.role)
+    }
+
+    /// The APNs device token, for Messages' pushes (docs/research/messages-notifications.md).
+    /// `MessagesNotifications` asks for it once Messages is in use and hands it to the engine
+    /// with the environment this build was signed for. A failure needs nothing: messages still
+    /// arrive over the event stream while Plain is open, and the next launch asks again.
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        MessagesNotifications.didRegister(token: deviceToken)
     }
 
     /// The menu bar (iPadOS) and the Command-key overlay: Plain's main actions with Safari's

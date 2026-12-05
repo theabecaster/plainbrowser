@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"plainbrowser.com/server/internal/auth"
+	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/ids"
 )
 
@@ -323,7 +324,7 @@ func TestSessionStatesAndBan(t *testing.T) {
 	e.exec(`UPDATE accounts SET banned_at = now(), ban_rule = 3, auth_version = auth_version + 1 WHERE id = $1`, acct)
 	e.want(e.call("GET", "/v1/account", tok, nil), 200, "")
 	r := e.want(e.call("GET", "/v1/account/status", tok, nil), 200, "")
-	if r.str("state") != "banned" || r.Body["rule"] != float64(3) {
+	if _, ok := r.Body["since"].(float64); r.str("state") != "banned" || r.Body["rule"] != float64(3) || !ok {
 		t.Fatalf("%v", r.Body)
 	}
 	e.want(e.call("GET", "/v1/auth/methods", tok, nil), 403, "account_banned")
@@ -494,5 +495,42 @@ func TestRemoveLastTwoMethodsRace(t *testing.T) {
 		if ok != 1 || acct != 1 {
 			t.Fatalf("round %d: %d removals succeeded, %d methods left", round, ok, acct)
 		}
+	}
+}
+
+// Dev sign-in (auth/dev.go): dev environment and secret only.
+func TestDevAuth(t *testing.T) {
+	e := newEnv(t)
+	secret := e.secret(strings.Repeat("s", 40))
+	body := map[string]any{"secret": secret, "name": "ana_1"}
+	// prod, even with the secret in the config value: no route.
+	e.want(e.call("POST", "/v1/auth/dev", "", body), 404, "not_found")
+	// dev without a secret: no route.
+	e.restart(func(c *config.Config) { c.Env = "dev" })
+	e.want(e.call("POST", "/v1/auth/dev", "", body), 404, "not_found")
+	e.restart(func(c *config.Config) { c.Env = "dev"; c.DevAuthSecret = secret })
+	// A wrong secret answers like a server without the route.
+	e.want(e.call("POST", "/v1/auth/dev", "", map[string]any{"secret": strings.Repeat("x", 40), "name": "ana_1"}), 404, "not_found")
+	e.want(e.call("POST", "/v1/auth/dev", "", map[string]any{"secret": secret, "name": "Ana!"}), 400, "bad_request")
+	// The gate is on: the secret stands in for the invite.
+	r := e.call("POST", "/v1/auth/dev", "", body)
+	if r.Status != 201 || r.Body["created"] != true || r.str("account", "state") != "pending_handle" {
+		t.Fatalf("create: %d %v", r.Status, r.Body)
+	}
+	token := e.secret(r.str("session_token"))
+	e.setHandle(token, "anatester")
+	first := e.accountID(token)
+	// The same name signs in to the same account.
+	r = e.call("POST", "/v1/auth/dev", "", body)
+	if r.Status != 200 || r.Body["created"] != false {
+		t.Fatalf("sign in: %d %v", r.Status, r.Body)
+	}
+	if got := e.accountID(e.secret(r.str("session_token"))); got != first {
+		t.Fatalf("second sign-in reached %v, want %v", got, first)
+	}
+	// Another name is another account.
+	r = e.call("POST", "/v1/auth/dev", "", map[string]any{"secret": secret, "name": "ben_1"})
+	if r.Status != 201 || e.accountID(e.secret(r.str("session_token"))) == first {
+		t.Fatalf("second account: %d %v", r.Status, r.Body)
 	}
 }

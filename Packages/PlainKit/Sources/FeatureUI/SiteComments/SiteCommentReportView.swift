@@ -1,4 +1,5 @@
-#if os(iOS) && DEBUG
+#if os(iOS)
+import BrowserCore
 import DesignSystem
 import SwiftUI
 
@@ -47,8 +48,8 @@ struct SiteCommentReportView: View {
                     TextField(String(localized: "Add a note (optional)"), text: $note, axis: .vertical)
                         .lineLimit(2...4)
                         .onChange(of: note) { _, text in
-                            if text.unicodeScalars.count > SiteCommentsChoices.noteLimit {
-                                note = String(String.UnicodeScalarView(text.unicodeScalars.prefix(SiteCommentsChoices.noteLimit)))
+                            if text.unicodeScalars.count > FixedChoices.commentNoteLimit {
+                                note = String(String.UnicodeScalarView(text.unicodeScalars.prefix(FixedChoices.commentNoteLimit)))
                             }
                         }
                         .accessibilityIdentifier("siteCommentReport.note")

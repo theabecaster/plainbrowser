@@ -1,0 +1,641 @@
+import BrowserCore
+import Foundation
+import MessagesCore
+import PlainSQLite
+
+// What the UI asks for (the `MessagesBackend` calls about people, messages and conversation state).
+extension MessagesEngine {
+    private func conversationID(_ id: String) throws -> ID16 {
+        guard let c = ID16(uuidString: id) else { throw MessagesError.notFound }
+        return c
+    }
+
+    /// A message row found by the id the UI knows it by (its client id) within a conversation.
+    private struct MessageRef: Sendable {
+        let rowID: Int64
+        let conversationRow: Int64
+        let author: ID16
+        let authorContact: Int64
+        let clientID: ID16
+        let seq: UInt64?
+        let sentAt: UInt64
+        let kind: StoredMessageKind
+        let state: StoredMessageState
+        let editCount: Int
+        let body: String?
+    }
+
+    private nonisolated static func messageRef(_ messageID: String, conversation: ID16, in db: Database) throws -> MessageRef? {
+        guard let client = ID16(uuidString: messageID), let conversationRow = try db.conversationRowID(conversation) else { return nil }
+        guard let r = try Row.fetchOne(
+            db,
+            sql: """
+                SELECT m.id, m.author_id, m.seq, m.sent_at, m.kind, m.state, m.edit_count, m.body, c.account_id
+                FROM message m JOIN contact c ON c.id = m.author_id WHERE m.conversation_id = ? AND m.client_id = ?
+                ORDER BY m.id LIMIT 1
+                """,
+            arguments: [conversationRow, client.bytes]
+        ), let author = ID16(uuidString: r["account_id"]) else { return nil }
+        return MessageRef(
+            rowID: r["id"], conversationRow: conversationRow, author: author, authorContact: r["author_id"], clientID: client,
+            seq: (r["seq"] as Int64?).map { UInt64($0) }, sentAt: UInt64(r["sent_at"] as Int64),
+            kind: StoredMessageKind(rawValue: r["kind"]) ?? .unsupported, state: StoredMessageState(rawValue: r["state"]) ?? .received,
+            editCount: Int(r["edit_count"] as Int64), body: r["body"]
+        )
+    }
+
+    // MARK: People
+
+    func lookUp(handle: String) async throws -> Friend {
+        let wanted = handle.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "@ "))
+        guard !wanted.isEmpty, wanted.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "_") }) else {
+            throw MessagesError.notFound
+        }
+        do {
+            let answer: Wire.HandleResponse = try await authed { token throws(APIError) in
+                try await self.api.call("GET", "/v1/handles/\(wanted)", token: token)
+            }
+            await noteHandle(answer.handle, of: answer.accountID)
+            return await friend(answer.accountID, handle: answer.handle)
+        } catch { throw surfaced(error) }
+    }
+
+    /// A person as the UI sees them, from what this device holds.
+    func friend(_ account: ID16, handle: String? = nil) async -> Friend {
+        guard let store, let own else { return Friend(id: account.uuidString, handle: handle ?? "") }
+        let dm = Identifiers.dmConversationID(own.account, account)
+        let row = try? await store.read { db -> (handle: String?, name: String?, blocked: Bool, hasDM: Bool) in
+            let c = try Row.fetchOne(db, sql: "SELECT handle, display_name FROM contact WHERE account_id = ?", arguments: [account.uuidString])
+            let blocked = try db.int("SELECT 1 FROM block WHERE account_id = ?", [account.uuidString]) != nil
+            let hasDM = try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND state IN (0, 1)", [dm.uuidString]) != nil
+            return (c?["handle"], c?["display_name"], blocked, hasDM)
+        }
+        return Friend(
+            id: account.uuidString, handle: handle ?? row?.handle ?? "", name: row?.name,
+            conversationID: row?.hasDM == true ? dm.uuidString : nil, isBlocked: row?.blocked ?? false
+        )
+    }
+
+    func openConversation(withAccount accountID: String) async throws -> String {
+        guard let peer = ID16(uuidString: accountID), let own, peer != own.account else { throw MessagesError.notFound }
+        return try await createDM(with: peer).uuidString
+    }
+
+    func accept(requestID: String) async throws {
+        let conversation = try conversationID(requestID)
+        guard let store else { throw MessagesError.notSignedIn }
+        do {
+            try await authed { token throws(APIError) in
+                try await self.api.run("POST", "/v1/conversations/\(conversation.uuidString)/accept", token: token)
+            }
+        } catch { throw surfaced(error) }
+        _ = try? await store.write { db in
+            try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state = 1", arguments: [conversation.uuidString])
+            try db.execute(
+                sql: "UPDATE contact SET state = 1 WHERE state = 0 AND id IN (SELECT peer_contact_id FROM conversation WHERE server_id = ?)",
+                arguments: [conversation.uuidString]
+            )
+        }
+        await sendProfileIfNeeded(conversation)
+        await recheckHeldInConversation(conversation)
+        await publishAll()
+        emit(.messagesChanged(conversationID: requestID))
+    }
+
+    private func recheckHeldInConversation(_ conversation: ID16) async {
+        guard let store else { return }
+        let senders = (try? await store.read { db in
+            try String.fetchAll(db, sql: "SELECT DISTINCT sender_account FROM held_envelope WHERE conversation_server_id = ?", arguments: [conversation.uuidString])
+        }) ?? []
+        for s in senders.compactMap(ID16.init(uuidString:)) { await recheckHeld(from: s) }
+    }
+
+    func delete(requestID: String) async throws {
+        let conversation = try conversationID(requestID)
+        guard let store else { throw MessagesError.notSignedIn }
+        let row = try await store.read { db in
+            try Row.fetchOne(db, sql: "SELECT id, kind, request_generation FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
+                .map { (id: $0["id"] as Int64, kind: $0["kind"] as Int64, generation: $0["request_generation"] as Int64?) }
+        }
+        guard let row else { throw MessagesError.notFound }
+        do {
+            // The generation fences a delayed delete against a newer request (api §8).
+            var generation = row.generation.map { UInt64($0) }
+            if generation == nil {
+                let info: Wire.ConversationResponse = try await authed { token throws(APIError) in
+                    try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
+                }
+                generation = info.generation
+            }
+            let current = generation ?? 0
+            try await authed { token throws(APIError) in
+                try await self.api.run(
+                    "DELETE", "/v1/conversations/\(conversation.uuidString)/request", token: token,
+                    body: Wire.RequestDelete(generation: current)
+                )
+            }
+        } catch { throw surfaced(error) }
+        _ = try? await store.write { db in
+            try Self.clearConversation(row.id, in: db)
+            try db.execute(sql: "UPDATE conversation SET state = 3 WHERE id = ?", arguments: [row.id])
+        }
+        await publishAll()
+    }
+
+    func setBlocked(_ blocked: Bool, accountID: String) async throws {
+        guard let account = ID16(uuidString: accountID), let store else { throw MessagesError.notFound }
+        do {
+            try await authed { token throws(APIError) in
+                try await self.api.run(blocked ? "PUT" : "DELETE", "/v1/blocks/\(account.uuidString)", token: token)
+            }
+        } catch { throw surfaced(error) }
+        let now = nowMs
+        _ = try? await store.write { db in
+            if blocked {
+                try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [accountID, Int64(now)])
+            } else {
+                try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [accountID])
+            }
+        }
+        await publishAll()
+    }
+
+    func blockedPeople() async throws -> [Friend] {
+        guard let store else { throw MessagesError.notSignedIn }
+        let accounts = try await store.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block ORDER BY blocked_at DESC") }
+        var out = [Friend]()
+        for account in accounts.compactMap(ID16.init(uuidString:)) {
+            var f = await friend(account)
+            // A block made on another device may name an account this one has never seen.
+            if f.handle.isEmpty, let answer = try? await refreshDevices(account) { f.handle = answer.handle ?? "" }
+            f.isBlocked = true
+            out.append(f)
+        }
+        return out
+    }
+
+    // MARK: Sending
+
+    func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async {
+        guard let store, let own, let client = ID16(uuidString: id), let conversation = ID16(uuidString: conversationID),
+              let senderTs = Identifiers.clientIDTimestamp(client)
+        else { return }
+        let now = nowMs
+        let limit = MessagesRules.maxTextScalars
+        let text = String(String.UnicodeScalarView(BodyEncoder.clean(message.text).unicodeScalars.prefix(limit)))
+        guard !text.isEmpty || message.card != nil else { return }
+
+        // Mentions: `@handle` of a member pings that member (protocol §8).
+        let members = (await chain(of: conversation))?.sendState.members.map(\.account) ?? []
+        var pings = [ID16]()
+        if text.contains("@") {
+            let handles = (try? await store.read { db in
+                try Row.fetchAll(db, sql: "SELECT account_id, handle FROM contact WHERE handle IS NOT NULL").map {
+                    ($0["account_id"] as String, $0["handle"] as String)
+                }
+            }) ?? []
+            for (account, handle) in handles {
+                guard let a = ID16(uuidString: account), a != own.account, members.contains(a), MessageText.mentions(handle: handle, in: text) else { continue }
+                pings.append(a)
+            }
+        }
+
+        var cardBody: BodyEncoder.Card?
+        var extras: StoredCardData?
+        if let card = message.card {
+            cardBody = BodyEncoder.Card(
+                url: card.url.absoluteString, title: card.title, caption: card.caption, author: card.authorName, handle: card.handle,
+                video: card.isVideo ? true : nil, durationMs: card.durationSeconds.map { UInt64($0) * 1000 }
+            )
+            extras = StoredCardData(
+                handle: card.handle, video: card.isVideo ? true : nil, durationMs: card.durationSeconds.map { UInt64($0) * 1000 },
+                imageAspect: card.imageAspect, thumb: card.imageThumb
+            )
+        }
+
+        let firstCard = cardBody
+        let cardExtras = extras.flatMap { try? JSONEncoder().encode($0) }
+        // The bubble is stored first, so it survives a quit before anything is sent.
+        let stored = try? await store.write { db -> (conversationRow: Int64, messageID: Int64, reply: (ID16, ID16)?)? in
+            guard let conversationRow = try db.conversationRowID(conversation) else { return nil }
+            let me = try db.contactID(own.account, nowMs: now)
+            var reply: (client: ID16, author: ID16, row: Int64, authorContact: Int64)?
+            if let target = message.replyTo, let ref = try Self.messageRef(target, conversation: conversation, in: db) {
+                reply = (ref.clientID, ref.author, ref.rowID, ref.authorContact)
+            }
+            try db.execute(
+                sql: """
+                    INSERT OR IGNORE INTO message (conversation_id, author_id, client_id, sort_key, membership_version, sent_at, kind, state, body,
+                      card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id)
+                    VALUES (?, ?, ?, 0, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [
+                    conversationRow, me, client.bytes, Int64(senderTs), (firstCard == nil ? StoredMessageKind.text : .card).rawValue,
+                    text.isEmpty ? nil : text, firstCard?.url, firstCard?.title, firstCard?.caption, firstCard?.author,
+                    cardExtras, reply?.row, reply?.authorContact, reply?.client.bytes,
+                ]
+            )
+            guard db.changesCount > 0 else { return nil }
+            let messageID = db.lastInsertedRowID
+            // Until the server gives it a `seq`, it sorts after every ordered message (S5).
+            try db.execute(sql: "UPDATE message SET sort_key = ? WHERE id = ?", arguments: [(Int64(1) << 62) + messageID, messageID])
+            try db.execute(sql: "UPDATE conversation SET last_activity_at = max(last_activity_at, ?) WHERE id = ?", arguments: [Int64(now), conversationRow])
+            try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [conversationRow])
+            return (conversationRow, messageID, reply.map { ($0.client, $0.author) })
+        }
+        guard let stored = stored ?? nil else { return }
+        await publishAll()
+        emit(.messagesChanged(conversationID: conversationID))
+
+        // The card's picture goes up encrypted first; without it the card still goes.
+        if var card = cardBody, let jpeg = message.cardImage {
+            if let ref = await uploadCardImage(jpeg, conversation: conversation, messageID: stored.messageID) {
+                card.imageRef = ref
+                cardBody = card
+            }
+        }
+        let body = cardBody.map { BodyEncoder.card($0, text: text) } ?? BodyEncoder.text(text, mentions: pings)
+        let content = OutboxContent(
+            body: body, envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone,
+            replyClientID: stored.reply?.0.uuidString, replyAuthor: stored.reply?.1.uuidString, pingAccounts: pings.map(\.uuidString)
+        )
+        _ = try? await store.write { db in
+            try Self.enqueue(content, kind: .message, clientID: client, conversationRow: stored.conversationRow, messageID: stored.messageID, nowMs: now, in: db)
+        }
+        await sendProfileIfNeeded(conversation)
+        await publishUnsent()
+        wakeOutbox()
+    }
+
+    func retry(messageID: String, conversationID: String) async {
+        guard let store, let conversation = ID16(uuidString: conversationID) else { return }
+        let now = nowMs
+        _ = try? await store.write { db in
+            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db), ref.state == .failed else { return }
+            try db.execute(sql: "UPDATE message SET state = 0 WHERE id = ?", arguments: [ref.rowID])
+            // The same client id: a bundle the server did take answers `duplicate` (api §5).
+            try db.execute(
+                sql: "UPDATE outbox SET state = 1, attempts = 0, next_attempt_at = ?, created_at = ?, last_error = NULL WHERE message_id = ? AND state = 3",
+                arguments: [Int64(now), Int64(now), ref.rowID]
+            )
+        }
+        await publishAll()
+        emit(.messagesChanged(conversationID: conversationID))
+        wakeOutbox()
+    }
+
+    func edit(messageID: String, conversationID: String, text: String) async throws {
+        guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
+        let now = nowMs
+        let cleaned = BodyEncoder.clean(text)
+        guard !cleaned.isEmpty else { throw MessagesError.notAllowed }
+        guard cleaned.unicodeScalars.count <= MessagesRules.maxTextScalars else { throw MessagesError.tooLong }
+        let client = Identifiers.makeClientID(nowMs: now)
+        let outcome = try await store.write { db -> MessagesError? in
+            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return .notFound }
+            guard ref.author == own.account, ref.kind == .text, ref.state != .unsent, ref.state != .failed else { return .notAllowed }
+            // The rules of plan §5: 15 minutes, 5 edits.
+            guard now - min(now, ref.sentAt) <= MessagesRules.editWindowMs, ref.editCount < MessagesRules.maxEdits else { return .tooLate }
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO message_edit (message_id, edit_index, body, edited_at, seq) VALUES (?, ?, ?, ?, 0)",
+                arguments: [ref.rowID, ref.editCount, ref.body, Int64(now)]
+            )
+            try db.execute(sql: "UPDATE message SET body = ?, edit_count = edit_count + 1, edited_at = ? WHERE id = ?", arguments: [cleaned, Int64(now), ref.rowID])
+            let content = OutboxContent(body: BodyEncoder.editText(target: ref.clientID, text: cleaned), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
+            try Self.enqueue(content, kind: .edit, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
+            return nil
+        }
+        if let outcome { throw outcome }
+        await publishAll()
+        emit(.messagesChanged(conversationID: conversationID))
+        wakeOutbox()
+    }
+
+    func unsend(messageID: String, conversationID: String) async throws {
+        guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
+        let now = nowMs
+        let client = Identifiers.makeClientID(nowMs: now)
+        let outcome = try await store.write { db -> MessagesError? in
+            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return .notFound }
+            guard ref.author == own.account, ref.state != .unsent else { return .notAllowed }
+            guard now - min(now, ref.sentAt) <= MessagesRules.unsendWindowMs else { return .tooLate }
+            guard let seq = ref.seq else {
+                // It never left this device: it simply goes.
+                try db.execute(sql: "DELETE FROM outbox WHERE message_id = ?", arguments: [ref.rowID])
+                try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [ref.rowID])
+                return nil
+            }
+            try Self.eraseMessage(ref.rowID, in: db)
+            try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind IN (1, 3)", arguments: [ref.rowID])
+            let content = OutboxContent(
+                body: BodyEncoder.unsend(target: ref.clientID, targetSeq: seq), envelopeClass: EnvelopeClass.control.rawValue,
+                audience: .members, retractSeq: seq
+            )
+            try Self.enqueue(content, kind: .unsend, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
+            return nil
+        }
+        if let outcome { throw outcome }
+        await publishAll()
+        emit(.messagesChanged(conversationID: conversationID))
+        wakeOutbox()
+    }
+
+    func react(emoji: String?, messageID: String, conversationID: String) async throws {
+        guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
+        let now = nowMs
+        let client = Identifiers.makeClientID(nowMs: now)
+        let one = emoji.flatMap { $0.first.map(String.init) }
+        if let one, one.utf8.count > 32 { throw MessagesError.notAllowed }
+        let outcome = try await store.write { db -> MessagesError? in
+            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return .notFound }
+            guard ref.state != .unsent, ref.kind != .undecryptable else { return .notAllowed }
+            let me = try db.contactID(own.account, nowMs: now)
+            let existing = try Row.fetchOne(db, sql: "SELECT emoji, seq FROM reaction WHERE message_id = ? AND reactor_id = ?", arguments: [ref.rowID, me])
+            let current: String? = existing?["emoji"]
+            guard current != one else { return nil }
+            // A removal names the emoji it removes (the body needs one grapheme).
+            guard let wire = one ?? current else { return nil }
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at) VALUES (?, ?, ?, ?, ?, ?)",
+                arguments: [ref.rowID, me, one, client.bytes, (existing?["seq"] as Int64?) ?? 0, Int64(now)]
+            )
+            let content = OutboxContent(
+                body: BodyEncoder.reaction(target: ref.clientID, targetAuthor: ref.author, emoji: wire, remove: one == nil),
+                envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone,
+                quietAccount: ref.author == own.account ? nil : ref.author.uuidString
+            )
+            try Self.enqueue(content, kind: .reaction, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
+            return nil
+        }
+        if let outcome { throw outcome }
+        emit(.messagesChanged(conversationID: conversationID))
+        wakeOutbox()
+    }
+
+    func deleteLocally(messageID: String, conversationID: String) async {
+        guard let store, let conversation = ID16(uuidString: conversationID) else { return }
+        _ = try? await store.write { db in
+            guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return }
+            try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [ref.rowID])
+            try Self.recountUnread(ref.conversationRow, in: db)
+        }
+        await publishAll()
+        emit(.messagesChanged(conversationID: conversationID))
+    }
+
+    // MARK: Receipts and read state
+
+    /// One `delivered` receipt per sender for what a queue batch stored (protocol §9 `receipt`).
+    func flushDeliveredReceipts() async {
+        guard let store, !pendingDelivered.isEmpty else { return }
+        let pending = pendingDelivered
+        pendingDelivered = [:]
+        let now = nowMs
+        _ = try? await store.write { db in
+            for (conversation, senders) in pending {
+                // A request tells its sender nothing until it is accepted.
+                guard let row = try Row.fetchOne(db, sql: "SELECT id, state FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
+                      (row["state"] as Int64) == StoredConversationState.active.rawValue
+                else { continue }
+                for (sender, clients) in senders {
+                    for chunk in stride(from: 0, to: clients.count, by: 100).map({ Array(clients[$0..<min($0 + 100, clients.count)]) }) {
+                        let content = OutboxContent(
+                            body: BodyEncoder.receipt(.delivered, targets: chunk), envelopeClass: EnvelopeClass.control.rawValue,
+                            audience: .account, toAccount: sender.uuidString
+                        )
+                        try Self.enqueue(
+                            content, kind: .receipt, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row["id"], messageID: nil,
+                            nowMs: now, in: db
+                        )
+                    }
+                }
+            }
+        }
+        wakeOutbox()
+    }
+
+    func markRead(conversationID: String) async {
+        guard let store, let conversation = ID16(uuidString: conversationID) else { return }
+        let now = nowMs
+        let changed = try? await store.write { db -> Bool in
+            guard let row = try Row.fetchOne(
+                db, sql: "SELECT id, state, read_seq, last_seq, unread_count FROM conversation WHERE server_id = ?", arguments: [conversationID]
+            ) else { return false }
+            let id: Int64 = row["id"]
+            let readSeq: Int64 = row["read_seq"], lastSeq: Int64 = row["last_seq"]
+            guard lastSeq > readSeq || (row["unread_count"] as Int64) > 0 else { return false }
+            let receipts = (try db.int("SELECT read_receipts FROM account WHERE id = 1") ?? 1) == 1
+            if receipts, (row["state"] as Int64) == StoredConversationState.active.rawValue {
+                // `read` goes to each message's sender, only with the switch on (protocol §9).
+                let unread = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT m.client_id, c.account_id FROM message m JOIN contact c ON c.id = m.author_id
+                        WHERE m.conversation_id = ? AND m.state = 3 AND m.seq > ? ORDER BY m.seq DESC LIMIT 100
+                        """,
+                    arguments: [id, readSeq]
+                )
+                var bySender = [String: [ID16]]()
+                for r in unread {
+                    if let client = ID16(blob: r["client_id"] as Data) { bySender[r["account_id"], default: []].append(client) }
+                }
+                for (sender, clients) in bySender {
+                    let content = OutboxContent(
+                        body: BodyEncoder.receipt(.read, targets: clients), envelopeClass: EnvelopeClass.control.rawValue, audience: .account,
+                        toAccount: sender
+                    )
+                    try Self.enqueue(
+                        content, kind: .receipt, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: id, messageID: nil, nowMs: now,
+                        in: db
+                    )
+                }
+            }
+            try db.execute(sql: "UPDATE conversation SET read_seq = max(read_seq, last_seq), unread_count = 0, marked_unread = 0 WHERE id = ?", arguments: [id])
+            return true
+        }
+        guard changed == true else { return }
+        await publishAll()
+        await sendReadPosition(conversation)
+        wakeOutbox()
+    }
+
+    /// Tells the server this account's read position (api §7), which moves the badge and the
+    /// account's other devices.
+    func sendReadPosition(_ conversation: ID16) async {
+        guard let store, let token else { return }
+        let position = try? await store.read { db in
+            try Row.fetchOne(db, sql: "SELECT read_seq, read_seq_sent FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
+                .map { (read: $0["read_seq"] as Int64, sent: $0["read_seq_sent"] as Int64) }
+        }
+        guard let position = position ?? nil, position.read > position.sent else { return }
+        guard (try? await api.call(
+            "POST", "/v1/conversations/\(conversation.uuidString)/read", token: token, body: Wire.ReadPosition(seq: UInt64(position.read)),
+            as: Wire.ReadPosition.self
+        )) != nil else { return }
+        _ = try? await store.write { db in
+            try db.execute(
+                sql: "UPDATE conversation SET read_seq_sent = max(read_seq_sent, ?) WHERE server_id = ?", arguments: [position.read, conversation.uuidString]
+            )
+        }
+    }
+
+    /// Another device of this account read up to `seq` (the stream's `read` event).
+    func noteAccountRead(_ conversation: ID16, seq: UInt64) async {
+        guard let store else { return }
+        _ = try? await store.write { db in
+            guard let id = try db.conversationRowID(conversation) else { return }
+            try db.execute(sql: "UPDATE conversation SET read_seq = max(read_seq, ?), read_seq_sent = max(read_seq_sent, ?) WHERE id = ?", arguments: [Int64(seq), Int64(seq), id])
+            try Self.recountUnread(id, in: db)
+        }
+        await publishAll()
+    }
+
+    func setVisible(_ visible: Bool, conversationID: String) async {
+        guard let conversation = ID16(uuidString: conversationID) else { return }
+        if visible {
+            visibleConversation = conversation
+            await markRead(conversationID: conversationID)
+            visibleTask?.cancel()
+            // The server holds this conversation's pushes while the signal repeats (api §7).
+            visibleTask = Task { [weak self, sleep = config.sleep] in
+                while !Task.isCancelled {
+                    await self?.sendVisible(conversation)
+                    await sleep(FixedChoices.messagesVisibleInterval)
+                }
+            }
+        } else if visibleConversation == conversation {
+            visibleConversation = nil
+            visibleTask?.cancel()
+            visibleTask = nil
+        }
+    }
+
+    private func sendVisible(_ conversation: ID16) async {
+        guard active, let token, connection == .connected else { return }
+        try? await api.run("POST", "/v1/conversations/\(conversation.uuidString)/visible", token: token)
+    }
+
+    // MARK: Conversation state
+
+    func draft(conversationID: String) async -> String {
+        guard let store else { return "" }
+        return (try? await store.read { db in
+            try String.fetchOne(
+                db, sql: "SELECT d.body FROM draft d JOIN conversation c ON c.id = d.conversation_id WHERE c.server_id = ?", arguments: [conversationID]
+            )
+        } ?? nil) ?? ""
+    }
+
+    func setDraft(_ text: String, conversationID: String) async {
+        guard let store else { return }
+        let now = nowMs
+        _ = try? await store.write { db in
+            guard let id = try db.int("SELECT id FROM conversation WHERE server_id = ?", [conversationID]) else { return }
+            if text.isEmpty {
+                try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])
+            } else {
+                try db.execute(
+                    sql: "INSERT INTO draft (conversation_id, body, updated_at) VALUES (?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at",
+                    arguments: [id, text, Int64(now)]
+                )
+            }
+        }
+        await publishAll()
+    }
+
+    func setMuted(until: Date?, conversationID: String) async throws {
+        let conversation = try self.conversationID(conversationID)
+        guard let store else { throw MessagesError.notSignedIn }
+        // "Always" is a null `until` on the wire and the far future in the store.
+        let always = until.map { $0 >= Date.distantFuture.addingTimeInterval(-1) } ?? false
+        let untilMs = until.map { UInt64(max(0, min($0.timeIntervalSince1970, 4_000_000_000) * 1000)) }
+        do {
+            try await authed { token throws(APIError) in
+                if until == nil {
+                    try await self.api.run("DELETE", "/v1/conversations/\(conversation.uuidString)/mute", token: token)
+                } else {
+                    try await self.api.run(
+                        "PUT", "/v1/conversations/\(conversation.uuidString)/mute", token: token, body: Wire.MuteRequest(until: always ? nil : untilMs)
+                    )
+                }
+            }
+        } catch { throw surfaced(error) }
+        let stored: Int64? = until == nil ? nil : (always ? Int64.max : Int64(untilMs ?? 0))
+        _ = try? await store.write { db in
+            try db.execute(sql: "UPDATE conversation SET muted_until = ? WHERE server_id = ?", arguments: [stored, conversationID])
+        }
+        await publishAll()
+    }
+
+    func deleteConversation(conversationID: String) async throws {
+        let conversation = try self.conversationID(conversationID)
+        guard let store else { throw MessagesError.notSignedIn }
+        let now = nowMs
+        try await store.write { db in
+            guard let row = try Row.fetchOne(db, sql: "SELECT id, last_seq, ingest_seq FROM conversation WHERE server_id = ?", arguments: [conversationID])
+            else { return }
+            let id: Int64 = row["id"]
+            let through = UInt64(max(row["last_seq"] as Int64, row["ingest_seq"] as Int64))
+            try Self.clearConversation(id, in: db)
+            try db.execute(sql: "UPDATE conversation SET state = 3 WHERE id = ? AND state IN (0, 1)", arguments: [id])
+            // The account's other devices delete the same messages (protocol §9 `sync`).
+            let content = OutboxContent(
+                body: BodyEncoder.syncDeleteConversation(conversation, throughSeq: through), envelopeClass: EnvelopeClass.selfCopy.rawValue,
+                audience: .own
+            )
+            try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: id, messageID: nil, nowMs: now, in: db)
+        }
+        await publishAll()
+        emit(.messagesChanged(conversationID: conversationID))
+        wakeOutbox()
+    }
+
+    // MARK: Profile and preferences
+
+    func setProfile(_ profile: MessagesProfile) async throws {
+        guard let store else { throw MessagesError.notSignedIn }
+        let name = String(String.UnicodeScalarView(BodyEncoder.clean(profile.name).unicodeScalars.prefix(64)))
+        session?.profileName = name
+        saveSession()
+        emit(.profile(MessagesProfile(name: name, photoJPEG: nil)))
+        // Every accepted conversation hears the new name.
+        _ = try? await store.write { db in try db.execute(sql: "UPDATE conversation SET profile_sent = 0") }
+        let conversations = (try? await store.read { db in try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE state = 0") }) ?? []
+        for c in conversations.compactMap(ID16.init(uuidString:)) { await sendProfileIfNeeded(c) }
+    }
+
+    /// Sends this account's name to a conversation once (names never reach the server in the
+    /// clear, protocol §9 `profile`).
+    func sendProfileIfNeeded(_ conversation: ID16) async {
+        guard let store, let name = session?.profileName, !name.isEmpty else { return }
+        let now = nowMs
+        _ = try? await store.write { db in
+            guard let row = try Row.fetchOne(db, sql: "SELECT id, profile_sent, state FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
+                  (row["profile_sent"] as Int64) == 0, (row["state"] as Int64) == StoredConversationState.active.rawValue
+            else { return }
+            let content = OutboxContent(body: BodyEncoder.profile(name: name), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
+            try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row["id"], messageID: nil, nowMs: now, in: db)
+            try db.execute(sql: "UPDATE conversation SET profile_sent = 1 WHERE id = ?", arguments: [row["id"] as Int64])
+        }
+        wakeOutbox()
+    }
+
+    func readReceipts() async -> Bool {
+        guard let store else { return true }
+        return ((try? await store.read { db in try db.int("SELECT read_receipts FROM account WHERE id = 1") } ?? 1) ?? 1) == 1
+    }
+
+    func setReadReceipts(_ on: Bool) async throws {
+        guard let store else { throw MessagesError.notSignedIn }
+        let now = nowMs
+        try await store.write { db in
+            try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [on])
+            // The account's other devices follow (`sync prefs`); a bundle needs a conversation to
+            // travel in, so with none yet the switch is this device's alone.
+            guard let conversation = try db.int("SELECT id FROM conversation WHERE state = 0 ORDER BY last_activity_at DESC LIMIT 1") else { return }
+            let content = OutboxContent(body: BodyEncoder.syncPrefs(readReceipts: on), envelopeClass: EnvelopeClass.selfCopy.rawValue, audience: .own)
+            try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: conversation, messageID: nil, nowMs: now, in: db)
+        }
+        wakeOutbox()
+    }
+}

@@ -62,6 +62,9 @@ loses nothing (7.7).
 | `deletion_list` rows | Postgres | 35 days |
 | Deletion-list objects | Bucket | 35 days (`deleted/`, `removed/`); `unban` (`banned/`) |
 | Application logs | Railway | Railway's retention; no message data, ids or tokens (9.4) |
+| `comments`, `comment_likes` (Site Comments) | Postgres | Until the thread expires (`expire_comments`), the author deletes it, or the account is deleted |
+| `comment_reports`, with a copy of the reported text | Postgres | 90 days, as reports (moderation 9) |
+| `comment_hosts`, `comment_optouts` (the owner's switches) | Postgres | Until changed |
 
 Never stored anywhere, report evidence apart (moderation 9): message text, card text,
 plaintext attachments, attachment keys, session tokens in the clear.
@@ -93,6 +96,11 @@ it:
      its `account_read` rows and its `unread_items`; its mutes, `visible`, `push_rows`,
      `push_jobs`; blocks and `accepted` pairs in both directions; its requests; its
      `rate_counters` and upload counters; its `account_guard` row.
+   - Site Comments, after those locks: lock, top-level rows then replies, each in ascending id,
+     the comments it wrote, the roots of its replies and the comments it liked. Delete its
+     likes and its replies (each count follows). A root it wrote goes when it has no replies;
+     with replies it loses its author, tag and text and becomes `deleted`, or `removed` when it
+     was `held` or `removed` or the account is banned (`research/site-comments.md` §11).
    - Withdraw what it sent: every `envelope` row it sent that still sits in another device's
      queue becomes a `void` row in place (it keeps `q` and `at`; every other member is
      cleared), its `push_jobs` are deleted, and the `unread_items` rows for its messages are
@@ -154,7 +162,8 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `expire_push` | 1 h | `push_jobs` done more than 24 hours ago; `visible` past `expires_at` |
 | `expire_auth` | 1 h | Auth's expired sessions, challenges, nonces, signup tickets, held handles, 30-day `pending_handle` accounts (auth) |
 | `expire_keys` | 1 day | Dedup keys after 37 days; idempotency keys after 24 hours; `unread_items` after 30 days (wire §7); `rate_counters` after 2 days; upload counters after 7 days; `deletion_list` rows after 35 days |
-| `expire_reports` | 1 day | Moderation 9 |
+| `expire_reports` | 1 day | Moderation 9, comment reports too |
+| `expire_comments` | 1 day | Site Comments threads past `expires_at`, in batches of 1,000; replies and likes go with their root. A thread stops being readable at `expires_at`, before the job |
 | `report_reminder` | 1 h | Nothing. Moderation 6.1's one "Report waiting" push per report |
 | `expire_history` | 1 day | Conversations (with their commits and counting rows) for which no account that was ever a member exists (every account named in any of its commits, not only the current list); then the list history and identity row of a deleted account that signed no remaining commit, is named in no remaining report, and was deleted more than 90 days ago |
 | `sweep` | 1 day | Bucket objects by age (8.2) |
@@ -390,6 +399,8 @@ A restore is safe, not lossless. In the alpha the owner tells the group.
 - Unread counts and the badge may be too high until the user opens those conversations
   (notifications design, accepted limits).
 - Reports and review decisions after `T`: moderation 15.
+- A comment deleted after `T` comes back with the restore; its author deletes it again. Owner
+  switches (`comments host`, `optout`, `mode`) set after `T` are set again by hand.
 
 ### 7.8 Drill
 
@@ -509,7 +520,8 @@ data and nothing about reports.
 Structured, one line per request: time, route template (never the raw path), status,
 duration, a random request id, an error code. No bodies, no tokens, no handles, no account or
 device ids, no addresses. A test sends a request with a sentinel token, id and body and
-asserts none appears in any log line.
+asserts none appears in any log line. Site Comments' read routes log the same and nothing
+more: the host is in the body, never the path, and a test with a sentinel host asserts it.
 
 ### 9.5 The `plain-server` command
 
@@ -523,6 +535,7 @@ HTTP. `--database <url>` points a read-only subcommand at another database (7.6 
 |---|---|
 | `status` | Prints `/readyz`'s codes; each job's `last_ok_at` and `last_error`; `server_state` and the `restores` rows; counts of accounts, open reports, held reports, `failed` attachment rows; every `banned/` object whose account is not banned, every banned account without an object, and every tombstone whose account id has no object (a deleted account's half-finished unban) |
 | Moderation's subcommands | Moderation 6.2 |
+| `comments show\|hold\|remove\|restore <id>`, `comments host <host> open\|slow\|off`, `comments optout <host> add\|remove`, `comments mode on\|read-only\|off` | Site Comments (`research/site-comments.md` §10; moderation 6.2). `comments show` takes `--database` |
 
 ## 10. Failure handling
 

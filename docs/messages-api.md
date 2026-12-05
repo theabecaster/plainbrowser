@@ -90,6 +90,8 @@ The server checks, on every request, after the session (auth spec):
 | Attachment finalize | The reserving account and device |
 | Attachment download | An account that was a member at any time from the attachment's finalize until now (a removed member keeps what was shared before its removal) |
 | Blocks, invites, reports | A bound session, for its own account |
+| Site Comments reads (`read`, `replies`, `get`, `one`; §16a) | Anyone: no session, and `Authorization` is never read |
+| Site Comments writes (§16a) | A bound session; delete for the comment's author only |
 
 Anything else is 403 `forbidden` (404 `not_found` where existence itself is private: conversations
 and attachments to non-members).
@@ -111,7 +113,7 @@ UPDATE`); otherwise 401 `session_invalid` and nothing is written.
 | `GET /v1/accounts/{account_id}/devices` | — | 200, below. 404 `not_found` |
 | `GET /v1/accounts/{account_id}/devices/history?after=v&limit=n` | — | 200 `{"lists": [{"dl", "sig"}]}`: lists with version > `v`, ascending, `limit` ≤ 100 (default 100). Includes lists signed by retired keys (protocol §5, §10) |
 | `POST /v1/devices/me/prekeys` | `prekeys` [{`pk`, `sig`}], 1 to 10 | 200 `{"windows_ahead": n}`. A prekey identical to a stored one is a no-op; a different one overlapping a stored window is 400 `bad_window` |
-| `PUT /v1/devices/me/push` | `token` (hex), `environment` (`sandbox`, `production`), `push_secret`, `filtering` (bool) | 204 |
+| `PUT /v1/devices/me/push` | `token` (hex), `environment` (`sandbox`, `production`: the APNs host of the profile the build was signed with, read by the app from that profile, not from its build configuration), `push_secret`, `filtering` (bool) | 204. A token names one install: any other device row holding the same token loses it in the same transaction |
 | `DELETE /v1/devices/me/push` | — | 204 |
 | `GET /v1/handles/{handle}` | — | 200 `{"account_id", "handle"}`; 404 `not_found`. Exact match only. 60 lookups an hour per account |
 
@@ -705,6 +707,58 @@ are never sent.
 A Swift or Go test passes a fixture when it decodes it under §3's JSON rules, re-encodes it with
 the same members, and, for bundles, rows, commits and reports, recomputes every hash, verifies
 every signature and opens every `ct` with the vector keys.
+
+## 16a. Site Comments
+
+One public comment thread per host (`research/site-comments.md` §11), on the same service.
+Every comment route has a 16 KiB request limit (`413 too_large`). Times are integer Unix
+milliseconds; ids are lowercase UUID strings.
+
+| Method and path | Session | Body | Answer |
+|---|---|---|---|
+| `POST /v1/comments/read` | none | `host`, optional `cursor` | `200` `{mode, comments, next?, index?}`: 30 top-level comments, newest first. `mode` is `open`, `slow`, `off`, `opted_out`, `read_only` or `global_off`; with `off`, `opted_out` and `global_off` the answer is `{mode}` alone. `next` is absent on the last page. `index` is on the first page only: base64url without padding of 20-byte records (4-byte author tag, 16-byte comment id) for up to 1,000 older comments, newest first; empty when there are none |
+| `POST /v1/comments/replies` | none | `host`, `parent_id`, optional `cursor` | `200` `{replies, next?}`: 20, oldest first. `404 not_found` when the parent is not readable |
+| `POST /v1/comments/get` | none | `host`, `ids`: exactly 8 distinct ids | `200` `{comments}`: the readable top-level comments of that host among them |
+| `POST /v1/comments/one` | none | `host`, `id` | `200` `{comment, parent?}` (`parent` for a reply). `404 not_found` when it is gone, hidden or a "Deleted comment" |
+| `POST /v1/comments` | bound | `id` (UUIDv7, the retry key), `host`, optional `parent_id`, optional `reply_to` (an account id), `body` | `201` the comment. A repeat with the same id, account and content answers the stored comment; any other use of the id `409 id_reused`. A used id is answered before the body or host is judged |
+| `DELETE /v1/comments/{id}` | bound, the author | | `204`; a repeat `204`; someone else's `403 forbidden` |
+| `PUT` / `DELETE /v1/comments/{id}/like` | bound | | `200` `{like_count, liked}`; repeats change nothing |
+| `POST /v1/comments/{id}/report` | bound | `report_id` (UUIDv7), `category` (1 to 5), optional `note` | `202` `{report_id, status: "received"}`; a repeat for the same comment answers the first report's id |
+
+- **A comment:** `id`, `author` {`account_id`, `handle`}, `parent_id` (replies), `reply_to_handle`
+  (replies, when set and that account exists), `body`, `created_at`, `like_count`, `reply_count`,
+  `state` (`visible` or `deleted`). A `deleted` comment has no `author` and no `body`.
+- **No session on the read routes.** They never read the `Authorization` header, so a request
+  with one is answered as one without. They are limited to 120 a minute per source address, in
+  process memory. `replies`, `get` and `one` answer `403 comments_off` when the thread is off,
+  opted out or globally off; `read` alone names the mode.
+- **The host** is the thread key (`research/site-comments.md` §4), always in the body. A value
+  the key steps would change or refuse is `400 bad_host`. Vectors: `comment-hosts.json`.
+- **The cursor** is opaque: the app sends back the `next` it was given.
+- **The author tag** is the first 4 bytes of SHA-256(`"plain-comment-author-v1"` ‖ the host ‖
+  the account id's 16 bytes). Vectors: `comment-index.json`.
+- **Links** in a body are found by one parser, the same in the app and the server
+  (`comment-links.json`): the text is cut into words at white space; leading `(` are dropped;
+  trailing `.,;:!?` are dropped, and a `)` while the word has more `)` than `(`; the rest is a
+  link when it starts with `http://`, `https://` or `www.` (any case; `www.` is taken as
+  `https://`) and its host has a thread key. Offsets in the fixture are UTF-16 code units.
+- **Writes in each mode:** a post, a reply and a like are refused `403 comments_off` when the
+  host is off, opted out or the service is off, and `403 read_only` when it is read-only. A
+  report, an unlike and the author's delete work in every mode.
+
+| HTTP | `error` | Where |
+|---|---|---|
+| 400 | `bad_host` | Every comment route with a `host` |
+| 400 | `malformed` | A body outside the rules (1 to 500 scalars, control and bidi characters, line feeds), an id that is not a UUIDv7, a reply naming a reply as its parent, a `reply_to` outside the sub-thread, a report of one's own comment |
+| 403 | `comments_off`, `read_only` | Above |
+| 404 | `not_found` | A comment or parent that is gone, hidden, expired or of another host |
+| 409 | `id_reused` | The comment id or report id belongs to something else |
+| 422 | `blocked_text`, `links_not_allowed`, `too_many_links`, `blocked_link`, `duplicate` | `POST /v1/comments`: the word filter; a link from an account under 7 days old; over 2 links; a link to a blocked host; the same text by the same account on the same host within 24 hours |
+| 429 | `host_busy` | 60 comments a minute on one host, all accounts; with `Retry-After` and `retry_after_s` like `rate_limited` |
+| 429 | `rate_limited` | The limits of moderation 4.1, and the read limit |
+
+Fixtures: `comment-hosts.json`, `comment-links.json`, `comment-index.json`,
+`comment-read-response.json`, `comment-one-response.json`, `comment-post-request.json`.
 
 ## 17. Failure handling
 

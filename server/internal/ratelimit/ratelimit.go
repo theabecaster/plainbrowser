@@ -148,19 +148,52 @@ const (
 // what stops two concurrent actions from both passing. Over the limit it
 // returns 429 rate_limited and counts nothing.
 func Count(ctx context.Context, tx db.Querier, now time.Time, account [16]byte, kind string, limit, n int, w Window) error {
+	return CountScoped(ctx, tx, now, account, kind, "", limit, n, w)
+}
+
+// CountScoped is Count for a counter with a scope: the host of a per-host
+// counter (Site Comments §10), or "" for a per-account one.
+func CountScoped(ctx context.Context, tx db.Querier, now time.Time, account [16]byte, kind, scope string, limit, n int, w Window) error {
 	start, end := windowOf(now, time.Duration(w))
 	var cur int
 	err := tx.QueryRow(ctx, `SELECT coalesce((SELECT n FROM rate_counters
-		WHERE account_id = $1 AND kind = $2 AND window_start = $3), 0)`, account, kind, start).Scan(&cur)
+		WHERE account_id = $1 AND kind = $2 AND scope = $3 AND window_start = $4), 0)`, account, kind, scope, start).Scan(&cur)
 	if err != nil {
 		return err
 	}
 	if cur+n > limit {
 		return httpx.RateLimited(retryAfter(now, end))
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO rate_counters (account_id, kind, window_start, n)
-		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (account_id, kind, window_start) DO UPDATE SET n = rate_counters.n + $4`,
-		account, kind, start, n)
+	return AddScoped(ctx, tx, now, account, kind, scope, n, w)
+}
+
+// AddScoped counts n uses without a limit: for an action that is never
+// refused but still counts (an unlike).
+func AddScoped(ctx context.Context, tx db.Querier, now time.Time, account [16]byte, kind, scope string, n int, w Window) error {
+	start, _ := windowOf(now, time.Duration(w))
+	_, err := tx.Exec(ctx, `INSERT INTO rate_counters (account_id, kind, scope, window_start, n)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (account_id, kind, scope, window_start) DO UPDATE SET n = rate_counters.n + $5`,
+		account, kind, scope, start, n)
 	return err
+}
+
+// Take counts one use of a counter that no account_guard protects (the
+// host-wide counter of Site Comments, under the nil account id). The
+// upsert is atomic: concurrent callers wait on the row, so exactly limit
+// pass in a window. It reports whether this use passed and, when not, the
+// seconds until the window ends.
+func Take(ctx context.Context, tx db.Querier, now time.Time, account [16]byte, kind, scope string, limit int, w Window) (ok bool, retryAfterS int, err error) {
+	start, end := windowOf(now, time.Duration(w))
+	tag, err := tx.Exec(ctx, `INSERT INTO rate_counters AS c (account_id, kind, scope, window_start, n)
+		VALUES ($1, $2, $3, $4, 1)
+		ON CONFLICT (account_id, kind, scope, window_start) DO UPDATE SET n = c.n + 1 WHERE c.n < $5`,
+		account, kind, scope, start, limit)
+	if err != nil {
+		return false, 0, err
+	}
+	if tag.RowsAffected() == 0 {
+		return false, retryAfter(now, end), nil
+	}
+	return true, 0, nil
 }

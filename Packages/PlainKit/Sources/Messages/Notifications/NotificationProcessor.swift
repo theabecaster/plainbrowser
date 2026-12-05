@@ -1,0 +1,166 @@
+import Foundation
+import MessagesCore
+
+/// What the Notification Service Extension does with one push.
+public enum NotificationDecision: Equatable, Sendable {
+    /// Not a Messages push this build knows (the owner's report push, a future kind): shown as sent.
+    case untouched
+    /// A message push: show this.
+    case show(NotificationPlan)
+    /// A filtered clear push (entitlement only): remove the thread's rows with `s` ≤ `through`,
+    /// apply the badge, show nothing.
+    case clear(thread: String, through: UInt64)
+    /// A filtered unsend push: remove the thread's rows that show `seq`; when `rebuild` is given,
+    /// put it in their place, passive and silent. Show nothing else.
+    case unsend(thread: String, seq: UInt64, rebuild: NotificationPlan?)
+    /// A filtered push that fails a step: change nothing, show nothing.
+    case nothing
+}
+
+/// The extension's procedure (protocol §8 "Opening in the NSE"), without UserNotifications: it
+/// reads the shared Keychain and the trust snapshot, opens the envelope and composes the plan. It
+/// writes nothing, anywhere.
+public struct NotificationProcessor: Sendable {
+    /// Fetches one row of this device's own queue (`GET /v1/queue/rows/{q}`); nil on any failure.
+    public typealias Fetch = @Sendable (_ q: UInt64) async -> Wire.EnvelopeRow?
+
+    let secrets: any SecretStore
+    let files: MessagesSharedFiles
+    let fetch: Fetch
+    let nowMs: @Sendable () -> UInt64
+
+    public init(
+        secrets: any SecretStore, files: MessagesSharedFiles, fetch: @escaping Fetch,
+        nowMs: @escaping @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
+    ) {
+        self.secrets = secrets
+        self.files = files
+        self.fetch = fetch
+        self.nowMs = nowMs
+    }
+
+    /// `p` of the payload (wire §13), or nil when the push carries none or it does not parse.
+    public static func info(userInfo: [AnyHashable: Any]) -> Wire.PushPayload.Info? {
+        guard let p = userInfo["p"], JSONSerialization.isValidJSONObject(p),
+              let data = try? JSONSerialization.data(withJSONObject: p)
+        else { return nil }
+        return try? Wire.decode(Wire.PushPayload.Info.self, from: data)
+    }
+
+    public func decide(userInfo: [AnyHashable: Any], presentation: PushPresentation) async -> NotificationDecision {
+        guard let info = Self.info(userInfo: userInfo) else { return .untouched }
+        let filtered = info.k == .clear || info.k == .unsend
+        let failure: NotificationDecision = filtered ? .nothing : .show(.generic)
+
+        // The envelope first: in the push, or one fetch of its own queue row. The trust state is
+        // read after the fetch, so a block, a revocation or a mute published while the network
+        // was slow is what the push is judged by.
+        var envelope: (prekeyID: ID16, sealed: SealedEnvelope)?
+        if info.k != .clear {
+            if let inline = try? info.envelope() {
+                envelope = inline
+            } else if let q = info.f, let row = await fetch(q), let id = try? row.prekey(), let s = try? row.sealed() {
+                envelope = (id, s)
+            } else {
+                return failure
+            }
+        }
+
+        guard let session = MessagesSessionFile.read(files.session), let snapshot = files.snapshot(secrets: secrets, session: session),
+              let pushSecret = try? secrets.read(.pushSecret)
+        else { return failure }
+
+        guard let (prekeyID, sealed) = envelope else {
+            // A clear push has no envelope: the conversation is the one whose ref, recomputed
+            // here, equals `r`.
+            guard NSEOpening.conversation(forRef: info.r, snapshot: snapshot, pushSecret: pushSecret) != nil else { return .nothing }
+            return .clear(thread: info.r, through: info.rs)
+        }
+        let kind: NSEOpening.PushKind = switch info.k {
+        case .messages: .messages
+        case .mentions: .mentions
+        default: .unsend
+        }
+        let now = nowMs()
+        let outcome = NSEOpening.open(
+            sealed, kind: kind, ref: info.r, rs: info.rs, prekey: try? secrets.prekey(prekeyID), snapshot: snapshot,
+            pushSecret: pushSecret, nowMs: now
+        )
+        switch outcome {
+        case .nothing:
+            return .nothing
+        case .unsend(let conversation, _, let rebuild):
+            return .unsend(
+                thread: info.r, seq: info.s,
+                rebuild: rebuild.flatMap { NotificationComposer.rebuilt(previous: $0, conversation: conversation, snapshot: snapshot) }
+            )
+        case .show, .generic:
+            return .show(NotificationComposer.plan(info: info, presentation: presentation, outcome: outcome, snapshot: snapshot, nowMs: now))
+        }
+    }
+}
+
+/// The extension's one network call: `GET /v1/queue/rows/{q}` with the shared session token
+/// (wire §6). It never acknowledges and never retries.
+public enum QueueRowFetch {
+    /// `Plain-Client` (wire §3): `ios/<CFBundleVersion>/<protocol version>`. The extension's
+    /// build number is the app's (project.yml sets it for every target).
+    public static func clientHeader(bundle: Bundle = .main) -> String {
+        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+        return "ios/\(build)/\(MessagesRules.protocolVersion)"
+    }
+
+    public static func live(api: URL, secrets: any SecretStore, session: URLSession = .shared) -> NotificationProcessor.Fetch {
+        let client = clientHeader()
+        return { q in
+            guard let token = try? secrets.read(.session) else { return nil }
+            var request = URLRequest(url: api.appending(path: "v1/queue/rows/\(q)"))
+            request.timeoutInterval = NotificationChoices.fetchTimeout
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("Bearer " + Base64URL.encode(token), forHTTPHeaderField: "Authorization")
+            request.setValue(client, forHTTPHeaderField: "Plain-Client")
+            guard let (data, response) = try? await session.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200
+            else { return nil }
+            return try? Wire.decode(Wire.EnvelopeRow.self, from: data)
+        }
+    }
+}
+
+/// Which delivered rows a read or an unsend removes (notifications spec §5 "Clearing"). Pure.
+public struct DeliveredRow: Equatable, Sendable {
+    public var identifier: String
+    public var thread: String
+    /// `p.s` of the row's payload: the seq it shows.
+    public var seq: UInt64?
+
+    public init(identifier: String, thread: String, seq: UInt64?) {
+        self.identifier = identifier
+        self.thread = thread
+        self.seq = seq
+    }
+}
+
+public enum NotificationRows {
+    /// Rows of `thread` with `s` ≤ `through`. A row without a readable `s` stays: removing what
+    /// cannot be judged could hide a newer message.
+    public static func read(_ rows: [DeliveredRow], thread: String, through: UInt64) -> [String] {
+        rows.filter { $0.thread == thread && ($0.seq.map { $0 <= through } ?? false) }.map(\.identifier)
+    }
+
+    /// Rows of `thread` that show exactly `seq`.
+    public static func showing(_ rows: [DeliveredRow], thread: String, seq: UInt64) -> [String] {
+        rows.filter { $0.thread == thread && $0.seq == seq }.map(\.identifier)
+    }
+}
+
+/// The push secret (protocol §4): 32 random bytes in the shared Keychain group, made at the first
+/// registration and sent with the token (`PUT /v1/devices/me/push`). Sign Out deletes it.
+public enum PushSecret {
+    public static func ensure(in secrets: any SecretStore) throws -> Data {
+        if let existing = try secrets.read(.pushSecret), existing.count == 32 { return existing }
+        let made = Crypto.random32()
+        try secrets.write(.pushSecret, made)
+        return made
+    }
+}

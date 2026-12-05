@@ -70,6 +70,9 @@ Report categories. The reporter picks one; the number is the manifest's `categor
 
 Any other value is refused `400 malformed`. The category only sorts the owner's list (6.2).
 
+Site Comments adds one rule to the terms, for public comments only: "10. **Others' work.** No
+copying long passages of articles or other people's work." Its report category is 5.
+
 ## 4. Limits on the server
 
 ### 4.1 The numbers
@@ -90,12 +93,27 @@ Any other value is refused `400 malformed`. The category only sorts the owner's 
 Limits the wire spec owns stay there: one pending message per DM request, 5 pending group
 requests per account, pings, typing, attachment quota, 32 members, 5 devices.
 
+Site Comments' limits ("new" is under 7 days; `research/site-comments.md` §10):
+
+| Limit | New | Older | Window |
+|---|---|---|---|
+| Comments and replies, per account | 5 | 30 | hour |
+| Same | 20 | 200 | day |
+| Comments and replies on one host, per account | 3 | 10 | hour |
+| Likes and unlikes that change the state, per account (an unlike is never refused) | 60 | 300 | hour |
+| Comment reports, per account | 10 | 10 | day, shared with the reports above |
+| Comments and replies on one host, all accounts | 60 | 60 | minute; `429 host_busy` |
+| A host in `slow`, per account on that host | 1 | 1 | 10 minutes |
+
 There is no cap on blocks. Blocking is a safety action and always works.
 
 ### 4.2 How a limit is counted
 
 - A window is fixed and UTC-aligned: the clock minute, the clock hour, the UTC day. One row
-  `rate_counters(account_id, kind, window_start, n)` per window.
+  `rate_counters(account_id, kind, scope, window_start, n)` per window. `scope` is empty for a
+  per-account counter and the host for Site Comments' per-host ones. The host-wide counter
+  uses the nil account id; no guard protects it, so its check and increment are one atomic
+  upsert.
 - The check and the increment run in the transaction that performs the action, after that
   transaction holds the acting account's `account_guard` row `FOR UPDATE` (the wire spec's
   lock 1, which every limited action takes first). So two concurrent actions of one account
@@ -209,6 +227,21 @@ database (operations 9.5) writes nothing anywhere.
 | `away <RFC 3339 time>\|off`, `gate off` | 7.4, section 8 |
 | `moderators add\|remove <@handle>` | 6.1 |
 
+Site Comments' commands (`research/site-comments.md` §10), each writing `ops_log` with the
+comment id or the host, never a comment's text:
+
+| Command | Does |
+|---|---|
+| `reports list`, `reports show\|close\|hold <id>` | Also cover comment reports (`kind` `comment`), listed after the others |
+| `comments show <id>` | The comment, its host, author, reports, and its parent for a reply (6.3's escaping) |
+| `comments hold <id>` | `visible` to `held`: hidden from all, its sub-thread too |
+| `comments remove <id> --rule <1-10>` | To `removed`, for good; closes its reports |
+| `comments restore <id>` | `held` to `visible` only; closes its reports with `no_action` |
+| `ban … --comment-report <id>` | 7.1 with a comment report as the evidence: the reported comment's author must be the account |
+| `comments host <host> open\|slow\|off [--reason <text>]` | The per-host switch |
+| `comments optout <host> add\|remove [--note <text>]` | The global list of sites whose owners asked for Site Comments off |
+| `comments mode on\|read-only\|off` | The global switch |
+
 `reports close --outcome banned` is refused unless at least one of the report's
 `reported_account_ids` is banned. Closing is otherwise free: it records the owner's decision.
 
@@ -287,6 +320,12 @@ The ban is one transaction, in this order:
    if any; append `sanctions(account_id, kind = ban, rule, report_id, at)`; `NOTIFY` so its open
    streams close (auth §7.3). Commit.
 
+Site Comments adds one step after the locks: the banned account's comment likes are deleted
+and each count drops (an unban does not bring them back). Its comments are not touched: every
+read hides a banned author's comments, and an unban shows them again. Each root's `reply_count`
+drops by the account's visible replies and an unban raises it again, so the count is always
+the number of replies a reader can open.
+
 If the commit fails after step 3, the command says so and the owner runs it again; it is
 idempotent. The object of step 3 is the decision: `plain-server status` lists any `banned/`
 object whose account is not banned, and a restore makes the database match the objects
@@ -352,6 +391,9 @@ Accepted limits, stated plainly:
   passkey or use another Apple Account (auth §6.3). The real brakes are the invite code, the
   inviter hold and `max_accounts`.
 - An account that deletes itself before anyone reports it leaves nothing to ban.
+- An open comment report naming the account as the comment's author counts as an open report
+  here and in 5.2 step 3: it takes the same locks, writes the pending case, and keeps it
+  until the report is closed.
 - A person who deletes a reported account and signs up again before the owner decides is not
   stopped by the pending case, which blocks nothing until it becomes a tombstone. The owner
   finds the new account through who invited it and bans it with `--reason`.
@@ -391,6 +433,7 @@ are the numbers and the policy they use.
 | Data | Kept | Then |
 |---|---|---|
 | A report with its items and note | 90 days from receipt, open or closed (plan) | Deleted by the daily `expire_reports` job. This is the one place the server keeps message text |
+| A comment report, with its copy of the comment's text, author and host | 90 days from receipt, open or closed; the same hold rule | Same job. The copy outlives the comment |
 | A report on hold | Until `reports hold <id> off`, then 7 more days or its 90 days, whichever ends later | Same job |
 | `sanctions` rows | While the ban stands; 12 months after an unban | Same job |
 | Tombstones | While the ban stands | `unban` |

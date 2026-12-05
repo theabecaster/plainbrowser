@@ -350,6 +350,49 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(again)
     }
 
+    /// Settings > Music and the glyphs hold one saved choice (owner, 2026-12-05): Off in
+    /// Settings is Off on the next intro, which still runs its clock and shows the glyph; the
+    /// glyph's On is what Settings shows after.
+    func testSettingsMusicAndTheGlyphShareOneChoice() throws {
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainTestStore", "-PlainResetStore", "-PlainSoundtrack", "silent"]
+        app.launch()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        openSettings(app)
+        let sound = app.buttons["settings.music.sound"]
+        XCTAssertTrue(sound.waitForExistence(timeout: 3), "no Settings > Music > Sound")
+        XCTAssertTrue(sound.label.contains("Automatic"), sound.label)
+        scrollIntoView(sound, in: app)
+        sound.tap()
+        XCTAssertTrue(app.buttons["Off"].waitForExistence(timeout: 2))
+        app.buttons["Off"].tap()
+        app.buttons["Done"].tap()
+        app.terminate()
+
+        let intro = XCUIApplication.isolated()
+        intro.launchArguments += ["-PlainTestStore", "-PlainShowIntro", "-PlainAlternateIcons", "on", "-PlainSoundtrack", "silent"]
+        intro.launch()
+        let glyph = intro.descendants(matching: .any)["introMusicToggle"].firstMatch
+        XCTAssertTrue(glyph.waitForExistence(timeout: 10), "the glyph shows with the music Off: \(soundtrackLog(intro))")
+        XCTAssertEqual(glyph.value as? String, "Off")
+        waitForSoundtrack(intro, "started:clock")
+        glyph.tap()
+        XCTAssertEqual(glyph.value as? String, "On")
+        intro.buttons["introSkip"].tap()
+        assertSearchFieldFocused(intro)
+        intro.terminate()
+
+        let again = XCUIApplication.isolated()
+        again.launchArguments += ["-PlainTestStore", "-PlainSoundtrack", "silent"]
+        again.launch()
+        XCTAssertTrue(again.textFields["searchField"].waitForExistence(timeout: 8))
+        openSettings(again)
+        let row = again.buttons["settings.music.sound"]
+        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.label.contains("On"), "Settings shows the glyph's choice: \(row.label)")
+    }
+
     /// Isolated runs make no soundtrack unless they ask: no engine, no log.
     func testNoSoundtrackInOrdinaryTestRuns() {
         let app = launch()
@@ -610,6 +653,38 @@ final class IntroCaptureTests: XCTestCase {
         shot("8-dissolve", app)
         pause(1.5)
         shot("9-search", app)
+        // Settings > Music: the saved choice the glyphs also change.
+        openSettings(app)
+        let musicRow = app.buttons["settings.music.sound"]
+        if musicRow.waitForExistence(timeout: 3) {
+            scrollIntoView(musicRow, in: app)
+            pause(0.6)
+            shot("10-settings-music", app)
+        }
+    }
+
+    /// Settings > About > Intro Music: the music's credits as rows (never captured before).
+    func testCaptureAboutCredits() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore"]
+        app.launch()
+        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 8))
+        openSettings(app)
+        let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About'")).firstMatch
+        // The last row: the list makes it only once scrolled to.
+        XCTAssertTrue(app.buttons["settings.music.sound"].waitForExistence(timeout: 3))
+        for _ in 0..<8 where !(about.exists && about.isHittable) { app.collectionViews.firstMatch.swipeUp() }
+        XCTAssertTrue(about.waitForExistence(timeout: 3))
+        about.tap()
+        let credits = app.buttons["Intro Music"]
+        XCTAssertTrue(credits.waitForExistence(timeout: 3), "no Intro Music in About")
+        credits.tap()
+        pause(1.0)
+        shot("11-about-credits", app)
+        app.swipeUp(velocity: .slow)
+        pause(0.8)
+        shot("11b-about-credits-end", app)
     }
 
     /// The haptic music's glyph beside Skip, on and off, for the device matrix (iPads show none).
@@ -705,5 +780,26 @@ final class IntroCaptureTests: XCTestCase {
             pause(1.2)
             shot("start-card-4-private", app)
         }
+    }
+}
+
+/// Settings, from the bar's More menu (the search field closed first).
+@MainActor
+private func openSettings(_ app: XCUIApplication) {
+    let field = app.textFields["searchField"]
+    if field.exists && field.hasKeyboardFocus { app.closeSearchSheet() }
+    XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 3))
+    app.buttons["more"].tap()
+    let settings = app.buttons["menu.settings"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 3))
+    settings.tap()
+}
+
+/// Scrolls Settings' list until `element` sits well inside the screen (a row under the fold).
+@MainActor
+private func scrollIntoView(_ element: XCUIElement, in app: XCUIApplication) {
+    let bottom = app.windows.firstMatch.frame.maxY - 120
+    for _ in 0..<5 where element.frame.maxY > bottom {
+        app.collectionViews.firstMatch.swipeUp(velocity: .slow)
     }
 }

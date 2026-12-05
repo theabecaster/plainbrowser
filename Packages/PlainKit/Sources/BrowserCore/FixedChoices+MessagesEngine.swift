@@ -1,0 +1,84 @@
+import Foundation
+
+// Messages' engine: the values Plain decides (AGENTS.md, "Opinionated and simple"). Protocol
+// limits (edit and unsend windows, sizes) are `MessagesRules` in MessagesCore; these are the
+// engine's own.
+extension FixedChoices {
+    /// Which Messages server a build talks to. Decided by the build, never by a runtime switch
+    /// (owner, 2026-12-05: TestFlight is production): Plain Dev (a bundle id with the `.dev`
+    /// suffix, any configuration) and every Debug build use the dev server; the TestFlight and
+    /// App Store app (Release, no suffix) uses prod. The two keep separate Keychain items and
+    /// stores on a device, so a dev account never touches prod.
+    public enum MessagesServer: String, Sendable, CaseIterable {
+        case dev, prod
+
+        public var apiBaseURL: URL {
+            switch self {
+            case .dev: URL(string: "https://api.dev.plainbrowser.com")!
+            case .prod: URL(string: "https://api.plainbrowser.com")!
+            }
+        }
+
+        /// The web host of links and codes (`/@handle`, `/join/<code>`).
+        public var webHost: String {
+            switch self {
+            case .dev: "dev.plainbrowser.com"
+            case .prod: "plainbrowser.com"
+            }
+        }
+
+        /// The folder under Application Support, and the Keychain service suffix: one per
+        /// server, because a Debug build of the release bundle id shares its container.
+        public var storeName: String {
+            switch self {
+            case .dev: "Messages.dev"
+            case .prod: "Messages"
+            }
+        }
+
+        /// The server for a bundle id and build configuration. An extension's id
+        /// (`….plainbrowser.dev.share`) follows its app's.
+        public static func resolve(bundleID: String?, isDebugBuild: Bool) -> MessagesServer {
+            if isDebugBuild { return .dev }
+            let id = bundleID ?? ""
+            return id.hasSuffix(".dev") || id.contains(".plainbrowser.dev.") ? .dev : .prod
+        }
+    }
+
+    /// One request's time limit. Long enough for a slow cellular link to finish a 4 MiB bundle,
+    /// short enough that the outbox's own retry takes over instead of a hung request.
+    public static let messagesRequestTimeout: TimeInterval = 20
+    /// The stream is dead after this long without a byte (docs/messages-api.md §6, client rule
+    /// 6: the server writes a heartbeat every 25 s).
+    public static let messagesStreamSilence: TimeInterval = 60
+    /// The server ends a stream at 14 minutes (`rollover`); this is the client's own stop in case
+    /// the event never comes, inside Railway's 15-minute request limit.
+    public static let messagesStreamMaxAge: TimeInterval = 14 * 60 + 30
+    /// Reconnect waits (api §6 rule 6), each with ±20 % jitter; the last one repeats.
+    public static let messagesReconnectBackoff: [TimeInterval] = [0.5, 1, 2, 5, 15, 30]
+    public static let messagesReconnectJitter = 0.2
+    /// A stream that stayed up this long resets the backoff (api §6 rule 6).
+    public static let messagesStreamStableAfter: TimeInterval = 60
+    /// Outbox waits after a failure with no answer (a timeout, no network, a 5xx): the same
+    /// ladder as the stream, so one recovering server sees one retry rhythm.
+    public static let messagesOutboxBackoff: [TimeInterval] = [0.5, 1, 2, 5, 15, 30]
+    /// An item the outbox could not deliver for this long shows "Not Delivered" with Retry
+    /// instead of "Sending" forever. The server refuses a bundle older than 30 days anyway; a
+    /// person wants to know within minutes.
+    public static let messagesOutboxGiveUpAfter: TimeInterval = 10 * 60
+    /// Queue rows asked for per page (api §6: at most 500; 200 is the server's default and keeps
+    /// one page's decrypt-and-store transaction short).
+    public static let messagesQueuePage = 200
+    /// The "visible" signal's period while a conversation is on screen (api §7: a 15 s signal,
+    /// repeated every 10 s).
+    public static let messagesVisibleInterval: TimeInterval = 10
+    /// A card picture's inline stand-in: the protocol allows 2,048 bytes of JPEG; 32 px on the
+    /// long side at low quality fits with room to spare and blurs well.
+    public static let messagesCardThumbPixels = 32
+
+    /// A code's `n` is live this long from issue (share-profile §5.1): long enough to hold a
+    /// phone out and be scanned, short enough that a photo of the code is useless later.
+    public static let messagesCodeLife: TimeInterval = 600
+    /// Live codes kept at once; a fifth drops the oldest (share-profile §5.1).
+    public static let messagesCodesMax = 4
+}

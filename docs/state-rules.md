@@ -499,7 +499,7 @@ felt (docs/research/intro-haptics.md). One glyph turns the feel off and on
 | Low Power Mode, or the phone is hot (thermal state serious or critical) | Not shown; the haptic music is off. Both come back by themselves | The user asked the phone to save power; decorative haptics are the first thing to drop |
 | The user's own audio is playing, or a page is playing sound | Not shown for the rest of that run | The soundtrack is silent for them, and a rhythm in the hand against another song is two songs at once |
 | The haptic engine failed twice in a run | Not shown for the rest of that run | The intro matters more |
-| Typing a handle (Passport), the keyboard up, a sheet of Plain's over the step, Plain not active | Shown, in its state; the haptic music is quiet and comes back by itself | Hiding it would make it jump on and off within one screen |
+| Off (its own state), typing a handle (Passport), the keyboard up, a sheet of Plain's over the step, Plain not active | Shown, in its state; the haptic music is quiet and comes back by itself | Hiding it would make it jump on and off within one screen |
 | VoiceOver | Shown: a toggle button, "Haptic Music", "On" or "Off". The haptic music plays (the sound does not) | A felt rhythm does not compete with speech |
 | Off (the slash) | Stays off on every later step, update intro and Passport visit, and after a relaunch, until it is tapped again | One remembered choice (`FixedChoices.introHapticsOffKey`), on by default |
 
@@ -519,9 +519,10 @@ the music, someone with sound can tap to mute it.
 | Automatic (the default): the Silent switch decides | `speaker.wave.2`. VoiceOver: "Music", "Automatic", hint "Follows Silent Mode" | iOS cannot tell Plain the switch's state, so the glyph shows what plays when the phone is not on Silent |
 | Off | `speaker.slash`; never heard. VoiceOver: "Music", "Off". The haptic music plays on | One tap from the default: whoever hears the music mutes it at once |
 | On | `speaker.wave.2`; heard even on Silent. VoiceOver: "Music", "On", hint "Plays even in Silent Mode" | From Off, the next tap. Automatic never comes back: the choice is the user's from then on |
-| The user's own audio or a page's sound has the run; the sound failed; headphones pulled | Not shown for the rest of that run | Silent whatever it says (On mixes with their audio and stays silent under it, as before) |
-| Plain not active, a call, VoiceOver | Shown, in its state | Hiding it would make it jump; On is heard under VoiceOver, Automatic is not |
-| Its choice | Kept for every later step, update intro and Passport visit, and after a relaunch (`FixedChoices.soundtrackMusicKey`) | One remembered choice |
+| Another app's audio is playing | Not shown while it plays; back with the music's fade-in when it stops (asked every 2 s) | Silent whatever it says (On mixes with their audio and stays silent under it) |
+| A page's sound has the session; the sound failed; headphones pulled | Not shown for the rest of that run | An outside cause the glyph cannot change |
+| Off, Plain not active, a lock, a call, VoiceOver | Shown, in its state | Never hidden for a choice the user can undo: one tap brings it back (owner, 2026-12-05) |
+| Its choice | One saved choice, shared with Settings > Music > Sound, kept after a relaunch (`FixedChoices.soundtrackMusicKey`) | One global choice (owner, 2026-12-05; a screen-local rule was tried and dropped the same day) |
 
 A tap plays the selection tick (on Silent the first tap changes nothing heard) and swaps the
 symbol with the system's replace effect (a crossfade under Reduce Motion). Mid-step, Off fades the
@@ -619,6 +620,22 @@ one toast for the batch, nothing in private.
 | Settings → Appearance | Always shown and enabled: it applies on every screen. Its footer is one sentence for the current choice. |
 | Settings → Tab Layout | Shown only where side tabs can show (width and height both regular) and only once side tabs are built. Elsewhere it would be a choice that changes nothing. |
 | Settings → App Icon, and the intro's icon step | Shown only where the icon can change (`AppIconSupport`: `supportsAlternateIcons`, and not an iPhone app on a Mac, whose Dock icon can't change). Elsewhere the row is not in Settings and the intro goes from What's inside straight to the blocking demo, its step rings one fewer. Decided from the capability, never the device model. |
+
+### Messages safety (2026-12-05, msg-safety lane)
+
+Rules: `docs/messages-moderation.md` §4.3, §5, §7.4; placement §5 and §8. Code: `FeatureUI/MessagesSafety/`.
+
+| What | Shows when | Never |
+|---|---|---|
+| Report… (message menu) | A message someone else sent, received on this device with text or a card, under 30 days old (its evidence is kept 30 days) | On own messages, unsent or unreadable ones, or older ones (nothing could be verified) |
+| Report sheet | Category (none picked at first), then the messages that go ("These messages are sent to Plain."): the reported ones with a filled check, then "Includes 10 Messages Around It", which lists the context (10 each side, 40 items at most, an edit counting as an item) in place, each with a plus (a tap reports it too). A tap on a context message reports it too; the last reported one can't be unchosen. Note (optional, 280). "Block @ana" switch while exactly one person is reported and not blocked. Send is enabled with a category. Sending: a spinner in Send's place, Cancel stays, swipe-down off | No step two, no second confirmation: the preview is the confirmation |
+| Report sent | "Sent to Plain." with a check that lands (`success`), or "Report will send when you're online." with a clock; the sheet closes after 0.9 s. A block sent with it that failed keeps the sheet up: "Couldn't block @ana." with Done and Block | A count, a status for later (phase 1 has none) |
+| Report over the limit | Send disabled, the footer says "You can send more reports tomorrow. You can still block.", and the switch becomes a Block button | Retry |
+| Report with nothing to send (a person with no reportable message) | "No messages to report." with Block | Send |
+| Block @ana (menus) | Confirmed: "Block @ana?" / "Their messages and invites stop. They aren't told." Then `success` once the server answers. Unblock (when blocked) acts at once | A toast; telling the blocked person |
+| Passport → privacy rows | Notifications (only once iOS has asked; "On", "Delivered Quietly" or "Off in Settings"; opens Plain's notification settings), Read Receipts (switch), Blocked ("None" or the count) | A "who can add me" choice (`FixedChoices.messagesRequestsFromAnyone`) |
+| Blocked list | People A to Z with Unblock (button and swipe). The row leaves at once; a refusal brings it back with "Couldn't unblock." Empty: "No one is blocked." | A confirmation for Unblock |
+| Ban notice | In place of all of Messages while `bannedRule` is set: "Your account was ended for breaking rule n.", the rule's title, "Questions and appeals: plainbrowser.com/support", Sign Out, Delete Account | Anything else of Messages |
 
 ### iCloud sync (2026-12-03, sync lane)
 
@@ -853,6 +870,71 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
     Archived Tabs, and private tabs could not be reached from the start screen → a touch on a
     control (or the spinnable mark) is the control's; only the start screen's paper opens search.
 
+## Site Comments (2026-12-05, site-comments lane)
+
+Spec: `docs/research/site-comments.md`, section 8. One predicate each, tested.
+
+- **The page sheet's row** ("Site Comments" over the host, after Zoom): a regular tab whose page
+  is loaded, or whose Reader is open, and whose address has a thread (`CommentHost.key`: web
+  schemes, default port, a public host; `www.` folds). Hidden in private tabs, on the start
+  screen, while loading, on failed and crashed pages, on pages without a key, and in a window
+  where Messages is not wired. `ControlRules.siteComments(hostKey:)`. Never on the pill, the
+  bar, the page or the side pane; no count, badge or tip.
+- **Nothing before the tap.** The key is worked out when the page sheet opens; the client is
+  made and the first read sent on the row's tap.
+- **The sheet's states**, each alone: loading (nothing for 0.5 s, then the spinner), the thread
+  (or "No comments yet."), a failed read ("You're offline.", "Site Comments couldn't load.", with
+  Try Again), an off state with no button and no composer ("Comments are off for this site.",
+  "This site's owner turned off Site Comments.", "Site Comments are off right now."). An off
+  state wins over everything, also when a later answer brings it.
+- **The composer's place:** the field (signed in, the thread takes writes); "Sign In to Comment"
+  (signed out, or an account without a handle or session); "Commenting is paused right now."
+  (read-only); the ban's line (banned). It follows the account while the sheet is open.
+- **Actions** (`SiteCommentsModel`): Reply and Like show signed out (they open the Passport
+  screen, then happen once) or signed in while the thread takes writes; Unlike on a comment this
+  phone liked, in every mode; Report signed out and signed in, never on one's own; Delete on
+  one's own; Copy Text always; Send in Messages signed in with a conversation; Block signed in,
+  on others'. A banned account is offered none but Copy Text.
+- **One post at a time:** the field is empty and disabled ("Posting…") until the server answers.
+## Messages: notifications and sharing (2026-12-05, msg-push lane)
+
+Rules: `docs/research/messages-notifications.md` (rows, sound, wording) and
+`docs/research/messages-placement.md` §4 (the share sheet). Decisions: `docs/decisions.md`,
+"Messages: extensions" and "Messages: push environments".
+
+### Notifications
+
+| What | When | Why |
+|---|---|---|
+| The permission prompt | The Passport's, once, after the first send (its own rule). Nothing here prompts; a grant made later in the Settings app is picked up the next time Plain becomes active | Asked where it means something; a No is changed in Settings, not nagged. |
+| A notification | Only while Plain is not active. Active: no banner, row or sound, for every push | The conversation or the Messages caption shows it. |
+| Rows per conversation | At most two: messages, and mentions and replies to you. Each is replaced in place and grouped under the conversation | One row says the latest; a burst is not a pile. |
+| Title, text, avatar | The sender's name and picture (a group: its name, "Ana: …"), the message; "4 new", "2 mentions", "Ana and 3 more · 9 new" below when more wait | Who and what, as the conversation would show. |
+| "New message" | The push could not be opened or checked (keys or snapshot missing, a sender not trusted, a blocked sender), and under hidden previews | Never a name or text Plain cannot vouch for. |
+| Sound and screen | As the server chose, or quieter: a reaction, an unverified mention and a muted conversation never sound or light the screen. A muted group still alerts for a mention of you or a reply to you | Mute means quiet; a mention is about you. |
+| Reply (the notification's one action) | On every message notification. Text field with Send; sends as the composer does | Answer without opening Plain. Nothing else earns a place there. |
+| Tap | Opens that conversation | — |
+| Rows and the badge | A conversation with nothing unread loses its rows; the badge is the unread count; signed out, both are cleared | They stay true to what is unread. |
+
+Signposts: `messages.notification.reply` (interval), `messages.notification.open` (event).
+
+### The share sheet ("Plain" in another app's share sheet)
+
+| Control | Rule | Why |
+|---|---|---|
+| Cancel | Always, pinned in the header; gone once the outcome shows | The way out never scrolls away. |
+| Send | Only with something to send and a conversation to send it to; dimmed until one is picked. Its title is the outcome: "Send", "Send to Ana", "Send to 2" (VoiceOver: "Send separately to Ana and Leo") | A button that says what it will do. |
+| The link (or text) | Always, first: its title and site | What is being sent. |
+| "Add a message…" | With the picker | A note with a link is optional. |
+| Search | With the picker; filters by name and handle | Past a screenful of conversations. |
+| A conversation row | Accepted conversations, most recent first: avatar, name, "@handle" or "4 people", and a circle that fills when picked. A tap picks or unpicks; several picks are separate sends | Picked state on the row itself. |
+| "No conversations yet. Start one in Plain." | Signed in with no conversation; no Send, no picker | One sentence, no dead control. |
+| "Plain can send links and text." | The shared item holds neither | — |
+| "Sign in to Messages in Plain first." + Save for Later | Signed out. Save for Later only with something to save | An extension cannot open Plain; the item is kept 7 days and offered once after sign-in. |
+| The outcome | A filled check and "Sends when you open Plain" (or "Saved for later"), alone, for 1.6 s, then the sheet closes | It never promises a delivery time. |
+
+Signposts: `messages.share.open`, `messages.share.send` (intervals).
+
 ## Messages: the interface (msg-ui lane, 2026-12-05)
 
 Each row names its signpost (`Signposts+MessagesUI.swift`).
@@ -888,3 +970,4 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Info: group name, Add People, Remove, Leave Group | A group, the data can manage groups, and (name, add, remove) the user is its admin | `messages.info` |
 | Info: Mute, Delete Conversation | Always (Delete for a DM) | `messages.info` |
 | Back on a post tab's first page | The tab was opened from a card: zooms back into the card, fades when the card is gone, lands on the list when the conversation is gone | `messages.backToConversation` |
+||||||| b6c7f4c2

@@ -30,6 +30,10 @@ let package = Package(
         .library(name: "SystemSync", targets: ["SystemSync"]),
         .library(name: "CloudSync", targets: ["CloudSync"]),
         .library(name: "WidgetUI", targets: ["WidgetUI"]),
+        // Messages' engine, for the app target (push registration) and the Messages extensions
+        // (PlainNotifications, PlainShare); DesignSystem for the Share extension's views.
+        .library(name: "Messages", targets: ["Messages"]),
+        .library(name: "DesignSystem", targets: ["DesignSystem"]),
     ],
     targets: [
         // Layer 0: pure models and rules. Foundation only, nonisolated.
@@ -162,7 +166,8 @@ let package = Package(
             name: "FeatureUI",
             // BrowserImport: the import screen reads the picked files and runs the import.
             // Soundtrack: the intro's music.
-            dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport", "Soundtrack"],
+            // Messages: the engine seam (`MessagesService`) the Messages screens and their safety read.
+            dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport", "Soundtrack", "Messages"],
             // The app icon colorways' previews for the icon picker (Brand/tools/icon_previews.sh).
             // Read only when the intro or Settings > App Icon shows them.
             resources: [.copy("Resources/AppIcons")],
@@ -191,7 +196,7 @@ let package = Package(
         // The rules, the scheduler's math, and the real graph rendered offline from the shipped clips.
         // Fixtures: the haptic music's golden AHAP files, read from the source tree.
         .testTarget(name: "SoundtrackTests", dependencies: ["Soundtrack", "BrowserCore"], exclude: ["Fixtures"]),
-        .testTarget(name: "FeatureUITests", dependencies: ["FeatureUI", "Storage", "BrowserCore", "DesignSystem", "BrowserImport"]),
+        .testTarget(name: "FeatureUITests", dependencies: ["FeatureUI", "Storage", "BrowserCore", "DesignSystem", "BrowserImport", "Messages", "Soundtrack"]),
         // Import: zip, bookmark and history files (synthetic fixtures built in the tests), and the
         // merge into a database.
         .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore"]),

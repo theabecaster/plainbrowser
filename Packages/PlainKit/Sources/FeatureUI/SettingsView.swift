@@ -1,6 +1,7 @@
 #if os(iOS)
 import BrowserCore
 import DesignSystem
+import Soundtrack
 import SwiftUI
 
 /// The Settings sheet: seven rows (six where the icon can't change), each showing its value, and
@@ -19,6 +20,8 @@ public struct SettingsView: View {
     @State private var privacyReport: PrivacyReportModel?
     /// The window's import (docs/research/import.md); nil until its profile's data is open.
     private let importModel: ImportModel?
+    /// Whether the Haptic Music row shows: asked off the main thread when Settings opens.
+    @State private var hasHaptics = false
 
     /// - Parameter showsAppIcon: whether the icon can change here; the system's answer unless a
     ///   caller (a preview, a test) says otherwise.
@@ -113,6 +116,27 @@ public struct SettingsView: View {
                         }
                     }
 
+                    // The one saved choice the music's glyphs also change (owner, 2026-12-05).
+                    Section {
+                        Picker("Sound", selection: Binding(
+                            get: { Soundtrack.shared.music }, set: { Soundtrack.shared.setMusic($0) }
+                        )) {
+                            ForEach(SoundtrackMusic.allCases, id: \.self) { Text(MusicToggle.value($0)).tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                        .accessibilityIdentifier("settings.music.sound")
+                        if hasHaptics {
+                            Toggle("Haptic Music", isOn: Binding(
+                                get: { HapticCompanion.shared.isOn }, set: { HapticCompanion.shared.setOn($0) }
+                            ))
+                            .accessibilityIdentifier("settings.music.haptics")
+                        }
+                    } header: {
+                        Text("Music")
+                    } footer: {
+                        SettingsFooter(Wording.musicFooter)
+                    }
+
                     // Above Clear History and Data: what comes in, then what goes.
                     Section {
                         NavigationLink {
@@ -184,6 +208,7 @@ public struct SettingsView: View {
         .tint(Style.accent)
         .task { await model.load() }
         .task { await privacyReport?.load() }
+        .task { hasHaptics = await Task.detached { HapticCompanion.deviceSupportsHaptics }.value }
         // Clear History and Data empties the report too.
         .onChange(of: model.isClearing) { _, clearing in
             if !clearing { Task { await privacyReport?.load() } }

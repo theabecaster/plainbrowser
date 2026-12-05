@@ -89,7 +89,7 @@ import Testing
 
     @Test func theManifestMatchesTheFiles() throws {
         #expect(score.sampleRate == 48_000 && score.bpm == 96 && score.beatFrames == 30_000)
-        #expect(score.loopBeats == 32 && score.loopFrames == 960_000)
+        #expect(score.loopBeats == 64 && score.loopFrames == 1_920_000)
         #expect(score.stems.map(\.name) == ["guitar", "bass", "brushes", "rhodes", "vibes"])
         for stem in score.stems {
             let file = try AVAudioFile(forReading: directory.appending(path: stem.file))
@@ -124,7 +124,7 @@ import Testing
             #expect(notes.count > 10)
             for note in notes {
                 let onset = try #require(note["onsetBeats"] as? Double), samples = try #require(note["onsetSamples"] as? Int)
-                #expect(onset >= 0 && onset < 32 && abs(onset * 30_000 - Double(samples)) <= 1)
+                #expect(onset >= 0 && onset < Double(score.loopBeats) && abs(onset * 30_000 - Double(samples)) <= 1)
                 #expect(note["pitch"] is Int && note["velocity"] is Int && note["lengthBeats"] is Double && note["instrument"] is String)
             }
         }

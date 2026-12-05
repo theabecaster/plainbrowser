@@ -1,4 +1,4 @@
-#if os(iOS) && DEBUG
+#if os(iOS)
 import BrowserCore
 import DesignSystem
 import SwiftUI

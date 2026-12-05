@@ -22,6 +22,7 @@ import (
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/bucket"
 	"plainbrowser.com/server/internal/clock"
+	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/devices"
@@ -65,6 +66,7 @@ type App struct {
 	Web    *web.Site
 	Auth   *auth.Service
 	Devs   *devices.Service
+	Cmts   *comments.Service
 	Jobs   *jobs.Runner
 
 	apiLn    net.Listener
@@ -412,7 +414,7 @@ func (a *App) buildAuth() error {
 		Pool: a.Pool, Clock: deps.Clock, Log: deps.Log,
 		Cfg: auth.Config{Env: cfg.Env, AppleAudiences: cfg.AppleAudiences,
 			Passkey:      webauthn.Params{RPID: cfg.PasskeyRPID, Origin: cfg.PasskeyOrigin},
-			TombstoneKey: cfg.TombstoneKey, RateKey: cfg.RateKey},
+			TombstoneKey: cfg.TombstoneKey, RateKey: cfg.RateKey, DevAuthSecret: cfg.DevAuthSecret},
 		Keys: apple.NewKeyCache(deps.AppleKeys, deps.Clock.Now), Apple: deps.Apple,
 		Bucket: deps.Bucket, Hooks: deps.Hooks,
 		Sleep: func(ctx context.Context, d time.Duration) {
@@ -441,6 +443,11 @@ func (a *App) buildAuth() error {
 	a.Devs.Hub = devices.NewHub(func(ctx context.Context) (*pgx.Conn, error) {
 		return pgx.ConnectConfig(ctx, a.Pool.Config().ConnConfig.Copy())
 	}, deps.Log)
+	// Site Comments: the same binary and database (site-comments §11).
+	a.Auth.BanStep, a.Auth.UnbanStep = comments.BanTx, comments.UnbanTx
+	a.Cmts = comments.New(a.Pool, deps.Clock, deps.Log, a.Auth, cfg.RateKey)
+	a.Cmts.OwnerPush = a.Devs.OwnerReportPush
+	a.Jobs.Add(jobs.Job{Name: "expire_comments", Interval: 24 * time.Hour, Run: a.Cmts.Expire})
 	if _, none := deps.Hooks.(auth.NoHooks); none {
 		// The devices layer is auth's hooks unless a test replaced them.
 		a.Auth.Hooks = a.Devs

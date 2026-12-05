@@ -1,20 +1,20 @@
-#if os(iOS) && DEBUG
+#if os(iOS)
 import BrowserCore
 import DesignSystem
 import Foundation
 import SwiftUI
 
-// Site Comments, the design prototype (docs/research/site-comments.md, section 8; captures in
-// docs/research/site-comments-design.md). Debug builds only, on fake data: nothing here is
-// compiled into Release. Phase 1b builds on these files: it drops the `DEBUG` condition, gives
-// the model a real `SiteCommentsClient`, and moves the values of `SiteCommentsChoices` into
-// `FixedChoices` ("Site Comments").
+// Site Comments (docs/research/site-comments.md, section 8; the design and its captures in
+// docs/research/site-comments-design.md): the sheet's types, motion and words. The values Plain
+// decides are in `FixedChoices` ("Site Comments").
 
 /// One comment or reply as the sheet shows it.
 nonisolated public struct SiteComment: Identifiable, Equatable, Sendable {
     public enum State: Sendable { case visible, deleted }
 
     public let id: UUID
+    /// The author's account (what Block and a reply's `reply_to` name); nil for a deleted parent.
+    public var authorID: String?
     /// The author's handle, without the "@"; nil for a deleted parent.
     public var handle: String?
     public var isOwn: Bool
@@ -31,10 +31,11 @@ nonisolated public struct SiteComment: Identifiable, Equatable, Sendable {
     public var isPending: Bool
 
     public init(
-        id: UUID = UUID(), handle: String?, isOwn: Bool = false, replyTo: String? = nil, body: String, created: Date,
+        id: UUID = UUID(), authorID: String? = nil, handle: String?, isOwn: Bool = false, replyTo: String? = nil, body: String, created: Date,
         likeCount: Int = 0, isLiked: Bool = false, replyCount: Int = 0, state: State = .visible, isPending: Bool = false
     ) {
         self.id = id
+        self.authorID = authorID
         self.handle = handle
         self.isOwn = isOwn
         self.replyTo = replyTo
@@ -50,7 +51,7 @@ nonisolated public struct SiteComment: Identifiable, Equatable, Sendable {
 
 /// What the sheet shows in the list's place.
 nonisolated public enum SiteCommentsPhase: Equatable, Sendable {
-    /// Before the first answer: nothing for `SiteCommentsChoices.loadingDelay`, then the spinner.
+    /// Before the first answer: nothing for `FixedChoices.commentsLoadingDelay`, then the spinner.
     case loading
     /// The thread, with comments or empty.
     case thread
@@ -78,8 +79,22 @@ nonisolated public enum SiteCommentsAccount: Equatable, Sendable {
     case signedOut
     /// A Passport with a handle. `hasConversations`: Send in Messages has somewhere to go.
     case signedIn(handle: String, hasConversations: Bool)
-    /// A banned account reads; its composer is moderation's notice line.
-    case banned(rule: Int)
+    /// A banned account reads; its composer is moderation's notice line. `rule` is nil until the
+    /// server has said which.
+    case banned(rule: Int?)
+}
+
+/// What an answer said about the thread or the account, beyond the action that asked: the sheet
+/// takes the new state, and says nothing more about the action.
+nonisolated public enum SiteCommentsChange: Equatable, Sendable {
+    /// Commenting is paused (`read_only`).
+    case readOnly
+    /// The thread turned off: the sheet reads again and shows that state alone.
+    case off
+    case signedOut
+    case banned
+    /// The comment acted on (or a reply's parent) is no longer here.
+    case gone
 }
 
 /// A post the server refused or that did not arrive.
@@ -88,6 +103,8 @@ nonisolated public enum SiteCommentsPostFailure: Error, Equatable, Sendable {
     case blockedText, linksNotAllowed, tooManyLinks, blockedLink, duplicate
     /// A limit, with the server's `retry_after_s`.
     case limited(seconds: Int)
+    /// The draft stays; the sheet shows the new state in the composer's place.
+    case changed(SiteCommentsChange)
 
     /// Try Again shows only where a retry can help.
     public var canRetry: Bool {
@@ -113,32 +130,6 @@ nonisolated public enum SiteCommentReportCategory: Int, CaseIterable, Identifiab
         case .other: String(localized: "Something else")
         }
     }
-}
-
-/// The values Plain decides for Site Comments. They move to `FixedChoices` with phase 1b.
-nonisolated public enum SiteCommentsChoices {
-    /// A comment's longest text, in Unicode scalars (section 7).
-    public static let bodyLimit = 500
-    /// The counter shows from here: the last 50 characters, when the limit starts to matter.
-    public static let counterFrom = 450
-    /// A report's note (section 10).
-    public static let noteLimit = 280
-    /// Nothing shows for this long while the thread loads: a fast answer never flashes a spinner.
-    public static let loadingDelay: Duration = .milliseconds(500)
-    /// The field grows to this many lines, or a quarter of the sheet, whichever is less.
-    public static let composerLines = 5
-    public static let composerShare: CGFloat = 0.25
-    /// A link shows as its host and this much of its path.
-    public static let linkPathLength = 24
-    /// A comment opened from a card keeps the accent on its ground for this long, at this strength.
-    public static let sharedTintHold: Duration = .seconds(1)
-    public static let sharedTintOpacity = 0.12
-    /// A pending comment's opacity until the server answers.
-    public static let pendingOpacity = 0.6
-    /// The text column's widest, as the summary's: a line a reader's eye can follow on an iPad.
-    public static let readingWidth: CGFloat = 680
-    /// A sub-thread's indent (`Spacing.l`).
-    public static let replyIndent: CGFloat = 16
 }
 
 /// Site Comments' motion, every value from `Motion` (docs/research/site-comments.md, "Motion and
@@ -193,7 +184,10 @@ enum SiteCommentsWording {
     static func moreReplies(_ count: Int) -> String {
         count == 1 ? String(localized: "1 More Reply") : String(localized: "\(count) More Replies")
     }
-    static func banned(rule: Int) -> String { String(localized: "Your account was ended for breaking rule \(rule).") }
+    static func banned(rule: Int?) -> String {
+        guard let rule else { return String(localized: "Your account was ended.") }
+        return String(localized: "Your account was ended for breaking rule \(rule).")
+    }
 
     static func message(_ failure: SiteCommentsLoadFailure) -> String {
         switch failure {
@@ -220,6 +214,8 @@ enum SiteCommentsWording {
         case .blockedLink: String(localized: "This link can't be posted.")
         case .duplicate: String(localized: "You already posted this.")
         case .limited(let seconds): String(localized: "You can post again in \(wait(seconds)).")
+        // No line: the composer's place shows the new state.
+        case .changed: ""
         }
     }
 

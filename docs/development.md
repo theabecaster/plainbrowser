@@ -408,3 +408,19 @@ Xcode Cloud builds for TestFlight when this Mac is busy. It uses only the 25 com
 4. Stop there. Don't press Start Build, and push nothing until the next step: the default workflow builds on every change to the default branch.
 
 Then right away put the product and workflow ids in `scripts/local.env` and run `node scripts/xcode-cloud.mjs setup`. It disables any other workflow first, then makes this one manual-only. Check with `scripts/testflight.sh <notes> --cloud --dry-run`.
+
+## Site Comments
+
+- **The top-level domain list.** `CommentHost` (the app) and the server's check read the same
+  IANA list. Refresh both with each release: replace
+  `server/internal/handles/tlds-alpha-by-domain.txt` with
+  `https://data.iana.org/TLD/tlds-alpha-by-domain.txt`, then rewrite the names in
+  `Packages/PlainKit/Sources/BrowserCore/SiteComments/CommentHostTLDs.swift` (lowercase,
+  separated by spaces). `SiteCommentsRulesTests` fails while the two differ.
+- **Shared fixtures.** `docs/messages-fixtures/comment-*.json` (host keys, links, the index and
+  the wire answers) are read by the Go tests and by `SiteCommentsRulesTests` and
+  `SiteCommentsClientTests`.
+- **The sheet on a scripted client** (Debug builds): `-PlainTestComments <state>` (the states of
+  `SiteCommentsFixture`), with `-PlainTestCommentsOpen` to open it once a page has loaded and
+  `-PlainTestCommentsHost <host>` to name the host. Captures:
+  `PLAIN_CAPTURE=1 scripts/matrix.sh -only-testing:PlainUITests/SiteCommentsCaptureTests`.

@@ -1,11 +1,13 @@
 package app
 
 import (
+	"io"
 	"net"
 	"net/http"
 	"strings"
 
 	"plainbrowser.com/server/internal/httpx"
+	"plainbrowser.com/server/internal/ops"
 	"plainbrowser.com/server/internal/web"
 )
 
@@ -34,6 +36,14 @@ func (a *App) routes() http.Handler {
 	app("PUT /v1/account/handle", au.HandleHandleSet)
 	app("POST /v1/account/delete", au.HandleDelete)
 	app("POST /v1/invites/preview", au.HandleInvitePreview)
+	// Dev sign-in: the dev environment with its secret set, never prod.
+	if au.DevAuthEnabled() {
+		app("POST /v1/auth/dev", au.HandleDev)
+	}
+	// The testers command over HTTP, under the same condition (ops/testers.go).
+	if ops.TestersEnabled(au) {
+		app("POST /v1/dev/testers", ops.HandleTesters(&ops.Env{Pool: a.Pool, Clock: a.deps.Clock, Auth: au, Out: io.Discard}))
+	}
 	dv := a.Devs
 	app("POST /v1/account/identity", dv.HandleIdentity)
 	app("POST /v1/account/identity/replace", dv.HandleReplace)
@@ -72,6 +82,19 @@ func (a *App) routes() http.Handler {
 	app("POST /v1/attachments", dv.HandleReserve)
 	app("POST /v1/attachments/{id}/finalize", dv.HandleFinalize)
 	app("GET /v1/attachments/{id}", dv.HandleDownload)
+	// Site Comments (site-comments §11). The four read routes take no
+	// session and never look at Authorization; the host is in the body, so
+	// no log or edge log of paths ever holds it.
+	cm := a.Cmts
+	app("POST /v1/comments/read", cm.HandleRead)
+	app("POST /v1/comments/replies", cm.HandleReplies)
+	app("POST /v1/comments/get", cm.HandleGet)
+	app("POST /v1/comments/one", cm.HandleOne)
+	app("POST /v1/comments", cm.HandlePost)
+	app("DELETE /v1/comments/{id}", cm.HandleDelete)
+	app("PUT /v1/comments/{id}/like", cm.HandleLike)
+	app("DELETE /v1/comments/{id}/like", cm.HandleUnlike)
+	app("POST /v1/comments/{id}/report", cm.HandleReport)
 	// Apple calls this one: no Plain-Client header.
 	mux.Handle("POST /v1/auth/apple/notifications", httpx.Handler(au.HandleAppleNotice))
 	a.Web = web.New(web.Config{Host: a.cfg.WebHost, Target: a.cfg.GetPlainURL, Auto: a.cfg.GetPlainAuto,

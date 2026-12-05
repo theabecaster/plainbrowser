@@ -1,4 +1,5 @@
-#if os(iOS) && DEBUG
+#if os(iOS)
+import BrowserCore
 import DesignSystem
 import SwiftUI
 
@@ -37,13 +38,13 @@ struct SiteCommentRow: View {
                 actions(withReplies: true)
             }
         }
-        .padding(.leading, isReply ? SiteCommentsChoices.replyIndent : 0)
+        .padding(.leading, isReply ? CGFloat(FixedChoices.commentReplyIndent) : 0)
         .padding(.horizontal, Spacing.l)
-        .frame(maxWidth: SiteCommentsChoices.readingWidth, alignment: .leading)
+        .frame(maxWidth: CGFloat(FixedChoices.commentReadingWidth), alignment: .leading)
         .frame(maxWidth: .infinity)
-        .opacity(comment.isPending ? SiteCommentsChoices.pendingOpacity : 1)
+        .opacity(comment.isPending ? FixedChoices.commentPendingOpacity : 1)
         // Opened from a card in Messages: the comment's ground holds the accent, then lets go.
-        .background(Style.accent.opacity(isHighlighted ? SiteCommentsChoices.sharedTintOpacity : 0))
+        .background(Style.accent.opacity(isHighlighted ? FixedChoices.commentSharedTintOpacity : 0))
         .contentShape(Rectangle())
         // One piece when the list moves it: the heart and the menu keep their place in the row.
         .geometryGroup()
@@ -70,7 +71,7 @@ struct SiteCommentRow: View {
                     .tint(Style.accent)
                     .fixedSize(horizontal: false, vertical: true)
                     .environment(\.openURL, OpenURLAction { url in
-                        model.onOpenLink(url)
+                        model.openLink(url, in: comment)
                         return .handled
                     })
             }
@@ -81,8 +82,8 @@ struct SiteCommentRow: View {
         .accessibilityLabel(spokenLabel)
         .accessibilityActions {
             // Each link, by where it goes: "Open nytimes.com".
-            ForEach(Array(SiteCommentText.links(in: comment.body).enumerated()), id: \.offset) { _, link in
-                Button(String(localized: "Open \(link.url.host() ?? link.shown)")) { model.onOpenLink(link.url) }
+            ForEach(Array(CommentLinks.links(in: comment.body).enumerated()), id: \.offset) { _, link in
+                Button(String(localized: "Open \(link.host)")) { model.openLink(link.url, in: comment) }
             }
             if hasMenu { menuItems }
         }

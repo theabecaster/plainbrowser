@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 
 /// A shared post's card, as "The card" describes it (docs/research/messages.md §4): every field
@@ -278,4 +277,3 @@ public struct OEmbed: Decodable, Sendable {
         return text
     }
 }
-#endif

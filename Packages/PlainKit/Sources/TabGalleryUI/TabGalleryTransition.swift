@@ -124,8 +124,7 @@ public final class TabGalleryTransition {
         )
     }
 
-    #if DEBUG
-    /// The same zoom from another screen's card (Messages phase 0: a conversation's card into a
+    /// The same zoom from another screen's card (Messages: a conversation's card into a
     /// post's tab, docs/research/messages-proofs.md). `fades`: the page fades instead of moving,
     /// as under Reduce Motion (the card is gone: deleted, or the conversation with it).
     /// `signposts`: the run's interval and its first-frame interval.
@@ -152,7 +151,6 @@ public final class TabGalleryTransition {
         let t = min(max((progress - 0.25) / 0.7, 0), 1)
         return 1 - t * t * (3 - 2 * t)
     }
-    #endif
 
     /// - Parameter crossfades: Reduce Motion's form of the run (tests pass it; the app reads the
     ///   setting).
@@ -537,11 +535,7 @@ public final class TabGalleryTransition {
             wrapper.layer.removeAnimation(forKey: Self.ringKey)
             wrapper.layer.borderWidth = edgeWidth * max(0, (t - 0.7) / 0.3)
         }
-        #if DEBUG
         wrapper.alpha = fadesIntoCard ? Self.cardFade(progress) : 1
-        #else
-        wrapper.alpha = 1
-        #endif
         if let cards = content.first {
             // The other cards move with the finger too: the stack is one surface.
             cards.transform = zoomTransform(for: cards, progress: progress)

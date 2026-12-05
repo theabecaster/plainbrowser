@@ -340,6 +340,9 @@ and the two-finger scrub closes the search field or the overview.
 - A feature that is off reads "<Feature> is off for Plain"; one Screen Time blocks reads
   "<Feature> is restricted" (Apple's word in Screen Time). The toast's button is "Settings"; a page's button,
   which has room, is "Open Settings".
+- A link to another app's scheme asks "Open this link in another app?" (Cancel, Open). It names
+  no app: Plain cannot know which app would open. When nothing opens: "Couldn't open this link."
+  A post card's Open in App with no app: "No app opened this link." (docs/research/app-links.md).
 - An item captioned under its symbol uses the same short caption everywhere it shows (the page menu's rows and the start screen's shortcuts: "Private Tab", "Reopen Tab", "Archive"), with the full name for VoiceOver.
 - The same action has the same symbol everywhere: Copy Link is `link`, Share `square.and.arrow.up`, Close Tab `xmark`.
 - The private lock uses Safari's words: "Private Browsing is Locked", and a button that names what will ask: "Unlock with Face ID", "Unlock with Touch ID", "Unlock with Optic ID", or "Unlock" when only the passcode can (read on the device at lock time, never from the model). Its glyph is the system's: `faceid`, `touchid`, `opticid`, `lock.fill`. Its button is a Horizon capsule on Night, the private side's filled look (the switcher's Private side), not the Lagoon accent. docs/state-rules.md, "Private lock".

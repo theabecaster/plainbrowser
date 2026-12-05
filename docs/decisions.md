@@ -258,7 +258,8 @@ Each entry: what was chosen, and why. Newest last.
   `javaScriptCanOpenWindowsAutomatically = false` makes WebKit ask only for gesture popups.
 - **Universal links: left to WebKit.** `.allow` on a tapped navigation already makes WebKit try
   the app link (design audit), so the engine adds no check and no wait on link taps. No private
-  "allow without app link" policy is used.
+  "allow without app link" policy is used. (Superseded in part on 2026-12-04, "Links that belong
+  to an app": taps stay WebKit's; Plain checks the links it loads itself.)
 - **Certificate errors:** the shell shows the interstitial; "visit anyway" trusts that exact leaf
   certificate for the host until quit, then reloads. Nothing is persisted.
 - **Seams:** Storage's concrete `TabStateStore` (no protocol needed). New protocols where Storage has
@@ -7175,3 +7176,63 @@ Supersedes "GRDB for storage" (2026-11-26).
 - **Kept from GRDB under MIT:** the copied code listed under "PlainSQLite, Plain's own SQLite
   layer" (date coding, binding algorithm, conversions, the migrator's statement sequence), each
   file with GRDB's notice.
+
+## Links that belong to an app (2026-12-04, app-links lane)
+
+Owner's ask: do what Safari does. A link Plain opens that an installed app claims goes straight to
+the app, with no question and no page first. Research, sources and measurements:
+`docs/research/app-links.md`.
+
+- **Taps in a page stay WebKit's.** `.allow` hands a tapped cross-host link to its app. Plain adds
+  nothing to a tap: the navigation decision does one nil check for a redirect window, so ordinary
+  taps cost what they did. The private "allow without app link" policy is still not used.
+- **Plain checks the links it loads itself.** WebKit never tries an app for a load the app starts.
+  For a link from another app, a Messages chat, a Site Comments comment or a post frame's exit,
+  Plain calls `UIApplication.open(url, options: [.universalLinksOnly: true])` first (it answers
+  false and shows nothing when no app claims the link) and makes a tab only on false
+  (`AppLinkCenter`, `BrowserViewController+AppLinks.swift`). A widget, Siri, Shortcuts, Spotlight
+  and Handoff are the user's ask for Plain and are never checked (`PlainCommand.open(_:from:)`,
+  `LinkOrigin`). Typed and saved links and the link menu's Open in New Tab are never checked
+  either: that is the way to open a claimed link in Plain.
+- **Redirects of those loads are checked too**, bound to the load's navigation: a main-frame GET
+  request whose `WKNavigationAction.mainFrameNavigation` is the `WKNavigation` that `load(_:)`
+  returned, for an address not yet asked about, at most `appLinkRedirectChecks` (5), until the
+  page commits (`AppLinkRedirectWindow`, `Tab.loadFromOutside`). A commit, a failure, Stop, a touch
+  on the page, the address field, Back, another load, closing the tab or a hop that is not GET ends
+  it; a hop still waiting is then answered `.cancel`. When an app takes a hop, the tab Plain made
+  closes with no Reopen offer and the tab before it shows again; a post frame's tab stays.
+  Tabs a page opens never get a window, so sign-in popups are untouched. Private tabs get none.
+- **Links from other apps keep their order** (`ArrivalQueue`): a tab appears only after the links
+  before it were answered. A check with no answer after `appLinkArrivalWait` (3 s, a failure
+  fallback) shows its tab with the address and the load bar, loading nothing; the late answer
+  loads it or closes it, unless the user stopped it, typed, went Back or closed it.
+- **No ping-pong.** The hosts Plain handed to an app are kept for `appLinkReturnWindow` (60 s), in
+  memory only; a link from another app to one of them loads in Plain with no check and no
+  redirect window. Nothing is remembered per site, and there is no setting: iOS keeps its own
+  per-domain choice.
+- **Not checked:** Plain's own domain (exact suffix), the search engine's results and home pages
+  (Chrome's rule: the Google app claims google.com search), and anything while the scene is not
+  active (the check waits for it).
+- **Custom schemes keep one question**, "Open this link in another app?", with no app name: any
+  app may register a scheme and `canOpenURL` is deprecated in iOS 27. Mail, Messages, phone and
+  FaceTime links open at once on a real tap; Shortcuts always asks; `intent:` only loads its
+  http(s) fallback, on a tap; a tapped `plainbrowser:` link does what a widget's does. After a
+  Cancel only a tap asks again, until the user navigates (`ExternalPromptGate`). A failed open
+  says "Couldn't open this link." once per tab per page.
+- **"Tapped" means a real tap.** WebKit reports a script's `click()` as a link activation, so the
+  type is not proof. A passive recognizer on each tab's web view (`RealTapRecognizer`: it
+  recognizes nothing, prevents nothing, delays nothing) notes a touch that ended where it began, or
+  a hardware Return or Space; a link activation within `tapWindow` (1 s) of one is tapped. With
+  VoiceOver or Switch Control running, a link activation counts (their activation has no touch on
+  the web view). One tap opens one direct link: the tap is spent, so a script cannot ride it.
+- **One entry for Messages and Site Comments:** `BrowserViewController.openLink(_:from:)` with a
+  `LinkSource`. Chat and comment links: the app first, else a new tab after the one on screen.
+  A post card's tap opens Plain's post frame and never comes here (owner, 2026-12-04); its long
+  press's Open in App uses `.card` (no app: the toast "No app opened this link."). A link leaving
+  a post frame uses `.frameExit` (the app first, else the full site in the frame's tab).
+- **Rejected:** a setting or a per-site list (iOS already keeps the choice); naming the app in the
+  question (not knowable); an Open in App control on pages (it may do nothing); a timer on a held
+  redirect (the load bar shows, and every user action ends it).
+- **Values** (`EngineChoices`): `appLinkArrivalWait`, `appLinkRedirectChecks`,
+  `appLinkReturnWindow`, `tapWindow`, `directSchemes`, `alwaysAskSchemes`, `heldLoadProgress`,
+  `plainHost`. **Signposts:** `appLink.check` (interval), `appLink.return`, `appLink.tabClosed`.

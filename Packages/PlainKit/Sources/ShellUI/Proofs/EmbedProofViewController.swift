@@ -42,6 +42,8 @@ nonisolated struct EmbedProofResult: Codable, Sendable {
     var processTerminated = false
     var failure: String?
     var fullSiteOpened = false
+    /// Why a video counts as shown, not played (Instagram's own notice over it).
+    var notice: String?
     var context: ProofContext
 }
 
@@ -130,7 +132,13 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
             standIn.trailingAnchor.constraint(equalTo: stage.trailingAnchor, constant: -Spacing.l),
             standIn.centerYAnchor.constraint(equalTo: stage.centerYAnchor),
         ])
-        show(proofs.embedIndex)
+        show(min(proofs.embedIndex, links.count - 1))
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // The stage's place, for the unattended driver's tap.
+        updateMetrics()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -275,15 +283,16 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         Signposts.signposter.emitEvent(Signposts.proofEmbedTap)
         playInterval = Signposts.signposter.beginInterval(Signposts.proofEmbedPlay)
         let tapAt = ContinuousClock.now
-        // Watches WebKit's own playback state (every frame's media), up to 15 s.
+        // Watches WebKit's own playback state (every frame's media: not paused, and making sound;
+        // `ProofPlayback`), up to 15 s.
         playWatch = Task { [weak self, weak webView] in
             for _ in 0..<150 {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard let self, let webView, !Task.isCancelled else { return }
-                let state = await webView.requestMediaPlaybackState()
+                let playback = await webView.proofPlayback()
                 // Another link may be on screen by now: its result is not this one's.
                 guard !Task.isCancelled, webView === self.webView else { return }
-                if state == .playing {
+                if playback.isPlaying {
                     let duration = ContinuousClock.now - tapAt
                     result?.tapToPlayMs = Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
                     result?.playing = true
@@ -362,15 +371,33 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         // off) loads but never sends its height.
         if result.platform == SocialLink.Platform.instagram.rawValue, result.iframeLoadMs != nil, result.measuredHeight == nil,
            ms() - (result.iframeLoadMs ?? 0) > 3000 { return "fallback" }
+        // Instagram's own notice over a video it does not play in an embed ("Watch on Instagram"):
+        // the post shows, and every tap on it asks for the post's own page on Instagram.
+        if expectsVideo, result.measuredHeight != nil, result.firstTapMs != nil, asksForOwnPost(result) { return "shown" }
         // Nothing came in 15 s: the card stays (Plain's fallback for an embed that never loads).
         if result.iframeLoadMs == nil, ms() > 15000 { return "fallback" }
         if expectsVideo, result.firstTapMs != nil, result.iframeLoadMs != nil { return "unclassified" }
         return "none"
     }
 
+    /// Whether each tap on this Instagram embed asked to open the post itself on Instagram (a new
+    /// window or a link out to the post's own address) and nothing else left the embed.
+    private func asksForOwnPost(_ result: EmbedProofResult) -> Bool {
+        guard result.platform == SocialLink.Platform.instagram.rawValue, let link = URL(string: result.url) else { return false }
+        let exits = result.leftEmbed.filter { $0.hasPrefix("tap ") }.map { String($0.dropFirst(4)) }
+            + result.refused.filter { $0.hasPrefix("window ") }.map { String($0.dropFirst(7)) }
+        guard !exits.isEmpty, exits.count >= result.taps, result.leftEmbed.count + result.refused.count == exits.count else { return false }
+        return exits.allSatisfy { exit in
+            guard let url = URL(string: exit), let host = url.host()?.lowercased() else { return false }
+            return (host == "instagram.com" || host.hasSuffix(".instagram.com")) && url.path().hasPrefix(link.path())
+        }
+    }
+
     private func updateMetrics() {
         guard var result else { return }
         result.autoVerdict = autoVerdict()
+        result.notice = result.autoVerdict == "shown" && (links[safe: proofs.embedIndex]?.expectsVideo ?? false)
+            ? "Instagram's own notice over the video: a tap opens the post on Instagram" : nil
         self.result = result
         func value(_ number: Double?) -> String { number.map { String(Int($0)) } ?? "-" }
         metrics.text = """
@@ -382,7 +409,8 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         // For the unattended driver: the same, in one line it can parse.
         metrics.accessibilityValue = "index=\(proofs.embedIndex);count=\(links.count);video=\(links[safe: proofs.embedIndex]?.expectsVideo ?? false ? 1 : 0)"
             + ";loaded=\(result.iframeLoadMs != nil || result.failure != nil ? 1 : 0);measured=\(result.measuredHeight != nil ? 1 : 0)"
-            + ";tapped=\(result.firstTapMs != nil ? 1 : 0);playing=\(result.playing ? 1 : 0);auto=\(result.autoVerdict)"
+            + ";tapped=\(result.firstTapMs != nil ? 1 : 0);taps=\(result.taps);playing=\(result.playing ? 1 : 0);auto=\(result.autoVerdict)"
+            + ";stage=\(stage.proofFrame)"
     }
 }
 
@@ -400,6 +428,45 @@ final class PassiveTap: UITapGestureRecognizer, UIGestureRecognizerDelegate {
         true
     }
 }
+/// What WebKit says of an embed's media, with no script in it.
+nonisolated struct ProofPlayback: Sendable {
+    /// WebKit's public state: `none`, `playing`, `paused` or `suspended`. `playing` alone proves
+    /// nothing: WebKit says it for any page whose media is not paused, so also for a video that
+    /// has not started yet (measured on the Duo simulator: both of the memory proof's embeds
+    /// read `playing` two seconds after loading, before any tap).
+    var state: String
+    /// The page is making sound now (WebKit's `_isPlayingAudio`, Debug only like the proofs);
+    /// nil when WebKit has no such property.
+    var audio: Bool?
+
+    /// Media is really playing: not paused, and the page makes sound. Without the sound signal
+    /// the public state stands alone.
+    var isPlaying: Bool { state == "playing" && (audio ?? true) }
+}
+
+extension WKWebView {
+    func proofPlayback() async -> ProofPlayback {
+        let state: String
+        switch await requestMediaPlaybackState() {
+        case .none: state = "none"
+        case .playing: state = "playing"
+        case .paused: state = "paused"
+        case .suspended: state = "suspended"
+        @unknown default: state = "unknown"
+        }
+        let audio = responds(to: NSSelectorFromString("_isPlayingAudio")) ? value(forKey: "_isPlayingAudio") as? Bool : nil
+        return ProofPlayback(state: state, audio: audio)
+    }
+}
+
+extension UIView {
+    /// `x,y,w,h` in the window, for the unattended drivers' taps (in a proof screen's state).
+    var proofFrame: String {
+        let frame = convert(bounds, to: nil)
+        return [frame.minX, frame.minY, frame.width, frame.height].map { String(Int($0.rounded())) }.joined(separator: ",")
+    }
+}
+
 private extension Array {
     subscript(safe index: Int) -> Element? {
         indices.contains(index) ? self[index] : nil

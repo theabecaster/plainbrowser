@@ -12,8 +12,12 @@ import WebKit
 nonisolated struct MemoryProofSummary: Codable, Sendable {
     var tabsOpened: Int
     var seconds: Int
-    /// Seconds both embeds reported media playing at once.
+    /// Seconds both embeds played at once. WebKit lets one page at a time make sound: starting the
+    /// second embed pauses the first, so this stays near zero and is not a pass condition.
     var bothPlayingSeconds: Int
+    /// Seconds with both embeds live (each with its web content process) and at least one playing:
+    /// what a conversation's paging holds (the embed on screen and the next).
+    var liveSeconds: Int? = nil
     var peakFootprintMB: Double
     var minAvailableMB: Double
     var kills: [String]
@@ -22,6 +26,10 @@ nonisolated struct MemoryProofSummary: Codable, Sendable {
     /// "Tap to reload": §14's "a killed embed recovers".
     var killedEmbeds: [Int] = []
     var replayedEmbeds: [Int] = []
+    /// The taps on each embed: nothing plays before its first.
+    var taps: [Int]? = nil
+    /// An embed played before any tap on it (never expected: media needs the user's tap).
+    var playedUntapped: [Int]? = nil
     var context: ProofContext
 }
 
@@ -56,6 +64,8 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
     private var sampler: Task<Void, Never>?
     private var opening: Task<Void, Never>?
     private var tabsOpened = 0
+    /// The user's taps on each embed.
+    private var taps = [0, 0]
     private var summary: MemoryProofSummary?
     private let name: String
 
@@ -76,7 +86,7 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
         status.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         status.numberOfLines = 0
         status.textColor = Palette.inkSecondary
-        status.text = "1. Open 10 tabs  2. Start  3. Tap play on both  4. Kill one, tap to reload, play again  5. Stop"
+        status.text = "1. Open 10 tabs  2. Start  3. Tap play on one, then the other (the first pauses)  4. Kill one, tap to reload, play again  5. Stop"
         status.accessibilityIdentifier = "memoryStatus"
         var buttons: [UIButton] = []
         for (title, id, action) in [
@@ -157,7 +167,7 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
                 status.text = "Opened \(tabsOpened) tabs"
                 try? await Task.sleep(for: .seconds(2))
             }
-            self?.status.text = "10 tabs open. Start, then tap play on both."
+            self?.status.text = "10 tabs open. Start, then tap play on one, then the other."
             self?.opening = nil
         }
     }
@@ -175,13 +185,17 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
                 webView.topAnchor.constraint(equalTo: stages[index].topAnchor),
                 webView.bottomAnchor.constraint(equalTo: stages[index].bottomAnchor),
             ])
+            // The user's own taps on each embed, seen without taking them.
+            let tap = PassiveTap(target: self, action: #selector(embedTapped(_:)))
+            webView.addGestureRecognizer(tap)
             webViews[index] = webView
         }
+        taps = [0, 0]
         summary = MemoryProofSummary(
             tabsOpened: tabsOpened, seconds: 0, bothPlayingSeconds: 0, peakFootprintMB: 0, minAvailableMB: .infinity,
             kills: [], recoveries: [], context: proofs.context()
         )
-        let header = "t,footprintMB,availableMB,playingA,playingB,liveTabWebViews,liveEmbeds"
+        let header = "t,footprintMB,availableMB,playingA,playingB,liveTabWebViews,liveEmbeds,tapsA,tapsB,stateA,stateB,audioA,audioB"
         let name = name
         sampler = Task { [weak self, log = proofs.log] in
             // The marker: removed by Stop; still there at the next launch means the app ended.
@@ -192,18 +206,25 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
                 guard let self, !Task.isCancelled else { return }
                 second += 1
                 var playing: [Bool] = []
+                var raw: [ProofPlayback] = []
                 for webView in webViews {
-                    if let webView { playing.append(await webView.requestMediaPlaybackState() == .playing) } else { playing.append(false) }
+                    let playback = await webView?.proofPlayback() ?? ProofPlayback(state: "gone", audio: nil)
+                    raw.append(playback)
+                    playing.append(playback.isPlaying)
                 }
                 // Stopped (and maybe started again) during the reads: this run is over.
                 guard !Task.isCancelled else { return }
                 let footprint = Self.footprintMB()
                 let available = Double(os_proc_available_memory()) / 1_048_576
                 let pool = self.browser?.session.pool
-                let line = "\(second),\(String(format: "%.1f", footprint)),\(String(format: "%.1f", available)),\(playing[0] ? 1 : 0),\(playing[1] ? 1 : 0),\(pool?.liveTabWebViewCount ?? 0),\(pool?.liveEmbedCount ?? 0)"
+                let line = "\(second),\(String(format: "%.1f", footprint)),\(String(format: "%.1f", available)),\(playing[0] ? 1 : 0),\(playing[1] ? 1 : 0),\(pool?.liveTabWebViewCount ?? 0),\(pool?.liveEmbedCount ?? 0),\(taps[0]),\(taps[1])"
+                    + ",\(raw[0].state),\(raw[1].state),\(raw[0].audio.map { $0 ? "1" : "0" } ?? "-"),\(raw[1].audio.map { $0 ? "1" : "0" } ?? "-")"
                 await log.append(line: line, to: name, header: header)
                 guard !Task.isCancelled else { return }
                 if var summary {
+                    for index in 0..<2 where playing[index] && taps[index] == 0 {
+                        if summary.playedUntapped?.contains(index) != true { summary.playedUntapped = (summary.playedUntapped ?? []) + [index] }
+                    }
                     for index in 0..<2 where playing[index] {
                         guard let since = awaitingReplay[index] else { continue }
                         awaitingReplay[index] = nil
@@ -213,15 +234,24 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
                     }
                     summary.seconds = second
                     if playing.allSatisfy({ $0 }) { summary.bothPlayingSeconds += 1 }
+                    let live = webViews.allSatisfy { $0 != nil } && covers.allSatisfy(\.isHidden)
+                    if live, playing.contains(true) { summary.liveSeconds = (summary.liveSeconds ?? 0) + 1 }
                     summary.peakFootprintMB = max(summary.peakFootprintMB, footprint)
                     summary.minAvailableMB = min(summary.minAvailableMB, available)
                     self.summary = summary
                 }
                 status.accessibilityValue = "t=\(second);playingA=\(playing[0] ? 1 : 0);playingB=\(playing[1] ? 1 : 0)"
-                    + ";both=\(summary?.bothPlayingSeconds ?? 0);replayed=\(summary?.replayedEmbeds.count ?? 0)"
-                status.text = "t \(second) s · app \(Int(footprint)) MB · free \(Int(available)) MB · playing \(playing.map { $0 ? "▶" : "■" }.joined()) · both \(summary?.bothPlayingSeconds ?? 0) s"
+                    + ";both=\(summary?.bothPlayingSeconds ?? 0);live=\(summary?.liveSeconds ?? 0);replayed=\(summary?.replayedEmbeds.count ?? 0)"
+                    + ";tapsA=\(taps[0]);tapsB=\(taps[1]);stageA=\(stages[0].proofFrame);stageB=\(stages[1].proofFrame)"
+                status.text = "t \(second) s · app \(Int(footprint)) MB · free \(Int(available)) MB · playing \(playing.map { $0 ? "▶" : "■" }.joined()) · live \(summary?.liveSeconds ?? 0) s · both \(summary?.bothPlayingSeconds ?? 0) s"
             }
         }
+    }
+
+    @objc private func embedTapped(_ tap: UITapGestureRecognizer) {
+        guard let index = webViews.firstIndex(where: { $0 === tap.view }) else { return }
+        taps[index] += 1
+        summary?.taps = taps
     }
 
     @objc private func killA() { kill(0) }
@@ -258,7 +288,7 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
             await log.remove("memory-running.json", in: .state)
             if let summary { await log.write(summary, as: name) }
         }
-        status.text = "Stopped. \(summary?.bothPlayingSeconds ?? 0) s both playing; peak \(Int(summary?.peakFootprintMB ?? 0)) MB."
+        status.text = "Stopped. \(summary?.liveSeconds ?? 0) s with both live and one playing (\(summary?.bothPlayingSeconds ?? 0) s both playing); peak \(Int(summary?.peakFootprintMB ?? 0)) MB."
     }
 
     func embed(_ slot: EmbedSlot, did event: EmbedEvent) {

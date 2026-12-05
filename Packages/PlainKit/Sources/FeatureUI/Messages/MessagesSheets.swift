@@ -73,6 +73,9 @@ struct ChatInfoView: View {
                             .submitLabel(.done)
                             .onSubmit(rename)
                             .accessibilityIdentifier("chat.info.name")
+                    } header: {
+                        // Named, so the row reads as the place to rename the group, not a label.
+                        Text(MessagesWording.groupName).foregroundStyle(.secondary)
                     }
                     .paperRows()
                 }
@@ -241,6 +244,9 @@ struct PeoplePickerView: View {
     let model: any MessagesUIModel
     var mode: Mode = .new
     var onCancel: () -> Void
+    /// New Message's way to someone who is not a friend yet: the Passport's Add a Friend. Nil
+    /// where the Passport's flow is not connected, and in Add People.
+    var onAddFriend: (() -> Void)?
     /// The people picked and, for a new group, its name.
     var onPick: ([UUID], String?) -> Void
 
@@ -267,6 +273,24 @@ struct PeoplePickerView: View {
                 Section {
                     TextField(MessagesWording.groupNameOptional, text: $groupName)
                         .accessibilityIdentifier("messages.people.groupName")
+                }
+                .paperRows()
+            }
+            // The person to write to may not be a friend yet: the way to add one is right here,
+            // not only on the empty list.
+            if mode == .new, query.isEmpty, let onAddFriend {
+                Section {
+                    Button {
+                        Signposts.signposter.emitEvent(Signposts.messagesNew, "addFriend")
+                        onAddFriend()
+                    } label: {
+                        Label {
+                            Text(MessagesWording.addFriend).foregroundStyle(Style.accent)
+                        } icon: {
+                            Image(systemName: "person.badge.plus").foregroundStyle(Style.accent)
+                        }
+                    }
+                    .accessibilityIdentifier("messages.people.addFriend")
                 }
                 .paperRows()
             }
@@ -298,7 +322,7 @@ struct PeoplePickerView: View {
         }
         .listStyle(.insetGrouped)
         .overlay {
-            if friends.isEmpty {
+            if friends.isEmpty, !(mode == .new && query.isEmpty && onAddFriend != nil) {
                 PaperEmptyState(
                     message: query.isEmpty ? MessagesWording.noFriends : MessagesWording.noMatches, systemImage: "person.2"
                 )

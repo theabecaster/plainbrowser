@@ -63,6 +63,17 @@ import Vision
         #expect(PassportLink.parse(URL(string: "https://plainbrowser.com/join#7KQ2M9XB4T01")!, environment: prod) == .invite("7KQ2M9XB4T01"))
     }
 
+    @Test func emailTypoSuggestions() {
+        #expect(EmailRules.suggestion(for: "ana@gmial.com") == "ana@gmail.com")
+        #expect(EmailRules.suggestion(for: "ana@gmail.con") == "ana@gmail.com")
+        #expect(EmailRules.suggestion(for: "Ana@hotmial.com") == "ana@hotmail.com")
+        #expect(EmailRules.suggestion(for: "ana@icloud.co") == "ana@icloud.com")
+        #expect(EmailRules.suggestion(for: "ana@gmail.com") == nil)
+        #expect(EmailRules.suggestion(for: "ana@plainbrowser.com") == nil)
+        #expect(EmailRules.suggestion(for: "ana@uol.com") == nil)
+        #expect(EmailRules.suggestion(for: "@gmial.com") == nil)
+    }
+
     // MARK: The code's grammar (share-profile §4)
 
     @Test func codeRoundTrips() {

@@ -132,3 +132,30 @@ func TestDevAuthSecretIsDevOnly(t *testing.T) {
 		t.Fatal("a short secret was accepted")
 	}
 }
+
+func TestMailModes(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+	load := func(over map[string]string) (Config, error) {
+		return Load(func(k string) string {
+			if v, ok := over[k]; ok {
+				return v
+			}
+			return base[k]
+		})
+	}
+	if c, err := load(nil); err != nil || c.Mail != "log" || c.MailFrom != "Plain <signin@plainbrowser.com>" {
+		t.Fatalf("dev default: %q %v", c.Mail, err)
+	}
+	if c, err := load(map[string]string{"PLAIN_RESEND_API_KEY": "re_x"}); err != nil || c.Mail != "resend" {
+		t.Fatalf("key: %q %v", c.Mail, err)
+	}
+	if _, err := load(map[string]string{"PLAIN_MAIL": "resend"}); err == nil {
+		t.Fatal("resend without a key was accepted")
+	}
+	if _, err := load(map[string]string{"PLAIN_ENV": "prod", "PLAIN_MAIL": "log"}); err == nil || !strings.Contains(err.Error(), "PLAIN_MAIL=log") {
+		t.Fatalf("prod accepted log mail: %v", err)
+	}
+	if _, err := load(map[string]string{"PLAIN_MAIL": "pigeon"}); err == nil {
+		t.Fatal("an unknown mode was accepted")
+	}
+}

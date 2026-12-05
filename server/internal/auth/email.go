@@ -1,0 +1,479 @@
+package auth
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/httpx"
+	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/mail"
+	"plainbrowser.com/server/internal/ratelimit"
+)
+
+// Email sign-in (docs/messages-auth.md §4A; owner, 2026-12-05): a 6-digit
+// code sent to an address signs in, or makes the account when the address
+// has none. No password. The address is stored normalized, only to sign
+// in; the code only as a keyed hash.
+
+const (
+	emailCodeLife     = 10 * time.Minute
+	emailCodeAttempts = 5
+	emailResendAfter  = 30 * time.Second
+	emailMaxLen       = 254
+)
+
+var (
+	limEmailStartAddr = ratelimit.Rule{Bucket: "email_start_addr", Limit: 20, Window: time.Hour}
+	limEmailStartTo   = ratelimit.Rule{Bucket: "email_start_to", Limit: 5, Window: time.Hour}
+	limEmailFailTo    = ratelimit.Rule{Bucket: "email_fail_to", Limit: 15, Window: time.Hour}
+
+	errEmailInvalid     = httpx.E(http.StatusBadRequest, "email_invalid", "email_invalid")
+	errEmailCodeWrong   = e401("email_code_wrong")
+	errEmailCodeExpired = e401("email_code_expired")
+	errEmailNoMethod    = e403("email_no_method")
+	errEmailUnavailable = httpx.E(http.StatusServiceUnavailable, "email_unavailable", "email_unavailable")
+	errEmailSendFailed  = httpx.E(http.StatusBadGateway, "email_send_failed", "email_send_failed")
+)
+
+// devEmailCodes holds the last code sent to each address, for POST
+// /v1/dev/email-code. Filled only while the dev route is enabled.
+type devEmailCodes struct {
+	mu    sync.Mutex
+	codes map[string]string
+}
+
+func (d *devEmailCodes) put(email, code string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.codes == nil {
+		d.codes = map[string]string{}
+	}
+	d.codes[email] = code
+}
+
+func (d *devEmailCodes) get(email string) (string, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	c, ok := d.codes[email]
+	return c, ok
+}
+
+// NormalizeEmail trims and lowercases an address and checks its shape:
+// one '@', a local part, a domain with a dot and no empty label, no
+// spaces or control characters, at most 254 bytes. It does not rewrite
+// provider-specific forms (dots, +tags): the address is what was typed.
+func NormalizeEmail(raw string) (string, bool) {
+	e := strings.ToLower(strings.TrimSpace(raw))
+	if len(e) == 0 || len(e) > emailMaxLen || !utf8.ValidString(e) {
+		return "", false
+	}
+	for _, r := range e {
+		if r <= ' ' || r == 0x7f || r == '<' || r == '>' || r == ',' || r == ';' || r == '"' || r == '\\' {
+			return "", false
+		}
+	}
+	at := strings.IndexByte(e, '@')
+	if at <= 0 || at != strings.LastIndexByte(e, '@') {
+		return "", false
+	}
+	domain := e[at+1:]
+	if !strings.Contains(domain, ".") || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") || strings.Contains(domain, "..") {
+		return "", false
+	}
+	return e, true
+}
+
+func (s *Service) emailKey(email string) []byte {
+	m := hmac.New(sha256.New, s.Cfg.RateKey)
+	m.Write([]byte("plain-email-key-v1\x00"))
+	m.Write([]byte(email))
+	return m.Sum(nil)
+}
+
+func (s *Service) emailCodeHash(email, code string) []byte {
+	m := hmac.New(sha256.New, s.Cfg.RateKey)
+	m.Write([]byte("plain-email-code-v1\x00"))
+	m.Write([]byte(email))
+	m.Write([]byte{0})
+	m.Write([]byte(code))
+	return m.Sum(nil)
+}
+
+func (s *Service) emailTag(email string) []byte {
+	m := hmac.New(sha256.New, s.Cfg.TombstoneKey)
+	m.Write([]byte("plain-tombstone-v1\x00email\x00"))
+	m.Write([]byte(email))
+	return m.Sum(nil)
+}
+
+// newEmailCode is six uniform decimal digits.
+func newEmailCode() string {
+	var b [8]byte
+	for {
+		if _, err := rand.Read(b[:]); err != nil {
+			panic(err)
+		}
+		// Rejection sampling keeps the digits uniform.
+		v := binary.BigEndian.Uint64(b[:])
+		const limit = (1<<64 - 1) / 1_000_000 * 1_000_000
+		if v < limit {
+			return fmt.Sprintf("%06d", v%1_000_000)
+		}
+	}
+}
+
+func (s *Service) mailer() mail.Sender {
+	if s.Mail == nil {
+		return mail.Off{}
+	}
+	return s.Mail
+}
+
+// EmailEnabled reports whether a mailer is configured.
+func (s *Service) EmailEnabled() bool {
+	_, off := s.mailer().(mail.Off)
+	return !off
+}
+
+type emailStartRequest struct {
+	Email   string `json:"email"`
+	Purpose string `json:"purpose"`
+}
+
+// HandleEmailStart is POST /v1/auth/email/start {"email"} (sign_in, no
+// session) or {"purpose": "reauth"} with the session's bearer: it sends a
+// new code and answers 204. A new code replaces the address's last one.
+func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	var req emailStartRequest
+	if err := body(w, r, &req); err != nil {
+		return err
+	}
+	if !s.EmailEnabled() {
+		return errEmailUnavailable
+	}
+	addr := s.addrKey(r)
+	if err := s.hit(ctx, addr, limEmailStartAddr); err != nil {
+		return err
+	}
+	now := s.now()
+	var email string
+	var session *ids.ID
+	purpose := req.Purpose
+	switch purpose {
+	case "", "sign_in":
+		purpose = "sign_in"
+		var ok bool
+		if email, ok = NormalizeEmail(req.Email); !ok {
+			return errEmailInvalid
+		}
+	case "reauth":
+		sess, err := s.Authenticate(ctx, r, NeedBanOK)
+		if err != nil {
+			return err
+		}
+		if err := s.hit(ctx, accountKey(sess.Account), limReauth); err != nil {
+			return err
+		}
+		err = s.Pool.QueryRow(ctx, `SELECT email FROM email_identities WHERE account_id = $1`, sess.Account).Scan(&email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errEmailNoMethod
+		} else if err != nil {
+			return err
+		}
+		session = &sess.ID
+	default:
+		return errBadRequest
+	}
+	if err := s.hit(ctx, s.emailKey(email), limEmailStartTo); err != nil {
+		return err
+	}
+	// One code a resend interval, held in one statement: two starts at once cannot both
+	// replace the code. A used code's row keeps its send time until the sweep.
+	code := newEmailCode()
+	var replaced bool
+	err := s.Pool.QueryRow(ctx, `INSERT INTO email_codes (email, code_hash, purpose, session_id, attempts, created_at, expires_at)
+		VALUES ($1, $2, $3, $4, 0, $5, $6)
+		ON CONFLICT (email) DO UPDATE SET code_hash = $2, purpose = $3, session_id = $4, attempts = 0, created_at = $5, expires_at = $6
+		WHERE email_codes.created_at <= $5 - $7::interval
+		RETURNING true`,
+		email, s.emailCodeHash(email, code), purpose, session, now, now.Add(emailCodeLife), fmt.Sprintf("%d seconds", int(emailResendAfter.Seconds()))).Scan(&replaced)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var last time.Time
+		if err := s.Pool.QueryRow(ctx, `SELECT created_at FROM email_codes WHERE email = $1`, email).Scan(&last); err != nil {
+			return err
+		}
+		return httpx.RateLimited(max(1, int((emailResendAfter-now.Sub(last)).Seconds())+1))
+	} else if err != nil {
+		return err
+	}
+	if s.DevAuthEnabled() {
+		s.devCodes.put(email, code)
+	}
+	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := s.mailer().Send(sendCtx, EmailCodeMessage(email, code, s.Cfg.MailDomain)); err != nil {
+		s.Log.Error("email code not sent", "err", err)
+		// The code cannot arrive: it goes, so a resend is not held back.
+		_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `DELETE FROM email_codes WHERE email = $1 AND created_at = $2`, email, now)
+		if errors.Is(err, mail.ErrUnavailable) {
+			return errEmailUnavailable
+		}
+		return errEmailSendFailed
+	}
+	noContent(w)
+	return nil
+}
+
+// EmailCodeMessage is the sign-in email (auth §4A): the code first, in the
+// subject and the first line, so iOS offers it above the keyboard; a short
+// body; and the domain-bound last line ("@plainbrowser.com #123456"), the
+// format iOS and browsers read to offer a code only on that domain. domain
+// empty leaves that line out.
+func EmailCodeMessage(to, code, domain string) mail.Message {
+	text := "Your Plain code is " + code + "\n\n" +
+		"Enter it in Plain to continue. It works for 10 minutes.\n\n" +
+		"If you didn't ask for this code, you can ignore this email. No one can sign in without it.\n"
+	html := `<!doctype html><html><body style="margin:0;padding:24px;background:#f6f4ef;font-family:-apple-system,Helvetica,Arial,sans-serif;color:#1c1b19">` +
+		`<p style="margin:0 0 16px;font-size:16px">Your Plain code is</p>` +
+		`<p style="margin:0 0 24px;font-size:34px;font-weight:700;letter-spacing:6px;font-family:Menlo,monospace">` + code + `</p>` +
+		`<p style="margin:0 0 16px;font-size:16px">Enter it in Plain to continue. It works for 10 minutes.</p>` +
+		`<p style="margin:0;font-size:14px;color:#6b6760">If you didn't ask for this code, you can ignore this email. No one can sign in without it.</p>`
+	if domain != "" {
+		text += "\n@" + domain + " #" + code + "\n"
+		html += `<p style="margin:24px 0 0;font-size:12px;color:#8a867e">@` + domain + ` #` + code + `</p>`
+	}
+	html += `</body></html>`
+	return mail.Message{To: to, Subject: code + " is your Plain code", Text: text, HTML: html}
+}
+
+type emailFinishRequest struct {
+	Email   string `json:"email"`
+	Code    string `json:"code"`
+	Purpose string `json:"purpose"`
+}
+
+// HandleEmailFinish is POST /v1/auth/email/finish {"email", "code"}:
+// SignedIn, 201 when the account was created. With {"purpose": "reauth",
+// "code"} and the session's bearer it marks the session re-authenticated
+// and answers 204.
+func (s *Service) HandleEmailFinish(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	var req emailFinishRequest
+	if err := s.finishBody(w, r, &req); err != nil {
+		return err
+	}
+	if err := s.finishGuard(ctx, r); err != nil {
+		return err
+	}
+	out, err := s.emailFinish(ctx, r, &req)
+	if err != nil {
+		s.finishOutcome(ctx, r, err)
+		return err
+	}
+	if out == nil {
+		noContent(w)
+		return nil
+	}
+	status := http.StatusOK
+	if out.Created {
+		status = http.StatusCreated
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, status, out)
+	return nil
+}
+
+func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFinishRequest) (*signedIn, error) {
+	if !s.EmailEnabled() {
+		return nil, errEmailUnavailable
+	}
+	code := strings.TrimSpace(req.Code)
+	if len(code) != 6 || strings.Trim(code, "0123456789") != "" {
+		return nil, errEmailCodeWrong
+	}
+	now := s.now()
+	var email string
+	var sess *Session
+	switch req.Purpose {
+	case "", "sign_in":
+		var ok bool
+		if email, ok = NormalizeEmail(req.Email); !ok {
+			return nil, errEmailInvalid
+		}
+	case "reauth":
+		var err error
+		if sess, err = s.Authenticate(ctx, r, NeedBanOK); err != nil {
+			return nil, err
+		}
+		err = s.Pool.QueryRow(ctx, `SELECT email FROM email_identities WHERE account_id = $1`, sess.Account).Scan(&email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, errEmailNoMethod
+		} else if err != nil {
+			return nil, err
+		}
+	default:
+		return nil, errBadRequest
+	}
+	key := s.emailKey(email)
+	if err := s.check(ctx, limEmailFailTo, key); err != nil {
+		return nil, err
+	}
+	var out *signedIn
+	wrong := false
+	for attempt := 0; ; attempt++ {
+		err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			wrong = false
+			var hash []byte
+			var purpose string
+			var session *ids.ID
+			var attempts int
+			var expires time.Time
+			err := tx.QueryRow(ctx, `SELECT code_hash, purpose, session_id, attempts, expires_at FROM email_codes
+				WHERE email = $1 FOR UPDATE`, email).Scan(&hash, &purpose, &session, &attempts, &expires)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errEmailCodeExpired
+			} else if err != nil {
+				return err
+			}
+			wantPurpose := "sign_in"
+			if sess != nil {
+				wantPurpose = "reauth"
+			}
+			if !now.Before(expires) || attempts >= emailCodeAttempts || purpose != wantPurpose ||
+				(sess != nil && (session == nil || *session != sess.ID)) {
+				return errEmailCodeExpired
+			}
+			if subtle.ConstantTimeCompare(hash, s.emailCodeHash(email, code)) != 1 {
+				// Counted and committed: the fifth wrong code ends the code.
+				wrong = true
+				_, err := tx.Exec(ctx, `UPDATE email_codes SET attempts = attempts + 1 WHERE email = $1`, email)
+				return err
+			}
+			// Used: dead at once, but its send time stays for the resend wait.
+			if _, err := tx.Exec(ctx, `UPDATE email_codes SET attempts = $2, expires_at = $3 WHERE email = $1`,
+				email, emailCodeAttempts, now); err != nil {
+				return err
+			}
+			if sess != nil {
+				a, err := lockAccount(ctx, tx, sess.Account)
+				if err != nil {
+					return err
+				}
+				if a == nil {
+					return errSessionInvalid
+				}
+				var still bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM email_identities WHERE account_id = $1 AND email = $2)`,
+					sess.Account, email).Scan(&still); err != nil {
+					return err
+				}
+				if !still {
+					return errEmailCodeExpired
+				}
+				return grantReauth(ctx, tx, sess.ID, a, now)
+			}
+			out, err = s.emailAdoptTx(ctx, tx, email, s.addrKey(r), now)
+			return err
+		})
+		// Two first sign-ins racing past the code row cannot happen (the
+		// row is locked and deleted), but an address another account
+		// claimed meanwhile can: once more, as a sign-in.
+		if err != nil && attempt == 0 && db.IsUnique(err, "email_identities_email_key") {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		break
+	}
+	if wrong {
+		s.fail(ctx, limEmailFailTo, key)
+		return nil, errEmailCodeWrong
+	}
+	return out, nil
+}
+
+func (s *Service) emailAdoptTx(ctx context.Context, tx pgx.Tx, email string, addrKey []byte, now time.Time) (*signedIn, error) {
+	var accountID ids.ID
+	err := tx.QueryRow(ctx, `SELECT account_id FROM email_identities WHERE email = $1`, email).Scan(&accountID)
+	switch {
+	case err == nil:
+		a, err := lockAccount(ctx, tx, accountID)
+		if err != nil {
+			return nil, err
+		}
+		if a == nil {
+			return nil, errEmailCodeExpired
+		}
+		if _, err := tx.Exec(ctx, `UPDATE email_identities SET verified_at = $2 WHERE account_id = $1`, accountID, now); err != nil {
+			return nil, err
+		}
+		token, expires, err := s.newSession(ctx, tx, accountID, "email", now)
+		if err != nil {
+			return nil, err
+		}
+		return &signedIn{SessionToken: token, SessionExpiresAt: expires.UnixMilli(), Account: a.json()}, nil
+	case errors.Is(err, pgx.ErrNoRows):
+	default:
+		return nil, err
+	}
+	return s.createAccount(ctx, tx, creation{
+		addrKey: addrKey,
+		tag:     s.emailTag(email),
+		method: func(ctx context.Context, tx pgx.Tx, account ids.ID) (string, error) {
+			_, err := tx.Exec(ctx, `INSERT INTO email_identities (account_id, email, created_at, verified_at)
+				VALUES ($1, $2, $3, $3)`, account, email, now)
+			return "email", err
+		},
+	}, now)
+}
+
+// HandleDevEmailCode is POST /v1/dev/email-code {"secret", "email"}: the
+// last code sent to the address, for tests and the simulator on the dev
+// server. Served only with the dev route; a wrong secret is 404.
+func (s *Service) HandleDevEmailCode(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	if !s.DevAuthEnabled() {
+		return httpx.ErrNotFound
+	}
+	var req struct {
+		Secret string `json:"secret"`
+		Email  string `json:"email"`
+	}
+	if err := s.finishBody(w, r, &req); err != nil {
+		return err
+	}
+	if err := s.finishGuard(ctx, r); err != nil {
+		return err
+	}
+	if subtle.ConstantTimeCompare([]byte(req.Secret), []byte(s.Cfg.DevAuthSecret)) != 1 {
+		s.finishFailed(ctx, r)
+		return httpx.ErrNotFound
+	}
+	email, ok := NormalizeEmail(req.Email)
+	if !ok {
+		return errEmailInvalid
+	}
+	code, ok := s.devCodes.get(email)
+	if !ok {
+		return httpx.ErrNotFound
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"code": code})
+	return nil
+}

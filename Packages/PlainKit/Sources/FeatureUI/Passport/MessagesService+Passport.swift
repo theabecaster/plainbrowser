@@ -52,6 +52,14 @@ public final class MessagesPassportService: PassportService {
 
     public func signInForDevelopment(name: String) async throws { try await messages.signInForDevelopment(name: name) }
 
+    public func emailSignInStart(email: String) async throws { try await messages.emailSignInStart(email: email) }
+    public func emailSignInFinish(email: String, code: String) async throws {
+        try await messages.emailSignInFinish(email: email, code: code)
+    }
+    public func emailReauthStart() async throws { try await messages.emailReauthStart() }
+    public func emailReauthFinish(code: String) async throws { try await messages.emailReauthFinish(code: code) }
+    public func developmentEmailCode(email: String) async throws -> String { try await messages.developmentEmailCode(email: email) }
+
     public func checkHandle(_ handle: String) async throws -> HandleAvailability { try await messages.checkHandle(handle) }
     public func setHandle(_ handle: String) async throws { try await messages.setHandle(handle) }
 

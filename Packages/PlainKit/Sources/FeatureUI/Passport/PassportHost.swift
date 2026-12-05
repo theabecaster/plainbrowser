@@ -91,6 +91,8 @@ public final class PassportHost {
     private var presenter: (() -> UIViewController?)?
     private weak var presented: UIViewController?
     private var coordinator: PassportCoordinator?
+    /// A code that was out when the Passport closed: the next one opens on it.
+    private var emailDraft: PassportFlow.EmailDraft?
 
     public var isInstalled: Bool { service != nil }
 
@@ -125,6 +127,8 @@ public final class PassportHost {
         // Music only for a sign-up, and never in an isolated test run.
         let music: (any PassportMusic)? = service.account == .signedOut && !TestIsolation.isActive ? PassportSoundtrack() : nil
         let coordinator = PassportCoordinator(service: service, authorizer: authorizer, music: music, entries: entries())
+        if let emailDraft { coordinator.flow.restore(emailDraft) }
+        emailDraft = nil
         if let link { coordinator.receive(link) }
         show(coordinator, over: top, onClosed: onClosed)
         return coordinator
@@ -150,7 +154,11 @@ public final class PassportHost {
         let host = PassportSheetController(rootView: PassportView(coordinator: coordinator) { [weak self] in self?.dismiss() })
         // Gone by Done, a swipe, or a finished sign-in: the caller goes on, once.
         host.onGone = { [weak self, weak coordinator] in
-            if let self, let coordinator, self.coordinator === coordinator { self.coordinator = nil }
+            coordinator?.home.closing()
+            if let self, let coordinator {
+                self.emailDraft = coordinator.flow.emailDraft
+                if self.coordinator === coordinator { self.coordinator = nil }
+            }
             onClosed?()
         }
         host.modalPresentationStyle = .formSheet
@@ -191,6 +199,10 @@ public final class PassportHost {
             if flow.stage == .offer {
                 switch request.method {
                 case .apple: await flow.continueWithApple()
+                case .email:
+                    if let draft = emailDraft { flow.restore(draft) }
+                    emailDraft = nil
+                    flow.startEmail()
                 }
             }
             // The step was left meanwhile: a session a late answer made is kept, and the chip's
@@ -210,7 +222,7 @@ public final class PassportHost {
             case .loading:
                 flow.closing()
                 request.complete(.offer(line: messagesUnreachableLine))
-            case .handle, .print:
+            case .email, .handle, .print:
                 var top = request.presenter
                 while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
                 request.music?.setSheetUp(true)
@@ -233,6 +245,7 @@ public final class PassportHost {
             return
         }
         coordinator?.flow.closing()
+        coordinator?.home.closing()
         coordinator = nil
         // The sheets over the Passport (a found card, the scanner) go with it.
         (presented.presentingViewController ?? presented).dismiss(animated: true, completion: completion)
@@ -244,7 +257,8 @@ public final class PassportHost {
     /// `-PlainPassport <scenario>` (Debug builds): the Passport on a scripted account, with no
     /// server and no system sheets, for captures and UI work.
     ///
-    /// `offer`, `offer-closed`, `handle`, `handle-taken`, `print`, `home`, `code`,
+    /// `offer`, `offer-closed`, `email`, `email-typo`, `email-code`, `email-wrong`, `handle`,
+    /// `handle-taken`, `print`, `home`, `code`,
     /// `scanned`, `add`, `mycode`, `profile`, `requests`, `scanner`, `found:<handle>`,
     /// `link:<handle>`, `search:<handle>`, `camera-off`, `live` (the engine's own service,
     /// installed by the shell).
@@ -265,13 +279,20 @@ public final class PassportHost {
         let parts = scenario.split(separator: ":", maxSplits: 1).map(String.init)
         let name = parts[0]
         let argument = parts.count > 1 ? parts[1] : "ben"
-        let signedOut = ["offer", "offer-closed", "handle", "handle-taken", "print"].contains(name)
+        let signedOut = ["offer", "offer-closed", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken", "print"].contains(name)
         let service = signedOut ? PassportFixtureService() : PassportFixtureService.signedIn()
         install(service: service, authorizer: PassportFixtureAuthorizer(), presenter: presenter)
         guard let coordinator = present() else { return }
         let flow = coordinator.flow
         Task {
             switch name {
+            case "email", "email-typo", "email-code", "email-wrong":
+                flow.startEmail()
+                guard name != "email" else { return }
+                flow.setEmailText(name == "email-typo" ? "ana@gmial.com" : "ana@example.com")
+                guard name != "email-typo" else { return }
+                await flow.sendCode()
+                if name == "email-wrong" { flow.setCodeText("123450") }
             case "offer-closed":
                 // The server's cap: the offer's failure line.
                 service.script.signUpsClosed = true

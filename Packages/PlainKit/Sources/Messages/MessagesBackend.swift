@@ -61,6 +61,13 @@ protocol MessagesBackend: Sendable {
     /// `GET /v1/account/status`: the ban's rule, nil when active. Also sent as `.bannedRule`.
     func banRule() async throws -> Int?
 
+    // Email sign-in.
+    func emailSignInStart(email: String) async throws
+    func emailSignInFinish(email: String, code: String) async throws
+    func emailReauthStart() async throws
+    func emailReauthFinish(code: String) async throws
+    func developmentEmailCode(email: String) async throws -> String
+
     // Passkeys, Delete Account, profile.
     func passkeySignInBegin(purpose: AuthPurpose) async throws -> PasskeyChallenge
     func passkeySignInFinish(

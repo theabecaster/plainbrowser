@@ -67,6 +67,54 @@ extension MessagesEngine {
         } catch { throw surfaced(error) }
     }
 
+    // MARK: Email (docs/messages-auth.md §4A)
+
+    func emailSignInStart(email: String) async throws {
+        await boot()
+        do {
+            try await api.run("POST", "/v1/auth/email/start", token: nil, body: AuthWire.EmailStart(email: email, purpose: nil))
+        } catch { throw surfaced(error) }
+    }
+
+    func emailSignInFinish(email: String, code: String) async throws {
+        await boot()
+        do {
+            let signedIn: AuthWire.SignedIn = try await api.call(
+                "POST", "/v1/auth/email/finish", token: nil, body: AuthWire.EmailFinish(email: email, code: code, purpose: nil)
+            )
+            try await adopt(signedIn, method: .email)
+        } catch { throw surfaced(error) }
+    }
+
+    func emailReauthStart() async throws {
+        do {
+            try await authed { token throws(APIError) in
+                try await self.api.run("POST", "/v1/auth/email/start", token: token, body: AuthWire.EmailStart(email: nil, purpose: "reauth"))
+            }
+        } catch { throw surfaced(error) }
+    }
+
+    func emailReauthFinish(code: String) async throws {
+        do {
+            try await authed { token throws(APIError) in
+                try await self.api.run(
+                    "POST", "/v1/auth/email/finish", token: token, body: AuthWire.EmailFinish(email: nil, code: code, purpose: "reauth")
+                )
+            }
+        } catch { throw surfaced(error) }
+    }
+
+    /// The dev server's last code for an address (Plain Dev only, like `signInForDevelopment`).
+    func developmentEmailCode(email: String) async throws -> String {
+        guard config.server == .dev, let secret = config.devAuthSecret, !secret.isEmpty else { throw MessagesError.notAllowed }
+        do {
+            let answer: AuthWire.Code = try await api.call(
+                "POST", "/v1/dev/email-code", token: nil, body: AuthWire.DevEmailCode(secret: secret, email: email)
+            )
+            return answer.code
+        } catch { throw surfaced(error) }
+    }
+
     func signInForDevelopment(name: String) async throws {
         await boot()
         guard config.server == .dev, let secret = config.devAuthSecret, !secret.isEmpty else { throw MessagesError.notAllowed }

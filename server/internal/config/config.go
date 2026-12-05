@@ -86,6 +86,14 @@ type Config struct {
 	// it enables POST /v1/auth/dev (auth/dev.go). Dev only: prod refuses
 	// to start with it.
 	DevAuthSecret string
+	// Mail is how email sign-in codes leave (auth §4A): "resend", "log"
+	// (dev only: the log holds the codes) or "off". PLAIN_MAIL; by default
+	// "resend" when PLAIN_RESEND_API_KEY is set, else "log" in dev and
+	// "off" in prod. "resend" without a key refuses to start.
+	Mail         string
+	ResendAPIKey string
+	// MailFrom is PLAIN_MAIL_FROM, the codes' sender.
+	MailFrom string
 }
 
 // Bucket holds the PLAIN_BUCKET_* settings.
@@ -226,6 +234,32 @@ func Load(get Getenv) (Config, error) {
 		} else if len(c.DevAuthSecret) < 32 {
 			errs = append(errs, "PLAIN_DEV_AUTH_SECRET must be at least 32 characters")
 		}
+	}
+	c.ResendAPIKey = get("PLAIN_RESEND_API_KEY")
+	c.MailFrom = def(get("PLAIN_MAIL_FROM"), "Plain <signin@plainbrowser.com>")
+	c.Mail = get("PLAIN_MAIL")
+	if c.Mail == "" {
+		switch {
+		case c.ResendAPIKey != "":
+			c.Mail = "resend"
+		case c.Env == "dev":
+			c.Mail = "log"
+		default:
+			c.Mail = "off"
+		}
+	}
+	switch c.Mail {
+	case "resend":
+		if c.ResendAPIKey == "" {
+			errs = append(errs, "PLAIN_MAIL=resend needs PLAIN_RESEND_API_KEY")
+		}
+	case "log":
+		if c.Env != "dev" {
+			errs = append(errs, "PLAIN_MAIL=log is for the dev environment only")
+		}
+	case "off":
+	default:
+		errs = append(errs, "PLAIN_MAIL must be resend, log or off")
 	}
 	c.GetPlainURL = get("GET_PLAIN_URL")
 	c.GetPlainAuto = get("GET_PLAIN_AUTO") != "0"

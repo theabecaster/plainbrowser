@@ -28,6 +28,7 @@ import (
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/bucket"
 	"plainbrowser.com/server/internal/clock"
+	"plainbrowser.com/server/internal/mail"
 	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/ops"
@@ -110,6 +111,7 @@ type env struct {
 	apple  *appletest.API
 	bucket *bucket.Memory
 	push   *apnstest.Fake
+	mail   *mail.Recorder
 	cfg    config.Config
 	deps   app.Deps
 	pushN  int // pushes a test has already looked at
@@ -135,12 +137,13 @@ func newEnvWith(t *testing.T, realDevices bool) *env {
 	e.apple = appletest.NewAPI(e.signer)
 	e.bucket = bucket.NewMemory(e.clock.Now)
 	e.push = apnstest.New(e.clock.Now)
+	e.mail = &mail.Recorder{}
 	cfg := config.Config{Env: "prod", Addr: "127.0.0.1:0", DatabaseURL: testpg.URL(t), DBMaxConns: 16,
 		RateKey: bytes.Repeat([]byte{1}, 32), TombstoneKey: tombstoneKey, AppleAudiences: []string{prodAud},
 		TrustProxyHeader: true, PasskeyRPID: prodRP, PasskeyOrigin: prodOrigin, LogLevel: "info", ShutdownGrace: 5 * time.Second,
 		APNs: config.APNs{Topic: prodAud}, WebHost: "plainbrowser.com", APIHost: "api.plainbrowser.com"}
 	deps := app.Deps{Log: slog.New(slog.NewJSONHandler(e.logs, nil)), Clock: e.clock,
-		AppleKeys: e.signer, Apple: e.apple, Bucket: e.bucket, Push: e.push, ManualJobs: true}
+		AppleKeys: e.signer, Apple: e.apple, Bucket: e.bucket, Push: e.push, Mail: e.mail, ManualJobs: true}
 	if !realDevices {
 		deps.Hooks = e.hooks
 	}

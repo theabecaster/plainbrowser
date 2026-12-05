@@ -51,7 +51,10 @@ public struct PassportView: View {
             PassportEntryHost(entry: entry).ignoresSafeArea()
         }
         .modifier(ScannerPresentation(coordinator: coordinator, isCompact: sizeClass == .compact))
-        .onAppear { coordinator.flow.opened() }
+        .onAppear {
+            coordinator.flow.opened()
+            coordinator.home.opened()
+        }
         .onDisappear { coordinator.flow.closing() }
         // One of Plain's places once signed in; the sign-up has the intro's score.
         .lobbyPlace(coordinator.flow.stage == .home ? .passport : nil)
@@ -238,6 +241,16 @@ struct PassportHomeView: View {
                 .accessibilityIdentifier("passportDelete")
                 .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: $confirmsDelete, titleVisibility: .visible) {
                     Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
+                }
+                // An email account confirms with a fresh code (docs/messages-auth.md §4A).
+                .alert("Enter the code we just emailed you", isPresented: Binding(get: { home.asksForEmailCode }, set: { if !$0 { home.answerEmailCode(nil) } })) {
+                    TextField("6-digit code", text: Binding(get: { home.emailCodeText }, set: { home.emailCodeText = $0 }))
+                        .textContentType(.oneTimeCode)
+                        .keyboardType(.numberPad)
+                    Button("Delete Account", role: .destructive) { home.answerEmailCode(home.emailCodeText) }
+                    Button("Cancel", role: .cancel) { home.answerEmailCode(nil) }
+                } message: {
+                    Text("To delete your account, confirm it's you.")
                 }
             } footer: {
                 if let line = home.leaveLine { Text(line).foregroundStyle(Style.inkSecondary) }

@@ -310,7 +310,7 @@ private struct ScanRow: View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.s)) : AnyLayout(HStackLayout(spacing: Spacing.m))
         layout {
             HStack(spacing: Spacing.m) {
-                PassportAvatar(photo: nil, name: scan.from.shownName, size: 44)
+                PassportAvatar(photo: nil, name: scan.from.shownName, size: 44, accountID: scan.from.id)
                 Text("@\(scan.from.handle) scanned your code.")
                     .font(.body)
                     .foregroundStyle(Style.ink)
@@ -628,7 +628,7 @@ struct RequestsView: View {
                     ForEach(coordinator.home.incomingRequests) { request in
                         VStack(alignment: .leading, spacing: Spacing.s) {
                             HStack(spacing: Spacing.m) {
-                                PassportAvatar(photo: nil, name: request.from.shownName, size: 40)
+                                PassportAvatar(photo: nil, name: request.from.shownName, size: 40, accountID: request.from.id)
                                 VStack(alignment: .leading, spacing: Spacing.xs) {
                                     Text(request.from.name ?? "@" + request.from.handle).font(.body.weight(.semibold))
                                     if request.from.name != nil { Text("@" + request.from.handle).font(.footnote).foregroundStyle(Style.inkSecondary) }
@@ -640,6 +640,8 @@ struct RequestsView: View {
                             HStack(spacing: Spacing.m) {
                                 Button("Delete") { Task { await coordinator.home.delete(request) } }
                                     .passportSecondButton()
+                                    // Destructive, in the red every Delete in Plain wears.
+                                    .foregroundStyle(Style.destructive)
                                     .controlSize(.regular)
                                     .accessibilityIdentifier("requestDelete")
                                 Button("Accept") {

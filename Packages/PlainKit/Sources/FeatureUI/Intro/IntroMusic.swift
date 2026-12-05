@@ -23,8 +23,8 @@ public enum IntroMusic {
     public static func begin(_ cue: SoundtrackCue, pageAudioPlaying: Bool = false) -> IntroMusicRun {
         everBegan = true
         // The companion first, so it is listening when the music's clock starts.
-        HapticCompanion.shared.begin()
-        return IntroMusicRun(Soundtrack.shared.begin(cue, pageAudioPlaying: pageAudioPlaying))
+        let felt = HapticCompanion.shared.begin()
+        return IntroMusicRun(Soundtrack.shared.begin(cue, pageAudioPlaying: pageAudioPlaying), felt: felt)
     }
 
     /// A link, a widget, a shortcut or Handoff asked for something: its page is the change, so
@@ -54,16 +54,22 @@ public enum IntroMusic {
 @MainActor
 public final class IntroMusicRun {
     private let run: SoundtrackRun
+    /// The haptic companion's token for this run: an old run's end never ends a newer one's feel.
+    private let felt: Int
+    private var ended = false
     private var observer: Haptic.ObserverToken?
 
-    init(_ run: SoundtrackRun) {
+    init(_ run: SoundtrackRun, felt: Int) {
         self.run = run
+        self.felt = felt
         observer = Haptic.observe { _ in HapticCompanion.shared.uiHapticPlayed() }
     }
 
     isolated deinit {
         // Its own token: a newer run's observer stays.
         if let observer { Haptic.removeObserver(observer) }
+        // Released without an end: cut, as its music is.
+        if !ended { HapticCompanion.shared.end(.cut, run: felt) }
     }
 
     /// A slide change: the mix moves at once, its figure lands on the next eighth note, and the
@@ -83,8 +89,10 @@ public final class IntroMusicRun {
 
     public func end(_ ending: SoundtrackEnding) {
         run.end(ending)
-        // On the same line as the music's end: what is felt stops at once.
-        HapticCompanion.shared.end(ending)
+        // On the same line as the music's end: what is felt stops at once. Only upward after
+        // that: a cut retires a resolve's pluck.
+        if !ended || ending == .cut { HapticCompanion.shared.end(ending, run: felt) }
+        ended = true
         // After a resolve the ending's pluck still makes room for Let's Go's success; the
         // observer goes with the run.
         if ending != .resolve, let observer {

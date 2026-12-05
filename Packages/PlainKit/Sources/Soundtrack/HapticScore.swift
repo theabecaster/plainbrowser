@@ -221,17 +221,53 @@ struct HapticScore: Sendable {
     }
 
     /// Everything felt from `from` on: the outgoing scene until the new one's beat, the new
-    /// scene's life, the figures; merged so no two touches are closer than the rule allows.
-    /// - Parameter carry: the last touch already handed to the engine before `from` (its beat
-    ///   and how long it sounds), so the rule also holds across a swap of patterns.
-    func touches(_ arrangement: HapticArrangement, from: Double, carry: (beat: Double, length: Double)? = nil) -> [HapticNote] {
+    /// scene's life, the figures; merged so no two touches are closer than the rule allows, and
+    /// thinned where figures on top of a full scene would keep the motor on too long.
+    /// - Parameter history: the touches already handed to the engine before `from` (each one's
+    ///   beat and how long it sounds), so both rules also hold across a swap of patterns.
+    func touches(_ arrangement: HapticArrangement, from: Double, history: [(beat: Double, length: Double)] = []) -> [HapticNote] {
         var notes: [HapticNote] = []
-        if let current = arrangement.current {
-            if let outgoing = arrangement.outgoing { notes += life(outgoing, from: from, until: current.startBeat) }
-            notes += life(current, from: from)
+        guard let current = arrangement.current else { return [] }
+        if let outgoing = arrangement.outgoing { notes += life(outgoing, from: from, until: current.startBeat) }
+        notes += life(current, from: from)
+        // A figure is felt only where its scene is: none over a quiet scene (typing a handle).
+        func isQuiet(at beat: Double) -> Bool {
+            let span = beat >= current.startBeat ? current : arrangement.outgoing
+            return span.map { FixedChoices.introHapticsQuietScenes.contains($0.scene) } ?? false
         }
-        for stinger in arrangement.stingers { notes += self.stinger(stinger).filter { $0.beat >= from } }
-        return merge(notes, carry: carry)
+        for stinger in arrangement.stingers { notes += self.stinger(stinger).filter { $0.beat >= from && !isQuiet(at: $0.beat) } }
+        return withinDuty(merge(notes, carry: history.last), history: history)
+    }
+
+    /// Drops rhythm taps, then bass plucks, where the motor would otherwise be on for more than
+    /// `introHapticsMaxDuty` of any window: figures stay (they mark a change), and a scene
+    /// alone is always under the limit.
+    func withinDuty(_ notes: [HapticNote], history: [(beat: Double, length: Double)] = []) -> [HapticNote] {
+        typealias Interval = (start: Double, end: Double)
+        let window = FixedChoices.introHapticsDutyWindow, budget = FixedChoices.introHapticsMaxDuty * window
+        func interval(_ note: HapticNote) -> Interval { (note.beat * secondsPerBeat, note.beat * secondsPerBeat + note.length) }
+        let past: [Interval] = history.map { ($0.beat * secondsPerBeat, $0.beat * secondsPerBeat + max($0.length, FixedChoices.introHapticsTransientLength)) }
+        guard Self.worstOnTime(past + notes.map(interval), window: window) > budget + 1e-9 else { return notes }
+        func on(_ intervals: [Interval], from start: Double, to end: Double) -> Double {
+            intervals.reduce(0) { $0 + max(0, min($1.end, end) - max($1.start, start)) }
+        }
+        var kept = past + notes.filter { $0.voice == .stinger || $0.voice == .ending }.map(interval)
+        var result: [HapticNote] = []
+        // Bass before rhythm: the line is the music, the taps its ornament.
+        for voice in [HapticNote.Voice.bass, .rhythm] {
+            for note in notes where note.voice == voice {
+                let candidate = interval(note)
+                // The windows it could fill: those ending at its own end or at a kept touch's
+                // end within a window of it.
+                let ends = [candidate.end] + kept.map(\.end).filter { $0 > candidate.end && $0 < candidate.start + window }
+                if ends.allSatisfy({ on(kept, from: $0 - window, to: $0) + on([candidate], from: $0 - window, to: $0) <= budget + 1e-9 }) {
+                    kept.append(candidate)
+                    result.append(note)
+                }
+            }
+        }
+        result += notes.filter { $0.voice == .stinger || $0.voice == .ending }
+        return result.sorted { ($0.beat, $0.voice) < ($1.beat, $1.voice) }
     }
 
     /// Sorts the touches and drops any that would start under `introHapticsMinimumGap` after the
@@ -262,17 +298,22 @@ struct HapticScore: Sendable {
     }
 
     /// The largest share of any `window` seconds the motor is on for these touches.
-    func duty(of notes: [HapticNote], window: Double = 20) -> Double {
-        let intervals = notes.map { (start: $0.beat * secondsPerBeat, end: $0.beat * secondsPerBeat + $0.length) }.sorted { $0.start < $1.start }
+    func duty(of notes: [HapticNote], window: Double = FixedChoices.introHapticsDutyWindow) -> Double {
+        Self.worstOnTime(notes.map { ($0.beat * secondsPerBeat, $0.beat * secondsPerBeat + $0.length) }, window: window) / window
+    }
+
+    /// The most seconds of any `window` covered by the intervals.
+    static func worstOnTime(_ intervals: [(start: Double, end: Double)], window: Double) -> Double {
+        let sorted = intervals.sorted { $0.start < $1.start }
         var worst = 0.0
         // The worst window starts at some touch's start.
-        for (index, first) in intervals.enumerated() {
+        for (index, first) in sorted.enumerated() {
             var on = 0.0, covered = first.start
-            for interval in intervals[index...] where interval.start < first.start + window {
+            for interval in sorted[index...] where interval.start < first.start + window {
                 let start = max(interval.start, covered), end = min(interval.end, first.start + window)
                 if end > start { on += end - start; covered = end }
             }
-            worst = max(worst, on / window)
+            worst = max(worst, on)
         }
         return worst
     }

@@ -165,6 +165,46 @@ import Testing
         }
     }
 
+    /// Figures on every other beat over the fullest scene (the fastest the soundtrack plays
+    /// them) would push the motor past a fifth of the time: taps, then plucks, give way, and
+    /// every figure stays whole.
+    @Test func figuresOnAFullSceneStayWithinTheDuty() {
+        for count in [5, 6, 12] {
+            let stingers = (0..<count).map { HapticStinger(id: $0, clip: "step-\($0 % 3 + 1)", atBeat: 2.5 + Double($0) * 2) }
+            let arrangement = HapticArrangement(current: span("browseForMe"), stingers: stingers)
+            let notes = score.touches(arrangement, from: 0)
+            #expect(score.duty(of: notes) <= FixedChoices.introHapticsMaxDuty + 1e-9, "\(count) figures: \(score.duty(of: notes))")
+            #expect(notes.filter { $0.voice == .stinger }.count == 4 * count)
+            #expect(notes.contains { $0.voice == .bass })
+            expectSpaced(notes, "\(count) figures")
+            // Unthinned, the same touches are over the limit: the rule did the work.
+            let raw = score.merge(score.life(span("browseForMe"), from: 0) + stingers.flatMap { score.stinger($0) })
+            #expect(score.duty(of: raw) > FixedChoices.introHapticsMaxDuty)
+        }
+        // What was already handed over counts: after a stretch that was over the limit, the
+        // next pattern waits until the motor has had its rest.
+        let busy = (0..<40).map { (beat: Double($0) * 0.8, length: 0.12) }
+        let after = score.touches(HapticArrangement(current: span("browseForMe")), from: 32, history: busy)
+        let fresh = score.touches(HapticArrangement(current: span("browseForMe")), from: 32)
+        #expect(after.count < fresh.count)
+        #expect(after.first!.beat > fresh.first!.beat + 1)
+    }
+
+    /// Typing a handle is the keyboard's: no figure is felt over it either, while one that lands
+    /// before it (on the scene going out) still is.
+    @Test func noFigureOverAQuietScene() {
+        let into = HapticArrangement(outgoing: span("messages"), current: span("passportHandle", at: 8), stingers: [HapticStinger(id: 1, clip: "step-1", atBeat: 8)])
+        let notes = score.touches(into, from: 4)
+        #expect(!notes.isEmpty)
+        #expect(notes.allSatisfy { $0.beat < 8 && $0.voice != .stinger })
+        let early = HapticArrangement(outgoing: span("messages"), current: span("passportHandle", at: 8), stingers: [HapticStinger(id: 1, clip: "step-1", atBeat: 7.5)])
+        #expect(score.touches(early, from: 4).filter { $0.voice == .stinger }.map(\.beat).allSatisfy { $0 < 8 })
+        #expect(score.touches(early, from: 4).contains { $0.voice == .stinger })
+        // Out of it: the figure into the next scene is felt.
+        let out = HapticArrangement(outgoing: span("passportHandle"), current: span("passportPrint", at: 8), stingers: [HapticStinger(id: 2, clip: "step-2", atBeat: 8)])
+        #expect(score.touches(out, from: 4).filter { $0.voice == .stinger }.count == 4)
+    }
+
     @Test func theOutgoingSceneIsFeltUntilTheNewOnesBeat() {
         // promise (bass) goes out, inside (bass and rhythm) comes in at beat 10.
         let arrangement = HapticArrangement(outgoing: span("promise"), current: span("inside", at: 10))
@@ -179,12 +219,12 @@ import Testing
     @Test func aTouchAlreadyHandedOverIsNotCrowded() {
         let first = life("inside").first { $0.beat >= 3 }!
         // The pattern before played a touch 30 ms before this one: this one is dropped.
-        let crowded = score.touches(HapticArrangement(current: span("inside")), from: first.beat, carry: (first.beat - 0.03 / score.secondsPerBeat, 0))
+        let crowded = score.touches(HapticArrangement(current: span("inside")), from: first.beat, history: [(first.beat - 0.03 / score.secondsPerBeat, 0)])
         #expect(crowded.first!.beat > first.beat)
         // A pluck still sounding counts for its whole length.
-        let sounding = score.touches(HapticArrangement(current: span("inside")), from: first.beat, carry: (first.beat - 0.1 / score.secondsPerBeat, 0.12))
+        let sounding = score.touches(HapticArrangement(current: span("inside")), from: first.beat, history: [(first.beat - 0.1 / score.secondsPerBeat, 0.12)])
         #expect(sounding.first!.beat > first.beat)
-        let clear = score.touches(HapticArrangement(current: span("inside")), from: first.beat, carry: (first.beat - 0.2 / score.secondsPerBeat, 0.12))
+        let clear = score.touches(HapticArrangement(current: span("inside")), from: first.beat, history: [(first.beat - 0.2 / score.secondsPerBeat, 0.12)])
         #expect(clear.first!.beat == first.beat)
     }
 

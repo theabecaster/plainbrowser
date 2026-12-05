@@ -45,6 +45,8 @@ public final class HapticCompanion {
     @ObservationIgnored private var conditions = HapticCompanionRules.Conditions()
     /// A run of music is on screen (between `begin` and `end`).
     @ObservationIgnored private var isLive = false
+    /// The run now: calls that name an older one do nothing.
+    @ObservationIgnored private var run = 0
     /// The hardware, the score and the engine allow it (reported by the player).
     @ObservationIgnored private var canPlay = false
     @ObservationIgnored private var injected: Set<String> = []
@@ -128,33 +130,54 @@ public final class HapticCompanion {
     }
 
     /// A run of music begins: call it just before `Soundtrack.begin`.
-    public func begin() {
-        guard mode != .off else { return }
+    /// - Returns: the run's token, for `end`.
+    @discardableResult
+    public func begin() -> Int {
+        run += 1
+        guard mode != .off else { return run }
         isLive = true
         observeApp()
         readConditions()
         send(.event(.begin))
         sendConditions()
         refresh()
+        return run
     }
 
     /// The run ended: call it beside `SoundtrackRun.end`, with the same ending. What plays stops
     /// at once; after a resolve one pluck lands on the ending's chord. `.cut` also retires that.
-    public func end(_ ending: SoundtrackEnding) {
+    /// - Parameter run: the token `begin` gave. An older run's end does nothing to the run now.
+    ///   nil: whatever run there is (a link arrived, the scene went away).
+    public func end(_ ending: SoundtrackEnding, run token: Int? = nil) {
+        if let token, token != run { return }
         messages?.yield(.event(.end(ending)))
-        guard isLive else { return }
+        guard isLive || !observers.isEmpty else { return }
         isLive = false
-        for observer in observers { NotificationCenter.default.removeObserver(observer) }
-        observers = []
         conditions.sheet = false
         conditions.keyboard = false
         refresh()
+        guard ending == .resolve else {
+            removeObservers()
+            return
+        }
+        // The ending's pluck still follows the glyph, Low Power and heat: the observers stay
+        // until it has played.
+        let ended = run
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(FixedChoices.introHapticsEndingWait + 1.5))
+            guard let self, self.run == ended, !self.isLive else { return }
+            self.removeObservers()
+        }
+    }
+
+    private func removeObservers() {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
     }
 
     /// A UI haptic played: the music is quiet for a moment, so the UI haptic is felt alone.
     /// (FeatureUI wires `Haptic.observe` to it; the UI haptic is never delayed for it.)
     public func uiHapticPlayed() {
-        guard isLive || messages != nil else { return }
         messages?.yield(.event(.uiHaptic(at: HostClock.seconds(forTicks: HostClock.now))))
     }
 
@@ -269,8 +292,10 @@ public final class HapticCompanion {
         observe(ProcessInfo.thermalStateDidChangeNotification) { $0.readConditions() }
         #if canImport(UIKit)
         // The keyboard plays its own key haptics, which Plain cannot observe: quiet while it is up.
-        observe(UIResponder.keyboardWillShowNotification) { $0.conditions.keyboard = true }
-        observe(UIResponder.keyboardWillHideNotification) { $0.conditions.keyboard = false }
+        // Only during the run: the keyboard that rises as the intro ends (the search field's) is
+        // not being typed on yet, and must not swallow the ending's pluck.
+        observe(UIResponder.keyboardWillShowNotification) { if $0.isLive { $0.conditions.keyboard = true } }
+        observe(UIResponder.keyboardWillHideNotification) { if $0.isLive { $0.conditions.keyboard = false } }
         #endif
     }
 }

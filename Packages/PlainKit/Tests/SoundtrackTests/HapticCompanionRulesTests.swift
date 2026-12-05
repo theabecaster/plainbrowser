@@ -274,7 +274,74 @@ import Testing
         #expect(score.bass.contains { abs($0.beat * beat - touch) < 1e-6 })
     }
 
+    /// The route's latency grows just after a touch was felt: the same note, now due again a
+    /// little later, is not felt twice.
+    @Test func aLatencyChangeNeverReplaysATouch() {
+        for extra in [0.02, 0.04, 0.07, 0.1] {
+            var driver = live("inside")
+            let first = driver.plays[0]
+            let touch = first.pattern.touches[2]
+            let felt = first.startHost + touch.time
+            driver.now = felt + 0.001
+            driver.send(.latency(generation: 1, seconds: extra))
+            driver.advance()
+            let second = driver.plays[1]
+            let next = second.startHost + second.pattern.touches[0].time
+            #expect(next - felt >= max(FixedChoices.introHapticsMinimumGap, touch.duration) - 1e-6, "latency +\(extra): \(next - felt)")
+        }
+    }
+
+    @Test func aFigureIntoTypingAHandleIsNotFelt() {
+        var driver = live("messages")
+        driver.now = 105
+        // As the soundtrack sends it: the scene, then its figure on the same beat.
+        driver.send(.scene(generation: 1, scene: "passportHandle", atBeat: 9))
+        driver.send(.oneShot(generation: 1, id: 4, clip: "step-1", atBeat: 9, hostTime: 0))
+        driver.advance()
+        let handle = driver.plays[1]
+        #expect(handle.pattern.touches.allSatisfy { handle.startHost + $0.time < 100 + 9 * beat })
+    }
+
+    @Test func figuresInARowStayWithinTheDutyAcrossSwaps() {
+        var driver = live("browseForMe")
+        var felt: [(start: Double, end: Double)] = []
+        var last = driver.plays[0]
+        // A slide change every two beats, the fastest that still plays a figure.
+        for step in 0..<8 {
+            let at = 2.5 + Double(step) * 2
+            driver.now = 100 + (at - 0.4) * beat
+            felt += last.pattern.touches.filter { last.startHost + $0.time < driver.now + FixedChoices.introHapticsLead }
+                .map { (last.startHost + $0.time, last.startHost + $0.time + max($0.duration, FixedChoices.introHapticsTransientLength)) }
+            driver.send(.scene(generation: 1, scene: step % 2 == 0 ? "defaultBrowser" : "browseForMe", atBeat: at))
+            driver.send(.oneShot(generation: 1, id: step, clip: "step-\(step % 3 + 1)", atBeat: at, hostTime: 0))
+            driver.advance()
+            last = driver.plays.last!
+        }
+        felt += last.pattern.touches.map { (last.startHost + $0.time, last.startHost + $0.time + max($0.duration, FixedChoices.introHapticsTransientLength)) }
+        #expect(HapticScore.worstOnTime(felt, window: 20) <= FixedChoices.introHapticsMaxDuty * 20 + 1e-6)
+        // Everything felt, across every swap, keeps its distance.
+        let sorted = felt.sorted { $0.start < $1.start }
+        #expect(zip(sorted, sorted.dropFirst()).allSatisfy { $1.start - $0.start >= FixedChoices.introHapticsMinimumGap - 1e-6 })
+    }
+
     // MARK: The level
+
+    /// A duck that ends in the middle of a pluck does not let the pluck's tail through: the
+    /// level comes back when it has died, so the next thing felt is an onset.
+    @Test func theLevelNeverComesBackInsideAPluck() {
+        var driver = live("promise")
+        let segment = driver.plays[0]
+        let pluck = segment.pattern.touches.first { $0.duration > 0 && $0.time > 1 }!
+        let onset = segment.startHost + pluck.time
+        // The duck ends 30 ms into the pluck.
+        driver.now = onset + 0.03 - FixedChoices.introHapticsDuckHold
+        #expect(driver.send(.uiHaptic(at: driver.now)) == [.mute(true)])
+        #expect(driver.advance(FixedChoices.introHapticsDuckHold + 0.001) == [])
+        #expect(driver.rules.muted)
+        let rest = driver.advance(pluck.duration)
+        #expect(rest == [.mute(false)])
+        #expect(driver.now >= onset + pluck.duration)
+    }
 
     @Test func aUIHapticQuietsTheMusicBriefly() {
         var driver = live()
@@ -285,8 +352,8 @@ import Testing
         driver.now = 101.1
         #expect(driver.send(.uiHaptic(at: 101.1)) == [])
         #expect(driver.advance(0.15) == [])
-        #expect(driver.advance(0.04) == [.mute(false)])
-        #expect(abs(driver.now - 101.29) < 1e-9)
+        // Back 180 ms after the last one (or a moment later, when a pluck is under way then).
+        #expect(driver.advance(0.2) == [.mute(false)])
         #expect(!driver.rules.muted)
     }
 
@@ -443,12 +510,22 @@ import Testing
         #expect(driver.advance(5).isEmpty)
     }
 
-    @Test func aTransportNobodyAnnouncedIsANewRun() {
+    /// The presenter's end and the soundtrack's events come from two senders: a start that
+    /// arrives after the run's end does not bring the run back.
+    @Test func aStartAfterTheRunsEndDoesNothing() {
         var driver = live()
         driver.send(.end(.fade))
         #expect(driver.rules.phase == .ended)
-        #expect(driver.send(.started(timeline(2, at: 300))) == [.startEngine(generation: 2)])
-        #expect(driver.rules.phase == .live)
+        #expect(driver.send(.started(timeline(2, at: 300))) == [])
+        #expect(driver.send(.scene(generation: 2, scene: "inside", atBeat: 0)) == [])
+        #expect(driver.advance(5).isEmpty)
+        #expect(driver.rules.phase == .ended && driver.rules.engine == .off)
+        // Before any run: the same.
+        var idle = Driver()
+        idle.rules.score = score
+        idle.send(.capable(true))
+        #expect(idle.send(.started(timeline())) == [])
+        #expect(idle.rules.phase == .idle)
     }
 
     // MARK: Endings
@@ -538,6 +615,29 @@ import Testing
         var none = live(capable: false)
         #expect(none.send(.end(.resolve)) == [])
         #expect(none.rules.phase == .ended)
+    }
+
+    /// The pluck does not outlive the glyph turned off, Low Power Mode or heat.
+    @Test func anEndingStopsWhenItMayNoLongerPlay() {
+        for condition in [HapticCompanionRules.Conditions(on: false), .init(lowPower: true), .init(hot: true)] {
+            // Before the ending's clip is scheduled.
+            var early = live()
+            early.send(.end(.resolve))
+            #expect(early.send(.conditions(condition)) == [.stopPlayer, .stopEngine])
+            #expect(early.rules.phase == .ended)
+            #expect(early.send(.oneShot(generation: 1, id: 9, clip: "ending", atBeat: 4, hostTime: 0)) == [])
+            // And with the pluck already handed over.
+            var late = live()
+            late.send(.end(.resolve))
+            late.send(.oneShot(generation: 1, id: 9, clip: "ending", atBeat: 4, hostTime: 0))
+            #expect(late.send(.conditions(condition)) == [.stopPlayer, .stopEngine])
+            #expect(late.advance(3).isEmpty)
+        }
+        // A hold only mutes it.
+        var held = live()
+        held.send(.end(.resolve))
+        #expect(held.send(.conditions(.init(sheet: true))) == [.mute(true)])
+        #expect(held.rules.phase == .resolving)
     }
 
     @Test func theSoundtracksOwnEndingEndsARunThePresenterDidNot() {

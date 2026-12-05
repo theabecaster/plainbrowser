@@ -91,6 +91,40 @@ import Testing
         #expect(recording.entries.count == count)
     }
 
+    /// A sheet up (or the keyboard) before the engine exists: the engine starts under that level.
+    @Test func aHoldSetBeforeTheEngineStartsIsKept() async {
+        let companion = companion()
+        companion.begin()
+        companion.setSheetUp(true)
+        companion.receive(.started(timeline()))
+        companion.receive(.scene(generation: 1, scene: "inside", atBeat: 0))
+        await companion.settle()
+        let muted = recording.entries.compactMap { if case let .play(_, muted) = $0 { muted } else { nil } }
+        #expect(muted == [true])
+        #expect(recording.entries.firstIndex(of: .mute(true))! < recording.entries.firstIndex(of: .startEngine(1))!)
+        companion.setSheetUp(false)
+        await companion.settle()
+        #expect(recording.entries.last == .mute(false))
+    }
+
+    /// An older run's end (its screen going away late) never ends the run that replaced it.
+    @Test func anOlderRunsEndDoesNothingToTheRunNow() async {
+        let companion = companion()
+        let first = companion.begin()
+        let second = companion.begin()
+        companion.receive(.started(timeline()))
+        companion.receive(.scene(generation: 1, scene: "inside", atBeat: 0))
+        await companion.settle()
+        companion.end(.cut, run: first)
+        await companion.settle()
+        #expect(companion.isAvailable)
+        #expect(!recording.entries.contains(.stopEngine))
+        companion.end(.fade, run: second)
+        await companion.settle()
+        #expect(recording.entries.last == .stopEngine)
+        #expect(!companion.isAvailable)
+    }
+
     @Test func theUsersAudioOrAPagesSoundHidesTheGlyph() async {
         let companion = companion()
         companion.begin()

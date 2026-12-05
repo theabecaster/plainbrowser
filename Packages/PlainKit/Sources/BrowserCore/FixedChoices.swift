@@ -217,6 +217,7 @@ public enum FixedChoices {
     /// The motor is on for at most this share of any 20 s: felt as music, not as a phone that
     /// keeps vibrating. A transient counts as `introHapticsTransientLength`.
     public static let introHapticsMaxDuty: Double = 0.20
+    public static let introHapticsDutyWindow: Double = 20
     public static let introHapticsTransientLength: Double = 0.03
     /// Two touches this close read as one, as in the UI. A touch also never starts while a pluck
     /// still sounds, so two never stack into something stronger than either.

@@ -613,14 +613,24 @@ itself.
    taps on the glyph never start ten engines. The engine is not started at all when a run begins
    with the glyph off.
 6. **The keyboard up is a hold of its own**, beside the `passportHandle` scene (which makes no
-   touches at all, `FixedChoices.introHapticsQuietScenes`).
+   touches at all, figures included, `FixedChoices.introHapticsQuietScenes`). One exception: the
+   keyboard that rises as the intro ends (the search field's) does not mute the ending's pluck;
+   nobody is typing on it yet.
 7. **The notes are read by the companion itself**, on its queue, from the same `score.json` (the
    soundtrack's manifest reader does not decode notes). Only on a device with a Taptic Engine.
 8. **The soundtrack's `ending` event is honored too**, so a presenter that forgot
    `companion.end` still ends cleanly; `IntroMusicRun.end` calls both on one line anyway.
 9. **The glyph follows Skip's text size** (body, semibold) up to the largest plain size, then
    the Large Content Viewer shows it; §6 said a fixed 17 pt.
-10. **Not run in this round:** the Duo proofs of §9 (this round was simulator only). The
+10. **Review fixes (Codex round 1).** The level never comes back in the middle of a pluck (it
+    waits for the pluck to die, so the next thing felt is an onset). Touches handed over are
+    remembered in host time for 20 s, so the 60 ms rule and the duty limit hold across pattern
+    swaps and a change of the route's latency. Figures in a row over a full scene are kept
+    whole and rhythm taps, then bass plucks, give way to stay under 20 %. A replaced pattern is
+    still muted and stopped with the rest until its stop time. A run has a token: an older
+    run's end never ends a newer run's feel, and a transport start that arrives after the run's
+    end does nothing. An ending's pluck does not outlive the glyph turned off, Low Power or heat.
+11. **Not run in this round:** the Duo proofs of §9 (this round was simulator only). The
     `-PlainIntroHaptics live-log` mode and `-PlainIntroHapticsInject lowPower,serious` are built
     for them; `introHapticsEnergy` has no budget yet.
 

@@ -2762,7 +2762,10 @@ Leave the start-up animation playing as it does now; don't force it anywhere." N
   ready before the fold starts (`splashRendererLead` before it, not before the dive).
 - **Fallback, as Pteron keeps one:** when the renderer is not ready in time or Metal fails, Core
   Animation turns the corner as flat layers on a `CATransformLayer` (pre-drawn pictures, one
-  keyframed 3D turn scheduled whole on the render server), then plays the iris. The first frame
+  keyframed 3D turn scheduled whole on the render server); the renderer can still take the dive
+  once the corner has landed (by `splashRendererLead` before the dive, as on every other launch),
+  else Core Animation plays the iris. On a simulator's cold first launch the shaders took 1.4 s to
+  compile, so the fold often falls back there; the dive keeps its own later chance. The first frame
   is the Core Animation splash in both cases, and never waits for the fold's pictures (drawn off
   the main thread beside the splash's own): if they are not drawn in time, that launch has no
   fold (`launch.splashFold` event "missed").

@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"plainbrowser.com/server/internal/auth"
+	"plainbrowser.com/server/internal/bucket"
 	"plainbrowser.com/server/internal/clock"
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
@@ -37,6 +38,8 @@ type Service struct {
 
 	// Hub fans notifications out to the open event streams; Shutdown ends
 	// when the server begins to stop. Stream holds the stream's timings.
+	// Bucket is the object store for attachments.
+	Bucket   bucket.Store
 	Hub      *Hub
 	Shutdown context.Context
 	Stream   StreamConfig
@@ -745,7 +748,9 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		`DELETE FROM visible WHERE account_id = $1`,
 		`DELETE FROM blocks WHERE blocker = $1 OR blocked = $1`,
 		`DELETE FROM accepted WHERE a = $1 OR b = $1`,
-		`DELETE FROM request_messages WHERE sender = $1`,
+		`DELETE FROM request_messages WHERE sender = $1 OR conversation_id IN (
+			SELECT m.conversation_id FROM conversation_members m JOIN conversations c ON c.id = m.conversation_id
+			WHERE m.account_id = $1 AND c.kind = 'dm')`,
 		`UPDATE conversation_members SET muted_until = NULL, state = 'accepted', requested_by = NULL WHERE account_id = $1`,
 		`DELETE FROM typing_marks WHERE device_id IN (SELECT device_id FROM devices WHERE account_id = $1)`,
 		`DELETE FROM rate_counters WHERE account_id = $1`,
@@ -757,6 +762,15 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		if _, err := tx.Exec(ctx, q, account); err != nil {
 			return err
 		}
+	}
+	// Every attachment it reserved is failed, so the job removes its
+	// objects, and loses its account id (operations 5.1).
+	if _, err := tx.Exec(ctx, `UPDATE attachments SET state = 'failed', failed_at = coalesce(failed_at, $2), account_id = NULL
+		WHERE account_id = $1`, account, now); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM upload_counters WHERE account_id = $1`, account); err != nil {
+		return err
 	}
 	// The identity row is marked deleted and kept with the list history;
 	// device rows stay too, so their ids never return.

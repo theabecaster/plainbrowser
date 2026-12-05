@@ -194,15 +194,30 @@ func (s *Service) HandleVisible(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return httpx.ErrNotFound
 	}
-	tag, err := s.Pool.Exec(ctx, `INSERT INTO visible (account_id, conversation_id, device_id, expires_at)
-		SELECT $1, $2, $3, $4 WHERE EXISTS (SELECT 1 FROM conversation_members WHERE conversation_id = $2 AND account_id = $1)
-		ON CONFLICT (account_id, conversation_id, device_id) DO UPDATE SET expires_at = $4`,
-		sess.Account, conv, *sess.Device, s.now().Add(visibleTTL))
+	// Under the caller's lock 3, after the session recheck: nothing is
+	// written for a session or an account that has ended.
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		now := s.now()
+		if err := lockIdentities(ctx, tx, []ids.ID{sess.Account}); err != nil {
+			return err
+		}
+		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO visible (account_id, conversation_id, device_id, expires_at)
+			SELECT $1, $2, $3, $4 WHERE EXISTS (SELECT 1 FROM conversation_members WHERE conversation_id = $2 AND account_id = $1)
+			ON CONFLICT (account_id, conversation_id, device_id) DO UPDATE SET expires_at = $4`,
+			sess.Account, conv, *sess.Device, now.Add(visibleTTL))
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return httpx.ErrNotFound
+		}
+		return nil
+	})
 	if err != nil {
 		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return httpx.ErrNotFound
 	}
 	noContent(w)
 	return nil

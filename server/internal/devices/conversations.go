@@ -277,8 +277,8 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 						return err
 					}
 				}
-				if _, err := tx.Exec(ctx, `INSERT INTO former_members (conversation_id, account_id, through_version) VALUES ($1, $2, $3)
-					ON CONFLICT (conversation_id, account_id) DO UPDATE SET through_version = $3`, conv, m.Account, int64(k.NewVersion)); err != nil {
+				if _, err := tx.Exec(ctx, `INSERT INTO former_members (conversation_id, account_id, through_version, removed_at) VALUES ($1, $2, $3, $4)
+					ON CONFLICT (conversation_id, account_id) DO UPDATE SET through_version = $3, removed_at = $4`, conv, m.Account, int64(k.NewVersion), now); err != nil {
 					return err
 				}
 			}

@@ -144,6 +144,15 @@ func devicesOf(ctx context.Context, q db.Querier, account ids.ID, except *ids.ID
 	return pgx.CollectRows(rows, pgx.RowTo[ids.ID])
 }
 
+// lockQueues takes lock 5 on every queue of the accounts, in device id
+// order. A transaction that writes to several queues in more than one step,
+// or changes queued rows in place, takes its whole set here first, so the
+// global lock order holds.
+func lockQueues(ctx context.Context, tx pgx.Tx, accounts ...ids.ID) error {
+	_, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE account_id = ANY($1) ORDER BY device_id FOR UPDATE`, accounts)
+	return err
+}
+
 // stateRow queues a conversation_state row with the account's current
 // state to its devices, except one (the device that made the change).
 func (s *Service) stateRow(ctx context.Context, tx pgx.Tx, conv, account ids.ID, except *ids.ID, now time.Time) error {
@@ -169,6 +178,14 @@ func (s *Service) stateRow(ctx context.Context, tx pgx.Tx, conv, account ids.ID,
 // request_accepted row to the requester's devices in a DM, and the state
 // row to the account's devices except one. The caller holds lock 2.
 func (s *Service) acceptRequest(ctx context.Context, tx pgx.Tx, c *conversation, account ids.ID, m memberRow, except *ids.ID, now time.Time) error {
+	// Lock 5 once for both accounts' queues, before either row.
+	both := []ids.ID{account}
+	if m.RequestedBy != nil {
+		both = append(both, *m.RequestedBy)
+	}
+	if err := lockQueues(ctx, tx, both...); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `UPDATE conversation_members SET state = 'accepted' WHERE conversation_id = $1 AND account_id = $2`, c.ID, account); err != nil {
 		return err
 	}
@@ -276,6 +293,11 @@ func (s *Service) HandleDeleteRequest(w http.ResponseWriter, r *http.Request) er
 		if _, err := tx.Exec(ctx, `UPDATE conversation_members SET state = 'deleted' WHERE conversation_id = $1 AND account_id = $2`, c.ID, sess.Account); err != nil {
 			return err
 		}
+		// Lock 5 on its queues first: an acknowledgement holds a queue's
+		// lock while it deletes rows.
+		if err := lockQueues(ctx, tx, sess.Account); err != nil {
+			return err
+		}
 		// Its envelope rows become void in place; structural rows stay.
 		if _, err := tx.Exec(ctx, `UPDATE queue_rows SET kind = 'void', body = '{}'::jsonb, conversation_id = NULL, seq = NULL, sender_account = NULL
 			WHERE kind = 'envelope' AND conversation_id = $1 AND device_id IN (SELECT device_id FROM devices WHERE account_id = $2)`,
@@ -357,6 +379,10 @@ func (s *Service) HandleBlock(w http.ResponseWriter, r *http.Request) error {
 		}
 		if tag.RowsAffected() == 0 {
 			return nil // already blocked
+		}
+		// Lock 5 on both accounts' queues before their rows change.
+		if err := lockQueues(ctx, tx, sess.Account, other); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE queue_rows SET kind = 'void', body = '{}'::jsonb, conversation_id = NULL, seq = NULL, sender_account = NULL
 			WHERE kind = 'envelope' AND (

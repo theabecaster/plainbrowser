@@ -126,6 +126,15 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	a.Health.Register(health.DBCheck(a.Pool))
 	a.Health.Register(a.Jobs.HealthCheck(deps.Clock.Now()))
 	a.Health.Register(health.ErrorsCheck(a.Stats, deps.Clock.Now))
+	a.Health.Register(a.Devs.ObjectsCheck())
+	if !deps.ManualJobs {
+		// Not in tests: they set the fake bucket's failure hooks while the
+		// health loop would be reading them.
+		a.Health.Register(health.Consecutive("bucket", 3, func(ctx context.Context) error {
+			_, err := a.deps.Bucket.List(ctx, "banned/")
+			return err
+		}))
+	}
 
 	bgCtx, cancel := context.WithCancel(context.Background())
 	a.bgCancel = cancel
@@ -349,7 +358,7 @@ func (a *App) buildAuth() error {
 		WakeRevocations: func() { a.Jobs.Wake("apple_revocations") },
 		WakeDeletes:     func() { a.Jobs.Wake("finish_deletes") },
 	}
-	a.Devs = &devices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, Shutdown: a.streamCtx}
+	a.Devs = &devices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, Shutdown: a.streamCtx, Bucket: deps.Bucket}
 	// The hub's listening connection is its own, never one of the pool's.
 	a.Devs.Hub = devices.NewHub(func(ctx context.Context) (*pgx.Conn, error) {
 		return pgx.ConnectConfig(ctx, a.Pool.Config().ConnConfig.Copy())
@@ -362,12 +371,17 @@ func (a *App) buildAuth() error {
 		a.Jobs.Add(j)
 	}
 	a.Jobs.Add(jobs.Job{Name: "retire_prekeys", Interval: time.Minute, Run: a.Devs.RetirePrekeys})
+	a.Jobs.Add(jobs.Job{Name: "attachments", Interval: time.Minute, Run: a.Devs.RunAttachments})
+	a.Jobs.Add(jobs.Job{Name: "sweep", Interval: 24 * time.Hour, Run: a.Devs.Sweep})
 	a.Jobs.Add(jobs.Job{Name: "expire_queue", Interval: 10 * time.Minute, Run: a.Devs.ExpireQueue})
 	a.Jobs.Add(jobs.Job{Name: "expire_keys", Interval: 24 * time.Hour, Run: func(ctx context.Context) error {
 		if _, err := a.Pool.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < $1`, deps.Clock.Now().Add(-24*time.Hour)); err != nil {
 			return err
 		}
 		if err := a.Devs.ExpireUnread(ctx); err != nil {
+			return err
+		}
+		if err := a.Devs.ExpireUploadCounters(ctx); err != nil {
 			return err
 		}
 		return a.Devs.ExpireDedup(ctx)

@@ -46,6 +46,11 @@ func (s *Service) planDelivery(ctx context.Context, tx pgx.Tx, c *conversation, 
 			others = append(others, a)
 		}
 	}
+	// Lock 5 for the whole set this bundle may write to, in id order, before
+	// the first row: state rows go to devices no envelope names.
+	if err := lockQueues(ctx, tx, accounts...); err != nil {
+		return nil, err
+	}
 	var err error
 	if d.blocked, err = blockedWith(ctx, tx, sender, others); err != nil {
 		return nil, err
@@ -222,7 +227,8 @@ func checkAdds(ctx context.Context, tx pgx.Tx, actor ids.ID, create bool, added 
 		// At most 5 group requests from accounts it has not accepted.
 		var n int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM conversation_members m JOIN conversations c ON c.id = m.conversation_id
-			WHERE m.account_id = $1 AND m.state = 'request' AND c.kind = 'group'`, a).Scan(&n); err != nil {
+			WHERE m.account_id = $1 AND m.state = 'request' AND c.kind = 'group'
+			AND NOT EXISTS (SELECT 1 FROM accepted x WHERE x.a = m.account_id AND x.b = m.requested_by)`, a).Scan(&n); err != nil {
 			return nil, err
 		}
 		if n >= groupRequestLimit {

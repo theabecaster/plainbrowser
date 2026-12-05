@@ -19,6 +19,8 @@ public final class MarkView: UIView {
     private let dawn = CALayer()
     private let dawnMask = CAShapeLayer()
     private let sky = CAGradientLayer()
+    /// The sun's haze along the horizon, and the sun with its corona (`SunArt`).
+    private let haze = CAGradientLayer()
     private let sun = CAGradientLayer()
     private let planet = CAGradientLayer()
     private let planetMask = CAShapeLayer()
@@ -55,10 +57,8 @@ public final class MarkView: UIView {
 
         sky.colors = Palette.Mark.sky.map(\.cgColor)
         sky.locations = [0, 0.5, 0.82]
-        sun.type = .radial
-        sun.colors = Palette.Mark.sun.map(\.cgColor)
-        sun.startPoint = CGPoint(x: 0.5, y: 0.5)
-        sun.endPoint = CGPoint(x: 1, y: 1)
+        haze.paint(SunArt.hazeStops(BrandArt.sunColors))
+        sun.paint(SunArt.sunStops(BrandArt.sunColors))
         planet.colors = Palette.Mark.planet.map(\.cgColor)
         planet.mask = planetMask
         atmosphere.fillColor = UIColor.clear.cgColor
@@ -68,7 +68,7 @@ public final class MarkView: UIView {
         fold.shadowColor = Palette.Mark.shadow.cgColor
 
         dawn.mask = dawnMask
-        for layer in [sky, sun, planet, atmosphere] { dawn.addSublayer(layer) }
+        for layer in [sky, haze, sun, planet, atmosphere] { dawn.addSublayer(layer) }
         spinner.layer.addSublayer(dawn)
         spinner.layer.addSublayer(paper)
         spinner.layer.addSublayer(fold)
@@ -160,8 +160,9 @@ public final class MarkView: UIView {
         sky.frame = local
         let horizon = inner * 1.3
         let sunRadius = inner * 0.28
-        sun.frame = CGRect(x: inner - sunRadius, y: horizon - sunRadius * 1.25, width: sunRadius * 2, height: sunRadius * 2)
-        sun.cornerRadius = sunRadius
+        let sunCenter = CGPoint(x: inner, y: horizon - sunRadius * 0.25)
+        sun.frame = SunArt.sunRect(center: sunCenter, radius: sunRadius)
+        haze.frame = SunArt.hazeRect(center: CGPoint(x: inner, y: horizon), radius: sunRadius)
         let planetRadius = inner * 3
         let planetCircle = CGRect(x: inner - planetRadius, y: horizon, width: planetRadius * 2, height: planetRadius * 2)
         planet.frame = local

@@ -8649,6 +8649,27 @@ button, not two separate controls." This replaces the same day's three-choice mu
 - **The lobby** is being removed by another lane; its glyph was only kept compiling (one tap
   toggles the same choice).
 
+## The brand's sun: a real low sun, one recipe everywhere (2026-12-05, brand-sun lane)
+
+Owner (2026-12-05): "the sun in our branding logo, and everywhere we show it, looks too computer
+generated ... Don't change the idea; just make the sun more realistic."
+
+- **What read as computer-generated:** a hard-edged disc with a radial gradient whose white centre
+  sat a quarter radius above the middle: a glossy ball with a specular highlight, on a linear
+  two-stop glow.
+- **Now:** a warm disc, centred, that deepens toward its rim (limb darkening, as a sun at the
+  horizon looks), whose edge melts into a soft coral corona, and a wide, low haze (an ellipse 1.7
+  times wider than tall, with a bell-shaped falloff) that lights the sky along the horizon. Same
+  place, size and coral colors; the theme's three sun colors and `glow` still drive it, so Night's
+  moon and the tinted icons follow.
+- **One recipe:** `DesignSystem/SunArt.swift` computes the stops; `Brand/tools/gen_icon.py`
+  computes the same stops for the icons' SVG, and `SunArtTests` checks the icon's view.svg matches
+  the Swift stops byte for byte. Renderers: Core Graphics (splash), `CAGradientLayer.paint`
+  (intro dawn, intro mark, start screen and tab card mark), SwiftUI (search widget), SVG (icons).
+- **Cost:** two radial gradients per sun, as before (MarkView and the widget gain the haze as one
+  more gradient layer, built once). No images, no filters, no offscreen passes.
+- **Regenerated:** the four app icons, the icon picker previews, `Brand/preview.png`, the share
+  image (`server/internal/web/get.png`) and the sign-in email's mark (`mark@2x.png`).
 ## Messages UX pass: report, block, Site Comments, the intro's line, Share (2026-12-05, msg-ux-rest lane)
 
 Owner, after the Duo test: "user friendly to all users, ... not to stick to rules that in the end

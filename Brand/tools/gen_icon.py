@@ -201,28 +201,75 @@ SCENE = {
                    rim="#FFFFFF", sun=("#FFFFFF", "#F4F4F4", "#D8D8D8"), glow=0.3),
 }
 
+# ---------------------------------------------------------------- the sun
+# One recipe for the sun everywhere it is drawn: this generator and the app's
+# Packages/PlainKit/Sources/DesignSystem/SunArt.swift compute the same stops
+# from the same three colors (keep the numbers in step).
+# A real low sun, not a glossy ball: a warm disc, centred (no off-centre hot
+# spot), a little darker and redder toward its rim (limb darkening), an edge
+# that melts into a soft bloom, and a wide, low haze along the horizon.
+
+SUN_REACH = 2.4                  # the bloom's radius over the disc's
+SUN_DISC = (0, 0.35, 0.6, 0.78, 0.9, 0.97, 0.99)   # disc samples, as a share of the disc's radius
+SUN_BLOOM = ((1.0, 0.9), (1.03, 0.39), (1.1, 0.23), (1.3, 0.125), (1.6, 0.055), (1.95, 0.017), (SUN_REACH, 0))
+HAZE_REACH = 3.45               # the horizon haze's radius over the disc's
+HAZE = (1.7, 1.0)                # its half width and half height, over its radius
+HAZE_FALL = ((0, 1.0), (0.15, 0.8), (0.35, 0.45), (0.6, 0.17), (0.82, 0.05), (1, 0))
+
+def hex_rgb(h):
+    h = h.lstrip("#"); return tuple(int(h[i:i+2], 16) / 255 for i in (0, 2, 4))
+
+def mix(a, b, t):
+    return tuple(x + (y - x) * t for x, y in zip(a, b))
+
+def rgb_hex(c):
+    return "#" + "".join(f"{round(max(0, min(1, x)) * 255):02X}" for x in c)
+
+def sun_stops(core, middle, edge, glow):
+    """(offset over the bloom's radius, colour, opacity), centre out."""
+    core, middle, edge = hex_rgb(core), hex_rgb(middle), hex_rgb(edge)
+    centre, rim = mix(core, middle, 0.4), mix(middle, edge, 0.85)
+    def limb(x):
+        t = 1 - math.sqrt(max(0, 1 - x * x))      # 0 at the centre, 1 at the rim
+        return mix(centre, middle, t / 0.3) if t < 0.3 else mix(middle, rim, (t - 0.3) / 0.7)
+    bloom = mix(core, middle, 0.2)
+    out = [(x / SUN_REACH, limb(x), 1.0) for x in SUN_DISC]
+    for x, a in SUN_BLOOM:
+        colour = mix(rim, bloom, min(1, (x - 1) / 0.3) * 0.8)
+        out.append((x / SUN_REACH, colour, a if x == 1.0 else a * glow))
+    return [(o, rgb_hex(c), a) for o, c, a in out]
+
+def haze_stops(core, middle, glow):
+    colour = mix(hex_rgb(core), hex_rgb(middle), 0.2)
+    return [(o, rgb_hex(colour), a * glow) for o, a in HAZE_FALL]
+
+def grad_stops(st):
+    return "".join(f'<stop offset="{o:.4f}" stop-color="{c}" stop-opacity="{a:.3f}"/>' for o, c, a in st)
+
 def view_svg(mode):
     """The dawn seen through the ring."""
     c = SCENE[mode]
     r = RI + 10
     x0b, y0b, x1b, y1b = CX - r, CY - r, CX + r, CY + r
     hy = CY + RI*P["HY"]; sx = CX + RI*P["SX"]; sr = P["SUN"]; pr = 520
+    hr = sr * HAZE_REACH
     defs = (f'<clipPath id="w"><path d="{path(circle_pts(CX, CY, r))}"/></clipPath>'
             f'<linearGradient id="sky" gradientUnits="userSpaceOnUse" x1="0" y1="{y0b}" x2="0" y2="{hy}">'
             f'{stops([(0, c["sky"][0]), (0.6, c["sky"][1]), (1, c["sky"][2])])}</linearGradient>'
-            f'<radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="{sx}" cy="{hy}" r="200">'
-            f'<stop offset="0" stop-color="{c["sun"][0]}" stop-opacity="{c["glow"]}"/><stop offset="1" stop-color="{c["sun"][0]}" stop-opacity="0"/></radialGradient>'
+            f'<radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" '
+            f'gradientTransform="translate({sx} {hy}) scale({hr*HAZE[0]:.1f} {hr*HAZE[1]:.1f})">'
+            f'{grad_stops(haze_stops(c["sun"][0], c["sun"][1], c["glow"]))}</radialGradient>'
             f'<radialGradient id="pl" gradientUnits="userSpaceOnUse" cx="{sx}" cy="{hy}" r="{y1b-hy+40}">'
             f'<stop offset="0" stop-color="{c["planet"][0]}"/><stop offset="1" stop-color="{c["planet"][1]}"/></radialGradient>'
-            f'<radialGradient id="sun" gradientUnits="userSpaceOnUse" cx="{sx}" cy="{hy-sr*0.25:.1f}" r="{sr*1.25:.1f}">'
-            f'{stops([(0, c["sun"][0]), (0.42, c["sun"][1]), (1, c["sun"][2])])}</radialGradient>'
+            f'<radialGradient id="sun" gradientUnits="userSpaceOnUse" cx="{sx}" cy="{hy}" r="{sr*SUN_REACH:.1f}">'
+            f'{grad_stops(sun_stops(*c["sun"], c["glow"]))}</radialGradient>'
             f'{blur("bl", 6)}'
             f'<linearGradient id="ins" gradientUnits="userSpaceOnUse" x1="0" y1="{y0b}" x2="0" y2="{y0b+60}">'
             f'<stop offset="0" stop-color="#0A0830" stop-opacity="0.45"/><stop offset="1" stop-color="#0A0830" stop-opacity="0"/></linearGradient>')
     return svg(f'<g clip-path="url(#w)">'
                f'<rect x="{x0b}" y="{y0b}" width="{2*r}" height="{2*r}" fill="url(#sky)"/>'
                f'<rect x="{x0b}" y="{y0b}" width="{2*r}" height="{2*r}" fill="url(#glow)"/>'
-               f'<circle cx="{sx}" cy="{hy}" r="{sr}" fill="url(#sun)"/>'
+               f'<circle cx="{sx}" cy="{hy}" r="{sr*SUN_REACH:.1f}" fill="url(#sun)"/>'
                f'<circle cx="{sx}" cy="{hy+pr}" r="{pr+5}" fill="{c["rim"]}" opacity="0.9" filter="url(#bl)"/>'
                f'<circle cx="{sx}" cy="{hy+pr}" r="{pr}" fill="url(#pl)"/>'
                f'<rect x="{x0b}" y="{y0b}" width="{2*r}" height="60" fill="url(#ins)"/></g>', defs)

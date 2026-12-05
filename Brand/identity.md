@@ -16,7 +16,7 @@
 | Night colorway field | Deep Lagoon | `#0A1F40` → `#1A0F4F` |
 | View sky | Dawn | `#3A2FCF` → `#3F86FF` → `#FFC08E` at the horizon |
 | View planet | Night Lagoon | `#1B2A8F` → `#121552`, rim `#9CFFE8` |
-| View sun | Sunrise | `#FFF8E8` → `#FF5A4C` |
+| View sun | Sunrise | `#FFF8E8` → `#FF9A78` → `#FF5A4C`: a soft disc deepening at its rim, a coral corona and a horizon haze (`SunArt`) |
 
 A dark Home Screen shows the same art as a light one, for every colorway: the icon on the Home Screen is the picture the app shows of it (the icon picker, the launch splash, the intro's mark), so there is no separate dark art (docs/decisions.md, "App icons: the Home Screen shows the picker's art"). The Night colorway uses a slightly warmer, dimmer paper (`#FFF8EE` → `#EED8C2`). Tinted appearances drop the background bloom so the field is even, use plain white paper and a grey curl (`#B8B8B8` → `#6E6E6E`) a step darker than the ring, and a dark view with a black planet under a bright sky band and sun, so the ring, stem, fold and horizon all survive the tint.
 

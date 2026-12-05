@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -259,4 +260,81 @@ func TestPushRefAndFixtures(t *testing.T) {
 			t.Fatalf("%s:\n%s\n%s", name, got, want)
 		}
 	}
+}
+
+// Protocol §12 and wire §16: the report fixture's manifest is rebuilt byte
+// for byte from the request, and its signature verifies.
+func TestReportFixture(t *testing.T) {
+	raw, err := os.ReadFile("../../../docs/messages-fixtures/report-request.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req Report
+	if err := httpx.DecodeJSON(raw, &req); err != nil {
+		t.Fatal(err)
+	}
+	var notes struct {
+		Manifest string `json:"_manifest_hex"`
+		Seed     string `json:"_reporter_device_key_seed_hex"`
+	}
+	_ = json.Unmarshal(raw, &notes)
+	want, _ := hex.DecodeString(notes.Manifest)
+	// The manifest names the reporter and its device after the label and
+	// the report id.
+	var reporter, device ids.ID
+	copy(reporter[:], want[16+16:])
+	copy(device[:], want[16+32:])
+	if !req.Check(reporter) {
+		t.Fatal("the fixture fails the shape check")
+	}
+	got := req.Manifest(reporter, device)
+	if hex.EncodeToString(got) != notes.Manifest {
+		t.Fatalf("manifest\n%x\n%s", got, notes.Manifest)
+	}
+	seed, _ := hex.DecodeString(notes.Seed)
+	key := ed25519.NewKeyFromSeed(seed)
+	if !ed25519.Verify(key.Public().(ed25519.PublicKey), got, req.ManifestSig) {
+		t.Fatal("the fixture's manifest signature does not verify")
+	}
+	// The item's header parses and its body matches body_hash.
+	h, ok := ParseHeader(req.Items[0].H)
+	if !ok || int(h.BodyLen) != len(req.Items[0].Body) || h.Conversation != req.ConversationID || h.RecipientAccount != reporter {
+		t.Fatalf("%+v %v", h, ok)
+	}
+}
+
+func FuzzParseHeader(f *testing.F) {
+	f.Add(make([]byte, 200))
+	f.Add(make([]byte, 232))
+	f.Add([]byte{1})
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		h, ok := ParseHeader(raw)
+		if ok && (h == nil || (len(raw) != 200 && len(raw) != 232)) {
+			t.Fatal("accepted a header of another length")
+		}
+	})
+}
+
+func FuzzReport(f *testing.F) {
+	if raw, err := os.ReadFile("../../../docs/messages-fixtures/report-request.json"); err == nil {
+		f.Add(raw)
+	}
+	f.Add([]byte(`{"items":[{}]}`))
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		var req Report
+		if httpx.DecodeJSON(raw, &req) != nil {
+			return
+		}
+		if !req.Check(ids.ID{}) {
+			return
+		}
+		if n := len(req.Items); n < 1 || n > 50 || len(req.Reported) < 1 || len(req.Reported) > 5 {
+			t.Fatalf("accepted %d items, %d accounts", n, len(req.Reported))
+		}
+		_ = req.Manifest(ids.ID{}, ids.ID{})
+		for _, it := range req.Items {
+			ParseHeader(it.H)
+			_ = it.ItemHash()
+		}
+	})
 }

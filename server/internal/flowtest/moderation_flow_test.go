@@ -1,0 +1,637 @@
+package flowtest_test
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"plainbrowser.com/server/internal/config"
+	"plainbrowser.com/server/internal/devices"
+	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/protocol"
+)
+
+// Wire §11 and moderation §8: mint limits, list, delete.
+func TestInviteMintListDelete(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ana.first(atok)
+	mint := func(tok string) resp {
+		return e.idem("POST", "/v1/invites", tok, ids.NewV7(e.clock.Now()), map[string]any{})
+	}
+	// A member under 7 days old mints none.
+	e.want(mint(atok), 409, "invite_limit")
+	e.clock.Advance(7 * 24 * time.Hour)
+	e.bindAlive(atok)
+	r := e.want(mint(atok), 200, "")
+	code := e.secret(r.Body["code"].(string))
+	id := r.Body["id"].(string)
+	raw, _ := enc.DecodeString(id)
+	if len(r.Body) != 4 || len(code) != 12 || strings.Trim(code, "0123456789ABCDEFGHJKMNPQRSTVWXYZ") != "" || len(raw) != 16 ||
+		r.Body["url"] != "https://plainbrowser.com/join/"+code || r.Body["expires_at"] != float64(e.clock.Now().Add(7*24*time.Hour).UnixMilli()) {
+		t.Fatalf("%v", r.Body)
+	}
+	// The same key again: the same code, minted once.
+	key := ids.NewV7(e.clock.Now())
+	a := e.want(e.idem("POST", "/v1/invites", atok, key, map[string]any{}), 200, "")
+	b2 := e.want(e.idem("POST", "/v1/invites", atok, key, map[string]any{}), 200, "")
+	e.secret(a.Body["code"].(string))
+	if a.Body["code"] != b2.Body["code"] {
+		t.Fatal("a repeat minted another code")
+	}
+	third := e.want(mint(atok), 200, "")
+	e.secret(third.Body["code"].(string))
+	// 3 unused, unexpired at a time.
+	e.want(mint(atok), 409, "invite_limit")
+	// The list: by id, never the code.
+	r = e.want(e.call("GET", "/v1/invites", atok, nil), 200, "")
+	list := r.Body["invites"].([]any)
+	if len(list) != 3 {
+		t.Fatalf("%v", list)
+	}
+	for _, raw := range list {
+		inv := raw.(map[string]any)
+		if len(inv) != 3 || inv["state"] != "valid" || inv["id"] == nil || inv["expires_at"] == nil {
+			t.Fatalf("%v", inv)
+		}
+	}
+	// The code redeems; the list says used; a used code is not deleted.
+	states := func() map[string]int {
+		out := map[string]int{}
+		r := e.want(e.call("GET", "/v1/invites", atok, nil), 200, "")
+		for _, raw := range r.Body["invites"].([]any) {
+			out[raw.(map[string]any)["state"].(string)]++
+		}
+		return out
+	}
+	e.exec(`UPDATE settings SET invite_gate = true`)
+	_, _, r = e.passkeySignUp(code)
+	e.want(r, 201, "")
+	e.gateOff()
+	if got := states(); got["used"] != 1 || got["valid"] != 2 {
+		t.Fatalf("%v", got)
+	}
+	e.want(e.call("DELETE", "/v1/invites/"+id, atok, nil), 204, "")
+	if n := e.count(`SELECT count(*) FROM invites WHERE inviter = $1 AND revoked_at IS NOT NULL`, ana.account); n != 0 {
+		t.Fatal("a used code was revoked")
+	}
+	// Using one frees a slot of the 3 unused, but 3 were minted in these 7
+	// days: no more until they pass.
+	e.want(mint(atok), 409, "invite_limit")
+	// Delete: the minter only; the code no longer redeems; it still counts
+	// as minted.
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	e.want(e.call("DELETE", "/v1/invites/"+third.Body["id"].(string), btok, nil), 404, "not_found")
+	e.want(e.call("DELETE", "/v1/invites/"+third.Body["id"].(string), atok, nil), 204, "")
+	e.want(e.call("DELETE", "/v1/invites/"+third.Body["id"].(string), atok, nil), 204, "")
+	e.want(e.call("DELETE", "/v1/invites/x", atok, nil), 404, "not_found")
+	r = e.want(e.call("POST", "/v1/invites/preview", "", map[string]any{"code": third.Body["code"]}), 200, "")
+	if r.Body["state"] != "expired" {
+		t.Fatalf("a deleted code previews as %v", r.Body)
+	}
+	if r = e.want(e.call("GET", "/v1/invites", atok, nil), 200, ""); len(r.Body["invites"].([]any)) != 2 {
+		t.Fatalf("%v", r.Body)
+	}
+	e.want(mint(atok), 409, "invite_limit")
+	// After 7 days the window is empty again; expired codes say so.
+	e.clock.Advance(7*24*time.Hour + time.Second)
+	e.bindAlive(atok)
+	if got := states(); got["used"] != 1 || got["expired"] != 1 || got["valid"] != 0 {
+		t.Fatalf("%v", got)
+	}
+	fresh := e.want(mint(atok), 200, "")
+	e.secret(fresh.Body["code"].(string))
+	// An inviter on hold mints none; a moderator has no limit.
+	e.mustOps("invite", "hold", "@ana")
+	e.want(mint(atok), 409, "invite_limit")
+	e.mustOps("invite", "release", "@ana")
+	e.mustOps("moderators", "add", "@ana")
+	for i := 0; i < 5; i++ {
+		r := e.want(mint(atok), 200, "")
+		e.secret(r.Body["code"].(string))
+	}
+	e.mustOps("moderators", "remove", "@ana")
+	e.want(mint(atok), 409, "invite_limit")
+	// No session, no key.
+	e.want(e.call("POST", "/v1/invites", atok, map[string]any{}), 400, "malformed")
+	e.want(e.call("GET", "/v1/invites", "", nil), 401, "session_invalid")
+	// The owner's codes have no inviter and are printed once.
+	out := e.mustOps("invite", "mint", "--count", "2")
+	lines := strings.Fields(out)
+	if len(lines) != 2 || len(lines[0]) != 14 || lines[0][4] != '-' {
+		t.Fatalf("%q", out)
+	}
+	for _, l := range lines {
+		e.secret(strings.ReplaceAll(l, "-", ""))
+	}
+	e.exec(`UPDATE settings SET invite_gate = true`)
+	_, _, r = e.passkeySignUp(lines[0])
+	e.want(r, 201, "")
+}
+
+// header builds an envelope header H (protocol §8) and its signature.
+func header(sender *person, sd *device, recipient ids.ID, conv ids.ID, at time.Time, body []byte) (h, sig []byte) {
+	client := ids.NewV7(at)
+	h = []byte{1, protocol.ClassMessage, protocol.NotifyNormal}
+	h = append(h, conv[:]...)
+	h = binary.BigEndian.AppendUint64(h, 1)
+	h = append(h, make([]byte, 32)...) // membership_hash
+	h = append(h, sender.account[:]...)
+	h = append(h, sd.id[:]...)
+	h = append(h, recipient[:]...)
+	h = append(h, make([]byte, 16)...) // recipient_device
+	h = append(h, make([]byte, 16)...) // prekey_id
+	h = append(h, client[:]...)
+	h = binary.BigEndian.AppendUint64(h, uint64(at.UnixMilli()))
+	h = append(h, 0)
+	h = binary.BigEndian.AppendUint32(h, uint32(len(body)))
+	sum := sha256.Sum256(body)
+	h = append(h, sum[:]...)
+	return h, ed25519.Sign(sd.key, append(append([]byte{17}, "plain.envelope.v1"...), h...))
+}
+
+// reportBody builds and signs a report by the reporter's device.
+func reportBody(reporter *person, rd *device, conv ids.ID, category int, note string, reported []ids.ID, items []map[string]any, at time.Time) map[string]any {
+	rep := devices.Report{ReportID: ids.NewV7(at), ConversationID: conv, Category: category, Reported: reported, CreatedAt: uint64(at.UnixMilli())}
+	if note != "" {
+		rep.Note = &note
+	}
+	for _, it := range items {
+		hb, _ := enc.DecodeString(it["h"].(string))
+		bb, _ := enc.DecodeString(it["body"].(string))
+		sb, _ := enc.DecodeString(it["sig"].(string))
+		rep.Items = append(rep.Items, devices.ReportItem{Role: it["role"].(string), H: hb, Body: bb, Sig: sb})
+	}
+	sig := ed25519.Sign(rd.key, rep.Manifest(reporter.account, rd.id))
+	out := map[string]any{"report_id": rep.ReportID, "conversation_id": conv, "category": category, "reported_account_ids": reported,
+		"items": items, "created_at": rep.CreatedAt, "manifest_sig": b(sig)}
+	if note != "" {
+		out["note"] = note
+	}
+	return out
+}
+
+func item(role string, h, body, sig []byte) map[string]any {
+	return map[string]any{"role": role, "h": b(h), "body": b(body), "sig": b(sig)}
+}
+
+// Moderation §5 to §7: a report's receipt, the owner push and reminder,
+// the review commands, the ban and its lifting, the pending case.
+func TestReportsAndBan(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, anaPK, atok := e.signUp("ana") // the reported account
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben") // the reporter
+	bd := ben.first(btok)
+	own, _, otok := e.signUp("owner")
+	own.first(otok)
+	e.registerPush(otok, 0xd0, false)
+	e.mustOps("moderators", "add", "@owner")
+	e.friends(ana, ben)
+	c := e.dmChat(ana, ad, ben)
+	e.registerPush(atok, 0xa0, false)
+	c.say(ben, btok, protocol.NotifyNormal)
+	e.pushes()
+
+	now := e.clock.Now()
+	text := []byte(`{"t":"text","text":"See you at 8\u202e"}`)
+	h1, s1 := header(ana, ad, ben.account, c.id, now.Add(-time.Minute), text)
+	h2, s2 := header(ben, bd, ben.account, c.id, now.Add(-2*time.Minute), []byte(`{"t":"text","text":"context"}`))
+	forged, _ := header(ana, ad, ben.account, c.id, now, []byte(`{"t":"text","text":"never said"}`))
+	items := []map[string]any{
+		item("chosen", h1, text, s1),
+		item("context", h2, []byte(`{"t":"text","text":"context"}`), s2),
+		item("context", forged, []byte(`{"t":"text","text":"never said"}`), s1), // a signature that does not match
+	}
+	body := reportBody(ben, bd, c.id, 2, "spam", []ids.ID{ana.account}, items, now)
+	id := body["report_id"].(ids.ID)
+	r := e.want(e.call("POST", "/v1/reports", btok, body), 202, "")
+	if len(r.Body) != 2 || r.Body["report_id"] != id.String() || r.Body["status"] != "received" {
+		t.Fatalf("%v", r.Body)
+	}
+	// The owner push: title Plain, body New report, collapse id report, no
+	// mutable-content, the owner's own badge; nothing to the reported.
+	p := e.onePush()
+	alert := p.aps["alert"].(map[string]any)
+	if alert["title"] != "Plain" || alert["body"] != "New report" || p.N.CollapseID != "report" || p.aps["mutable-content"] != nil ||
+		p.p != nil || p.aps["badge"] != float64(0) || len(alert) != 2 {
+		t.Fatalf("owner push: %s", p.N.Payload)
+	}
+	// The same report again: the stored answer, counted once. Another
+	// report under the same id: report_conflict.
+	e.want(e.call("POST", "/v1/reports", btok, body), 202, "")
+	if n := e.count(`SELECT n FROM rate_counters WHERE account_id = $1 AND kind = 'report'`, ben.account); n != 1 {
+		t.Fatalf("%d reports counted", n)
+	}
+	other := reportBody(ben, bd, c.id, 3, "", []ids.ID{ana.account}, items[:1], now)
+	other["report_id"] = id
+	// (re-sign under the same id)
+	{
+		rep := devices.Report{ReportID: id, ConversationID: c.id, Category: 3, Reported: []ids.ID{ana.account}, CreatedAt: uint64(now.UnixMilli()),
+			Items: []devices.ReportItem{{Role: "chosen", H: h1, Body: text, Sig: s1}}}
+		other["manifest_sig"] = b(ed25519.Sign(bd.key, rep.Manifest(ben.account, bd.id)))
+	}
+	e.want(e.call("POST", "/v1/reports", btok, other), 409, "report_conflict")
+	// Refusals store nothing: a bad signature, shapes, the reporter itself.
+	bad := reportBody(ben, bd, c.id, 2, "spam", []ids.ID{ana.account}, items, now)
+	bad["category"] = 3
+	e.want(e.call("POST", "/v1/reports", btok, bad), 400, "bad_signature")
+	for _, edit := range []func(map[string]any){
+		func(m map[string]any) { m["category"] = 6 },
+		func(m map[string]any) { m["note"] = " spam" },
+		func(m map[string]any) { m["note"] = "a\u202eb" },
+		func(m map[string]any) { m["note"] = strings.Repeat("x", 281) },
+		func(m map[string]any) { m["reported_account_ids"] = []ids.ID{} },
+		func(m map[string]any) { m["reported_account_ids"] = []ids.ID{ben.account} },
+		func(m map[string]any) { m["reported_account_ids"] = []ids.ID{ana.account, ana.account} },
+		func(m map[string]any) { m["items"] = []any{} },
+		func(m map[string]any) { m["items"] = []any{items[1]} }, // no chosen item
+		func(m map[string]any) { m["report_id"] = ids.NewV4() },
+		func(m map[string]any) { m["manifest_sig"] = b(make([]byte, 63)) },
+	} {
+		m := reportBody(ben, bd, c.id, 2, "spam", []ids.ID{ana.account}, items, now)
+		edit(m)
+		e.want(e.call("POST", "/v1/reports", btok, m), 400, "malformed")
+	}
+	if n := e.count(`SELECT count(*) FROM reports`); n != 1 {
+		t.Fatalf("%d reports stored", n)
+	}
+	// 10 a day; at most one owner push per 10 minutes.
+	for i := 0; i < 9; i++ {
+		m := reportBody(ben, bd, c.id, 6-1, "", []ids.ID{ana.account}, items[:1], now.Add(time.Duration(i+1)*time.Millisecond))
+		e.want(e.call("POST", "/v1/reports", btok, m), 202, "")
+	}
+	e.noPush()
+	m := reportBody(ben, bd, c.id, 5, "", []ids.ID{ana.account}, items[:1], now.Add(time.Second))
+	e.want(e.call("POST", "/v1/reports", btok, m), 429, "rate_limited")
+
+	// reports list: category 1, then 2, then the rest; oldest first.
+	out := e.mustOps("reports", "list")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 12 || !strings.HasPrefix(lines[1], id.String()) || !strings.Contains(lines[1], "@ben") || !strings.Contains(lines[1], "@ana") ||
+		lines[11] != "10 reports" {
+		t.Fatalf("list:\n%s", out)
+	}
+	// reports show: verified items in sender_ts order with safe output; an
+	// item that does not verify shows no text.
+	out = e.mustOps("reports", "show", id.String())
+	for _, want := range []string{"Selected by the reporter. Messages may be missing.", "Note: spam", "Reporter: @ben",
+		`[chosen] @ana`, `See you at 8\u{202E}`, "[context] @ben", "    context", "[context] Could not be verified",
+		"Reported: @ana", "banned: false", "reports naming it in the last 90 days: 10 open"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("show lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "never said") || strings.Contains(out, "\u202e") {
+		t.Fatalf("show printed unverified or unsafe text:\n%s", out)
+	}
+	if strings.Index(out, "[context] @ben") > strings.Index(out, "[chosen] @ana") {
+		t.Fatal("items are not in sender_ts order")
+	}
+	// The reminder: one "Report waiting" push per report still open after
+	// 20 hours, at most once.
+	e.clock.Advance(20 * time.Hour)
+	e.run("report_reminder")
+	e.bindAlive(otok)
+	if p = e.onePush(); p.aps["alert"].(map[string]any)["body"] != "Report waiting" {
+		t.Fatalf("%s", p.N.Payload)
+	}
+	e.run("report_reminder")
+	e.noPush()
+
+	// Closing as banned is refused while nobody is banned. A ban needs a
+	// rule and a report or a reason; a report that does not name the
+	// account, or whose chosen items are not its messages, bans nobody.
+	if _, err := e.ops("reports", "close", id.String(), "--outcome", "banned"); err == nil {
+		t.Fatal("closed as banned with nobody banned")
+	}
+	for _, args := range [][]string{
+		{"ban", "@ana"},
+		{"ban", "@ana", "--rule", "2"},
+		{"ban", "@ana", "--rule", "12", "--reason", "x"},
+		{"ban", "@ana", "--rule", "2", "--report", id.String(), "--reason", "x"},
+		{"ban", "@ben", "--rule", "2", "--report", id.String()},
+		{"ban", "@nobody", "--rule", "2", "--reason", "x"},
+	} {
+		if _, err := e.ops(args...); err == nil {
+			t.Fatalf("%v succeeded", args)
+		}
+	}
+	if e.count(`SELECT count(*) FROM accounts WHERE banned_at IS NOT NULL`) != 0 || e.bucket.Has("banned/"+ana.account.String()+".json") {
+		t.Fatal("a refused ban changed something")
+	}
+	// The bucket does not confirm: nothing changes.
+	e.bucket.Fail = func(op, key string) error {
+		if op == "put" {
+			return context.DeadlineExceeded
+		}
+		return nil
+	}
+	if _, err := e.ops("ban", "@ana", "--rule", "2", "--report", id.String()); err == nil {
+		t.Fatal("banned without the list object")
+	}
+	e.bucket.Fail = nil
+	if e.count(`SELECT count(*) FROM accounts WHERE banned_at IS NOT NULL`) != 0 {
+		t.Fatal("banned without the list object")
+	}
+	// The ban. Ana's stream closes; her pending pushes go; her session is
+	// restricted; her inviter... (she has none); tombstones for her passkey.
+	c.say(ben, btok, protocol.NotifyNormal)
+	as := e.open(atok, int64(e.count(`SELECT last_q FROM device_queues WHERE device_id = $1`, ad.id)), true)
+	as.want("meta")
+	out = e.mustOps("ban", "@ana", "--rule", "2", "--report", id.String())
+	if !strings.Contains(out, "banned (rule 2)") {
+		t.Fatal(out)
+	}
+	as.want("revoked")
+	e.noPush()
+	raw, err := e.bucket.Get(context.Background(), "banned/"+ana.account.String()+".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var obj map[string]any
+	_ = json.Unmarshal(raw, &obj)
+	if obj["v"] != float64(1) || obj["rule"] != float64(2) || obj["handle"] != "ana" || len(obj["tags"].([]any)) != 1 || obj["account_id"] != ana.account.String() {
+		t.Fatalf("%s", raw)
+	}
+	if e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, ana.account) != 1 ||
+		e.count(`SELECT count(*) FROM sanctions WHERE account_id = $1 AND kind = 'ban' AND rule = 2`, ana.account) != 1 ||
+		e.count(`SELECT count(*) FROM accounts WHERE id = $1 AND invite_hold AND ban_rule = 2`, ana.account) != 1 {
+		t.Fatal("the ban is incomplete")
+	}
+	e.want(e.call("POST", "/v1/bundles", atok, map[string]any{}), 403, "account_banned")
+	r = e.want(e.call("GET", "/v1/account/status", atok, nil), 200, "")
+	if r.Body["state"] != "banned" || r.Body["rule"] != float64(2) {
+		t.Fatalf("%v", r.Body)
+	}
+	// Idempotent; and the tombstone refuses the same passkey a new account.
+	if out = e.mustOps("ban", "@ana", "--rule", "2", "--report", id.String()); !strings.Contains(out, "already banned") {
+		t.Fatal(out)
+	}
+	// Now the report closes as banned; a hold keeps it past 90 days.
+	e.mustOps("reports", "close", id.String(), "--outcome", "banned", "--note", "rule 2")
+	e.mustOps("reports", "hold", id.String(), "on", "--reason", "lawyer")
+	if out = e.mustOps("reports", "list"); !strings.Contains(out, "closed") || !strings.Contains(out, "hold") {
+		t.Fatalf("a held report is not listed:\n%s", out)
+	}
+	if n := e.count(`SELECT count(*) FROM ops_log`); n != 6 { // moderators add, show, ban twice, close, hold
+		t.Fatalf("%d ops_log rows", n)
+	}
+	if n := e.count(`SELECT count(*) FROM ops_log WHERE note LIKE '%See you%'`); n != 0 {
+		t.Fatal("ops_log holds message text")
+	}
+	// status: counts, and the ban list against the database.
+	out = e.mustOps("status")
+	for _, want := range []string{"open reports 9", "held reports 1", "bans: 1 objects, 0 problems", "tick"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("status lacks %q:\n%s", want, out)
+		}
+	}
+	_ = e.bucket.Put(context.Background(), "banned/"+ben.account.String()+".json", []byte(`{}`))
+	if out = e.mustOps("status"); !strings.Contains(out, "banned/ object without a ban: "+ben.account.String()) {
+		t.Fatalf("status missed a half-finished ban:\n%s", out)
+	}
+	_ = e.bucket.Delete(context.Background(), "banned/"+ben.account.String()+".json")
+	// Retention: 90 days from receipt, except a report on hold; 7 days
+	// after the hold is lifted.
+	e.clock.Advance(91 * 24 * time.Hour)
+	e.run("expire_reports")
+	if n := e.count(`SELECT count(*) FROM reports`); n != 1 {
+		t.Fatalf("%d reports after 90 days, want the held one", n)
+	}
+	e.mustOps("reports", "hold", id.String(), "off", "--reason", "released")
+	e.run("expire_reports")
+	if n := e.count(`SELECT count(*) FROM reports`); n != 1 {
+		t.Fatal("a released report went before 7 days")
+	}
+	e.clock.Advance(7*24*time.Hour + time.Second)
+	e.run("expire_reports")
+	if n := e.count(`SELECT count(*) FROM reports`); n != 0 {
+		t.Fatal("a released report stayed")
+	}
+	// Unban: the object, the ban and the tombstones go; the hold stays.
+	e.mustOps("unban", ana.account.String())
+	if e.bucket.Has("banned/"+ana.account.String()+".json") || e.count(`SELECT count(*) FROM tombstones`) != 0 ||
+		e.count(`SELECT count(*) FROM accounts WHERE id = $1 AND banned_at IS NULL AND invite_hold`, ana.account) != 1 {
+		t.Fatal("the unban is incomplete")
+	}
+	_ = anaPK
+	// away and gate.
+	e.mustOps("away", e.clock.Now().Add(time.Hour).Format(time.RFC3339))
+	if e.count(`SELECT count(*) FROM settings WHERE away_until IS NOT NULL`) != 1 {
+		t.Fatal("away not set")
+	}
+	e.mustOps("away", "off")
+	e.exec(`UPDATE settings SET invite_gate = true`)
+	e.mustOps("gate", "off")
+	if e.count(`SELECT count(*) FROM settings WHERE NOT invite_gate AND away_until IS NULL`) != 1 {
+		t.Fatal("gate or away")
+	}
+	if _, err := e.ops("nope"); err == nil {
+		t.Fatal("an unknown command succeeded")
+	}
+}
+
+// Moderation 7.5: an account that deletes itself while an open report
+// names it leaves a pending case; a ban turns it into tombstones.
+func TestPendingCase(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, anaPK, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	bd := ben.first(btok)
+	e.friends(ana, ben)
+	c := e.dmChat(ana, ad, ben)
+	now := e.clock.Now()
+	text := []byte(`{"t":"text","text":"bad"}`)
+	h1, s1 := header(ana, ad, ben.account, c.id, now, text)
+	body := reportBody(ben, bd, c.id, 3, "", []ids.ID{ana.account}, []map[string]any{item("chosen", h1, text, s1)}, now)
+	e.want(e.call("POST", "/v1/reports", btok, body), 202, "")
+	id := body["report_id"].(ids.ID)
+	e.passkeyReauth(anaPK, atok)
+	e.want(e.call("POST", "/v1/account/delete", atok, map[string]any{}), 200, "")
+	if n := e.count(`SELECT count(*) FROM pending_cases WHERE account_id = $1 AND handle = 'ana' AND cardinality(tags) = 1`, ana.account); n != 1 {
+		t.Fatal("no pending case")
+	}
+	// The daily job keeps it while an open report names the account.
+	e.run("expire_reports")
+	if e.count(`SELECT count(*) FROM pending_cases`) != 1 {
+		t.Fatal("the job removed a case an open report names")
+	}
+	// A deleted account needs --report; the item still verifies from the
+	// kept list history, and the ban proceeds with the case's tags.
+	if _, err := e.ops("ban", ana.account.String(), "--rule", "3", "--reason", "x"); err == nil {
+		t.Fatal("a deleted account was banned without a report")
+	}
+	out := e.mustOps("reports", "show", id.String())
+	if !strings.Contains(out, "[chosen] deleted account") || !strings.Contains(out, "    bad") {
+		t.Fatalf("%s", out)
+	}
+	e.mustOps("ban", ana.account.String(), "--rule", "3", "--report", id.String())
+	if e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, ana.account) != 1 || e.count(`SELECT count(*) FROM pending_cases`) != 0 ||
+		!e.bucket.Has("banned/"+ana.account.String()+".json") {
+		t.Fatal("the ban of a deleted account is incomplete")
+	}
+	if out = e.mustOps("ban", ana.account.String(), "--rule", "3", "--report", id.String()); !strings.Contains(out, "already banned") {
+		t.Fatal(out)
+	}
+	// A case with no open report goes with the job.
+	e.exec(`INSERT INTO pending_cases (account_id, tags, created_at) VALUES ($1, '{}', $2)`, ids.NewV4(), now)
+	e.run("expire_reports")
+	if e.count(`SELECT count(*) FROM pending_cases`) != 0 {
+		t.Fatal("a case nobody reports stayed")
+	}
+	// Unban works for a deleted account too.
+	e.mustOps("unban", ana.account.String())
+	if e.count(`SELECT count(*) FROM tombstones`) != 0 || e.bucket.Has("banned/"+ana.account.String()+".json") {
+		t.Fatal("unban of a deleted account")
+	}
+}
+
+// Operations 7.3 and 7.4: how the server knows its database, and the
+// restore step.
+func TestRestoreStep(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	bd := ben.first(btok)
+	cat, _, ctok := e.signUp("cat")
+	cat.first(ctok)
+	e.friends(ana, ben, cat)
+	c := e.dmChat(ana, ad, ben)
+	e.registerPush(btok, 0xb0, false)
+	c.say(ana, atok, protocol.NotifyNormal)
+	c.say(ana, atok, protocol.NotifyNormal)
+	ctx := context.Background()
+	host := dbHost(t, e)
+	if e.count(`SELECT count(*) FROM server_state WHERE restore_id IS NULL AND seq_floor = 0`) != 1 {
+		t.Fatal("no server_state row on a new database")
+	}
+	// An ordinary restart changes nothing and serves.
+	e.restart(nil)
+	e.want(e.call("GET", "/v1/queue", btok, nil), 200, "")
+	e.run("tick")
+
+	// Another database host without the runbook's id: the listener stays
+	// closed and readyz says db_changed. PLAIN_DB_MOVED accepts the name.
+	e.exec(`UPDATE server_state SET db_host = 'elsewhere'`)
+	e.restart(nil)
+	if r := e.call("GET", "/v1/queue", btok, nil); r.Status != 503 {
+		t.Fatalf("served a changed database: %d", r.Status)
+	}
+	ready := e.call("GET", "/readyz", "", nil)
+	if ready.Status != 503 || !strings.Contains(mustJSON(ready.Body), "db_changed") {
+		t.Fatalf("readyz %d %v", ready.Status, ready.Body)
+	}
+	e.restart(func(c *config.Config) { c.DBMoved = host })
+	e.want(e.call("GET", "/v1/queue", btok, nil), 200, "")
+
+	// What happened after the restore point, known only to the list: Cat
+	// deleted her account, Ana was banned, and an unban of Ben (the
+	// restored database still has him banned).
+	_ = e.bucket.Put(ctx, "deleted/"+cat.account.String()+".json", []byte(`{"v":1,"account_id":"`+cat.account.String()+`","at":1,"token_hash":"`+b(make([]byte, 32))+`"}`))
+	gone := ids.NewV4()
+	_ = e.bucket.Put(ctx, "deleted/"+gone.String()+".json", []byte(`{"v":1,"account_id":"`+gone.String()+`","at":1,"token_hash":null}`))
+	tag := make([]byte, 32)
+	tag[0] = 9
+	_ = e.bucket.Put(ctx, "banned/"+ana.account.String()+".json", []byte(`{"v":1,"account_id":"`+ana.account.String()+`","at":1700000000000,"rule":4,"handle":"ana","tags":["`+b(tag)+`"]}`))
+	e.exec(`UPDATE accounts SET banned_at = $2, ban_rule = 1 WHERE id = $1`, ben.account, e.clock.Now())
+	e.exec(`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, $2, $3)`, []byte("stale"), ben.account, e.clock.Now())
+	seqBefore := e.count(`SELECT last_seq FROM conversations WHERE id = $1`, c.id)
+
+	// A restore id that is not a UUID, or a database older than 34 days:
+	// refused, nothing served, nothing changed.
+	e.restart(func(c *config.Config) { c.RestoreID = "nope"; c.DBMoved = host })
+	if r := e.call("GET", "/readyz", "", nil); !strings.Contains(mustJSON(r.Body), "restore_failed") {
+		t.Fatalf("%v", r.Body)
+	}
+	rid := ids.NewV4()
+	e.exec(`UPDATE server_state SET tick = $1`, e.clock.Now().Add(-35*24*time.Hour))
+	e.restart(func(c *config.Config) { c.RestoreID = rid.String() })
+	if r := e.call("GET", "/readyz", "", nil); !strings.Contains(mustJSON(r.Body), "restore_too_old") {
+		t.Fatalf("%v", r.Body)
+	}
+	if e.count(`SELECT count(*) FROM sessions`) == 0 || e.count(`SELECT count(*) FROM restores`) != 0 {
+		t.Fatal("a refused restore changed the database")
+	}
+	e.exec(`UPDATE server_state SET tick = $1`, e.clock.Now().Add(-33*24*time.Hour))
+
+	// The restore step.
+	e.restart(func(c *config.Config) { c.RestoreID = rid.String() })
+	if r := e.call("GET", "/readyz", "", nil); r.Status != 200 {
+		t.Fatalf("readyz after the restore step: %d %v", r.Status, r.Body)
+	}
+	// Bans: the objects are the truth.
+	if e.count(`SELECT count(*) FROM accounts WHERE id = $1 AND ban_rule = 4 AND banned_at = $2 AND invite_hold`, ana.account, time.UnixMilli(1700000000000)) != 1 ||
+		e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1 AND tag = $2`, ana.account, tag) != 1 ||
+		e.count(`SELECT count(*) FROM accounts WHERE id = $1 AND banned_at IS NULL`, ben.account) != 1 ||
+		e.count(`SELECT count(*) FROM tombstones`) != 1 {
+		t.Fatal("bans do not equal the list")
+	}
+	// Deletions: no listed id has an account row; every object has its row.
+	if e.count(`SELECT count(*) FROM accounts WHERE id = $1`, cat.account) != 0 ||
+		e.count(`SELECT count(*) FROM deletion_list WHERE account_id = ANY($1)`, []ids.ID{cat.account, gone}) != 2 ||
+		e.count(`SELECT count(*) FROM deletion_list WHERE account_id = $1 AND token_hash = $2`, cat.account, make([]byte, 32)) != 1 {
+		t.Fatal("deletions do not equal the list")
+	}
+	// Everyone is signed out; nothing is delivered; no push token.
+	for _, q := range []string{`sessions`, `auth_challenges`, `idempotency_keys`, `queue_rows`, `device_queues`, `push_jobs`, `push_rows`, `visible`} {
+		if n := e.count(`SELECT count(*) FROM ` + q); n != 0 {
+			t.Fatalf("%d rows left in %s", n, q)
+		}
+	}
+	if e.count(`SELECT count(*) FROM devices WHERE signed_out_at IS NULL OR push_token IS NOT NULL`) != 0 ||
+		e.count(`SELECT count(*) FROM prekeys WHERE retired_at IS NULL`) != 0 {
+		t.Fatal("a device can still receive")
+	}
+	e.want(e.call("GET", "/v1/queue", btok, nil), 401, "session_invalid")
+	// seq is raised: k = 1, the low 40 bits kept; recorded.
+	if got := e.count(`SELECT last_seq FROM conversations WHERE id = $1`, c.id); got != 1<<40+seqBefore {
+		t.Fatalf("last_seq %d, want %d", got, 1<<40+seqBefore)
+	}
+	if e.count(`SELECT count(*) FROM restores WHERE restore_id = $1 AND k = 1`, rid) != 1 ||
+		e.count(`SELECT count(*) FROM server_state WHERE restore_id = $1 AND seq_floor = $2`, rid, int64(1)<<40) != 1 ||
+		!e.bucket.Has("restores/"+rid.String()+".json") {
+		t.Fatal("the restore is not recorded")
+	}
+	// The same id again is an ordinary start; a second restore counts 2.
+	e.restart(func(c *config.Config) { c.RestoreID = rid.String() })
+	if e.count(`SELECT count(*) FROM restores`) != 1 {
+		t.Fatal("the restore step ran twice for one id")
+	}
+	rid2 := ids.NewV4()
+	e.restart(func(c *config.Config) { c.RestoreID = rid2.String() })
+	if got := e.count(`SELECT last_seq FROM conversations WHERE id = $1`, c.id); got != 2<<40+seqBefore {
+		t.Fatalf("last_seq after a second restore: %d", got)
+	}
+	// A conversation created from now on starts at the floor.
+	dan, _, dtok := e.signUp("dan")
+	dd := dan.first(dtok)
+	eve, _, etok := e.signUp("eve")
+	eve.first(etok)
+	conv := protocol.DMConversationID(dan.account, eve.account)
+	cbody, _ := e.signCommit(dd, &protocol.Commit{Conversation: conv, Kind: protocol.KindDM, Op: protocol.OpCreate,
+		ActorAccount: dan.account, Members: members(admin(dan.account), admin(eve.account))})
+	r := e.want(e.call("POST", "/v1/conversations/"+conv.String()+"/commits", dtok, cbody), 200, "")
+	if r.Body["seq"] != float64(2<<40+1) {
+		t.Fatalf("a new conversation's first seq: %v", r.Body["seq"])
+	}
+	_ = bd
+}
+
+// dbHost is the host name in the test database's URL.
+func dbHost(t *testing.T, e *env) string {
+	t.Helper()
+	return e.app.Pool.Config().ConnConfig.Host
+}

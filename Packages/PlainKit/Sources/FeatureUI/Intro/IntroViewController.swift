@@ -24,7 +24,7 @@ public final class IntroViewController: UIViewController {
     public var onUpdateExit: ((UpdateIntroCloseReason) -> Void)?
     /// The Messages step's way into Passport (the app wires it). Nil: the step says Messages
     /// can't be reached.
-    public var passportEntry: PassportEntry?
+    public var passportSignIn: PassportSignIn?
 
     private let model: IntroModel
     private let dawn = DawnView()
@@ -579,17 +579,17 @@ public final class IntroViewController: UIViewController {
 
     /// A trip into Passport from the Messages step. Its callbacks carry the step's generation:
     /// once the step is left they draw nothing.
-    private func enterPassport(_ method: PassportEntryMethod, generation: Int) {
-        guard let passportEntry else {
+    private func enterPassport(_ method: PassportSignInMethod, generation: Int) {
+        guard let passportSignIn else {
             model.passportEnded(.offer(line: messagesUnreachableLine), generation: generation)
             return
         }
-        let request = PassportEntryRequest(
+        let request = PassportSignInRequest(
             method: method, presenter: self, music: music,
             isCurrent: { [weak self] in self?.model.slideGeneration == generation },
             complete: { [weak self] outcome in self?.model.passportEnded(outcome, generation: generation) }
         )
-        passportEntry(request)
+        passportSignIn(request)
     }
 
     /// Fades the intro away over the browser (whose keyboard is rising), then calls `completion`.

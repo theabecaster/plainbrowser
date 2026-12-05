@@ -259,7 +259,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// takes focus and the keyboard rises) while the intro dissolves off the top.
     private func showIntro(in windowScene: UIWindowScene) {
         let intro = IntroViewController(aiAvailability: OnDeviceAI.availabilityCheck())
-        intro.passportEntry = passportEntry
+        intro.passportSignIn = passportSignIn
         showedIntro = true
         let window = UIWindow(windowScene: windowScene)
         window.windowLevel = .normal + 1

@@ -77,7 +77,7 @@ final class IntroModel {
     // MARK: Messages (IntroMessagesStep)
 
     /// The trip into Passport that is out, by the button that started it.
-    private(set) var messagesPending: PassportEntryMethod?
+    private(set) var messagesPending: PassportSignInMethod?
     /// The last trip's failure, under the buttons.
     private(set) var messagesLine: String?
     /// Bumped whenever a step is left and at the end: a callback from a step that was left draws
@@ -85,7 +85,7 @@ final class IntroModel {
     private(set) var slideGeneration = 0
     /// A button asked for Passport; the view controller makes the trip (it holds the entry, the
     /// anchor and the music) and reports back through `passportEnded`.
-    @ObservationIgnored var onPassport: ((PassportEntryMethod, Int) -> Void)?
+    @ObservationIgnored var onPassport: ((PassportSignInMethod, Int) -> Void)?
     /// Back to the offer from Passport: the music returns to the step's own cue.
     @ObservationIgnored var onOfferAgain: (() -> Void)?
 
@@ -201,7 +201,7 @@ final class IntroModel {
     // MARK: Messages
 
     /// Continue with Apple or Use a Passkey: one trip at a time.
-    func startPassport(_ method: PassportEntryMethod) {
+    func startPassport(_ method: PassportSignInMethod) {
         guard step == .messages, messagesPending == nil, !didFinish else { return }
         Signposts.signposter.emitEvent(Signposts.introMessagesAction, "\(method.rawValue, privacy: .public)")
         messagesPending = method
@@ -210,7 +210,7 @@ final class IntroModel {
     }
 
     /// The trip ended. A step that was left in the meantime takes nothing from it.
-    func passportEnded(_ outcome: PassportEntryOutcome, generation: Int) {
+    func passportEnded(_ outcome: PassportSignInOutcome, generation: Int) {
         guard generation == slideGeneration, step == .messages, !didFinish else { return }
         messagesPending = nil
         switch outcome {

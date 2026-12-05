@@ -11,7 +11,7 @@ extension SceneDelegate: UpdateIntroHost {
     /// Passport's entry for the intro's Messages step, onboarding's and the update intro's.
     /// Nil until Passport (lane msg-passport) is wired here: the step then says Messages can't
     /// be reached.
-    var passportEntry: PassportEntry? { nil }
+    var passportSignIn: PassportSignIn? { nil }
 
     /// Before the first frame, from values in memory (§3.2): when an update intro might show, the
     /// browser takes a second keyboard hold, which stays until the attempt ends.
@@ -62,7 +62,7 @@ extension SceneDelegate: UpdateIntroHost {
     func presentUpdateIntro(_ intro: UpdateIntro, generation: Int) {
         guard let windowScene = window?.windowScene else { return }
         let controller = IntroViewController(update: intro, slides: UpdateIntros.presentedSlides(of: intro))
-        controller.passportEntry = passportEntry
+        controller.passportSignIn = passportSignIn
         controller.onUpdateExit = { reason in UpdateIntroAttempt.shared.close(reason, generation: generation) }
         let introWindow = UIWindow(windowScene: windowScene)
         introWindow.windowLevel = .normal + 1

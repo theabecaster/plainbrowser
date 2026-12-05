@@ -8,15 +8,15 @@ import UIKit
 // The intro's Messages step (docs/research/messages-placement.md §7): onboarding's, and the
 // first update intro's one slide (docs/research/messages-update-intro.md §2). The offer only:
 // sign-in, the handle and the print are Passport's (lane msg-passport), reached through
-// `PassportEntry`, which the app wires up.
+// `PassportSignIn`, which the app wires up.
 
 /// The way into Passport the step's buttons take.
-public nonisolated enum PassportEntryMethod: String, Sendable {
+public nonisolated enum PassportSignInMethod: String, Sendable {
     case apple, passkey
 }
 
 /// How a trip into Passport from the step ended.
-public nonisolated enum PassportEntryOutcome: Sendable, Equatable {
+public nonisolated enum PassportSignInOutcome: Sendable, Equatable {
     /// Signed in or up, through the handle and the print where Passport shows them: the step is
     /// done (onboarding goes on; an update intro ends with Done's resolve).
     case finished
@@ -31,8 +31,8 @@ public nonisolated enum PassportEntryOutcome: Sendable, Equatable {
 
 /// One trip into Passport, from the step.
 @MainActor
-public struct PassportEntryRequest {
-    public let method: PassportEntryMethod
+public struct PassportSignInRequest {
+    public let method: PassportSignInMethod
     /// The intro's controller: the anchor for Apple's sheet and Passport's own screens. It lives
     /// in the intro's window, which survives a fold.
     public let presenter: UIViewController
@@ -43,11 +43,11 @@ public struct PassportEntryRequest {
     /// in flight is kept (a session a late sign-in made is stored; the chip resumes it).
     public let isCurrent: () -> Bool
     /// Call once, when the trip ends. Ignored once `isCurrent` is false.
-    public let complete: (PassportEntryOutcome) -> Void
+    public let complete: (PassportSignInOutcome) -> Void
 }
 
-/// Passport's entry point, set by the app on the intro (`IntroViewController.passportEntry`).
-public typealias PassportEntry = @MainActor (PassportEntryRequest) -> Void
+/// Passport's entry point, set by the app on the intro (`IntroViewController.passportSignIn`).
+public typealias PassportSignIn = @MainActor (PassportSignInRequest) -> Void
 
 /// What the step says when no entry was wired (a build without Passport).
 let messagesUnreachableLine = "Messages can't be reached right now."
@@ -184,7 +184,7 @@ struct MessagesButtons: View {
         .animation(reduceMotion ? IntroMotion.crossfade : Motion.quick, value: model.messagesPending)
     }
 
-    private func label(_ title: String, symbol: String, method: PassportEntryMethod, color: Color) -> some View {
+    private func label(_ title: String, symbol: String, method: PassportSignInMethod, color: Color) -> some View {
         ZStack {
             Label(title, systemImage: symbol)
                 .font(.headline)

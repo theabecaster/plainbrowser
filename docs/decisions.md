@@ -7530,7 +7530,7 @@ instance, `messages-2026-12`). Decisions taken building it:
   search opening, no sheet or gallery up (`BrowserViewController.isInUntouchedLaunchSearch`).
   Typing, a link, closing the field and a navigation each change one of these, so no counter is
   threaded through the browser.
-- **Passport is a seam.** The step's buttons call `PassportEntry` (set by the app on the intro),
+- **Passport is a seam.** The step's buttons call `PassportSignIn` (set by the app on the intro; named apart from msg-passport's `PassportEntry` rows),
   which owns Apple's sheet, the passkey, the handle and the print, and reports `finished`,
   `offer(line:)`, `notNow` or `banned`. Callbacks after the step was left draw nothing (the slide
   generation). Unwired, a button says "Messages can't be reached right now."

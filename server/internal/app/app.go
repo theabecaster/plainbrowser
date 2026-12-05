@@ -3,8 +3,10 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -154,7 +156,7 @@ func (a *App) serve(ln net.Listener, h http.Handler) {
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    16 << 10,
-		ErrorLog:          slog.NewLogLogger(a.deps.Log.Handler(), slog.LevelWarn),
+		ErrorLog:          log.New(transportLog{a.deps.Log}, "", 0),
 	}
 	a.servers = append(a.servers, srv)
 	a.bg.Add(1)
@@ -213,4 +215,30 @@ func Run(ctx context.Context, cfg config.Config, deps Deps) error {
 	sctx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownGrace)
 	defer cancel()
 	return a.Close(sctx)
+}
+
+// transportLog receives net/http's own diagnostics. Their text carries peer
+// addresses and request fragments, which the logs must never hold
+// (operations 9.4), so only a fixed class is logged.
+type transportLog struct{ log *slog.Logger }
+
+var transportClasses = []struct{ marker, class string }{
+	{"TLS handshake", "tls_handshake"},
+	{"http2:", "http2"},
+	{"panic serving", "panic"},
+	{"superfluous response.WriteHeader", "superfluous_write_header"},
+	{"Accept error", "accept"},
+	{"URL query contains semicolon", "query_semicolon"},
+}
+
+func (t transportLog) Write(p []byte) (int, error) {
+	class := "other"
+	for _, c := range transportClasses {
+		if bytes.Contains(p, []byte(c.marker)) {
+			class = c.class
+			break
+		}
+	}
+	t.log.Warn("transport", slog.String("kind", class))
+	return len(p), nil
 }

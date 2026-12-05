@@ -64,7 +64,14 @@ func scrub(err error) error {
 // ErrRetriesExhausted is returned by Tx after the third failed retry of a
 // deadlock or serialization failure. The API answers it with 503
 // unavailable (wire §5, "Locks").
-var ErrRetriesExhausted = errors.New("db: transaction retries exhausted")
+var ErrRetriesExhausted error = retriesExhausted{}
+
+type retriesExhausted struct{}
+
+func (retriesExhausted) Error() string { return "db: transaction retries exhausted" }
+
+// Unavailable marks the error as a 503 for the wire layer.
+func (retriesExhausted) Unavailable() bool { return true }
 
 // MaxRetries is how many times an aborted transaction is run again.
 const MaxRetries = 3
@@ -96,13 +103,13 @@ func runTx(ctx context.Context, pool *pgxpool.Pool, opts pgx.TxOptions, fn func(
 	if err != nil {
 		return err
 	}
+	// Always roll back: after a commit it is a no-op, and it returns the
+	// connection when fn fails or panics. The caller's context may be done,
+	// so the rollback gets its own bounded one.
 	defer func() {
-		if err != nil {
-			// The caller's context may be done; roll back regardless.
-			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			_ = tx.Rollback(rctx)
-			cancel()
-		}
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		_ = tx.Rollback(rctx)
+		cancel()
 	}()
 	if err = fn(tx); err != nil {
 		return err

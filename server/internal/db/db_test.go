@@ -254,3 +254,40 @@ func TestOpenErrorHidesURL(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// A panic inside the callback must still return the connection: a pool of
+// one would hang on the next use otherwise.
+func TestTxPanicReleasesConnection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := db.Open(ctx, testpg.URL(t), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	for i := 0; i < 5; i++ {
+		func() {
+			defer func() { _ = recover() }()
+			_ = db.Tx(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(ctx, `SELECT 1`); err != nil {
+					t.Fatal(err)
+				}
+				panic("boom")
+			})
+		}()
+	}
+	if st := pool.Stat(); st.AcquiredConns() != 0 {
+		t.Fatalf("%d connections leaked", st.AcquiredConns())
+	}
+	var one int
+	if err := pool.QueryRow(ctx, `SELECT 1`).Scan(&one); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRetriesExhaustedIsUnavailable(t *testing.T) {
+	var u interface{ Unavailable() bool }
+	if !errors.As(db.ErrRetriesExhausted, &u) || !u.Unavailable() {
+		t.Fatal("not marked unavailable")
+	}
+}

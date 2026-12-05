@@ -23,6 +23,8 @@ func TestCheckJSON(t *testing.T) {
 		`99999999999999999999`, `{"a":"\ud800"}`, `{"a":"\udc00\ud800"}`, `{"a":"\ud800x"}`,
 		"{\"a\":\"\xff\"}", `{"a":01}`, `{a:1}`, `{"a":1,}`, `[1,]`, `nul`, `{"a"}`, `["a":1]`,
 		strings.Repeat("[", 33) + strings.Repeat("]", 33),
+		// Noncharacters, raw and escaped, in names and values (RFC 7493 §2.1).
+		`{"x":"\uffff"}`, `{"\ufdd0":1}`, `{"x":"\ud83f\udffe"}`, "{\"x\":\"\uFFFE\"}", `["\ufdef"]`,
 	}
 	for _, s := range bad {
 		if err := CheckJSON([]byte(s)); err == nil {
@@ -58,6 +60,16 @@ func TestDecodeJSONIgnoresUnknownMembers(t *testing.T) {
 	}
 	if err := DecodeJSON([]byte(`{"a":1,"a":1}`), &v); err != ErrMalformed {
 		t.Fatalf("duplicate: %v", err)
+	}
+	// Names match exactly: "A" is an unknown member, whatever the order.
+	for _, body := range []string{`{"a":1,"A":2}`, `{"A":2,"a":1}`} {
+		if err := DecodeJSON([]byte(body), &v); err != nil || v.A != 1 {
+			t.Fatalf("%s: %v %+v", body, err, v)
+		}
+	}
+	v.A = 7
+	if err := DecodeJSON([]byte(`{"A":2}`), &v); err != nil || v.A != 7 {
+		t.Fatalf("a case-different member set the field: %v %+v", err, v)
 	}
 }
 

@@ -70,6 +70,11 @@ func AsError(err error) *Error {
 	if errors.As(err, &e) {
 		return e
 	}
+	// A transaction that kept deadlocking is 503 unavailable (wire §5).
+	var u interface{ Unavailable() bool }
+	if errors.As(err, &u) && u.Unavailable() {
+		return ErrUnavailable
+	}
 	return ErrInternal
 }
 

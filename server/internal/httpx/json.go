@@ -3,6 +3,7 @@ package httpx
 import (
 	"bytes"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
 	"math"
@@ -70,7 +71,7 @@ func CheckJSON(data []byte, allowFraction ...string) error {
 				continue
 			}
 			name, ok := tok.(string)
-			if !ok {
+			if !ok || hasNoncharacter(name) {
 				return errJSON
 			}
 			if _, dup := top.keys[name]; dup {
@@ -102,6 +103,10 @@ func CheckJSON(data []byte, allowFraction ...string) error {
 			default:
 				return errJSON
 			}
+		case string:
+			if hasNoncharacter(v) {
+				return errJSON
+			}
 		case json.Number:
 			name := ""
 			if top != nil && top.object {
@@ -117,6 +122,18 @@ func CheckJSON(data []byte, allowFraction ...string) error {
 		return errJSON
 	}
 	return nil
+}
+
+// hasNoncharacter reports a Unicode noncharacter, which I-JSON forbids in
+// names and string values (RFC 7493 §2.1): U+FDD0 to U+FDEF and every code
+// point ending in FFFE or FFFF.
+func hasNoncharacter(s string) bool {
+	for _, r := range s {
+		if (r >= 0xFDD0 && r <= 0xFDEF) || r&0xFFFE == 0xFFFE {
+			return true
+		}
+	}
+	return false
 }
 
 // surrogatesOK reports that every \uD800..\uDFFF escape is part of a
@@ -193,13 +210,15 @@ func numberOK(s, member string, allowFraction []string) bool {
 	return n <= MaxSafeInt
 }
 
-// DecodeJSON checks data with CheckJSON, then decodes it into v. Unknown
-// members are ignored (wire §3). Any failure is ErrMalformed.
+// DecodeJSON checks data with CheckJSON, then decodes it into v. Member
+// names match struct fields exactly (case-sensitive), so an unknown member
+// that differs only by case is ignored like any other unknown member (wire
+// §3). Any failure is ErrMalformed.
 func DecodeJSON(data []byte, v any, allowFraction ...string) error {
 	if err := CheckJSON(data, allowFraction...); err != nil {
 		return ErrMalformed
 	}
-	if err := json.Unmarshal(data, v); err != nil {
+	if err := jsonv2.Unmarshal(data, v); err != nil {
 		return ErrMalformed
 	}
 	return nil

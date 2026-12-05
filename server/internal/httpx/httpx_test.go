@@ -227,3 +227,60 @@ func TestStatsWindow(t *testing.T) {
 		t.Fatalf("stale buckets counted: %d", total)
 	}
 }
+
+func TestStatsKeepsTenFullMinutes(t *testing.T) {
+	s := &Stats{}
+	at := time.Date(2026, 12, 4, 12, 0, 59, 0, time.UTC)
+	for i := 0; i < 100; i++ {
+		s.Record(at, 500)
+	}
+	// Nine minutes and one second later the failures are still in the window.
+	if total, failed := s.Last10Min(time.Date(2026, 12, 4, 12, 10, 0, 0, time.UTC)); total != 100 || failed != 100 {
+		t.Fatalf("dropped early: %d %d", total, failed)
+	}
+	if total, _ := s.Last10Min(time.Date(2026, 12, 4, 12, 11, 0, 0, time.UTC)); total != 0 {
+		t.Fatalf("kept too long: %d", total)
+	}
+}
+
+type unavailableErr struct{}
+
+func (unavailableErr) Error() string     { return "retries exhausted" }
+func (unavailableErr) Unavailable() bool { return true }
+
+func TestUnavailableErrorsAre503(t *testing.T) {
+	rec := httptest.NewRecorder()
+	WriteError(rec, httptest.NewRequest("GET", "/", nil), fmt.Errorf("wrapped: %w", unavailableErr{}))
+	if rec.Code != 503 || !strings.Contains(rec.Body.String(), `"error":"unavailable"`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+// A panic after the headers went out cannot become a 500 body: the stream
+// is aborted, and the request counts as failed.
+func TestPanicAfterHeadersAborts(t *testing.T) {
+	var buf bytes.Buffer
+	stats := &Stats{}
+	mw := &Middleware{Log: slog.New(slog.NewJSONHandler(&buf, nil)), Now: time.Now, Stats: stats}
+	srv := httptest.NewServer(mw.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte("partial"))
+		panic("late")
+	})))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL)
+	if err == nil {
+		_, err = io.ReadAll(resp.Body)
+		resp.Body.Close()
+	}
+	if err == nil {
+		t.Fatal("the cut-off body read as a whole answer")
+	}
+	if total, failed := stats.Last10Min(time.Now()); total != 1 || failed != 1 {
+		t.Fatalf("stats %d %d", total, failed)
+	}
+	if !strings.Contains(buf.String(), `"status":500`) {
+		t.Fatalf("log: %s", buf.String())
+	}
+}

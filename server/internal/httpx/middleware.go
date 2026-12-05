@@ -96,8 +96,10 @@ func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 // Stats counts API answers for the readiness check "errors" (operations
 // 9.2): over 5 % of at least 100 requests in the last 10 minutes were 5xx.
 type Stats struct {
-	mu      sync.Mutex
-	buckets [10]statBucket // one per minute
+	mu sync.Mutex
+	// One bucket per clock minute. Eleven of them cover at least the last
+	// ten minutes whatever the second, so no error leaves the window early.
+	buckets [11]statBucket
 }
 
 type statBucket struct {
@@ -121,7 +123,8 @@ func (s *Stats) Record(now time.Time, status int) {
 	s.mu.Unlock()
 }
 
-// Last10Min returns the request and 5xx counts of the last 10 minutes.
+// Last10Min returns the request and 5xx counts of the last 10 minutes (the
+// current clock minute and the ten before it).
 func (s *Stats) Last10Min(now time.Time) (total, failed int) {
 	m := now.Unix() / 60
 	s.mu.Lock()
@@ -155,18 +158,23 @@ func (m *Middleware) Wrap(next http.Handler) http.Handler {
 		sw := &statusWriter{ResponseWriter: w}
 		sw.Header().Set("Plain-Request-Id", st.id)
 		defer func() {
-			if p := recover(); p != nil {
-				if p == http.ErrAbortHandler {
-					panic(p)
-				}
+			p := recover()
+			recovered := p
+			if p != nil && p != http.ErrAbortHandler {
 				st.code = "internal"
 				if sw.status == 0 {
 					WriteError(sw, r, ErrInternal)
+					p = nil
+				} else {
+					// Headers are out: the answer cannot become a 500. Count
+					// it as one and abort the connection or stream below, so
+					// the client never takes a cut-off body for a whole one.
+					sw.status = http.StatusInternalServerError
 				}
 				// The panic value may hold request data: log its type only.
 				m.Log.LogAttrs(r.Context(), slog.LevelError, "panic",
 					slog.String("request_id", st.id), slog.String("route", route(r)),
-					slog.String("kind", typeName(p)))
+					slog.String("kind", typeName(recovered)))
 			}
 			status := sw.status
 			if status == 0 {
@@ -194,6 +202,9 @@ func (m *Middleware) Wrap(next http.Handler) http.Handler {
 				attrs = append(attrs, slog.String("cause", typeName(st.cause)))
 			}
 			m.Log.LogAttrs(r.Context(), level, "request", attrs...)
+			if p != nil {
+				panic(http.ErrAbortHandler)
+			}
 		}()
 		next.ServeHTTP(sw, r)
 	})

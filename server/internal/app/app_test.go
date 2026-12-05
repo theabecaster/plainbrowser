@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -197,4 +198,43 @@ func TestRunStopsOnContext(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not stop")
 	}
+}
+
+// net/http's own diagnostics quote peer addresses; the log keeps a class
+// only (operations 9.4).
+func TestTransportDiagnosticsAreSanitized(t *testing.T) {
+	var logs syncBuffer
+	a := start(t, testConfig(t), &logs)
+	// A cleartext HTTP/2 preface followed by garbage: an http2 protocol error.
+	for i := 0; i < 3; i++ {
+		conn, err := net.Dial("tcp", a.Addr())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = conn.Write([]byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + strings.Repeat("\xff", 64)))
+		_, _ = io.ReadAll(conn)
+		local := conn.LocalAddr().String()
+		_ = conn.Close()
+		time.Sleep(50 * time.Millisecond)
+		if strings.Contains(logs.String(), local) || strings.Contains(logs.String(), "127.0.0.1") {
+			t.Fatalf("log holds an address:\n%s", logs.String())
+		}
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }

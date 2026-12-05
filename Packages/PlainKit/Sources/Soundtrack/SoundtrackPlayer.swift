@@ -118,8 +118,8 @@ actor SoundtrackPlayer {
     private var nextOneShot = 0
     private var audibility = SoundtrackAudibility.off
     #if os(iOS)
-    /// The category Plain last set, if it set one.
-    private var ourCategory: AVAudioSession.Category?
+    /// The category and options Plain last set, if it set them.
+    private var ours: (category: AVAudioSession.Category, options: AVAudioSession.CategoryOptions)?
     #endif
     private var observers: [any NSObjectProtocol] = []
 
@@ -477,12 +477,13 @@ actor SoundtrackPlayer {
         let session = AVAudioSession.sharedInstance()
         let category: AVAudioSession.Category = music == .on ? .playback : .ambient
         let options: AVAudioSession.CategoryOptions = music == .on ? [.mixWithOthers] : []
-        if let ourCategory, session.category != ourCategory { throw HandedOver() }
+        // Category and options together: a page's `.playback` is not Plain's mixed one.
+        if let ours, session.category != ours.category || session.categoryOptions != ours.options { throw HandedOver() }
         if session.category == .playAndRecord || session.category == .record { throw HandedOver() }
         if session.category != category || session.categoryOptions != options {
             try session.setCategory(category, mode: .default, options: options)
         }
-        ourCategory = category
+        ours = (category, options)
         #endif
     }
 

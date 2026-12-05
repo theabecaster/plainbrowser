@@ -82,7 +82,16 @@ public enum SoundtrackStopReason: String, Sendable {
 struct SoundtrackRules: Sendable {
     /// What runs: nothing, the clock alone (followers such as haptics may still play), or the
     /// clock with sound.
-    enum Mode: Sendable, Equatable { case none, clock, audio }
+    enum Mode: Sendable, Equatable {
+        case none, clock, audio
+        var rank: Int {
+            switch self {
+            case .none: 0
+            case .clock: 1
+            case .audio: 2
+            }
+        }
+    }
 
     enum Phase: Sendable, Equatable {
         case idle
@@ -165,20 +174,24 @@ struct SoundtrackRules: Sendable {
         if c.otherAudio { return .silent(.otherAudio) }
         if c.interrupted { return .silent(.interrupted) }
         if !c.foreground || !c.active { return .silent(.inactive) }
-        if c.music == .off { return .silent(.muted) }
-        if c.voiceOver, c.music != .on { return .silent(.voiceOver) }
+        if c.voiceOver, c.music == .automatic { return .silent(.voiceOver) }
         if c.failed { return .silent(.failed) }
         if c.routeLost { return .silent(.routeLost) }
+        // After the reasons that hold for the run, so the glyph hides when nothing it says can
+        // be heard.
+        if c.music == .off { return .silent(.muted) }
+        if c.voiceOver, c.music != .on { return .silent(.voiceOver) }
         return mode == .audio ? .playing : .silent(.inactive)
     }
 
     private var wanted: Mode {
         let c = conditions
         if !c.foreground || c.interrupted || c.otherAudio || c.pageAudio { return .none }
-        if (c.voiceOver && c.music != .on) || c.failed || c.routeLost { return .clock }
+        if c.failed || c.routeLost { return .clock }
         // Off: no sound to make. A run that has its sound keeps it, faded to nothing, so the
-        // clock (and the haptic music on it) runs on unbroken.
+        // clock (and the haptic music on it) runs on unbroken (under VoiceOver too).
         if c.music == .off { return mode == .audio ? .audio : .clock }
+        if c.voiceOver, c.music != .on { return .clock }
         return .audio
     }
 
@@ -319,8 +332,10 @@ struct SoundtrackRules: Sendable {
         case .live:
             return reconcile()
         case .ending:
-            // An ending does not restart or change its kind: it rings on, ducks, or goes.
-            if wanted != mode { return stopAll(stopReason) }
+            // An ending does not restart or change its kind: it rings on, ducks, or goes. It goes
+            // only when the conditions want less than it has (never for more: the glyph turned
+            // on over a clock-only ending lets it ring out as it is).
+            if wanted.rank < mode.rank { return stopAll(stopReason) }
             return duckIfNeeded()
         }
     }

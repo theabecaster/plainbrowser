@@ -316,5 +316,31 @@ import Testing
         _ = rules.handle(.end(run: 1, .resolve))
         #expect(rules.handle(.music(.off)) == [.music(.off)])
         #expect(rules.phase == .ending(run: 1))
+        // A clock-only ending with the glyph turned on rings out as it is, also past the next
+        // change of conditions.
+        var clock = SoundtrackRules()
+        _ = clock.handle(.music(.off))
+        _ = clock.handle(.begin(run: 1, cue: .splash, otherAudio: false, pageAudio: false))
+        _ = clock.handle(.end(run: 1, .resolve))
+        #expect(clock.handle(.music(.on)) == [])
+        _ = clock.handle(.active(false))
+        #expect(!clock.handle(.active(true)).contains { if case .stop = $0 { true } else { false } })
+        #expect(clock.phase == .ending(run: 1))
+    }
+
+    @Test func offUnderVoiceOverKeepsTheClock() {
+        var (rules, _) = live()
+        _ = rules.handle(.music(.on))
+        _ = rules.handle(.voiceOver(true))
+        #expect(rules.mode == .audio)
+        #expect(rules.handle(.music(.off)) == [.music(.off)])
+        #expect(rules.mode == .audio && rules.generation == 1)
+    }
+
+    @Test func soundGoneForTheRunIsNotMaskedByOff() {
+        var (rules, _) = live()
+        _ = rules.handle(.music(.off))
+        _ = rules.handle(.routeLost)
+        #expect(rules.audibility == .silent(.routeLost))
     }
 }

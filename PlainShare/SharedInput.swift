@@ -3,6 +3,7 @@ import Messages
 import UniformTypeIdentifiers
 
 /// What the host app shared: one link (with the page's title when the host gave one) or text.
+@MainActor
 enum SharedInput {
     static func read(_ items: [Any]) async -> HandoffRecord.Content {
         var content = HandoffRecord.Content(url: nil, text: nil)

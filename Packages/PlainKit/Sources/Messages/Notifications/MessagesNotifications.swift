@@ -1,4 +1,5 @@
 #if os(iOS)
+import BrowserCore
 import Foundation
 import MessagesCore
 import Observation
@@ -25,7 +26,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private var importing = false
     private let registerForRemote: @MainActor () -> Void
     private let open: @MainActor (_ conversationID: String) -> Void
-    private let center = UNUserNotificationCenter.current()
+    private var center: UNUserNotificationCenter { .current() }
     private var token: Data?
     private var registeredFor: String?
     private var asked = false
@@ -46,6 +47,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             service: service, secrets: secrets, environment: environment, registerForRemote: registerForRemote, open: open
         )
         current = n
+        // An isolated test run never asks for permission, registers a token, or touches the
+        // owner's badge and delivered notifications.
+        guard !TestIsolation.isActive else { return n }
         n.center.delegate = n
         n.center.setNotificationCategories([category])
         n.token = earlyToken

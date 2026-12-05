@@ -852,3 +852,43 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
     open (first run, iPhone) the search sheet took the tap from Private Tab, Reopen Closed Tab and
     Archived Tabs, and private tabs could not be reached from the start screen → a touch on a
     control (or the spinnable mark) is the control's; only the start screen's paper opens search.
+
+## Messages: notifications and sharing (2026-12-05, msg-push lane)
+
+Rules: `docs/research/messages-notifications.md` (rows, sound, wording) and
+`docs/research/messages-placement.md` §4 (the share sheet). Decisions: `docs/decisions.md`,
+"Messages: extensions" and "Messages: push environments".
+
+### Notifications
+
+| What | When | Why |
+|---|---|---|
+| The permission prompt | Once, when Messages becomes ready (signed in, with a handle). Never at launch, never again after an answer | Asked where it means something; a No is changed in Settings, not nagged. |
+| A notification | Only while Plain is not active. Active: no banner, row or sound, for every push | The conversation or the Messages caption shows it. |
+| Rows per conversation | At most two: messages, and mentions and replies to you. Each is replaced in place and grouped under the conversation | One row says the latest; a burst is not a pile. |
+| Title, text, avatar | The sender's name and picture (a group: its name, "Ana: …"), the message; "4 new", "2 mentions", "Ana and 3 more · 9 new" below when more wait | Who and what, as the conversation would show. |
+| "New message" | The push could not be opened or checked (keys or snapshot missing, a sender not trusted, a blocked sender), and under hidden previews | Never a name or text Plain cannot vouch for. |
+| Sound and screen | As the server chose, or quieter: a reaction, an unverified mention and a muted conversation never sound or light the screen. A muted group still alerts for a mention of you or a reply to you | Mute means quiet; a mention is about you. |
+| Reply (the notification's one action) | On every message notification. Text field with Send; sends as the composer does | Answer without opening Plain. Nothing else earns a place there. |
+| Tap | Opens that conversation | — |
+| Rows and the badge | A conversation with nothing unread loses its rows; the badge is the unread count; signed out, both are cleared | They stay true to what is unread. |
+
+Signposts: `messages.notification.reply` (interval), `messages.notification.open` (event).
+
+### The share sheet ("Plain" in another app's share sheet)
+
+| Control | Rule | Why |
+|---|---|---|
+| Cancel | Always, pinned in the header; gone once the outcome shows | The way out never scrolls away. |
+| Send | Only with something to send and a conversation to send it to; dimmed until one is picked. Its title is the outcome: "Send", "Send to Ana", "Send to 2" (VoiceOver: "Send separately to Ana and Leo") | A button that says what it will do. |
+| The link (or text) | Always, first: its title and site | What is being sent. |
+| "Add a message…" | With the picker | A note with a link is optional. |
+| Search | With the picker; filters by name and handle | Past a screenful of conversations. |
+| A conversation row | Accepted conversations, most recent first: avatar, name, "@handle" or "4 people", and a circle that fills when picked. A tap picks or unpicks; several picks are separate sends | Picked state on the row itself. |
+| "No conversations yet. Start one in Plain." | Signed in with no conversation; no Send, no picker | One sentence, no dead control. |
+| "Plain can send links and text." | The shared item holds neither | — |
+| "Sign in to Messages in Plain first." + Save for Later | Signed out. Save for Later only with something to save | An extension cannot open Plain; the item is kept 7 days and offered once after sign-in. |
+| The outcome | A filled check and "Sends when you open Plain" (or "Saved for later"), alone, for 0.9 s, then the sheet closes | It never promises a delivery time. |
+
+Signposts: `messages.share.open`, `messages.share.send` (intervals).
+

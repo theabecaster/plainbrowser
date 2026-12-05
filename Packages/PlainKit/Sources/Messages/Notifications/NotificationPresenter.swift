@@ -1,4 +1,5 @@
 #if os(iOS)
+import BrowserCore
 import Foundation
 import Intents
 import MessagesCore
@@ -132,7 +133,8 @@ public enum NotificationPresenter {
         }
         let interaction = INInteraction(intent: intent, response: nil)
         interaction.direction = .incoming
-        try? await interaction.donate()
+        // Never from a test run: a donation reaches the owner's Siri suggestions and share sheet.
+        if !TestIsolation.isActive { try? await interaction.donate() }
         // Without the communication capability `updating` throws: the row then shows the plan's
         // own title and text, which say the same without the avatar.
         return (try? c.updating(from: intent)) ?? c

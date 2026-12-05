@@ -142,14 +142,18 @@ public final class MessagesSafety {
 
     /// The Blocked list, to push in the Passport's navigation.
     public func blockedPeopleViewController() -> UIViewController {
-        let controller = UIHostingController(rootView: BlockedPeopleView(model: BlockedPeopleModel(engine: engine)))
+        let model = BlockedPeopleModel(engine: engine)
+        model.onBanned = { [weak self] rule in self?.onBanned(rule) }
+        let controller = UIHostingController(rootView: BlockedPeopleView(model: model))
         controller.view.accessibilityIdentifier = "blockedPeople"
         return controller
     }
 
     /// The model for `MessagesPrivacyRows` (Notifications, Read Receipts, Blocked).
     public func privacyModel() -> MessagesPrivacyModel {
-        MessagesPrivacyModel(engine: engine, notifications: { await MessagesPrivacyModel.systemNotifications() })
+        let model = MessagesPrivacyModel(engine: engine, notifications: { await MessagesPrivacyModel.systemNotifications() })
+        model.onBanned = { [weak self] rule in self?.onBanned(rule) }
+        return model
     }
 
     // MARK: Ban

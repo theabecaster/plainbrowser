@@ -49,17 +49,22 @@ nonisolated public struct ReportCandidate: Identifiable, Hashable, Sendable {
     public let id: String
     public let senderID: String
     public let sentAt: Date
+    /// The report items it becomes: its envelope and one per applied edit (protocol §12).
+    public let items: Int
 
-    public init(id: String, senderID: String, sentAt: Date) {
+    public init(id: String, senderID: String, sentAt: Date, items: Int = 1) {
         self.id = id
         self.senderID = senderID
         self.sentAt = sentAt
+        self.items = max(1, items)
     }
 }
 
-/// Which messages a report sends (moderation §5.1): the reporter's chosen ones (1 to 10, from at
-/// most 5 people), and up to 20 around each as context (10 before, 10 after), at most 40 in all.
-/// Shown in full before Send, so the reporter sees exactly what goes.
+/// Which messages a report sends (moderation §5.1): the reporter's chosen ones, and up to 20 around
+/// each as context (10 before, 10 after). Counted in items, as the server counts them: an edited
+/// message is its envelope plus one per edit. At most 10 chosen items from at most 5 people, 40
+/// context items, so at most 50 in all. Shown in full before Send, so the reporter sees exactly
+/// what goes.
 nonisolated public struct ReportSelection: Equatable, Sendable {
     /// Oldest first.
     public let candidates: [ReportCandidate]
@@ -83,7 +88,7 @@ nonisolated public struct ReportSelection: Equatable, Sendable {
             return nil
         }
         guard let candidate = candidates.first(where: { $0.id == id }) else { return .notReportable }
-        guard chosen.count < FixedChoices.messagesReportChosenMax else { return .tooManyMessages }
+        guard chosenItems + candidate.items <= FixedChoices.messagesReportChosenMax else { return .tooManyMessages }
         let people = Set(reportedAccountIDs).union([candidate.senderID])
         guard people.count <= FixedChoices.messagesReportAccountsMax else { return .tooManyPeople }
         chosen.append(id)
@@ -94,6 +99,8 @@ nonisolated public struct ReportSelection: Equatable, Sendable {
 
     public func isChosen(_ id: String) -> Bool { chosen.contains(id) }
 
+    private var chosenItems: Int { chosen.reduce(0) { sum, id in sum + (candidates.first { $0.id == id }?.items ?? 1) } }
+
     /// The senders of the chosen messages, sorted (the manifest's order) and unique.
     public var reportedAccountIDs: [String] {
         let ids = Set(chosen.compactMap { id in candidates.first { $0.id == id }?.senderID })
@@ -101,7 +108,7 @@ nonisolated public struct ReportSelection: Equatable, Sendable {
     }
 
     /// The context messages, oldest first: within `reportContextEachSide` places of a chosen one,
-    /// nearest first when more than `reportContextMax` qualify.
+    /// the nearest kept while their items fit in `reportContextMax`.
     public var context: [String] {
         let chosenIndexes = candidates.indices.filter { chosen.contains(candidates[$0].id) }
         guard !chosenIndexes.isEmpty else { return [] }
@@ -112,7 +119,13 @@ nonisolated public struct ReportSelection: Equatable, Sendable {
                 distance[i] = min(distance[i] ?? .max, abs(i - c))
             }
         }
-        let kept = distance.sorted { ($0.value, $0.key) < ($1.value, $1.key) }.prefix(FixedChoices.messagesReportContextMax).map(\.key)
+        var kept: [Int] = []
+        var items = 0
+        for (index, _) in distance.sorted(by: { ($0.value, $0.key) < ($1.value, $1.key) }) {
+            guard items + candidates[index].items <= FixedChoices.messagesReportContextMax else { continue }
+            items += candidates[index].items
+            kept.append(index)
+        }
         return kept.sorted().map { candidates[$0].id }
     }
 
@@ -123,7 +136,7 @@ nonisolated public struct ReportSelection: Equatable, Sendable {
     }
 }
 
-/// The note's normal form (moderation §5.1): line breaks become spaces, every character the
+/// The note's normal form (moderation §5.1): escaped line breaks and tabs become spaces, every character the
 /// owner's tool would escape (C0 and C1 controls, bidi controls, U+FEFF) goes, white space at
 /// either end goes, and it is cut to 280 scalars and 1,120 UTF-8 bytes. Nothing else changes,
 /// and no Unicode normalization form: the device signs these exact bytes.
@@ -139,7 +152,9 @@ nonisolated public enum ReportNote {
         var scalars = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
             switch scalar {
-            case "\n", "\r", "\t", "\u{2028}", "\u{2029}", "\u{85}": scalars.append(" ")
+            // Escaped breaks become a space, so words stay apart; U+2028 and U+2029 are not
+            // escaped and stay as typed.
+            case "\n", "\r", "\t", "\u{85}": scalars.append(" ")
             default: if !escaped(scalar) { scalars.append(scalar) }
             }
         }

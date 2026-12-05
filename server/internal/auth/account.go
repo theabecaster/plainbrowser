@@ -47,18 +47,21 @@ func (s *Service) HandleAccountStatus(w http.ResponseWriter, r *http.Request) er
 		return err
 	}
 	if sess.Banned {
-		// since: when the ban was made, in Unix milliseconds (7.4). Read here, not with every
-		// session, since only this answer needs it.
-		var since time.Time
-		if err := s.Pool.QueryRow(r.Context(), `SELECT banned_at FROM accounts WHERE id = $1 AND banned_at IS NOT NULL`, sess.Account).Scan(&since); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) { // unbanned since the session was read
-				httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": "active"})
-				return nil
-			}
+		// The rule and since (Unix milliseconds) from one read, so an unban or a new ban since
+		// the session was read never mixes the two (7.4).
+		var since *time.Time
+		var rule *int
+		if err := s.Pool.QueryRow(r.Context(), `SELECT banned_at, ban_rule FROM accounts WHERE id = $1`, sess.Account).Scan(&since, &rule); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": "banned", "rule": sess.BanRule, "since": since.UnixMilli()})
-		return nil
+		if since != nil {
+			n := 0
+			if rule != nil {
+				n = *rule
+			}
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": "banned", "rule": n, "since": since.UnixMilli()})
+			return nil
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": "active"})
 	return nil

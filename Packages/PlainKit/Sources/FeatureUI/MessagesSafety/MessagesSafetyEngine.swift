@@ -53,6 +53,17 @@ extension MessageItem {
         }
     }
 
+    /// Every text field a report of it sends: the text, and a card's title, caption, author and
+    /// address (moderation §6.3 prints them all).
+    var reportFullText: String {
+        switch content {
+        case .card(let card, let text):
+            [text, card.title, card.caption, card.authorName, card.url.absoluteString]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+        default: reportText ?? ""
+        }
+    }
+
     /// A message this device received with text in it, inside the 30 days its evidence is kept
     /// (storage D6): the ones a report can send.
     func isReportable(now: Date) -> Bool {

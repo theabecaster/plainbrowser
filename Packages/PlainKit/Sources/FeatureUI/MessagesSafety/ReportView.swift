@@ -11,6 +11,9 @@ struct ReportView: View {
     @Bindable var model: ReportModel
     let onClose: () -> Void
     @FocusState private var noteFocused: Bool
+    /// The context messages are listed in full on a tap: the reported ones first, so the sheet
+    /// opens on what was long-pressed.
+    @State private var showsContext = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -18,6 +21,10 @@ struct ReportView: View {
             Group {
                 switch model.phase {
                 case .loading: Color.clear
+                case .loadFailed:
+                    ReadFailedView(message: String(localized: "Couldn't load the messages."), systemImage: "flag") {
+                        await model.load()
+                    }
                 case .empty: empty
                 case .done(let queued): done(queued: queued)
                 default: form
@@ -28,11 +35,11 @@ struct ReportView: View {
                 Button(String(localized: "Cancel")) { onClose() }
                     .buttonStyle(SheetHeaderButtonStyle(alignment: .leading))
                     .opacity(isDone ? 0 : 1)
-                    .disabled(isDone)
+                    .disabled(isDone || model.phase == .sending)
             } trailing: {
                 if model.phase == .sending {
                     ProgressView().frame(maxWidth: .infinity, alignment: .trailing)
-                } else if !isDone, model.phase != .empty {
+                } else if !isDone, model.phase != .empty, model.phase != .loadFailed {
                     Button(String(localized: "Send")) { Task { await model.send() } }
                         .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
                         .disabled(!model.canSend)
@@ -44,7 +51,8 @@ struct ReportView: View {
         .interactiveDismissDisabled(model.phase == .sending)
         .task { await model.load() }
         .task(id: model.phase) {
-            guard isDone else { return }
+            // A block that failed with the report keeps the sheet up, with Block again.
+            guard isDone, !model.blockFailed else { return }
             try? await Task.sleep(for: FixedChoices.messagesReportDoneHold)
             onClose()
         }
@@ -75,10 +83,33 @@ struct ReportView: View {
                 }
 
                 Section {
-                    ForEach(model.sent) { message in
+                    ForEach(showsContext ? model.sent : model.sent.filter { model.selection.isChosen($0.id) }) { message in
                         ReportMessageRow(message: message, isChosen: model.selection.isChosen(message.id)) {
                             model.toggle(message.id)
                         }
+                    }
+                    let context = model.selection.context.count
+                    if context > 0 {
+                        Button {
+                            withAnimation(.snappy(duration: 0.3)) { showsContext.toggle() }
+                        } label: {
+                            HStack {
+                                let several = model.selection.chosen.count > 1
+                                Text(showsContext
+                                    ? (several ? String(localized: "Hide Messages Around Them") : String(localized: "Hide Messages Around It"))
+                                    : (several ? String(localized: "\(context) Messages Around Them") : String(localized: "\(context) Messages Around It")))
+                                    .foregroundStyle(Style.accent)
+                                Spacer(minLength: Spacing.s)
+                                Image(systemName: "chevron.down")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(Style.inkSecondary)
+                                    .rotationEffect(.degrees(showsContext ? 180 : 0))
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityValue(showsContext ? String(localized: "Shown") : String(localized: "Hidden"))
+                        .accessibilityIdentifier("report.context")
                     }
                 } footer: {
                     Text(String(localized: "These messages are sent to Plain.")).foregroundStyle(Style.inkSecondary)
@@ -150,7 +181,7 @@ struct ReportView: View {
                 Button(role: .destructive) {
                     Task { if await model.block() { onClose() } }
                 } label: {
-                    Text(String(localized: "Block \(person.atHandle)")).font(.headline)
+                    Text(String(localized: "Block \(person.atHandle)")).font(.headline).foregroundStyle(Style.destructive)
                 }
                 .buttonStyle(.bordered)
                 .tint(Style.destructive)
@@ -175,6 +206,18 @@ struct ReportView: View {
                 .foregroundStyle(Style.ink)
             if model.blocked, let person = model.person {
                 Text(String(localized: "\(person.atHandle) is blocked.")).font(.subheadline).foregroundStyle(Style.inkSecondary)
+            } else if model.blockFailed, let person = model.person {
+                Text(String(localized: "Couldn't block \(person.atHandle).")).font(.subheadline).foregroundStyle(Style.ink)
+                HStack(spacing: Spacing.m) {
+                    Button(String(localized: "Done")) { onClose() }
+                        .buttonStyle(.bordered)
+                        .tint(Style.ink)
+                    Button(String(localized: "Block")) { Task { if await model.block() { onClose() } } }
+                        .buttonStyle(.bordered)
+                        .tint(Style.destructive)
+                        .accessibilityIdentifier("report.blockAgain")
+                }
+                .padding(.top, Spacing.xs)
             }
         }
         .multilineTextAlignment(.center)
@@ -206,10 +249,18 @@ private struct ReportMessageRow: View {
                         Text(message.sentAt, format: .dateTime.month(.abbreviated).day().hour().minute())
                             .font(.footnote).foregroundStyle(Style.inkSecondary)
                     }
-                    Text(message.reportText ?? "")
+                    // Everything that goes, in full: the text, a card's text fields, and the
+                    // earlier versions of an edited message (each edit is an item of its own).
+                    Text(message.reportFullText)
                         .font(.subheadline)
                         .foregroundStyle(isChosen ? Style.ink : Style.inkSecondary)
-                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !message.editHistory.isEmpty {
+                        Text(String(localized: "Edited. Before: \(message.editHistory.joined(separator: " · "))"))
+                            .font(.footnote)
+                            .foregroundStyle(Style.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 0)
             }

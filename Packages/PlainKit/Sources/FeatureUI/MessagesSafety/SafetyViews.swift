@@ -108,7 +108,7 @@ public struct MessagesPrivacyRows: View {
                     get: { model.readReceipts }, set: { on in Task { await model.setReadReceipts(on) } }
                 ))
                 .tint(Style.accent)
-                .disabled(!model.isLoaded)
+                .disabled(!model.isLoaded || model.isSavingReadReceipts)
                 .accessibilityIdentifier("passport.readReceipts")
             } footer: {
                 SettingsFooter(model.readReceiptsFailed
@@ -199,7 +199,9 @@ public struct BannedNoticeView: View {
                         .buttonStyle(.bordered)
                         .tint(Style.ink)
                         .accessibilityIdentifier("banned.signOut")
-                    Button(String(localized: "Delete Account"), role: .destructive, action: onDeleteAccount)
+                    Button(role: .destructive, action: onDeleteAccount) {
+                        Text(String(localized: "Delete Account")).foregroundStyle(Style.destructive)
+                    }
                         .font(.headline)
                         .buttonStyle(.borderless)
                         .tint(Style.destructive)

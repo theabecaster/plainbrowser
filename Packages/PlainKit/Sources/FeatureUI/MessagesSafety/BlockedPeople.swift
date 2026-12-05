@@ -17,6 +17,8 @@ public final class BlockedPeopleModel {
     public private(set) var failedUnblock: String?
 
     @ObservationIgnored private let engine: any MessagesSafetyEngine
+    /// A `403 account_banned` on any call: the owner shows the ban notice (moderation §7.4).
+    @ObservationIgnored public var onBanned: (Int?) -> Void = { _ in }
 
     public init(engine: any MessagesSafetyEngine) {
         self.engine = engine
@@ -28,6 +30,8 @@ public final class BlockedPeopleModel {
         do {
             people = try await engine.blockedPeople().sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
             phase = .loaded
+        } catch MessagesError.banned {
+            onBanned(try? await engine.banRule())
         } catch {
             if phase == .loading { phase = .failed }
         }
@@ -43,6 +47,10 @@ public final class BlockedPeopleModel {
             try await engine.unblock(accountID: person.id)
         } catch {
             people.insert(person, at: min(index, people.count))
+            if case MessagesError.banned = error {
+                onBanned(try? await engine.banRule())
+                return
+            }
             failedUnblock = person.id
             Haptic.failed.play()
         }
@@ -65,7 +73,13 @@ public final class MessagesPrivacyModel {
     public private(set) var readReceipts = true
     public private(set) var isLoaded = false
     public private(set) var readReceiptsFailed = false
+    /// A Read Receipts change is on its way: the switch waits for it.
+    public private(set) var isSavingReadReceipts = false
     public let blocked: BlockedPeopleModel
+    /// A `403 account_banned` on any call: the owner shows the ban notice (moderation §7.4).
+    @ObservationIgnored public var onBanned: (Int?) -> Void = { _ in } {
+        didSet { blocked.onBanned = onBanned }
+    }
 
     @ObservationIgnored private let engine: any MessagesSafetyEngine
     @ObservationIgnored private let readNotifications: () async -> Notifications
@@ -91,12 +105,19 @@ public final class MessagesPrivacyModel {
     public func setReadReceipts(_ on: Bool) async {
         let state = Signposts.signposter.beginInterval(Signposts.messagesReadReceipts)
         defer { Signposts.signposter.endInterval(Signposts.messagesReadReceipts, state) }
+        guard !isSavingReadReceipts, on != readReceipts else { return }
+        isSavingReadReceipts = true
+        defer { isSavingReadReceipts = false }
         readReceiptsFailed = false
+        let before = readReceipts
         readReceipts = on
         do {
             try await engine.setReadReceipts(on)
+        } catch MessagesError.banned {
+            readReceipts = before
+            onBanned(try? await engine.banRule())
         } catch {
-            readReceipts = !on
+            readReceipts = before
             readReceiptsFailed = true
             Haptic.failed.play()
         }

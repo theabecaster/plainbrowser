@@ -56,6 +56,20 @@ import Testing
         #expect(selection.chosen == ["m0", "m1", "m2", "m3", "m4", "m6"]) // the order sent: oldest first
     }
 
+    @Test func editsCountAsItems() {
+        // An edited message is its envelope plus one item per edit (protocol §12).
+        let edited = (0..<12).map { i in
+            ReportCandidate(id: "m\(i)", senderID: "a", sentAt: Date(timeIntervalSince1970: Double(i)), items: 1 + (i < 6 ? 4 : 0))
+        }
+        var selection = ReportSelection(candidates: edited, chosen: ["m0"]) // 5 items
+        #expect(selection.toggle("m1") == nil) // 10 items
+        #expect(selection.toggle("m6") == .tooManyMessages)
+        let many = (0..<30).map { i in ReportCandidate(id: "c\(i)", senderID: "a", sentAt: Date(timeIntervalSince1970: Double(i)), items: 3) }
+        let wide = ReportSelection(candidates: many, chosen: ["c15"])
+        // 20 qualify at 3 items each; 13 fit in 40 items.
+        #expect(wide.context.count == 13)
+    }
+
     // MARK: Note (§5.1)
 
     @Test func noteNormalForm() {
@@ -69,6 +83,7 @@ import Testing
         #expect(cut.utf8.count <= 1120 && cut.unicodeScalars.count == 280)
         let cjk = String(repeating: "字", count: 400) // 3 bytes each: 280 scalars fit in the bytes
         #expect(ReportNote.normalize(cjk).utf8.count == 840)
+        #expect(ReportNote.normalize("a\u{2028}b") == "a\u{2028}b") // not escaped: kept as typed
         let spaced = String(repeating: "a", count: 279) + " b"
         #expect(ReportNote.normalize(spaced) == String(repeating: "a", count: 279))
     }
@@ -142,6 +157,35 @@ import Testing
         #expect(engine.blockedIDs.count == 1)
     }
 
+    @Test func aFailedSendCanBeSentAgain() async throws {
+        let engine = FakeEngine()
+        engine.failure = MessagesError.offline
+        let dm = try await ana(engine)
+        let model = ReportModel(target: .conversation(id: dm.id), engine: engine)
+        await model.load()
+        model.category = .spam
+        await model.send()
+        #expect(model.phase == .failed && model.canSend)
+        engine.failure = nil
+        await model.send()
+        #expect(model.phase == .done(queued: false) && engine.reports.count == 1)
+    }
+
+    @Test func aFailedBlockKeepsTheReport() async throws {
+        let engine = FakeEngine()
+        engine.blockFailure = MessagesError.offline
+        let dm = try await ana(engine)
+        let model = ReportModel(target: .conversation(id: dm.id), engine: engine)
+        await model.load()
+        model.category = .threats
+        model.alsoBlock = true
+        await model.send()
+        #expect(model.phase == .done(queued: false) && model.blockFailed && !model.blocked)
+        engine.blockFailure = nil
+        #expect(await model.block())
+        #expect(engine.reports.count == 1 && !model.blockFailed)
+    }
+
     @Test func aBanCallsTheNotice() async throws {
         let engine = FakeEngine()
         engine.failure = MessagesError.banned
@@ -188,6 +232,7 @@ private final class FakeEngine: MessagesSafetyEngine {
 
     let service = MessagesService.preview()
     var failure: MessagesError?
+    var blockFailure: MessagesError?
     var rule: Int?
     var reports: [Sent] = []
     var blockedIDs: [String] = []
@@ -196,6 +241,7 @@ private final class FakeEngine: MessagesSafetyEngine {
     var conversations: [ConversationSummary] { service.conversations }
     func thread(for conversationID: String) -> MessagesThread { service.thread(for: conversationID) }
     func block(accountID: String) async throws {
+        if let blockFailure { throw blockFailure }
         blockedIDs.append(accountID)
     }
     func unblock(accountID: String) async throws {

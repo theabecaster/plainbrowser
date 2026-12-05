@@ -11,6 +11,8 @@ import PerfSignposts
 public final class ReportModel {
     public enum Phase: Equatable {
         case loading
+        /// The conversation's messages could not be read: Try Again.
+        case loadFailed
         /// Nothing this device received from them can be reported: Block is the way.
         case empty
         case ready
@@ -33,6 +35,8 @@ public final class ReportModel {
     public var alsoBlock = false
     /// Set once Block has gone through from this sheet.
     public private(set) var blocked = false
+    /// The report went, the block asked for with it did not: the done screen offers Block again.
+    public private(set) var blockFailed = false
 
     @ObservationIgnored private let engine: any MessagesSafetyEngine
     @ObservationIgnored private let now: () -> Date
@@ -53,7 +57,7 @@ public final class ReportModel {
         return candidates.first { $0.sender.accountID == ids[0] }?.sender.person
     }
 
-    public var canSend: Bool { phase == .ready && category != nil && !selection.chosen.isEmpty }
+    public var canSend: Bool { (phase == .ready || phase == .failed) && category != nil && !selection.chosen.isEmpty }
 
     /// The messages the preview lists: exactly the ones that go.
     public var sent: [MessageItem] {
@@ -69,10 +73,17 @@ public final class ReportModel {
             phase = .empty
             return
         }
+        phase = .loading
         let thread = engine.thread(for: conversationID)
         // The thread reads its first window at once; a report opened from a profile may come
-        // before it. Bounded: an empty conversation reads as empty.
-        for _ in 0..<40 where !thread.isLoaded { try? await Task.sleep(for: .milliseconds(50)) }
+        // before it. The wait ends with the sheet (the task is cancelled) or after 15 s.
+        for _ in 0..<300 where !thread.isLoaded {
+            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
+        }
+        guard thread.isLoaded else {
+            phase = .loadFailed
+            return
+        }
         let date = now()
         candidates = thread.messages.filter { $0.isReportable(now: date) }
         let first: String? = switch target {
@@ -81,7 +92,9 @@ public final class ReportModel {
         case .person(let f): candidates.last { $0.sender.accountID == f.id }?.id
         }
         selection = ReportSelection(
-            candidates: candidates.map { ReportCandidate(id: $0.id, senderID: $0.sender.accountID, sentAt: $0.sentAt) },
+            candidates: candidates.map {
+                ReportCandidate(id: $0.id, senderID: $0.sender.accountID, sentAt: $0.sentAt, items: 1 + $0.editCount)
+            },
             chosen: first.map { [$0] } ?? []
         )
         phase = selection.chosen.isEmpty ? .empty : .ready
@@ -98,7 +111,7 @@ public final class ReportModel {
         if phase == .failed { phase = .ready }
     }
 
-    /// Sends the report, then blocks if asked. True when the sheet should close.
+    /// Sends the report, then blocks if asked.
     public func send() async {
         guard canSend, let category else { return }
         phase = .sending
@@ -111,9 +124,17 @@ public final class ReportModel {
                 reportedAccountIDs: reported, chosenMessageIDs: selection.chosen, contextMessageIDs: selection.context
             )
             if alsoBlock, let person, !person.isBlocked {
-                // The report is safe on the device by now; a failed block is said in place of
-                // nothing: the person can still be blocked from their profile.
-                if (try? await engine.block(accountID: person.id)) != nil { blocked = true }
+                // The report is safe on the device by now. A failed block is said on the done
+                // screen with Block again; the report is never sent twice.
+                do {
+                    try await engine.block(accountID: person.id)
+                    blocked = true
+                } catch MessagesError.banned {
+                    await banned()
+                    return
+                } catch {
+                    blockFailed = true
+                }
             }
             Haptic.success.play()
             phase = .done(queued: !sent)
@@ -122,14 +143,15 @@ public final class ReportModel {
             phase = .limited
         } catch MessagesError.banned {
             phase = .ready
-            onBanned(try? await engine.banRule())
+            await banned()
         } catch {
             Haptic.failed.play()
             phase = .failed
         }
     }
 
-    /// Block from the sheet, while a report can't go (none to send, or over the limit).
+    /// Block from the sheet: when a report can't go (none to send, over the limit), or again
+    /// after the block sent with a report failed.
     public func block() async -> Bool {
         guard let person, !blocked else { return false }
         let state = Signposts.signposter.beginInterval(Signposts.messagesBlock)
@@ -137,11 +159,21 @@ public final class ReportModel {
         do {
             try await engine.block(accountID: person.id)
             blocked = true
+            blockFailed = false
             Haptic.success.play()
             return true
+        } catch MessagesError.banned {
+            await banned()
+            return false
         } catch {
+            blockFailed = true
             Haptic.failed.play()
             return false
         }
+    }
+
+    /// A `403 account_banned`: ask for the rule, then the caller shows the notice (§7.4).
+    private func banned() async {
+        onBanned(try? await engine.banRule())
     }
 }

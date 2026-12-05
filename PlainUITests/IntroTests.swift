@@ -226,7 +226,7 @@ final class IntroTests: XCTestCase {
         // Only what the last tap brings counts (the ten taps logged their own).
         func count(_ needle: String) -> Int { soundtrackLog(app).components(separatedBy: needle).count - 1 }
         func waitForMore(_ needle: String, than before: Int) {
-            for _ in 0..<50 where count(needle) <= before { pause(0.1) }
+            for _ in 0..<50 where count(needle) <= before { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
             XCTAssertGreaterThan(count(needle), before, "no new \(needle): \(soundtrackLog(app))")
         }
         let unmuted = count("music:unmuted"), insideFelt = count("haptics:scene:inside:")

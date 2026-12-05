@@ -98,7 +98,7 @@ public nonisolated enum SunArt {
     /// Where the disc's color is sampled, as a share of its radius.
     static let discSamples: [CGFloat] = [0, 0.35, 0.6, 0.78, 0.9, 0.97, 0.99]
     /// The edge and the corona: (share of the disc's radius, opacity).
-    static let corona: [(CGFloat, CGFloat)] = [(1.0, 0.9), (1.03, 0.5), (1.1, 0.3), (1.3, 0.16), (1.6, 0.07), (1.95, 0.022), (reach, 0)]
+    static let corona: [(CGFloat, CGFloat)] = [(1.0, 0.9), (1.03, 0.39), (1.1, 0.23), (1.3, 0.125), (1.6, 0.055), (1.95, 0.017), (reach, 0)]
     /// The haze's falloff: (share of its radius, opacity), a soft bell rather than a straight ramp.
     static let hazeFalloff: [(CGFloat, CGFloat)] = [(0, 1.0), (0.15, 0.8), (0.35, 0.45), (0.6, 0.17), (0.82, 0.05), (1, 0)]
 

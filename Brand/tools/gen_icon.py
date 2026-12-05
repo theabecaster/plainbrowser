@@ -211,7 +211,7 @@ SCENE = {
 
 SUN_REACH = 2.4                  # the bloom's radius over the disc's
 SUN_DISC = (0, 0.35, 0.6, 0.78, 0.9, 0.97, 0.99)   # disc samples, as a share of the disc's radius
-SUN_BLOOM = ((1.0, 0.9), (1.03, 0.5), (1.1, 0.3), (1.3, 0.16), (1.6, 0.07), (1.95, 0.022), (SUN_REACH, 0))
+SUN_BLOOM = ((1.0, 0.9), (1.03, 0.39), (1.1, 0.23), (1.3, 0.125), (1.6, 0.055), (1.95, 0.017), (SUN_REACH, 0))
 HAZE_REACH = 3.45               # the horizon haze's radius over the disc's
 HAZE = (1.7, 1.0)                # its half width and half height, over its radius
 HAZE_FALL = ((0, 1.0), (0.15, 0.8), (0.35, 0.45), (0.6, 0.17), (0.82, 0.05), (1, 0))

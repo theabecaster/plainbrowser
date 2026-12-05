@@ -172,11 +172,14 @@ struct DawnWindow: View {
             ZStack {
                 if mode == .fullColor {
                     LinearGradient(colors: BrandArt.dawnSky.map(Color.init), startPoint: .top, endPoint: .bottom)
-                    // The sun's haze along the horizon, then the sun with its corona (`SunArt`).
+                    // The sun's haze along the horizon, then the sun with its corona (`SunArt`). The
+                    // widget's sun is large for its window, so its haze is dimmed a little to keep
+                    // the sky blue above the peach horizon.
                     let haze = SunArt.hazeRect(center: .zero, radius: sun / 2)
                     Rectangle()
                         .fill(SunArt.swiftUIHaze(BrandArt.sunColors))
                         .frame(width: haze.width, height: haze.height)
+                        .opacity(0.82)
                         .position(x: size.width * 0.5, y: horizon)
                     Rectangle()
                         .fill(SunArt.swiftUISun(BrandArt.sunColors, radius: sun / 2))

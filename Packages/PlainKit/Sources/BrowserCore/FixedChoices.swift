@@ -206,6 +206,12 @@ public enum FixedChoices {
     /// Plain before it ends, which is fine), back with the fade-in's length. Owner, 2026-12-05:
     /// longer than expected, not so long it seems gone.
     public static let soundtrackDuckFade: Double = 0.5
+    /// The music's level while VoiceOver runs: about 8 dB down, so speech sits clearly on top
+    /// while the music still carries the intro (lead, 2026-12-05, after the owner kept the
+    /// music on under VoiceOver). Turning VoiceOver on or off mid-intro moves it over
+    /// `soundtrackVoiceOverFade`, never a jump.
+    public static let soundtrackVoiceOverLevel: Double = 0.4
+    public static let soundtrackVoiceOverFade: Double = 0.8
     public static let soundtrackReturnFade: Double = soundtrackFadeIn
     /// "At once" for sound: short enough to read as a cut, long enough not to click. Also the
     /// least time before an ending chord, so a cleared stinger is gone before it lands.

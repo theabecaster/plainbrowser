@@ -61,7 +61,7 @@ final class ChatAvatarView: UIView {
         super.layoutSubviews()
         layer.cornerRadius = bounds.width / 2
         for view in [label, glyph, imageView] { view.frame = bounds }
-        label.font = .systemFont(ofSize: bounds.width * 0.42, weight: .semibold)
+        label.font = MessagesDesign.avatarInitialFont(side: bounds.width)
         glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: bounds.width * 0.36, weight: .semibold)
     }
 }

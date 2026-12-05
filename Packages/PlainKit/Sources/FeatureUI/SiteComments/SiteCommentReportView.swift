@@ -14,6 +14,7 @@ struct SiteCommentReportView: View {
     @State private var isSending = false
     @State private var failed = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack {
@@ -22,7 +23,9 @@ struct SiteCommentReportView: View {
                 Section {
                     VStack(alignment: .leading, spacing: Spacing.xxs) {
                         Text("@\(comment.handle ?? "")").font(.footnote.weight(.semibold))
-                        Text(comment.body).font(.subheadline).lineLimit(3)
+                        // Three lines as a preview; whole at the accessibility sizes, where three
+                        // lines are a few words of what is being reported.
+                        Text(comment.body).font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? nil : 3)
                     }
                     .accessibilityElement(children: .combine)
                 }

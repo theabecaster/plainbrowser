@@ -35,11 +35,13 @@ extension View {
         modifier(PassportMainButton())
     }
 
-    /// A second button of the same size beside it.
-    func passportSecondButton() -> some View {
-        buttonStyle(.bordered)
-            .tint(Style.ink)
-            .foregroundStyle(Style.ink)
+    /// A second button of the same size beside it; a destructive one (a request's Delete) in the
+    /// red every Delete in Plain wears.
+    func passportSecondButton(role: ButtonRole? = nil) -> some View {
+        let color = role == .destructive ? Style.destructive : Style.ink
+        return buttonStyle(.bordered)
+            .tint(color)
+            .foregroundStyle(color)
             .controlSize(.large)
             .buttonBorderShape(.capsule)
     }
@@ -101,6 +103,8 @@ struct PassportSignUpView: View {
 
     @State private var print = PrintState()
     @State private var printTask: Task<Void, Never>?
+    /// The passkey button's height as drawn: Apple's button beside it takes it too.
+    @State private var buttonHeight: CGFloat = 50
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -296,20 +300,18 @@ struct PassportSignUpView: View {
             switch flow.stage {
             case .offer:
                 PassportLine(text: flow.failure?.line)
-                Button { Task { await flow.continueWithApple() } } label: {
-                    PassportButtonLabel(title: "Continue with Apple", systemImage: "apple.logo", isBusy: flow.busy == .apple)
+                // Apple's own control, as the intro's Messages step shows it (black by day, white
+                // by night), as tall as the passkey button under it.
+                AppleContinueButton(busy: flow.busy == .apple, identifier: "passportContinueWithApple") {
+                    Task { await flow.continueWithApple() }
                 }
-                // Apple's own look for it: the ink of the appearance, its label the ground's.
-                .buttonStyle(.borderedProminent)
-                .tint(Style.ink)
-                .foregroundStyle(Color(uiColor: Palette.background))
-                .controlSize(.large)
-                .buttonBorderShape(.capsule)
-                .accessibilityIdentifier("passportContinueWithApple")
+                .frame(maxWidth: .infinity, minHeight: buttonHeight, maxHeight: buttonHeight)
                 Button { Task { await flow.usePasskey() } } label: {
                     PassportButtonLabel(title: "Use a Passkey", systemImage: "person.badge.key.fill", isBusy: flow.busy == .passkey)
                 }
-                .passportSecondButton()
+                // The intro's Messages step offers the same two ways in the same looks.
+                .passportMainButton()
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { buttonHeight = $0 })
                 .accessibilityIdentifier("passportUsePasskey")
                 if flow.canUseDevelopmentSignIn {
                     Button("Test Sign-In") { Task { await flow.signInForDevelopment() } }
@@ -346,6 +348,9 @@ struct PassportSignUpView: View {
         .padding(.top, Spacing.s)
         .padding(.bottom, Spacing.m)
         .passportColumn()
+        // Paper under the buttons: at the large text sizes the words above scroll beneath
+        // them, and must not show through (as the conversation's composer does).
+        .background { PaperBackground().ignoresSafeArea(edges: .bottom) }
         .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: flow.stage)
     }
 

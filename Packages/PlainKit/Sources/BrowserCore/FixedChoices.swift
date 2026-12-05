@@ -192,26 +192,27 @@ public enum FixedChoices {
     public static let introHapticsBassDuration: Double = 0.12
     public static let introHapticsBassPickupDuration: Double = 0.08
     /// Louder notes are felt a little more: intensity = base + span x velocity (0 to 1).
-    public static let introHapticsBassIntensity: (base: Double, span: Double) = (0.30, 0.12)
+    public static let introHapticsBassIntensity: (base: Double, span: Double) = (0.55, 0.20)
     /// The bass line's contour, not its pitch: sharpness from `low` at D2 (MIDI 38) to `high` an
     /// octave up.
     public static let introHapticsBassSharpness: (low: Double, high: Double, lowPitch: Int, octave: Int) = (0.05, 0.30, 38, 12)
     /// How fast a pluck dies away (Core Haptics' decay time, 0 to 1).
     public static let introHapticsBassDecay: Double = 0.5
     /// The brushes' cross-stick: light and crisp, clearly not the bass.
-    public static let introHapticsRhythmIntensity: (base: Double, span: Double) = (0.22, 0.10)
+    public static let introHapticsRhythmIntensity: (base: Double, span: Double) = (0.40, 0.15)
     public static let introHapticsRhythmSharpness: Double = 0.60
     /// The drum in score.json that is felt (not the shaker or the swirl: constant eighths buzz).
     public static let introHapticsRhythmDrum = "sideStick"
     /// A slide change's figure: four small taps rising in sharpness.
-    public static let introHapticsStingerIntensity: Double = 0.38
+    public static let introHapticsStingerIntensity: Double = 0.65
     public static let introHapticsStingerSharpness: (first: Double, step: Double) = (0.35, 0.10)
     public static let introHapticsStingerNotes = 4
     /// One warm close on the ending's chord.
-    public static let introHapticsEnding: (duration: Double, intensity: Double, sharpness: Double, decay: Double) = (0.20, 0.38, 0.10, 0.8)
-    /// Lighter than the UI's light `tap` on the device (tuned by the owner's demo).
-    public static let introHapticsLoopIntensityCap: Double = 0.42
-    public static let introHapticsPeakIntensity: Double = 0.45
+    public static let introHapticsEnding: (duration: Double, intensity: Double, sharpness: Double, decay: Double) = (0.20, 0.70, 0.10, 0.8)
+    /// Strong enough to accent the music (owner, 2026-12-05, on the Duo: "stronger to accentuate
+    /// the music more"). UI haptics still win: the 180 ms quiet after one stays.
+    public static let introHapticsLoopIntensityCap: Double = 0.75
+    public static let introHapticsPeakIntensity: Double = 0.80
     /// A pluck, never a buzz.
     public static let introHapticsMaxContinuous: Double = 0.20
     /// The motor is on for at most this share of any 20 s: felt as music, not as a phone that

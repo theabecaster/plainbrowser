@@ -176,8 +176,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// this device). The thread of a row is the conversation's push ref, recomputed here.
     private func clear(conversations ids: [String]) {
         guard let secrets, !ids.isEmpty else { return }
-        let center = center
         Task.detached(priority: .utility) {
+            let center = UNUserNotificationCenter.current()
             guard let secret = try? secrets.read(.pushSecret) else { return }
             let threads = Set(ids.compactMap(ID16.init(uuidString:)).map { PushRef.ref(pushSecret: secret, conversation: $0) })
             let delivered = await center.deliveredNotifications()

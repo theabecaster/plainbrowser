@@ -235,6 +235,15 @@ public struct ShareTarget: Identifiable, Equatable, Sendable {
     public var isGroup: Bool
     /// What the search field matches, lowercased.
     var haystack: String
+
+    public init(id: ID16, title: String, detail: String, avatar: String?, isGroup: Bool, haystack: String? = nil) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.avatar = avatar
+        self.isGroup = isGroup
+        self.haystack = haystack ?? (title + " " + detail).lowercased()
+    }
 }
 
 public enum ShareTargets {

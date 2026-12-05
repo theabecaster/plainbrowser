@@ -15,8 +15,20 @@ import UniformTypeIdentifiers
 final class ShareViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate, UITextFieldDelegate {
     private enum Phase { case loading, signedOut, ready, done }
 
-    private let session: ShareSession? = MessagesSharedEnvironment.current().map {
+    /// The App Group and the shared Keychain; nil when the extension is not signed with them, which
+    /// shows as signed out. A test sets it, with `input`, before the view loads.
+    var source: (any ShareSource)? = MessagesSharedEnvironment.current().map {
         ShareSession(environment: $0, secrets: KeychainSecretStore.make(configuration: $0.keychain, process: .appExtension))
+    }
+    /// What was shared; nil reads the host app's items.
+    var input: HandoffRecord.Content?
+    /// Closes the sheet: `true` after a send or a save, `false` on Cancel.
+    lazy var close: (Bool) -> Void = { [weak self] done in
+        if done {
+            self?.extensionContext?.completeRequest(returningItems: nil)
+        } else {
+            self?.extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
+        }
     }
     private var phase = Phase.loading
     private var content = HandoffRecord.Content(url: nil, text: nil)
@@ -27,14 +39,14 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     private var openInterval: OSSignpostIntervalState?
 
     private let header = UIView()
-    private let cancelButton = UIButton(configuration: .plain())
-    private let sendButton = UIButton(configuration: .borderedProminent())
+    let cancelButton = UIButton(configuration: .plain())
+    let sendButton = UIButton(configuration: .borderedProminent())
     private let titleLabel = UILabel()
     private let preview = LinkPreviewView()
     private let note = UITextField()
     private let search = UISearchBar()
-    private let table = UITableView(frame: .zero, style: .plain)
-    private let status = StatusView()
+    let table = UITableView(frame: .zero, style: .plain)
+    let status = StatusView()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -44,8 +56,11 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         buildHeader()
         buildBody()
         render()
-        Task { await load() }
+        loading = Task { await load() }
     }
+
+    /// The first load, for a test to wait on.
+    private(set) var loading: Task<Void, Never>?
 
     // MARK: Layout
 
@@ -91,7 +106,7 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
             line.leadingAnchor.constraint(equalTo: header.leadingAnchor),
             line.trailingAnchor.constraint(equalTo: header.trailingAnchor),
             line.bottomAnchor.constraint(equalTo: header.bottomAnchor),
-            line.heightAnchor.constraint(equalToConstant: Metrics.hairline),
+            line.heightAnchor.constraint(equalToConstant: ShareChoices.hairline),
         ])
     }
 
@@ -166,9 +181,9 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     // MARK: State
 
     private func load() async {
-        content = await SharedInput.read(extensionContext?.inputItems ?? [])
+        if let input { content = input } else { content = await SharedInput.read(extensionContext?.inputItems ?? []) }
         preview.show(content)
-        let state = session?.state() ?? .signedOut
+        let state = source?.state() ?? .signedOut
         switch state {
         case .signedOut:
             phase = .signedOut
@@ -214,12 +229,10 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
 
     // MARK: Actions
 
-    private func cancel() {
-        extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
-    }
+    private func cancel() { close(false) }
 
-    private func send() {
-        guard let session, !picked.isEmpty else { return }
+    func send() {
+        guard let source, !picked.isEmpty else { return }
         let interval = Signposts.signposter.beginInterval(Signposts.messagesShareSend)
         var message = content
         let typed = (note.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -229,7 +242,7 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
             message.text = typed + "\n" + (content.text ?? "")
         }
         do {
-            try session.send(message, to: picked)
+            try source.send(message, to: picked)
             Signposts.signposter.endInterval(Signposts.messagesShareSend, interval)
             finish(symbol: "checkmark.circle.fill", text: "Sends when you open Plain")
         } catch {
@@ -240,7 +253,7 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     }
 
     private func saveForLater() {
-        guard let session, (try? session.saveForLater(content)) != nil else { return }
+        guard let source, (try? source.saveForLater(content)) != nil else { return }
         finish(symbol: "tray.and.arrow.down.fill", text: "Saved for later")
     }
 
@@ -255,7 +268,7 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         UIAccessibility.post(notification: .announcement, argument: text)
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(ShareChoices.doneHoldMs))
-            self?.extensionContext?.completeRequest(returningItems: nil)
+            self?.close(true)
         }
     }
 
@@ -267,10 +280,10 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         let cell = tableView.dequeueReusableCell(withIdentifier: "target", for: indexPath) as! TargetCell
         let target = shown[indexPath.row]
         cell.show(target, picked: picked.contains(target), avatar: target.avatar.flatMap { avatars[$0] })
-        if let name = target.avatar, avatars[name] == nil, let files = session?.environment.files {
+        if let name = target.avatar, avatars[name] == nil, let source {
             // Decoded off the main thread; a file whose name is not its hash is not shown.
             Task.detached(priority: .userInitiated) { [weak self] in
-                guard let image = files.avatar(named: name).flatMap(UIImage.init(data:)),
+                guard let image = source.avatar(named: name).flatMap(UIImage.init(data:)),
                       let ready = await image.byPreparingThumbnail(ofSize: CGSize(width: 120, height: 120))
                 else { return }
                 await self?.loaded(ready, name: name)
@@ -305,6 +318,18 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     }
 }
 
+/// What the sheet needs from Messages: `ShareSession` in the extension, a fake in tests.
+protocol ShareSource: Sendable {
+    func state() -> ShareSession.State
+    func send(_ content: HandoffRecord.Content, to targets: [ShareTarget]) throws
+    func saveForLater(_ content: HandoffRecord.Content) throws
+    func avatar(named name: String) -> Data?
+}
+
+extension ShareSession: ShareSource {
+    func avatar(named name: String) -> Data? { environment.files.avatar(named: name) }
+}
+
 /// The values the Share extension fixes.
 enum ShareChoices {
     /// How long the outcome stays before the sheet closes: long enough to read two words.
@@ -312,6 +337,8 @@ enum ShareChoices {
     /// A shared text is cut here (the protocol's text limit is 4,000 scalars; a note may join it).
     static let maxTextScalars = 3000
     static let avatarSize: CGFloat = 40
+    /// The line under the header: the hairline Plain's paper sheets draw between rows.
+    static let hairline: CGFloat = 0.5
 }
 
 private extension NSLayoutConstraint {

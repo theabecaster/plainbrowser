@@ -194,7 +194,6 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: PlainShare/PlainShare.entitlements
         SKIP_INSTALL: YES
-        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         PLAIN_MESSAGES_API_HOST_: api.plainbrowser.com
         PLAIN_MESSAGES_API_HOST__dev: api.dev.plainbrowser.com
         PLAIN_MESSAGES_API_HOST: $(PLAIN_MESSAGES_API_HOST_$(PLAIN_BUNDLE_SUFFIX:identifier))
@@ -205,6 +204,12 @@ targets:
     platform: iOS
     sources:
       - path: PlainTests
+      # The Share extension's views, compiled into the tests too: an extension cannot be loaded
+      # into a test, so ShareSheetTests lays its screen out in the host app.
+      - path: PlainShare
+        excludes:
+          - "*.entitlements"
+          - Info.plist
     dependencies:
       - target: Plain
     settings:

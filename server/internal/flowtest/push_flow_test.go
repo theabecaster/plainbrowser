@@ -666,3 +666,51 @@ func TestPushBusyGroup(t *testing.T) {
 		t.Fatalf("%d", len(got))
 	}
 }
+
+// A token names one install: the device that registers it last holds it
+// alone, and each device's pushes go to the APNs host of its environment.
+func TestPushTokenBelongsToOneDeviceAndEnvironment(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	cat, _, ctok := e.signUp("cat")
+	cat.first(ctok)
+	e.friends(ana, ben)
+	e.friends(ana, cat)
+	withBen := e.dmChat(ana, ad, ben)
+	withCat := e.dmChat(ana, ad, cat)
+
+	// Ben's phone, signed with a development profile: a sandbox token.
+	raw := make([]byte, 32)
+	secret := make([]byte, 32)
+	for i := range raw {
+		raw[i], secret[i] = 0xb0, 0xb1
+	}
+	tok := e.secret(hex.EncodeToString(raw))
+	reg := map[string]any{"token": tok, "environment": "sandbox", "push_secret": b(secret), "filtering": false}
+	e.want(e.call("PUT", "/v1/devices/me/push", btok, reg), 204, "")
+	withBen.say(ana, atok, protocol.NotifyNormal)
+	if p := e.onePush(); p.Env != apns.Sandbox || p.N.Token != tok {
+		t.Fatalf("env %q token %q", p.Env, p.N.Token)
+	}
+
+	// The same phone, now Cat's (Ben's sign-out never reached the server).
+	e.want(e.call("PUT", "/v1/devices/me/push", ctok, reg), 204, "")
+	if n := e.count(`SELECT count(*) FROM devices WHERE push_token IS NOT NULL`); n != 1 {
+		t.Fatalf("%d devices hold the token", n)
+	}
+	withBen.say(ana, atok, protocol.NotifyNormal)
+	e.noPush()
+	withCat.say(ana, atok, protocol.NotifyNormal)
+	if p := e.onePush(); p.Env != apns.Sandbox || p.N.Token != tok {
+		t.Fatalf("env %q token %q", p.Env, p.N.Token)
+	}
+	// Registering again changes nothing for the holder.
+	e.want(e.call("PUT", "/v1/devices/me/push", ctok, reg), 204, "")
+	if n := e.count(`SELECT count(*) FROM devices WHERE push_token IS NOT NULL AND push_environment = 'sandbox'`); n != 1 {
+		t.Fatalf("%d devices hold the token", n)
+	}
+}

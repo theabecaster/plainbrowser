@@ -127,8 +127,11 @@ struct HapticCompanionRules: Sendable {
     private var inactive = false
     /// The music's fades (owner, 2026-12-05: haptics follow the sound's envelopes).
     private(set) var envelope = HapticEnvelope.full
-    /// The fade under way; any stop or newer fade makes an older one's wake do nothing.
+    /// The fade-out before the engine stops; any stop or newer one makes an older wake do nothing.
     private var fadeToken = 0
+    /// The glyph's fade-out before the pattern stops: its own token, so a lifecycle fade never
+    /// cancels it, and it never cancels the engine's.
+    private var glyphToken = 0
     private var duckUntil = -Double.infinity
     private var rebuildPending = false
     /// The touches handed to the engine in the last `introHapticsDutyWindow`: when each is felt
@@ -216,13 +219,13 @@ struct HapticCompanionRules: Sendable {
             if turnedOff, phase == .live, hasPlayer {
                 // Out on the mute's fade, the last hits softer; then the pattern stops.
                 envelope = envelope.moving(to: 0, at: now, over: FixedChoices.soundtrackMuteFade)
-                fadeToken += 1
-                commands += [.level(envelope), .wake(.glyphFadedOut(fadeToken), after: FixedChoices.soundtrackMuteFade)]
-            } else if turnedOn, isReady {
+                glyphToken += 1
+                commands += [.level(envelope), .wake(.glyphFadedOut(glyphToken), after: FixedChoices.soundtrackMuteFade)]
+            } else if turnedOn, phase == .live, isReady {
                 envelope = envelope.moving(to: 1, at: now, over: FixedChoices.soundtrackFadeIn)
-                fadeToken += 1
+                glyphToken += 1
                 commands += [.level(envelope)] + askRebuild()
-            } else if turnedOn {
+            } else if turnedOn, phase == .live {
                 // The engine starts first; the scene comes in on the fade-in from then.
                 envelope = HapticEnvelope(from: 0, to: 1, startHost: now, length: FixedChoices.soundtrackFadeIn)
             }
@@ -282,7 +285,7 @@ struct HapticCompanionRules: Sendable {
                 guard token == fadeToken, timeline == nil || phase == .ended else { return [] }
                 return stopEngine()
             case let .glyphFadedOut(token):
-                guard token == fadeToken, !conditions.on, hasPlayer else { return [] }
+                guard token == glyphToken, !conditions.on, phase == .live, hasPlayer else { return [] }
                 hasPlayer = false
                 handedOver.removeAll { $0.host > now }
                 return [.stopPlayer]
@@ -362,9 +365,10 @@ struct HapticCompanionRules: Sendable {
         case let .ducked(generation, value):
             guard let timeline, timeline.generation == generation else { return [] }
             inactive = value
-            // Out with the sound when Plain resigns, back on the fade-in.
-            envelope = envelope.moving(to: value ? 0 : 1, at: now, over: value ? FixedChoices.soundtrackDuckFade : FixedChoices.soundtrackReturnFade)
-            fadeToken += 1
+            // Out with the sound when Plain resigns, back on the fade-in, never above what the
+            // glyph allows (off stays off; its pending stop still comes).
+            let target: Double = value || !conditions.on ? 0 : 1
+            envelope = envelope.moving(to: target, at: now, over: value ? FixedChoices.soundtrackDuckFade : FixedChoices.soundtrackReturnFade)
             return hasPlayer ? [.level(envelope)] : []
 
         case let .latency(generation, seconds):

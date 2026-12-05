@@ -70,6 +70,8 @@ actor SoundtrackPlayer {
         case recheckOtherAudio
         /// The silence-secondary-audio hint: true at its begin, false at its end.
         case otherAudioHint(Bool)
+        /// The one scheduled look at the user's own audio is due.
+        case pollOtherAudio
         case event(SoundtrackRules.Event)
         /// A stem's queued pass was taken by its player.
         case refill(stem: Int, generation: Int)
@@ -166,6 +168,10 @@ actor SoundtrackPlayer {
             case let .begin(run, cue, pageAudio):
                 handle(.begin(run: run, cue: cue, otherAudio: !pageAudio && otherAudioIsPlaying, pageAudio: pageAudio))
             case .recheckOtherAudio:
+                handle(.otherAudio(otherAudioIsPlaying))
+            case .pollOtherAudio:
+                // Only the scheduled look clears its flag: an immediate one (a return to the
+                // front) never starts a second chain.
                 recheckScheduled = false
                 handle(.otherAudio(otherAudioIsPlaying))
             case let .otherAudioHint(begin):
@@ -227,7 +233,7 @@ actor SoundtrackPlayer {
         recheckScheduled = true
         Task { [inbox] in
             try? await Task.sleep(for: .seconds(seconds))
-            inbox.yield(.recheckOtherAudio)
+            inbox.yield(.pollOtherAudio)
         }
     }
 

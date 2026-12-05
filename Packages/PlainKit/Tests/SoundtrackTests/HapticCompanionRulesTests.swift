@@ -835,4 +835,28 @@ import Testing
         let note = before.pattern.touches.map { before.startHost + $0.time }.first { $0 > 103 }!
         #expect(after.pattern.touches.map { after.startHost + $0.time }.contains { abs($0 - note - 0.012) < 1e-6 })
     }
+
+    /// Review: a resign and return during the glyph's fade-out never brings the feel back, and
+    /// the pattern still stops.
+    @Test func offStaysOffThroughAResign() {
+        var driver = live()
+        driver.send(.conditions(.init(on: false)))
+        driver.now = 100.4
+        driver.send(.ducked(generation: 1, true))
+        driver.now = 100.6
+        let back = driver.send(.ducked(generation: 1, false))
+        if case let .level(envelope)? = back.first { #expect(envelope.to == 0) }
+        #expect(driver.advance(1.2).contains(.stopPlayer))
+    }
+
+    /// Review: the glyph turned on while the run's fade-out plays never cancels the engine's stop.
+    @Test func aGlyphChangeDuringTheEndsFadeKeepsTheStop() {
+        var driver = live()
+        driver.send(.conditions(.init(on: false)))
+        driver.send(.end(.fade))
+        driver.send(.conditions(.init(on: true)))
+        driver.advance(3)
+        #expect(driver.engineStops == 1)
+        #expect(driver.rules.engine == .off)
+    }
 }

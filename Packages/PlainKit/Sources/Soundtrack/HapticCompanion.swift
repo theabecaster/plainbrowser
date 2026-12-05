@@ -145,14 +145,17 @@ public final class HapticCompanion {
 
     /// A run of music begins: call it just before `Soundtrack.begin`.
     /// - Returns: the run's token, for `end`.
+    /// - Parameter profile: how strong the run may be felt (`.lobby` for Plain's places).
     @discardableResult
-    public func begin() -> Int {
+    public func begin(profile: HapticProfile = .intro) -> Int {
         run += 1
         guard mode != .off else { return run }
         isLive = true
+        conditions.touching = false
         observeApp()
         readConditions()
         send(.event(.begin))
+        if profile != .intro { send(.event(.profile(profile))) }
         sendConditions()
         refresh()
         return run
@@ -169,6 +172,7 @@ public final class HapticCompanion {
         isLive = false
         conditions.sheet = false
         conditions.keyboard = false
+        conditions.touching = false
         refresh()
         guard ending == .resolve else {
             removeObservers()
@@ -201,6 +205,15 @@ public final class HapticCompanion {
         if let token, token != run { return }
         guard isLive, conditions.sheet != up else { return }
         conditions.sheet = up
+        sendConditions()
+    }
+
+    /// A finger is on the glass or a list is moving (true), or both ended `lobbyTouchQuiet` ago:
+    /// the haptic music is quiet meanwhile, and comes back on a note (the lobby: UI first).
+    public func setTouching(_ touching: Bool, run token: Int? = nil) {
+        if let token, token != run { return }
+        guard isLive, conditions.touching != touching else { return }
+        conditions.touching = touching
         sendConditions()
     }
 

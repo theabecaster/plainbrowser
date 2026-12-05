@@ -85,6 +85,17 @@ let scenePresence: [(String, [String: Double])] = [
 ]
 let fullScene = "browseForMe"
 
+/// The lobby's scenes (docs/research/lobby-music.md §3.1): the same stems, fewer players, each
+/// mix placed on `lobbyLUFS`, about 6 dB under the intro's scenes.
+let lobbyPresence: [(String, [String: Double])] = [
+    ("lobby-a", ["guitar": 1, "bass": 1, "rhodes": lowPresence]),
+    ("lobby-b", ["guitar": 1, "bass": 1, "rhodes": 1]),
+    ("lobby-c", ["guitar": 1, "bass": 1, "brushes": lowPresence, "rhodes": 1]),
+    ("lobby-d", ["guitar": 1, "bass": 1, "rhodes": lowPresence, "vibes": lowPresence]),
+]
+let lobbyLUFS = -26.0
+let lobbyWindow = -27.0 ... -25.0
+
 // MARK: - Small tools
 
 /// The render's temp folder (SFZ, MIDI and WAV): removed on every exit, a failure included.
@@ -1907,6 +1918,19 @@ func check(_ directory: URL) -> Bool {
         if peak > truePeakLimitDB { miss("scene \(name) peaks at \(fmt(peak)) dBTP") }
         if loudness > loudest.1 { loudest = (name, loudness) }
     }
+    print("Lobby scenes (window \(Int(lobbyWindow.lowerBound)) to \(Int(lobbyWindow.upperBound)) LUFS):")
+    for (name, _) in lobbyPresence {
+        guard let gains = score.scenes[name], gains.count == loops.count else { miss("scene \(name) is missing"); continue }
+        if gains.contains(where: { $0 > 1.0001 || $0 < 0 }) { miss("scene \(name): a volume outside 0 to 1") }
+        let mix = sceneMix(loops, gains)
+        var twice = Audio(silence: mix.count * 2)
+        twice.add(mix); twice.add(mix, at: mix.count)
+        let loudness = integratedLUFS(twice)
+        let peak = truePeakDB(mix, wrap: true)
+        print("  \(name): \(fmt(loudness)) LUFS, true peak \(fmt(peak)) dBTP")
+        if !lobbyWindow.contains(loudness) { miss("scene \(name) is at \(fmt(loudness)) LUFS") }
+        if peak > truePeakLimitDB { miss("scene \(name) peaks at \(fmt(peak)) dBTP") }
+    }
     if let full = score.scenes[fullScene] {
         var twice = Audio(silence: score.loopFrames * 2)
         let mix = sceneMix(loops, full)
@@ -2214,7 +2238,7 @@ func render(samples: String, to directory: URL) {
         return integratedLUFS(twice)
     }
     func presence(_ scene: String) -> [Double] {
-        let map = scenePresence.first { $0.0 == scene }!.1
+        let map = (scenePresence + lobbyPresence).first { $0.0 == scene }!.1
         return stemNames.map { map[$0] ?? 0 }
     }
     let overall = gain(fullBandLUFS - loudness(presence(fullScene)))
@@ -2227,6 +2251,12 @@ func render(samples: String, to directory: URL) {
         let level = loudness(base)
         let lift = level < sceneFloorLUFS ? gain(min(6, sceneFloorLUFS - level)) : 1
         wanted[scene] = base.map { $0 * lift }
+    }
+    // The lobby's scenes sit on their own, lower level.
+    for (scene, _) in lobbyPresence {
+        let base = presence(scene)
+        let scale = gain(lobbyLUFS - loudness(base))
+        wanted[scene] = base.map { $0 * scale }
     }
     // A node's volume tops out at 1, so each file is as loud as its loudest scene needs.
     var scenes: [String: [Double]] = [:]
@@ -2291,11 +2321,33 @@ func render(samples: String, to directory: URL) {
     try? json.write(to: directory.appendingPathComponent("score.json"))
 }
 
+/// Writes the lobby's scenes into a shipped score.json from the shipped stems (no samples
+/// needed): each scene's presence, in the full band's balance, scaled onto `lobbyLUFS`.
+func writeLobbyScenes(_ directory: URL) {
+    var score = loadScore(directory)
+    guard let full = score.scenes[fullScene], full.count == score.stems.count else { fail("no scene \(fullScene)") }
+    let loops = score.stems.map { readAudio(directory.appendingPathComponent($0.file)).slice($0.loopStart ..< $0.loopStart + score.loopFrames) }
+    for (name, map) in lobbyPresence {
+        // The full band plays every stem at presence 1, so its volumes are the files' balance.
+        let base = score.stems.indices.map { (map[score.stems[$0].name] ?? 0) * full[$0] }
+        let mix = sceneMix(loops, base)
+        var twice = Audio(silence: mix.count * 2)
+        twice.add(mix); twice.add(mix, at: mix.count)
+        let scale = gain(lobbyLUFS - integratedLUFS(twice))
+        score.scenes[name] = base.map { (($0 * scale) * 10000).rounded() / 10000 }
+        print("  \(name): \(score.scenes[name]!)")
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    guard let json = try? encoder.encode(score) else { fail("cannot encode score.json") }
+    try? json.write(to: directory.appendingPathComponent("score.json"))
+}
+
 // MARK: - Main
 
 let defaultDirectory = "Packages/PlainKit/Sources/Soundtrack/Resources/Soundtrack"
 var arguments = Array(CommandLine.arguments.dropFirst())
-guard !arguments.isEmpty else { fail("usage: soundtrack render --samples DIR [--out DIR] [--audition DIR] | check [--dir DIR] | audition --to DIR [--dir DIR] [--against OLDDIR]") }
+guard !arguments.isEmpty else { fail("usage: soundtrack render --samples DIR [--out DIR] [--audition DIR] | check [--dir DIR] | lobby [--dir DIR] | audition --to DIR [--dir DIR] [--against OLDDIR]") }
 let command = arguments.removeFirst()
 var options: [String: String] = [:]
 while arguments.count >= 2 {
@@ -2312,6 +2364,10 @@ case "render":
     exit(passed ? 0 : 1)
 case "check":
     exit(check(URL(fileURLWithPath: options["--dir"] ?? defaultDirectory)) ? 0 : 1)
+case "lobby":
+    let directory = URL(fileURLWithPath: options["--dir"] ?? defaultDirectory)
+    writeLobbyScenes(directory)
+    exit(check(directory) ? 0 : 1)
 case "audition":
     guard let folder = options["--to"] else { fail("audition needs --to DIR") }
     writeAuditions(from: URL(fileURLWithPath: options["--dir"] ?? defaultDirectory), to: URL(fileURLWithPath: folder),

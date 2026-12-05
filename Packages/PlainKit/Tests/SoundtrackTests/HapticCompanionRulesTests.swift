@@ -394,6 +394,58 @@ import Testing
         #expect(driver.advance(0.2) == [.mute(false)])
     }
 
+    // MARK: The lobby (docs/research/lobby-music.md §4)
+
+    @Test func aLobbyRunIsCappedAStepUnderTheIntro() {
+        var driver = Driver()
+        driver.rules.score = score
+        driver.send(.begin)
+        driver.send(.profile(.lobby))
+        driver.send(.capable(true))
+        driver.send(.conditions(.init()))
+        driver.send(.started(timeline()))
+        driver.send(.scene(generation: 1, scene: "lobby-a", atBeat: 0))
+        if case let .starting(generation) = driver.rules.engine { driver.send(.engineStarted(generation: generation)) }
+        driver.advance()
+        let touches = driver.plays[0].pattern.touches
+        #expect(touches.count > 20)
+        // Every touch at or under the downbeat's cap; most at or under the loop's.
+        #expect(touches.allSatisfy { $0.intensity <= FixedChoices.lobbyHapticsDownbeat + 1e-9 })
+        #expect(touches.contains { $0.intensity > FixedChoices.lobbyHapticsLoopCap })
+        #expect(touches.filter { $0.intensity > FixedChoices.lobbyHapticsLoopCap + 1e-9 }.count <= 16 * 2)
+        // The intro's run of the same scene is stronger, and a new run is the intro's again.
+        var intro = live("lobby-a")
+        #expect(intro.plays[0].pattern.touches.contains { $0.intensity > FixedChoices.lobbyHapticsDownbeat })
+        driver.send(.begin)
+        #expect(driver.rules.profile == .intro)
+        _ = intro.advance()
+    }
+
+    @Test func aTouchOrAMovingListQuietsTheLobbysFeelUntilItsNextNote() {
+        var driver = live("lobby-b")
+        driver.now = 101
+        var conditions = HapticCompanionRules.Conditions()
+        conditions.touching = true
+        #expect(driver.send(.conditions(conditions)) == [.mute(true)])
+        #expect(driver.advance(8) .filter { if case .play = $0 { false } else { true } } == [])
+        #expect(driver.rules.muted)
+        conditions.touching = false
+        // Back at once between notes, or when the pluck under way has died: never inside one.
+        let back = driver.send(.conditions(conditions)) + driver.advance(0.2)
+        #expect(back.contains(.mute(false)))
+        #expect(!driver.rules.muted)
+    }
+
+    @Test func aHeldLobbyFadesTheFeelWithTheSoundAndBack() {
+        var driver = live("lobby-a")
+        driver.now = 104
+        #expect(fade(driver.send(.held(generation: 1, true, fade: FixedChoices.lobbyLeaveCut)))! == (0, FixedChoices.lobbyLeaveCut))
+        driver.now = 110
+        #expect(fade(driver.send(.held(generation: 1, false, fade: FixedChoices.lobbyReturnFade)))! == (1, FixedChoices.lobbyReturnFade))
+        // Another transport's hold is not this one's.
+        #expect(driver.send(.held(generation: 9, true, fade: 0.06)) == [])
+    }
+
     @Test func holdsStack() {
         var driver = live()
         // Plain resigns: the feel fades with the sound (a fade, not a mute).

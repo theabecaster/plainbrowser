@@ -70,6 +70,7 @@ public struct ArchiveView: View {
             }
         }
         .tint(Style.accent)
+        .lobbyPlace(.archivedTabs)
         .task { await model.load() }
     }
 }

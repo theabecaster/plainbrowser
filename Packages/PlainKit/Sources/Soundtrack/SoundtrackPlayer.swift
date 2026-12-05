@@ -32,6 +32,9 @@ public enum SoundtrackEvent: Sendable, Equatable {
     case firstBuffer(generation: Int, milliseconds: Int)
     /// The route's output latency changed without a restart.
     case latency(generation: Int, seconds: TimeInterval)
+    /// The run's owner held the music (true: the mix goes to nothing over `fade` seconds, the
+    /// clock running on) or let it back in. A follower fades with it.
+    case held(generation: Int, Bool, fade: TimeInterval)
     /// An ending was accepted.
     case ending(generation: Int, SoundtrackEnding)
     /// The transport is over. A new `started` may follow (a new timeline).
@@ -62,7 +65,15 @@ final class SoundtrackEventHub: Sendable {
 /// `Soundtrack` only sends it messages, which it handles in the order sent.
 actor SoundtrackPlayer {
     enum Message: Sendable {
-        case prepare
+        /// Open the files for `owner` (0: the intro's screens, whose run takes them over).
+        case prepare(owner: Int)
+        /// `owner` needs the files no more (a lobby dwell that ended with no run): they close
+        /// when nobody else asked for them and nothing plays.
+        case releasePrepared(owner: Int)
+        /// A lobby transport's next arrangement step is due (a pass of the loop began).
+        case lobbyStep(generation: Int)
+        /// A lobby transport's look at other apps' audio is due (every beat).
+        case watchOtherAudio(generation: Int)
         /// A new run: the player reads whether other audio is playing, then begins.
         case begin(run: Int, cue: SoundtrackCue, pageAudio: Bool)
         /// Plain came back to the front, a quiet window after Plain's own change ended, or the
@@ -134,6 +145,12 @@ actor SoundtrackPlayer {
     /// A look at the user's own audio is on its way.
     private var recheckScheduled = false
     private var nextOneShot = 0
+    /// Who asked for the files to be open ahead of a run.
+    private var preparedFor: Set<Int> = []
+    /// The lobby's arrangement step, kept for the launch: a new visit starts on the step after
+    /// the last one played.
+    private var lobbyStep = 0
+    private var lobbyHasPlayed = false
     private var audibility = SoundtrackAudibility.off
     #if os(iOS)
     /// The category and options Plain last set, if it set them.
@@ -163,9 +180,20 @@ actor SoundtrackPlayer {
         }
         for await message in messages {
             switch message {
-            case .prepare:
+            case let .prepare(owner):
+                preparedFor.insert(owner)
                 prepare()
+            case let .releasePrepared(owner):
+                preparedFor.remove(owner)
+                if preparedFor.isEmpty, rules.phase == .idle { releaseAssetsIfIdle() }
+            case let .lobbyStep(generation):
+                stepLobby(generation)
+            case let .watchOtherAudio(generation):
+                watchOtherAudio(generation)
             case let .begin(run, cue, pageAudio):
+                // The run owns the files from here: they close when it ends.
+                preparedFor = []
+                if cue == .lobby, lobbyHasPlayed { lobbyStep += 1 }
                 handle(.begin(run: run, cue: cue, otherAudio: !pageAudio && otherAudioIsPlaying, pageAudio: pageAudio))
             case .recheckOtherAudio:
                 handle(.otherAudio(otherAudioIsPlaying))
@@ -291,6 +319,7 @@ actor SoundtrackPlayer {
         case let .scene(cue): scene(cue)
         case .accent(.stamp): stamp()
         case let .duck(ducked): duck(ducked)
+        case let .hold(held, fade): hold(held, fade: fade)
         case let .finish(ending): finish(ending)
         case let .stop(reason, fade): stop(reason, fade)
         }
@@ -319,7 +348,7 @@ actor SoundtrackPlayer {
                     onPassConsumed: { [inbox] stem in inbox.yield(.refill(stem: stem, generation: generation)) },
                     onConfigurationChange: { [inbox] in inbox.yield(.event(.configurationChanged(generation: generation))) }
                 )
-                made.setScene(score.gains(for: cue), at: 0, over: 0)
+                made.setScene(score.gains(forScene: sceneName(cue)), at: 0, over: 0)
                 // From the first rendered sample (frame 0 of the music clock), so a late first
                 // buffer only delays the quiet start of the curve: never a jump.
                 made.setStemLevel(1, at: 0, over: frames(FixedChoices.soundtrackFadeIn), curve: .equalPower)
@@ -344,8 +373,71 @@ actor SoundtrackPlayer {
         )
         transport = Transport(timeline: timeline, graph: graph, askedAt: graph == nil ? nil : askedAt)
         hub.send(.started(timeline))
-        hub.send(.scene(generation: generation, scene: cue.scene, atBeat: 0))
+        hub.send(.scene(generation: generation, scene: sceneName(cue), atBeat: 0))
         if ducked { hub.send(.ducked(generation: generation, true)) }
+        tick()
+        if cue == .lobby {
+            lobbyHasPlayed = true
+            scheduleLobbyStep(generation: generation)
+            scheduleOtherAudioWatch(generation: generation)
+        }
+    }
+
+    /// The scene a cue plays now: the lobby's is its arrangement's step.
+    private func sceneName(_ cue: SoundtrackCue) -> String {
+        cue == .lobby ? LobbyArrangement.scene(step: lobbyStep) : cue.scene
+    }
+
+    // MARK: The lobby
+
+    /// Wakes at the next pass of the loop, where the arrangement steps.
+    private func scheduleLobbyStep(generation: Int) {
+        guard let score, let transport, transport.generation == generation else { return }
+        let now = transport.frame
+        let target = LobbyArrangement.nextStepFrame(after: now, loopFrames: Int64(score.loopFrames))
+        Task { [inbox] in
+            try? await Task.sleep(for: .seconds(Double(target - now) / SoundtrackGraph.sampleRate))
+            inbox.yield(.lobbyStep(generation: generation))
+        }
+    }
+
+    /// The arrangement's next scene, from the bar line the loop just crossed: a slow ramp, no
+    /// figure. Held or muted, it still steps: the clock is one.
+    private func stepLobby(_ generation: Int) {
+        guard let score, let transport, transport.generation == generation, case .live(_, .lobby) = rules.phase else { return }
+        lobbyStep += 1
+        let now = transport.frame, scene = LobbyArrangement.scene(step: lobbyStep)
+        transport.graph?.setScene(score.gains(forScene: scene), at: now, over: frames(FixedChoices.lobbySceneFade))
+        hub.send(.scene(generation: generation, scene: scene, atBeat: Double(now) / Double(score.beatFrames)))
+        Signposts.signposter.emitEvent(Signposts.soundtrackScene, "\(scene, privacy: .public) none")
+        tick()
+        scheduleLobbyStep(generation: generation)
+    }
+
+    private func scheduleOtherAudioWatch(generation: Int) {
+        Task { [inbox] in
+            try? await Task.sleep(for: .seconds(FixedChoices.lobbyOtherAudioCheck))
+            inbox.yield(.watchOtherAudio(generation: generation))
+        }
+    }
+
+    /// iOS reports only audio that does not mix. While a lobby transport runs (heard or felt),
+    /// one property read a beat finds the rest within about a second.
+    private func watchOtherAudio(_ generation: Int) {
+        guard let transport, transport.generation == generation, case .live(_, .lobby) = rules.phase else { return }
+        if otherAudioIsPlaying {
+            handle(.otherAudio(true))
+        } else {
+            scheduleOtherAudioWatch(generation: generation)
+        }
+    }
+
+    /// The owner holds the run or lets it back in: the mixer's level only, on the same engine
+    /// and clock.
+    private func hold(_ held: Bool, fade: Double) {
+        guard let transport else { return }
+        transport.graph?.setHold(held ? 0 : 1, at: transport.frame, over: frames(fade))
+        hub.send(.held(generation: transport.generation, held, fade: fade))
         tick()
     }
 
@@ -355,9 +447,9 @@ actor SoundtrackPlayer {
         let now = transport.frame
         let target = SoundtrackMath.nextGridFrame(after: now, lead: frames(leadSeconds), grid: Int64(score.beatFrames / 2))
         let gap = Int64(FixedChoices.soundtrackStingerGapBeats * Double(score.beatFrames))
-        let plays = !score.stingers.isEmpty && SoundtrackMath.playsStinger(at: target, lastStinger: transport.lastStinger, gap: gap)
-        transport.graph?.setScene(score.gains(for: cue), at: now, over: frames(FixedChoices.soundtrackSceneFade))
-        hub.send(.scene(generation: transport.generation, scene: cue.scene, atBeat: Double(target) / Double(score.beatFrames)))
+        let plays = cue.playsFigures && !score.stingers.isEmpty && SoundtrackMath.playsStinger(at: target, lastStinger: transport.lastStinger, gap: gap)
+        transport.graph?.setScene(score.gains(forScene: sceneName(cue)), at: now, over: frames(FixedChoices.soundtrackSceneFade))
+        hub.send(.scene(generation: transport.generation, scene: sceneName(cue), atBeat: Double(target) / Double(score.beatFrames)))
         if plays {
             let name = score.stingers[transport.stingerCount % score.stingers.count]
             let voice: SoundtrackGraph.Voice = transport.stingerCount % 2 == 0 ? .stingerA : .stingerB

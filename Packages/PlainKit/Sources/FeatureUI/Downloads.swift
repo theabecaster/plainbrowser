@@ -140,6 +140,7 @@ public struct DownloadsView<Source: DownloadListSource>: View {
             .quickLookPreview($preview, in: items.compactMap(\.fileURL))
         }
         .tint(Style.accent)
+        .lobbyPlace(.downloads)
         .confirmationDialog(
             "Delete \u{201C}\(pendingDelete?.filename ?? "")\u{201D}?",
             isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),

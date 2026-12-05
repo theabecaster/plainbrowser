@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 
 /// What the music plays for a screen (docs/research/intro-sound.md §2). A cue names a scene: a
@@ -10,6 +11,9 @@ public enum SoundtrackCue: Sendable, Hashable {
     /// Slide `slide` (from 0) of an update intro with `of` slides. Any count works with no new
     /// render: the slides climb a ladder of five scenes (`updateRung`).
     case update(slide: Int, of: Int)
+    /// Plain's own places (docs/research/lobby-music.md): the calmer arrangement, which steps
+    /// through `FixedChoices.lobbyArrangement` by itself and plays no figures.
+    case lobby
 
     /// The scene's name in score.json.
     public var scene: String {
@@ -25,8 +29,12 @@ public enum SoundtrackCue: Sendable, Hashable {
         case .passportHandle: "passportHandle"
         case .passportPrint: "passportPrint"
         case let .update(slide, count): "update-\(Self.updateRung(slide: slide, of: count))"
+        case .lobby: LobbyArrangement.scene(step: 0)
         }
     }
+
+    /// Whether a move to this cue lands a figure (a stinger). A place has no steps to mark.
+    var playsFigures: Bool { self != .lobby }
 
     /// The rung (1 to 5) of an update intro's slide: the first slide is always the lowest and
     /// the last the highest, the ones between spread evenly; past five slides neighbors share a
@@ -35,6 +43,24 @@ public enum SoundtrackCue: Sendable, Hashable {
         guard count > 1 else { return 4 }
         let position = Double(min(max(slide, 0), count - 1)) / Double(count - 1)
         return 1 + Int((position * 4).rounded())
+    }
+}
+
+/// The lobby's arrangement over time (docs/research/lobby-music.md §3.2): the same piece with
+/// fewer players, stepping through a short list of scenes on bar lines, so its colour changes
+/// while its tune does not.
+public enum LobbyArrangement {
+    /// The scene of a step, counted from the launch's first lobby run; the list wraps.
+    public static func scene(step: Int) -> String {
+        let scenes = FixedChoices.lobbyArrangement
+        return scenes[((step % scenes.count) + scenes.count) % scenes.count]
+    }
+
+    /// The frame of the next step after `frame`: the start of a pass of the loop (a bar line),
+    /// every `lobbyArrangementPasses` passes, always ahead of `frame`.
+    static func nextStepFrame(after frame: Int64, loopFrames: Int64) -> Int64 {
+        let period = loopFrames * Int64(max(1, FixedChoices.lobbyArrangementPasses))
+        return (max(frame, 0) / period + 1) * period
     }
 }
 
@@ -82,7 +108,11 @@ struct SoundtrackScore: Decodable, Sendable {
     }
 
     func gains(for cue: SoundtrackCue) -> [Double] {
-        scenes[cue.scene] ?? [Double](repeating: 0, count: stems.count)
+        gains(forScene: cue.scene)
+    }
+
+    func gains(forScene scene: String) -> [Double] {
+        scenes[scene] ?? [Double](repeating: 0, count: stems.count)
     }
 
     func clip(_ name: String) -> Clip? { oneShots.first { $0.name == name } }

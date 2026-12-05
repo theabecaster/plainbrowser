@@ -139,6 +139,9 @@ struct SoundtrackRules: Sendable {
         case configurationChanged(generation: Int)
         /// The music glyph changed.
         case music(SoundtrackMusic)
+        /// The run's owner holds it (true: silent over `fade` seconds, the clock running on) or
+        /// lets it back in (docs/research/lobby-music.md §2.3).
+        case hold(run: Int, Bool, fade: Double)
     }
 
     enum Fade: Sendable, Equatable {
@@ -158,6 +161,8 @@ struct SoundtrackRules: Sendable {
         /// The music glyph changed while the sound runs: the session's category follows it, and
         /// the sound fades out (off) or back in, the clock running on.
         case music(SoundtrackMusic)
+        /// The mixer to zero (true) or back over `fade` seconds; the clock and the players run on.
+        case hold(Bool, fade: Double)
         /// Fade the stems (and for a resolve, land the ending), then report `endingFinished`.
         case finish(SoundtrackEnding)
         case stop(SoundtrackStopReason, Fade)
@@ -168,6 +173,8 @@ struct SoundtrackRules: Sendable {
     private(set) var mode = Mode.none
     private(set) var generation = 0
     private(set) var ducked = false
+    /// The run's owner holds it: a transport that starts meanwhile starts silent.
+    private(set) var held = false
 
     var audibility: SoundtrackAudibility {
         guard phase != .idle else { return .off }
@@ -210,11 +217,20 @@ struct SoundtrackRules: Sendable {
     }
 
     mutating func handle(_ event: Event) -> [Command] {
+        let commands = decide(event)
+        // A transport that starts under a hold (back from the background, another app's audio
+        // over) starts silent and keeps the clock: the owner lets it back in.
+        guard held, let start = commands.lastIndex(where: { if case .start = $0 { true } else { false } }) else { return commands }
+        return Array(commands[...start]) + [.hold(true, fade: 0)] + commands[(start + 1)...]
+    }
+
+    private mutating func decide(_ event: Event) -> [Command] {
         switch event {
         case let .begin(run, cue, otherAudio, pageAudio):
             var commands: [Command] = []
             if mode != .none { commands.append(.stop(.replaced, .cut)) }
             mode = .none
+            held = false
             phase = .live(run: run, cue: cue)
             conditions.otherAudio = otherAudio
             conditions.pageAudio = pageAudio
@@ -320,6 +336,11 @@ struct SoundtrackRules: Sendable {
             guard case .live = phase else { return commands }
             commands += reconcile(reason: .music)
             return commands
+
+        case let .hold(run, value, fade):
+            guard case .live(run, _) = phase, value != held else { return [] }
+            held = value
+            return mode == .none ? [] : [.hold(value, fade: fade)]
         }
     }
 
@@ -329,6 +350,7 @@ struct SoundtrackRules: Sendable {
         let commands: [Command] = mode == .none ? [] : [.stop(reason, fade)]
         mode = .none
         phase = .idle
+        held = false
         return commands
     }
 

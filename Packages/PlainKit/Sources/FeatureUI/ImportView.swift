@@ -33,6 +33,7 @@ public struct ImportView: View {
         if isSheet {
             NavigationStack { list.sheetTitle(Self.title, onDone: onDone) }
                 .tint(Style.accent)
+                .lobbyPlace(.importBrowser)
         } else {
             list.sheetTitle(Self.title)
         }

@@ -96,10 +96,19 @@ enum IntroLayout {
     /// default step's mark). The step's picture and the headline share this room's center line.
     static func wideRoomTop(_ step: IntroModel.Step, safeHeight: CGFloat) -> CGFloat {
         switch step {
-        case .promise: rowTop(step, safeHeight: safeHeight, wide: true) + topRow
-        case .defaultBrowser: windowTop + windowHeight(step, safeHeight: safeHeight, wide: true) + markSize / 2 - markLift
+        // The window and its picture fill the art column: the words center on all of it.
+        case .promise, .messages, .defaultBrowser: rowTop(step, safeHeight: safeHeight, wide: true) + topRow
         default: windowTop + windowHeight(step, safeHeight: safeHeight, wide: true)
         }
+    }
+
+    /// The room under the tall window on the Messages and default steps in the wide layout: the
+    /// conversation (two bubbles) or the link demo, with about 28 pt of paper above and below, so
+    /// the window and its picture read as one piece of art down the column (Codex design review,
+    /// 2026-12-05: a short window with the picture floating far under it read as scattered). The
+    /// default step's room also holds the mark's foot under the sill.
+    static func widePictureRoom(_ step: IntroModel.Step) -> CGFloat {
+        step == .defaultBrowser ? 150 + markSize / 2 - markLift : 150
     }
 
     private static func clamp(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
@@ -113,12 +122,12 @@ enum IntroLayout {
     /// The window's height on each step.
     static func windowHeight(_ step: IntroModel.Step, safeHeight: CGFloat, wide: Bool = false) -> CGFloat {
         if wide {
-            // Beside the words the window is the picture: tall on the promise step (down to the
-            // mark's foot), a little taller than the phone's on the default step (the link demo
-            // under it), the same band elsewhere.
+            // Beside the words the window is the art: tall on the promise step (down to the
+            // mark's foot), on the Messages and default steps down to the room their picture
+            // takes under it (`widePictureRoom`), the same band elsewhere.
             switch step {
             case .promise: return max(200, safeHeight - windowTop - (markSize / 2 - markLift) - wideFootRoom)
-            case .defaultBrowser, .messages: return clamp(safeHeight * 0.36, 170, 300)
+            case .defaultBrowser, .messages: return max(170, safeHeight - windowTop - widePictureRoom(step))
             default: break
             }
         }

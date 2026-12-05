@@ -8618,5 +8618,14 @@ screens" (2026-12-03); the phone layout is untouched.
 - **Only where it is wider than tall** (`IntroRules.columns` takes the safe height): an upright
   iPad mini (756 pt) or iPad Pro (1032 pt) was wide enough for two columns and showed two narrow
   columns on a tall page. It now gets the one-column layout, like the Duo's inner screen upright.
+- **The Messages and default steps' art fills its column** (Codex design review: a short window
+  with the conversation floating far under it still read as scattered): the window runs down to
+  the room the picture needs (`widePictureRoom`, 150 pt), as the promise step's runs down to the
+  mark, and the words center on the whole column. The update intro's slide is the Messages step.
 - **One column, aligned:** the window is the column's width (440 pt, `windowWidthLimit`) instead
-  of 520, so the window, the sheets and the demos share their edges.
+  of 520, so the window, the sheets and the demos share their edges, and the page (860 pt at
+  most) sits in the middle of a tall screen instead of hanging from its top.
+- **Not taken from the review:** a header row above the art (the rings stay on the sky, Plain's
+  look on every screen), a cap on the gap between the words and the buttons (the words stay level
+  with the picture), and buttons pinned to the bottom of an iPad Pro outside the capped spread
+  (one composition wins over the last 130 pt of reach on a 13-inch screen held at rest).

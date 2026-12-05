@@ -198,6 +198,17 @@ func (e *env) call(method, path, token string, body any) resp {
 
 func (e *env) callFrom(addr, method, path, token string, body any) resp {
 	e.t.Helper()
+	return e.callHeaders(nil, addr, method, path, token, body)
+}
+
+// callWith sends one request with extra headers.
+func (e *env) callWith(headers map[string]string, method, path, token string, body any) resp {
+	e.t.Helper()
+	return e.callHeaders(headers, "", method, path, token, body)
+}
+
+func (e *env) callHeaders(headers map[string]string, addr, method, path, token string, body any) resp {
+	e.t.Helper()
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -214,6 +225,9 @@ func (e *env) callFrom(addr, method, path, token string, body any) resp {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Plain-Client", "ios/412/1")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -529,4 +543,13 @@ func tagFor(key []byte, kind string, value []byte) []byte {
 	m.Write([]byte("plain-tombstone-v1\x00" + kind + "\x00"))
 	m.Write(value)
 	return m.Sum(nil)
+}
+
+// bindAlive keeps a bound session alive across a long clock jump in a
+// test: its expiry moves to 90 days from the fake now.
+func (e *env) bindAlive(token string) {
+	e.t.Helper()
+	raw, _ := enc.DecodeString(token)
+	h := sha256.Sum256(raw)
+	e.exec(`UPDATE sessions SET expires_at = $2, last_seen_at = $3 WHERE token_hash = $1`, h[:], e.clock.Now().Add(90*24*time.Hour), e.clock.Now())
 }

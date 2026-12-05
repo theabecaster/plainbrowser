@@ -7610,7 +7610,6 @@ a lock nothing came back; the haptics did not feel in time. Details: `docs/resea
 - **Top row aligned:** the controls sit `rowInset` (8 pt) inside the window's top and trailing
   edges, with matched 20 pt gaps (`controlPadding` 10 each side) and 44 pt targets on one center
   line with the rings; Skip's word as far from the edge as the first ring.
-||||||| 5d94d8d1
 
 ## Intro music, redone as a played quartet (2026-12-05, intro-live-music lane)
 

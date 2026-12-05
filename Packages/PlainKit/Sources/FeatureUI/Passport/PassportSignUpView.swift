@@ -175,11 +175,8 @@ struct PassportSignUpView: View {
     }
 
     private var title: String {
-        switch flow.stage {
-        case .email: "Email"
-        case .handle: "Your Profile"
-        default: ""
-        }
+        // The email steps carry their own heading ("Continue with Email", "Check Your Email").
+        flow.stage == .handle ? "Your Profile" : ""
     }
 
     @ViewBuilder private var leading: some View {
@@ -596,7 +593,8 @@ private struct HandleField: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .keyboardType(.asciiCapable)
-            .textContentType(.username)
+            // No `.username` content type: it raises the Passwords bar, which has nothing for a
+            // username that does not exist yet.
             .submitLabel(.continue)
             .focused($isFocused)
             .onSubmit(onSubmit)
@@ -635,7 +633,7 @@ private struct CodeField: View {
 
     var body: some View {
         HStack {
-            TextField("6-digit code", text: $text)
+            TextField("Code", text: $text, prompt: Text("6-digit code").font(.title3))
                 .textContentType(.oneTimeCode)
                 .keyboardType(.numberPad)
                 .font(.system(.title2, design: .monospaced).weight(.semibold))

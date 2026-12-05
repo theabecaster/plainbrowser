@@ -69,7 +69,7 @@ final class PassportCaptureTests: XCTestCase {
     /// The intro's Messages step: Continue with Apple, Continue with Email, Not Now.
     func testCapture4IntroMessages() throws {
         let app = XCUIApplication.isolated()
-        app.launchArguments += ["-PlainIntroMessages", "-PlainIntroStart", "messages"]
+        app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages"]
         app.launch()
         _ = app.buttons["introMessagesApple"].waitForExistence(timeout: 20)
         pause(2.5)

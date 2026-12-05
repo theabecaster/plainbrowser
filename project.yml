@@ -36,6 +36,14 @@ settings:
     # the two never see each other's data. Read by the entitlements and Info.plist
     # (PlainCloudContainer, CloudSync.CloudKitSync).
     PLAIN_CLOUD_CONTAINER: iCloud.dev.abrahamgonzalez.plainbrowser
+    # Messages' dev sign-in (docs/decisions.md, "Messages: dev sign-in"): the dev server's secret,
+    # from the gitignored Config/Signing.local.xcconfig (PLAIN_DEV_AUTH_SECRET), reaches the
+    # Info.plist (PlainDevAuthSecret) in Debug builds only, for the simulator and its tests. A
+    # Release build, Plain Dev on a phone included, never carries it and signs in with Apple.
+    PLAIN_DEV_AUTH_SECRET_DEBUG: ""
+  configs:
+    Debug:
+      PLAIN_DEV_AUTH_SECRET_DEBUG: $(PLAIN_DEV_AUTH_SECRET)
 packages:
   PlainKit:
     path: Packages/PlainKit

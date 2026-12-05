@@ -425,7 +425,9 @@ music, and someone with sound to tap to mute it. `MusicToggle`, beside the hapti
   taps once more to hear it. The other order (Automatic to On first) would give the person who
   hears the music a first tap that changes nothing they can see or hear.
 - **VoiceOver:** label "Music", value "Automatic", "On" or "Off"; a button (three states, not a
-  toggle). The Large Content Viewer shows it past the largest text size.
+  toggle). Hints tell the two alike-looking states apart: "Follows Silent Mode" (Automatic),
+  "Plays even in Silent Mode" (On). No on-screen toast: the symbol's change is the answer
+  (design review, 2026-12-05). The Large Content Viewer shows it past the largest text size.
 - **Motion and haptic:** the symbol's replace effect on `Motion.quick` (a crossfade under Reduce
   Motion); the selection tick on each tap (on Silent the first tap changes nothing heard). The
   glyph comes and goes in a short fade and never moves Skip.

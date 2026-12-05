@@ -41,6 +41,15 @@ public struct MusicToggle: View {
         }
     }
 
+    /// What the two choices that look alike do, for VoiceOver (Off says it in its value).
+    static func hint(_ music: SoundtrackMusic) -> String {
+        switch music {
+        case .automatic: "Follows Silent Mode"
+        case .on: "Plays even in Silent Mode"
+        case .off: ""
+        }
+    }
+
     public var body: some View {
         let soundtrack = Soundtrack.shared
         // It comes and goes in a short fade, and nothing beside it moves: the haptics glyph and
@@ -65,6 +74,7 @@ public struct MusicToggle: View {
                 .accessibilityIdentifier(Self.identifier)
                 .accessibilityLabel("Music")
                 .accessibilityValue(Self.value(soundtrack.music))
+                .accessibilityHint(Self.hint(soundtrack.music))
                 .accessibilityShowsLargeContentViewer {
                     Label("Music", systemImage: Self.symbol(soundtrack.music))
                 }

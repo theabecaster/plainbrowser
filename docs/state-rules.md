@@ -516,9 +516,9 @@ the music, someone with sound can tap to mute it.
 | State | The glyph | Why |
 |---|---|---|
 | A screen with music, while a choice can change what is heard | Shown from the first step after the splash to the end, the same size, color and row as the haptics glyph | It acts on this screen only |
-| Automatic (the default): the Silent switch decides | `speaker.wave.2`. VoiceOver: "Music", "Automatic" | iOS cannot tell Plain the switch's state, so the glyph shows what plays when the phone is not on Silent |
+| Automatic (the default): the Silent switch decides | `speaker.wave.2`. VoiceOver: "Music", "Automatic", hint "Follows Silent Mode" | iOS cannot tell Plain the switch's state, so the glyph shows what plays when the phone is not on Silent |
 | Off | `speaker.slash`; never heard. VoiceOver: "Music", "Off". The haptic music plays on | One tap from the default: whoever hears the music mutes it at once |
-| On | `speaker.wave.2`; heard even on Silent. VoiceOver: "Music", "On" | From Off, the next tap. Automatic never comes back: the choice is the user's from then on |
+| On | `speaker.wave.2`; heard even on Silent. VoiceOver: "Music", "On", hint "Plays even in Silent Mode" | From Off, the next tap. Automatic never comes back: the choice is the user's from then on |
 | The user's own audio or a page's sound has the run; the sound failed; headphones pulled | Not shown for the rest of that run | Silent whatever it says (On mixes with their audio and stays silent under it, as before) |
 | Plain not active, a call, VoiceOver | Shown, in its state | Hiding it would make it jump; On is heard under VoiceOver, Automatic is not |
 | Its choice | Kept for every later step, update intro and Passport visit, and after a relaunch (`FixedChoices.soundtrackMusicKey`) | One remembered choice |

@@ -8,6 +8,37 @@ import UserNotifications
 /// communication intent with the sender's name and avatar, and, with the filtering entitlement,
 /// the removal of rows. Used by the `PlainNotifications` extension only.
 public enum NotificationPresenter {
+    /// The whole of the extension's work for one push: read the shared Keychain and the snapshot,
+    /// decide, and build what iOS shows.
+    public static func process(_ original: UNNotificationContent) async -> UNNotificationContent {
+        guard NotificationProcessor.info(userInfo: original.userInfo) != nil else { return original }
+        guard let environment = MessagesSharedEnvironment.current() else { return unopened(original) }
+        let secrets = KeychainSecretStore.make(configuration: environment.keychain, process: .appExtension)
+        let processor = NotificationProcessor(
+            secrets: secrets, files: environment.files, fetch: QueueRowFetch.live(api: environment.api, secrets: secrets)
+        )
+        let decision = await processor.decide(
+            userInfo: original.userInfo,
+            presentation: PushPresentation(sound: original.sound != nil, passive: original.interruptionLevel == .passive)
+        )
+        return await content(for: decision, original: original, files: environment.files)
+    }
+
+    /// What shows when the push cannot be opened in time or at all: "New message", passive and
+    /// silent, in the server's row (§6 "Lower, never raise"). A push that is not Messages' is
+    /// left as sent.
+    public static func unopened(_ original: UNNotificationContent) -> UNNotificationContent {
+        guard let info = NotificationProcessor.info(userInfo: original.userInfo), info.k == .messages || info.k == .mentions,
+              let c = original.mutableCopy() as? UNMutableNotificationContent
+        else { return original }
+        c.title = ""
+        c.subtitle = ""
+        c.body = NotificationChoices.genericBody
+        c.sound = nil
+        c.interruptionLevel = .passive
+        return c
+    }
+
     /// The content for one push. `original` is what iOS would show if the extension failed: the
     /// generic row with the server's thread, badge and collapse id, all of which are kept.
     public static func content(

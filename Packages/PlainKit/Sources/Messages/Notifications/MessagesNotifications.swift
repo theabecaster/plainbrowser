@@ -21,6 +21,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
     private let service: MessagesService
     private let secrets: (any SecretStore)?
+    private let environment: MessagesSharedEnvironment?
+    private var importing = false
     private let registerForRemote: @MainActor () -> Void
     private let open: @MainActor (_ conversationID: String) -> Void
     private let center = UNUserNotificationCenter.current()
@@ -31,28 +33,34 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// - Parameters:
     ///   - secrets: the shared Keychain store (for the push refs that name rows); nil in a
     ///     fixtures run, which then clears nothing.
+    ///   - environment: the App Group and its names, for the Share extension's records; nil in a
+    ///     fixtures run, which then imports nothing.
     ///   - registerForRemote: `UIApplication.shared.registerForRemoteNotifications()`.
     ///   - open: shows a conversation (a tap on its notification).
     @discardableResult
     public static func install(
-        service: MessagesService, secrets: (any SecretStore)?, registerForRemote: @escaping @MainActor () -> Void,
-        open: @escaping @MainActor (_ conversationID: String) -> Void
+        service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
+        registerForRemote: @escaping @MainActor () -> Void, open: @escaping @MainActor (_ conversationID: String) -> Void
     ) -> MessagesNotifications {
-        let n = MessagesNotifications(service: service, secrets: secrets, registerForRemote: registerForRemote, open: open)
+        let n = MessagesNotifications(
+            service: service, secrets: secrets, environment: environment, registerForRemote: registerForRemote, open: open
+        )
         current = n
         n.center.delegate = n
         n.center.setNotificationCategories([category])
         n.token = earlyToken
         n.observe()
+        n.watchHandoff()
         return n
     }
 
     private init(
-        service: MessagesService, secrets: (any SecretStore)?, registerForRemote: @escaping @MainActor () -> Void,
-        open: @escaping @MainActor (String) -> Void
+        service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
+        registerForRemote: @escaping @MainActor () -> Void, open: @escaping @MainActor (String) -> Void
     ) {
         self.service = service
         self.secrets = secrets
+        self.environment = environment
         self.registerForRemote = registerForRemote
         self.open = open
     }
@@ -75,6 +83,29 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             intentIdentifiers: ["INSendMessageIntent"],
             hiddenPreviewsBodyPlaceholder: NotificationChoices.genericBody,
             options: []
+        )
+    }
+
+    // MARK: The Share extension's records
+
+    /// Call when the app becomes active: what the Share extension queued goes to the outbox
+    /// (docs/messages-storage.md S6.21). Also runs when Messages becomes ready and when the
+    /// extension says it wrote a record while Plain was running.
+    public func importHandoff() {
+        guard let environment, !importing, case .ready = service.account else { return }
+        importing = true
+        Task {
+            await service.importHandoff(environment: environment)
+            importing = false
+        }
+    }
+
+    private func watchHandoff() {
+        guard let environment else { return }
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), nil,
+            { _, _, _, _, _ in Task { @MainActor in MessagesNotifications.current?.importHandoff() } },
+            environment.handoffNotification as CFString, nil, .deliverImmediately
         )
     }
 
@@ -103,6 +134,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
                 Task { await self.authorizeAndRegister() }
             }
             sendToken(for: account.id)
+            importHandoff()
             center.setBadgeCount(unread) { _ in }
             clear(conversations: read)
         } else if case .signedOut = service.account {

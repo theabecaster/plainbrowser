@@ -63,6 +63,13 @@ targets:
     dependencies:
       # The widget extension, embedded in PlugIns.
       - target: PlainWidgets
+      # Messages' extensions (docs/decisions.md, "Messages: extensions"): the Notification Service
+      # Extension and the Share extension, embedded in PlugIns.
+      - target: PlainNotifications
+      - target: PlainShare
+      # Messages' engine: push registration, the inline reply and the Share extension's records.
+      - package: PlainKit
+        product: Messages
       - package: PlainKit
         product: ShellUI
       # The first-run intro (shown once, before the browser).
@@ -129,6 +136,68 @@ targets:
         SKIP_INSTALL: YES
         # The intent's perform runs on the main actor in both targets.
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+  # Messages' Notification Service Extension (docs/research/messages-notifications.md §4): it opens
+  # a message push for display with the shared Keychain group and the App Group's trust snapshot,
+  # and writes nothing. A thin wrapper over PlainKit's Messages (Notifications/).
+  PlainNotifications:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: PlainNotifications
+        excludes:
+          - "*.entitlements"
+          - Info.plist
+    dependencies:
+      - package: PlainKit
+        product: Messages
+      - sdk: UserNotifications.framework
+      - sdk: Intents.framework
+    settings:
+      base:
+        # Under the app's id, so Plain Dev's extension is .dev.notifications.
+        PRODUCT_BUNDLE_IDENTIFIER: dev.abrahamgonzalez.plainbrowser$(PLAIN_BUNDLE_SUFFIX).notifications
+        PRODUCT_NAME: PlainNotifications
+        APP_DISPLAY_NAME: Plain$(PLAIN_DISPLAY_SUFFIX)
+        INFOPLIST_FILE: PlainNotifications/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: PlainNotifications/PlainNotifications.entitlements
+        SKIP_INSTALL: YES
+        # The server the extension's one fetch goes to: Plain Dev talks to dev, Plain to
+        # production (the suffix picks the setting: ".dev" reads PLAIN_MESSAGES_API_HOST__dev).
+        PLAIN_MESSAGES_API_HOST_: api.plainbrowser.com
+        PLAIN_MESSAGES_API_HOST__dev: api.dev.plainbrowser.com
+        PLAIN_MESSAGES_API_HOST: $(PLAIN_MESSAGES_API_HOST_$(PLAIN_BUNDLE_SUFFIX:identifier))
+  # "Plain" in every app's share sheet (docs/research/messages-placement.md §4): a link into a
+  # Plain chat. It writes handoff records to the App Group; the app's outbox sends them.
+  PlainShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: PlainShare
+        excludes:
+          - "*.entitlements"
+          - Info.plist
+    dependencies:
+      - package: PlainKit
+        product: Messages
+      - package: PlainKit
+        product: DesignSystem
+      - package: PlainKit
+        product: PerfSignposts
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.abrahamgonzalez.plainbrowser$(PLAIN_BUNDLE_SUFFIX).share
+        PRODUCT_NAME: PlainShare
+        # The name in the share sheet: "Plain" ("Plain Dev" for the device build).
+        APP_DISPLAY_NAME: Plain$(PLAIN_DISPLAY_SUFFIX)
+        INFOPLIST_FILE: PlainShare/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: PlainShare/PlainShare.entitlements
+        SKIP_INSTALL: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        PLAIN_MESSAGES_API_HOST_: api.plainbrowser.com
+        PLAIN_MESSAGES_API_HOST__dev: api.dev.plainbrowser.com
+        PLAIN_MESSAGES_API_HOST: $(PLAIN_MESSAGES_API_HOST_$(PLAIN_BUNDLE_SUFFIX:identifier))
   # Hosted unit tests: App Intents performed inside the app. No package products of its own: it
   # uses the app's copies (a second copy would be a second CommandInbox).
   PlainTests:

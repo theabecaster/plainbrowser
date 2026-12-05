@@ -10,8 +10,9 @@ public enum NotificationChoices {
     public static let replyAction = "msg.reply"
     /// Shown for any push the extension cannot verify or open, and under hidden previews (§6, §8).
     public static let genericBody = "New message"
-    /// The title when no sender is known: the app's own name, as iOS would show it.
-    public static let genericTitle = "Plain"
+    /// The title when no sender is known: none, so iOS shows the app's own name ("Plain", or
+    /// "Plain Dev" for the device build) where the title would be.
+    public static let genericTitle = ""
     /// `userInfo` members the extension adds for the app (local only; never sent anywhere):
     /// the conversation id, so a tap or a reply needs no lookup.
     public static let conversationKey = "plain.c"

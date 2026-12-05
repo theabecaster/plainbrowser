@@ -162,7 +162,12 @@ extension BrowserViewController {
             if let model { self.siteCommentsUI.drafts[host] = model.draft.isEmpty ? nil : model.draft }
             self.endSiteCommentsOpen("closed")
         }
-        model.onFirstShown = { [weak self] in self?.endSiteCommentsOpen("shown") }
+        // A scripted model (UI tests) sets its state up at this moment: that runs too.
+        let scripted = model.onFirstShown
+        model.onFirstShown = { [weak self] in
+            self?.endSiteCommentsOpen("shown")
+            scripted?()
+        }
         model.onDone = { [weak self] in self?.closeSheet() }
         model.onOpenLink = { [weak self] url, comment in
             guard let self else { return }

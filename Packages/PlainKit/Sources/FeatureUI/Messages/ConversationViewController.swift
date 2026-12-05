@@ -206,8 +206,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let height = collectionView.bounds.height
         if lastBoundsHeight > 0, height != lastBoundsHeight {
             let delta = lastBoundsHeight - height
-            if delta > 0 {
-                let maxOffset = max(0, layout.contentHeight - height)
+            let maxOffset = max(0, layout.contentHeight - height)
+            // At the newest message before the change: still at it after, whichever way the room went.
+            let wasAtEnd = layout.contentHeight - collectionView.contentOffset.y - lastBoundsHeight < 60
+            if wasAtEnd, hasShownFirstRows {
+                collectionView.contentOffset.y = maxOffset
+            } else if delta > 0 {
                 collectionView.contentOffset.y = min(maxOffset, collectionView.contentOffset.y + delta)
             }
         }

@@ -32,6 +32,9 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var onOpenLink: ((URL) -> Void)?
     /// Add a Friend (the Passport's flow). Nil: the empty list has no button.
     public var onAddFriend: (() -> Void)?
+    /// A message sent from the conversation on screen has left (the moment for the one
+    /// notification ask, `messages-placement.md` §8).
+    public var onSendDelivered: (() -> Void)?
     /// The requests row (the Passport's requests screen).
     public var onShowRequests: (() -> Void)?
 
@@ -107,7 +110,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public func showNewMessage() {
         let picker = PeoplePickerView(model: model, onCancel: { [weak self] in self?.dismiss(animated: true) }) { [weak self] people, name in
             guard let self else { return }
-            Signposts.signposter.emitEvent(Signposts.messagesNew, people.count > 1 ? "group" : "conversation")
+            Signposts.signposter.emitEvent(Signposts.messagesNew, "\(people.count > 1 ? "group" : "conversation")")
             self.dismiss(animated: true)
             Task { [weak self] in
                 guard let self, let id = await self.model.startConversation(with: people, name: name) else { return }
@@ -164,6 +167,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     }
 
     func conversationShowInfo(_ conversation: ConversationViewController) { showInfo() }
+
+    func conversationDidDeliverSend(_ conversation: ConversationViewController) { onSendDelivered?() }
 
     func conversationGoBack(_ conversation: ConversationViewController) {
         showList(animated: true)

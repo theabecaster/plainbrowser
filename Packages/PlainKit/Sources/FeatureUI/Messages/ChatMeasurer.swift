@@ -18,22 +18,30 @@ nonisolated struct ChatFonts: @unchecked Sendable {
     let cardCaption: UIFont
     let cardMeta: UIFont
     let reaction: UIFont
+    /// The text's colors, taken on the main actor (the palette is its own), used off it.
+    let ownText: UIColor
+    let theirText: UIColor
+    let quietText: UIColor
 
+    @MainActor
     init(category: UIContentSizeCategory) {
+        ownText = MessagesDesign.ownText
+        theirText = MessagesDesign.theirText
+        quietText = Palette.inkSecondary
         self.category = category
         let traits = UITraitCollection(preferredContentSizeCategory: category)
-        body = MessagesDesign.font(.body, traits: traits)
+        body = ChatMetrics.font(.body, traits: traits)
         emoji = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 44), maximumPointSize: 72, compatibleWith: traits)
-        name = MessagesDesign.font(.caption1, weight: .medium, traits: traits)
-        footer = MessagesDesign.font(.caption1, traits: traits)
-        footerStrong = MessagesDesign.font(.caption1, weight: .semibold, traits: traits)
-        separator = MessagesDesign.font(.caption1, weight: .medium, traits: traits)
-        quote = MessagesDesign.font(.footnote, traits: traits)
-        quoteAuthor = MessagesDesign.font(.footnote, weight: .semibold, traits: traits)
-        cardAuthor = MessagesDesign.font(.subheadline, weight: .semibold, traits: traits)
-        cardCaption = MessagesDesign.font(.subheadline, traits: traits)
-        cardMeta = MessagesDesign.font(.footnote, traits: traits)
-        reaction = MessagesDesign.font(.footnote, weight: .medium, traits: traits)
+        name = ChatMetrics.font(.caption1, weight: .medium, traits: traits)
+        footer = ChatMetrics.font(.caption1, traits: traits)
+        footerStrong = ChatMetrics.font(.caption1, weight: .semibold, traits: traits)
+        separator = ChatMetrics.font(.caption1, weight: .medium, traits: traits)
+        quote = ChatMetrics.font(.footnote, traits: traits)
+        quoteAuthor = ChatMetrics.font(.footnote, weight: .semibold, traits: traits)
+        cardAuthor = ChatMetrics.font(.subheadline, weight: .semibold, traits: traits)
+        cardCaption = ChatMetrics.font(.subheadline, traits: traits)
+        cardMeta = ChatMetrics.font(.footnote, traits: traits)
+        reaction = ChatMetrics.font(.footnote, weight: .medium, traits: traits)
     }
 }
 
@@ -48,8 +56,8 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
     var caption: CGRect?
     var address: CGRect?
 
-    static let padding: CGFloat = Spacing.m
-    static let gap: CGFloat = Spacing.s
+    static let padding: CGFloat = ChatMetrics.m
+    static let gap: CGFloat = ChatMetrics.s
     /// The picture's shapes a card allows: from a tall video (9:16) to a wide link picture.
     static let aspects: ClosedRange<Double> = 0.5625...1.91
 
@@ -108,7 +116,7 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
         size = CGSize(width: width, height: y + Self.padding)
     }
 
-    private static let xs: CGFloat = Spacing.xs
+    private static let xs: CGFloat = ChatMetrics.xs
 }
 
 /// A row measured: its height and where each part sits, in the row's coordinates as a
@@ -161,7 +169,7 @@ nonisolated enum ChatMeasurer {
         return CGSize(width: ceil(rect.width), height: ceil(rect.height))
     }
 
-    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    nonisolated(unsafe) private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     /// The links in `text` (web addresses only).
     static func links(in text: String) -> [(range: NSRange, url: URL)] {
@@ -189,11 +197,11 @@ nonisolated enum ChatMeasurer {
             case .separator(_, let text), .notice(_, let text):
                 let isNotice = if case .notice = row { true } else { false }
                 let font = isNotice ? fonts.footer : fonts.separator
-                let textWidth = width - MessagesDesign.margin * 4
+                let textWidth = width - ChatMetrics.margin * 4
                 let height = Self.height(of: text, font: font, width: textWidth)
-                let top: CGFloat = index == 0 ? Spacing.m : (isNotice ? Spacing.s : Spacing.l)
-                layout.line = CGRect(x: MessagesDesign.margin * 2, y: top, width: textWidth, height: height)
-                layout.height = top + height + (isNotice ? Spacing.s : Spacing.xs)
+                let top: CGFloat = index == 0 ? ChatMetrics.m : (isNotice ? ChatMetrics.s : ChatMetrics.l)
+                layout.line = CGRect(x: ChatMetrics.margin * 2, y: top, width: textWidth, height: height)
+                layout.height = top + height + (isNotice ? ChatMetrics.s : ChatMetrics.xs)
                 previousWasBubble = false
             case .bubble(_, let bubble):
                 measure(bubble, into: &layout, width: width, isGroup: isGroup, fonts: fonts, afterBubble: previousWasBubble)
@@ -208,11 +216,11 @@ nonisolated enum ChatMeasurer {
     ) {
         let message = bubble.message
         let own = message.isOwn
-        let margin = MessagesDesign.margin
-        let leading = margin + (isGroup && !own ? MessagesDesign.smallAvatar + MessagesDesign.avatarGap : 0)
+        let margin = ChatMetrics.margin
+        let leading = margin + (isGroup && !own ? ChatMetrics.smallAvatar + ChatMetrics.avatarGap : 0)
         let maxBubble = min(bubbleWidth(in: width), width - leading - margin)
-        let insets = MessagesDesign.bubbleInsets
-        var y: CGFloat = afterBubble ? (bubble.startsRun ? MessagesDesign.turnSpacing : MessagesDesign.runSpacing) : Spacing.xs
+        let insets = ChatMetrics.bubbleInsets
+        var y: CGFloat = afterBubble ? (bubble.startsRun ? ChatMetrics.turnSpacing : ChatMetrics.runSpacing) : ChatMetrics.xs
         /// Places a part of `size` on the message's side.
         func place(_ size: CGSize, at y: CGFloat) -> CGRect {
             CGRect(x: own ? width - margin - size.width : leading, y: y, width: size.width, height: size.height)
@@ -234,12 +242,12 @@ nonisolated enum ChatMeasurer {
         let text = isWaiting ? MessagesWording.waitingForMessage : message.text
         if !text.isEmpty {
             if layout.card != nil { y += 3 }
-            let emojiOnly = !isWaiting && message.quote == nil && MessagesDesign.isEmojiOnly(text)
+            let emojiOnly = !isWaiting && message.quote == nil && ChatMetrics.isEmojiOnly(text)
             layout.isEmojiOnly = emojiOnly
-            let textColor = own ? MessagesDesign.ownText : MessagesDesign.theirText
+            let textColor = own ? fonts.ownText : fonts.theirText
             let attributed = NSMutableAttributedString(string: text, attributes: [
                 .font: emojiOnly ? fonts.emoji : (isWaiting ? fonts.body.italic : fonts.body),
-                .foregroundColor: isWaiting ? Palette.inkSecondary : textColor,
+                .foregroundColor: isWaiting ? fonts.quietText : textColor,
             ])
             if !isWaiting, !emojiOnly {
                 layout.links = links(in: text)
@@ -329,7 +337,7 @@ nonisolated enum ChatMeasurer {
         if bubble.showsAvatar, let focus = layout.focus ?? layout.text {
             let bottom = (layout.bubble ?? layout.text ?? focus).maxY
             layout.avatar = CGRect(
-                x: margin, y: bottom - MessagesDesign.smallAvatar, width: MessagesDesign.smallAvatar, height: MessagesDesign.smallAvatar
+                x: margin, y: bottom - ChatMetrics.smallAvatar, width: ChatMetrics.smallAvatar, height: ChatMetrics.smallAvatar
             )
         }
         layout.time = MessagesDates.time(message.date)

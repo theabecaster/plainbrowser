@@ -4,10 +4,10 @@ import DesignSystem
 import FeatureUI
 import Messages
 import PerfSignposts
-import SwiftUI
 import TabGalleryUI
 import UIKit
 import WebEngine
+import os
 
 /// Where a post tab's Back returns to: the conversation and the message whose card opened it
 /// (docs/research/messages.md §4, "A child tab": a typed return destination).
@@ -31,6 +31,11 @@ public enum MessagesEntry {
     public static var addFriend: ((UIViewController) -> Void)?
     /// The requests screen, from the list's requests row.
     public static var showRequests: ((UIViewController) -> Void)?
+
+    /// The user's first send that left, with its conversation on screen: the Passport's one
+    /// notification ask (`PassportNotifications.askAfterFirstSend()`). Called once per launch.
+    public static var afterFirstSend: (() -> Void)?
+    static var hasToldFirstSend = false
 
     /// `-PlainMessagesDesign [state]`: the interface on its own made-up data, every state in it
     /// (captures, UI tests and the design's review). States: `standard`, `empty`, `offline`.
@@ -99,6 +104,13 @@ extension BrowserViewController {
         showMessagesSurface(opening: conversation, animated: true)
     }
 
+    /// Opens a conversation by the engine's id (the Passport's `onOpenConversation`, a
+    /// notification's tap): Messages comes up on it.
+    public func openMessages(conversationID: String) {
+        guard let id = UUID(uuidString: conversationID) else { return showMessages() }
+        showMessages(opening: id)
+    }
+
     /// A connection that is still gone a few seconds after Messages opens is said in the list;
     /// the moment it takes to connect is not.
     private func noteMessagesActive(_ model: MessagesServiceModel) {
@@ -118,6 +130,11 @@ extension BrowserViewController {
             self?.messagesOpenPost(post, from: controller)
         }
         controller.onOpenLink = { [weak self] url in self?.messagesOpenLink(url) }
+        controller.onSendDelivered = {
+            guard !MessagesEntry.hasToldFirstSend else { return }
+            MessagesEntry.hasToldFirstSend = true
+            MessagesEntry.afterFirstSend?()
+        }
         if let addFriend = MessagesEntry.addFriend {
             controller.onAddFriend = { [weak controller] in controller.map(addFriend) }
         }
@@ -588,7 +605,7 @@ extension BrowserViewController {
         guard let model = messagesModel, let url = pageAddress, presentedViewController == nil else { return }
         Signposts.signposter.emitEvent(Signposts.messagesSendPage, "\(source)")
         let title = currentTab?.title
-        let sheet = SendPageView(
+        let host = SendPageView.makeController(
             model: model, url: url, title: title,
             onCancel: { [weak self] in self?.closeSheet() },
             onSent: { [weak self] names in
@@ -600,13 +617,6 @@ extension BrowserViewController {
                 }
             }
         )
-        let host = UIHostingController(rootView: NavigationStack { sheet })
-        host.view.backgroundColor = .clear
-        host.modalPresentationStyle = .pageSheet
-        if let presentation = host.sheetPresentationController {
-            presentation.detents = [.medium(), .large()]
-            presentation.prefersGrabberVisible = true
-        }
         present(host, signpost: Signposts.messagesSendPage)
     }
 }

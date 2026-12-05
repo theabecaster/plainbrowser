@@ -224,7 +224,7 @@ final class MessagesServiceModel: MessagesUIModel {
 
     // MARK: Mapping
 
-    private static let nobody = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
+    nonisolated private static let nobody = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
 
     nonisolated static func string(_ id: UUID) -> String { id.uuidString.lowercased() }
 

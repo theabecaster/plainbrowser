@@ -125,26 +125,26 @@ nonisolated enum MessagesWording {
 /// Dates as the list and the conversation say them. The formatters are made once: creating one
 /// costs about a millisecond.
 nonisolated enum MessagesDates {
-    private static let time: DateFormatter = {
+    nonisolated(unsafe) private static let time: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .none
         formatter.timeStyle = .short
         return formatter
     }()
 
-    private static let weekday: DateFormatter = {
+    nonisolated(unsafe) private static let weekday: DateFormatter = {
         let formatter = DateFormatter()
         formatter.setLocalizedDateFormatFromTemplate("EEEE")
         return formatter
     }()
 
-    private static let monthDay: DateFormatter = {
+    nonisolated(unsafe) private static let monthDay: DateFormatter = {
         let formatter = DateFormatter()
         formatter.setLocalizedDateFormatFromTemplate("MMMd")
         return formatter
     }()
 
-    private static let full: DateFormatter = {
+    nonisolated(unsafe) private static let full: DateFormatter = {
         let formatter = DateFormatter()
         formatter.setLocalizedDateFormatFromTemplate("yMMMd")
         return formatter

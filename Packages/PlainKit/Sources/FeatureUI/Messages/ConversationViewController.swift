@@ -3,6 +3,7 @@ import BrowserCore
 import DesignSystem
 import PerfSignposts
 import UIKit
+import os
 
 /// What a conversation asks of whoever shows it (the shell).
 @MainActor
@@ -13,6 +14,8 @@ protocol ConversationHost: AnyObject {
     func conversation(_ conversation: ConversationViewController, openLink url: URL)
     func conversationShowInfo(_ conversation: ConversationViewController)
     func conversationGoBack(_ conversation: ConversationViewController)
+    /// A message the user sent from this screen has left, with the conversation still on screen.
+    func conversationDidDeliverSend(_ conversation: ConversationViewController)
 }
 
 /// One conversation: the history as bubbles and cards, the composer riding the keyboard, and the
@@ -48,13 +51,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var newBelow = 0
     private var lastBoundsHeight: CGFloat = 0
     private var replyingTo: ChatMessage?
-    private var editing: ChatMessage?
+    private var editingMessage: ChatMessage?
     private var draftTask: Task<Void, Never>?
     private var loadingEarlier = false
     private var isVisible = false
     /// The card picture the zoom has taken the place of.
     private var hiddenPicture: UUID?
     private var noticeToken = 0
+    /// Messages sent from this screen that have not left yet.
+    private var sendsInFlight: Set<UUID> = []
 
     // The swipe in progress.
     private enum Swipe { case reply(IndexPath), times }
@@ -210,6 +215,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             model.clearFailure()
             say(failure == .tooLate ? MessagesWording.tooLate : (failure == .offline ? MessagesWording.offline : MessagesWording.couldNot))
             Haptic.failed.play(in: view)
+        }
+        if !sendsInFlight.isEmpty {
+            let left = messages.filter { sendsInFlight.contains($0.id) && [.sent, .delivered, .read].contains($0.delivery) }
+            if !left.isEmpty {
+                sendsInFlight.subtract(left.map(\.id))
+                if isVisible { host?.conversationDidDeliverSend(self) }
+            }
         }
         guard isViewLoaded, collectionView.bounds.width > 0, messages != measuredMessages else { return }
         measure(messages, width: collectionView.bounds.width)
@@ -411,9 +423,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     // MARK: Sending
 
     private func send(_ text: String, card: PostCard?) {
-        if let editing {
+        if let editingMessage {
             Signposts.signposter.emitEvent(Signposts.messagesEdit)
-            if text != editing.text { model.edit(editing.id, text: text, in: conversationID) }
+            if text != editingMessage.text { model.edit(editingMessage.id, text: text, in: conversationID) }
             cancelContext()
             composer.reset()
             return
@@ -424,7 +436,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if card != nil, let link = ChatMeasurer.links(in: text).first, link.range.length == (text as NSString).length {
             body = ""
         }
-        model.send(text: body, card: card, replyingTo: replyingTo?.id, in: conversationID)
+        sendsInFlight.insert(model.send(text: body, card: card, replyingTo: replyingTo?.id, in: conversationID))
         replyingTo = nil
         composer.clearContext()
         composer.reset()
@@ -432,7 +444,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     private func draftChanged(_ text: String) {
-        guard editing == nil else { return }
+        guard editingMessage == nil else { return }
         draftTask?.cancel()
         draftTask = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.messagesDraftSaveDelay)
@@ -443,7 +455,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func saveDraftNow() {
         draftTask?.cancel()
-        guard editing == nil, isViewLoaded else { return }
+        guard editingMessage == nil, isViewLoaded else { return }
         model.setDraft(composer.text, in: conversationID)
     }
 
@@ -451,8 +463,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func startReply(to message: ChatMessage, by how: String) {
         Signposts.signposter.emitEvent(Signposts.messagesReply, "\(how)")
-        if editing != nil {
-            editing = nil
+        if editingMessage != nil {
+            editingMessage = nil
             composer.text = ""
         }
         replyingTo = message
@@ -463,7 +475,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func startEdit(_ message: ChatMessage) {
         replyingTo = nil
-        editing = message
+        editingMessage = message
         saveDraftNow()
         composer.showEditing(message.text)
         composer.text = message.text
@@ -471,9 +483,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     private func cancelContext() {
-        let wasEditing = editing != nil
+        let wasEditing = editingMessage != nil
         replyingTo = nil
-        editing = nil
+        editingMessage = nil
         composer.clearContext()
         if wasEditing { composer.text = model.draft(in: conversationID) }
     }

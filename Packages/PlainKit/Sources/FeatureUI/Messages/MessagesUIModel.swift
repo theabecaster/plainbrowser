@@ -309,12 +309,21 @@ extension MessagesUIModel {
 /// until `owner` goes away. One re-read per run loop turn, however many values changed.
 @MainActor
 enum MessagesObservation {
+    private final class Weak: @unchecked Sendable {
+        weak var object: AnyObject?
+        init(_ object: AnyObject) { self.object = object }
+    }
+
     static func track(_ owner: AnyObject, _ apply: @escaping @MainActor () -> Void) {
+        track(Weak(owner), apply)
+    }
+
+    private static func track(_ owner: Weak, _ apply: @escaping @MainActor () -> Void) {
         withObservationTracking {
             apply()
-        } onChange: { [weak owner] in
-            Task { @MainActor [weak owner] in
-                guard let owner else { return }
+        } onChange: {
+            Task { @MainActor in
+                guard owner.object != nil else { return }
                 track(owner, apply)
             }
         }

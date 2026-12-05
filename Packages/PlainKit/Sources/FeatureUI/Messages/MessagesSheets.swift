@@ -364,6 +364,22 @@ public struct SendPageView: View {
         ))
     }
 
+    /// The sheet, ready to present: paper, a medium and a large detent.
+    public static func makeController(
+        model: any MessagesUIModel, url: URL, title: String?, onCancel: @escaping () -> Void, onSent: @escaping ([String]) -> Void
+    ) -> UIViewController {
+        let host = UIHostingController(rootView: NavigationStack {
+            SendPageView(model: model, url: url, title: title, onCancel: onCancel, onSent: onSent)
+        })
+        host.view.backgroundColor = .clear
+        host.modalPresentationStyle = .pageSheet
+        if let presentation = host.sheetPresentationController {
+            presentation.detents = [.medium(), .large()]
+            presentation.prefersGrabberVisible = true
+        }
+        return host
+    }
+
     private var conversations: [ChatSummary] {
         model.conversations.filter { query.isEmpty || ConversationListViewController.matches($0, query) }
     }

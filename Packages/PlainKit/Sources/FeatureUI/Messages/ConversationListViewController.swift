@@ -3,6 +3,7 @@ import BrowserCore
 import DesignSystem
 import PerfSignposts
 import UIKit
+import os
 
 /// The pinned header of a Messages screen, as every sheet's (`sheetTitle` in Style.swift, in
 /// UIKit): opaque paper, the title in New York centered between a leading and a trailing control
@@ -417,7 +418,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
 
     private func toggleUnread(_ id: UUID) {
         guard let summary = summaries[id] else { return }
-        Signposts.signposter.emitEvent(Signposts.messagesListAction, summary.isUnread ? "markRead" : "markUnread")
+        Signposts.signposter.emitEvent(Signposts.messagesListAction, "\(summary.isUnread ? "markRead" : "markUnread")")
         if summary.isUnread { model.markRead(id) } else { model.markUnread(id) }
     }
 
@@ -426,7 +427,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         if !summary.isPinned, model.conversations.filter(\.isPinned).count >= FixedChoices.messagesMaxPinned {
             return Haptic.nothingThere.play(in: view)
         }
-        Signposts.signposter.emitEvent(Signposts.messagesListAction, summary.isPinned ? "unpin" : "pin")
+        Signposts.signposter.emitEvent(Signposts.messagesListAction, "\(summary.isPinned ? "unpin" : "pin")")
         model.setPinned(!summary.isPinned, for: id)
     }
 
@@ -769,7 +770,7 @@ final class PinnedCell: UICollectionViewListCell {
     }
 }
 
-final class PinnedTile: UIControl, UIContextMenuInteractionDelegate {
+final class PinnedTile: UIControl {
     private let avatar = ChatAvatarView()
     private let name = UILabel()
     private let dot = UIView()
@@ -803,7 +804,7 @@ final class PinnedTile: UIControl, UIContextMenuInteractionDelegate {
             dot.trailingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: -2),
             dot.topAnchor.constraint(equalTo: avatar.topAnchor, constant: 2),
         ])
-        addInteraction(UIContextMenuInteraction(delegate: self))
+        isContextMenuInteractionEnabled = true
         isAccessibilityElement = true
         accessibilityTraits = .button
         accessibilityIdentifier = "messages.pinned"
@@ -834,7 +835,7 @@ final class PinnedTile: UIControl, UIContextMenuInteractionDelegate {
         didSet { alpha = isHighlighted ? 0.55 : 1 }
     }
 
-    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint)
+    override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint)
         -> UIContextMenuConfiguration? {
         UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in self?.menuProvider() }
     }

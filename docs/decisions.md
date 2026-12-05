@@ -2788,6 +2788,11 @@ Leave the start-up animation playing as it does now; don't force it anywhere." N
   fold is scheduled (0.3 s or more before the first tap), and released 0.3 s after the last tap,
   or at once when a touch, a link or the app leaving ends the splash.
 - **Reduce Motion:** no fold, no taps; the folded mark and the crossfade, as before.
+- **Measured (simulator, 2026-12-05).** Normal launch, A/B against the branch point on macdesk
+  (5 rounds): first frame 730.5 vs 737.3 ms median (+0.4 ms mean, same), field focused 317.5 vs
+  317.5 ms (same). The fold on the GPU: CPU encode p50 0.07 ms (max 0.8), GPU p50 0.12 ms, no
+  frame late. Time Profiler over the 0.36 s fold: 0 and 6 main-thread samples in two traces
+  (1 kHz), none in the splash's code; the fold runs on the renderer's own thread.
 
 ## Duo inner screen: the sidebar, in both orientations (2026-11-27)
 

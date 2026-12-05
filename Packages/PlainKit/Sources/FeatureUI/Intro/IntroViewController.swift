@@ -196,7 +196,7 @@ public final class IntroViewController: UIViewController {
         guard let columns = IntroRules.columns(
             safe: Double(safe.minX)...Double(safe.maxX), widthRegular: widthRegular, heightRegular: heightRegular,
             accessibilityText: traits.preferredContentSizeCategory.isAccessibilityCategory,
-            fold: fold, foldActive: division?.isActive ?? false
+            safeHeight: Double(safe.height), fold: fold, foldActive: division?.isActive ?? false
         ) else { return .regular }
         // The spread keeps the phone's side margin from the safe edges (more where it is centered).
         let margin = CGFloat(FixedChoices.introWideMargin)

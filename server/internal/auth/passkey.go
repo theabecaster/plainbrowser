@@ -131,7 +131,7 @@ func (s *Service) HandlePasskeySignInFinish(w http.ResponseWriter, r *http.Reque
 		Signature         B64  `json:"signature"`
 		UserHandle        *B64 `json:"user_handle"`
 	}
-	if err := body(w, r, &req); err != nil {
+	if err := s.finishBody(w, r, &req); err != nil {
 		return err
 	}
 	if err := s.finishGuard(ctx, r); err != nil {
@@ -379,7 +379,7 @@ func (s *Service) HandlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Req
 		ClientDataJSON    B64 `json:"client_data_json"`
 		AttestationObject B64 `json:"attestation_object"`
 	}
-	if err := body(w, r, &req); err != nil {
+	if err := s.finishBody(w, r, &req); err != nil {
 		return err
 	}
 	if err := s.finishGuard(ctx, r); err != nil {

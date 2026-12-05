@@ -268,6 +268,12 @@ func TestStreamRowsAndResume(t *testing.T) {
 	bad("-1", 400, "malformed")
 	bad("01", 400, "malformed")
 	bad("5", 400, "ack_ahead") // head is 4
+	// A refused connect leaves the open stream alone: no new generation.
+	s.quiet(100 * time.Millisecond)
+	e.put(bd.id, 1)
+	if ev := s.want("row"); ev.ID != "5" {
+		t.Fatalf("%+v", ev)
+	}
 	e.want(e.call("GET", "/v1/events?after=1.5", btok, nil), 400, "malformed")
 	e.want(e.call("GET", "/v1/events", "", nil), 401, "session_invalid")
 	// An unbound session has no device, so no stream.
@@ -561,7 +567,16 @@ func TestTyping(t *testing.T) {
 	}
 	e.want(e.call("POST", path, btok, body(1, env(ad.id))), 202, "") // another device: its own limit
 	as.want("typing")
+	// Two requests at once, the later clock first: one passes. A mark is
+	// never moved back.
 	e.clock.Advance(3 * time.Second)
+	later := e.clock.Now().Add(time.Millisecond)
+	e.exec(`UPDATE typing_marks SET at = $2 WHERE device_id = $1`, ad.id, later)
+	e.want(e.call("POST", path, atok, body(1, env(bd.id))), 429, "rate_limited")
+	if n := e.count(`SELECT count(*) FROM typing_marks WHERE device_id = $1 AND at = $2`, ad.id, later); n != 1 {
+		t.Fatal("an earlier clock moved the mark back")
+	}
+	e.clock.Advance(4 * time.Second)
 	// notify may be left out; any subset of devices, the sender's own too.
 	two := env(ad.id)
 	delete(two, "notify")

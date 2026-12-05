@@ -160,17 +160,19 @@ func (s *Service) HandleTyping(w http.ResponseWriter, r *http.Request) error {
 		if n != len(targets) {
 			return httpx.ErrForbidden
 		}
-		// The limit, last: a refused request consumes nothing.
+		// The limit, last: a refused request consumes nothing. The row lock
+		// serializes two requests of one device; the later one always sees
+		// the earlier one's mark, whichever read its clock first.
 		var marked time.Time
 		err = tx.QueryRow(ctx, `INSERT INTO typing_marks (device_id, conversation_id, at) VALUES ($1, $2, $3)
 			ON CONFLICT (device_id, conversation_id) DO UPDATE SET at = $3
-			WHERE typing_marks.at <= $4 OR typing_marks.at > $3 RETURNING at`,
+			WHERE typing_marks.at <= $4 RETURNING at`,
 			*sess.Device, conv, now, now.Add(-typingEvery)).Scan(&marked)
 		if errors.Is(err, pgx.ErrNoRows) {
 			if err := tx.QueryRow(ctx, `SELECT at FROM typing_marks WHERE device_id = $1 AND conversation_id = $2`, *sess.Device, conv).Scan(&marked); err != nil {
 				return err
 			}
-			wait := marked.Add(typingEvery).Sub(now)
+			wait := min(marked.Add(typingEvery).Sub(now), typingEvery)
 			return httpx.RateLimited(int((wait + time.Second - 1) / time.Second))
 		}
 		if err != nil {

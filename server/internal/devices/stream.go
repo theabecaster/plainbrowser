@@ -208,6 +208,20 @@ func (s *Service) HandleEvents(w http.ResponseWriter, r *http.Request) error {
 		if err := auth.SessionStillLive(ctx, tx, sess, s.now()); err != nil {
 			return err
 		}
+		// A refused connect must not close the stream the device holds: the
+		// cursor is checked before the new generation commits. A cursor
+		// above head names rows this server never numbered.
+		var head int64
+		err = tx.QueryRow(ctx, `SELECT last_q FROM device_queues WHERE device_id = $1`, device).Scan(&head)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return httpx.ErrSessionInvalid
+		}
+		if err != nil {
+			return err
+		}
+		if cursor > head {
+			return errAckAhead
+		}
 		_, err = tx.Exec(ctx, `SELECT pg_notify($1, $2)`, chanStream, device.String()+":"+strconv.FormatInt(gen, 10))
 		return err
 	})
@@ -219,18 +233,6 @@ func (s *Service) HandleEvents(w http.ResponseWriter, r *http.Request) error {
 	// is missed.
 	s.Hub.add(st)
 	defer s.Hub.remove(st)
-
-	// A cursor above head names rows this server never numbered.
-	first, err := s.streamState(ctx, sess, s.now())
-	if err != nil {
-		return err
-	}
-	if !first.live || !first.queue {
-		return httpx.ErrSessionInvalid
-	}
-	if cursor > first.head {
-		return errAckAhead
-	}
 
 	rc := http.NewResponseController(w)
 	// The server's read and write timeouts are for ordinary requests.

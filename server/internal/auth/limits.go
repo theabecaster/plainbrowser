@@ -83,3 +83,19 @@ func (s *Service) finishOutcome(ctx context.Context, r *http.Request, err error)
 func (s *Service) finishFailed(ctx context.Context, r *http.Request) {
 	s.fail(ctx, limFinishFail, s.addrKey(r))
 }
+
+// finishBody reads a finish endpoint's body. A body that cannot be decoded
+// is a refused finish like any other: it counts against the address's
+// failure limit, and once that limit is reached it is refused by it.
+func (s *Service) finishBody(w http.ResponseWriter, r *http.Request, v any) error {
+	err := body(w, r, v)
+	if err == nil {
+		return nil
+	}
+	ctx := r.Context()
+	if limited := s.check(ctx, limFinishFail, s.addrKey(r)); limited != nil {
+		return limited
+	}
+	s.finishFailed(ctx, r)
+	return err
+}

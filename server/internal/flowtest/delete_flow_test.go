@@ -453,3 +453,41 @@ func TestInviteFailuresPerSubject(t *testing.T) {
 	_, r = e.appleSignUp(subB, e.invite())
 	e.want(r, 201, "")
 }
+
+// Auth §11: a finish whose body cannot be decoded is a refused finish. It
+// counts against the address's 30 failures an hour, on every finish
+// endpoint, and after the 30th the address gets no more attempts.
+func TestFinishBodyFailuresCount(t *testing.T) {
+	e := newEnv(t)
+	e.limitsOn()
+	e.gateOff()
+	e.clock.Set(time.Date(2026, 12, 4, 12, 0, 10, 0, time.UTC))
+	addr := "198.51.100.9"
+	paths := []string{"/v1/auth/apple", "/v1/auth/signup", "/v1/auth/passkey/sign-in/finish", "/v1/auth/passkey/register/finish"}
+	bodies := []any{
+		map[string]any{"signup_ticket": 7, "credential_id": 7, "identity_token": 7}, // a member of the wrong type
+		map[string]any{"signup_ticket": "*", "credential_id": "*", "nonce": "*"},    // not base64url
+	}
+	n := 0
+	for i := 0; n < 29; i++ {
+		r := e.callFrom(addr, "POST", paths[i%len(paths)], "", bodies[i%len(bodies)])
+		if r.Status == 400 {
+			e.want(r, 400, "bad_request")
+			n++
+		}
+	}
+	// A ticket of the wrong length is the 30th.
+	e.want(e.callFrom(addr, "POST", "/v1/auth/signup", "", map[string]any{"signup_ticket": b(make([]byte, 31)), "invite_code": "x"}), 400, "bad_request")
+	if got := e.count(`SELECT coalesce(sum(n), 0) FROM rate_limits WHERE bucket = 'auth_finish_fail'`); got != 30 {
+		t.Fatalf("%d failures counted, want 30", got)
+	}
+	// No more attempts for the address, decodable or not, on any finish.
+	for _, p := range paths {
+		e.want(e.callFrom(addr, "POST", p, "", bodies[0]), 429, "rate_limited")
+	}
+	e.want(e.callFrom(addr, "POST", "/v1/auth/signup", "", map[string]any{"signup_ticket": b(make([]byte, 32)), "invite_code": "x"}), 429, "rate_limited")
+	// Another address is untouched, and the hour ends it.
+	e.want(e.callFrom("198.51.100.10", "POST", "/v1/auth/signup", "", map[string]any{"signup_ticket": b(make([]byte, 32)), "invite_code": "x"}), 401, "apple_expired")
+	e.clock.Advance(time.Hour)
+	e.want(e.callFrom(addr, "POST", "/v1/auth/signup", "", map[string]any{"signup_ticket": b(make([]byte, 32)), "invite_code": "x"}), 401, "apple_expired")
+}

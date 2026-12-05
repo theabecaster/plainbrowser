@@ -239,32 +239,82 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-func TestGetRedirect(t *testing.T) {
+func TestGetPage(t *testing.T) {
 	var logs syncBuffer
 	cfg := testConfig(t)
-	cfg.GetURL = "https://example.com/join/abc"
+	cfg.GetURL = "https://beta.example.net/join/xyz123?a=1&b=2"
 	a := start(t, cfg, &logs)
-	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, _ := http.NewRequest("GET", "http://"+a.Addr()+"/get?src=SENTINEL55", nil)
+	req.Host = "plainbrowser.com"
 	req.Header.Set("Cookie", "id=SENTINEL55")
 	req.Header.Set("Referer", "https://SENTINEL55.example/")
-	resp, err := c.Do(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
+	raw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 302 || resp.Header.Get("Location") != cfg.GetURL {
-		t.Fatalf("%d %q", resp.StatusCode, resp.Header.Get("Location"))
+	page := string(raw)
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "text/html; charset=utf-8" ||
+		resp.Header.Get("Cache-Control") != "public, max-age=300" || resp.Header.Get("Set-Cookie") != "" ||
+		resp.Header.Get("Location") != "" {
+		t.Fatalf("%d %v", resp.StatusCode, resp.Header)
 	}
-	if len(resp.Cookies()) != 0 || resp.Header.Get("Set-Cookie") != "" {
-		t.Fatal("a cookie was set")
+	// The redirect: a meta refresh 0 and a plain link, both to the target
+	// (HTML-escaped). No script.
+	target := "https://beta.example.net/join/xyz123?a=1&amp;b=2"
+	refresh := `<meta http-equiv="refresh" content="0; url=` + target + `">`
+	link := `<a href="` + target + `" rel="noreferrer">`
+	if !strings.Contains(page, refresh) || !strings.Contains(page, link) {
+		t.Fatalf("redirect missing:\n%s", page)
 	}
-	if strings.Contains(logs.String(), "SENTINEL55") || !strings.Contains(logs.String(), `"route":"/get"`) {
-		t.Fatalf("log: %s", logs.String())
+	if strings.Contains(strings.ToLower(page), "<script") {
+		t.Fatal("the page has a script")
+	}
+	// Outside the redirect, no part of the target appears: a preview shows
+	// Plain's own tags only.
+	rest := strings.Replace(strings.Replace(page, refresh, "", 1), link, "", 1)
+	for _, part := range []string{"beta.example.net", "example.net", "join", "xyz123", "a=1"} {
+		if strings.Contains(rest, part) {
+			t.Fatalf("the page reveals %q outside the redirect:\n%s", part, rest)
+		}
+	}
+	for _, want := range []string{`<meta property="og:title" content="Plain">`, `<meta property="og:description" content="`,
+		`<meta property="og:image" content="https://plainbrowser.com/get/plain.png">`, `<title>Plain</title>`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("missing %s", want)
+		}
+	}
+	if strings.Contains(page, "SENTINEL55") || strings.Contains(logs.String(), "SENTINEL55") ||
+		strings.Contains(logs.String(), "plainbrowser.com") || !strings.Contains(logs.String(), `"route":"/get"`) {
+		t.Fatalf("request data leaked: %s", logs.String())
+	}
+	// The same handler answers on the API host; a hostile Host header is
+	// not reflected.
+	for host, wantImage := range map[string]string{
+		"api.plainbrowser.com":   `content="https://api.plainbrowser.com/get/plain.png"`,
+		`evil.example"><script>`: `content="/get/plain.png"`,
+	} {
+		req, _ := http.NewRequest("GET", "http://"+a.Addr()+"/get", nil)
+		req.Host = host
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			continue // the server may refuse a malformed Host outright
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode == 200 && (!strings.Contains(string(raw), wantImage) || strings.Contains(string(raw), "<script")) {
+			t.Fatalf("host %q: %s", host, raw)
+		}
+	}
+	// The image is served by the server.
+	code, body, h := get(t, http.DefaultClient, "http://"+a.Addr()+"/get/plain.png")
+	if code != 200 || h.Get("Content-Type") != "image/png" || !strings.HasPrefix(body, "\x89PNG") {
+		t.Fatalf("image: %d %s", code, h.Get("Content-Type"))
 	}
 	// Without a configured URL the route does not exist.
 	b := start(t, testConfig(t), nil)
-	if code, _, _ := get(t, c, "http://"+b.Addr()+"/get"); code != 404 {
+	if code, _, _ := get(t, http.DefaultClient, "http://"+b.Addr()+"/get"); code != 404 {
 		t.Fatalf("unconfigured /get: %d", code)
 	}
 }

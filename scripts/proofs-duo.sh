@@ -99,6 +99,8 @@ case "${1:-}" in
     echo "== proofs on the device, Debug; results in $out"
     xcodegen generate --quiet
     tests_ok=1
+    # PROOFS_ONLY=testCardBuild,testEmbeds runs just those drivers (for example an LTE pass).
+    only=(); for t in ${(s:,:)PROOFS_ONLY:-}; do only+=(-only-testing:PlainUITests/PlainProofUITests/$t); done
     # Debug Plain Dev and the drivers, built and installed by the test action. Each test is
     # time-limited so a stuck screen cannot hold the phone.
     env TEST_RUNNER_PLAIN_PROOFS=1 TEST_RUNNER_PLAIN_PROOFS_RUN=$stamp TEST_RUNNER_PLAIN_PROOFS_NOTE="$note" \
@@ -107,7 +109,7 @@ case "${1:-}" in
       -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
       CURRENT_PROJECT_VERSION=$(date +%y%m%d%H%M) PLAIN_BUNDLE_SUFFIX=.dev "PLAIN_DISPLAY_SUFFIX= Dev" \
       -test-timeouts-enabled YES -default-test-execution-time-allowance 900 -maximum-test-execution-time-allowance 2700 \
-      -enableCodeCoverage NO test > $out/xcodebuild.log 2>&1 || tests_ok=0
+      -enableCodeCoverage NO "${only[@]}" test > $out/xcodebuild.log 2>&1 || tests_ok=0
     if [[ ! -d $out/proofs.xcresult ]]; then
       grep -E 'error:|locked|Unlock' $out/xcodebuild.log | sort -u | head -20 || true
       print -u2 "no test results; log: $out/xcodebuild.log"

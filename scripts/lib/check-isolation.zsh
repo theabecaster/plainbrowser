@@ -111,7 +111,7 @@ typeset -A allowed=(
   'shared\.openSessions|requestSceneSessionDestruction' 'ShellUI/SceneState.swift'
   'PHPhotoLibrary'                'WebEngine/LinkMenu.swift'
   'Tips\.configure'               'ShellUI/TabsMenuTip.swift|ShellUI/FeatureTips.swift'
-  'SecItem(Add|Update|Delete|CopyMatching)' '^$'
+  'SecItem(Add|Update|Delete|CopyMatching)' 'MessagesCore/Keychain.swift'
   # The system hooks (docs/development.md, "Test isolation"): an isolated run keeps its own App
   # Group folder and never indexes Spotlight, reloads widgets, offers Handoff or updates Shortcuts.
   'CSSearchableIndex|deleteAllSavedUserActivities' 'SystemSync/SpotlightIndex.swift'
@@ -142,7 +142,7 @@ done
 # app makes its sync only through SystemSync.live (isolated stand-ins in a test run).
 for file in Packages/PlainKit/Sources/SystemSync/SpotlightIndex.swift Packages/PlainKit/Sources/SystemSync/SystemSync.swift \
     Packages/PlainKit/Sources/PlainShared/SharedFavorites.swift Packages/PlainKit/Sources/ShellUI/BrowserViewController+System.swift \
-    Packages/PlainKit/Sources/CloudSync/CloudKitSync.swift; do
+    Packages/PlainKit/Sources/CloudSync/CloudKitSync.swift Packages/PlainKit/Sources/MessagesCore/Keychain.swift; do
   [[ -f $file ]] || continue
   code_grep 'TestIsolation\.isActive' $file | grep -q . \
     || problems+="$file reaches the system without checking TestIsolation.isActive"

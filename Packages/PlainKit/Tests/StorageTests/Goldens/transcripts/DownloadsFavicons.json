@@ -1,0 +1,1266 @@
+{
+  "scenario" : "DownloadsFavicons",
+  "steps" : [
+    {
+      "call" : "downloadEntries() empty",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : [
+
+      ],
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT * FROM \"downloadEntry\" ORDER BY \"finishedAt\"",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT * FROM \"downloadEntry\" ORDER BY \"finishedAt\""
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "saveDownload(first) insert",
+      "dumps" : {
+        "downloadEntry" : {
+          "columns" : [
+            "id",
+            "fileName",
+            "sourceURL",
+            "bytes",
+            "finishedAt"
+          ],
+          "rows" : [
+            [
+              "text:30303030303030302d303030302d343030302d383030302d303030303030303030353031",
+              "text:7265706f72742066696e616c2e706466",
+              "text:68747470733a2f2f66696c65732e6578616d706c652f722e7064663f7369673d6125324662",
+              "integer:9223372036854775807",
+              "text:323032342d30332d30312030303a30303a31302e303032"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:report final.pdf",
+            "text:https://files.example/r.pdf?sig=a%2Fb",
+            "int:9223372036854775807",
+            "text:2024-03-01 00:00:10.002",
+            "text:00000000-0000-4000-8000-000000000501"
+          ],
+          "expanded" : "UPDATE \"downloadEntry\" SET \"fileName\"='report final.pdf', \"sourceURL\"='https://files.example/r.pdf?sig=a%2Fb', \"bytes\"=9223372036854775807, \"finishedAt\"='2024-03-01 00:00:10.002' WHERE \"id\"='00000000-0000-4000-8000-000000000501'",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "UPDATE \"downloadEntry\" SET \"fileName\"=?, \"sourceURL\"=?, \"bytes\"=?, \"finishedAt\"=? WHERE \"id\"=?"
+        },
+        {
+          "decodedArguments" : [
+            "text:00000000-0000-4000-8000-000000000501",
+            "text:report final.pdf",
+            "text:https://files.example/r.pdf?sig=a%2Fb",
+            "int:9223372036854775807",
+            "text:2024-03-01 00:00:10.002"
+          ],
+          "expanded" : "INSERT INTO \"downloadEntry\" (\"id\", \"fileName\", \"sourceURL\", \"bytes\", \"finishedAt\") VALUES ('00000000-0000-4000-8000-000000000501','report final.pdf','https://files.example/r.pdf?sig=a%2Fb',9223372036854775807,'2024-03-01 00:00:10.002')",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO \"downloadEntry\" (\"id\", \"fileName\", \"sourceURL\", \"bytes\", \"finishedAt\") VALUES (?,?,?,?,?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "saveDownload(second) insert",
+      "dumps" : {
+        "downloadEntry" : {
+          "columns" : [
+            "id",
+            "fileName",
+            "sourceURL",
+            "bytes",
+            "finishedAt"
+          ],
+          "rows" : [
+            [
+              "text:30303030303030302d303030302d343030302d383030302d303030303030303030353031",
+              "text:7265706f72742066696e616c2e706466",
+              "text:68747470733a2f2f66696c65732e6578616d706c652f722e7064663f7369673d6125324662",
+              "integer:9223372036854775807",
+              "text:323032342d30332d30312030303a30303a31302e303032"
+            ],
+            [
+              "text:30303030303030302d303030302d343030302d383030302d303030303030303030353032",
+              "text:c3bc6ec3af636f64652e7a6970",
+              "null",
+              "integer:0",
+              "text:323032342d30332d30312030303a30303a30352e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:ünïcode.zip",
+            "null",
+            "int:0",
+            "text:2024-03-01 00:00:05.000",
+            "text:00000000-0000-4000-8000-000000000502"
+          ],
+          "expanded" : "UPDATE \"downloadEntry\" SET \"fileName\"='ünïcode.zip', \"sourceURL\"=NULL, \"bytes\"=0, \"finishedAt\"='2024-03-01 00:00:05.000' WHERE \"id\"='00000000-0000-4000-8000-000000000502'",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "UPDATE \"downloadEntry\" SET \"fileName\"=?, \"sourceURL\"=?, \"bytes\"=?, \"finishedAt\"=? WHERE \"id\"=?"
+        },
+        {
+          "decodedArguments" : [
+            "text:00000000-0000-4000-8000-000000000502",
+            "text:ünïcode.zip",
+            "null",
+            "int:0",
+            "text:2024-03-01 00:00:05.000"
+          ],
+          "expanded" : "INSERT INTO \"downloadEntry\" (\"id\", \"fileName\", \"sourceURL\", \"bytes\", \"finishedAt\") VALUES ('00000000-0000-4000-8000-000000000502','ünïcode.zip',NULL,0,'2024-03-01 00:00:05.000')",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO \"downloadEntry\" (\"id\", \"fileName\", \"sourceURL\", \"bytes\", \"finishedAt\") VALUES (?,?,?,?,?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "saveDownload(first renamed) update",
+      "dumps" : {
+        "downloadEntry" : {
+          "columns" : [
+            "id",
+            "fileName",
+            "sourceURL",
+            "bytes",
+            "finishedAt"
+          ],
+          "rows" : [
+            [
+              "text:30303030303030302d303030302d343030302d383030302d303030303030303030353031",
+              "text:7265706f72742066696e616c202831292e706466",
+              "text:68747470733a2f2f66696c65732e6578616d706c652f722e7064663f7369673d6125324662",
+              "integer:9223372036854775807",
+              "text:323032342d30332d30312030303a30303a31302e303032"
+            ],
+            [
+              "text:30303030303030302d303030302d343030302d383030302d303030303030303030353032",
+              "text:c3bc6ec3af636f64652e7a6970",
+              "null",
+              "integer:0",
+              "text:323032342d30332d30312030303a30303a30352e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:report final (1).pdf",
+            "text:https://files.example/r.pdf?sig=a%2Fb",
+            "int:9223372036854775807",
+            "text:2024-03-01 00:00:10.002",
+            "text:00000000-0000-4000-8000-000000000501"
+          ],
+          "expanded" : "UPDATE \"downloadEntry\" SET \"fileName\"='report final (1).pdf', \"sourceURL\"='https://files.example/r.pdf?sig=a%2Fb', \"bytes\"=9223372036854775807, \"finishedAt\"='2024-03-01 00:00:10.002' WHERE \"id\"='00000000-0000-4000-8000-000000000501'",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "UPDATE \"downloadEntry\" SET \"fileName\"=?, \"sourceURL\"=?, \"bytes\"=?, \"finishedAt\"=? WHERE \"id\"=?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "downloadEntries()",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : [
+        {
+          "bytes" : 0,
+          "fileName" : "text:c3bc6ec3af636f64652e7a6970",
+          "finishedAt" : "date:41d97846a1400000",
+          "id" : "uuid:00000000-0000-4000-8000-000000000502",
+          "sourceURL" : null
+        },
+        {
+          "bytes" : 9223372036854775807,
+          "fileName" : "text:7265706f72742066696e616c202831292e706466",
+          "finishedAt" : "date:41d97846a28020c4",
+          "id" : "uuid:00000000-0000-4000-8000-000000000501",
+          "sourceURL" : "url:68747470733a2f2f66696c65732e6578616d706c652f722e7064663f7369673d6125324662"
+        }
+      ],
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT * FROM \"downloadEntry\" ORDER BY \"finishedAt\"",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT * FROM \"downloadEntry\" ORDER BY \"finishedAt\""
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "deleteDownloads([second, missing])",
+      "dumps" : {
+        "downloadEntry" : {
+          "columns" : [
+            "id",
+            "fileName",
+            "sourceURL",
+            "bytes",
+            "finishedAt"
+          ],
+          "rows" : [
+            [
+              "text:30303030303030302d303030302d343030302d383030302d303030303030303030353031",
+              "text:7265706f72742066696e616c202831292e706466",
+              "text:68747470733a2f2f66696c65732e6578616d706c652f722e7064663f7369673d6125324662",
+              "integer:9223372036854775807",
+              "text:323032342d30332d30312030303a30303a31302e303032"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:00000000-0000-4000-8000-000000000502",
+            "text:00000000-0000-4000-8000-0000000005FF"
+          ],
+          "expanded" : "DELETE FROM \"downloadEntry\" WHERE \"id\" IN ('00000000-0000-4000-8000-000000000502', '00000000-0000-4000-8000-0000000005FF')",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM \"downloadEntry\" WHERE \"id\" IN (?, ?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "deleteDownloads([])",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+
+      ]
+    },
+    {
+      "call" : "clearDownloads()",
+      "dumps" : {
+        "downloadEntry" : {
+          "columns" : [
+            "id",
+            "fileName",
+            "sourceURL",
+            "bytes",
+            "finishedAt"
+          ],
+          "rows" : [
+
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM \"downloadEntry\"",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM \"downloadEntry\""
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "favicon(forHost:) none",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : null,
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:www.apple.com"
+          ],
+          "expanded" : "SELECT * FROM \"favicon\" WHERE \"host\" = 'www.apple.com'",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT * FROM \"favicon\" WHERE \"host\" = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "saveFavicon(apple)",
+      "dumps" : {
+        "favicon" : {
+          "columns" : [
+            "host",
+            "data",
+            "updatedAt"
+          ],
+          "rows" : [
+            [
+              "text:7777772e6170706c652e636f6d",
+              "blob:89504e470001",
+              "text:323032342d30332d30312030303a30313a34302e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:www.apple.com",
+            "blob:89504e470001",
+            "text:2024-03-01 00:01:40.000"
+          ],
+          "expanded" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES ('www.apple.com',x'89504e470001','2024-03-01 00:01:40.000') ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\" RETURNING \"rowid\"",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES (?,?,?) ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\" RETURNING \"rowid\""
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "saveFavicon(empty data)",
+      "dumps" : {
+        "favicon" : {
+          "columns" : [
+            "host",
+            "data",
+            "updatedAt"
+          ],
+          "rows" : [
+            [
+              "text:656d7074792e6578616d706c65",
+              "blob:",
+              "text:323032342d30332d30312030303a30333a32302e303030"
+            ],
+            [
+              "text:7777772e6170706c652e636f6d",
+              "blob:89504e470001",
+              "text:323032342d30332d30312030303a30313a34302e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:empty.example",
+            "blob:",
+            "text:2024-03-01 00:03:20.000"
+          ],
+          "expanded" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES ('empty.example',x'','2024-03-01 00:03:20.000') ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\" RETURNING \"rowid\"",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES (?,?,?) ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\" RETURNING \"rowid\""
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "saveFavicon(apple newer) upsert",
+      "dumps" : {
+        "favicon" : {
+          "columns" : [
+            "host",
+            "data",
+            "updatedAt"
+          ],
+          "rows" : [
+            [
+              "text:656d7074792e6578616d706c65",
+              "blob:",
+              "text:323032342d30332d30312030303a30333a32302e303030"
+            ],
+            [
+              "text:7777772e6170706c652e636f6d",
+              "blob:89504e470001",
+              "text:323032342d30332d30312030303a30353a30302e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:www.apple.com",
+            "blob:89504e470001",
+            "text:2024-03-01 00:05:00.000"
+          ],
+          "expanded" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES ('www.apple.com',x'89504e470001','2024-03-01 00:05:00.000') ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\" RETURNING \"rowid\"",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES (?,?,?) ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\" RETURNING \"rowid\""
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "favicon(forHost: WWW.APPLE.COM)",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : {
+        "data" : "blob:89504e470001",
+        "host" : "text:7777772e6170706c652e636f6d",
+        "updatedAt" : "date:41d97846eb000000"
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:www.apple.com"
+          ],
+          "expanded" : "SELECT * FROM \"favicon\" WHERE \"host\" = 'www.apple.com'",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT * FROM \"favicon\" WHERE \"host\" = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "favicon(forHost: empty)",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : {
+        "data" : "blob:",
+        "host" : "text:656d7074792e6578616d706c65",
+        "updatedAt" : "date:41d97846d2000000"
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:empty.example"
+          ],
+          "expanded" : "SELECT * FROM \"favicon\" WHERE \"host\" = 'empty.example'",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT * FROM \"favicon\" WHERE \"host\" = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "removeFavicons(updatedBefore: 250)",
+      "dumps" : {
+        "favicon" : {
+          "columns" : [
+            "host",
+            "data",
+            "updatedAt"
+          ],
+          "rows" : [
+            [
+              "text:7777772e6170706c652e636f6d",
+              "blob:89504e470001",
+              "text:323032342d30332d30312030303a30353a30302e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:2024-03-01 00:04:10.000"
+          ],
+          "expanded" : "DELETE FROM \"favicon\" WHERE \"updatedAt\" < '2024-03-01 00:04:10.000'",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM \"favicon\" WHERE \"updatedAt\" < ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "removeFavicon(forHost: Www.Apple.Com)",
+      "dumps" : {
+        "favicon" : {
+          "columns" : [
+            "host",
+            "data",
+            "updatedAt"
+          ],
+          "rows" : [
+
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:www.apple.com"
+          ],
+          "expanded" : "DELETE FROM \"favicon\" WHERE \"host\" = 'www.apple.com'",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM \"favicon\" WHERE \"host\" = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "saveFavicon(empty); clearFavicons()",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:empty.example",
+            "blob:",
+            "text:2024-03-01 00:03:20.000"
+          ],
+          "expanded" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES ('empty.example',x'','2024-03-01 00:03:20.000') ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\" RETURNING \"rowid\"",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES (?,?,?) ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\" RETURNING \"rowid\""
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 3,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM \"favicon\"",
+          "index" : 4,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM \"favicon\""
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 5,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    }
+  ]
+}

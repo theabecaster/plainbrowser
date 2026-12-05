@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -10,12 +10,35 @@ func visit(_ url: String, _ title: String? = nil, at offset: TimeInterval = 0) -
     HistoryVisit(url: URL(string: url)!, title: title, visitedAt: t0.addingTimeInterval(offset))
 }
 
+extension HistoryPlace {
+    /// Every stored page, ordered by its URL; for tests.
+    static func all(in db: PlainSQLite.Database) throws -> [HistoryPlace] {
+        try fetchAll(db, sql: "SELECT \(table.projection) FROM \(Schema.historyPlace) ORDER BY url")
+    }
+}
+
+/// An in-memory database migrated only up to one release, to fill as that release left it, then
+/// migrated the rest of the way.
+struct SteppedMigration {
+    let writer: any PlainSQLite.DatabaseWriter
+
+    init(upTo identifier: String) throws {
+        writer = try InMemoryDatabase()
+        try AppDatabase.migrator.migrate(writer, upTo: identifier)
+    }
+
+    /// Runs every migration after the one it stopped at.
+    func finish() throws {
+        try AppDatabase.migrator.migrate(writer)
+    }
+}
+
 @Suite struct MigrationTests {
     @Test func v1VisitsAreCarriedIntoSearchablePlaces() async throws {
-        let queue = try DatabaseQueue()
         // Build the database as the first release left it.
-        try AppDatabase.migrator.migrate(queue, upTo: "v1.history")
-        try await queue.write { db in
+        let migration = try SteppedMigration(upTo: "v1.history")
+        let writer = migration.writer
+        try await writer.write { db in
             for (url, title, offset) in [
                 ("https://github.com/apple/swift", "Swift", 0.0),
                 ("https://github.com/apple/swift", nil, 60),
@@ -27,14 +50,14 @@ func visit(_ url: String, _ title: String? = nil, at offset: TimeInterval = 0) -
                 )
             }
         }
-        try AppDatabase.migrator.migrate(queue)
+        try migration.finish()
 
-        let places = try await queue.read { db in try HistoryPlace.order(Column("url")).fetchAll(db) }
+        let places = try await writer.read { db in try HistoryPlace.all(in: db) }
         #expect(places.map(\.visitCount) == [2, 1])
         #expect(places.map(\.title) == ["Swift", "Example"])
         #expect(places.map(\.address) == ["github.com/apple/swift", "example.com"])
 
-        let found = try await queue.read { db in
+        let found = try await writer.read { db in
             try AppDatabase.historyMatches(HistoryQuery("git sw"), limit: 5, in: db)
         }
         #expect(found.map(\.url.absoluteString) == ["https://github.com/apple/swift"])
@@ -47,7 +70,7 @@ func visit(_ url: String, _ title: String? = nil, at offset: TimeInterval = 0) -
         // Reopening an up-to-date database is a no-op.
         let database = try await AppDatabase.open(at: folder.appending(path: "Plain.sqlite"))
         let applied = try await database.writer.read { db in try AppDatabase.migrator.appliedMigrations(db) }
-        #expect(applied == AppDatabase.migrator.migrations)
+        #expect(applied == AppDatabase.migrator.identifiers)
     }
 }
 
@@ -273,5 +296,107 @@ func visit(_ url: String, _ title: String? = nil, at offset: TimeInterval = 0) -
         await recorder.flush()
         #expect(try await database.recentVisits(limit: 10).map(\.url.host) == ["kept.example"])
         #expect(try await database.searchHistory("gone").isEmpty)
+    }
+}
+
+/// A stored value of the wrong type (text in `frecency`) at the address bar's reads. The reads
+/// that took copied rows before Plain's own SQLite layer convert strictly and trap, as they did;
+/// the lead walk's scan read its cursor's rows and still takes SQLite's conversion.
+@Suite struct MalformedHistoryValueTests {
+    /// One root page, `https://github.com/`, picked once for "gith", then broken by `sql`.
+    static func database(breaking sql: String) async throws -> AppDatabase {
+        let database = try AppDatabase.inMemory()
+        let page = URL(string: "https://github.com/")!
+        try await database.apply([
+            .visit(HistoryVisit(url: page, title: "GitHub", visitedAt: t0)),
+            .pick(input: "gith", url: page, at: t0),
+        ])
+        try await database.writer.write { db in try db.execute(sql: sql) }
+        return database
+    }
+
+    static let textFrecency = "UPDATE historyPlace SET frecency = 'abc'"
+
+    @Test func aWellFormedPageIsFoundByEveryRead() async throws {
+        let database = try await Self.database(breaking: "SELECT 1")
+        let query = HistoryQuery("gith")
+        let found = try await database.writer.read { db in
+            (
+                try AppDatabase.historyMatches(query, limit: 4, in: db).count,
+                try AppDatabase.siteMatch(query, in: db) != nil,
+                try InputHistory.matches(for: query.inputKey, in: db).count
+            )
+        }
+        #expect(found == (1, true, 1))
+    }
+
+    @Test func theRankedWalkTrapsOnTextInFrecency() async {
+        await #expect(processExitsWith: .failure) {
+            let database = try await Self.database(breaking: Self.textFrecency)
+            _ = try await database.writer.read { db in
+                try AppDatabase.walkRows(
+                    "\"gith\"*", in: Schema.historyRanked, startsWithText: false, like: nil, from: .min, to: .max, limit: 4, in: db
+                ).count
+            }
+        }
+    }
+
+    @Test func theSiteMatchTrapsOnTextInFrecency() async {
+        await #expect(processExitsWith: .failure) {
+            let database = try await Self.database(breaking: Self.textFrecency)
+            _ = try await database.writer.read { db in try AppDatabase.siteMatch(HistoryQuery("gith"), in: db) != nil }
+        }
+    }
+
+    @Test func thePickedPagesTrapOnTextInTheirUse() async {
+        await #expect(processExitsWith: .failure) {
+            let database = try await Self.database(breaking: "UPDATE inputHistory SET useCount = 'abc'")
+            _ = try await database.writer.read { db in try InputHistory.matches(for: "gith", in: db).count }
+        }
+    }
+
+    @Test func thePickedPagesTrapOnTextInThePagesFrecency() async {
+        await #expect(processExitsWith: .failure) {
+            let database = try await Self.database(breaking: Self.textFrecency)
+            _ = try await database.writer.read { db in try InputHistory.matches(for: "gith", in: db).count }
+        }
+    }
+
+    /// `siteMatch`'s row, read from a cursor on `sql` (url, title, frecency).
+    static func siteCandidate(_ sql: String) async throws -> PageCandidate? {
+        try await AppDatabase.inMemory().writer.read { db in
+            guard let row = try Row.fetchCursor(db, sql: sql).next() else { return nil }
+            return AppDatabase.siteCandidate(row)
+        }
+    }
+
+    @Test func theSiteMatchReadsANullTitleOrFrecencyAsNone() async throws {
+        let site = try #require(try await Self.siteCandidate("SELECT 'https://github.com/', NULL, NULL"))
+        #expect(site.url == URL(string: "https://github.com/"))
+        #expect(site.title == nil)
+        #expect(site.frecency == nil)
+        let whole = try #require(try await Self.siteCandidate("SELECT 'https://github.com/', 'GitHub', 2"))
+        #expect(whole.title == "GitHub")
+        #expect(whole.frecency == 2)
+    }
+
+    /// The URL is checked before the other columns are read: values that would trap are never touched.
+    @Test func theSiteMatchPassesOverARowWhoseURLIsNoURL() async throws {
+        #expect(try await Self.siteCandidate("SELECT '', 5, 'abc'") == nil)
+    }
+
+    @Test func theSiteMatchTrapsOnAURLThatIsNotText() async {
+        await #expect(processExitsWith: .failure) {
+            _ = try await Self.siteCandidate("SELECT 5, 'GitHub', 2")
+        }
+    }
+
+    /// The scan read rows on its cursor before too: text reads as SQLite converts it, 0.
+    @Test func theLeadWalksScanStillReadsTextInFrecencyAsZero() async throws {
+        let database = try await Self.database(breaking: Self.textFrecency)
+        let rows = try await database.writer.read { db in
+            try AppDatabase.addressRows("gith", pattern: "^ \"gith\"*", like: "gith%", limit: 4, in: db).map(\.frecency)
+        }
+        #expect(rows == [0])
     }
 }

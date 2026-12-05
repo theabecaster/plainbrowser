@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -39,7 +39,7 @@ import Testing
         #expect(try await database.recentVisits(limit: 10).map(\.url.host) == ["kept.example", "old.example"])
         #expect(try await database.searchHistory("new").isEmpty)
         let place = try await database.writer.read { db in
-            try HistoryPlace.filter(Column("url") == URL(string: kept)!).fetchOne(db)
+            try HistoryPlace.all(in: db).first { $0.url == URL(string: kept)! }
         }
         #expect(place?.visitCount == 1)
         #expect(place?.lastVisitedAt == t0)

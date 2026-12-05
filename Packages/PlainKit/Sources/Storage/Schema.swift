@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 
 /// Table names and migrations. Migrations are append-only: never edit one that has shipped,
 /// add a new one instead.
@@ -40,105 +40,77 @@ enum Schema {
     static let syncHistoryClear = "syncHistoryClear"
     static let syncDevice = "syncDevice"
     static let syncState = "syncState"
+}
 
-    static func register(in migrator: inout DatabaseMigrator) {
+extension AppDatabase {
+    /// Every migration, in the order they shipped. Applied ones are recorded in `grdb_migrations`,
+    /// the table GRDB kept them in, so a database any earlier build migrated opens as is.
+    static let migrator: Migrator = {
+        var migrator = Migrator()
+        Schema.register(in: &migrator)
+        return migrator
+    }()
+}
+
+extension Schema {
+    /// The migrations. Their SQL is the exact text GRDB 7.12 generated for them when they shipped
+    /// (`Goldens/migrations`, `Goldens/schema.json`), spacing and statement splits included:
+    /// `sqlite_master` keeps it, and a database migrated before has it.
+    ///
+    /// Migrations are append-only: never edit one that has shipped, add a new one instead.
+    static func register(in migrator: inout Migrator) {
         migrator.registerMigration("v1.history") { db in
-            try db.create(table: historyVisit) { t in
-                t.autoIncrementedPrimaryKey("id")
-                t.column("url", .text).notNull()
-                t.column("title", .text)
-                t.column("visitedAt", .datetime).notNull().indexed()
-            }
+            try db.execute(sql: #"CREATE TABLE "historyVisit" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "url" TEXT NOT NULL, "title" TEXT, "visitedAt" DATETIME NOT NULL); CREATE INDEX "historyVisit_on_visitedAt" ON "historyVisit"("visitedAt")"#)
         }
 
         // One row per address with its visit count and frecency, plus the full-text index the
         // address bar searches. Visits stay in `historyVisit` for the History screen.
         migrator.registerMigration("v2.historyPlaces") { db in
-            try db.create(index: "historyVisit_on_url", on: historyVisit, columns: ["url"])
-            try db.create(table: historyPlace) { t in
-                t.autoIncrementedPrimaryKey("id")
-                t.column("url", .text).notNull().unique()
-                // The URL without scheme and `www.`: what people type, and what the index holds.
-                t.column("address", .text).notNull()
-                t.column("title", .text)
-                t.column("visitCount", .integer).notNull()
-                t.column("lastVisitedAt", .datetime).notNull()
-                t.column("frecency", .double).notNull().indexed()
-            }
-            try db.create(virtualTable: historySearch, using: FTS5()) { t in
-                t.synchronize(withTable: historyPlace)
-                // Diacritics removed so "cafe" finds "Café".
-                t.tokenizer = .unicode61(diacritics: .remove)
-                // Prefix indexes make the one- and two-letter queries of the first keystrokes fast.
-                t.prefixes = [1, 2]
-                t.column("title")
-                t.column("address")
-            }
+            try db.execute(sql: #"CREATE INDEX "historyVisit_on_url" ON "historyVisit"("url")"#)
+            // `address`: the URL without scheme and `www.`, what people type and what the index holds.
+            try db.execute(sql: #"CREATE TABLE "historyPlace" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "url" TEXT NOT NULL UNIQUE, "address" TEXT NOT NULL, "title" TEXT, "visitCount" INTEGER NOT NULL, "lastVisitedAt" DATETIME NOT NULL, "frecency" DOUBLE NOT NULL); CREATE INDEX "historyPlace_on_frecency" ON "historyPlace"("frecency")"#)
+            // Diacritics removed so "cafe" finds "Café". Prefix indexes make the one- and
+            // two-letter queries of the first keystrokes fast.
+            try createSynchronizedFTS5(
+                historySearch, content: historyPlace, rowID: "id", columns: ["title", "address"], prefix: "1 2", in: db)
 
             // Carry over visits recorded before this migration.
             let rows = try Row.fetchAll(db, sql: "SELECT url, title, visitedAt FROM \(historyVisit) ORDER BY visitedAt")
             for row in rows {
-                guard let url = URL(string: row["url"]) else { continue }
-                try HistoryPlace.recordVisit(url: url, title: row["title"], at: row["visitedAt"], in: db)
+                guard let url = URL(string: row[0] as String) else { continue }
+                try HistoryPlace.recordVisit(url: url, title: row[1] as String?, at: row[2] as Date, in: db)
             }
         }
 
         migrator.registerMigration("v2.favorites") { db in
-            try db.create(table: favorite) { t in
-                t.autoIncrementedPrimaryKey("id")
-                t.column("url", .text).notNull().unique()
-                t.column("title", .text)
-                t.column("position", .integer).notNull().indexed()
-            }
+            try db.execute(sql: #"CREATE TABLE "favorite" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "url" TEXT NOT NULL UNIQUE, "title" TEXT, "position" INTEGER NOT NULL); CREATE INDEX "favorite_on_position" ON "favorite"("position")"#)
         }
 
         migrator.registerMigration("v2.tabs") { db in
-            try db.create(table: tab) { t in
-                t.primaryKey("id", .text)
-                t.column("url", .text)
-                t.column("title", .text)
-                t.column("position", .integer).notNull()
-                t.column("lastActiveAt", .datetime).notNull()
-                t.column("isArchived", .boolean).notNull().defaults(to: false)
-                t.column("archivedAt", .datetime)
-            }
-            try db.create(index: "tab_on_isArchived_position", on: tab, columns: ["isArchived", "position"])
+            try db.execute(sql: #"CREATE TABLE "tab" ("id" TEXT PRIMARY KEY NOT NULL, "url" TEXT, "title" TEXT, "position" INTEGER NOT NULL, "lastActiveAt" DATETIME NOT NULL, "isArchived" BOOLEAN NOT NULL DEFAULT 0, "archivedAt" DATETIME)"#)
+            try db.execute(sql: #"CREATE INDEX "tab_on_isArchived_position" ON "tab"("isArchived", "position")"#)
         }
 
         migrator.registerMigration("v2.favicons") { db in
-            try db.create(table: favicon) { t in
-                t.primaryKey("host", .text)
-                t.column("data", .blob).notNull()
-                t.column("updatedAt", .datetime).notNull().indexed()
-            }
+            try db.execute(sql: #"CREATE TABLE "favicon" ("host" TEXT PRIMARY KEY NOT NULL, "data" BLOB NOT NULL, "updatedAt" DATETIME NOT NULL); CREATE INDEX "favicon_on_updatedAt" ON "favicon"("updatedAt")"#)
         }
 
         migrator.registerMigration("v2.settings") { db in
-            try db.create(table: setting) { t in
-                t.primaryKey("key", .text)
-                t.column("value", .text).notNull()
-            }
+            try db.execute(sql: #"CREATE TABLE "setting" ("key" TEXT PRIMARY KEY NOT NULL, "value" TEXT NOT NULL)"#)
         }
 
         // How each visit was reached (`VisitKind`): typed visits weigh more in frecency. Visits
-        // recorded before this were not told apart and stay links, so stored frecency is unchanged.
+        // recorded before this were not told apart and stay links (0, `VisitKind.link`), so stored
+        // frecency is unchanged.
         migrator.registerMigration("v3.visitKind") { db in
-            try db.alter(table: historyVisit) { t in
-                t.add(column: "kind", .integer).notNull().defaults(to: VisitKind.link.rawValue)
-            }
+            try db.execute(sql: #"ALTER TABLE "historyVisit" ADD COLUMN "kind" INTEGER NOT NULL DEFAULT 0"#)
         }
 
         // Adaptive history, like Firefox's `moz_inputhistory`: the page picked from the address
         // bar for a typed input, with a use count that grows with each pick and decays daily.
+        // `input` is normalized as `HistoryQuery` shapes typed text: lowercased, no scheme or `www.`.
         migrator.registerMigration("v3.inputHistory") { db in
-            try db.create(table: inputHistory) { t in
-                // Normalized as `HistoryQuery` shapes typed text: lowercased, no scheme or `www.`.
-                t.column("input", .text).notNull()
-                t.column("url", .text).notNull().indexed()
-                t.column("useCount", .double).notNull()
-                t.column("lastUsedAt", .datetime).notNull()
-                t.primaryKey(["input", "url"])
-            }
+            try db.execute(sql: #"CREATE TABLE "inputHistory" ("input" TEXT NOT NULL, "url" TEXT NOT NULL, "useCount" DOUBLE NOT NULL, "lastUsedAt" DATETIME NOT NULL, PRIMARY KEY ("input", "url")); CREATE INDEX "inputHistory_on_url" ON "inputHistory"("url")"#)
         }
 
         // Root pages (`github.com`, no path or query) by address, for the address bar's
@@ -152,157 +124,73 @@ enum Schema {
 
         // The tab model (`TabStore`): windows with their pane selection, each tab's window,
         // opener, pin and thumbnail, the recently closed stack, and full-text search over the
-        // archive.
+        // archive. `tabWindow.panes`: the tab id each pane shows, comma separated; an empty item
+        // is the start page. `closedTab`: batches are only appended and removed whole, so `rowID`
+        // order is stack order; `tabPosition` is the tab's position in its batch; `pane` the pane
+        // it was shown in, if any, and `wasFocused` whether that pane had focus.
         migrator.registerMigration("v4.tabSession") { db in
-            try db.alter(table: tab) { t in
-                t.add(column: "windowID", .text)
-                t.add(column: "openerID", .text)
-                t.add(column: "isPinned", .boolean).notNull().defaults(to: false)
-                t.add(column: "createdAt", .datetime)
-                t.add(column: "thumbnailFile", .text)
-                t.add(column: "thumbnailRevision", .integer)
-            }
-            try db.create(index: "tab_on_isArchived_archivedAt", on: tab, columns: ["isArchived", "archivedAt"])
-            try db.create(table: tabWindow) { t in
-                t.primaryKey("id", .text)
-                t.column("position", .integer).notNull()
-                // The tab id each pane shows, comma separated; an empty item is the start page.
-                t.column("panes", .text).notNull()
-                t.column("focusedPane", .integer).notNull()
-            }
-            try db.create(table: closedTab) { t in
-                t.autoIncrementedPrimaryKey("rowID")
-                // Batches are only appended and removed whole, so `rowID` order is stack order.
-                t.column("batchID", .text).notNull().indexed()
-                // The tab's position in its batch.
-                t.column("tabPosition", .integer).notNull()
-                t.column("closedAt", .datetime).notNull()
-                t.column("id", .text).notNull()
-                t.column("windowID", .text).notNull()
-                t.column("windowIndex", .integer).notNull()
-                t.column("previousTabID", .text)
-                // The pane it was shown in, if any, and whether that pane had focus.
-                t.column("pane", .integer)
-                t.column("wasFocused", .boolean).notNull()
-                t.column("url", .text)
-                t.column("title", .text)
-                t.column("openerID", .text)
-                t.column("isPinned", .boolean).notNull()
-                t.column("createdAt", .datetime).notNull()
-                t.column("lastActiveAt", .datetime).notNull()
-                t.column("thumbnailFile", .text)
-                t.column("thumbnailRevision", .integer)
-            }
-            try db.create(virtualTable: tabSearch, using: FTS5()) { t in
-                t.synchronize(withTable: tab)
-                t.tokenizer = .unicode61(diacritics: .remove)
-                t.prefixes = [2]
-                t.column("title")
-                t.column("url")
-            }
+            try db.execute(sql: #"ALTER TABLE "tab" ADD COLUMN "windowID" TEXT; ALTER TABLE "tab" ADD COLUMN "openerID" TEXT; ALTER TABLE "tab" ADD COLUMN "isPinned" BOOLEAN NOT NULL DEFAULT 0; ALTER TABLE "tab" ADD COLUMN "createdAt" DATETIME; ALTER TABLE "tab" ADD COLUMN "thumbnailFile" TEXT; ALTER TABLE "tab" ADD COLUMN "thumbnailRevision" INTEGER"#)
+            try db.execute(sql: #"CREATE INDEX "tab_on_isArchived_archivedAt" ON "tab"("isArchived", "archivedAt")"#)
+            try db.execute(sql: #"CREATE TABLE "tabWindow" ("id" TEXT PRIMARY KEY NOT NULL, "position" INTEGER NOT NULL, "panes" TEXT NOT NULL, "focusedPane" INTEGER NOT NULL)"#)
+            try db.execute(sql: #"CREATE TABLE "closedTab" ("rowID" INTEGER PRIMARY KEY AUTOINCREMENT, "batchID" TEXT NOT NULL, "tabPosition" INTEGER NOT NULL, "closedAt" DATETIME NOT NULL, "id" TEXT NOT NULL, "windowID" TEXT NOT NULL, "windowIndex" INTEGER NOT NULL, "previousTabID" TEXT, "pane" INTEGER, "wasFocused" BOOLEAN NOT NULL, "url" TEXT, "title" TEXT, "openerID" TEXT, "isPinned" BOOLEAN NOT NULL, "createdAt" DATETIME NOT NULL, "lastActiveAt" DATETIME NOT NULL, "thumbnailFile" TEXT, "thumbnailRevision" INTEGER); CREATE INDEX "closedTab_on_batchID" ON "closedTab"("batchID")"#)
+            // `tab`'s key is text, so the index follows its rowid.
+            try createSynchronizedFTS5(tabSearch, content: tab, rowID: nil, columns: ["title", "url"], prefix: "2", in: db)
         }
 
         // Per-site choices remembered automatically (docs/plan.md, section 4b): permission
         // answers, desktop or mobile site, and the sites where blocking is off.
         migrator.registerMigration("v5.siteSettings") { db in
-            try db.create(table: sitePermission) { t in
-                t.column("site", .text).notNull()
-                t.column("permission", .text).notNull()
-                t.column("allowed", .boolean).notNull()
-                t.primaryKey(["site", "permission"])
-            }
-            try db.create(table: siteContentMode) { t in
-                t.primaryKey("site", .text)
-                t.column("mode", .text).notNull()
-            }
-            try db.create(table: blockingAllowList) { t in
-                t.primaryKey("site", .text)
-            }
+            try db.execute(sql: #"CREATE TABLE "sitePermission" ("site" TEXT NOT NULL, "permission" TEXT NOT NULL, "allowed" BOOLEAN NOT NULL, PRIMARY KEY ("site", "permission"))"#)
+            try db.execute(sql: #"CREATE TABLE "siteContentMode" ("site" TEXT PRIMARY KEY NOT NULL, "mode" TEXT NOT NULL)"#)
+            try db.execute(sql: #"CREATE TABLE "blockingAllowList" ("site" TEXT PRIMARY KEY NOT NULL)"#)
         }
 
         // Page zoom remembered per site (docs/plan.md, section 4b), set from the page menu.
         migrator.registerMigration("v6.sitePageZoom") { db in
-            try db.create(table: sitePageZoom) { t in
-                t.primaryKey("site", .text)
-                t.column("zoom", .double).notNull()
-            }
+            try db.execute(sql: #"CREATE TABLE "sitePageZoom" ("site" TEXT PRIMARY KEY NOT NULL, "zoom" DOUBLE NOT NULL)"#)
         }
 
         // The sites where the user turned off dark pages from the page menu.
         migrator.registerMigration("v7.darkPagesOff") { db in
-            try db.create(table: darkPagesOff) { t in
-                t.primaryKey("site", .text)
-            }
+            try db.execute(sql: #"CREATE TABLE "darkPagesOff" ("site" TEXT PRIMARY KEY NOT NULL)"#)
         }
 
         // The sites where the user turned off cookie banner handling from the page menu.
         migrator.registerMigration("v8.cookieBannersOff") { db in
-            try db.create(table: cookieBannersOff) { t in
-                t.primaryKey("site", .text)
-            }
+            try db.execute(sql: #"CREATE TABLE "cookieBannersOff" ("site" TEXT PRIMARY KEY NOT NULL)"#)
         }
 
         // Profiles (docs/decisions.md, "Profiles, no tab groups"): the list, and each tab's,
         // closed tab's and window's profile. Every row written before belongs to Personal, the
-        // fixed first profile. A profile's history and favorites live in a database of their own
-        // (`ProfileDataLocation`); Personal's stay in this one.
+        // fixed first profile (`Profile.defaultID`). A profile's history and favorites live in a
+        // database of their own (`ProfileDataLocation`); Personal's stay in this one.
         migrator.registerMigration("v9.profiles") { db in
-            try db.create(table: profile) { t in
-                t.primaryKey("id", .text)
-                t.column("name", .text).notNull()
-                t.column("position", .integer).notNull()
-            }
-            let personal = Profile.defaultID.uuidString
+            try db.execute(sql: #"CREATE TABLE "profile" ("id" TEXT PRIMARY KEY NOT NULL, "name" TEXT NOT NULL, "position" INTEGER NOT NULL)"#)
             for table in [tab, closedTab, tabWindow] {
-                try db.alter(table: table) { t in
-                    t.add(column: "profileID", .text).notNull().defaults(to: personal)
-                }
+                try db.execute(sql: #"ALTER TABLE "\#(table)" ADD COLUMN "profileID" TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001'"#)
             }
         }
 
         // The reading list (docs/research/bookmarks.md): pages saved to read later, unread until
         // opened from the list, each with its reader copy for offline reading in a table of its
         // own, so the list and the address bar never read the copies. Full-text search over title
-        // and address, like history. After profiles, which shipped first on dev.
+        // and address, like history. After profiles, which shipped first on dev. `address` is as
+        // `historyPlace.address`; `copyLength` is the saved copy's text length, for the reading
+        // time, nil without a copy; `readingListCopy.data` is the article as JSON, LZFSE-compressed.
         migrator.registerMigration("v10.readingList") { db in
-            try db.create(table: readingListItem) { t in
-                t.autoIncrementedPrimaryKey("id")
-                t.column("url", .text).notNull().unique()
-                // As `historyPlace.address`: what people type, and what the index holds.
-                t.column("address", .text).notNull()
-                t.column("title", .text)
-                t.column("siteName", .text)
-                t.column("excerpt", .text)
-                t.column("addedAt", .datetime).notNull()
-                t.column("readAt", .datetime)
-                // The saved copy's text length, for the reading time; nil without a copy.
-                t.column("copyLength", .integer)
-            }
-            try db.create(index: "readingListItem_on_readAt_addedAt", on: readingListItem, columns: ["readAt", "addedAt"])
-            try db.create(table: readingListCopy) { t in
-                t.primaryKey("itemID", .integer)
-                    .references(readingListItem, onDelete: .cascade)
-                // The article as JSON, LZFSE-compressed.
-                t.column("data", .blob).notNull()
-            }
-            try db.create(virtualTable: readingListSearch, using: FTS5()) { t in
-                t.synchronize(withTable: readingListItem)
-                t.tokenizer = .unicode61(diacritics: .remove)
-                t.prefixes = [1, 2]
-                t.column("title")
-                t.column("address")
-            }
+            try db.execute(sql: #"CREATE TABLE "readingListItem" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "url" TEXT NOT NULL UNIQUE, "address" TEXT NOT NULL, "title" TEXT, "siteName" TEXT, "excerpt" TEXT, "addedAt" DATETIME NOT NULL, "readAt" DATETIME, "copyLength" INTEGER)"#)
+            try db.execute(sql: #"CREATE INDEX "readingListItem_on_readAt_addedAt" ON "readingListItem"("readAt", "addedAt")"#)
+            try db.execute(sql: #"CREATE TABLE "readingListCopy" ("itemID" INTEGER PRIMARY KEY REFERENCES "readingListItem"("id") ON DELETE CASCADE, "data" BLOB NOT NULL)"#)
+            try createSynchronizedFTS5(
+                readingListSearch, content: readingListItem, rowID: "id", columns: ["title", "address"], prefix: "1 2", in: db)
         }
 
         // Each site's own page appearance (Off, Dark, Light; docs/decisions.md, "Page
         // appearance"). The sites where dark pages was turned off move in as Off.
         migrator.registerMigration("v11.sitePageAppearance") { db in
-            try db.create(table: sitePageAppearance) { t in
-                t.primaryKey("site", .text)
-                t.column("appearance", .text).notNull()
-            }
+            try db.execute(sql: #"CREATE TABLE "sitePageAppearance" ("site" TEXT PRIMARY KEY NOT NULL, "appearance" TEXT NOT NULL)"#)
             try db.execute(sql: "INSERT INTO \(sitePageAppearance) (site, appearance) SELECT site, 'off' FROM \(darkPagesOff)")
-            try db.drop(table: darkPagesOff)
+            try db.execute(sql: #"DROP TABLE "darkPagesOff""#)
         }
 
         // History's full-text index ordered by frecency (`HistorySearchIndex`), so a keystroke
@@ -321,72 +209,46 @@ enum Schema {
         // A window's splits, on screen or not (docs/research/split-tab-entry.md): JSON in one
         // column, as `panes` is text; and for a closed tab, the split it closed with.
         migrator.registerMigration("v13.tabSplits") { db in
-            try db.alter(table: tabWindow) { t in
-                t.add(column: "splits", .text).notNull().defaults(to: "")
-            }
-            try db.alter(table: closedTab) { t in
-                t.add(column: "splitID", .text)
-                t.add(column: "splitSide", .integer)
-            }
+            try db.execute(sql: #"ALTER TABLE "tabWindow" ADD COLUMN "splits" TEXT NOT NULL DEFAULT ''"#)
+            try db.execute(sql: #"ALTER TABLE "closedTab" ADD COLUMN "splitID" TEXT; ALTER TABLE "closedTab" ADD COLUMN "splitSide" INTEGER"#)
         }
 
         // The Downloads list across launches (docs/decisions.md, "Downloads list"): finished
         // downloads from regular tabs only, never private ones. The file itself is in the
-        // downloads folder; a row whose file is gone is dropped when the list is read.
+        // downloads folder (`fileName`); a row whose file is gone is dropped when the list is read.
         migrator.registerMigration("v14.downloads") { db in
-            try db.create(table: downloadEntry) { t in
-                t.primaryKey("id", .text)
-                // The file's name in the downloads folder.
-                t.column("fileName", .text).notNull()
-                t.column("sourceURL", .text)
-                t.column("bytes", .integer).notNull()
-                t.column("finishedAt", .datetime).notNull().indexed()
-            }
+            try db.execute(sql: #"CREATE TABLE "downloadEntry" ("id" TEXT PRIMARY KEY NOT NULL, "fileName" TEXT NOT NULL, "sourceURL" TEXT, "bytes" INTEGER NOT NULL, "finishedAt" DATETIME NOT NULL); CREATE INDEX "downloadEntry_on_finishedAt" ON "downloadEntry"("finishedAt")"#)
         }
 
         // A closed split's own focused half (docs/decisions.md, "A reopened split keeps its
         // focus"): a parked split has no pane focus to go by, so reopening it brought back its left
         // half. Rows written before read false, and their split falls back to the window's focus.
         migrator.registerMigration("v15.closedSplitFocus") { db in
-            try db.alter(table: closedTab) { t in
-                t.add(column: "splitFocused", .boolean).notNull().defaults(to: false)
-            }
+            try db.execute(sql: #"ALTER TABLE "closedTab" ADD COLUMN "splitFocused" BOOLEAN NOT NULL DEFAULT 0"#)
         }
 
         // The items hidden per site with Hide Distracting Items (docs/decisions.md, "Hide
         // Distracting Items"): each site's CSS selectors, a JSON array of strings, in the order
         // they were hidden. A new table: nothing moves in.
         migrator.registerMigration("v16.siteHiddenItems") { db in
-            try db.create(table: siteHiddenItems) { t in
-                t.primaryKey("site", .text)
-                t.column("selectors", .text).notNull()
-                t.column("changed", .double).notNull()
-            }
+            try db.execute(sql: #"CREATE TABLE "siteHiddenItems" ("site" TEXT PRIMARY KEY NOT NULL, "selectors" TEXT NOT NULL, "changed" DOUBLE NOT NULL)"#)
         }
 
         // The Privacy Report's last 30 days (docs/decisions.md, "Privacy Report"): which tracker
-        // was blocked on which site on which day, nothing more (no addresses, no counts of
-        // visits). Regular tabs only; written through the history writer, so Clear History
-        // removes it in order with history. Existing users start with an empty report.
+        // was blocked on which site on which day (`PrivacyReportDay.number(for:)`), nothing more
+        // (no addresses, no counts of visits). `lastBlockedAt`: the last time it was blocked there
+        // that day; Clear History's ranges go by it. Regular tabs only; written through the
+        // history writer, so Clear History removes it in order with history. Existing users start
+        // with an empty report.
         migrator.registerMigration("v16.trackerBlock") { db in
-            try db.create(table: trackerBlock) { t in
-                // `PrivacyReportDay.number(for:)`.
-                t.column("day", .integer).notNull()
-                t.column("site", .text).notNull()
-                t.column("tracker", .text).notNull()
-                // The last time it was blocked there that day: Clear History's ranges go by it.
-                t.column("lastBlockedAt", .datetime).notNull().indexed()
-                t.primaryKey(["day", "site", "tracker"])
-            }
+            try db.execute(sql: #"CREATE TABLE "trackerBlock" ("day" INTEGER NOT NULL, "site" TEXT NOT NULL, "tracker" TEXT NOT NULL, "lastBlockedAt" DATETIME NOT NULL, PRIMARY KEY ("day", "site", "tracker")); CREATE INDEX "trackerBlock_on_lastBlockedAt" ON "trackerBlock"("lastBlockedAt")"#)
         }
 
         // Imported history (docs/research/import.md): a visit row with a count stands for that
         // many visits in another browser; at most one such row per address. Rows written before
         // read NULL: one visit each, as always.
         migrator.registerMigration("v16.historyImport") { db in
-            try db.alter(table: historyVisit) { t in
-                t.add(column: "count", .integer)
-            }
+            try db.execute(sql: #"ALTER TABLE "historyVisit" ADD COLUMN "count" INTEGER"#)
         }
 
         // iCloud sync (docs/decisions.md, "iCloud sync"): what changed since the last send, each
@@ -396,5 +258,37 @@ enum Schema {
         migrator.registerMigration("v16.sync") { db in
             try SyncSchema.create(in: db)
         }
+    }
+
+    /// An external-content FTS5 table over `content`, kept in step by triggers, then filled from
+    /// it: the statements GRDB 7.12's `synchronize(withTable:)` ran, byte for byte, with the
+    /// tokenizer every Plain index uses (unicode61, diacritics removed). `rowID`: the content
+    /// table's integer primary key; nil when it has none, so the index follows its rowid.
+    static func createSynchronizedFTS5(
+        _ name: String, content: String, rowID: String?, columns: [String], prefix: String, in db: Database
+    ) throws {
+        let fts = name.quotedDatabaseIdentifier, table = content.quotedDatabaseIdentifier
+        let contentRowID = rowID.map { ", content_rowid='\($0)'" } ?? ""
+        try db.execute(sql: """
+            CREATE VIRTUAL TABLE \(fts) USING fts5(\(columns.joined(separator: ", ")), \
+            tokenize='''unicode61'' ''remove_diacritics'' ''2''', content='\(content)'\(contentRowID), prefix='\(prefix)')
+            """)
+        let ftsColumns = (["rowid"] + columns).map(\.quotedDatabaseIdentifier).joined(separator: ", ")
+        let source = [rowID ?? "rowid"] + columns
+        let new = source.map { "new.\($0.quotedDatabaseIdentifier)" }.joined(separator: ", ")
+        let old = source.map { "old.\($0.quotedDatabaseIdentifier)" }.joined(separator: ", ")
+        try db.execute(sql: """
+            CREATE TRIGGER \("__\(name)_ai".quotedDatabaseIdentifier) AFTER INSERT ON \(table) BEGIN
+                INSERT INTO \(fts)(\(ftsColumns)) VALUES (\(new));
+            END;
+            CREATE TRIGGER \("__\(name)_ad".quotedDatabaseIdentifier) AFTER DELETE ON \(table) BEGIN
+                INSERT INTO \(fts)(\(fts), \(ftsColumns)) VALUES('delete', \(old));
+            END;
+            CREATE TRIGGER \("__\(name)_au".quotedDatabaseIdentifier) AFTER UPDATE ON \(table) BEGIN
+                INSERT INTO \(fts)(\(fts), \(ftsColumns)) VALUES('delete', \(old));
+                INSERT INTO \(fts)(\(ftsColumns)) VALUES (\(new));
+            END;
+            """)
+        try db.execute(sql: "INSERT INTO \(fts)(\(fts)) VALUES('rebuild')")
     }
 }

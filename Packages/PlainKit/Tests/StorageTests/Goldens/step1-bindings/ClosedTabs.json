@@ -1,0 +1,1359 @@
+{
+  "scenario" : "ClosedTabs",
+  "steps" : [
+    {
+      "call" : "push b1",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303031"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74312e6578616d706c652f706167653f6e3d31"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "4f70656e"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30312e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30312e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\""
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 5,
+          "sql" : "SELECT id FROM tab WHERE NOT isArchived"
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            }
+          ],
+          "index" : 6,
+          "sql" : "DELETE FROM \"profile\" WHERE ?"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 7,
+          "sql" : "DELETE FROM \"tabWindow\""
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303031"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : ""
+              }
+            }
+          ],
+          "index" : 8,
+          "sql" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES (?,?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 9,
+          "sql" : "DELETE FROM \"closedTab\""
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030343031"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30313a34302e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303032"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303031"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74322e6578616d706c652f706167653f6e3d32"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "436c6f736564206f6e65"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30322e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30322e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 10,
+          "sql" : "INSERT INTO \"closedTab\" (\"rowID\", \"batchID\", \"tabPosition\", \"closedAt\", \"id\", \"windowID\", \"windowIndex\", \"previousTabID\", \"pane\", \"wasFocused\", \"splitID\", \"splitSide\", \"splitFocused\", \"url\", \"title\", \"openerID\", \"isPinned\", \"createdAt\", \"lastActiveAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+        }
+      ]
+    },
+    {
+      "call" : "push b2",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030343032"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30333a32302e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303033"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030333031"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74332e6578616d706c652f706167653f6e3d33"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "4c656674"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30332e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30332e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "INSERT INTO \"closedTab\" (\"rowID\", \"batchID\", \"tabPosition\", \"closedAt\", \"id\", \"windowID\", \"windowIndex\", \"previousTabID\", \"pane\", \"wasFocused\", \"splitID\", \"splitSide\", \"splitFocused\", \"url\", \"title\", \"openerID\", \"isPinned\", \"createdAt\", \"lastActiveAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030343032"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30333a32302e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303034"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303033"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030333031"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74342e6578616d706c652f706167653f6e3d34"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30342e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30342e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "78"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "INSERT INTO \"closedTab\" (\"rowID\", \"batchID\", \"tabPosition\", \"closedAt\", \"id\", \"windowID\", \"windowIndex\", \"previousTabID\", \"pane\", \"wasFocused\", \"splitID\", \"splitSide\", \"splitFocused\", \"url\", \"title\", \"openerID\", \"isPinned\", \"createdAt\", \"lastActiveAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+        }
+      ]
+    },
+    {
+      "call" : "push b3, drop b1 (bottom)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030343031"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "DELETE FROM \"closedTab\" WHERE \"batchID\" = ?"
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030343033"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30353a30302e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303035"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74352e6578616d706c652f706167653f6e3d35"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "5468697264"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30352e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30352e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "INSERT INTO \"closedTab\" (\"rowID\", \"batchID\", \"tabPosition\", \"closedAt\", \"id\", \"windowID\", \"windowIndex\", \"previousTabID\", \"pane\", \"wasFocused\", \"splitID\", \"splitSide\", \"splitFocused\", \"url\", \"title\", \"openerID\", \"isPinned\", \"createdAt\", \"lastActiveAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 3,
+          "sql" : "SELECT id FROM tab UNION SELECT id FROM closedTab"
+        }
+      ]
+    },
+    {
+      "call" : "loadTabSession()",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\" FROM \"tabWindow\" ORDER BY \"position\""
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "SELECT \"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"position\""
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 4,
+          "sql" : "SELECT \"id\", \"name\", \"position\" FROM \"profile\" ORDER BY \"position\""
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 5,
+          "sql" : "SELECT \"rowID\", \"batchID\", \"tabPosition\", \"closedAt\", \"id\", \"windowID\", \"windowIndex\", \"previousTabID\", \"pane\", \"wasFocused\", \"splitID\", \"splitSide\", \"splitFocused\", \"url\", \"title\", \"openerID\", \"isPinned\", \"createdAt\", \"lastActiveAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"closedTab\" ORDER BY \"rowID\""
+        }
+      ]
+    },
+    {
+      "call" : "drop b3 (reopen top)",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "DELETE FROM \"closedTab\""
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030343032"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30333a32302e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303033"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030333031"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74332e6578616d706c652f706167653f6e3d33"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "4c656674"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30332e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30332e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "INSERT INTO \"closedTab\" (\"rowID\", \"batchID\", \"tabPosition\", \"closedAt\", \"id\", \"windowID\", \"windowIndex\", \"previousTabID\", \"pane\", \"wasFocused\", \"splitID\", \"splitSide\", \"splitFocused\", \"url\", \"title\", \"openerID\", \"isPinned\", \"createdAt\", \"lastActiveAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030343032"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30333a32302e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303034"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303033"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030333031"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74342e6578616d706c652f706167653f6e3d34"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30342e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30342e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "78"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "INSERT INTO \"closedTab\" (\"rowID\", \"batchID\", \"tabPosition\", \"closedAt\", \"id\", \"windowID\", \"windowIndex\", \"previousTabID\", \"pane\", \"wasFocused\", \"splitID\", \"splitSide\", \"splitFocused\", \"url\", \"title\", \"openerID\", \"isPinned\", \"createdAt\", \"lastActiveAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 4,
+          "sql" : "SELECT id FROM tab UNION SELECT id FROM closedTab"
+        }
+      ]
+    },
+    {
+      "call" : "rewrite: b3 under b2",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "DELETE FROM \"closedTab\""
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030343033"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30353a30302e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303035"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74352e6578616d706c652f706167653f6e3d35"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "5468697264"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30352e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30352e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "INSERT INTO \"closedTab\" (\"rowID\", \"batchID\", \"tabPosition\", \"closedAt\", \"id\", \"windowID\", \"windowIndex\", \"previousTabID\", \"pane\", \"wasFocused\", \"splitID\", \"splitSide\", \"splitFocused\", \"url\", \"title\", \"openerID\", \"isPinned\", \"createdAt\", \"lastActiveAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030343032"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30333a32302e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303033"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030333031"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74332e6578616d706c652f706167653f6e3d33"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "4c656674"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30332e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30332e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "INSERT INTO \"closedTab\" (\"rowID\", \"batchID\", \"tabPosition\", \"closedAt\", \"id\", \"windowID\", \"windowIndex\", \"previousTabID\", \"pane\", \"wasFocused\", \"splitID\", \"splitSide\", \"splitFocused\", \"url\", \"title\", \"openerID\", \"isPinned\", \"createdAt\", \"lastActiveAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030343032"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30333a32302e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303034"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303033"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030333031"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74342e6578616d706c652f706167653f6e3d34"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30342e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30342e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "78"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 4,
+          "sql" : "INSERT INTO \"closedTab\" (\"rowID\", \"batchID\", \"tabPosition\", \"closedAt\", \"id\", \"windowID\", \"windowIndex\", \"previousTabID\", \"pane\", \"wasFocused\", \"splitID\", \"splitSide\", \"splitFocused\", \"url\", \"title\", \"openerID\", \"isPinned\", \"createdAt\", \"lastActiveAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+        }
+      ]
+    },
+    {
+      "call" : "loadTabSession() after rewrite",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\" FROM \"tabWindow\" ORDER BY \"position\""
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "SELECT \"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"position\""
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 4,
+          "sql" : "SELECT \"id\", \"name\", \"position\" FROM \"profile\" ORDER BY \"position\""
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 5,
+          "sql" : "SELECT \"rowID\", \"batchID\", \"tabPosition\", \"closedAt\", \"id\", \"windowID\", \"windowIndex\", \"previousTabID\", \"pane\", \"wasFocused\", \"splitID\", \"splitSide\", \"splitFocused\", \"url\", \"title\", \"openerID\", \"isPinned\", \"createdAt\", \"lastActiveAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"closedTab\" ORDER BY \"rowID\""
+        }
+      ]
+    },
+    {
+      "call" : "clear stack (b3 and b2)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030343032"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030343033"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "DELETE FROM \"closedTab\" WHERE \"batchID\" IN (?, ?)"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT id FROM tab UNION SELECT id FROM closedTab"
+        }
+      ]
+    }
+  ]
+}

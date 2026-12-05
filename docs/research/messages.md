@@ -490,6 +490,21 @@ Service and database figures are hypotheses until the load proof (section 14).
 Video size is the variable that matters, so the app compresses video to 720p before upload. A
 Hetzner machine would cut the service column roughly in half, at the cost of running it.
 
+**Plan limits and the worst case (checked 2026-12-04 on docs.railway.com/pricing/plans).** Per
+service: Hobby allows 6 replicas, 48 GB RAM, 48 vCPU and **5 GB of volume storage**; Pro allows
+42 replicas, 1 TB RAM, 1,000 vCPU and up to 1 TB of volume. The binding Hobby limit is Postgres's
+5 GB volume: queue rows wait up to 30 days for offline devices, so a backlog of about 1,000
+devices offline for a month at 62 rows a day of about 2 KB is already about 3.7 GB. A full
+volume stops Postgres, which stops Messages. **Decision (lead, 2026-12-04, owner asked to plan for
+the worst case):** Hobby for the private alpha (the invite gate caps accounts at 200, far inside
+every limit); Pro before the first public build, when the invite gate lifts and growth is no
+longer controlled; earlier if any alert fires. Alerts, sent to the owner's phone by the service's
+own checks: Postgres volume at 60 % (upgrade now) and 80 % (page), memory over 70 % of the
+service's limit, the month's spend projection over the usage alert. The upgrade is a billing
+change, with no migration and no downtime. The hard usage limit stops services when reached, so
+it is set as a ceiling well above the expected bill (owner's choice: $20 on Hobby), and raised
+with Pro; a spend alert at half the limit comes first so a limit is never the first warning.
+
 ### Encryption
 
 A pairwise, per-device design, the shape iMessage used for a decade. Each message is sealed

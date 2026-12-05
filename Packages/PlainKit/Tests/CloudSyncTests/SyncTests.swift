@@ -2,6 +2,7 @@ import BrowserCore
 import CloudKit
 @testable import CloudSync
 import Foundation
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -270,6 +271,10 @@ import Testing
         let item = try #require(try await b.database.readingListItem(for: url("article")))
         #expect(!item.isRead)
         #expect(!item.hasCopy) // The offline copy stays on the device that saved it.
+        // Change times have millisecond resolution, and this whole exchange can take less than
+        // one: two edits in the same millisecond tie, and the tie goes by fingerprint, not to the
+        // later edit. Real devices are never that close; let the clock move on.
+        try await Task.sleep(for: .milliseconds(2))
         try await b.database.markReadingListRead(url: url("article"))
         await b.sync(server)
         await a.sync(server)

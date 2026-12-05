@@ -2,7 +2,7 @@ import BrowserCore
 import CloudKit
 @testable import CloudSync
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Synchronization
 

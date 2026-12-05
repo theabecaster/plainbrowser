@@ -1,0 +1,545 @@
+{
+  "scenario" : "ProfileDatabase",
+  "steps" : [
+    {
+      "call" : "folder(for: play)",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : null,
+      "statements" : [
+
+      ]
+    },
+    {
+      "call" : "addFavorite in profile database",
+      "dumps" : {
+        "favorite" : {
+          "columns" : [
+            "id",
+            "url",
+            "title",
+            "position"
+          ],
+          "rows" : [
+            [
+              "integer:1",
+              "text:68747470733a2f2f706c61792e6578616d706c652f",
+              "text:506c6179",
+              "integer:0"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+        "id" : 1,
+        "position" : 0,
+        "title" : "text:506c6179",
+        "url" : "url:68747470733a2f2f706c61792e6578616d706c652f"
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://play.example/"
+          ],
+          "expanded" : "SELECT * FROM \"favorite\" WHERE \"url\" = 'https://play.example/'",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT * FROM \"favorite\" WHERE \"url\" = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT COALESCE(MAX(position) + 1, 0) FROM favorite",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT COALESCE(MAX(position) + 1, 0) FROM favorite"
+        },
+        {
+          "decodedArguments" : [
+            "null",
+            "text:https://play.example/",
+            "text:Play",
+            "int:0"
+          ],
+          "expanded" : "INSERT INTO \"favorite\" (\"id\", \"url\", \"title\", \"position\") VALUES (NULL,'https://play.example/','Play',0)",
+          "index" : 3,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO \"favorite\" (\"id\", \"url\", \"title\", \"position\") VALUES (?,?,?,?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 4,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_favorite_ai"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 5,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "record visit; flush",
+      "dumps" : {
+        "historyPlace" : {
+          "columns" : [
+            "id",
+            "url",
+            "address",
+            "title",
+            "visitCount",
+            "lastVisitedAt",
+            "frecency",
+            "searchOrder"
+          ],
+          "rows" : [
+            [
+              "integer:1",
+              "text:68747470733a2f2f706c61792e6578616d706c652f",
+              "text:706c61792e6578616d706c65",
+              "text:506c6179",
+              "integer:1",
+              "text:323032342d30332d30312030303a30303a30352e303030",
+              "real:40686ef5cfad7bff",
+              "integer:-220076847071756288"
+            ]
+          ]
+        },
+        "historyVisit" : {
+          "columns" : [
+            "id",
+            "url",
+            "title",
+            "visitedAt",
+            "kind",
+            "count"
+          ],
+          "rows" : [
+            [
+              "integer:1",
+              "text:68747470733a2f2f706c61792e6578616d706c652f",
+              "text:506c6179",
+              "text:323032342d30332d30312030303a30303a30352e303030",
+              "integer:0",
+              "null"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "decodedArguments" : [
+            "null",
+            "text:https://play.example/",
+            "text:Play",
+            "text:2024-03-01 00:00:05.000",
+            "int:0"
+          ],
+          "expanded" : "INSERT INTO \"historyVisit\" (\"id\", \"url\", \"title\", \"visitedAt\", \"kind\") VALUES (NULL,'https://play.example/','Play','2024-03-01 00:00:05.000',0)",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO \"historyVisit\" (\"id\", \"url\", \"title\", \"visitedAt\", \"kind\") VALUES (?,?,?,?,?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 3,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_visit_ai"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://play.example/"
+          ],
+          "expanded" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = 'https://play.example/'",
+          "index" : 4,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = ?"
+        },
+        {
+          "decodedArguments" : [
+            "null",
+            "text:https://play.example/",
+            "text:play.example",
+            "text:Play",
+            "int:1",
+            "text:2024-03-01 00:00:05.000",
+            "real:195.467506254994"
+          ],
+          "expanded" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (NULL,'https://play.example/','play.example','Play',1,'2024-03-01 00:00:05.000',195.467506254994)",
+          "index" : 5,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (?,?,?,?,?,?,?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 6,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER historyRanked_ai"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 7,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- UPDATE historyPlace SET searchOrder = (SELECT CASE     WHEN max(searchOrder) IS NULL THEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216))     WHEN max(searchOrder) < (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215 THEN max(searchOrder) + 1     ELSE (SELECT max(searchOrder) + 1 FROM historyPlace)  END FROM historyPlace  WHERE searchOrder BETWEEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) AND (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215) WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 9,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 10,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "addressBarCandidates(play)",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : {
+        "favorites" : [
+          {
+            "adaptiveUse" : null,
+            "frecency" : "real:40686ef5cfad7bff",
+            "isFavorite" : true,
+            "isSaved" : false,
+            "title" : "text:506c6179",
+            "url" : "url:68747470733a2f2f706c61792e6578616d706c652f"
+          }
+        ],
+        "history" : [
+          {
+            "adaptiveUse" : null,
+            "frecency" : "real:40686ef5cfad7bff",
+            "isFavorite" : false,
+            "isSaved" : false,
+            "title" : "text:506c6179",
+            "url" : "url:68747470733a2f2f706c61792e6578616d706c652f"
+          }
+        ],
+        "saved" : [
+
+        ]
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:play%",
+            "text:^ \"play\"*",
+            "int:64"
+          ],
+          "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE 'play%' ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH '^ \"play\"*'\nORDER BY s.rowid LIMIT 64",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE ? ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:\"play\"*",
+            "text:play%",
+            "int:-9223372036854775808",
+            "int:9223372036854775807",
+            "int:7"
+          ],
+          "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH '\"play\"*' AND (p.address LIKE 'play%' ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN -9223372036854775808 AND 9223372036854775807\nORDER BY s.rowid LIMIT 7",
+          "index" : 3,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:play",
+            "text:play􏿿"
+          ],
+          "expanded" : "SELECT url, title, frecency FROM historyPlace INDEXED BY historyPlace_sites\nWHERE address >= 'play' AND address < 'play􏿿'\n  AND instr(address, '/') = 0 AND instr(address, '?') = 0\nORDER BY frecency DESC\nLIMIT 1",
+          "index" : 4,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT url, title, frecency FROM historyPlace INDEXED BY historyPlace_sites\nWHERE address >= ? AND address < ?\n  AND instr(address, '/') = 0 AND instr(address, '?') = 0\nORDER BY frecency DESC\nLIMIT 1"
+        },
+        {
+          "decodedArguments" : [
+            "text:play",
+            "text:play􏿿",
+            "int:2"
+          ],
+          "expanded" : "SELECT i.url, max(i.useCount) AS use, p.title, p.frecency\nFROM inputHistory i\nLEFT JOIN historyPlace p ON p.url = i.url\nWHERE i.input >= 'play' AND i.input < 'play􏿿'\nGROUP BY i.url\nORDER BY use DESC\nLIMIT 2",
+          "index" : 5,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT i.url, max(i.useCount) AS use, p.title, p.frecency\nFROM inputHistory i\nLEFT JOIN historyPlace p ON p.url = i.url\nWHERE i.input >= ? AND i.input < ?\nGROUP BY i.url\nORDER BY use DESC\nLIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:%play%"
+          ],
+          "expanded" : "SELECT url, title, frecency, position FROM (\n    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,\n           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack\n    FROM favorite f\n    LEFT JOIN historyPlace p ON p.url = f.url\n)\nWHERE (haystack LIKE '%play%' ESCAPE '\\')\n   OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0\nORDER BY frecency IS NULL, frecency DESC, position",
+          "index" : 6,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT url, title, frecency, position FROM (\n    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,\n           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack\n    FROM favorite f\n    LEFT JOIN historyPlace p ON p.url = f.url\n)\nWHERE (haystack LIKE ? ESCAPE '\\')\n   OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0\nORDER BY frecency IS NULL, frecency DESC, position"
+        },
+        {
+          "decodedArguments" : [
+            "text:\"play\"*",
+            "int:4"
+          ],
+          "expanded" : "SELECT r.url, r.title, r.readAt IS NULL AS unread, p.frecency\nFROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nLEFT JOIN historyPlace p ON p.url = r.url\nWHERE readingListSearch MATCH '\"play\"*'\nORDER BY unread DESC, r.addedAt DESC\nLIMIT 4",
+          "index" : 7,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT r.url, r.title, r.readAt IS NULL AS unread, p.frecency\nFROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nLEFT JOIN historyPlace p ON p.url = r.url\nWHERE readingListSearch MATCH ?\nORDER BY unread DESC, r.addedAt DESC\nLIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 8,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 9,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "storedProfiles() in memory",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : [
+
+      ],
+      "statements" : [
+
+      ]
+    }
+  ]
+}

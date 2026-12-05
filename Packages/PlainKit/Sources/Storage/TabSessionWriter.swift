@@ -1,7 +1,8 @@
 import BrowserCore
 import Foundation
-import GRDB
 import PerfSignposts
+import PlainSQLite
+import os
 import Synchronization
 
 /// The one writer of tabs: `TabStore` hands it every change (`TabPersistence`), and it writes
@@ -235,7 +236,8 @@ public final class TabSessionWriter: TabPersistence {
             // that profile's change alone, never every profile rewritten (docs/decisions.md,
             // "iCloud sync").
             let ids = session.profiles.map(\.id.uuidString)
-            try ProfileRecord.filter(!ids.contains(Column("id"))).deleteAll(db)
+            let (others, arguments) = BuilderSQL.contains("id", ids, negated: true)
+            try db.execute(sql: "DELETE FROM \"\(Schema.profile)\" WHERE \(others)", arguments: arguments)
             let statement = try db.cachedStatement(sql: """
                 INSERT INTO \(Schema.profile) (id, name, position) VALUES (?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position
@@ -247,7 +249,7 @@ public final class TabSessionWriter: TabPersistence {
         }
 
         if old?.windows != session.windows {
-            try TabWindowRecord.deleteAll(db)
+            try db.execute(sql: "DELETE FROM \"\(Schema.tabWindow)\"")
             for (position, window) in session.windows.enumerated() {
                 try TabWindowRecord(window, position: position).insert(db)
             }
@@ -261,13 +263,14 @@ public final class TabSessionWriter: TabPersistence {
                 // top. Rows of kept batches stay as they are.
                 let dropped = oldBatches.subtracting(newBatches)
                 if !dropped.isEmpty {
-                    try ClosedTabRecord.filter(dropped.map(\.uuidString).contains(Column("batchID"))).deleteAll(db)
+                    let (inDropped, arguments) = BuilderSQL.contains("batchID", dropped.map(\.uuidString), negated: false)
+                    try db.execute(sql: "DELETE FROM \"\(Schema.closedTab)\" WHERE \(inDropped)", arguments: arguments)
                 }
                 for batch in session.recentlyClosed where !oldBatches.contains(batch.id) {
                     try insert(batch, in: db)
                 }
             } else {
-                try ClosedTabRecord.deleteAll(db)
+                try db.execute(sql: "DELETE FROM \"\(Schema.closedTab)\"")
                 for batch in session.recentlyClosed { try insert(batch, in: db) }
             }
             let oldClosed = Set((old?.recentlyClosed ?? []).flatMap { $0.tabs.map(\.entry.id) })
@@ -321,6 +324,27 @@ public final class TabSessionWriter: TabPersistence {
                 """,
                 arguments: StatementArguments([archived] + chunk.map { $0 as any DatabaseValueConvertible })
             )
+        }
+    }
+}
+
+/// SQL as GRDB 7.12's query builder wrote it, for the statements that came from it. The step 0
+/// captures (`Tests/StorageTests/Goldens`) hold each shape; the SQL gate compares them.
+enum BuilderSQL {
+    /// `values.contains(column)`, or its negation, over a quoted column:
+    /// - no value: `?`, bound false (true when negated);
+    /// - one value: `"c" = ?` (`"c" <> ?`);
+    /// - more: `"c" IN (?, ?)` (`"c" NOT IN (?, ?)`).
+    static func contains(_ column: String, _ values: [String], negated: Bool) -> (sql: String, arguments: StatementArguments) {
+        let name = column.quotedDatabaseIdentifier
+        switch values.count {
+        case 0:
+            return ("?", [negated])
+        case 1:
+            return ("\(name) \(negated ? "<>" : "=") ?", [values[0]])
+        default:
+            let marks = Array(repeating: "?", count: values.count).joined(separator: ", ")
+            return ("\(name) \(negated ? "NOT IN" : "IN") (\(marks))", StatementArguments(values))
         }
     }
 }

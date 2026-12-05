@@ -1,29 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
-
-/// One page load the user saw.
-public struct HistoryVisit: Hashable, Sendable, Codable, FetchableRecord, MutablePersistableRecord {
-    public static let databaseTableName = Schema.historyVisit
-
-    public var id: Int64?
-    public var url: URL
-    public var title: String?
-    public var visitedAt: Date
-    /// How the user reached the page; typed visits weigh more in frecency.
-    public var kind: VisitKind
-
-    public init(url: URL, title: String?, visitedAt: Date, kind: VisitKind = .link) {
-        self.url = url
-        self.title = title
-        self.visitedAt = visitedAt
-        self.kind = kind
-    }
-
-    public mutating func didInsert(_ inserted: InsertionSuccess) {
-        id = inserted.rowID
-    }
-}
+import PlainSQLite
 
 /// A change to history, applied in order as part of a batch (see `HistoryRecorder`).
 public enum HistoryChange: Hashable, Sendable {
@@ -51,41 +28,7 @@ public enum HistoryChange: Hashable, Sendable {
     static let visitDateTolerance: TimeInterval = 0.002
 }
 
-/// One row per address: the aggregate the address bar ranks and searches.
-struct HistoryPlace: Codable, FetchableRecord, MutablePersistableRecord {
-    static let databaseTableName = Schema.historyPlace
-
-    var id: Int64?
-    var url: URL
-    var address: String
-    var title: String?
-    var visitCount: Int
-    var lastVisitedAt: Date
-    var frecency: Double
-
-    mutating func didInsert(_ inserted: InsertionSuccess) {
-        id = inserted.rowID
-    }
-
-    /// Adds one visit to the place for `url`, creating it on first visit. `weight` is the
-    /// visit's `VisitKind.weight`.
-    static func recordVisit(url: URL, title: String?, at date: Date, weight: Double = 1, in db: Database) throws {
-        let title = title.flatMap { $0.isEmpty ? nil : $0 }
-        if var place = try HistoryPlace.filter(Column("url") == url).fetchOne(db) {
-            place.visitCount += 1
-            place.lastVisitedAt = max(place.lastVisitedAt, date)
-            place.frecency = Frecency.adding(visitAt: date, weight: weight, to: place.frecency)
-            if let title { place.title = title }
-            try place.update(db)
-        } else {
-            var place = HistoryPlace(
-                url: url, address: searchableAddress(url), title: title, visitCount: 1,
-                lastVisitedAt: date, frecency: Frecency.adding(visitAt: date, weight: weight, to: nil)
-            )
-            try place.insert(db)
-        }
-    }
-
+extension HistoryPlace {
     /// Recomputes the place for `url` from its visits: count, last visit, frecency and the title
     /// of its newest titled visit. A place with no visits left goes, with its address-bar picks;
     /// a place not yet stored is made (an import). An imported visit (a row with a count, see
@@ -97,19 +40,22 @@ struct HistoryPlace: Codable, FetchableRecord, MutablePersistableRecord {
             sql: "SELECT visitedAt, kind, count FROM \(Schema.historyVisit) WHERE url = ? ORDER BY visitedAt",
             arguments: [url]
         )
-        guard let last: Date = visits.last?["visitedAt"] else {
+        // Columns by position: visitedAt, kind, count.
+        guard let newest = visits.last else {
             try db.execute(sql: "DELETE FROM \(Schema.historyPlace) WHERE url = ?", arguments: [url])
             try InputHistory.delete(url: url, in: db)
             return
         }
+        let last: Date = newest[0]
         var count = 0
         var frecency: Double?
         for row in visits {
-            let kind = VisitKind(rawValue: row["kind"]) ?? .link
-            let stands: Int? = (row["count"] as Int?).map { min($0, FixedChoices.importMaxVisitCount) }
+            let kind = VisitKind(rawValue: row[1]) ?? .link
+            let stored: Int? = row[2]
+            let stands = stored.map { min($0, FixedChoices.importMaxVisitCount) }
             count += max(1, stands ?? 1)
             let weight = kind.weight * Double(min(max(1, stands ?? 1), FixedChoices.importVisitWeightCap))
-            frecency = Frecency.adding(visitAt: row["visitedAt"], weight: weight, to: frecency)
+            frecency = Frecency.adding(visitAt: row[0], weight: weight, to: frecency)
         }
         // The title the page had at its newest titled visit, so a title seen only in cleared
         // time is no longer searchable, and a newer local title wins over an older import.
@@ -206,7 +152,8 @@ extension AppDatabase {
                             arguments: [title, url]
                         )
                     }
-                    try HistoryPlace.filter(Column("url") == url).updateAll(db, Column("title").set(to: title))
+                    try db.execute(
+                        sql: "UPDATE \"\(Schema.historyPlace)\" SET \"title\" = ? WHERE \"url\" = ?", arguments: [title, url])
                 }
             }
         }
@@ -217,8 +164,8 @@ extension AppDatabase {
         try await writer.write { db in
             // Every device signed in to iCloud deletes it too (docs/decisions.md, "iCloud sync").
             try SyncSchema.recordHistoryClear(url: url.absoluteString, from: nil, to: Date(), in: db)
-            _ = try HistoryVisit.filter(Column("url") == url).deleteAll(db)
-            _ = try HistoryPlace.filter(Column("url") == url).deleteAll(db)
+            try db.execute(sql: "DELETE FROM \"\(Schema.historyVisit)\" WHERE \"url\" = ?", arguments: [url])
+            try db.execute(sql: "DELETE FROM \"\(Schema.historyPlace)\" WHERE \"url\" = ?", arguments: [url])
             try InputHistory.delete(url: url.absoluteString, in: db)
             // The Privacy Report keeps sites, not pages: a page's site goes with it.
             if let host = url.host() { try PrivacyReportRows.delete(site: PrivacyReportSite.name(forHost: host), in: db) }
@@ -236,8 +183,8 @@ extension AppDatabase {
         try await writer.write { db in
             try SyncSchema.recordHistoryClear(url: nil, from: start, to: Date(), in: db)
             guard let start else {
-                _ = try HistoryVisit.deleteAll(db)
-                _ = try HistoryPlace.deleteAll(db)
+                try db.execute(sql: "DELETE FROM \"\(Schema.historyVisit)\"")
+                try db.execute(sql: "DELETE FROM \"\(Schema.historyPlace)\"")
                 // Each row's removal left a delete marker in the full-text indexes; with no
                 // content left, emptying them outright lets compaction give all their pages back.
                 for index in [Schema.historyRanked, Schema.historyLead, Schema.historySearch] {
@@ -255,7 +202,7 @@ extension AppDatabase {
             let urls = try String.fetchAll(
                 db, sql: "SELECT DISTINCT url FROM \(Schema.historyVisit) WHERE visitedAt >= ?", arguments: [start]
             )
-            _ = try HistoryVisit.filter(Column("visitedAt") >= start).deleteAll(db)
+            try db.execute(sql: "DELETE FROM \"\(Schema.historyVisit)\" WHERE \"visitedAt\" >= ?", arguments: [start])
             try rebuildPlaces(urls, in: db)
         }
     }
@@ -298,7 +245,7 @@ extension AppDatabase {
             return try HistoryVisit.fetchAll(
                 db,
                 sql: """
-                SELECT v.* FROM \(Schema.historyVisit) v
+                SELECT \(HistoryVisit.table.projection(alias: "v")) FROM \(Schema.historyVisit) v
                 WHERE v.url IN (
                     SELECT p.url FROM \(index) s
                     JOIN \(Schema.historyPlace) p ON p.\(key) = s.rowid
@@ -315,8 +262,18 @@ extension AppDatabase {
     /// The newest visits first.
     public func recentVisits(limit: Int) async throws -> [HistoryVisit] {
         try await writer.read { db in
-            try HistoryVisit.order(Column("visitedAt").desc).limit(limit).fetchAll(db)
+            try Self.newestVisits(limit, in: db)
         }
+    }
+
+    /// The newest `limit` visits, newest first.
+    static func newestVisits(_ limit: Int, in db: Database) throws -> [HistoryVisit] {
+        try HistoryVisit.fetchAll(
+            db,
+            sql: """
+            SELECT \(HistoryVisit.table.projection) FROM "\(Schema.historyVisit)" ORDER BY "visitedAt" DESC LIMIT \(limit)
+            """
+        )
     }
 
     /// The pages visited most recently, newest first, one per address (as the address bar
@@ -327,8 +284,7 @@ extension AppDatabase {
     public func recentPages(limit: Int) async throws -> [PageCandidate] {
         guard limit > 0 else { return [] }
         return try await writer.read { db in
-            let visits = try HistoryVisit.order(Column("visitedAt").desc)
-                .limit(FixedChoices.recentPagesScan).fetchAll(db)
+            let visits = try Self.newestVisits(FixedChoices.recentPagesScan, in: db)
             var seen: Set<String> = []
             var pages: [PageCandidate] = []
             for visit in visits {
@@ -346,7 +302,9 @@ extension AppDatabase {
             )
             var titles: [String: String] = [:]
             for row in rows {
-                if let url: String = row["url"], let title: String = row["title"] { titles[url] = title }
+                let url: String? = row[0]
+                let title: String? = row[1]
+                if let url, let title { titles[url] = title }
             }
             for index in pages.indices where (pages[index].title ?? "").isEmpty {
                 pages[index].title = titles[pages[index].url.absoluteString]
@@ -363,7 +321,8 @@ extension AppDatabase {
         let query = HistoryQuery(text)
         let historyIndex = historyIndex
         return try await writer.read { db in
-            try Self.historyMatches(query, limit: limit, firstIndex: historyIndex.readsFirstIndex(db), in: db)
+            try Self.historyMatches(
+                query, limit: limit, firstIndex: historyIndex.readsFirstIndex(db), in: db)
         }
     }
 
@@ -419,10 +378,18 @@ extension AppDatabase {
             ORDER BY frecency DESC
             LIMIT 1
             """)
-        guard let row = try Row.fetchOne(statement, arguments: [prefix, prefix + "\u{10FFFF}"]),
-              let url = URL(string: row["url"])
-        else { return nil }
-        return PageCandidate(url: url, title: row["title"], frecency: row["frecency"], isFavorite: false)
+        // The cursor resets the statement when it goes.
+        guard let row = try Row.fetchCursor(statement, arguments: [prefix, prefix + "\u{10FFFF}"]).next() else { return nil }
+        return siteCandidate(row)
+    }
+
+    /// The site of `siteMatch`'s row, by position: url, title, frecency. The URL is read and
+    /// checked first, so a row whose URL is no URL is passed over without its other columns being
+    /// read. Each value converts strictly (`Row.strictValue`); a NULL title or frecency is nil.
+    static func siteCandidate(_ row: Row) -> PageCandidate? {
+        guard let url = URL(string: row.strictValue(at: 0)) else { return nil }
+        return PageCandidate(
+            url: url, title: row.strictValueIfPresent(at: 1), frecency: row.strictValueIfPresent(at: 2), isFavorite: false)
     }
 
     /// First fetch window, as a multiple of the pages wanted: twice almost always holds enough
@@ -471,12 +438,33 @@ extension AppDatabase {
         /// The ordered index's rowid; 0 from the first index.
         var order: Int64
 
-        init(_ row: Row) {
-            url = row["url"]
-            title = row["title"]
-            frecency = row["frecency"]
-            order = (row["searchOrder"] as Int64?) ?? 0
+        /// Reads the row by position, never by name: `url`, `title`, `frecency`, then
+        /// `searchOrder` when `ordered`. Every query that feeds it selects them in that order.
+        /// The values convert strictly (`Row.strictValue`): a stored value of the wrong type
+        /// traps, it is never read as another.
+        init(_ row: Row, ordered: Bool) {
+            url = row.strictValue(at: 0)
+            title = row.strictValueIfPresent(at: 1)
+            frecency = row.strictValue(at: 2)
+            order = ordered ? row.strictValueIfPresent(at: 3) ?? 0 : 0
         }
+
+        /// The same columns for the lead walk's scan (`addressRows`), which reads each row as
+        /// SQLite converts it.
+        init(scanned row: Row) {
+            url = row[0]
+            title = row[1]
+            frecency = row[2]
+            order = (row[3] as Int64?) ?? 0
+        }
+    }
+
+    /// Every row of `statement`, read while the cursor is on it (no copy of the row is made).
+    static func matchRows(_ statement: Statement, arguments: StatementArguments, ordered: Bool = true) throws -> [MatchRow] {
+        var rows: [MatchRow] = []
+        let cursor = try Row.fetchCursor(statement, arguments: arguments)
+        while let row = try cursor.next() { rows.append(MatchRow(row, ordered: ordered)) }
+        return rows
     }
 
     /// The best `fetch` rows from the frecency-ordered index (`HistorySearchIndex`), in two
@@ -531,8 +519,9 @@ extension AppDatabase {
         let cursor = try Row.fetchCursor(statement, arguments: [like, pattern, scan])
         while let row = try cursor.next() {
             scanned += 1
-            guard row["starts"] as Bool? == true else { continue }
-            rows.append(MatchRow(row))
+            // `starts` is the fifth column; NULL (no match) reads as false.
+            guard row[4] as Bool? == true else { continue }
+            rows.append(MatchRow(scanned: row))
             if rows.count == limit { break }
         }
         if rows.count == limit {
@@ -553,7 +542,7 @@ extension AppDatabase {
             ORDER BY frecency DESC LIMIT ?
             """)
         let (low, high) = nocaseRange(prefix)
-        return try Row.fetchAll(range, arguments: [low, high, like, limit]).map(MatchRow.init)
+        return try matchRows(range, arguments: [low, high, like, limit])
     }
 
     /// The `NOCASE` range of every text that starts with `prefix`: the prefix folded as `NOCASE`
@@ -607,7 +596,7 @@ extension AppDatabase {
             CROSS JOIN \(Schema.historyPlace) p ON p.searchOrder = s.r
             WHERE \(address)
             """)
-        return try Row.fetchAll(statement, arguments: [match, from, to, FixedChoices.quantumTailScan, like]).map(MatchRow.init)
+        return try matchRows(statement, arguments: [match, from, to, FixedChoices.quantumTailScan, like])
     }
 
     /// The rows of one walk down `table` (`historyRanked` or `historyLead`) with `searchOrder`
@@ -625,7 +614,7 @@ extension AppDatabase {
             WHERE \(table) MATCH ? AND \(address) AND s.rowid BETWEEN ? AND ?
             ORDER BY s.rowid LIMIT ?
             """)
-        return try Row.fetchAll(statement, arguments: [match, like, from, to, limit]).map(MatchRow.init)
+        return try matchRows(statement, arguments: [match, like, from, to, limit])
     }
 
     /// `rows` by exact frecency. They come in `searchOrder` order already, which can differ only
@@ -646,7 +635,31 @@ extension AppDatabase {
             ORDER BY (p.address LIKE ? ESCAPE '\\') DESC, p.frecency DESC
             LIMIT ?
             """)
-        return try Row.fetchAll(statement, arguments: [pattern, like, fetch]).map(MatchRow.init)
+        return try matchRows(statement, arguments: [pattern, like, fetch], ordered: false)
+    }
+}
+
+extension Row {
+    /// The value at `index`, converted strictly, as a copied row's subscript converts it: text
+    /// reads only as text, a number only as a number. Traps on NULL and on a value of another
+    /// type. For a row still on its cursor, where the plain subscripts take SQLite's own
+    /// conversion (text 'abc' as the number 0); no copy of the row is made.
+    func strictValue<T: DatabaseValueConvertible>(at index: Int) -> T {
+        let value = databaseValue(at: index)
+        guard let converted = T.fromDatabaseValue(value) else {
+            fatalError("could not read \(T.self) from \(value) at column \(index)")
+        }
+        return converted
+    }
+
+    /// `strictValue`, with nil for NULL.
+    func strictValueIfPresent<T: DatabaseValueConvertible>(at index: Int) -> T? {
+        let value = databaseValue(at: index)
+        if value.isNull { return nil }
+        guard let converted = T.fromDatabaseValue(value) else {
+            fatalError("could not read \(T.self) from \(value) at column \(index)")
+        }
+        return converted
     }
 }
 
@@ -687,7 +700,7 @@ struct HistoryQuery {
         inputKey = text.lowercased()
         // Each typed word becomes a quoted prefix phrase, `"github.com/ap"*`, which FTS5 always
         // parses (no syntax errors from user text) and which matches the word's tokens in order.
-        // Built by hand because GRDB's FTS5Pattern opens a scratch database per call to validate.
+        // Built by hand: user text is quoted, so nothing needs validating against a database.
         let words = text.split(whereSeparator: \.isWhitespace)
             .filter { $0.contains { $0.isLetter || $0.isNumber } }
             .map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"*" }
@@ -723,5 +736,3 @@ struct HistoryQuery {
     }
 }
 
-/// Stored as its raw value in `historyVisit.kind`.
-extension VisitKind: DatabaseValueConvertible {}

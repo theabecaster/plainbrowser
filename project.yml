@@ -36,6 +36,10 @@ settings:
     # the two never see each other's data. Read by the entitlements and Info.plist
     # (PlainCloudContainer, CloudSync.CloudKitSync).
     PLAIN_CLOUD_CONTAINER: iCloud.dev.abrahamgonzalez.plainbrowser
+    # Messages' Keychain group, shared by the app and its Messages extensions (the session token
+    # and device keys; docs/messages-auth.md §7.1). It follows the suffix, so Plain Dev and the
+    # TestFlight app never share it. Read by the entitlements and Info.plist (PlainKeychainGroup).
+    PLAIN_KEYCHAIN_GROUP: dev.abrahamgonzalez.plainbrowser$(PLAIN_BUNDLE_SUFFIX).shared
 packages:
   PlainKit:
     path: Packages/PlainKit

@@ -25,7 +25,7 @@ performant, pleasant way to do something like this and implement it properly wit
 - **Ready for haptics:** the score's notes ship as JSON beside the clips, and the engine
   publishes its clock and every transition, for a later Core Haptics companion (§5, §6).
 - **Cost:** about 1.8 MB of AAC in the app (budget 2 MB). Nothing runs before the first frame.
-  The engine streams from disk (a few MB of memory, measured in §8) and is torn down when the intro ends.
+  The engine streams from disk (about 10 MB while it plays, measured in §10) and is torn down when the intro ends.
 - **Engine:** `AVAudioEngine` with one `AVAudioPlayerNode` per stem and one for stingers, in a
   new leaf module `Soundtrack`. No dependency.
 - **Sources:** rendered offline with FluidSynth 2.6.3 from MuseScore_General.sf3 (MIT). Only the
@@ -520,3 +520,24 @@ Measured (`scripts/check-soundtrack.sh`, on the shipped files):
 | Seams | 0.00 to 0.10 of the click threshold |
 | Worst true peak while playing | -1.8 dBTP |
 | Worst true peak at the ending | -1.6 dBTP |
+
+Simulator (iPhone 17, m6desk, 2026-12-04; medians of 5 iterations per run; the host's load average
+was 4 to 33 while it ran):
+
+| | `messages` | with the soundtrack |
+|---|---|---|
+| Release, no intro: `launchMs` (rounds 1 to 3) | 782, 756, 599 | 742, 601, 620 |
+| Release, no intro: `searchFieldMs` | 322, 310, 277 | 283, 270, 291 |
+| Debug, the intro, music running: first frame (rounds 1 to 5) | 380, 231, 200, 180, 249 | 2815, 216, 235, 182, 348 |
+| Debug: `intro.splash` | 1135, 1137, 1131, 1124, 1126 | 1150, 1122, 1122, 1123, 1127 |
+| Debug: `intro.step` (three step changes) | 838, 814, 801, 814, 795 | 1462, 808, 802, 801, 836 |
+
+A launch with no intro is unchanged (the module only links). With the music running the splash
+and the step changes keep their timings. Round 1 with the soundtrack ran at a load average over
+20 and is an outlier in first frame and step; round 5 ran at 33. The intro shows by argument in
+Debug builds only, so the intro rows are Debug. The lead's device gate is the real measure.
+
+Footprint on the blocking step, 8 s in (Debug, three launches each): 33, 29, 29 MB without the
+soundtrack; 43, 38, 39 MB with it. So about **10 MB while it plays** (the engine, nine players
+and five AAC decoders), more than the plan's "few MB" guess, and about 1% of one core. All of it
+is released when the music ends (the engine is stopped, the files closed, the one-shots freed).

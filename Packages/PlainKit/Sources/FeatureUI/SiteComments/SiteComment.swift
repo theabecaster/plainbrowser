@@ -171,7 +171,7 @@ enum SiteCommentsWording {
     }
     static let reported = String(localized: "Report sent. Thank you.")
     static let empty = String(localized: "No comments yet.")
-    static let field = String(localized: "Add a public comment")
+    static let field = String(localized: "Add a comment")
     static let posting = String(localized: "Posting…")
     static let signIn = String(localized: "Sign In to Comment")
     static let paused = String(localized: "Commenting is paused right now.")

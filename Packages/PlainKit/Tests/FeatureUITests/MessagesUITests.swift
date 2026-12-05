@@ -121,7 +121,9 @@ import Testing
         #expect(model.summary(conversation)?.isWaitingToSend == true)
         // The conversation with the newest message leads the list.
         #expect(model.conversations.first?.id == conversation)
-        try await Task.sleep(for: .milliseconds(200))
+        for _ in 0..<150 where model.messages(in: conversation).last?.delivery != .delivered {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         #expect(model.messages(in: conversation).last?.delivery == .delivered)
         #expect(model.summary(conversation)?.preview == "You: On my way")
     }
@@ -130,12 +132,17 @@ import Testing
         let model = MessagesFixtureModel(.standard, sendDelay: .milliseconds(20))
         let conversation = MessagesFixtureModel.Conversation.leo
         let id = model.send(text: "fail", card: nil, replyingTo: nil, in: conversation)
-        try await Task.sleep(for: .milliseconds(120))
+        // Waits for the state, not a fixed time: a loaded test Mac can take longer than 120 ms.
+        for _ in 0..<150 where model.messages(in: conversation).last?.delivery != .failed {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         #expect(model.messages(in: conversation).last?.delivery == .failed)
         #expect(model.summary(conversation)?.hasFailed == true)
         model.retry(id, in: conversation)
         #expect(model.messages(in: conversation).last?.delivery == .sending)
-        try await Task.sleep(for: .milliseconds(200))
+        for _ in 0..<150 where model.messages(in: conversation).last?.delivery != .delivered {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         #expect(model.messages(in: conversation).last?.delivery == .delivered)
         model.discard(id, in: conversation)
         #expect(model.messages(in: conversation).last?.id != id)

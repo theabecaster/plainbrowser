@@ -90,7 +90,7 @@ struct MessagesHeading: View {
         VStack(spacing: 0) {
             DisplayText(lead: "", emphasis: "Messages", trail: "")
                 .entrance(1)
-            // One sentence a line: "End-to-end" never breaks at its hyphen.
+            // One sentence a line; the same words as the sign-in sheet.
             Text("Message friends who use Plain.\nOnly you and your friends can read them.")
                 .font(.title3)
                 .opacity(0.75)

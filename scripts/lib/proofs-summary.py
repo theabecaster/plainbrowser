@@ -256,7 +256,10 @@ if cards:
         build["_legacy"] = legacy
         if legacy:
             text = (b.get("fetchMs") or 0) + (b.get("parseMs") or 0)
-        ok = b.get("failure") is None and text is not None and text < 1500
+        # Text that says something: an answer with nothing to read is no card.
+        card = b.get("card", {})
+        said = b.get("source") != "none" and any(card.get(k) for k in ("authorName", "caption", "title"))
+        ok = b.get("failure") is None and said and text is not None and text < 1500
         build["_text"], build["_ok"] = text, ok
         picture = ms(b.get("pictureMs")) if b.get("pictureMs") is not None else (
             ms(b.get("totalMs")) if legacy and b.get("imageMs") else (b.get("pictureFailure") or "none"))

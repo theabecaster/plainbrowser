@@ -313,9 +313,9 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         playInterval = Signposts.signposter.beginInterval(Signposts.proofEmbedPlay)
         let tapAt = ContinuousClock.now
         // Watches WebKit's own playback state (every frame's media: not paused, and making sound;
-        // `ProofPlayback`), up to 15 s.
+        // `ProofPlayback`), up to 40 s: past the driver's second tap and its waits.
         playWatch = Task { [weak self, weak webView] in
-            for _ in 0..<150 {
+            for _ in 0..<400 {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard let self, let webView, !Task.isCancelled else { return }
                 let playback = await webView.proofPlayback()
@@ -418,6 +418,8 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         if result.frameNavigations.dropFirst().contains(where: { url in walls.contains { url.contains($0) } }) { return "wall" }
         // Nothing plays before the user's tap: a player that says otherwise fails the link.
         if result.playedBeforeTap == true { return "autoplayed" }
+        // An embed that ended (its process) or failed is no pass, whatever played before.
+        if result.failure != nil || result.processTerminated { return "fallback" }
         if result.playing { return result.enteredFullscreen ? "played-fullscreen" : "played" }
         if result.measuredHeight != nil, !expectsVideo { return "shown" }
         if result.failure != nil || result.processTerminated

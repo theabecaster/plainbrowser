@@ -110,7 +110,10 @@ final class CardProofViewController: UITableViewController {
         let final = build.totalMs > 0
         let result = CardProofResult(
             url: link.url.absoluteString, platform: link.platform.rawValue, round: round, build: build,
-            passed: build.failure == nil && (build.textMs ?? .infinity) < Self.budgetMs, context: context
+            // Text that says something: an answer with nothing to read is no card.
+            passed: build.failure == nil && build.source != "none" && !build.card.isFallback
+                && (build.textMs ?? .infinity) < Self.budgetMs,
+            context: context
         )
         if let row = rows[id] {
             guard final else { return }

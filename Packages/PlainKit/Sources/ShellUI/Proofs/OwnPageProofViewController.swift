@@ -60,6 +60,8 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
         ProofCorpus.ownPages.map { ($0, false) } + ProofCorpus.ownPageCandidates.map { ($0, true) }
     private var index = 0
     private var tabID: TabID?
+    /// The last link's address, while the tab has not yet left it for the next link.
+    private var stale: String?
     private var result: OwnPageProofResult?
     private var results: [Int: OwnPageProofResult] = [:]
     private var shownAt = ContinuousClock.now
@@ -143,10 +145,6 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
     private func show(_ next: Int) {
         guard let browser, links.indices.contains(next) else { return }
         watch?.cancel()
-        // The last link's tab closes once the new one shows: closing the tab on screen would
-        // have the browser pick the next one itself.
-        let previous = tabID
-        tabID = nil
         index = next
         let (link, candidate) = links[next]
         header.text = "\(next + 1)/\(links.count) · \(link.platform.displayName) · own page\(candidate ? " (candidate)" : "") · \(link.url.absoluteString)"
@@ -154,12 +152,17 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
             url: link.url.absoluteString, platform: link.platform.rawValue, expectedKind: link.kind.rawValue, index: next,
             candidate: candidate, verdict: results[next]?.verdict, verdictSource: results[next]?.verdictSource, context: proofs.context()
         )
-        // The normal tab path, as a tapped card opens its post (`proofOpenPost`).
-        let tab = browser.session.tabs.newTab(url: link.url)
-        browser.show(tab)
-        if tab.url == nil { tab.load(link.url) }
-        tabID = tab.id
-        if let previous, let old = browser.session.tabs.existingTab(previous) { browser.closeTab(old, offer: .undoOnly) }
+        // A normal tab through the browser's own way in for a link (`openInThisWindow`); the
+        // walk's next pages load in that same tab, as a link followed in it would.
+        if let id = tabID, let tab = browser.session.tabs.existingTab(id) {
+            // Until the tab leaves the last link's page, what it reads is that page's.
+            stale = browser.session.pool.webView(for: tab)?.url?.absoluteString
+            tab.load(link.url)
+        } else {
+            stale = nil
+            browser.openInThisWindow(link.url, isPrivate: false)
+            tabID = browser.currentTab?.id
+        }
         shownAt = ContinuousClock.now
         Signposts.signposter.emitEvent(Signposts.proofOpen, "ownpage \(link.platform.rawValue)")
         browser.view.bringSubviewToFront(view)
@@ -180,6 +183,10 @@ final class OwnPageProofViewController: UIViewController, UIGestureRecognizerDel
 
     private func read(_ webView: WKWebView, _ playback: ProofPlayback) {
         guard var result else { return }
+        if let stale {
+            guard webView.url?.absoluteString != stale else { return }
+            self.stale = nil
+        }
         if let address = webView.url?.absoluteString {
             result.finalURL = address
             if result.addresses.last != address, result.addresses.count < 30 { result.addresses.append(address) }

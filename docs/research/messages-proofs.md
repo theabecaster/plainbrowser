@@ -228,8 +228,21 @@ Two runs on the Duo (iOS 27.3): Wi-Fi and LTE.
   now falls back to `_killWebContentProcessAndResetState` and records each step with the
   process id.
 
-Simulators after the fixes (iPhone 17 and the Duo's inner screen, iOS 27.2): see the lane's
-report; they say the harness holds, not that §14 passed on the Duo.
+Simulators after the fixes (iPhone 17 and the Duo's inner screen, iOS 27.2, the Mac's Wi-Fi);
+they say the harness holds, not that §14 passed on the Duo:
+
+| | iPhone 17 | Duo inner |
+|---|---|---|
+| Card build (text under 1.5 s) | 31/31, median 241 ms, max 831 ms; picture median 320 ms | 31/31, median 214 ms, max 392 ms; picture median 296 ms |
+| TikTok embeds | 4/4 played with sound, one tap | 4/4 |
+| TikTok variants (`tap` and `free`) | 8/8 played with sound | 8/8 |
+| YouTube's own page | 4/4 played inline on `m.youtube.com` (one after a load with no tap) | 4/4 |
+| TikTok's own page (candidate) | 3/4 played inline, an "Open app" button in its header, no wall; 1 did not start | the same |
+| Embeds and memory | pass; both kills told by `_killWebContentProcess` in 52 ms | pass |
+
+On the simulator both TikTok rules play with sound: the probe shows the player making its
+video at the tap and calling play about half a second later, which the simulator's WebKit
+allows. Only the Duo tells the two apart.
 
 ## Simulator results (msg-proofs lane, 2026-12-04)
 

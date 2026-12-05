@@ -223,8 +223,13 @@ struct TestGroup {
         // Rows for versions 2 and 3 expired; the row for version 4 arrives.
         #expect({ m.applyCommitRow(v4, seq: 30, actorKey: key) == .gap(after: 1, through: 3) }())
         var broken = m
-        #expect({ !broken.fillGap([.init(seq: 10, commit: v3)], actorKey: g.actorKey) && broken.unverifiable }())
-        #expect({ m.fillGap([.init(seq: 20, commit: v3), .init(seq: 10, commit: v2)], actorKey: g.actorKey) }())
+        #expect({ !broken.fillGap([.init(seq: 10, commit: v3)], before: 30, actorKey: g.actorKey) && broken.unverifiable }())
+        // A recovered commit cannot sit after the row that showed the gap.
+        var late = m
+        #expect({ !late.fillGap([.init(seq: 10, commit: v2), .init(seq: 100, commit: v3)], before: 30, actorKey: g.actorKey) && late.unverifiable }())
+        #expect({ m.fillGap([.init(seq: 20, commit: v3), .init(seq: 10, commit: v2)], before: 30, actorKey: g.actorKey) }())
+        var below = m
+        #expect({ below.applyCommitRow(v4, seq: 15, actorKey: key) == .invalid }())
         #expect({ m.applyCommitRow(v4, seq: 30, actorKey: key) == .applied && !m.unverifiable }())
         #expect(m.check(version: 3, hash: v3.commitHash, sender: c, seq: 25) == .member(isAdmin: false))
         #expect(m.check(version: 4, hash: v4.commitHash, sender: c, seq: 31) == .notMember)

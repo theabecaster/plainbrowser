@@ -132,6 +132,9 @@ public struct ContactTrust: Equatable, Sendable {
         public let chain: [SignedDeviceList]
         public let source: ListSource
         public let prompt: ChangePrompt
+        /// How each list of the candidate chain reached this device, by version: a removal takes
+        /// effect at the place in the queue of the row that carried it, also while waiting for Accept.
+        public var positions: [UInt64: ListSource] = [:]
         public var head: SignedDeviceList { chain[chain.count - 1] }
     }
 
@@ -206,6 +209,8 @@ public struct ContactTrust: Equatable, Sendable {
             guard mine.listHash == target.listHash else { return .refused(.fork) }
             if case .queueRow(let q) = source {
                 settleRemovals(of: target, at: q)
+                // The row of a candidate list first learned out of band gives it its queue position.
+                if candidate != nil { candidate?.positions[target.list.version] = source }
                 return .unchanged
             }
             return target.list.version == baseHead.list.version ? .unchanged : .refused(.serverBehind)
@@ -250,7 +255,12 @@ public struct ContactTrust: Equatable, Sendable {
             // A different account key never replaces the pin by itself (§6 rule 1). While a
             // candidate waits, lists that extend it extend the candidate, not the pin.
             let prompt = candidate?.prompt ?? .identityChanged
-            candidate = Candidate(chain: base + extension_, source: candidate?.source ?? source, prompt: replaced ? .identityChanged : prompt)
+            var positions = candidate?.positions ?? [:]
+            for next in extension_ { positions[next.list.version] = source }
+            candidate = Candidate(
+                chain: base + extension_, source: candidate?.source ?? source, prompt: replaced ? .identityChanged : prompt,
+                positions: positions
+            )
             state = .changed
             return .changed(candidate!.prompt)
         }
@@ -312,7 +322,7 @@ public struct ContactTrust: Equatable, Sendable {
             return .refused(.removedDeviceReturned)
         }
         let prompt: ChangePrompt = serverHead.list.accountKey == pinnedKey ? .devicesChanged : .identityChanged
-        candidate = Candidate(chain: full, source: source, prompt: prompt)
+        candidate = Candidate(chain: full, source: source, prompt: prompt, positions: [serverHead.list.version: source])
         state = .changed
         return .changed(prompt)
     }
@@ -326,6 +336,11 @@ public struct ContactTrust: Equatable, Sendable {
         let newHead = candidate.head
         let kept = Set(newHead.list.devices.map(\.deviceID))
         let oldDevices = Set(knownDevices.keys)
+        let oldHead = head
+        // The candidate continues the accepted chain (a replacement), or replaces it (a fork).
+        let continues = candidate.chain.count > chain.count && candidate.chain[chain.count - 1].listHash == oldHead.listHash
+            && candidate.chain[0].listHash == chain[0].listHash
+        let accepted = chain.count
         if newHead.list.accountKey != pinnedKey { retiredKeys.insert(pinnedKey) }
         for key in Set(candidate.chain.map(\.list.accountKey)) where key != newHead.list.accountKey {
             retiredKeys.insert(key)
@@ -339,8 +354,20 @@ public struct ContactTrust: Equatable, Sendable {
                 knownDevices[d.deviceID] = d.deviceKey
             }
         }
+        if continues {
+            // Each device leaves at the position of the list that dropped it.
+            var prev = oldHead
+            for list in candidate.chain.dropFirst(accepted) {
+                let after = Set(list.list.devices.map(\.deviceID))
+                for d in prev.list.devices where !after.contains(d.deviceID) {
+                    setRemoved(d.deviceID, (candidate.positions[list.list.version] ?? candidate.source).removal)
+                }
+                prev = list
+            }
+        }
+        let headPosition = (candidate.positions[newHead.list.version] ?? candidate.source).removal
         for d in oldDevices.union(candidate.chain.flatMap { $0.list.devices.map(\.deviceID) }) where !kept.contains(d) {
-            setRemoved(d, candidate.source.removal)
+            setRemoved(d, headPosition)
         }
         state = verified ? .verified : .tofu
         self.candidate = nil

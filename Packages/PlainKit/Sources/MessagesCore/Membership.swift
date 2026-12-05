@@ -225,7 +225,7 @@ public struct MembershipChain: Equatable, Sendable {
                   c.commit.members == head.members
             else { return fail(.invalid) }
             guard let actorKey else { return .needActorList(account: c.commit.actorAccount) }
-            guard c.isSigned(by: actorKey) else { return fail(.invalid) }
+            guard seq > receive[receive.count - 1].seq, c.isSigned(by: actorKey) else { return fail(.invalid) }
             receive.append(Entry(commit: c, hash: hash, seq: seq, state: Self.state(c)))
             ahead = []
             lastRowSeq = seq
@@ -238,7 +238,10 @@ public struct MembershipChain: Equatable, Sendable {
         // A row whose hash differs from the send state's at that version is a fork.
         if let sent = ahead.first, sent.hash != hash { return fail(.fork) }
         guard let actorKey else { return .needActorList(account: c.commit.actorAccount) }
-        guard CommitRules.isValid(c.commit, after: head), c.isSigned(by: actorKey) else { return fail(.invalid) }
+        // The chain's `seq` values only grow: a row below a recovered commit's `seq` cannot follow it.
+        guard seq > receive[receive.count - 1].seq, CommitRules.isValid(c.commit, after: head), c.isSigned(by: actorKey) else {
+            return fail(.invalid)
+        }
         receive.append(Entry(commit: c, hash: hash, seq: seq, state: Self.state(c)))
         if !ahead.isEmpty { ahead.removeFirst() }
         lastRowSeq = seq
@@ -252,8 +255,10 @@ public struct MembershipChain: Equatable, Sendable {
 
     /// Rule 4: the commits a device missed (expired rows, or a removal and a rejoin), fetched with
     /// their `seq` and validated in order, actor devices by the chain rule as in bootstrap. A gap
-    /// is not a fork. False: the chain does not validate and the conversation is unverifiable.
-    public mutating func fillGap(_ commits: [Fetched], actorKey: ActorKey) -> Bool {
+    /// is not a fork. `rowSeq` is the `seq` of the row that showed the gap (the `commit` row, or the
+    /// envelope that named a later version): every recovered commit precedes it. False: the chain
+    /// does not validate and the conversation is unverifiable.
+    public mutating func fillGap(_ commits: [Fetched], before rowSeq: UInt64, actorKey: ActorKey) -> Bool {
         guard !unverifiable, kind == .group else { return false }
         var entries = receive
         for f in commits.sorted(by: { $0.commit.commit.newVersion < $1.commit.commit.newVersion }) {
@@ -266,7 +271,8 @@ public struct MembershipChain: Equatable, Sendable {
                 }
                 continue
             }
-            guard f.seq > last.seq, Self.verified(f.commit, after: last.state, conversation: conversationID, actorKey: actorKey)
+            guard f.seq > last.seq, f.seq < rowSeq,
+                  Self.verified(f.commit, after: last.state, conversation: conversationID, actorKey: actorKey)
             else {
                 unverifiable = true
                 return false

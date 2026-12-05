@@ -249,6 +249,34 @@ import Testing
         #expect(e.messages[key(ben, cid(41))] == nil)
     }
 
+    @Test func reviewRound1Cases() {
+        // A text edit applies to the text beside a card, before or after its enrichment.
+        var l = ledger()
+        func card(_ title: String?) -> CardData {
+            guard case .card(let c, _) = try! Body.parse(Data((#"{"t":"card","url":"https://a.example/1""# + (title.map { #","title":""# + $0 + "\"" } ?? "") + "}").utf8)) else { fatalError() }
+            return c
+        }
+        let c = cid(1)
+        _ = l.ingest(bens(c, seq: 1, .card(card(nil), text: "look")))
+        #expect({ l.ingest(bens(cid(2), seq: 2, .editCard(target: c, card("T")))) == .applied }())
+        #expect({ l.ingest(bens(cid(3), seq: 3, .editText(target: c, text: "see"))) == .applied }())
+        #expect(l.messages[key(ben, c)]?.content == .card(card("T"), text: "see") && l.messages[key(ben, c)]?.editCount == 1)
+
+        // A row that did not open and was an effect: when it opens, its placeholder goes.
+        let e = cid(4)
+        #expect({ l.ingestUndecryptable(claimedSender: ben, claimedDevice: benDevice, clientID: e, seq: 4, nowMs: now) }())
+        #expect({ l.ingest(bens(e, seq: 5, .reaction(target: c, targetAuthor: ben, emoji: "👍", remove: false))) == .applied }())
+        #expect(l.messages[key(ben, e)] == nil && l.failures.isEmpty && l.messages[key(ben, c)]?.reactions[ben]?.emoji == "👍")
+
+        // Two accounts' placeholders with one client id: filling one leaves the other's failure row.
+        let shared = cid(5)
+        #expect({ l.ingestUndecryptable(claimedSender: ben, claimedDevice: benDevice, clientID: shared, seq: 6, nowMs: now) }())
+        #expect({ l.ingestUndecryptable(claimedSender: id(3), claimedDevice: id(0x31), clientID: shared, seq: 7, nowMs: now) }())
+        #expect({ l.ingest(bens(shared, seq: 8, text("ben's"))) == .applied }())
+        #expect(l.failures == [L.FailureKey(sender: id(3), senderDevice: id(0x31), clientID: shared): true])
+        #expect(l.messages[key(id(3), shared)]?.isPlaceholder == true)
+    }
+
     @Test func retryWritesTheOldKey() {
         var l = ledger()
         let m = cid(1), again = cid(2)
@@ -292,7 +320,7 @@ import Testing
                 #expect(!deleted.contains(k), "I3 deleted message returned after \(step), seed \(seed)")
                 if m.state == .unsent {
                     unsent.insert(k)
-                    #expect(m.content == nil && m.reactions.isEmpty && m.editCount == 0, "I4 after \(step), seed \(seed)")
+                    #expect(m.content == nil && m.reactions.isEmpty && m.editCount == 0 && m.history.isEmpty, "I4 after \(step), seed \(seed)")
                 }
             }
             for k in unsent { if let m = l.messages[k] { #expect(m.state == .unsent, "I4 left state 4 after \(step), seed \(seed)") } }
@@ -300,7 +328,7 @@ import Testing
         }
         func content(_ x: L) -> [L.MessageKey: [String]] {
             x.messages.mapValues { m in
-                ["\(String(describing: m.content))", "\(m.editCount)", "\(m.state == .unsent)", "\(m.reactions.keys.sorted().map { "\($0)\(String(describing: m.reactions[$0]))" })"]
+                ["\(String(describing: m.content))", "\(m.editCount)", "\(m.history)", "\(m.state == .unsent)", "\(m.reactions.keys.sorted().map { "\($0)\(String(describing: m.reactions[$0]))" })"]
             }
         }
         func deliver(_ e: L.Incoming) {

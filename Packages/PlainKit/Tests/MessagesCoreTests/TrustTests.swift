@@ -221,6 +221,37 @@ struct TestAccount {
         #expect({ reuse.offer([bad], source: .queueRow(q: 2)) == .refused(.badReplacement) }())
     }
 
+    /// A candidate's removals take effect where their rows sit in the queue, also while it waits
+    /// for Accept, and also when the candidate was first learned out of band.
+    @Test func candidateRemovalsKeepTheirQueuePositions() throws {
+        var ana = TestAccount(1)
+        let d1 = ana.firstDevice
+        var trust = try ContactTrust(firstContact: ana.head)
+        let v2 = ana.replaceKey(newDevice: id(0x77))
+        #expect({ trust.offer([v2], source: .outOfBand(nowMs: now)) == .changed(.identityChanged) }())
+        #expect({ trust.offer([v2], source: .queueRow(q: 20)) == .unchanged }())
+        trust.accept(verified: false)
+        // The old device left at q 20, not "pending": envelopes at or after it are refused at once.
+        #expect(trust.removed[d1] == .atQueue(20))
+        #expect(trust.senderDevice(d1, queue: 19, nowMs: now) != .unknown && trust.senderDevice(d1, queue: 21, nowMs: now) == .unknown)
+    }
+
+    @Test func candidateChainRemovalsUseEachRowsPosition() throws {
+        var ana = TestAccount(1)
+        var trust = try ContactTrust(firstContact: ana.head)
+        let v2 = ana.replaceKey(newDevice: id(0x77))
+        let v3 = ana.publish(adding: [id(0x78)])
+        let v4 = ana.publish(removing: [id(0x77)])
+        #expect({ trust.offer([v2], source: .queueRow(q: 20)) == .changed(.identityChanged) }())
+        #expect({ trust.offer([v3], source: .queueRow(q: 25)) == .changed(.identityChanged) }())
+        #expect({ trust.offer([v4], source: .queueRow(q: 30)) == .changed(.identityChanged) }())
+        trust.accept(verified: false)
+        // The device removed by version 4 left at q 30: what it signed at q 21 to 29 still verifies.
+        #expect(trust.removed[id(0x77)] == .atQueue(30))
+        #expect(trust.senderDevice(id(0x77), queue: 29, nowMs: now) != .unknown && trust.senderDevice(id(0x77), queue: 30, nowMs: now) == .unknown)
+        #expect(trust.head.listHash == v4.listHash)
+    }
+
     @Test func historyWalksBackByHashAcrossKeys() throws {
         var ana = TestAccount(1)
         let v1 = ana.head

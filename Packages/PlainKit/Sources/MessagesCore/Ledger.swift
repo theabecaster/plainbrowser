@@ -46,6 +46,8 @@ public struct ConversationLedger: Equatable, Sendable {
     }
 
     public struct FailureKey: Hashable, Sendable {
+        /// The row's claimed sender account: unauthenticated, like the rest of the key.
+        public let sender: ID16
         public let senderDevice: ID16
         public let clientID: ID16
     }
@@ -145,6 +147,12 @@ public struct ConversationLedger: Equatable, Sendable {
     /// The effect of a consumed envelope, at conversation position `seq`.
     private mutating func apply(_ e: Incoming, at seq: UInt64) -> IngestOutcome {
         let key = MessageKey(author: e.sender, clientID: e.clientID)
+        if !(e.body.kind?.isMessage ?? true), messages[key]?.isPlaceholder == true {
+            // The row that did not open was an effect, and it opens now: its placeholder and
+            // failure row go, and the effect applies like any other.
+            messages[key] = nil
+            clearFailures(for: key)
+        }
         switch e.body {
         case .text, .card, .media, .unknown:
             // R4's gate: a message row is inserted, and a `seq` is set, only above `cleared_seq`.
@@ -153,7 +161,7 @@ public struct ConversationLedger: Equatable, Sendable {
                 if row.isPlaceholder {
                     // A message that opens later fills its placeholder in place (S6.5).
                     row = Message(seq: seq, sentAt: e.sentAt, state: .sent, content: e.body)
-                    failures = failures.filter { !($0.key.clientID == e.clientID && $0.value) }
+                    clearFailures(for: key)
                 } else {
                     // S6.18: the copy fills only delivery fields. It never changes content, so it
                     // cannot undo a later edit or bring back an unsent message (I4).
@@ -180,6 +188,12 @@ public struct ConversationLedger: Equatable, Sendable {
         }
     }
 
+    /// The failure rows of one placeholder: this sender's, for this client id. Another account's
+    /// placeholder with the same client id keeps its own.
+    private mutating func clearFailures(for key: MessageKey) {
+        failures = failures.filter { !($0.key.sender == key.author && $0.key.clientID == key.clientID && $0.value) }
+    }
+
     private mutating func applyEffect(_ e: Incoming, on target: MessageKey, at seq: UInt64) -> IngestOutcome {
         guard var row = messages[target], !row.isPlaceholder else {
             // The target is not stored yet, or only as a placeholder: park (S6.5).
@@ -192,15 +206,22 @@ public struct ConversationLedger: Equatable, Sendable {
         guard row.state != .unsent else { return .dropped }
         switch e.body {
         case .editText(_, let text):
-            guard case .text(_, let mentions) = row.content, e.sentAt <= row.sentAt + MessagesRules.editWindowMs,
-                  row.editCount < MessagesRules.maxEdits
-            else { return .dropped }
+            // The text of a text message, or the text beside a card or media. Card enrichment is a
+            // separate order (`card_data`), so a text edit applies to a card filled before or after.
+            let edited: Body
+            switch row.content {
+            case .text(_, let mentions): edited = .text(text: text, mentions: mentions)
+            case .card(let card, _): edited = .card(card, text: text)
+            case .media(let items, _): edited = .media(items: items, text: text)
+            default: return .dropped
+            }
+            guard e.sentAt <= row.sentAt + MessagesRules.editWindowMs, row.editCount < MessagesRules.maxEdits else { return .dropped }
             row.editCount += 1
             // A text edit with a lower `seq` than one already applied changes no text and writes
             // no history, and still counts toward the 5 (a held edit released late, L5).
             if seq > row.lastEffectSeq {
                 if let current = row.content { row.history.append(current) }
-                row.content = .text(text: text, mentions: mentions)
+                row.content = edited
                 row.lastEffectSeq = seq
             }
         case .editCard(_, let data):
@@ -263,7 +284,7 @@ public struct ConversationLedger: Equatable, Sendable {
         claimedSender: ID16, claimedDevice: ID16, clientID: ID16, seq: UInt64, nowMs: UInt64
     ) -> Bool {
         processedSeq = max(processedSeq, seq)
-        let failure = FailureKey(senderDevice: claimedDevice, clientID: clientID)
+        let failure = FailureKey(sender: claimedSender, senderDevice: claimedDevice, clientID: clientID)
         let key = MessageKey(author: claimedSender, clientID: clientID)
         let time = Identifiers.clientIDTimestamp(clientID)
         let refuse =
@@ -286,7 +307,7 @@ public struct ConversationLedger: Equatable, Sendable {
     /// the original has no replay key, from the same sender device; otherwise it is dropped and
     /// writes nothing (protocol §11 rule 3, S6.5).
     private mutating func ingestResend(_ e: Incoming, _ original: Body.ResendOriginal) -> IngestOutcome {
-        let failure = FailureKey(senderDevice: e.senderDevice, clientID: original.clientID)
+        let failure = FailureKey(sender: e.sender, senderDevice: e.senderDevice, clientID: original.clientID)
         let key = MessageKey(author: e.sender, clientID: original.clientID)
         let originalKey = ReplayKey(senderAccount: e.sender, senderDevice: e.senderDevice, clientID: original.clientID)
         guard failures[failure] == true, let placeholder = messages[key], placeholder.isPlaceholder,
@@ -423,7 +444,7 @@ public struct ConversationLedger: Equatable, Sendable {
     public mutating func deleteMessage(_ key: MessageKey) {
         guard let row = messages.removeValue(forKey: key) else { return }
         if row.isPlaceholder {
-            for (f, has) in failures where has && f.clientID == key.clientID { failures[f] = false }
+            for (f, has) in failures where has && f.sender == key.author && f.clientID == key.clientID { failures[f] = false }
         } else if key.author == ownAccount {
             writeOwnKey(key.clientID)
         }

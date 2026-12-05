@@ -44,13 +44,12 @@ final class PlainProofUITests: XCTestCase {
     }
 
     /// The screen Plain is on. An open Duo has two, and `XCUIScreen.main` (what `app.screenshot()`
-    /// reads) is the outer one, which is off and black: the inner one is the largest.
+    /// reads) is the outer one, which is off: the simulator returns it black, and a real Duo refuses
+    /// it ("Cannot screenshot inactive display"), so with two screens the shot is Plain's own window,
+    /// which XCUITest takes from whichever screen shows it. Never screenshot every screen.
     private func screenshot(_ app: XCUIApplication) -> XCUIScreenshot {
-        let screens = XCUIScreen.screens
-        let window = app.windows.firstMatch.frame.size
-        guard screens.count > 1, min(window.width, window.height) >= 600 else { return XCUIScreen.main.screenshot() }
-        let area = { (shot: XCUIScreenshot) in shot.image.size.width * shot.image.size.height }
-        return screens.map { $0.screenshot() }.max { area($0) < area($1) } ?? XCUIScreen.main.screenshot()
+        guard XCUIScreen.screens.count > 1 else { return XCUIScreen.main.screenshot() }
+        return app.windows.firstMatch.screenshot()
     }
 
     private func attach(_ app: XCUIApplication, _ name: String) {

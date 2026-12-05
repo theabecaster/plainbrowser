@@ -169,6 +169,11 @@ final class SystemAccessTests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 3))
         settings.tap()
         let clear = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Clear History and Data'"))
+        // The row sits low in Settings, past the fold since Music joined it; a list makes rows
+        // only as they come on screen (as DownloadsTests).
+        for _ in 0..<6 where !clear.firstMatch.waitForExistence(timeout: 1) {
+            app.otherElements["settingsSheet"].exists ? app.otherElements["settingsSheet"].swipeUp() : app.swipeUp()
+        }
         XCTAssertTrue(clear.firstMatch.waitForExistence(timeout: 3))
         clear.firstMatch.tap()
         // The confirmation's own button, over the row of the same name.

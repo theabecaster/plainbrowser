@@ -732,6 +732,9 @@ func (s *Service) PreserveForReports(ctx context.Context, tx pgx.Tx, account ids
 			return err
 		}
 	}
+	if tags == nil {
+		tags = [][]byte{} // an account without a sign-in method: an empty list, not NULL
+	}
 	var h *string
 	if handle != "" {
 		h = &handle

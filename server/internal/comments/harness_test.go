@@ -104,7 +104,7 @@ func (e *env) user(handle string, age time.Duration) *user {
 		u.id, now.Add(-age), handle, u.id[:])
 	e.exec(`UPDATE account_counter SET n = n + 1`)
 	e.exec(`INSERT INTO sessions (id, token_hash, account_id, device_id, auth_method, created_at, last_seen_at, expires_at)
-		VALUES ($1, $2, $3, $4, 'apple', $5, $5, $6)`, ids.NewV4(), hash[:], u.id, ids.NewV4(), now, now.Add(90*day))
+		VALUES ($1, $2, $3, $4, 'apple', $5, $5, $6)`, ids.NewV4(), hash[:], u.id, ids.NewV4(), now, now.Add(3650*day)) // the expiry tests move the clock by years
 	return u
 }
 

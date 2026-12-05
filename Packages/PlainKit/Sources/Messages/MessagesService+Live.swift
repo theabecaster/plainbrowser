@@ -22,6 +22,7 @@ extension MessagesService {
         #endif
         let server = FixedChoices.MessagesServer.resolve(bundleID: bundle.bundleIdentifier, isDebugBuild: debug)
         let bundleID = bundle.bundleIdentifier ?? "dev.abrahamgonzalez.plainbrowser"
+        let shared = MessagesSharedEnvironment.current(bundle: bundle, api: server.apiBaseURL, bundlePrefix: bundleID)
         let secrets = liveSecretStore(bundle: bundle, server: server)
         let root: URL
         if TestIsolation.isActive {

@@ -346,8 +346,10 @@ func (a *App) buildAuth() error {
 	a.Jobs.Add(jobs.Job{Name: "retire_prekeys", Interval: time.Minute, Run: a.Devs.RetirePrekeys})
 	a.Jobs.Add(jobs.Job{Name: "expire_queue", Interval: 10 * time.Minute, Run: a.Devs.ExpireQueue})
 	a.Jobs.Add(jobs.Job{Name: "expire_keys", Interval: 24 * time.Hour, Run: func(ctx context.Context) error {
-		_, err := a.Pool.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < $1`, deps.Clock.Now().Add(-24*time.Hour))
-		return err
+		if _, err := a.Pool.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < $1`, deps.Clock.Now().Add(-24*time.Hour)); err != nil {
+			return err
+		}
+		return a.Devs.ExpireDedup(ctx)
 	}})
 	a.Jobs.Add(jobs.Job{Name: "expire_limits", Interval: time.Hour, Run: func(ctx context.Context) error {
 		return ratelimit.Sweep(ctx, a.Pool, deps.Clock.Now())

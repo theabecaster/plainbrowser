@@ -654,7 +654,26 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 	if err != nil {
 		return err
 	}
+	// Lock 5 once for the whole set, in id order: its own queues (they go)
+	// and the queues of every device that shared a conversation with it
+	// (they get the account_deleted row).
+	audience, err := s.audienceOf(ctx, tx, account)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM prekeys WHERE device_id = ANY($1) ORDER BY device_id, prekey_id FOR UPDATE`, own); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, audience); err != nil {
+		return err
+	}
 	if err := s.endDevices(ctx, tx, own, "signed_out_at", now); err != nil {
+		return err
+	}
+	// The server's word to everyone who shared a conversation with it
+	// (protocol §10 "Deleted accounts"). Its own queues are gone, so they
+	// get nothing.
+	if err := s.Enqueue(ctx, tx, audience, Row{Kind: "account_deleted", At: now, Body: map[string]any{"account_id": account}}); err != nil {
 		return err
 	}
 	// Withdraw what it sent: every envelope row it sent that still sits in
@@ -667,6 +686,7 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 	for _, q := range []string{
 		`DELETE FROM prekeys WHERE account_id = $1`,
 		`DELETE FROM idempotency_keys WHERE account_id = $1`,
+		`DELETE FROM sent_bundles WHERE account_id = $1`,
 		`DELETE FROM account_guard WHERE account_id = $1`,
 	} {
 		if _, err := tx.Exec(ctx, q, account); err != nil {

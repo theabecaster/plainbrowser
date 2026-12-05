@@ -48,6 +48,11 @@ func (a *App) routes() http.Handler {
 	app("GET /v1/queue", dv.HandleQueue)
 	app("GET /v1/queue/rows/{q}", dv.HandleQueueRow)
 	app("POST /v1/queue/ack", dv.HandleAck)
+	app("GET /v1/conversations", dv.HandleConversations)
+	app("GET /v1/conversations/{id}", dv.HandleConversation)
+	app("GET /v1/conversations/{id}/commits", dv.HandleCommits)
+	app("POST /v1/conversations/{id}/commits", dv.HandleCommit)
+	app("POST /v1/bundles", dv.HandleBundle)
 	// Apple calls this one: no Plain-Client header.
 	mux.Handle("POST /v1/auth/apple/notifications", httpx.Handler(au.HandleAppleNotice))
 	a.Web = web.New(web.Config{Host: a.cfg.WebHost, Target: a.cfg.GetPlainURL, Auto: a.cfg.GetPlainAuto,

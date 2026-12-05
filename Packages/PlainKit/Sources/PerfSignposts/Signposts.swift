@@ -278,6 +278,26 @@ public enum Signposts {
     /// Event: a source opened from a summary (message: "new tab" or "background").
     public static let summaryOpenSource: StaticString = "summary.openSource"
 
+    // MARK: Site Comments (docs/research/site-comments.md, "Signposts")
+
+    /// Interval: the page sheet's row tapped, until the first rows, the empty state, a failure or
+    /// an off state is on screen. `commentsSheet` is its first part, without the network.
+    public static let commentsOpen: StaticString = "comments.open"
+    /// Interval: the row tapped, until the sheet's first frame (budget `commentsSheetMs`).
+    public static let commentsSheet: StaticString = "comments.sheet"
+    /// Interval: a later page of top-level comments, from the last row showing to its rows.
+    public static let commentsPage: StaticString = "comments.page"
+    /// Interval: a sub-thread's replies, from the tap to its rows.
+    public static let commentsReplies: StaticString = "comments.replies"
+    /// Interval: Post tapped, until the server answers.
+    public static let commentsPost: StaticString = "comments.post"
+    /// Interval: the heart tapped, until the server answers.
+    public static let commentsLike: StaticString = "comments.like"
+    /// Interval: the friends lookup (matching the index and the `get`).
+    public static let commentsFriends: StaticString = "comments.friends"
+    /// Event: a link in a comment was tapped (the new tab's load has its own intervals).
+    public static let commentsLink: StaticString = "comments.link"
+
     // MARK: Content blocking
 
     /// Interval: loading the allow-list and every bundled rule list (lookups, compiles on a miss).

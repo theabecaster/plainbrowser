@@ -61,12 +61,19 @@ struct CreditsView: View {
             Section {
                 ForEach(credits) { credit in
                     Link(destination: credit.url) {
-                        LabeledContent {
+                        // The arrow keeps its place at the trailing edge, centered on the row,
+                        // however long the source line wraps.
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(credit.part)
+                                Text("\(credit.source) · \(credit.license)")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
-                        } label: {
-                            Text(credit.part)
-                            Text("\(credit.source) · \(credit.license)")
                         }
+                        .accessibilityElement(children: .combine)
                     }
                     .tint(.primary)
                     .accessibilityIdentifier("credit.\(credit.part)")

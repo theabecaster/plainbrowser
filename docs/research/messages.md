@@ -132,6 +132,15 @@ layout measurements, is `docs/research/messages-placement.md`. In short:
 
 ### Opening a shared post
 
+**Owner decision (2026-12-05): a platform with a good mobile web player opens its own page.**
+YouTube's mobile site plays well with no wall, so a YouTube card opens the real
+`m.youtube.com` page in the child tab, with no post frame around it. The post frame below
+stays for platforms whose own pages wall or push their app (Instagram, TikTok, X). A
+platform moves to "own page" only after a device check shows its page plays signed out with
+no wall or app prompt. The card, the child tab, its Back rule and the zoom are the same
+either way.
+
+
 The owner's ask: a shared link opens in a new tab, and that tab feels like the platform's app.
 
 - **A child tab.** Tapping a card opens a new tab whose opener is the conversation (a typed

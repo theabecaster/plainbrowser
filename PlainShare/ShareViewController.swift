@@ -120,7 +120,11 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     }
 
     private func buildBody() {
-        note.placeholder = "Add a message…"
+        // The placeholder is the field's only sign that it is a field: the secondary ink, not the
+        // fainter system placeholder.
+        note.attributedPlaceholder = NSAttributedString(
+            string: "Add a message…", attributes: [.foregroundColor: Palette.textSecondary]
+        )
         note.font = .preferredFont(forTextStyle: .body)
         note.adjustsFontForContentSizeCategory = true
         note.textColor = Palette.textPrimary
@@ -392,8 +396,9 @@ extension ShareSession: ShareSource {
 
 /// The values the Share extension fixes.
 enum ShareChoices {
-    /// How long the outcome stays before the sheet closes: long enough to read two words.
-    static let doneHoldMs = 900
+    /// How long the outcome stays before the sheet closes: long enough to read its five words
+    /// (0.9 s was too short for "Sends when you open Plain": design review, 2026-12-05).
+    static let doneHoldMs = 1600
     /// A shared text is cut here (the protocol's text limit is 4,000 scalars; a note may join it).
     static let maxTextScalars = 3000
     static let avatarSize: CGFloat = 40

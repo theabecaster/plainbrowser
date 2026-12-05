@@ -87,6 +87,8 @@ final class TargetCell: UITableViewCell {
         avatar.addSubview(monogram)
         name.font = .preferredFont(forTextStyle: .body)
         name.textColor = Palette.textPrimary
+        // A name is what the pick is made by: it wraps before it is cut.
+        name.numberOfLines = 2
         detail.font = .preferredFont(forTextStyle: .footnote)
         detail.textColor = Palette.textSecondary
         for l in [name, detail] { l.adjustsFontForContentSizeCategory = true }

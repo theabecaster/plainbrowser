@@ -888,7 +888,7 @@ Signposts: `messages.notification.reply` (interval), `messages.notification.open
 | "No conversations yet. Start one in Plain." | Signed in with no conversation; no Send, no picker | One sentence, no dead control. |
 | "Plain can send links and text." | The shared item holds neither | — |
 | "Sign in to Messages in Plain first." + Save for Later | Signed out. Save for Later only with something to save | An extension cannot open Plain; the item is kept 7 days and offered once after sign-in. |
-| The outcome | A filled check and "Sends when you open Plain" (or "Saved for later"), alone, for 0.9 s, then the sheet closes | It never promises a delivery time. |
+| The outcome | A filled check and "Sends when you open Plain" (or "Saved for later"), alone, for 1.6 s, then the sheet closes | It never promises a delivery time. |
 
 Signposts: `messages.share.open`, `messages.share.send` (intervals).
 

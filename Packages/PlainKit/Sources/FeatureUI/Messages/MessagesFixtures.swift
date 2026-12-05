@@ -8,8 +8,7 @@ import UniformTypeIdentifiers
 /// Messages on made-up data, in memory: what the interface shows under `-PlainMessagesFixtures`
 /// (captures, UI tests, the design's review) until the real service is joined through its
 /// adapter. It behaves like the service where the interface can tell: sends show at once and
-/// then deliver, a failed one stays failed until Retry, edits and unsends follow
-/// `MessagesWindows`, and cards show their text first and their picture after.
+/// then deliver, a failed one stays failed until Retry, and cards show their text first and their picture after.
 @Observable
 public final class MessagesFixtureModel: MessagesUIModel {
     /// Which made-up world to show.
@@ -27,6 +26,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public private(set) var friends: [ChatPerson] = []
     public private(set) var requestCount = 0
     public private(set) var connection: ChatConnection = .online
+    public let capabilities: ChatCapabilities = .all
+    public private(set) var failure: ChatFailure?
 
     private var history: [UUID: [ChatMessage]] = [:]
     private var membership: [UUID: [ChatMember]] = [:]
@@ -58,6 +59,13 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     // MARK: Reads
 
+    public func clearFailure() { failure = nil }
+    public func setVisible(_ visible: Bool, conversation: UUID) {
+        if visible { markRead(conversation) }
+    }
+    public func hasEarlier(in conversation: UUID) -> Bool { false }
+    public func loadEarlier(in conversation: UUID) async {}
+
     public func messages(in conversation: UUID) -> [ChatMessage] { history[conversation] ?? [] }
     public func members(of conversation: UUID) -> [ChatMember] { membership[conversation] ?? [] }
     public func draft(in conversation: UUID) -> String { drafts[conversation] ?? "" }
@@ -75,10 +83,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public func send(text: String, card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID {
         let id = UUID()
         let quote = replyingTo.flatMap { original in
-            history[conversation]?.first { $0.id == original }.map(Self.quote)
+            history[conversation]?.first { $0.id == original }.map { ChatQuote(of: $0) }
         }
         let message = ChatMessage(
-            id: id, sender: me, isOwn: true, text: text, card: card, date: Date(), delivery: .sending, quote: quote
+            id: id, sender: me, isOwn: true, text: text, card: card, date: Date(), delivery: .sending, quote: quote,
+            canEdit: !text.isEmpty, canUnsend: true
         )
         history[conversation, default: []].append(message)
         refreshSummary(conversation)
@@ -129,15 +138,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
         refreshSummary(conversation)
     }
 
-    public func canEdit(_ message: ChatMessage) -> Bool {
-        message.isOwn && message.kind == .message && !message.text.isEmpty && message.delivery != .failed
-            && Date().timeIntervalSince(message.date) < MessagesWindows.edit
-    }
-
-    public func canUnsend(_ message: ChatMessage) -> Bool {
-        message.isOwn && message.kind == .message && Date().timeIntervalSince(message.date) < MessagesWindows.unsend
-    }
-
     // MARK: Conversations
 
     public func markRead(_ conversation: UUID) {
@@ -167,7 +167,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         drafts[conversation] = nil
     }
 
-    public func startConversation(with people: [UUID], name: String?) -> UUID {
+    public func startConversation(with people: [UUID], name: String?) async -> UUID? {
         let picked = friends.filter { people.contains($0.id) }
         if picked.count == 1, let existing = conversations.first(where: { !$0.isGroup && $0.people.first?.id == picked[0].id }) {
             return existing.id
@@ -194,14 +194,20 @@ public final class MessagesFixtureModel: MessagesUIModel {
         let added = friends.filter { people.contains($0.id) && !current.contains($0.id) }
         guard !added.isEmpty else { return }
         membership[conversation, default: []].append(contentsOf: added.map { ChatMember(person: $0, isAdmin: false, isMe: false) })
-        update(conversation) { $0.people.append(contentsOf: added) }
+        update(conversation) {
+            $0.people.append(contentsOf: added)
+            $0.memberCount += added.count
+        }
         for person in added { note("You added \(person.name).", in: conversation) }
     }
 
     public func remove(_ person: UUID, from conversation: UUID) {
         guard let member = membership[conversation]?.first(where: { $0.id == person }) else { return }
         membership[conversation]?.removeAll { $0.id == person }
-        update(conversation) { $0.people.removeAll { $0.id == person } }
+        update(conversation) {
+            $0.people.removeAll { $0.id == person }
+            $0.memberCount -= 1
+        }
         note("You removed \(member.person.name).", in: conversation)
     }
 
@@ -286,13 +292,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
         return inGroup ? "\(message.sender.name): \(body)" : body
     }
 
-    nonisolated static func quote(_ message: ChatMessage) -> ChatQuote {
-        ChatQuote(
-            messageID: message.id, author: message.isOwn ? MessagesWording.youName : message.sender.name,
-            text: message.text.isEmpty ? message.card?.fallbackTitle : message.text
-        )
-    }
-
     /// A stable id for the made-up world, so a capture and a test can name a conversation.
     nonisolated public static func id(_ number: Int) -> UUID {
         UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", number)) ?? UUID()
@@ -317,14 +316,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
             }
         }
     }
-}
-
-/// The edit and unsend windows as the interface checks them (`messages.md` §5: 15 minutes,
-/// 24 hours). The service's own rules (`MessagesRules`) decide; these only hide a menu item whose
-/// window has closed.
-nonisolated public enum MessagesWindows {
-    public static let edit: TimeInterval = 15 * 60
-    public static let unsend: TimeInterval = 24 * 3600
 }
 
 // MARK: - The made-up world
@@ -370,7 +361,9 @@ extension MessagesFixtureModel {
         func mine(_ text: String, _ date: Date, _ delivery: ChatDelivery = .read, card: PostCard? = nil, quote: ChatQuote? = nil,
                   reactions: [ChatReaction] = [], edited: Bool = false) -> ChatMessage {
             ChatMessage(id: next(), sender: me, isOwn: true, text: text, card: card, date: date, delivery: delivery, quote: quote,
-                        reactions: reactions, isEdited: edited)
+                        reactions: reactions, isEdited: edited,
+                        canEdit: !text.isEmpty && delivery != .failed && now.timeIntervalSince(date) < 15 * 60,
+                        canUnsend: now.timeIntervalSince(date) < 24 * 3600)
         }
 
         // Ana: cards of every kind, a reply, reactions, an edit, two unread.
@@ -388,7 +381,7 @@ extension MessagesFixtureModel {
         ]
         let asked = theirs(ana, "Did you see what they posted this morning?", at(0, 9, 12))
         anaMessages.append(asked)
-        anaMessages.append(mine("Not yet, send it", at(0, 9, 20), .read, quote: Self.quote(asked)))
+        anaMessages.append(mine("Not yet, send it", at(0, 9, 30), .read, quote: ChatQuote(of: asked)))
         anaMessages.append(theirs(ana, "", at(0, 9, 38), card: Self.cards[2]))
         anaMessages.append(theirs(ana, "The second half is the good part", at(0, 9, 38)))
         add(Conversation.ana, title: ana.name, people: [ana], messages: anaMessages, unread: 2, pinned: true)
@@ -405,7 +398,7 @@ extension MessagesFixtureModel {
                 mine("In.", at(1, 8, 10), .delivered),
                 route,
                 theirs(sam, "", at(0, 8, 3), card: Self.cards[3]),
-                theirs(leo, "I'll be late, start without me", at(0, 8, 40), quote: Self.quote(route)),
+                theirs(leo, "I'll be late, start without me", at(0, 8, 40), quote: ChatQuote(of: route)),
                 mine("We always do", at(0, 8, 52), .delivered, reactions: [ChatReaction(emoji: "😂", count: 2, isMine: false)]),
             ],
             pinned: true

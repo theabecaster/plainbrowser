@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 
 /// Which addresses a card fetch may reach (docs/research/messages.md §6, "How a card is built",
@@ -36,4 +35,3 @@ public enum LinkFetchRules {
         return true
     }
 }
-#endif

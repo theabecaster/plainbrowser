@@ -1,0 +1,223 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import PerfSignposts
+import SwiftUI
+import UIKit
+
+/// A card tapped in a conversation: the post to open and where Back returns to.
+nonisolated public struct MessagesPost: Hashable, Sendable {
+    public var conversation: UUID
+    public var message: UUID
+    public var card: PostCard
+}
+
+/// Messages: the conversation list, with conversations pushed from it (edge-swipe back). The
+/// shell shows it as a full-screen paper surface on phones and as the side pane's section on
+/// wide screens (`messages-placement.md`), and runs the post zoom through the `post…` methods.
+public final class MessagesViewController: UIViewController, ConversationHost, ConversationListHost,
+    UIGestureRecognizerDelegate, UINavigationControllerDelegate {
+    public enum Style: Sendable {
+        /// Over the browser on a phone: the list has Done.
+        case fullScreen
+        /// The side pane's section: the pane has its own close.
+        case pane
+    }
+
+    /// Done on the list.
+    public var onDone: (() -> Void)?
+    /// A card was tapped.
+    public var onOpenPost: ((MessagesPost) -> Void)?
+    /// A link in a message, or "Open on <platform>".
+    public var onOpenLink: ((URL) -> Void)?
+    /// Add a Friend (the Passport's flow). Nil: the empty list has no button.
+    public var onAddFriend: (() -> Void)?
+    /// The requests row (the Passport's requests screen).
+    public var onShowRequests: (() -> Void)?
+
+    private let model: any MessagesUIModel
+    private let style: Style
+    private let navigation = UINavigationController()
+    private lazy var list = ConversationListViewController(model: model, host: self)
+
+    public init(model: any MessagesUIModel, style: Style) {
+        self.model = model
+        self.style = style
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    public override func viewDidLoad() {
+        super.viewDidLoad()
+        Paper.apply(to: view)
+        view.accessibilityIdentifier = "messages"
+        navigation.setNavigationBarHidden(true, animated: false)
+        navigation.setViewControllers([list], animated: false)
+        navigation.delegate = self
+        // The bar is hidden (the screens pin their own headers); the edge swipe back stays.
+        navigation.interactivePopGestureRecognizer?.delegate = self
+        addChild(navigation)
+        navigation.view.frame = view.bounds
+        navigation.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        navigation.view.backgroundColor = .clear
+        view.addSubview(navigation.view)
+        navigation.didMove(toParent: self)
+    }
+
+    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        navigation.viewControllers.count > 1
+    }
+
+    public func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
+        if viewController === list { Signposts.signposter.emitEvent(Signposts.messagesLeaveConversation) }
+    }
+
+    // MARK: Navigation
+
+    /// The conversation on screen, if one is.
+    public var openConversation: UUID? { conversation?.conversationID }
+
+    private var conversation: ConversationViewController? {
+        navigation.topViewController as? ConversationViewController
+    }
+
+    /// Shows a conversation: the one on screen stays, another replaces it.
+    public func open(_ id: UUID, animated: Bool) {
+        loadViewIfNeeded()
+        guard model.summary(id) != nil else { return }
+        if conversation?.conversationID == id { return }
+        let controller = ConversationViewController(conversation: id, model: model, host: self)
+        navigation.setViewControllers([list, controller], animated: animated && !Motion.prefersCrossfade)
+    }
+
+    /// Back to the list.
+    public func showList(animated: Bool) {
+        loadViewIfNeeded()
+        navigation.popToRootViewController(animated: animated && !Motion.prefersCrossfade)
+    }
+
+    /// The composer's field takes the keyboard (a notification's reply, the pane's focus).
+    public func focusComposer() {
+        conversation?.composer.textView.becomeFirstResponder()
+    }
+
+    /// New Message: the people picker.
+    public func showNewMessage() {
+        let picker = PeoplePickerView(model: model, onCancel: { [weak self] in self?.dismiss(animated: true) }) { [weak self] people, name in
+            guard let self else { return }
+            Signposts.signposter.emitEvent(Signposts.messagesNew, people.count > 1 ? "group" : "conversation")
+            self.dismiss(animated: true)
+            Task { [weak self] in
+                guard let self, let id = await self.model.startConversation(with: people, name: name) else { return }
+                self.open(id, animated: true)
+            }
+        }
+        presentSheet(picker, detents: [.large()])
+    }
+
+    /// The info sheet of the conversation on screen.
+    public func showInfo() {
+        guard let id = openConversation else { return }
+        let info = ChatInfoView(
+            model: model, conversation: id, onDone: { [weak self] in self?.dismiss(animated: true) },
+            onGone: { [weak self] in
+                self?.dismiss(animated: true)
+                self?.showList(animated: true)
+            }
+        )
+        presentSheet(info, detents: [.medium(), .large()])
+    }
+
+    private func presentSheet(_ content: some View, detents: [UISheetPresentationController.Detent]) {
+        let host = UIHostingController(rootView: NavigationStack { content })
+        host.view.backgroundColor = .clear
+        host.modalPresentationStyle = .pageSheet
+        if let sheet = host.sheetPresentationController {
+            sheet.detents = detents
+            sheet.prefersGrabberVisible = detents.count > 1
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = true
+        }
+        (presentedViewController ?? self).present(host, animated: true)
+    }
+
+    // MARK: ConversationListHost
+
+    func listOpen(_ conversation: UUID) { open(conversation, animated: true) }
+    func listNewMessage() { showNewMessage() }
+    func listDone() { onDone?() }
+    func listAddFriend() { onAddFriend?() }
+    func listShowRequests() { onShowRequests?() }
+    var listShowsDone: Bool { style == .fullScreen }
+    var listCanAddFriend: Bool { onAddFriend != nil }
+
+    // MARK: ConversationHost
+
+    func conversation(_ conversation: ConversationViewController, openPost message: ChatMessage) {
+        guard let card = message.card else { return }
+        onOpenPost?(MessagesPost(conversation: conversation.conversationID, message: message.id, card: card))
+    }
+
+    func conversation(_ conversation: ConversationViewController, openLink url: URL) {
+        onOpenLink?(url)
+    }
+
+    func conversationShowInfo(_ conversation: ConversationViewController) { showInfo() }
+
+    func conversationGoBack(_ conversation: ConversationViewController) {
+        showList(animated: true)
+    }
+
+    // MARK: The post zoom
+
+    /// Gets `message`'s card on screen, opening its conversation at it when another screen
+    /// shows. False when the conversation or the message is gone: the page then fades.
+    public func preparePost(conversation id: UUID, message: UUID, reveal: Bool) -> Bool {
+        loadViewIfNeeded()
+        guard model.summary(id) != nil else {
+            // The conversation is gone: Back lands on the list.
+            navigation.popToRootViewController(animated: false)
+            return false
+        }
+        if conversation?.conversationID != id {
+            let controller = ConversationViewController(conversation: id, model: model, host: self)
+            navigation.setViewControllers([list, controller], animated: false)
+        }
+        guard let conversation else { return false }
+        view.layoutIfNeeded()
+        conversation.loadViewIfNeeded()
+        conversation.view.layoutIfNeeded()
+        guard conversation.message(message) != nil else { return false }
+        if reveal { conversation.revealPost(message) }
+        return true
+    }
+
+    /// The card's picture (the whole card when it has none) in `target`; nil when not on screen.
+    public func postFrame(for message: UUID, in target: UIView) -> CGRect? {
+        conversation?.postFrame(for: message, in: target)
+    }
+
+    /// Hides the card's picture while the moving page stands in for it (nil shows every one).
+    public func setPostHidden(_ message: UUID?) {
+        conversation?.setPostPictureHidden(message)
+    }
+
+    /// The card's decoded picture: the moving page's stand-in until the page paints.
+    public func postPicture(for message: UUID) -> UIImage? {
+        conversation?.postPicture(for: message)
+    }
+
+    public func setPostLocked(_ locked: Bool) {
+        conversation?.setScrollLocked(locked)
+    }
+
+    /// First the surface the cards are on (it zooms with the card), then what fades.
+    public var postTransitionContent: [UIView] {
+        conversation?.postTransitionContent ?? [navigation.view]
+    }
+
+    public var postHost: UIView { conversation?.collectionView ?? view }
+    public var postCardWidth: CGFloat { conversation?.postCardWidth ?? view.bounds.width }
+}
+#endif

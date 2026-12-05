@@ -34,6 +34,8 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     public var isGroup: Bool
     /// The other person (a DM), or the members but the user (a group), for the avatar.
     public var people: [ChatPerson]
+    /// How many are in it, the user included.
+    public var memberCount: Int
     /// The last message as one line ("Sent a link" for a card with no text).
     public var preview: String
     public var date: Date
@@ -51,7 +53,8 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     public var draft: String?
 
     public init(
-        id: UUID, title: String, isGroup: Bool, people: [ChatPerson], preview: String, date: Date, unreadCount: Int = 0,
+        id: UUID, title: String, isGroup: Bool, people: [ChatPerson], memberCount: Int? = nil, preview: String, date: Date,
+        unreadCount: Int = 0,
         isMarkedUnread: Bool = false, mutedUntil: Date? = nil, isPinned: Bool = false, isWaitingToSend: Bool = false,
         hasFailed: Bool = false, draft: String? = nil
     ) {
@@ -59,6 +62,7 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
         self.title = title
         self.isGroup = isGroup
         self.people = people
+        self.memberCount = memberCount ?? people.count + 1
         self.preview = preview
         self.date = date
         self.unreadCount = unreadCount
@@ -79,7 +83,30 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
 
 /// Where the user's own message stands.
 nonisolated public enum ChatDelivery: String, Hashable, Sendable {
-    case sending, sent, delivered, read, failed
+    case sending
+    /// Held until the other side accepts the request.
+    case waitingForAccept
+    case sent, delivered, read, failed
+}
+
+/// What the data behind the interface can do. A control whose action is not there does not show
+/// (`docs/state-rules.md`: every control earns its place).
+nonisolated public struct ChatCapabilities: OptionSet, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+    /// New groups, members, Add People, Remove, Leave, a group's name.
+    public static let groups = ChatCapabilities(rawValue: 1 << 0)
+    public static let pin = ChatCapabilities(rawValue: 1 << 1)
+    public static let markUnread = ChatCapabilities(rawValue: 1 << 2)
+    public static let all: ChatCapabilities = [.groups, .pin, .markUnread]
+}
+
+/// An action that did not happen, for one quiet line in the conversation.
+nonisolated public enum ChatFailure: Hashable, Sendable {
+    /// The edit or unsend window closed.
+    case tooLate
+    case offline
+    case other
 }
 
 /// The message a reply quotes.
@@ -126,17 +153,30 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var text: String
     /// The shared post's card, built by the sender (`Messages.CardBuilder`).
     public var card: PostCard?
+    /// The card's picture on disk, when it is not in the card itself (`PostCard.imageData`).
+    /// Read and decoded off the main thread.
+    public var cardImageFile: URL?
+    /// A tiny blurred stand-in for the picture, shown until the picture is decoded.
+    public var cardThumb: Data?
     public var date: Date
     /// The user's own messages only.
     public var delivery: ChatDelivery?
     public var quote: ChatQuote?
     public var reactions: [ChatReaction]
     public var isEdited: Bool
+    /// Whether the edit and unsend windows are still open (the service's rules, already applied).
+    public var canEdit: Bool
+    public var canUnsend: Bool
 
     public init(
-        id: UUID, kind: Kind = .message, sender: ChatPerson, isOwn: Bool, text: String, card: PostCard? = nil, date: Date,
-        delivery: ChatDelivery? = nil, quote: ChatQuote? = nil, reactions: [ChatReaction] = [], isEdited: Bool = false
+        id: UUID, kind: Kind = .message, sender: ChatPerson, isOwn: Bool, text: String, card: PostCard? = nil,
+        cardImageFile: URL? = nil, cardThumb: Data? = nil, date: Date, delivery: ChatDelivery? = nil, quote: ChatQuote? = nil,
+        reactions: [ChatReaction] = [], isEdited: Bool = false, canEdit: Bool = false, canUnsend: Bool = false
     ) {
+        self.cardImageFile = cardImageFile
+        self.cardThumb = cardThumb
+        self.canEdit = canEdit
+        self.canUnsend = canUnsend
         self.id = id
         self.kind = kind
         self.sender = sender
@@ -200,6 +240,17 @@ public protocol MessagesUIModel: AnyObject {
     /// First messages and group adds waiting for an answer.
     var requestCount: Int { get }
     var connection: ChatConnection { get }
+    var capabilities: ChatCapabilities { get }
+    /// The last action that did not happen; the conversation says it once and clears it.
+    var failure: ChatFailure? { get }
+    func clearFailure()
+
+    /// A conversation came on screen or left it: while it shows, what arrives is read at once.
+    func setVisible(_ visible: Bool, conversation: UUID)
+    /// Older messages exist that `messages(in:)` does not hold yet.
+    func hasEarlier(in conversation: UUID) -> Bool
+    /// Reads one more page of older messages; returns when they are in `messages(in:)`.
+    func loadEarlier(in conversation: UUID) async
 
     /// The conversation's history, oldest first.
     func messages(in conversation: UUID) -> [ChatMessage]
@@ -218,9 +269,6 @@ public protocol MessagesUIModel: AnyObject {
     func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID)
     func edit(_ message: UUID, text: String, in conversation: UUID)
     func unsend(_ message: UUID, in conversation: UUID)
-    /// Whether the edit and unsend windows are still open for the user's own message.
-    func canEdit(_ message: ChatMessage) -> Bool
-    func canUnsend(_ message: ChatMessage) -> Bool
 
     func markRead(_ conversation: UUID)
     func markUnread(_ conversation: UUID)
@@ -228,8 +276,9 @@ public protocol MessagesUIModel: AnyObject {
     func setPinned(_ pinned: Bool, for conversation: UUID)
     func delete(_ conversation: UUID)
 
-    /// A DM with one person (the existing one when there is one) or a new group.
-    func startConversation(with people: [UUID], name: String?) -> UUID
+    /// A DM with one person (the existing one when there is one) or a new group. Nil when it
+    /// could not be made; `failure` says why.
+    func startConversation(with people: [UUID], name: String?) async -> UUID?
     func rename(_ conversation: UUID, to name: String)
     func add(_ people: [UUID], to conversation: UUID)
     func remove(_ person: UUID, from conversation: UUID)
@@ -238,6 +287,16 @@ public protocol MessagesUIModel: AnyObject {
     /// The card for a link in the composer: text first (`textReady`), the picture after. Nil when
     /// the address is no link Plain shows as a card.
     func card(for url: URL, textReady: @escaping @MainActor (PostCard) -> Void) async -> PostCard?
+}
+
+extension ChatQuote {
+    /// The quote of `message`, as a reply to it shows it.
+    public init(of message: ChatMessage) {
+        self.init(
+            messageID: message.id, author: message.isOwn ? MessagesWording.youName : message.sender.name,
+            text: message.text.isEmpty ? message.card.map { $0.platform == nil ? MessagesWording.webPost : $0.fallbackTitle } : message.text
+        )
+    }
 }
 
 extension MessagesUIModel {

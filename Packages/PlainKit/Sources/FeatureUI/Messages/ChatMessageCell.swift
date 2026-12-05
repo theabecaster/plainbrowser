@@ -1,0 +1,457 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import UIKit
+
+/// A person's or a group's round picture: the photo when there is one, else the initial on a soft
+/// wash of the brand's colors (the same wash for the same person everywhere), or the group glyph.
+final class ChatAvatarView: UIView {
+    private let imageView = UIImageView()
+    private let label = UILabel()
+    private let glyph = UIImageView()
+    private var shown: UUID?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        imageView.contentMode = .scaleAspectFill
+        label.textAlignment = .center
+        label.textColor = Palette.ink
+        label.adjustsFontSizeToFitWidth = true
+        glyph.contentMode = .center
+        glyph.tintColor = Palette.ink
+        for view in [label, glyph, imageView] { addSubview(view) }
+        isAccessibilityElement = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ person: ChatPerson) {
+        guard shown != person.id || imageView.image == nil && person.avatar != nil else { return }
+        shown = person.id
+        backgroundColor = MessagesDesign.avatarTint(for: person.id)
+        glyph.isHidden = true
+        label.isHidden = false
+        label.text = person.name.first.map { String($0).uppercased() } ?? "?"
+        imageView.image = nil
+        if let data = person.avatar {
+            let id = person.id
+            Task { [weak self] in
+                let image = await Task.detached { ChatPictures.decodeSmall(data, maxPixels: 192) }.value
+                guard let self, self.shown == id else { return }
+                self.imageView.image = image
+            }
+        }
+    }
+
+    func show(_ summary: ChatSummary) {
+        if !summary.isGroup, let person = summary.people.first { return show(person) }
+        shown = summary.id
+        backgroundColor = MessagesDesign.avatarTint(for: summary.id)
+        imageView.image = nil
+        label.isHidden = true
+        glyph.isHidden = false
+        glyph.image = UIImage(systemName: "person.2.fill")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.width / 2
+        for view in [label, glyph, imageView] { view.frame = bounds }
+        label.font = .systemFont(ofSize: bounds.width * 0.42, weight: .semibold)
+        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: bounds.width * 0.36, weight: .semibold)
+    }
+}
+
+/// A label with room around its text: the reaction pill.
+private final class PillLabel: UILabel {
+    override func drawText(in rect: CGRect) {
+        super.drawText(in: rect.insetBy(dx: 8, dy: 4))
+    }
+}
+
+/// One row of a conversation: a separator or a notice (one centered line), or a message with its
+/// card, bubble, quote, reactions and state. Every frame comes measured (`ChatRowLayout`), so
+/// showing a row is assigning frames and strings: no Auto Layout, no text measuring while
+/// scrolling.
+final class ChatMessageCell: UICollectionViewCell {
+    static let reuseID = "chat.message"
+
+    /// Everything that moves with a swipe (the times stay behind, at the trailing edge).
+    private let body = UIView()
+    private let lineLabel = UILabel()
+    private let nameLabel = UILabel()
+    private let avatar = ChatAvatarView()
+    private(set) lazy var cardView: MessageCardView = {
+        let view = MessageCardView()
+        body.insertSubview(view, at: 0)
+        return view
+    }()
+    private var hasCardView = false
+    let bubbleView = UIView()
+    private let textLabel = UILabel()
+    private let quoteRule = UIView()
+    private let quoteAuthor = UILabel()
+    private let quoteText = UILabel()
+    private let reactions = PillLabel()
+    private let footerLabel = UILabel()
+    private let timeLabel = UILabel()
+    private let replyGlyph = UIImageView(image: UIImage(systemName: "arrowshape.turn.up.left.circle.fill"))
+
+    private(set) var layout: ChatRowLayout?
+    private var picturedMessage: UUID?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.addSubview(timeLabel)
+        contentView.addSubview(replyGlyph)
+        contentView.addSubview(body)
+        bubbleView.layer.cornerCurve = .continuous
+        bubbleView.layer.borderColor = Palette.paperHairline.cgColor
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (cell: ChatMessageCell, _) in
+            let hairline = Palette.paperHairline.resolvedColor(with: cell.traitCollection).cgColor
+            cell.bubbleView.layer.borderColor = hairline
+            cell.reactions.layer.borderColor = hairline
+        }
+        lineLabel.textAlignment = .center
+        lineLabel.textColor = Palette.inkSecondary
+        lineLabel.numberOfLines = 0
+        nameLabel.textColor = Palette.inkSecondary
+        textLabel.numberOfLines = 0
+        quoteText.numberOfLines = 2
+        quoteRule.layer.cornerRadius = 1.5
+        reactions.textAlignment = .center
+        reactions.backgroundColor = Palette.paperCard
+        reactions.layer.borderWidth = 0.5
+        reactions.layer.borderColor = Palette.paperHairline.cgColor
+        reactions.clipsToBounds = true
+        timeLabel.textColor = Palette.inkSecondary
+        timeLabel.font = MessagesDesign.font(.caption2)
+        timeLabel.adjustsFontForContentSizeCategory = true
+        timeLabel.alpha = 0
+        replyGlyph.tintColor = Palette.inkSecondary
+        replyGlyph.contentMode = .center
+        replyGlyph.alpha = 0
+        for view in [lineLabel, nameLabel, avatar, bubbleView, quoteRule, quoteAuthor, quoteText, textLabel, reactions, footerLabel] {
+            body.addSubview(view)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        setSwipe(reply: 0, armed: false, times: 0)
+        bubbleView.alpha = 1
+        body.alpha = 1
+    }
+
+    /// The message this row shows, nil for a separator or a notice.
+    var message: ChatMessage? {
+        if case .bubble(_, let bubble) = layout?.row { bubble.message } else { nil }
+    }
+
+    func configure(_ layout: ChatRowLayout, fonts: ChatFonts, pictures: ChatPictures) {
+        self.layout = layout
+        let width = bounds.width
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        func placed(_ rect: CGRect) -> CGRect {
+            rtl ? CGRect(x: width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height) : rect
+        }
+        body.frame = CGRect(x: 0, y: 0, width: width, height: layout.height)
+
+        guard case .bubble(_, let bubble) = layout.row else {
+            for view in body.subviews where view !== lineLabel { view.isHidden = true }
+            lineLabel.isHidden = false
+            lineLabel.frame = layout.line
+            let isNotice = if case .notice = layout.row { true } else { false }
+            lineLabel.font = isNotice ? fonts.footer : fonts.separator
+            if case .separator(_, let text) = layout.row { lineLabel.text = text }
+            if case .notice(_, let text) = layout.row { lineLabel.text = text }
+            timeLabel.text = nil
+            isAccessibilityElement = true
+            accessibilityLabel = lineLabel.text
+            accessibilityTraits = isNotice ? .staticText : .header
+            accessibilityCustomActions = nil
+            return
+        }
+        let message = bubble.message
+        let own = message.isOwn
+        lineLabel.isHidden = true
+
+        nameLabel.isHidden = layout.name == nil
+        if let frame = layout.name {
+            nameLabel.frame = placed(frame)
+            nameLabel.font = fonts.name
+            nameLabel.text = message.sender.name
+            nameLabel.textAlignment = rtl ? .right : .left
+        }
+        avatar.isHidden = layout.avatar == nil
+        if let frame = layout.avatar {
+            avatar.frame = placed(frame)
+            avatar.show(message.sender)
+        }
+
+        if let frame = layout.card, let cardLayout = layout.cardLayout, let card = message.card {
+            hasCardView = true
+            cardView.isHidden = false
+            cardView.frame = placed(frame)
+            cardView.configure(card, layout: cardLayout, fonts: fonts)
+            showPicture(of: message, pictures: pictures)
+        } else if hasCardView {
+            cardView.isHidden = true
+            picturedMessage = nil
+        }
+
+        bubbleView.isHidden = layout.bubble == nil
+        if let frame = layout.bubble {
+            bubbleView.frame = placed(frame)
+            bubbleView.backgroundColor = own ? MessagesDesign.ownBubble : MessagesDesign.theirBubble
+            bubbleView.layer.borderWidth = own ? 0 : 0.5
+            bubbleView.layer.cornerRadius = min(MessagesDesign.bubbleRadius, frame.height / 2)
+        }
+        textLabel.isHidden = layout.text == nil
+        if let frame = layout.text {
+            textLabel.frame = placed(frame)
+            textLabel.attributedText = layout.attributedText
+            textLabel.textAlignment = layout.isEmojiOnly ? (own != rtl ? .right : .left) : .natural
+        }
+        let quote = message.quote
+        for view in [quoteRule, quoteAuthor, quoteText] { view.isHidden = layout.quote == nil || quote == nil }
+        if let frame = layout.quote, let quote {
+            let box = placed(frame)
+            let secondary = own ? MessagesDesign.ownTextSecondary : Palette.inkSecondary
+            quoteRule.backgroundColor = secondary
+            quoteRule.frame = CGRect(x: rtl ? box.maxX - 3 : box.minX, y: box.minY + 1, width: 3, height: box.height - 2)
+            let inner = CGRect(x: rtl ? box.minX : box.minX + 10, y: box.minY, width: box.width - 10, height: box.height)
+            quoteAuthor.frame = CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: layout.quoteAuthor.height)
+            quoteText.frame = CGRect(x: inner.minX, y: inner.minY + layout.quoteText.minY, width: inner.width, height: layout.quoteText.height)
+            quoteAuthor.font = fonts.quoteAuthor
+            quoteAuthor.textColor = own ? MessagesDesign.ownText : Palette.ink
+            quoteAuthor.text = quote.author
+            quoteText.font = quote.text == nil ? fonts.quote.italic : fonts.quote
+            quoteText.textColor = secondary
+            quoteText.text = quote.text ?? MessagesWording.originalGone
+        }
+
+        reactions.isHidden = layout.reactions == nil
+        if let frame = layout.reactions {
+            reactions.frame = placed(frame)
+            reactions.font = fonts.reaction
+            reactions.textColor = Palette.ink
+            reactions.text = layout.reactionText
+            reactions.layer.cornerRadius = frame.height / 2
+        }
+        footerLabel.isHidden = layout.footer == nil
+        if let frame = layout.footer {
+            footerLabel.frame = placed(frame)
+            footerLabel.textAlignment = own != rtl ? .right : .left
+            footerLabel.attributedText = Self.footer(layout.footerText ?? "", retries: layout.footerRetries, fonts: fonts)
+        }
+        // A message that did not leave is dimmed: it is not in the conversation yet.
+        let failed = bubble.status == .failed
+        bubbleView.alpha = failed ? 0.55 : 1
+        if hasCardView { cardView.alpha = failed ? 0.55 : 1 }
+
+        timeLabel.text = layout.time
+        timeLabel.sizeToFit()
+        let focus = layout.focus ?? layout.text ?? .zero
+        timeLabel.center = CGPoint(x: rtl ? -timeLabel.bounds.width / 2 - 4 : width + timeLabel.bounds.width / 2 + 4, y: focus.midY)
+        replyGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
+        replyGlyph.bounds = CGRect(x: 0, y: 0, width: 32, height: 32)
+        replyGlyph.center = CGPoint(x: rtl ? width - 24 : 24, y: focus.midY)
+
+        isAccessibilityElement = true
+        accessibilityTraits = message.card != nil ? .button : .staticText
+        var spoken: [String] = [own ? MessagesWording.youName : message.sender.name]
+        if let quote { spoken.append("\(MessagesWording.reply): \(quote.text ?? MessagesWording.originalGone)") }
+        if hasCardView, !cardView.isHidden, let label = cardView.accessibilityLabel { spoken.append(label) }
+        if let text = layout.attributedText?.string { spoken.append(text) }
+        if let reactionText = layout.reactionText { spoken.append(reactionText) }
+        spoken.append(layout.time ?? "")
+        if let footer = layout.footerText { spoken.append(footer) }
+        accessibilityLabel = spoken.filter { !$0.isEmpty }.joined(separator: ", ")
+        accessibilityIdentifier = own ? "chat.bubble.own" : "chat.bubble.theirs"
+    }
+
+    private static func footer(_ text: String, retries: Bool, fonts: ChatFonts) -> NSAttributedString {
+        let attributed = NSMutableAttributedString(string: text, attributes: [
+            .font: fonts.footer, .foregroundColor: retries ? MessagesDesign.failed : Palette.inkSecondary,
+        ])
+        if retries {
+            let range = (text as NSString).range(of: MessagesWording.retry, options: .backwards)
+            if range.location != NSNotFound {
+                attributed.addAttributes([.font: fonts.footerStrong, .foregroundColor: Palette.accentOnPaper], range: range)
+            }
+        }
+        return attributed
+    }
+
+    /// The card's picture: at once when it is decoded, else the blurred stand-in now and the
+    /// picture fading in when it is ready.
+    private func showPicture(of message: ChatMessage, pictures: ChatPictures) {
+        let id = message.id
+        if let image = pictures.cached(id) {
+            picturedMessage = id
+            return cardView.setPicture(image, fades: false)
+        }
+        // The same message again (a reconfigure): what shows stays until the decode answers.
+        if picturedMessage != id {
+            cardView.setPicture(message.cardThumb.flatMap { ChatPictures.decodeSmall($0) }, fades: false)
+        }
+        picturedMessage = id
+        guard ChatPictures.Source(message) != nil else { return }
+        pictures.load(message) { [weak self] image in
+            guard let self, self.picturedMessage == id, let image else { return }
+            self.cardView.setPicture(image, fades: true)
+        }
+    }
+
+    // MARK: Hit testing
+
+    /// What a touch at `point` (in the cell) is on.
+    enum Part { case card, bubble, quote, footer, link(URL), none }
+
+    func part(at point: CGPoint) -> Part {
+        guard let layout, case .bubble = layout.row else { return .none }
+        let inBody = convert(point, to: body)
+        if !footerLabel.isHidden, footerLabel.frame.insetBy(dx: -12, dy: -14).contains(inBody) { return .footer }
+        if hasCardView, !cardView.isHidden, cardView.frame.contains(inBody) { return .card }
+        if !quoteText.isHidden, quoteAuthor.frame.union(quoteText.frame).insetBy(dx: -10, dy: -6).contains(inBody) { return .quote }
+        if !textLabel.isHidden, textLabel.frame.insetBy(dx: -12, dy: -8).contains(inBody) {
+            if let url = link(at: body.convert(inBody, to: textLabel)) { return .link(url) }
+            return .bubble
+        }
+        return .none
+    }
+
+    /// The link under a point in the text, found with TextKit at the tap (never while scrolling).
+    private func link(at point: CGPoint) -> URL? {
+        guard let layout, !layout.links.isEmpty, let text = layout.attributedText else { return nil }
+        let storage = NSTextStorage(attributedString: text)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: textLabel.bounds.size)
+        container.lineFragmentPadding = 0
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        let glyph = manager.glyphIndex(for: point, in: container)
+        guard manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).insetBy(dx: -4, dy: -4).contains(point)
+        else { return nil }
+        let character = manager.characterIndexForGlyph(at: glyph)
+        return layout.links.first { NSLocationInRange(character, $0.range) }?.url
+    }
+
+    /// The view a menu lifts and a reply swipe is about: the card, else the bubble, else the text.
+    var focusView: UIView? {
+        guard let layout, case .bubble = layout.row else { return nil }
+        if hasCardView, !cardView.isHidden, layout.bubble == nil { return cardView }
+        if layout.bubble != nil { return bubbleView }
+        if hasCardView, !cardView.isHidden { return cardView }
+        return textLabel
+    }
+
+    // MARK: Swipes
+
+    /// - Parameters:
+    ///   - reply: how far the row has been pulled toward a reply, in points.
+    ///   - times: how far the conversation has been pulled to show its times.
+    func setSwipe(reply: CGFloat, armed: Bool, times: CGFloat) {
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let direction: CGFloat = rtl ? -1 : 1
+        let own = message?.isOwn ?? false
+        // The user's bubbles make room for the times; the others stay where they are.
+        let shift = reply * direction - (own ? times * direction : 0)
+        body.transform = shift == 0 ? .identity : CGAffineTransform(translationX: shift, y: 0)
+        timeLabel.transform = times == 0 ? .identity : CGAffineTransform(translationX: -times * direction, y: 0)
+        timeLabel.alpha = min(1, times / 24)
+        let arm = CGFloat(FixedChoices.messagesReplySwipeArm)
+        replyGlyph.alpha = message == nil ? 0 : min(1, max(0, (reply - 12) / (arm - 12)))
+        replyGlyph.tintColor = armed ? Palette.accentOnPaper : Palette.inkSecondary
+        let scale = armed ? 1.15 : 0.7 + 0.3 * min(1, reply / arm)
+        replyGlyph.transform = CGAffineTransform(scaleX: scale, y: scale)
+    }
+
+    /// A short pulse on the bubble a quote jumped to.
+    func flash() {
+        guard let view = focusView else { return }
+        UIView.animate(withDuration: 0.18, delay: 0, options: [.allowUserInteraction]) {
+            view.transform = CGAffineTransform(scaleX: 1.04, y: 1.04)
+        } completion: { _ in
+            UIView.animate(withDuration: 0.3, delay: 0, options: [.allowUserInteraction]) { view.transform = .identity }
+        }
+    }
+}
+
+/// The conversation's layout: one column of rows whose heights came measured. Finding the rows
+/// in a rectangle is a binary search, so a scroll over 1,000 rows costs the same as over 10.
+final class ChatCollectionLayout: UICollectionViewLayout {
+    private var tops: [CGFloat] = []
+    private var heights: [CGFloat] = []
+    private var total: CGFloat = 0
+    private var width: CGFloat = 0
+    /// Room under the last row.
+    static let bottomPadding: CGFloat = Spacing.s
+
+    func setHeights(_ heights: [CGFloat], width: CGFloat) {
+        self.heights = heights
+        self.width = width
+        tops = []
+        tops.reserveCapacity(heights.count)
+        var y: CGFloat = 0
+        for height in heights {
+            tops.append(y)
+            y += height
+        }
+        total = y + Self.bottomPadding
+        invalidateLayout()
+    }
+
+    var contentHeight: CGFloat { total }
+
+    func frame(at index: Int) -> CGRect? {
+        guard heights.indices.contains(index) else { return nil }
+        return CGRect(x: 0, y: tops[index], width: width, height: heights[index])
+    }
+
+    override var collectionViewContentSize: CGSize { CGSize(width: width, height: total) }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        guard !heights.isEmpty else { return [] }
+        // The first row whose bottom is past the rectangle's top.
+        var low = 0
+        var high = heights.count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if tops[mid] + heights[mid] < rect.minY { low = mid + 1 } else { high = mid }
+        }
+        var attributes: [UICollectionViewLayoutAttributes] = []
+        var index = low
+        while index < heights.count, tops[index] <= rect.maxY {
+            let item = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: index, section: 0))
+            item.frame = CGRect(x: 0, y: tops[index], width: width, height: heights[index])
+            attributes.append(item)
+            index += 1
+        }
+        return attributes
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard let frame = frame(at: indexPath.item) else { return nil }
+        let item = UICollectionViewLayoutAttributes(forCellWith: indexPath)
+        item.frame = frame
+        return item
+    }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool { false }
+
+    /// A new row arrives from just below its place, fading in: "it came from the composer".
+    override func initialLayoutAttributesForAppearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard let attributes = layoutAttributesForItem(at: itemIndexPath)?.copy() as? UICollectionViewLayoutAttributes else { return nil }
+        attributes.alpha = 0
+        if !Motion.prefersCrossfade { attributes.transform = CGAffineTransform(translationX: 0, y: 18) }
+        return attributes
+    }
+}
+#endif

@@ -1,4 +1,3 @@
-#if DEBUG
 import BrowserCore
 import Foundation
 import ImageIO
@@ -324,4 +323,3 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
         return Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
     }
 }
-#endif

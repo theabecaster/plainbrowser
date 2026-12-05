@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import FeatureUI
 import PerfSignposts
 import Reader
 import UIKit
@@ -9,13 +10,19 @@ import WebKit
 
 /// What the side pane shows next to the page (docs/plan.md, section 6, item 4).
 enum SidePaneSection: String, CaseIterable {
-    case reader, find, history
+    case reader, find, history, messages
+
+    /// The sections the pane offers: Messages only where it has an entry (`MessagesEntry`).
+    static var shown: [SidePaneSection] {
+        MessagesEntry.model == nil ? [.reader, .find, .history] : allCases
+    }
 
     var title: String {
         switch self {
         case .reader: String(localized: "Reader")
         case .find: String(localized: "Find")
         case .history: String(localized: "History")
+        case .messages: String(localized: "Messages")
         }
     }
 
@@ -24,6 +31,7 @@ enum SidePaneSection: String, CaseIterable {
         case .reader: "doc.plaintext"
         case .find: "text.magnifyingglass"
         case .history: "clock"
+        case .messages: "bubble.left.and.bubble.right"
         }
     }
 }
@@ -74,7 +82,7 @@ final class SidePaneController: UIViewController {
         Paper.apply(to: view)
         view.accessibilityIdentifier = "sidePane"
         view.clipsToBounds = true
-        for item in SidePaneSection.allCases {
+        for item in SidePaneSection.shown {
             let image = UIImage(systemName: item.symbol)
             image?.accessibilityLabel = item.title
             picker.insertSegment(with: image, at: picker.numberOfSegments, animated: false)
@@ -83,9 +91,9 @@ final class SidePaneController: UIViewController {
         picker.apportionsSegmentWidthsByContent = true
         picker.accessibilityIdentifier = "sidePane.picker"
         picker.addAction(UIAction { [weak self] _ in
-            guard let self, SidePaneSection.allCases.indices.contains(picker.selectedSegmentIndex) else { return }
+            guard let self, SidePaneSection.shown.indices.contains(picker.selectedSegmentIndex) else { return }
             applySegmentFaces()
-            browser?.showSidePaneSection(SidePaneSection.allCases[picker.selectedSegmentIndex])
+            browser?.showSidePaneSection(SidePaneSection.shown[picker.selectedSegmentIndex])
         }, for: .valueChanged)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitDisplayScale.self]) {
             (pane: SidePaneController, _) in pane.applySegmentFaces()
@@ -259,7 +267,7 @@ final class SidePaneController: UIViewController {
     /// symbol alone, so the picker stays one short row (clarity audit 26: three bare symbols left
     /// people guessing which was which). VoiceOver hears every segment's name.
     private func applySegmentFaces() {
-        for (index, item) in SidePaneSection.allCases.enumerated() {
+        for (index, item) in SidePaneSection.shown.enumerated() {
             let image = index == picker.selectedSegmentIndex
                 ? Self.labelledSymbol(item, traits: traitCollection) : UIImage(systemName: item.symbol)
             image?.accessibilityLabel = item.title
@@ -292,7 +300,7 @@ final class SidePaneController: UIViewController {
     /// Shows `section`, building it the first time.
     func show(_ section: SidePaneSection) {
         loadViewIfNeeded()
-        picker.selectedSegmentIndex = SidePaneSection.allCases.firstIndex(of: section) ?? 0
+        picker.selectedSegmentIndex = SidePaneSection.shown.firstIndex(of: section) ?? 0
         applySegmentFaces()
         let previous = sections[self.section]
         self.section = section
@@ -350,7 +358,13 @@ final class SidePaneController: UIViewController {
         case .reader: SidePaneReader(browser: browser)
         case .find: SidePaneFind(browser: browser)
         case .history: SidePaneHistory(browser: browser)
+        case .messages: SidePaneMessages(browser: browser)
         }
+    }
+
+    /// Messages in the pane, once its section has been shown.
+    var messages: MessagesViewController? {
+        (sections[.messages] as? SidePaneMessages)?.messages
     }
 }
 

@@ -145,8 +145,8 @@ one pluck a bar, then nothing, after the HIG's "a haptic ... can become tiresome
 owner judged the fading feel as the music leaving, and the glyph turns it off for anyone who
 tires of it.
 
-One pattern covers 40 s (`introHapticsPatternLength`). A lead before each loop's first beat (at
-most 30 s, `introHapticsRefresh`), a fresh pattern from now replaces it, as any other decision
+One pattern covers 50 s (`introHapticsPatternLength`, more than the 40 s loop). A lead before each loop's first beat (at
+most 45 s, `introHapticsRefresh`), a fresh pattern from now replaces it, as any other decision
 does (§4.3): it starts a lead from now, carries the touches already handed over, and so keeps
 the spacing and the duty across the swap. A newer decision (a slide change, a figure) makes its
 own refresh; an older one's does nothing.

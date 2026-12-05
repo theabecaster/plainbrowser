@@ -663,6 +663,28 @@ final class IntroCaptureTests: XCTestCase {
         }
     }
 
+    /// Settings > About > Intro Music: the music's credits as rows (never captured before).
+    func testCaptureAboutCredits() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore"]
+        app.launch()
+        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 8))
+        openSettings(app)
+        let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About'")).firstMatch
+        XCTAssertTrue(about.waitForExistence(timeout: 3))
+        scrollIntoView(about, in: app)
+        about.tap()
+        let credits = app.buttons["Intro Music"]
+        XCTAssertTrue(credits.waitForExistence(timeout: 3), "no Intro Music in About")
+        credits.tap()
+        pause(1.0)
+        shot("11-about-credits", app)
+        app.swipeUp(velocity: .slow)
+        pause(0.8)
+        shot("11b-about-credits-end", app)
+    }
+
     /// The haptic music's glyph beside Skip, on and off, for the device matrix (iPads show none).
     func testCaptureHapticMusicGlyph() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")

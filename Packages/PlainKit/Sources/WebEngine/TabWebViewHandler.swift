@@ -82,6 +82,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         // Desktop or mobile, decided now for this page. It becomes the tab's when the page commits;
         // a later fold switches it only through `WebViewPool+ContentMode`.
+        tab.navigationCount &+= 1
         let slot = pool.slot(for: tab)
         slot?.pendingNavigationIsFormSubmission =
             action.request.httpMethod == "POST" || action.navigationType == .formResubmitted

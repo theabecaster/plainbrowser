@@ -485,6 +485,10 @@ Differences from the plan:
   and the link goes to the window the user is in.
 - **A finger coming down** ends the redirect window (not only a finished tap), and a check that
   has not reached iOS when its window ends opens nothing.
+- **`intent:` and Plain's own links need a real tap**, also with VoiceOver running (their
+  fallback replaces the page, so an unverified activation does nothing).
+- **Logged, not fixed (review round 2, polish):** a check waiting for a scene that never
+  becomes active keeps its observers until the scene activates or disconnects.
 - **One tap, one direct open.** A real tap is spent when it opens a mail, message or call link,
   which closes the "script click within a second of a tap" hole for repeats.
 - **`-PlainAppLinkAnswer never`** (Debug) makes the check silent, to test the 3 s fallback.

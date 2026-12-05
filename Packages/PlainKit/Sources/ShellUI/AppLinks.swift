@@ -143,7 +143,11 @@ public final class AppLinkCenter {
             self.run(self.queue.timeOut(id))
         }
         Task {
-            let opened = await self.check(url, source: LinkSource.otherApp.signpostName, in: scene, isLate: { self.arrivals[id]?.isLate == true })
+            let opened = await self.check(
+                url, source: LinkSource.otherApp.signpostName, in: scene, isLate: { self.arrivals[id]?.isLate == true },
+                // Shown unloaded and then stopped, replaced or closed by the user: no app opens.
+                isWanted: { self.arrivals[id].map { !$0.isLate || $0.tab?.isHeldForApp == true } ?? false }
+            )
             self.run(self.queue.answer(id, opened: opened))
             // An app took it: nothing more to do for it. A link no app took stays until its
             // tab is made (it may still be waiting behind an earlier link).
@@ -178,10 +182,14 @@ public final class AppLinkCenter {
         }
     }
 
-    /// The window the link came to, or the one the user is in when that window closed meanwhile.
+    /// The window the link came to, or the one the user is in when that window closed meanwhile
+    /// (a closed scene keeps its views, so the scene itself is asked). Nil with no window left:
+    /// the link is dropped, as a link to an app with no scene is.
     private func browser(for arrival: Arrival) -> BrowserViewController? {
-        if let browser = arrival.browser, browser.viewIfLoaded?.window != nil { return browser }
-        return activeBrowser
+        [arrival.browser, activeBrowser].compactMap { $0 }.first { browser in
+            guard let scene = browser.viewIfLoaded?.window?.windowScene else { return false }
+            return scene.activationState != .unattached
+        }
     }
 
     // MARK: The tab before

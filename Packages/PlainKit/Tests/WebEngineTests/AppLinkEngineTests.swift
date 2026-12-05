@@ -155,14 +155,24 @@ import WebKit
         #expect(harness.host.tabsTakenByApps.isEmpty)
     }
 
-    @Test func aLoadFromPlainCountsAsTheUsersNavigation() async throws {
+    @Test func everyNavigationInTheTabCounts() async throws {
         let (harness, tab) = try await makeHarness()
         defer { harness.cleanUp() }
-        let before = tab.userNavigations
         try await harness.load("/a", in: tab)
-        #expect(tab.userNavigations == before + 1)
-        tab.reload()
-        #expect(tab.userNavigations == before + 1)
+        let before = tab.navigationCount
+        // A link in the page (a script's click here; a tap is the same navigation).
+        _ = try await harness.evaluate("document.getElementById('next').click(); 0", in: tab)
+        try await harness.waitForLoad(of: harness.server.url("/b"), in: tab)
+        #expect(tab.navigationCount > before)
+    }
+
+    @Test func aTouchDropsAHeldTabsWait() async throws {
+        let (harness, tab) = try await makeHarness()
+        defer { harness.cleanUp() }
+        tab.holdForApp(harness.server.url("/a"))
+        harness.pool.slot(for: tab)?.appLinks.recognizer?.onTouch?()
+        #expect(!tab.isHeldForApp)
+        #expect(tab.resolveAppHold(opened: true) == .dropped)
     }
 
     @Test func closingTheTabWhileAHopWaitsAnswersWebKit() async throws {

@@ -127,10 +127,10 @@ extension WebViewPool {
     func installTapWatch(on slot: Slot) {
         let recognizer = RealTapRecognizer()
         // Any touch on the page (a tap, a scroll, a pinch, a long press) ends the redirect
-        // window as the finger comes down: the tab is the user's now.
+        // window, and a held arrival's wait, as the finger comes down: the tab is the user's now.
         recognizer.onTouch = { [weak self, weak slot] in
             guard let self, let slot else { return }
-            self.endAppLinkWindow(slot)
+            if let tab = slot.tab { self.endAppLinkWait(of: tab) } else { self.endAppLinkWindow(slot) }
         }
         recognizer.onTap = { [weak slot] in slot?.appLinks.lastTap = .now }
         slot.webView.addGestureRecognizer(recognizer)
@@ -189,7 +189,7 @@ extension WebViewPool {
     /// The user started a navigation in `tab` (a load from Plain, Back, Forward, a real tap on a
     /// link): the page may ask about an app again, and nothing waits on an app check any more.
     func userNavigated(in tab: Tab) {
-        tab.userNavigations &+= 1
+        tab.navigationCount &+= 1
         slot(for: tab)?.appLinks.promptGate.userNavigated()
         endAppLinkWait(of: tab)
     }

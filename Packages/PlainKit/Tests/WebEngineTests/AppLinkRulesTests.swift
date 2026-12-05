@@ -72,6 +72,7 @@ import Testing
         let intent = "intent://x/#Intent;S.browser_fallback_url=https%3A%2F%2Fa.example%2F;end"
         #expect(action(intent, .real, true) == .load(url("https://a.example/")))
         #expect(action(intent, .none, true) == .ignore)
+        #expect(action(intent, .assisted, true) == .ignore)
         #expect(action("intent://x/#Intent;scheme=app;end", .real, true) == .ignore)
         // Plain's own links: only from a real tap.
         #expect(action("plainbrowser://tabs", .real, true) == .own)

@@ -155,9 +155,11 @@ extension BrowserViewController {
         // A post frame's tab may move on while iOS is asked (an address typed, Back): the link
         // then loads nothing over what the user chose.
         let frameTab: Tab? = if case .frameExit(let id) = source { session.tabs.existingTab(id) } else { nil }
-        let navigations = frameTab?.userNavigations
+        let navigations = frameTab?.navigationCount
+        // Asked again just before iOS is: a frame that navigated meanwhile opens no app either.
+        let isWanted = { [weak frameTab] in frameTab?.navigationCount == navigations }
         if AppLinkRules.shouldCheck(source: source, url: url, searchEngine: data.searchEngine),
-           await AppLinkCenter.shared.check(url, source: source.signpostName, in: view.window?.windowScene) {
+           await AppLinkCenter.shared.check(url, source: source.signpostName, in: view.window?.windowScene, isWanted: isWanted) {
             return .app
         }
         switch source {
@@ -165,7 +167,7 @@ extension BrowserViewController {
             tabsUI.toast.show(Self.noAppOpenedLinkMessage, haptic: .nothingThere)
             return .nothing
         case .frameExit(let id):
-            guard session.tabs.entry(id) != nil, let tab = frameTab, tab.userNavigations == navigations else { return .nothing }
+            guard session.tabs.entry(id) != nil, let tab = frameTab, tab.navigationCount == navigations else { return .nothing }
             tab.loadFromOutside(url, closesTabOnHandoff: false)
             return .tab(tab)
         case .chat, .comments, .otherApp, .system:

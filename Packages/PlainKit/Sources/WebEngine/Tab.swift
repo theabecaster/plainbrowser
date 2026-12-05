@@ -167,9 +167,10 @@ public final class Tab: Identifiable {
     /// The link this tab shows as its address, loading nothing, until a late app check answers
     /// (`holdForApp`).
     @ObservationIgnored var appLinkHold: URL?
-    /// Counts the navigations the user started in this tab (a load from Plain, Back, Forward), so
-    /// work that waited on something can tell the tab moved on meanwhile.
-    @ObservationIgnored public internal(set) var userNavigations = 0
+    /// Counts the navigations started in this tab: a load from Plain, Back, Forward, and every
+    /// main-frame page navigation (a tapped link, a script's, a redirect). Work that waited on
+    /// something compares it to tell the tab moved on meanwhile.
+    @ObservationIgnored public internal(set) var navigationCount = 0
     /// `restoration` holds only the address: the full state (history, scroll, sessionStorage) is
     /// in the tab's saved file, read off the main thread when the tab first gets a web view.
     @ObservationIgnored var readsSavedState = false

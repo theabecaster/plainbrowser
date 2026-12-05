@@ -91,7 +91,7 @@ nonisolated enum NavigationRules {
     static func externalAction(for url: URL, tapped: Bool, realTap: Bool, isMainFrame: Bool) -> ExternalAction {
         switch externalScheme(of: url) {
         case .intent:
-            guard tapped, let fallback = intentFallback(url) else { return .ignore }
+            guard realTap, let fallback = intentFallback(url) else { return .ignore }
             return .load(fallback)
         case .own:
             return realTap ? .own : .ignore

@@ -1,0 +1,214 @@
+import Foundation
+import MessagesCore
+
+/// A non-2xx answer (docs/messages-api.md §3 "Errors", docs/messages-auth.md §10), or no answer.
+enum APIError: Error, Sendable {
+    /// No answer: no network, a timeout, a dropped connection. Nothing is known about the effect.
+    case transport
+    case http(status: Int, code: String, body: Data, retryAfter: TimeInterval?)
+
+    var code: String? { if case .http(_, let code, _, _) = self { code } else { nil } }
+    var status: Int? { if case .http(let status, _, _, _) = self { status } else { nil } }
+
+    /// The typed error body, for the codes that carry state (api §14 "Detail members").
+    var wire: Wire.ErrorBody? {
+        guard case .http(_, _, let body, _) = self else { return nil }
+        return try? Wire.decode(Wire.ErrorBody.self, from: body)
+    }
+
+    /// A 5xx or no answer: retry the identical request (api §14 "Reseal rule").
+    var isUnknownOutcome: Bool {
+        switch self {
+        case .transport: true
+        case .http(let status, _, _, _): status >= 500
+        }
+    }
+
+    /// What the UI is told.
+    var public_: MessagesError {
+        switch self {
+        case .transport: return .offline
+        case .http(let status, let code, _, let retryAfter):
+            switch code {
+            case "session_invalid": return .notSignedIn
+            case "not_found", "no_account": return .notFound
+            case "forbidden", "not_allowed", "not_member": return .notAllowed
+            case "rate_limited", "quota": return .rateLimited(retryAfter: retryAfter ?? 60)
+            case "upgrade_required": return .updateRequired
+            case "account_banned": return .banned
+            case "invite_required": return .inviteRequired
+            case "invite_invalid": return .inviteInvalid
+            case "reauth_required": return .reauthRequired
+            default: return status >= 500 ? .offline : .server(code: code)
+            }
+        }
+    }
+}
+
+/// The typed client of the wire contract. It holds no state but the token it is given; every
+/// method is one request.
+struct MessagesAPI: Sendable {
+    let baseURL: URL
+    let clientHeader: String
+    let transport: any MessagesTransport
+
+    private struct ErrorHead: Decodable {
+        let error: String
+        let retry_after_s: Double?
+    }
+
+    struct Empty: Codable, Sendable {}
+
+    func request(_ method: String, _ path: String, token: String?, body: Data? = nil, idempotencyKey: String? = nil) -> URLRequest {
+        // `path` starts with "/v1" and may carry a query.
+        var request = URLRequest(url: URL(string: baseURL.absoluteString + path)!)
+        request.httpMethod = method
+        request.setValue(clientHeader, forHTTPHeaderField: "Plain-Client")
+        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        if let idempotencyKey { request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key") }
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        return request
+    }
+
+    static func error(status: Int, data: Data, response: HTTPURLResponse) -> APIError {
+        let head = try? JSONDecoder().decode(ErrorHead.self, from: data)
+        let retry = head?.retry_after_s ?? response.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
+        return .http(status: status, code: head?.error ?? "http_\(status)", body: data, retryAfter: retry)
+    }
+
+    /// Sends and returns the 2xx body, or throws `APIError`.
+    @discardableResult
+    func send(_ request: URLRequest) async throws(APIError) -> (Data, Int) {
+        let data: Data, response: HTTPURLResponse
+        do { (data, response) = try await transport.data(for: request) } catch { throw .transport }
+        guard (200..<300).contains(response.statusCode) else {
+            throw Self.error(status: response.statusCode, data: data, response: response)
+        }
+        return (data, response.statusCode)
+    }
+
+    func call<Response: Decodable>(
+        _ method: String, _ path: String, token: String?, body: (any Encodable)? = nil, idempotencyKey: String? = nil,
+        as type: Response.Type = Response.self
+    ) async throws(APIError) -> Response {
+        let encoded: Data?
+        if let body {
+            guard let data = try? Wire.encode(body) else { throw .http(status: 0, code: "encode", body: Data(), retryAfter: nil) }
+            encoded = data
+        } else {
+            encoded = nil
+        }
+        let (data, _) = try await send(request(method, path, token: token, body: encoded, idempotencyKey: idempotencyKey))
+        if Response.self == Empty.self { return Empty() as! Response }
+        do { return try Wire.decode(Response.self, from: data) } catch {
+            throw .http(status: 0, code: "decode", body: data, retryAfter: nil)
+        }
+    }
+
+    func run(_ method: String, _ path: String, token: String?, body: (any Encodable)? = nil, idempotencyKey: String? = nil) async throws(APIError) {
+        _ = try await call(method, path, token: token, body: body, idempotencyKey: idempotencyKey, as: Empty.self)
+    }
+}
+
+// MARK: Auth bodies (docs/messages-auth.md §9)
+
+enum AuthWire {
+    struct Account: Codable, Sendable {
+        let id: ID16
+        let handle: String?
+        let member_number: Int
+        let created_at: UInt64
+        let state: String
+    }
+
+    struct SignedIn: Codable, Sendable {
+        let session_token: String
+        let session_expires_at: UInt64
+        let created: Bool
+        let account: Account
+    }
+
+    struct AccountResponse: Codable, Sendable { let account: Account }
+    struct Nonce: Codable, Sendable { let nonce: String }
+    struct Purpose: Codable, Sendable { let purpose: String }
+
+    struct Apple: Codable, Sendable {
+        let purpose: String
+        let nonce: String
+        let identity_token: String
+        let authorization_code: String
+        let allow_create: Bool
+    }
+
+    struct Signup: Codable, Sendable {
+        let signup_ticket: String
+        let invite_code: String
+    }
+
+    struct Ticket: Codable, Sendable { let signup_ticket: String? }
+    struct Dev: Codable, Sendable {
+        let secret: String
+        let name: String
+    }
+
+    struct Handle: Codable, Sendable { let handle: String }
+    struct HandleCheck: Codable, Sendable {
+        let status: String
+        let reason: String?
+    }
+
+    struct PasskeyBegin: Codable, Sendable {
+        let challenge_id: String
+        let challenge: Wire.B64
+        let rp_id: String
+        let allow_credentials: [Wire.B64]?
+        let user_id: Wire.B64?
+        let user_name: String?
+        let exclude_credentials: [Wire.B64]?
+    }
+
+    struct PasskeyRegisterBeginRequest: Codable, Sendable {
+        let purpose: String
+        let invite_code: String?
+    }
+
+    struct PasskeySignInFinish: Codable, Sendable {
+        let challenge_id: String
+        let credential_id: Wire.B64
+        let client_data_json: Wire.B64
+        let authenticator_data: Wire.B64
+        let signature: Wire.B64
+        let user_handle: Wire.B64?
+    }
+
+    struct PasskeyRegisterFinish: Codable, Sendable {
+        let challenge_id: String
+        let credential_id: Wire.B64
+        let client_data_json: Wire.B64
+        let attestation_object: Wire.B64
+    }
+
+    struct Status: Codable, Sendable {
+        let state: String?
+        let rule: Int?
+    }
+
+    struct InviteCode: Codable, Sendable { let code: String }
+    struct InvitePreview: Codable, Sendable {
+        let state: String
+        let inviter_handle: String?
+    }
+
+    struct Invite: Codable, Sendable {
+        let id: String
+        let code: String?
+        let url: String?
+        let expires_at: UInt64
+        let state: String?
+    }
+
+    struct Invites: Codable, Sendable { let invites: [Invite] }
+}

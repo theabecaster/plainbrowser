@@ -411,7 +411,7 @@ actor PreviewBackend: MessagesBackend {
 
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String]
+        contextMessageIDs: [String], seenThroughSeq: Int64?
     ) throws -> Bool {
         guard let c = byID[conversationID], chosenMessageIDs.allSatisfy({ id in c.messages.contains { $0.id == id } }) else {
             throw MessagesError.notFound
@@ -423,9 +423,9 @@ actor PreviewBackend: MessagesBackend {
     func setReadReceipts(_ on: Bool) { receipts = on }
     func banRule() -> Int? { nil }
 
-    func messages(conversationID: String, limit: Int) -> (items: [MessageItem], hasEarlier: Bool) {
+    func messages(conversationID: String, limit: Int) -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {
         let all = byID[conversationID]?.messages ?? []
-        return (Array(all.suffix(limit)), all.count > limit)
+        return (Array(all.suffix(limit)), all.count > limit, Int64(all.count))
     }
 
     func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) {

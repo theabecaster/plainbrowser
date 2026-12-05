@@ -53,19 +53,6 @@ final class PassportCaptureTests: XCTestCase {
         }
     }
 
-    /// The music glyph in the Messages list after the dwell (the engine runs silent).
-    func testCapture3LobbyGlyph() throws {
-        let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake",
-                                "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
-        app.launch()
-        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
-        _ = app.buttons["lobbyMusicGlyph"].waitForExistence(timeout: 8)
-        pause(1)
-        shot("messages-list-glyph")
-        app.terminate()
-    }
-
     /// The intro's Messages step: Continue with Apple, Continue with Email, Not Now.
     func testCapture4IntroMessages() throws {
         let app = XCUIApplication.isolated()

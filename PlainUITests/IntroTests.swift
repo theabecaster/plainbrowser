@@ -173,6 +173,110 @@ final class IntroTests: XCTestCase {
         XCTAssertFalse(log.contains("clip:ending"), "an ending chord on Skip: \(log)")
     }
 
+    // MARK: Haptic music (docs/research/intro-haptics.md)
+
+    /// `-PlainIntroHaptics fake`: the whole haptic companion with a recorder in place of the
+    /// Taptic Engine (the simulator has none), following the silent soundtrack's clock.
+    private static let hapticMusic = ["-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake"]
+
+    /// The glyph sits immediately before Skip, says what it is and its state, turns the haptic
+    /// music off and on, keeps its place and its state across steps, and the music follows the
+    /// steps to the end.
+    func testHapticMusicGlyph() throws {
+        let app = launch(Self.hapticMusic)
+        let glyph = app.descendants(matching: .any)["introHapticsToggle"].firstMatch
+        let skip = app.buttons["introSkip"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 8), "the intro did not show")
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "no Taptic Engine on an iPad: no glyph (testNoHapticMusicGlyphWithoutATapticEngine)")
+        XCTAssertTrue(glyph.waitForExistence(timeout: 3), "no haptic music glyph: \(soundtrackLog(app))")
+        XCTAssertEqual(glyph.label, "Haptic Music")
+        XCTAssertEqual(glyph.value as? String, "On", "on by default")
+        // In Skip's row, immediately before it, a full 44 pt target.
+        XCTAssertEqual(glyph.frame.midY, skip.frame.midY, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(glyph.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(glyph.frame.height, 44)
+        XCTAssertLessThanOrEqual(glyph.frame.maxX, skip.frame.minX + 1)
+        XCTAssertLessThan(skip.frame.minX - glyph.frame.maxX, 12, "the glyph is not beside Skip")
+        let place = glyph.frame
+        let skipPlace = skip.frame
+
+        // The engine started with the music and the first step's scene is felt.
+        waitForSoundtrack(app, "haptics:engine")
+        waitForSoundtrack(app, "haptics:scene:promise:")
+
+        glyph.tap()
+        XCTAssertEqual(glyph.value as? String, "Off")
+        waitForSoundtrack(app, "haptics:stop")
+        // Off stays off on the next step, in the same place; Skip did not move either.
+        tapNext(app, step: "promise")
+        XCTAssertTrue(app.otherElements["intro.inside"].waitForExistence(timeout: 5) || app.buttons["introNext"].waitForExistence(timeout: 2))
+        XCTAssertTrue(glyph.waitForExistence(timeout: 3))
+        XCTAssertEqual(glyph.value as? String, "Off")
+        XCTAssertEqual(glyph.frame.minX, place.minX, accuracy: 1)
+        XCTAssertEqual(skip.frame.minX, skipPlace.minX, accuracy: 1)
+        XCTAssertFalse(soundtrackLog(app).contains("haptics:scene:inside"), "felt while off: \(soundtrackLog(app))")
+
+        // Ten quick taps end where an even count must: off. One more: on, and the scene is felt.
+        for _ in 0..<10 { glyph.tap() }
+        XCTAssertEqual(glyph.value as? String, "Off")
+        glyph.tap()
+        XCTAssertEqual(glyph.value as? String, "On")
+        waitForSoundtrack(app, "haptics:scene:inside:")
+
+        // A step change's figure is felt with its scene, and Let's Go ends on one pluck.
+        tapNext(app, step: "inside")
+        waitForSoundtrack(app, "haptics:scene:icon:")
+        tapNext(app, step: "icon")
+        let go = app.buttons["introLetsGo"]
+        XCTAssertTrue(go.waitForExistence(timeout: 5))
+        go.tap()
+        assertSearchFieldFocused(app)
+        waitForSoundtrack(app, "haptics:ending:ending:1")
+        waitForSoundtrack(app, "haptics:release")
+        let log = soundtrackLog(app)
+        print("HAPTIC MUSIC LOG: \(log)")
+        // One engine for the whole intro, released well before the music's own ring-out ends.
+        XCTAssertEqual(log.components(separatedBy: "haptics:engine").count - 1, 1, log)
+        let release = try XCTUnwrap(log.range(of: "haptics:release", options: .backwards))
+        XCTAssertFalse(log[..<release.lowerBound].contains("stopped:ended"), "the engine outlived the music: \(log)")
+        XCTAssertFalse(log[release.upperBound...].contains("haptics:"), "something after the release: \(log)")
+    }
+
+    /// One remembered choice: off on the intro is off on the next launch's intro.
+    func testHapticMusicChoiceIsRemembered() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "no Taptic Engine on an iPad: no glyph")
+        let app = launch(Self.hapticMusic + ["-PlainTestStore", "-PlainResetStore"])
+        let glyph = app.descendants(matching: .any)["introHapticsToggle"].firstMatch
+        XCTAssertTrue(glyph.waitForExistence(timeout: 10), "no haptic music glyph")
+        XCTAssertEqual(glyph.value as? String, "On")
+        glyph.tap()
+        XCTAssertEqual(glyph.value as? String, "Off")
+        app.terminate()
+
+        let again = XCUIApplication.isolated()
+        again.launchArguments += ["-PlainTestStore", "-PlainShowIntro", "-PlainAlternateIcons", "on"] + Self.hapticMusic
+        again.launch()
+        let remembered = again.descendants(matching: .any)["introHapticsToggle"].firstMatch
+        XCTAssertTrue(remembered.waitForExistence(timeout: 10), "no haptic music glyph after the relaunch")
+        XCTAssertEqual(remembered.value as? String, "Off")
+        // Off from the start: the engine never started.
+        waitForSoundtrack(again, "scene:promise")
+        XCTAssertFalse(soundtrackLog(again).contains("haptics:engine"), soundtrackLog(again))
+        // Skip with it off ends cleanly.
+        again.buttons["introSkip"].tap()
+        assertSearchFieldFocused(again)
+    }
+
+    /// Where the haptic music cannot play (no Taptic Engine: the simulator, every iPad), there
+    /// is no glyph and Skip stands alone.
+    func testNoHapticMusicGlyphWithoutATapticEngine() {
+        let app = launch(["-PlainSoundtrack", "silent"])
+        XCTAssertTrue(app.buttons["introSkip"].waitForExistence(timeout: 8), "the intro did not show")
+        waitForSoundtrack(app, "scene:promise")
+        XCTAssertFalse(app.descendants(matching: .any)["introHapticsToggle"].firstMatch.exists)
+        XCTAssertFalse(soundtrackLog(app).contains("haptics:"), soundtrackLog(app))
+    }
+
     /// Isolated runs make no soundtrack unless they ask: no engine, no log.
     func testNoSoundtrackInOrdinaryTestRuns() {
         let app = launch()
@@ -423,6 +527,29 @@ final class IntroCaptureTests: XCTestCase {
         shot("8-dissolve", app)
         pause(1.5)
         shot("9-search", app)
+    }
+
+    /// The haptic music's glyph beside Skip, on and off, for the device matrix (iPads show none).
+    func testCaptureHapticMusicGlyph() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = XCUIApplication.isolated()
+        // The haptic companion with a recorder in place of the Taptic Engine, on the silent
+        // soundtrack's clock: the glyph shows as on a real phone.
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainAlternateIcons", "on", "-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake"]
+        app.launch()
+        let next = app.buttons["introNext"]
+        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        pause(1.8)
+        shot("h1-promise-on", app)
+        let glyph = app.descendants(matching: .any)["introHapticsToggle"].firstMatch
+        if glyph.exists {
+            glyph.tap()
+            pause(0.6)
+            shot("h2-promise-off", app)
+        }
+        next.tap()
+        pause(2.2)
+        shot("h3-inside", app)
     }
 
     /// The Browse for Me step in one availability state, for the device matrix:

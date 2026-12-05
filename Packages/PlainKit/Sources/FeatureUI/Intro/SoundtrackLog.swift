@@ -38,6 +38,13 @@ public enum SoundtrackLog {
                 record("\(audibility == .playing ? "memPlaying" : "memOff"):\(footprintMB)")
             }
         }
+        // `-PlainIntroHaptics fake`: what the haptic companion handed to its recorder.
+        // `live-log` (the device proofs): what the real engine was asked and what it answered.
+        switch HapticCompanion.launchMode(arguments: ProcessInfo.processInfo.arguments) {
+        case .fake: HapticCompanion.shared.onLog = { record($0) }
+        case .liveLog: HapticCompanion.shared.onLog = { record("haptics:" + $0.replacingOccurrences(of: " ", with: "_")) }
+        case .off, .live: break
+        }
         let events = Soundtrack.shared.events()
         Task { @MainActor in
             for await event in events {
@@ -55,7 +62,7 @@ public enum SoundtrackLog {
 
     private static func record(_ entry: String) {
         entries.append(entry)
-        if entries.count > 60 { entries.removeFirst(entries.count - 60) }
+        if entries.count > 120 { entries.removeFirst(entries.count - 120) }
         for view in views.allObjects { view.accessibilityValue = value }
     }
 

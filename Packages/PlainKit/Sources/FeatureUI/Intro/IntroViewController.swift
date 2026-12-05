@@ -44,9 +44,10 @@ public final class IntroViewController: UIViewController {
     private var aiCheck: Task<Void, Never>?
     private var foregroundObserver: (any NSObjectProtocol)?
     private var defaultBrowserObserver: (any NSObjectProtocol)?
-    /// The intro's music (docs/research/intro-sound.md). It follows the steps; nothing here
-    /// waits for it. Released without an end (the scene going away), it is cut.
-    private var music: SoundtrackRun?
+    /// The intro's music, heard and felt (docs/research/intro-sound.md, intro-haptics.md). It
+    /// follows the steps; nothing here waits for it. Released without an end (the scene going
+    /// away), it is cut.
+    private var music: IntroMusicRun?
 
     /// - Parameter aiAvailability: the model's availability, read once before the first step
     ///   (it decides whether the Browse for Me step shows) and again while that step needs it.
@@ -235,8 +236,9 @@ public final class IntroViewController: UIViewController {
     @objc private func firstFrameDidCommit(_ link: CADisplayLink) {
         link.invalidate()
         firstFrameCommitted = true
-        // The first frame is out: the music's files open now, off the main thread.
-        Soundtrack.shared.prepare()
+        // The first frame is out: the music's files open now, off the main thread, and whether
+        // this phone can play the haptic music is known before the first step.
+        IntroMusic.prepare()
         if !waitsForLaunchSplash { playSplash() }
     }
 
@@ -260,7 +262,7 @@ public final class IntroViewController: UIViewController {
         isSplashing = true
         splashInterval = Signposts.signposter.beginAnimationInterval(Signposts.introSplash)
         // One guitar fades in as the mark assembles. The splash never waits for it.
-        music = Soundtrack.shared.begin(.splash)
+        music = IntroMusic.begin(.splash)
         mark.isHidden = false
         mark.assemble(onLanded: { Haptic.tap.play() }, completion: { [weak self] in
             // Held: only a tap ends the splash (`holdsSplash`).
@@ -336,7 +338,16 @@ public final class IntroViewController: UIViewController {
     // MARK: Steps
 
     private func scene(_ step: IntroModel.Step) -> DawnView.Scene {
-        IntroLayout.scene(step, safe: contentFrame, mode: model.mode)
+        IntroLayout.scene(step, safe: contentFrame, mode: model.mode, trailingControls: trailingControls)
+    }
+
+    /// The room the haptic music's glyph and Skip take at the dawn window's right edge, so a
+    /// band's sun rises beside them, not under them. 0 where there is no glyph (the sun was
+    /// always clear of Skip alone) and in a right-to-left layout (they are on the left).
+    private var trailingControls: CGFloat {
+        guard HapticCompanion.shared.isAvailable, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
+        // Skip's margin and width (which grows with the text size), then the glyph's 44 pt.
+        return 20 + max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: 40)) + 44
     }
 
     private func stepChanged(to step: IntroModel.Step?) {

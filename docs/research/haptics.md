@@ -56,7 +56,7 @@ Five lessons shape the rules in §2:
 - Firing out of sync: before the visual reaches the event, or after its spring has settled.
 
 ### Accessibility and devices
-- **System Haptics** (Settings > Sounds & Haptics) silences every generator. Plain has no switch of its own (`FixedChoices` line 41: "Haptics follow the iOS system setting"). This stays.
+- **System Haptics** (Settings > Sounds & Haptics) silences every generator. Plain has no switch of its own (`FixedChoices` line 41: "Haptics follow the iOS system setting"). This stays. One exception, scoped to decorative music haptics: the intro's haptic music has a glyph on the screens it plays on (`intro-haptics.md` §6); every UI haptic still follows System Haptics alone.
 - **Reduce Motion does not mute haptics.** docs/plan.md line 150 says "Haptics and motion follow the system's Reduce Motion setting". Change it to "Haptics follow System Haptics; under Reduce Motion they play with the crossfade". With motion reduced, the haptic often carries more of the meaning, not less.
 - **VoiceOver.** Outcome haptics (success, failed, nothing there) still play when an action comes from a VoiceOver custom action, such as the bar's swipe actions in the gestures lane. Threshold haptics do not, because no finger is crossing anything. VoiceOver's own sounds handle focus.
 - **iPad.** No iPad has a Taptic Engine, so generators are silent there. View-attached generators with a location do play on Apple Pencil Pro, and on haptic trackpads where the system supports it. So Plain **does not gate on `CHHapticEngine.capabilitiesForHardware().supportsHaptics`**. It always calls the generator, which costs nothing when there is no hardware. Pointer hover gets none: the system's pointer effects are the feedback (iPad lane, `DesignSystem/Pointer.swift`).
@@ -493,6 +493,8 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 | Intro: Turn On Apple Intelligence, Set as Default Browser | none: the app is left for Settings | — | — | `IntroSteps.swift` | — |
 | Intro: "Let's Go" (finish, dissolve to search) | **add** `.success`, once in the app's life. It closes the onboarding with the one success that marks a completion (Arc's intro ends on a beat) | when the dissolve starts, `IntroModel.finish()` | success | `FeatureUI/Intro/IntroModel.swift` `finish` (not `skip`) | — |
 | Default-browser card: Set as Default / dismiss | none | — | — | `FeatureUI/Intro/DefaultBrowserCard.swift` | — |
+| Companion duck (the intro's haptic music, `intro-haptics.md`) | not a haptic: every UI haptic above that passes the gates quiets the haptic music for 180 ms, so it is felt alone. The UI haptic is never delayed for it | `Haptic.admit`, after the recorder | — | `DesignSystem/Haptic.swift` `observe`; `FeatureUI/Intro/IntroMusic.swift` `IntroMusicRun` | msg-intro-haptics |
+| Haptic Music glyph (intro top row, update intros, Passport header) | none: turning the haptic music off or on is felt in the hand | — | — | `FeatureUI/Intro/HapticMusicToggle.swift` | msg-intro-haptics |
 
 ### 4.12 Keyboard, pointer, iPad, windows, VoiceOver
 

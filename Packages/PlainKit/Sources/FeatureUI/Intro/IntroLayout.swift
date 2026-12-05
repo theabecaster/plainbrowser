@@ -10,6 +10,8 @@ import CoreGraphics
 enum IntroLayout {
     /// The row with the step rings and Skip, inside the window.
     static let topRow: CGFloat = 44
+    /// Between a band's sun and the top row's first trailing control.
+    static let sunGap: CGFloat = 10
     /// The mark on the promise and default steps.
     static let markSize: CGFloat = 96
     /// How far the mark rises above the sill: the ring sits in the window, its stem stands on
@@ -111,7 +113,9 @@ enum IntroLayout {
     }
 
     /// The dawn window on a step.
-    static func scene(_ step: IntroModel.Step, safe: CGRect, mode: Mode = .phone) -> DawnView.Scene {
+    /// - Parameter trailingControls: the width the top row's glyph and Skip take at the window's
+    ///   right edge (0 with no glyph, and in a right-to-left layout, where they are on the left).
+    static func scene(_ step: IntroModel.Step, safe: CGRect, mode: Mode = .phone, trailingControls: CGFloat = 0) -> DawnView.Scene {
         var width = min(safe.width - 2 * windowInset, windowMaxWidth)
         var midX = safe.midX
         if case let .wide(_, picture) = mode {
@@ -125,7 +129,9 @@ enum IntroLayout {
                           height: windowHeight(step, safeHeight: safe.height, wide: mode.isWide)),
             cornerRadius: band ? bandCorner : windowCorner,
             rise: rise(step),
-            horizon: band ? 0.8 : 0.72
+            horizon: band ? 0.8 : 0.72,
+            // A band is one row high: its sun keeps clear of the controls in that row.
+            sunMaxX: band && trailingControls > 0 ? width - trailingControls - sunGap : .infinity
         )
     }
 }

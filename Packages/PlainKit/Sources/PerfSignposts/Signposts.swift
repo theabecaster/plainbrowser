@@ -568,6 +568,20 @@ public enum Signposts {
     /// Interval: the soundtrack ending (the fade, or the ending chord ringing out) until its
     /// engine is released; the message names the ending.
     public static let soundtrackEnd: StaticString = "soundtrack.end"
+    /// Interval (off the main thread): the intro's haptic engine starting.
+    public static let introHapticsStart: StaticString = "introHaptics.start"
+    /// Event: a haptic pattern was scheduled; the message names its kind (scene, ending), the
+    /// scene, its touches and its lead in ms.
+    public static let introHapticsSegment: StaticString = "introHaptics.segment"
+    /// Event: a UI haptic quieted the haptic music; the message is how long the message took to
+    /// reach the companion, in ms.
+    public static let introHapticsDuck: StaticString = "introHaptics.duck"
+    /// Event: touches were dropped because their moment had passed; the message is how many.
+    public static let introHapticsDrop: StaticString = "introHaptics.drop"
+    /// Interval: the haptic engine stopping, until it is released.
+    public static let introHapticsStop: StaticString = "introHaptics.stop"
+    /// Event: the Haptic Music glyph was tapped; the message says "on" or "off".
+    public static let introHapticsToggle: StaticString = "introHaptics.toggle"
     /// Interval: an app icon change, from the pick until the system confirms it.
     public static let appIconChange: StaticString = "appIcon.change"
     /// Event: Set as Default Browser was tapped (intro step or the empty-tab card).

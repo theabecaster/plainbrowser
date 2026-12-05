@@ -1,10 +1,10 @@
 # Intro haptics: the music, felt
 
-Status: plan, revision 4 (after Codex plan reviews 1 to 3), 2026-12-04, branch `msg-intro-haptics`
-(based on `messages`). Research and plan only; no app code. Companion to
+Status: **built** (2026-12-04, branch `msg-intro-haptics`, based on `messages`), from plan
+revision 4 (after Codex plan reviews 1 to 3). What was built and where it differs from the plan:
+"As built". What the owner checks on the phone: "Device check list". Companion to
 `docs/research/update-intro.md` (the reusable update intro, 1 to N slides) and
-`docs/research/intro-sound.md` (branch `msg-intro-sound`, **revision 5**, commit `62972526`),
-whose clock, events and score this plan consumes.
+`docs/research/intro-sound.md`, whose clock, events and score this consumes.
 
 Owner, 2026-12-04: "I saw videos of someone using a MacBook trackpad to make human voice sounds.
 Can we do something similar when the iPhone is muted: use haptics to play the highest-quality
@@ -568,6 +568,129 @@ No visible text, no toast, no hint, no first-time explanation: the feel is the e
 
 Also after round 3: the reusable update intro (`update-intro.md`, 1 to N slides) puts the glyph
 before Skip; §6 follows it.
+
+## As built (2026-12-04)
+
+| Piece | Where |
+|---|---|
+| Notes to touches, the merge, the limits, AHAP | `Soundtrack/HapticScore.swift` |
+| The decisions (pure) | `Soundtrack/HapticCompanionRules.swift` |
+| The engine, on its own queue; the recorder | `Soundtrack/HapticCompanionPlayer.swift` |
+| The main actor's face: `isAvailable`, `isOn`, `begin`, `end` | `Soundtrack/HapticCompanion.swift` |
+| One run for sound and feel, the UI-haptic observer | `FeatureUI/Intro/IntroMusic.swift` (`IntroMusic.begin`, `IntroMusicRun`) |
+| The glyph | `FeatureUI/Intro/HapticMusicToggle.swift`; in the intro's top row (`IntroSteps.swift`) |
+| `Haptic.observe` | `DesignSystem/Haptic.swift` |
+| Values | `FixedChoices` `introHaptics…` |
+| Tests | `SoundtrackTests/HapticScoreTests`, `HapticCompanionRulesTests`, `HapticCompanionTests`, golden AHAP in `Fixtures/haptics`; `DesignSystemTests/HapticTests`; `PlainUITests/IntroTests` (`testHapticMusic…`) |
+
+**For the update intros and Passport (not built yet).** Start the music with
+`IntroMusic.begin(cue)` and keep the `IntroMusicRun`: `move(to:)` on a slide change,
+`setSheetUp(_:)` around a sheet of Plain's, `end(.resolve | .fade | .cut)` from the exit taken.
+That is the whole wiring: the companion, its ducking under UI haptics and its ending come with it.
+Put `HapticMusicToggle(on: .sky)` immediately before Skip in the top row (`.paper` in a wide
+layout's words column and in Passport's header, before the close control). It shows and hides
+itself.
+
+**Where the build differs from the plan above.**
+
+1. **The symbol is restricted, and kept.** The SF Symbols catalog
+   (`CoreGlyphs.bundle/symbol_restrictions.strings`) says of `apple.haptics.and.music.note` and
+   its slash: "This symbol may not be modified and may only be used to refer to music based
+   haptic feedback for software that is compatible with the Core Haptics API." That is this use
+   exactly, so the build keeps it, unmodified (a tint only). The fallback named in §6
+   (`iphone.radiowaves.left.and.right` / `iphone.slash`) is restricted as well ("may only be used
+   to refer to Apple's iPhone") and fits less exactly. An owner pick.
+2. **Bass pickups are shorter.** The bass line has 32 notes a loop, not the 24 estimated in §2.1.
+   With every pluck at 0.12 s the fullest scene measured 21 % duty. Notes held a beat or more keep
+   0.12 s; the pickups between get 0.08 s. Measured: 44 touches per 20 s (2.2 a second), under
+   18 % duty.
+3. **No touch while a pluck still sounds.** The merge keeps the 60 ms rule and also drops a touch
+   that would start inside the pluck before it, so two never stack into something stronger than
+   either (the "softer than UI haptics" rule would otherwise depend on luck).
+4. **A pattern starts 25 ms from now, not on the next eighth.** Same events, exact to the touch;
+   there is nothing to wait for.
+5. **The glyph turned off keeps the engine idle** until the run ends; only the pattern stops. Ten
+   taps on the glyph never start ten engines. The engine is not started at all when a run begins
+   with the glyph off.
+6. **The keyboard up is a hold of its own**, beside the `passportHandle` scene (which makes no
+   touches at all, figures included, `FixedChoices.introHapticsQuietScenes`). One exception: the
+   keyboard that rises as the intro ends (the search field's) does not mute the ending's pluck;
+   nobody is typing on it yet.
+7. **The notes are read by the companion itself**, on its queue, from the same `score.json` (the
+   soundtrack's manifest reader does not decode notes). Only on a device with a Taptic Engine.
+8. **The soundtrack's `ending` event is honored too**, so a presenter that forgot
+   `companion.end` still ends cleanly; `IntroMusicRun.end` calls both on one line anyway.
+9. **The glyph follows Skip's text size** (body, semibold) up to the largest plain size, then
+   the Large Content Viewer shows it; §6 said a fixed 17 pt.
+10. **Review fixes (Codex round 1).** The level never comes back in the middle of a pluck (it
+    waits for the pluck to die, so the next thing felt is an onset). Touches handed over are
+    remembered in host time for 20 s, so the 60 ms rule and the duty limit hold across pattern
+    swaps and a change of the route's latency. Figures in a row over a full scene are kept
+    whole and rhythm taps, then bass plucks, give way to stay under 20 %. A replaced pattern is
+    still muted and stopped with the rest until its stop time. A run has a token: an older
+    run's end never ends a newer run's feel, and a transport start that arrives after the run's
+    end does nothing. An ending's pluck does not outlive the glyph turned off, Low Power or heat.
+11. **Not run in this round:** the Duo proofs of §9 (this round was simulator only). The
+    `-PlainIntroHaptics live-log` mode and `-PlainIntroHapticsInject lowPower,serious` are built
+    for them; `introHapticsEnergy` has no budget yet.
+
+**Measured (simulator, iPhone 17, Debug, 2026-12-04).** A/B against `messages`, three
+interleaved rounds, medians of 5 iterations, on a shared test Mac (load average 5 to 32). The
+intro rows run the soundtrack (output at zero) and, on this branch, the whole companion with a
+recorder in place of the Taptic Engine, and the glyph.
+
+| | `messages` (rounds 1 to 3) | this branch |
+|---|---|---|
+| No intro: `launch.firstFrame` | 659, 780, 609 ms | 597, 645, 629 ms |
+| No intro: `launch` (search field ready) | 250, 378, 277 ms | 870, 276, 258 ms |
+| Intro: first frame | 289, 434, 207 ms | 233, 270, 187 ms |
+| Intro: `intro.splash` | 1124, 1128, 1123 ms | 1123, 1124, 1125 ms |
+| Intro: `intro.step` (two step changes) | 793, 840, 806 ms | 808, 809, 819 ms |
+
+No difference outside the noise. Round 1 of this branch's `launch` ran at a load average of 32
+(its first two iterations took 1571 and 1897 ms, the last two 614 and 563); rounds 2 and 3 are
+level with the base. The device gate at the merge is the real measure.
+
+## Device check list (owner, at home)
+
+Haptics do not play in the simulator, so everything felt is unproven until this is done once on
+the phone. A Debug build, `-PlainShowIntro` (or a fresh install). About ten minutes. The numbers
+to tune, if something is off, are all `introHaptics…` in `FixedChoices`.
+
+**Feel**
+
+- [ ] Silent on. First step: soft, round plucks, about one a beat. It reads as a bass line, not
+      as a phone vibrating. Never a buzz.
+- [ ] Next step: light, crisp taps join the plucks, and they are clearly lighter and different.
+- [ ] Every touch is lighter than the tap when the mark lands on the splash. If any is as
+      strong, lower `introHapticsLoopIntensityCap`.
+- [ ] Tap Next: four small rising taps, once, just after the tap.
+- [ ] Let's Go: the success haptic, then one warm pluck about a second later, then nothing.
+      Skip: it just stops.
+- [ ] Hold one step: after 20 s it thins to one pluck every 2.5 s; after 40 s it rests. The next
+      step brings it back.
+
+**Timing against the music**
+
+- [ ] Silent off, speaker, volume up: each pluck lands on a bass note and each tap on the click
+      of the cross-stick. Nothing flams (felt before or after it is heard).
+- [ ] The same with AirPods in: still together. (Bluetooth is late by 100 ms or more; the
+      companion follows the sound heard.)
+- [ ] Tap Next five times fast: no pile-up, no buzz, and it is in time again within a beat.
+- [ ] Swipe down Control Center over a step and back: it stops, then comes back in time.
+
+**The glyph**
+
+- [ ] It sits just before Skip, white, and is not there during the splash.
+- [ ] Tap it: the feel stops at once and the glyph gets its slash. Tap again: back within a beat
+      or two. Tapping it plays no haptic of its own.
+- [ ] Off, then quit and open the intro again: still off.
+- [ ] Low Power Mode on (Control Center): the glyph fades out and the feel stops. Off again:
+      both come back.
+- [ ] Music playing in another app before opening Plain: no glyph, no feel.
+- [ ] VoiceOver on: no sound, the feel plays, and the glyph reads "Haptic Music, On, toggle
+      button".
+- [ ] The splash's tap, an icon tile's tick and Let's Go's success are each felt clearly, alone.
 
 ## Sources
 

@@ -67,12 +67,15 @@ struct StepView: View {
         .accessibilityIdentifier("intro.\(step.rawValue)")
     }
 
-    /// The step rings and Skip, in white on the dawn window's sky.
+    /// The step rings, the haptic music's glyph and Skip, in white on the dawn window's sky.
     var topRow: some View {
-        HStack {
+        HStack(spacing: 0) {
             StepRings(count: model.steps.count, current: model.steps.firstIndex(of: step) ?? 0)
                 .padding(.leading, 30)
             Spacer()
+            // The haptic music's glyph, immediately before Skip; there only where it can play
+            // (docs/state-rules.md, "Intro"). Skip keeps its place with or without it.
+            HapticMusicToggle(on: .sky)
             // The frame is inside the label, so the whole 44 pt square takes the tap (outside the
             // button it only spaced a 35 x 20 pt target).
             Button { model.skip() } label: {

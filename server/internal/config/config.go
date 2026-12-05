@@ -82,6 +82,10 @@ type Config struct {
 	// (operations 7.3).
 	RestoreID string
 	DBMoved   string
+	// DevAuthSecret is PLAIN_DEV_AUTH_SECRET: at least 32 characters. Set,
+	// it enables POST /v1/auth/dev (auth/dev.go). Dev only: prod refuses
+	// to start with it.
+	DevAuthSecret string
 }
 
 // Bucket holds the PLAIN_BUCKET_* settings.
@@ -215,6 +219,14 @@ func Load(get Getenv) (Config, error) {
 	}
 	c.RestoreID, c.DBMoved = get("PLAIN_RESTORE_ID"), get("PLAIN_DB_MOVED")
 	c.SupportEmail = get("PLAIN_SUPPORT_EMAIL")
+	c.DevAuthSecret = get("PLAIN_DEV_AUTH_SECRET")
+	if c.DevAuthSecret != "" {
+		if c.Env != "dev" {
+			errs = append(errs, "PLAIN_DEV_AUTH_SECRET is for the dev environment only")
+		} else if len(c.DevAuthSecret) < 32 {
+			errs = append(errs, "PLAIN_DEV_AUTH_SECRET must be at least 32 characters")
+		}
+	}
 	c.GetPlainURL = get("GET_PLAIN_URL")
 	c.GetPlainAuto = get("GET_PLAIN_AUTO") != "0"
 	key, err := decodeKey(get("PLAIN_RATE_KEY"))

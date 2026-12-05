@@ -35,9 +35,9 @@ Status: plan, for the lead's review. Nothing here is built yet.
   browser" or the system's link at the top right, which iOS remembers per domain. Plain adds no
   setting and no remembered list of its own; it only refuses to send the same link back to the
   same app within a minute (no ping-pong).
-- **Custom schemes keep one question**, in Safari's words but without an app name Plain cannot
-  verify: "Open in another app?". Mail, Messages, phone and FaceTime links the user taps open at
-  once (iOS asks before a call itself). Shortcuts links always ask.
+- **Custom schemes keep one question**, Safari's, without an app name Plain cannot verify:
+  today's "Open this link in another app?". Mail, Messages, phone and FaceTime links the user
+  really taps open at once (iOS asks before a call itself). Shortcuts links always ask.
 
 ## 2. Findings
 

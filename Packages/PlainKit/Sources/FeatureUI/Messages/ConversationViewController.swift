@@ -861,7 +861,9 @@ final class ConversationTitleButton: UIControl {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        name.font = MessagesDesign.font(.subheadline, weight: .semibold)
+        // The header's title type (`MessagesDesign.titleFont`), as the list's "Messages" and the
+        // Info sheet's name: the person is the screen's title.
+        name.font = MessagesDesign.titleFont()
         name.adjustsFontForContentSizeCategory = true
         name.maximumContentSizeCategory = .accessibilityMedium
         name.textColor = Palette.ink

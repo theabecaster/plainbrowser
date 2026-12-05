@@ -995,6 +995,7 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Send in Plain (page sheet row) | A regular page that can be shared, not private, with at least one conversation | `messages.sendPage`, `messages.sendPage.sent` |
 | Done (list) | Full screen only; the pane has its own close | `messages.close` |
 | New Message | Always on the list | `messages.new` |
+| Add a Friend (New Message, first row) | New Message with nothing typed, and the Passport's flow is connected | `messages.new` ("addFriend") |
 | Search row | The list has a conversation or a request | `messages.search` |
 | Connection line | Offline, cellular off for Plain, or the server unreachable; names how many wait to send | none (a state) |
 | Requests row | A request waits, and not while searching | none (opens the Passport's screen) |
@@ -1009,7 +1010,7 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Card preview (above the field) | The text holds a link that has sat 0.35 s; × sends the link as text | `messages.composerCard` |
 | Jump to latest | The newest message is more than 320 pt below; counts what arrived meanwhile | `messages.jumpToLatest` |
 | Message menu: reactions, Reply | A message that left | `messages.react`, `messages.reply` |
-| Message menu: Open, Open on <platform>, Copy Link | The message has a card | `messages.openPost`, `messages.copy` |
+| Message menu: Open, Open in <platform>, Copy Link | The message has a card | `messages.openPost`, `messages.copy` |
 | Message menu: Copy | The message has text | `messages.copy` |
 | Message menu: Edit, Unsend | The engine says the window is open | `messages.edit`, `messages.unsend` |
 | Message menu: Retry, Delete; "Not sent · Retry" line | The message did not leave | `messages.retry` |

@@ -249,6 +249,7 @@ func list(e *env, prefix string) []string {
 // I3: redemption at commit.
 func TestInviteRedemptionAtCommit(t *testing.T) {
 	e := newEnv(t)
+	e.gateOn()
 	inviterTok, r := e.appleSignUp(subA, e.invite())
 	e.want(r, 201, "")
 	inviter := e.accountID(inviterTok)
@@ -440,6 +441,7 @@ func TestRateLimits(t *testing.T) {
 // I3: 5 failed codes an hour per Apple subject.
 func TestInviteFailuresPerSubject(t *testing.T) {
 	e := newEnv(t)
+	e.gateOn()
 	e.limitsOn()
 	for i := 0; i < 5; i++ {
 		e.clock.Advance(time.Minute)

@@ -14,6 +14,7 @@ final class ProofHubViewController: UITableViewController {
         ("cards", "Card build", "Instagram, YouTube and X cards under 1.5 s; Facebook oEmbed"),
         ("zoom", "Card to tab", "The mock conversation: card to tab and back"),
         ("memory", "Embeds and memory", "Ten tabs, two playing embeds, a killed embed"),
+        ("ownpages", "Own pages", "YouTube's own mobile page in a tab: inline, no wall; TikTok's as a candidate"),
     ]
     private let noteField = UITextField()
 
@@ -127,6 +128,8 @@ final class ProofHubViewController: UITableViewController {
             navigationController?.pushViewController(MemoryProofViewController(browser: browser, proofs: proofs), animated: true)
         case "zoom":
             dismiss(animated: true) { [weak browser] in browser?.showProofConversation() }
+        case "ownpages":
+            dismiss(animated: true) { [weak browser] in browser?.showProofOwnPages() }
         default:
             break
         }

@@ -160,6 +160,45 @@ for position, result in enumerate(embeds):
         f"| {shot(f'embed-{index}')} |"
     )
 
+# Own pages (testOwnPages): YouTube's own mobile page in a normal tab; TikTok's as a candidate.
+own_rows = []
+own_counts = {False: {"PASS": 0, "FAIL": 0, "LOOK": 0}, True: {"PASS": 0, "FAIL": 0, "LOOK": 0}}
+own_pages = []
+for path in files("ownpages-*.json"):
+    own_pages = load(path, [])
+for result in own_pages:
+    verdict = result.get("verdict") or result.get("autoVerdict") or "none"
+    if verdict == "played" and result.get("taps", 0) > 1:
+        status, why = "LOOK", f"played after {result.get('taps')} taps"
+    elif verdict == "played":
+        status, why = "PASS", "played inline" + (" before any tap" if result.get("playedBeforeTap") else "")
+    elif verdict in ("wall", "played-fullscreen", "fallback"):
+        status, why = "FAIL", verdict + (f" ({result.get('wall')[:60]})" if result.get("wall") else "")
+    else:
+        status, why = "LOOK", verdict
+    candidate = bool(result.get("candidate"))
+    own_counts[candidate][status] += 1
+    host = re.sub(r"^https?://([^/]+).*$", r"\1", result.get("finalURL") or "-")
+    own_rows.append(
+        f"| {result.get('index', 0) + 1} | {result.get('platform')}{' (candidate)' if candidate else ''} | {why} | {status} | {host} "
+        f"| {ms(result.get('loadedMs'))} | {ms(result.get('tapToPlayMs'))} | {result.get('context', {}).get('network', '?')} "
+        f"| {shot('ownpage-' + str(result.get('index', 0)))} |"
+    )
+    networks.add(result.get("context", {}).get("network", "unknown"))
+
+
+def own_line(candidate):
+    c = own_counts[candidate]
+    total = sum(c.values())
+    if not total:
+        return f"not run ({outcome('testOwnPages')})"
+    status = "FAIL" if c["FAIL"] else ("LOOK" if c["LOOK"] else "PASS")
+    if outcome("testOwnPages") != "Passed" and status != "FAIL":
+        status = f"INCOMPLETE (driver {outcome('testOwnPages')})"
+    look = f", {c['LOOK']} need a look at the screenshot" if c["LOOK"] else ""
+    return f"{status}: {c['PASS']}/{total} pass, {c['FAIL']} fail{look}"
+
+
 # TikTok variants (testTikTokVariants): the same links under each media rule, with the probe.
 variant_rows = []
 variant_probes = []
@@ -352,7 +391,9 @@ say("")
 say("| Proof | Condition | Result |")
 say("|---|---|---|")
 say(f"| Instagram embeds | Each link plays inline after one tap with no wall, shows, or the fallback applies | {embed_line('instagram')} |")
-say(f"| TikTok and YouTube embeds | Inline after a real tap; no YouTube error 153 | {embed_line('tiktok-youtube')} |")
+say(f"| TikTok embeds | Inline, with sound, after a real tap (an older run's YouTube embeds count here: no error 153) | {embed_line('tiktok-youtube')} |")
+say(f"| YouTube's own page | The mobile page in a normal tab plays inline with no wall or app prompt | {own_line(False)} |")
+say(f"| TikTok's own page (candidate) | The same; a pass on the device, with its screenshots read, lets TikTok move to its own page | {own_line(True)} |")
 say(f"| Card build | Each card's text ready under 1.5 s ({network}); the picture fades in after | {card_line} |")
 say("| Card build over LTE | The same over LTE | not run (an unattended run never changes the network) |")
 say(f"| Facebook oEmbed | Tokenless call answers, or the row stays tier C | {facebook} |")
@@ -360,7 +401,7 @@ say(f"| Card-to-tab zoom | Lands on its card: recycled cell, deleted message, ta
 say(f"| Embeds and memory | No jetsam; two live embeds (one playing) and ten tabs for 60 s; a killed embed recovers | {memory_line} |")
 say("| Second region | The embeds and cards from another region | not run (needs the phone somewhere else) |")
 say("")
-say("LOOK: the screen could not tell a wall drawn inside the frame from a video that did not start; the screenshot decides.")
+say("LOOK: the screen could not tell a wall or an app prompt drawn in the page from a video that did not start; the screenshot decides.")
 say("")
 say("## Embeds")
 say("")
@@ -369,6 +410,12 @@ say("|---|---|---|---|---|---|---|---|---|")
 lines.extend(rows or ["| - | not run | | | | | | | |"])
 say("")
 say("First frame: Instagram's `MEASURE`, else the frame's load (WebKit reports no paint inside a cross-origin frame).")
+say("")
+say("## Own pages")
+say("")
+say("| # | Platform | Verdict | Pass | Page | Loaded ms | Tap to playing ms | Network | Screenshot |")
+say("|---|---|---|---|---|---|---|---|---|")
+lines.extend(own_rows or ["| - | not run | | | | | | | |"])
 say("")
 if variant_rows:
     say("## TikTok variants")

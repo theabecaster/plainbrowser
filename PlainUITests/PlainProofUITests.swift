@@ -194,6 +194,45 @@ final class PlainProofUITests: XCTestCase {
         return (walked, Int(state(metrics)["count"] ?? "") ?? 0)
     }
 
+    // MARK: Own pages
+
+    /// Each YouTube link's own mobile page in a normal tab (then TikTok's, as candidates): wait
+    /// for the page, tap its player once unless it already plays with sound, give it time,
+    /// screenshot (`ownpage-<index>`), take the screen's verdict. The screenshot is what tells an
+    /// app prompt or a wall drawn in the page.
+    func testOwnPages() throws {
+        executionTimeAllowance = 900
+        let app = launch("ownpages", reset: true, case: "ownpages")
+        let metrics = app.staticTexts["ownPageMetrics"]
+        XCTAssertTrue(metrics.waitForExistence(timeout: 30))
+        while true {
+            let index = Int(state(metrics)["index"] ?? "") ?? -1
+            let count = Int(state(metrics)["count"] ?? "") ?? 0
+            XCTAssertGreaterThanOrEqual(index, 0, "the own-page panel reports its link")
+            wait(25) { state(metrics)["loaded"] == "1" }
+            // The page's player comes up after its load.
+            pause(3)
+            if state(metrics)["playing"] != "1", let stage = rect(state(metrics)["stage"]) {
+                // A mobile watch page has its header, then the player across the page's width.
+                let player = min(stage.width * 9 / 16, stage.height - 56)
+                let aim = (48 + player / 2) / stage.height
+                tapPlay(app, in: stage, aim: aim)
+                if !wait(10, until: { state(metrics)["playing"] == "1" }) {
+                    // A first tap that only showed the controls, or closed a prompt.
+                    tapPlay(app, in: stage, aim: aim)
+                    wait(8) { state(metrics)["playing"] == "1" }
+                }
+            }
+            pause(1.5)
+            print("OWNPAGE \(index) \(metrics.value as? String ?? "-")")
+            attach(app, "ownpage-\(index)")
+            app.buttons["ownVerdict.auto"].tap()
+            if index >= count - 1 { break }
+            XCTAssertTrue(wait(10) { (Int(state(metrics)["index"] ?? "") ?? -1) == index + 1 }, "the next page shows")
+        }
+        pause(1)
+    }
+
     /// The player's own play button where WebKit exposes it (TikTok's sits low, off the middle).
     private func playButton(_ app: XCUIApplication) -> XCUIElement {
         app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'play' OR label ==[c] 'video'")).firstMatch
@@ -201,11 +240,12 @@ final class PlainProofUITests: XCTestCase {
 
     /// One tap where a person aims, always inside `stage` (the part of the embed that shows): on
     /// the player's play button, scrolled into view first when it is under the stage's edge (a
-    /// tall post on a short screen), else a little above the middle of what shows. A tap at the
+    /// tall post on a short screen), else `aim` of the way down what shows (a little above the
+    /// middle for an embed). A tap at the
     /// button's own middle would land outside the embed there: on the screen's other controls.
-    private func tapPlay(_ app: XCUIApplication, in stage: CGRect) {
+    private func tapPlay(_ app: XCUIApplication, in stage: CGRect, aim: CGFloat = 0.45) {
         let inside = stage.insetBy(dx: 12, dy: 12)
-        var target = CGPoint(x: stage.midX, y: stage.minY + stage.height * 0.45)
+        var target = CGPoint(x: stage.midX, y: stage.minY + stage.height * aim)
         let play = playButton(app)
         // The button's frame is in the screen; the stage and the taps are in the window.
         let origin = app.windows.firstMatch.frame.origin

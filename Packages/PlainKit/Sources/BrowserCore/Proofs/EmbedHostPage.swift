@@ -169,7 +169,8 @@ public struct EmbedHostPage: Sendable {
         """
         (() => {
           const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(probeHandlerName);
-          if (!handler) return;
+          // The blank frames a player makes for its own use tell nothing.
+          if (!handler || location.protocol === "about:") return;
           let sent = 0;
           const send = (text) => { if (sent++ < 120) { try { handler.postMessage(String(text).slice(0, 400)); } catch (e) {} } };
           const top = window === window.top;

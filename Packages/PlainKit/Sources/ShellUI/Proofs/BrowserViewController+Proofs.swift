@@ -17,7 +17,8 @@ final class ProofsController {
         ProcessInfo.processInfo.arguments.contains(argument) && TestIsolation.isActive
     }
 
-    /// The proof to open at launch: `hub` (default), `embeds`, `cards`, `zoom` or `memory`.
+    /// The proof to open at launch: `hub` (default), `embeds`, `cards`, `zoom`, `memory` or
+    /// `ownpages`.
     static var requestedProof: String {
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: argument), index + 1 < arguments.count,
@@ -47,6 +48,8 @@ final class ProofsController {
     /// This launch's stamp, in every result file's name.
     let runStamp = ProofLog.stamp()
     weak var hub: UINavigationController?
+    /// The own-page proof's panel, while it is over the browser.
+    var ownPages: OwnPageProofViewController?
 
     static func value(after argument: String) -> String? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -102,6 +105,7 @@ extension BrowserViewController {
             self.updateButtons()
             switch ProofsController.requestedProof {
             case "zoom": showProofConversation()
+            case "ownpages": showProofOwnPages()
             default: showProofHub(opening: ProofsController.requestedProof)
             }
         }
@@ -122,6 +126,30 @@ extension BrowserViewController {
         present(navigation, animated: true) {
             hub.open(proof)
         }
+    }
+
+    // MARK: Own pages
+
+    /// The own-page proof: its panel over the bottom of the browser, the posts' own pages in a
+    /// normal tab above it.
+    func showProofOwnPages() {
+        guard let proofs, proofs.ownPages == nil else { return }
+        Signposts.signposter.emitEvent(Signposts.proofOpen, "ownpages")
+        if isEditingAddress { endAddressEditing() }
+        let panel = OwnPageProofViewController(browser: self, proofs: proofs)
+        proofs.ownPages = panel
+        addChild(panel)
+        panel.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(panel.view)
+        NSLayoutConstraint.activate([
+            panel.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            panel.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            panel.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            panel.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -OwnPageProofViewController.panelHeight),
+        ])
+        panel.didMove(toParent: self)
+        view.layoutIfNeeded()
+        panel.start()
     }
 
     // MARK: The conversation

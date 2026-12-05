@@ -1,0 +1,226 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import Messages
+import SwiftUI
+
+/// Report: why, exactly which messages go to Plain, an optional note, and Block with it
+/// (docs/messages-moderation.md §5; placement §5: "These messages are sent to Plain."). The
+/// preview is the confirmation: nothing goes until Send.
+struct ReportView: View {
+    @Bindable var model: ReportModel
+    let onClose: () -> Void
+    @FocusState private var noteFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                switch model.phase {
+                case .loading: Color.clear
+                case .empty: empty
+                case .done(let queued): done(queued: queued)
+                default: form
+                }
+            }
+            .paperSheet()
+            .sheetTitle(String(localized: "Report")) {
+                Button(String(localized: "Cancel")) { onClose() }
+                    .buttonStyle(SheetHeaderButtonStyle(alignment: .leading))
+                    .opacity(isDone ? 0 : 1)
+                    .disabled(isDone)
+            } trailing: {
+                if model.phase == .sending {
+                    ProgressView().frame(maxWidth: .infinity, alignment: .trailing)
+                } else if !isDone, model.phase != .empty {
+                    Button(String(localized: "Send")) { Task { await model.send() } }
+                        .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
+                        .disabled(!model.canSend)
+                        .accessibilityIdentifier("report.send")
+                }
+            }
+        }
+        .tint(Style.accent)
+        .interactiveDismissDisabled(model.phase == .sending)
+        .task { await model.load() }
+        .task(id: model.phase) {
+            guard isDone else { return }
+            try? await Task.sleep(for: FixedChoices.messagesReportDoneHold)
+            onClose()
+        }
+        .accessibilityIdentifier("reportSheet")
+    }
+
+    private var isDone: Bool { if case .done = model.phase { true } else { false } }
+
+    private var form: some View {
+        List {
+            Group {
+                Section {
+                    ForEach(ReportCategory.allCases) { item in
+                        Button { model.category = item } label: {
+                            HStack {
+                                Text(item.title).foregroundStyle(Style.ink)
+                                Spacer(minLength: Spacing.s)
+                                if model.category == item {
+                                    Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Style.accent)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(model.category == item ? .isSelected : [])
+                        .accessibilityIdentifier("report.category.\(item.rawValue)")
+                    }
+                }
+
+                Section {
+                    ForEach(model.sent) { message in
+                        ReportMessageRow(message: message, isChosen: model.selection.isChosen(message.id)) {
+                            model.toggle(message.id)
+                        }
+                    }
+                } footer: {
+                    Text(String(localized: "These messages are sent to Plain.")).foregroundStyle(Style.inkSecondary)
+                }
+
+                Section {
+                    TextField(String(localized: "Add a note (optional)"), text: $model.note, axis: .vertical)
+                        .lineLimit(2...4)
+                        .focused($noteFocused)
+                        .onChange(of: model.note) { _, text in
+                            if text.unicodeScalars.count > FixedChoices.messagesReportNoteScalars {
+                                model.note = String(String.UnicodeScalarView(text.unicodeScalars.prefix(FixedChoices.messagesReportNoteScalars)))
+                            }
+                        }
+                        .accessibilityIdentifier("report.note")
+                }
+
+                if let person = model.person, !person.isBlocked {
+                    Section {
+                        if model.phase == .limited {
+                            blockButton(person)
+                        } else {
+                            Toggle(String(localized: "Block \(person.atHandle)"), isOn: $model.alsoBlock)
+                                .tint(Style.accent)
+                                .accessibilityIdentifier("report.alsoBlock")
+                        }
+                    } footer: {
+                        footer
+                    }
+                } else {
+                    Section {} footer: { footer }
+                }
+            }
+            .paperRows()
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    @ViewBuilder private var footer: some View {
+        switch model.phase {
+        case .limited:
+            Text(MessagesLimit.reports.message(retryAfter: 0)).foregroundStyle(Style.ink)
+        case .failed:
+            Text(String(localized: "Couldn't send the report.")).foregroundStyle(Style.ink)
+        default:
+            Text(String(localized: "Plain reads every report within 24 hours.")).foregroundStyle(Style.inkSecondary)
+        }
+    }
+
+    private func blockButton(_ person: Friend) -> some View {
+        Button(role: .destructive) {
+            Task { if await model.block() { onClose() } }
+        } label: {
+            Text(String(localized: "Block \(person.atHandle)")).foregroundStyle(Style.destructive)
+        }
+        .disabled(model.blocked)
+        .accessibilityIdentifier("report.block")
+    }
+
+    /// No message from them can go: say so, and offer Block.
+    private var empty: some View {
+        VStack(spacing: Spacing.l) {
+            PaperEmptyState(
+                message: String(localized: "No messages to report."), systemImage: "flag",
+                footer: String(localized: "Messages older than 30 days can't be reported.")
+            )
+            .frame(maxHeight: 220)
+            if let person = model.person, !person.isBlocked {
+                Button(role: .destructive) {
+                    Task { if await model.block() { onClose() } }
+                } label: {
+                    Text(String(localized: "Block \(person.atHandle)")).font(.headline)
+                }
+                .buttonStyle(.bordered)
+                .tint(Style.destructive)
+                .accessibilityIdentifier("report.block")
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// The answer, held a moment before the sheet closes: a check that lands, or a clock when the
+    /// report waits for the network.
+    private func done(queued: Bool) -> some View {
+        VStack(spacing: Spacing.m) {
+            Image(systemName: queued ? "clock" : "checkmark.circle.fill")
+                .font(.system(size: 44, weight: .regular))
+                .foregroundStyle(queued ? Style.inkSecondary : Style.accent)
+                .symbolEffect(.bounce, options: .nonRepeating, isActive: !reduceMotion)
+                .accessibilityHidden(true)
+            Text(queued ? String(localized: "Report will send when you're online.") : String(localized: "Sent to Plain."))
+                .font(.headline)
+                .foregroundStyle(Style.ink)
+            if model.blocked, let person = model.person {
+                Text(String(localized: "\(person.atHandle) is blocked.")).font(.subheadline).foregroundStyle(Style.inkSecondary)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, Spacing.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("report.done")
+        .transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
+    }
+}
+
+/// One message in the preview: a filled check when chosen (the reporter's evidence), an empty
+/// ring when it goes as context. A tap chooses it too.
+private struct ReportMessageRow: View {
+    let message: MessageItem
+    let isChosen: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
+                Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isChosen ? Style.accent : Style.inkSecondary.opacity(0.5))
+                    .font(.body)
+                    .contentTransition(.symbolEffect(.replace))
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
+                    HStack(spacing: Spacing.xs) {
+                        Text(message.sender.person.atHandle).font(.footnote.weight(.semibold)).foregroundStyle(Style.ink)
+                        Text(message.sentAt, format: .dateTime.month(.abbreviated).day().hour().minute())
+                            .font(.footnote).foregroundStyle(Style.inkSecondary)
+                    }
+                    Text(message.reportText ?? "")
+                        .font(.subheadline)
+                        .foregroundStyle(isChosen ? Style.ink : Style.inkSecondary)
+                        .lineLimit(3)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(isChosen ? String(localized: "Reported") : String(localized: "Sent as context"))
+        .accessibilityHint(isChosen ? "" : String(localized: "Reports this message too."))
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+        .accessibilityIdentifier("report.message")
+    }
+}
+#endif

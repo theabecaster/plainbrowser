@@ -1,0 +1,104 @@
+import DesignSystem
+import Foundation
+import Messages
+import Observation
+import PerfSignposts
+
+/// The Blocked list (docs/messages-moderation.md §4.3: "lists them under Passport, Blocked, with
+/// Unblock"). Unblock answers in place: the row leaves at once and comes back if the server says
+/// no.
+@Observable
+public final class BlockedPeopleModel {
+    public enum Phase: Equatable { case loading, loaded, failed }
+
+    public private(set) var phase: Phase = .loading
+    public private(set) var people: [Friend] = []
+    /// Unblock failed for this person: the row is back and says so.
+    public private(set) var failedUnblock: String?
+
+    @ObservationIgnored private let engine: any MessagesSafetyEngine
+
+    public init(engine: any MessagesSafetyEngine) {
+        self.engine = engine
+    }
+
+    public func load() async {
+        let state = Signposts.signposter.beginInterval(Signposts.messagesBlockedLoad)
+        defer { Signposts.signposter.endInterval(Signposts.messagesBlockedLoad, state) }
+        do {
+            people = try await engine.blockedPeople().sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+            phase = .loaded
+        } catch {
+            if phase == .loading { phase = .failed }
+        }
+    }
+
+    public func unblock(_ person: Friend) async {
+        guard let index = people.firstIndex(of: person) else { return }
+        let state = Signposts.signposter.beginInterval(Signposts.messagesUnblock)
+        defer { Signposts.signposter.endInterval(Signposts.messagesUnblock, state) }
+        failedUnblock = nil
+        people.remove(at: index)
+        do {
+            try await engine.unblock(accountID: person.id)
+        } catch {
+            people.insert(person, at: min(index, people.count))
+            failedUnblock = person.id
+            Haptic.failed.play()
+        }
+    }
+}
+
+/// The Passport's privacy rows (placement §8, plan §5): Notifications, Read Receipts, Blocked.
+@Observable
+public final class MessagesPrivacyModel {
+    public enum Notifications: Equatable {
+        /// Not asked yet: the row stays out (Plain asks after the first send).
+        case notAsked
+        case on
+        /// Allowed, with alerts off.
+        case quiet
+        case off
+    }
+
+    public private(set) var notifications: Notifications = .notAsked
+    public private(set) var readReceipts = true
+    public private(set) var isLoaded = false
+    public private(set) var readReceiptsFailed = false
+    public let blocked: BlockedPeopleModel
+
+    @ObservationIgnored private let engine: any MessagesSafetyEngine
+    @ObservationIgnored private let readNotifications: () async -> Notifications
+
+    public init(engine: any MessagesSafetyEngine, notifications: @escaping () async -> Notifications) {
+        self.engine = engine
+        self.blocked = BlockedPeopleModel(engine: engine)
+        self.readNotifications = notifications
+    }
+
+    public func load() async {
+        readReceipts = await engine.readReceipts()
+        notifications = await readNotifications()
+        await blocked.load()
+        isLoaded = true
+    }
+
+    /// The system's answer can change while Plain is in the background (the row opens Settings).
+    public func refreshNotifications() async {
+        notifications = await readNotifications()
+    }
+
+    public func setReadReceipts(_ on: Bool) async {
+        let state = Signposts.signposter.beginInterval(Signposts.messagesReadReceipts)
+        defer { Signposts.signposter.endInterval(Signposts.messagesReadReceipts, state) }
+        readReceiptsFailed = false
+        readReceipts = on
+        do {
+            try await engine.setReadReceipts(on)
+        } catch {
+            readReceipts = !on
+            readReceiptsFailed = true
+            Haptic.failed.play()
+        }
+    }
+}

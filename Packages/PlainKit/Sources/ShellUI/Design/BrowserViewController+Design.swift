@@ -15,6 +15,7 @@ import WebEngine
 /// - `-PlainDesign comments:<state>`: that state at launch (`SiteCommentsDesignScenario`).
 /// - `-PlainDesign card`: the comment card as a Messages chat shows it.
 /// - `-PlainDesign row`: only the page sheet's row.
+/// - `-PlainDesign safety:<screen>`: Messages' safety screens on the preview engine (`SafetyDesign`).
 /// - `-PlainDesignHost <host>`: the host the row and the sheet name (default: the page's).
 /// - `-PlainDesignDelay <s>`: the wait before the state shows (default 1).
 /// - `-PlainDesignTintHold <s>`: how long a shared comment keeps its tint (a still capture).
@@ -65,6 +66,8 @@ extension BrowserViewController {
                 // Only the page sheet's row: nothing shows by itself.
             } else if request == "card" {
                 self.showCommentCardDesign()
+            } else if request.hasPrefix("safety:") {
+                self.showSafetyDesign(String(request.dropFirst("safety:".count)))
             } else if let name = request.split(separator: ":").dropFirst().first,
                       let scenario = SiteCommentsDesignScenario(rawValue: String(name)) {
                 self.showSiteCommentsDesign(scenario)

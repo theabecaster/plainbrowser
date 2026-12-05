@@ -157,6 +157,12 @@ extension BrowserViewController {
             guard let controller else { return }
             MessagesEntry.addFriend?(controller)
         }
+        if MessagesEntry.showPassport != nil {
+            controller.onShowPassport = { [weak controller] in
+                guard let controller else { return }
+                MessagesEntry.showPassport?(controller)
+            }
+        }
         // Safety's menu items (Report, Block), where the engine is the real one.
         if let adapter = model as? MessagesServiceModel {
             let safety = MessagesSafety(engine: adapter.service)

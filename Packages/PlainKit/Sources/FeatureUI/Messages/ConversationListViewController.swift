@@ -99,6 +99,19 @@ final class ChatHeaderView: UIView {
         configure(leading, symbol: symbol, title: nil, label: label, identifier: identifier, alignment: .leading, action: action)
     }
 
+    /// A second control after the leading one (the list's Passport, after New Message).
+    func addLeading(symbol: String, label: String, identifier: String, action: @escaping () -> Void) {
+        let button = UIButton(type: .system)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(button)
+        configure(button, symbol: symbol, title: nil, label: label, identifier: identifier, alignment: .leading, action: action)
+        NSLayoutConstraint.activate([
+            button.leadingAnchor.constraint(equalTo: leading.trailingAnchor, constant: Spacing.s),
+            button.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: button.trailingAnchor, constant: Spacing.s),
+        ])
+    }
+
     func setTrailing(title: String, identifier: String, action: @escaping () -> Void) {
         configure(trailing, symbol: nil, title: title, label: title, identifier: identifier, alignment: .trailing, action: action)
     }
@@ -168,11 +181,14 @@ protocol ConversationListHost: AnyObject {
     func listNewMessage()
     func listDone()
     func listAddFriend()
+    /// The Passport: the account, friends, Sign Out and Delete Account.
+    func listShowPassport()
     func listShowRequests()
     /// More items for a conversation's menu (Report, Block).
     func listMenuItems(for conversation: UUID) -> [UIMenuElement]
     var listShowsDone: Bool { get }
     var listCanAddFriend: Bool { get }
+    var listCanShowPassport: Bool { get }
 }
 
 /// The conversation list: pinned people as large avatars on top, then rows by recency, bold with
@@ -220,6 +236,13 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         if host?.listShowsDone == true { header.setTitle(MessagesWording.title) }
         header.setLeading(symbol: "square.and.pencil", label: MessagesWording.newMessage, identifier: "messages.new") { [weak self] in
             self?.host?.listNewMessage()
+        }
+        // Signed in, the Passport is here: the chip opens Messages, and the empty list's Add a
+        // Friend goes once there is a conversation.
+        if host?.listCanShowPassport == true {
+            header.addLeading(symbol: "person.crop.circle", label: MessagesWording.passport, identifier: "messages.passport") { [weak self] in
+                self?.host?.listShowPassport()
+            }
         }
         if host?.listShowsDone == true {
             header.setTrailing(title: MessagesWording.done, identifier: "messages.done") { [weak self] in self?.host?.listDone() }

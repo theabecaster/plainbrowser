@@ -32,6 +32,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var onOpenLink: ((URL) -> Void)?
     /// Add a Friend (the Passport's flow). Nil: the empty list has no button.
     public var onAddFriend: (() -> Void)?
+    /// The Passport, from the list's header. Nil: the header has no Passport button.
+    public var onShowPassport: (() -> Void)?
     /// A message sent from the conversation on screen has left (the moment for the one
     /// notification ask, `messages-placement.md` §8).
     public var onSendDelivered: (() -> Void)?
@@ -242,8 +244,10 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     func listMenuItems(for conversation: UUID) -> [UIMenuElement] { conversationMenuItems?(conversation) ?? [] }
     func listAddFriend() { onAddFriend?() }
     func listShowRequests() { onShowRequests?() }
+    func listShowPassport() { onShowPassport?() }
     var listShowsDone: Bool { style == .fullScreen }
     var listCanAddFriend: Bool { true }
+    var listCanShowPassport: Bool { onShowPassport != nil }
 
     // MARK: ConversationHost
 

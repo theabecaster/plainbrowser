@@ -153,8 +153,9 @@ func (s *State) IsMember(a ID) bool { return s.role(a) != 0 }
 func Next(prev *State, c *Commit, cb, sig []byte) (*State, error) {
 	bad := func(s string) (*State, error) { return nil, errors.New("invalid commit: " + s) }
 	next := &State{Version: c.NewVersion, Hash: CommitHash(cb, sig), Kind: c.Kind, Members: c.Members}
+	zero := make([]byte, 32)
 	if c.Op == OpCreate {
-		if prev != nil || c.PredVersion != 0 || !bytes.Equal(c.PredHash, make([]byte, 32)) || len(c.Targets) != 0 {
+		if prev != nil || c.PredVersion != 0 || (c.PredHash != nil && !bytes.Equal(c.PredHash, zero)) || len(c.Targets) != 0 {
 			return bad("create")
 		}
 		if c.Kind == KindDM {

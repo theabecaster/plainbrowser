@@ -26,5 +26,23 @@
 	</array>
 	<key>aps-environment</key>
 	<string>development</string>
+	<!-- Messages (docs/messages-auth.md §3, §4, §7.1). Sign in with Apple for the Passport.
+	     Associated domains: passkeys on Plain's own relying party, and Passport links
+	     (/@handle) opening Plain (developer mode skips
+	     Apple's CDN cache while the file is new). The Keychain group is shared with the
+	     Messages extensions (project.yml, PLAIN_KEYCHAIN_GROUP). -->
+	<key>com.apple.developer.applesignin</key>
+	<array>
+		<string>Default</string>
+	</array>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>webcredentials:dev.plainbrowser.com?mode=developer</string>
+		<string>applinks:dev.plainbrowser.com?mode=developer</string>
+	</array>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(PLAIN_KEYCHAIN_GROUP)</string>
+	</array>
 </dict>
 </plist>

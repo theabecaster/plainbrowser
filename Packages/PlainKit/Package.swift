@@ -124,7 +124,7 @@ let package = Package(
         // Messages' engine (docs/research/messages.md §8, "The app"). Phase 0 holds only the Debug
         // card builder of the proofs (docs/research/messages-proofs.md): it compiles to nothing in
         // Release. Engine layer: Foundation and ImageIO, no UIKit, no WebKit.
-        .target(name: "Messages", dependencies: ["BrowserCore", "PerfSignposts"]),
+        .target(name: "Messages", dependencies: ["BrowserCore", "PerfSignposts", "MessagesCore", "PlainSQLite"]),
         // Messages' protocol core (docs/messages-protocol.md, docs/messages-api.md): keys, canonical
         // bytes, seal and open, device lists, membership and the wire models, as pure code.
         // Foundation, CryptoKit and BrowserCore (TestIsolation): no UIKit, no WebKit, no Storage. Networking and storage
@@ -173,7 +173,7 @@ let package = Package(
         .target(name: "WidgetUI", dependencies: ["PlainShared", "DesignSystem"]),
 
         .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore"]),
-        .testTarget(name: "MessagesTests", dependencies: ["Messages", "BrowserCore"]),
+        .testTarget(name: "MessagesTests", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PlainSQLite"]),
         // The protocol vectors and wire fixtures of docs/messages-fixtures as golden tests, read
         // from the repo; state and property tests of the protocol's rules. macOS.
         .testTarget(name: "MessagesCoreTests", dependencies: ["MessagesCore", "BrowserCore"]),

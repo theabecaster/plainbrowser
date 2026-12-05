@@ -34,6 +34,10 @@ func (a *App) routes() http.Handler {
 	app("PUT /v1/account/handle", au.HandleHandleSet)
 	app("POST /v1/account/delete", au.HandleDelete)
 	app("POST /v1/invites/preview", au.HandleInvitePreview)
+	// Dev sign-in: the dev environment with its secret set, never prod.
+	if au.DevAuthEnabled() {
+		app("POST /v1/auth/dev", au.HandleDev)
+	}
 	dv := a.Devs
 	app("POST /v1/account/identity", dv.HandleIdentity)
 	app("POST /v1/account/identity/replace", dv.HandleReplace)

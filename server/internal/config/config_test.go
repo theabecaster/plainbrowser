@@ -107,3 +107,28 @@ func TestWebSettings(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+func TestDevAuthSecretIsDevOnly(t *testing.T) {
+	base := map[string]string{
+		"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		"PLAIN_TOMBSTONE_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+	}
+	load := func(over map[string]string) (Config, error) {
+		return Load(func(k string) string {
+			if v, ok := over[k]; ok {
+				return v
+			}
+			return base[k]
+		})
+	}
+	long := "0123456789012345678901234567890123456789"
+	if c, err := load(map[string]string{"PLAIN_DEV_AUTH_SECRET": long}); err != nil || c.DevAuthSecret != long {
+		t.Fatalf("dev: %v", err)
+	}
+	if _, err := load(map[string]string{"PLAIN_ENV": "prod", "PLAIN_DEV_AUTH_SECRET": long}); err == nil {
+		t.Fatal("prod accepted PLAIN_DEV_AUTH_SECRET")
+	}
+	if _, err := load(map[string]string{"PLAIN_DEV_AUTH_SECRET": "short"}); err == nil {
+		t.Fatal("a short secret was accepted")
+	}
+}

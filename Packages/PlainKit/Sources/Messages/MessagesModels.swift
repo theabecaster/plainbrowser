@@ -1,0 +1,351 @@
+import Foundation
+
+// The value types Messages' UI reads (docs/research/messages.md §8, "The app"). Plain values:
+// Sendable, Hashable, built off the main thread and handed over whole. Ids are lowercase UUID
+// strings, as on the wire (docs/messages-api.md §3).
+
+/// The signed-in account.
+public struct MessagesAccount: Hashable, Sendable {
+    public let id: String
+    /// Lowercase, without `@`. Nil until the handle step is done.
+    public var handle: String?
+    public var memberNumber: Int
+    public var createdAt: Date
+
+    public init(id: String, handle: String?, memberNumber: Int, createdAt: Date = Date(timeIntervalSince1970: 0)) {
+        self.id = id
+        self.handle = handle
+        self.memberNumber = memberNumber
+        self.createdAt = createdAt
+    }
+}
+
+/// Where the account stands. The UI shows one screen per case.
+public enum MessagesAccountState: Hashable, Sendable {
+    /// Not read from the Keychain yet (the first moments after launch).
+    case loading
+    case signedOut
+    /// Signed in, no handle yet: the handle step.
+    case needsHandle(MessagesAccount)
+    /// Signed in with a handle; the device is publishing its keys.
+    case settingUp(MessagesAccount)
+    case ready(MessagesAccount)
+    /// The session ended: "Sign in again to get messages."
+    case signInAgain
+    /// The server refuses this build: "Update Plain to use Messages."
+    case updateRequired
+    case banned
+
+    public var account: MessagesAccount? {
+        switch self {
+        case .needsHandle(let a), .settingUp(let a), .ready(let a): a
+        default: nil
+        }
+    }
+
+    public var isReady: Bool { if case .ready = self { true } else { false } }
+}
+
+/// The event stream's state, for a quiet "Connecting" mark. Never blocks the UI.
+public enum MessagesConnection: Hashable, Sendable {
+    case offline, connecting, connected
+}
+
+/// What a signed-in person is to this account.
+public struct Friend: Identifiable, Hashable, Sendable {
+    /// The account id.
+    public let id: String
+    public var handle: String
+    /// The name the person set, when one came; else show the handle.
+    public var name: String?
+    /// The DM with this person, when one exists on this device.
+    public var conversationID: String?
+    public var isBlocked: Bool
+
+    public init(id: String, handle: String, name: String? = nil, conversationID: String? = nil, isBlocked: Bool = false) {
+        self.id = id
+        self.handle = handle
+        self.name = name
+        self.conversationID = conversationID
+        self.isBlocked = isBlocked
+    }
+}
+
+/// A first message or group add from someone this account has not accepted (plan §5, "Message
+/// requests"): Accept, Block, Delete. Outgoing ones wait for the other side.
+public struct FriendRequest: Identifiable, Hashable, Sendable {
+    public enum Direction: Hashable, Sendable { case incoming, outgoing }
+
+    /// The conversation id: a request is a conversation in its `request` state.
+    public let id: String
+    public var direction: Direction
+    public var from: Friend
+    /// The one message a request may carry (text only), when it has arrived and opened.
+    public var preview: String?
+    public var receivedAt: Date
+    public var isGroup: Bool
+
+    public init(id: String, direction: Direction, from: Friend, preview: String?, receivedAt: Date, isGroup: Bool = false) {
+        self.id = id
+        self.direction = direction
+        self.from = from
+        self.preview = preview
+        self.receivedAt = receivedAt
+        self.isGroup = isGroup
+    }
+}
+
+/// One row of the conversation list.
+public struct ConversationSummary: Identifiable, Hashable, Sendable {
+    public enum Kind: Hashable, Sendable { case dm, group }
+
+    public let id: String
+    public var kind: Kind
+    /// A DM: the other person's name or handle. A group: its name, or its members' handles.
+    public var title: String
+    /// A DM's other member.
+    public var peer: Friend?
+    public var memberCount: Int
+    /// The last message as one line, already reduced ("Photo", a card's title, "Message unsent").
+    public var preview: String?
+    public var previewIsOwn: Bool
+    /// The last own message's state, when the last message is this account's.
+    public var previewDelivery: MessageItem.Delivery?
+    public var lastActivity: Date
+    public var unreadCount: Int
+    /// Text typed and not sent, kept on this device.
+    public var draft: String?
+    /// Nil: not muted. `.distantFuture`: always.
+    public var mutedUntil: Date?
+    /// This account sent a request the other side has not accepted: "Waiting for Ana to accept."
+    public var isWaitingForAccept: Bool
+
+    public init(
+        id: String, kind: Kind, title: String, peer: Friend? = nil, memberCount: Int = 2, preview: String? = nil,
+        previewIsOwn: Bool = false, previewDelivery: MessageItem.Delivery? = nil, lastActivity: Date, unreadCount: Int = 0,
+        draft: String? = nil, mutedUntil: Date? = nil, isWaitingForAccept: Bool = false
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.peer = peer
+        self.memberCount = memberCount
+        self.preview = preview
+        self.previewIsOwn = previewIsOwn
+        self.previewDelivery = previewDelivery
+        self.lastActivity = lastActivity
+        self.unreadCount = unreadCount
+        self.draft = draft
+        self.mutedUntil = mutedUntil
+        self.isWaitingForAccept = isWaitingForAccept
+    }
+
+    public var isMuted: Bool { mutedUntil.map { $0 > Date() } ?? false }
+}
+
+/// A shared post's card as a message carries it (plan §4 "The card", protocol §9 `card`). The
+/// platform mark is never in here: the UI reads it from `url` with Plain's own recognizer.
+public struct MessageCard: Hashable, Sendable {
+    public var url: URL
+    public var title: String?
+    public var caption: String?
+    public var authorName: String?
+    public var handle: String?
+    public var isVideo: Bool
+    public var durationSeconds: Int?
+    /// The picture's width over height, known before the picture itself, so the card never moves.
+    public var imageAspect: Double?
+    /// A tiny blurred stand-in that travels inside the message (at most a few KB).
+    public var imageThumb: Data?
+    /// The picture on disk (JPEG), once it has been fetched and opened. Decode it off the main thread.
+    public var imageFile: URL?
+    /// The picture expired on the server or failed for good: the card stands without it.
+    public var imageUnavailable: Bool
+
+    public init(
+        url: URL, title: String? = nil, caption: String? = nil, authorName: String? = nil, handle: String? = nil,
+        isVideo: Bool = false, durationSeconds: Int? = nil, imageAspect: Double? = nil, imageThumb: Data? = nil,
+        imageFile: URL? = nil, imageUnavailable: Bool = false
+    ) {
+        self.url = url
+        self.title = title
+        self.caption = caption
+        self.authorName = authorName
+        self.handle = handle
+        self.isVideo = isVideo
+        self.durationSeconds = durationSeconds
+        self.imageAspect = imageAspect
+        self.imageThumb = imageThumb
+        self.imageFile = imageFile
+        self.imageUnavailable = imageUnavailable
+    }
+}
+
+/// One message as the conversation shows it.
+public struct MessageItem: Identifiable, Hashable, Sendable {
+    public enum Content: Hashable, Sendable {
+        case text(String)
+        /// A card, with the text sent along with it, if any.
+        case card(MessageCard, text: String?)
+        /// "Message unsent".
+        case unsent
+        /// It reached this device and could not be read ("Message could not be decrypted").
+        case unreadable
+        /// A kind this build does not know: "Update Plain to see this message."
+        case unsupported
+    }
+
+    /// The states under the last own message (plan §5, row 1). Ordered: a later one never moves back.
+    public enum Delivery: Int, Hashable, Sendable, Comparable {
+        /// In the outbox, not accepted by the server yet.
+        case sending
+        /// Held until the other side accepts the request.
+        case waitingForAccept
+        case sent
+        case delivered
+        case read
+        /// "Not Delivered", with Retry.
+        case failed
+
+        public static func < (a: Delivery, b: Delivery) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    public struct Sender: Hashable, Sendable {
+        public let accountID: String
+        public var handle: String?
+        public var name: String?
+        public var isMe: Bool
+
+        public init(accountID: String, handle: String?, name: String? = nil, isMe: Bool) {
+            self.accountID = accountID
+            self.handle = handle
+            self.name = name
+            self.isMe = isMe
+        }
+    }
+
+    public struct Reaction: Hashable, Sendable {
+        public var emoji: String
+        public var count: Int
+        /// This account is one of them.
+        public var includesMe: Bool
+        public var senders: [String]
+
+        public init(emoji: String, count: Int, includesMe: Bool, senders: [String]) {
+            self.emoji = emoji
+            self.count = count
+            self.includesMe = includesMe
+            self.senders = senders
+        }
+    }
+
+    /// The quote above a reply. `text` nil: "Original message not available".
+    public struct ReplyQuote: Hashable, Sendable {
+        public let messageID: String
+        public var sender: Sender?
+        public var text: String?
+
+        public init(messageID: String, sender: Sender?, text: String?) {
+            self.messageID = messageID
+            self.sender = sender
+            self.text = text
+        }
+    }
+
+    /// The message's client id: stable from the send tap on, so a bubble never changes identity.
+    public let id: String
+    public let conversationID: String
+    public var sender: Sender
+    public var sentAt: Date
+    public var content: Content
+    public var reply: ReplyQuote?
+    public var reactions: [Reaction]
+    /// Own messages only.
+    public var delivery: Delivery?
+    public var editCount: Int
+    /// Earlier texts, oldest first, for "Edited" on tap.
+    public var editHistory: [String]
+    /// The rules of plan §5 already applied (own, text, inside 15 minutes, under 5 edits).
+    public var canEdit: Bool
+    /// Own, inside 24 hours, accepted by the server.
+    public var canUnsend: Bool
+
+    public init(
+        id: String, conversationID: String, sender: Sender, sentAt: Date, content: Content, reply: ReplyQuote? = nil,
+        reactions: [Reaction] = [], delivery: Delivery? = nil, editCount: Int = 0, editHistory: [String] = [],
+        canEdit: Bool = false, canUnsend: Bool = false
+    ) {
+        self.id = id
+        self.conversationID = conversationID
+        self.sender = sender
+        self.sentAt = sentAt
+        self.content = content
+        self.reply = reply
+        self.reactions = reactions
+        self.delivery = delivery
+        self.editCount = editCount
+        self.editHistory = editHistory
+        self.canEdit = canEdit
+        self.canUnsend = canUnsend
+    }
+
+    public var isEdited: Bool { editCount > 0 }
+
+    /// The message's text, whatever carries it.
+    public var text: String? {
+        switch content {
+        case .text(let t): t
+        case .card(_, let t): t
+        default: nil
+        }
+    }
+}
+
+/// What the composer hands over.
+public struct OutgoingMessage: Hashable, Sendable {
+    public var text: String
+    public var card: MessageCard?
+    /// The picture for `card`, as JPEG bytes (the card builder's output). Sent encrypted.
+    public var cardImage: Data?
+    /// The id of the message this one answers.
+    public var replyTo: String?
+
+    public init(text: String, card: MessageCard? = nil, cardImage: Data? = nil, replyTo: String? = nil) {
+        self.text = text
+        self.card = card
+        self.cardImage = cardImage
+        self.replyTo = replyTo
+    }
+}
+
+/// A handle check's answer (docs/messages-auth.md §6.4).
+public enum HandleAvailability: Hashable, Sendable {
+    public enum Reason: String, Hashable, Sendable { case taken, reserved, length, characters, dots, digits }
+    case available
+    case unavailable(Reason)
+}
+
+/// Why an action did not happen. The UI picks the words; `message` is for logs only.
+public enum MessagesError: Error, Hashable, Sendable {
+    case notSignedIn
+    /// No network, or the server did not answer. The outbox retries by itself; this is for
+    /// actions with no outbox (sign-in, the handle step, a lookup).
+    case offline
+    case handleUnavailable(HandleAvailability.Reason)
+    /// Sign-up needs an invite code: show the field, then call again with the code.
+    case inviteRequired
+    case inviteInvalid
+    /// No such handle, conversation or message.
+    case notFound
+    /// The server refused ("Couldn't add @ana.").
+    case notAllowed
+    case rateLimited(retryAfter: TimeInterval)
+    case updateRequired
+    case banned
+    /// The edit or unsend window closed, or the edit limit was reached.
+    case tooLate
+    case tooLong
+    /// The action needs a sign-in from the last 5 minutes (Delete Account): reauthenticate first.
+    case reauthRequired
+    case server(code: String)
+}

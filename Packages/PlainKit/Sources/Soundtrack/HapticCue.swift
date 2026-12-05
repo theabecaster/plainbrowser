@@ -89,7 +89,7 @@ public final class HapticCuePlayer: @unchecked Sendable {
         let process = ProcessInfo.processInfo
         let hot = process.thermalState == .serious || process.thermalState == .critical
         guard allowed(
-            mode: HapticCompanion.launchMode(arguments: arguments), on: HapticCompanion.shared.isOn,
+            mode: HapticCompanion.launchMode(arguments: arguments), on: Soundtrack.shared.music != .off,
             lowPower: process.isLowPowerModeEnabled, hot: hot
         ) else { return nil }
         let player = HapticCuePlayer()

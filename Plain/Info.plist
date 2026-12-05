@@ -57,6 +57,10 @@
 	<string>$(PLAIN_APP_GROUP)</string>
 	<key>PlainLinkScheme</key>
 	<string>plainbrowser$(PLAIN_BUNDLE_SUFFIX)</string>
+	<!-- Messages' shared Keychain group, with the team prefix (project.yml, PLAIN_KEYCHAIN_GROUP):
+	     the engine reads it. -->
+	<key>PlainKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)$(PLAIN_KEYCHAIN_GROUP)</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
@@ -75,6 +79,8 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>PlainDevAuthSecret</key>
+	<string>$(PLAIN_DEV_AUTH_SECRET_DEBUG)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
@@ -86,7 +92,7 @@
 	<true/>
 	<!-- Asked only when a site needs them; Plain then remembers each site's answer. -->
 	<key>NSCameraUsageDescription</key>
-	<string>Websites you allow can use the camera, for video calls and photos.</string>
+	<string>Websites you allow can use the camera for calls and photos. Plain also uses it to scan a friend's code in Messages.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Websites you allow can use the microphone, for calls and voice. The microphone in the search field turns what you say into text on your phone.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

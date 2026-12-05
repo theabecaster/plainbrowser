@@ -58,6 +58,7 @@ plain-server comments hold <id> | comments remove <id> --rule <1-10> | comments 
 plain-server comments host <host> open|slow|off [--reason <text>]
 plain-server comments optout <host> add|remove [--note <text>]
 plain-server comments mode on|read-only|off
+plain-server testers [--invites n] [name ...]   (dev only: owner invites and the plain.<name> test friends)
 `
 
 // ReadOnlyCommand reports whether args name a command that only reads.
@@ -137,6 +138,8 @@ func (e *Env) Run(ctx context.Context, args []string) error {
 		if arg(1) == "off" {
 			return e.gateOff(ctx)
 		}
+	case "testers":
+		return e.testers(ctx, pos[1:], flags["invites"])
 	case "moderators":
 		if arg(1) == "add" || arg(1) == "remove" {
 			return e.moderators(ctx, arg(2), arg(1) == "add")

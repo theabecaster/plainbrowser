@@ -1,0 +1,136 @@
+#if os(iOS)
+import DesignSystem
+import Messages
+import SwiftUI
+import UIKit
+
+/// One of Messages' privacy rows for the Passport (docs/research/messages-placement.md §8, §10:
+/// never in Settings). The same shape as msg-passport's `PassportEntry`, which the lead maps it
+/// to at merge:
+///
+///     PassportHost.shared.entries = {
+///         MessagesSafety.passportEntries(messages: messages).map {
+///             PassportEntry(id: $0.id, title: $0.title, systemImage: $0.systemImage, value: $0.value,
+///                           makeViewController: $0.makeViewController)
+///         }
+///     }
+public struct MessagesSafetyEntry: Identifiable {
+    public let id: String
+    public var title: String
+    public var systemImage: String
+    /// The row's value ("On", "3"), read each time the Passport shows; observable, so the row
+    /// updates once the first read lands.
+    public var value: (@MainActor () -> String?)?
+    public var makeViewController: @MainActor () -> UIViewController
+}
+
+extension MessagesSafety {
+    /// Blocked, Read Receipts and Notifications, as the Passport's rows.
+    /// Each opens its own sheet. Call it each time the Passport opens: it reads the values anew.
+    public static func passportEntries(messages: MessagesService) -> [MessagesSafetyEntry] {
+        let safety = MessagesSafety(engine: messages)
+        let model = safety.privacyModel()
+        Task { await model.load() }
+        var entries = [
+            MessagesSafetyEntry(
+                id: "messages.blocked", title: String(localized: "Blocked"), systemImage: "hand.raised",
+                value: { model.blocked.phase == .loaded ? (model.blocked.people.isEmpty ? String(localized: "None") : model.blocked.people.count.formatted()) : nil },
+                makeViewController: {
+                    sheet { dismiss in BlockedPeopleView(model: model.blocked, onDone: dismiss) }
+                }
+            ),
+            MessagesSafetyEntry(
+                id: "messages.readReceipts", title: String(localized: "Read Receipts"), systemImage: "checkmark.message",
+                value: { model.isLoaded ? (model.readReceipts ? String(localized: "On") : String(localized: "Off")) : nil },
+                makeViewController: {
+                    sheet { dismiss in ReadReceiptsView(model: model, onDone: dismiss) }
+                }
+            ),
+        ]
+        // Valued once iOS has asked (after the first send); before that the row has no value.
+        entries.append(MessagesSafetyEntry(
+            id: "messages.notifications", title: String(localized: "Notifications"), systemImage: "bell",
+            value: { model.isLoaded && model.notifications != .notAsked ? model.notificationsValue : nil },
+            makeViewController: {
+                sheet { dismiss in NotificationsView(model: model, onDone: dismiss) }
+            }
+        ))
+        return entries
+    }
+
+    /// A paper sheet whose Done dismisses it.
+    private static func sheet<Content: View>(_ content: @escaping (@escaping () -> Void) -> Content) -> UIViewController {
+        weak var host: UIViewController?
+        let controller = UIHostingController(rootView: NavigationStack { content { host?.dismiss(animated: true) } }.tint(Style.accent))
+        host = controller
+        controller.modalPresentationStyle = .formSheet
+        return controller
+    }
+}
+
+extension MessagesPrivacyModel {
+    var notificationsValue: String {
+        switch notifications {
+        case .on, .notAsked: String(localized: "On")
+        case .quiet: String(localized: "Delivered Quietly")
+        case .off: String(localized: "Off in Settings")
+        }
+    }
+}
+
+/// Passport > Read Receipts: the switch and what it does.
+private struct ReadReceiptsView: View {
+    let model: MessagesPrivacyModel
+    let onDone: () -> Void
+
+    var body: some View {
+        List {
+            Section {
+                Toggle(String(localized: "Read Receipts"), isOn: Binding(
+                    get: { model.readReceipts }, set: { on in Task { await model.setReadReceipts(on) } }
+                ))
+                .tint(Style.accent)
+                .disabled(!model.isLoaded || model.isSavingReadReceipts)
+                .accessibilityIdentifier("passport.readReceipts")
+            } footer: {
+                SettingsFooter(model.readReceiptsFailed
+                    ? String(localized: "Couldn't change read receipts.")
+                    : String(localized: "When off, you don't send or see read receipts."))
+            }
+            .paperRows()
+        }
+        .paperSheet()
+        .sheetTitle(String(localized: "Read Receipts"), onDone: onDone)
+        .task { if !model.isLoaded { await model.load() } }
+    }
+}
+
+/// Passport > Notifications: iOS owns the switch, so this says where it stands and opens Plain's
+/// page in the Settings app.
+private struct NotificationsView: View {
+    let model: MessagesPrivacyModel
+    let onDone: () -> Void
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        List {
+            Section {
+                ValueLabel(String(localized: "Notifications"), value: model.notificationsValue)
+                Button(String(localized: "Open Settings")) {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                }
+                .foregroundStyle(Style.accent)
+                .accessibilityIdentifier("passport.notifications.settings")
+            } footer: {
+                SettingsFooter(String(localized: "Messages from people you've accepted notify you. Requests never do."))
+            }
+            .paperRows()
+        }
+        .paperSheet()
+        .sheetTitle(String(localized: "Notifications"), onDone: onDone)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await model.refreshNotifications() } }
+        }
+    }
+}
+#endif

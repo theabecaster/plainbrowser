@@ -334,6 +334,7 @@ extension BrowserViewController {
             self.archiveIdleTabs()
             #if DEBUG
             self.startProofsIfRequested()
+            self.startDesignIfRequested()
             self.startSiteCommentsFixtureIfRequested()
             #endif
         }

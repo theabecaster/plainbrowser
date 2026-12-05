@@ -5,6 +5,9 @@ import PerfSignposts
 #if canImport(UIKit)
 import UIKit
 #endif
+#if os(iOS)
+import CoreHaptics
+#endif
 
 /// The intro's music, felt (docs/research/intro-haptics.md): a haptic companion made from the
 /// soundtrack's own notes. The bass is felt as short plucks, the cross-stick as light taps, each
@@ -118,7 +121,18 @@ public final class HapticCompanion {
         defaults.set(!on, forKey: FixedChoices.introHapticsOffKey)
         Signposts.signposter.emitEvent(Signposts.introHapticsToggle, "\(on ? "on" : "off", privacy: .public)")
         conditions.on = on
-        sendConditions()
+        // From Settings, with no run: saved, and nothing is made.
+        if messages != nil { sendConditions() } else { refresh() }
+    }
+
+    /// Whether this device has a Taptic Engine (Settings' Haptic Music row). Asks the system:
+    /// call it off the main thread.
+    public nonisolated static var deviceSupportsHaptics: Bool {
+        #if os(iOS)
+        CHHapticEngine.capabilitiesForHardware().supportsHaptics
+        #else
+        false
+        #endif
     }
 
     // MARK: A run of music

@@ -341,13 +341,16 @@ public final class IntroViewController: UIViewController {
         IntroLayout.scene(step, safe: contentFrame, mode: model.mode, trailingControls: trailingControls)
     }
 
-    /// The room the haptic music's glyph and Skip take at the dawn window's right edge, so a
-    /// band's sun rises beside them, not under them. 0 where there is no glyph (the sun was
-    /// always clear of Skip alone) and in a right-to-left layout (they are on the left).
+    /// The room the music's glyphs and Skip take at the dawn window's right edge, so a band's
+    /// sun rises beside them, not under them. 0 where there is no glyph (the sun was always clear
+    /// of Skip alone) and in a right-to-left layout (they are on the left).
     private var trailingControls: CGFloat {
-        guard HapticCompanion.shared.isAvailable, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
-        // Skip's margin and width (which grows with the text size), then the glyph's 44 pt.
-        return 20 + max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: 40)) + 44
+        let glyphs = (HapticCompanion.shared.isAvailable ? 1 : 0) + (Soundtrack.shared.canChooseMusic ? 1 : 0)
+        guard glyphs > 0, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
+        // Skip's inset and width (which grows with the text size), then each glyph's target.
+        let skip = max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: 33) + 2 * IntroLayout.controlPadding)
+        let glyph = max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: 22) + 2 * IntroLayout.controlPadding)
+        return IntroLayout.rowInset + skip + CGFloat(glyphs) * glyph
     }
 
     private func stepChanged(to step: IntroModel.Step?) {

@@ -106,6 +106,15 @@ public struct OpenedEnvelope: Equatable, Sendable {
     public let body: Body
     /// The header's `notify` after the `ping` rule: never higher than the sender set.
     public let notify: Notify
+
+    /// For an effect that passed `Opening.check` earlier and was parked until its target came
+    /// (storage `pending_effect`).
+    public init(plaintext: EnvelopePlaintext, body: Body, notify: Notify) {
+        self.plaintext = plaintext
+        self.body = body
+        self.notify = notify
+    }
+
     public var header: EnvelopeHeader { plaintext.header }
     public var replayKey: ReplayKey {
         ReplayKey(senderAccount: header.senderAccount, senderDevice: header.senderDevice, clientID: header.clientID)

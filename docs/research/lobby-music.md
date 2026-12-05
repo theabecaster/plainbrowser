@@ -393,7 +393,9 @@ passes on. `Soundtrack` imports AVFAudio and CoreHaptics only.
 ### 6.1 One memory
 
 The lobby uses the intro's stored choices: the sound choice (lane `intro-sound-glyph`) and Haptic
-Music (`FixedChoices.introHapticsOffKey`), plus one new bool, **Music** (on by default), the master
+Music (`FixedChoices.introHapticsOffKey`), saved and shared by every glyph and Settings > Music
+(owner, 2026-12-05: one global choice; the brief "local to the screen" rule was dropped the same
+day), plus one new bool, **Music** (on by default), the master
 switch for both, in the intro too. A choice made on the intro's glyphs holds in places and the
 reverse.
 

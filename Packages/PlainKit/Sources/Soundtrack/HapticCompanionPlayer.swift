@@ -22,6 +22,8 @@ protocol HapticOutput: AnyObject {
     /// false: the engine refused it.
     func play(_ segment: HapticSegment) -> Bool
     func setMuted(_ muted: Bool)
+    /// The music's fade: applied to what plays now (new patterns carry their own curve).
+    func setLevel(_ envelope: HapticEnvelope)
     func stopPlayer()
     func stopEngine()
 }
@@ -56,6 +58,7 @@ final class HapticRecording: Sendable {
         case startEngine(Int)
         case play(HapticSegment, muted: Bool)
         case mute(Bool)
+        case level(HapticEnvelope)
         case stopPlayer
         case stopEngine
     }
@@ -78,6 +81,7 @@ final class HapticRecording: Sendable {
         case .startEngine: log("haptics:engine")
         case let .play(segment, muted): log("haptics:\(segment.kind.rawValue):\(segment.scene):\(segment.pattern.touches.count)\(muted ? ":muted" : "")")
         case let .mute(muted): log(muted ? "haptics:mute" : "haptics:unmute")
+        case let .level(envelope): log("haptics:level:\(String(format: "%.2f", envelope.to))")
         case .stopPlayer: log("haptics:stop")
         case .stopEngine: log("haptics:release")
         }
@@ -109,6 +113,10 @@ final class RecordingHapticOutput: HapticOutput {
         guard muted != self.muted || running else { return }
         self.muted = muted
         recording.add(.mute(muted))
+    }
+
+    func setLevel(_ envelope: HapticEnvelope) {
+        if running { recording.add(.level(envelope)) }
     }
 
     func stopPlayer() {
@@ -177,6 +185,7 @@ final class CoreHapticsOutput: HapticOutput {
             }
             self.engine = engine
             log?("engine start \(generation)")
+            OwnAudioChanges.mark("haptic engine start")
             engine.start { [log] error in
                 Signposts.signposter.endInterval(Signposts.introHapticsStart, interval)
                 log?(error.map { "engine start failed: \($0.localizedDescription)" } ?? "engine started \(generation)")
@@ -206,7 +215,7 @@ final class CoreHapticsOutput: HapticOutput {
             retiring.removeAll { $0.until < engine.currentTime }
             var start = segment.startHost + clockOffset(engine)
             // A late swap a moment ago still keeps its room.
-            var pattern = HapticPattern(touches: segment.pattern.touches.filter { start + $0.time >= clearUntil })
+            var pattern = HapticPattern(touches: segment.pattern.touches.filter { start + $0.time >= clearUntil }, level: segment.pattern.level)
             var new = try pattern.touches.isEmpty ? nil : engine.makeAdvancedPlayer(with: pattern.coreHapticsPattern())
             // Read after the pattern was made, just before it is submitted. Its moment has passed
             // (this queue was held up): what is late is dropped, the rest keeps its time.
@@ -217,7 +226,7 @@ final class CoreHapticsOutput: HapticOutput {
                 // in the rules' history: new touches keep a pluck's length clear of now, in this
                 // pattern and in any that replaces it before then.
                 clearUntil = start + late + FixedChoices.introHapticsMaxContinuous
-                pattern = HapticPattern(touches: pattern.touches.filter { start + $0.time >= clearUntil }).dropping(before: late)
+                pattern = HapticPattern(touches: pattern.touches.filter { start + $0.time >= clearUntil }, level: pattern.level).dropping(before: late)
                 start += late
                 new = try pattern.touches.isEmpty ? nil : engine.makeAdvancedPlayer(with: pattern.coreHapticsPattern())
             }
@@ -252,6 +261,28 @@ final class CoreHapticsOutput: HapticOutput {
         log?(muted ? "mute" : "unmute")
     }
 
+    func setLevel(_ envelope: HapticEnvelope) {
+        let points = envelope.points(fromHost: HostClock.seconds(forTicks: HostClock.now))
+        guard !points.isEmpty else {
+            // Back at full: a flat curve at 1 replaces any fade under way.
+            schedule([.init(time: 0, value: 1)])
+            return
+        }
+        schedule(points)
+    }
+
+    private func schedule(_ points: [HapticPattern.LevelPoint]) {
+        let curve = CHHapticParameterCurve(
+            parameterID: .hapticIntensityControl,
+            controlPoints: points.map { CHHapticParameterCurve.ControlPoint(relativeTime: $0.time, value: Float($0.value)) },
+            relativeTime: 0
+        )
+        for target in retiring.map(\.player) + (player.map { [$0] } ?? []) {
+            try? target.scheduleParameterCurve(curve, atTime: CHHapticTimeImmediate)
+        }
+        log?("level \(points.last.map { String(format: "%.2f", $0.value) } ?? "1")")
+    }
+
     func stopPlayer() {
         // Every pattern still with the engine, the replaced ones too.
         let all = retiring.map(\.player) + (player.map { [$0] } ?? [])
@@ -276,6 +307,7 @@ final class CoreHapticsOutput: HapticOutput {
         let interval = Signposts.signposter.beginInterval(Signposts.introHapticsStop)
         // Kept until it has stopped, then released with this closure.
         nonisolated(unsafe) let stopping = engine
+        OwnAudioChanges.mark("haptic engine stop")
         engine.stop { [log] _ in
             Signposts.signposter.endInterval(Signposts.introHapticsStop, interval)
             log?("engine released")
@@ -375,6 +407,8 @@ actor HapticCompanionPlayer {
         case let .mute(muted):
             self.muted = muted
             output?.setMuted(muted)
+        case let .level(envelope):
+            output?.setLevel(envelope)
         case .stopPlayer:
             output?.stopPlayer()
         case .stopEngine:

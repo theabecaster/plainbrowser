@@ -1,2 +1,6 @@
 // Copy to Config/Signing.local.xcconfig (gitignored) and set your Apple Developer team ID.
 DEVELOPMENT_TEAM = XXXXXXXXXX
+
+// Messages' dev sign-in (Debug builds only): the dev server's PLAIN_DEV_AUTH_SECRET. Leave it
+// empty to build without dev sign-in. Never commit a value.
+PLAIN_DEV_AUTH_SECRET =

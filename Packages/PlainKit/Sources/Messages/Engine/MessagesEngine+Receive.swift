@@ -143,11 +143,6 @@ extension MessagesEngine {
     /// Pages the queue to its head. False when the server could not be reached.
     func drainQueue() async -> Bool {
         guard let token else { return false }
-        // A row's own processing may ask for a drain (never nested).
-        guard !processingQueue else {
-            queueDirty = true
-            return true
-        }
         while !Task.isCancelled {
             let cursor = await committedQueue()
             let page: Wire.QueuePage
@@ -190,9 +185,18 @@ extension MessagesEngine {
     /// Processes rows in order, then acknowledges. False: a row could not be processed now (the
     /// network was needed and missing); the cursor stays before it.
     func process(_ rows: [Wire.QueueRow]) async -> Bool {
+        // One batch at a time, in arrival order: the stream and a queue page never interleave.
+        let previous = processGate
+        let task = Task { [weak self] () -> Bool in
+            _ = await previous?.value
+            return await self?.processNow(rows) ?? false
+        }
+        processGate = Task { _ = await task.value }
+        return await task.value
+    }
+
+    private func processNow(_ rows: [Wire.QueueRow]) async -> Bool {
         guard let store, !rows.isEmpty else { return true }
-        processingQueue = true
-        defer { processingQueue = false }
         var cursor = await committedQueue()
         var touched = Set<ID16>()
         var ok = true
@@ -399,6 +403,12 @@ extension MessagesEngine {
         let state: StoredConversationState = switch mine { case .accepted: .active; case .request: .request; case .deleted: .deleted }
         chains[conversation] = chain
         let account = own.account
+        // Every member's handle and keys, so a group shows who is in it and can be answered.
+        await loadPins(chain.receiveState.members.map(\.account))
+        // The person who put this account in: the creator, or the actor of the commit that added it.
+        let adder = chain.receive.last { e in
+            (e.commit.commit.op == .create || e.commit.commit.targets.contains(account)) && e.commit.commit.actorAccount != account
+        }?.commit.commit.actorAccount
         try await store.write { db in
             try self.insertConversation(
                 chain, state: chain.receiveState.role(of: account) == nil ? .left : state, mutedUntil: info.mutedUntil,
@@ -406,6 +416,11 @@ extension MessagesEngine {
             )
             if let id = try db.conversationRowID(conversation) {
                 try db.execute(sql: "UPDATE conversation SET ingest_seq = max(ingest_seq, ?) WHERE id = ?", arguments: [Int64(row.seq), id])
+                if let adder {
+                    try db.execute(
+                        sql: "UPDATE conversation SET added_by_contact_id = ? WHERE id = ?", arguments: [try db.contactID(adder, nowMs: now), id]
+                    )
+                }
             }
             try self.commitQueue(row.q, in: db)
         }

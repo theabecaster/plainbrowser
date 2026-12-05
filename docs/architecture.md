@@ -401,6 +401,30 @@ BrowserCore's `SystemAccess.swift`).
    - *Downloads UI:* FeatureUI's `DownloadsView` and `FilePreviewController` (Quick Look) read
      `DownloadListSource`/`DownloadListItem`, which `DownloadCoordinator`/`Download` match exactly.
 
+## Messages engine (phase 1)
+
+`Messages` is an engine-layer target (Foundation, ImageIO, CryptoKit through `MessagesCore`; no
+UIKit, no WebKit). The UI talks to one class and never sees the store, the network or a key.
+
+- **Seam:** `MessagesService` (`@Observable @MainActor`) publishes `account`, `conversations`,
+  `requests`, `friends`, `unreadCount`, `connection`; `thread(for:)` gives one conversation's
+  paged `MessagesThread`. Values are plain and built off the main thread. Extensions hold
+  accounts and passkeys, invites and groups. `MessagesService.live()` is the real engine;
+  `MessagesService.preview()` the fixtures (`-PlainMessagesFixtures`).
+- **Engine:** `MessagesEngine` (an actor, `Engine/`) behind the `MessagesBackend` protocol.
+  `MessagesStore` is `messages.sqlite` on PlainSQLite with the schema of
+  `docs/messages-storage.md`; `MessagesAPI` the typed wire client over a `MessagesTransport`
+  seam (URLSession, or a scripted server in tests); `SecretStore` (MessagesCore) the Keychain.
+- **Receive:** the event stream while the app is active, the queue on every connect. Each row is
+  opened and checked by MessagesCore (`Envelope.open`, `Opening.check`, `MembershipChain`,
+  `ContactTrust`), then its effect, its replay record and the queue cursor commit in one
+  transaction, and only then is it acknowledged.
+- **Send:** every send is an outbox row first; the outbox seals one envelope per recipient
+  device, posts, and follows the wire spec's action for each answer, with backoff when there is
+  none. The server by build: `FixedChoices.MessagesServer`.
+- Nothing runs at launch: the service is made after the first frame and reads its session file
+  on the first observer; the database opens only when signed in.
+
 ## Duo layouts (M3)
 
 - **Layout.** Before every layout pass `updateDuoLayout()` builds a `DuoLayoutInput` from the root

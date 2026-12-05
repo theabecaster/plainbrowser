@@ -79,8 +79,8 @@ actor MessagesEngine: MessagesBackend {
     var visibleConversation: ID16?
     var connection: MessagesConnection = .offline
     var pushToken: (token: Data, sandbox: Bool)?
-    var processingQueue = false
-    var queueDirty = false
+    /// The queue batch being processed; the next waits for it.
+    var processGate: Task<Void, Never>?
     /// Delivered receipts waiting for the end of a queue batch: (conversation, sender) to client ids.
     var pendingDelivered: [ID16: [ID16: [ID16]]] = [:]
 

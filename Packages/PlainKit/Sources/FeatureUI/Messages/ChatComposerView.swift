@@ -466,12 +466,14 @@ final class ComposerCardRow: UIView {
     }
 }
 
-/// Send: a 30 pt circle drawn, a 44 pt target (`Metrics.tapTarget`) to press. The extra reach is
-/// the field's rounded end and a sliver of the text's trailing gap.
+/// Send: a 30 pt circle drawn, a larger target to press, taken only from room the field gives it
+/// for nothing: the 4 pt gap before it (never the text), the 5 pt rim after and under it, and
+/// up to `Metrics.tapTarget` above it, where the text view never reaches.
 final class ChatSendButton: UIButton {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let reach = max(0, (Metrics.tapTarget - bounds.width) / 2)
-        return bounds.insetBy(dx: -reach, dy: -reach).contains(point)
+        let above = max(0, Metrics.tapTarget - bounds.height)
+        let target = bounds.inset(by: UIEdgeInsets(top: -above, left: -Spacing.xs, bottom: -5, right: -5))
+        return target.contains(point)
     }
 }
 #endif

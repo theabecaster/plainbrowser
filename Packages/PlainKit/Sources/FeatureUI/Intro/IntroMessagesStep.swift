@@ -217,6 +217,9 @@ struct AppleContinueButton: UIViewRepresentable {
     var identifier = "introMessagesApple"
     let action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
+    /// A `.disabled` around it (the Passport's footer while another way in runs) reaches the
+    /// UIKit button: it dims and VoiceOver says so.
+    @Environment(\.isEnabled) private var isEnabled
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -240,8 +243,8 @@ struct AppleContinueButton: UIViewRepresentable {
         context.coordinator.action = action
         if context.coordinator.scheme != colorScheme { install(in: host, context: context) }
         guard let button = context.coordinator.button, let spinner = context.coordinator.spinner else { return }
-        button.isEnabled = !busy
-        button.alpha = busy ? 0.35 : 1
+        button.isEnabled = isEnabled && !busy
+        button.alpha = button.isEnabled ? 1 : 0.35
         spinner.color = colorScheme == .dark ? .white : .black
         if busy { spinner.startAnimating() } else { spinner.stopAnimating() }
         button.accessibilityValue = busy ? "In progress" : nil

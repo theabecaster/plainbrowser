@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"plainbrowser.com/server/internal/auth"
 )
 
 // Vectors V5 and V6 (auth §13).

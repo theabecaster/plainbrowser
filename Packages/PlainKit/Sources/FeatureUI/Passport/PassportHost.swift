@@ -245,7 +245,8 @@ public final class PassportHost {
     /// `-PlainPassport <scenario>` (Debug builds): the Passport on a scripted account, with no
     /// server and no system sheets, for captures and UI work.
     ///
-    /// `offer`, `offer-closed`, `handle`, `handle-taken`, `print`, `home`, `code`,
+    /// `offer`, `offer-closed`, `email`, `email-typo`, `email-code`, `email-wrong`, `handle`,
+    /// `handle-taken`, `print`, `home`, `code`,
     /// `scanned`, `add`, `mycode`, `profile`, `requests`, `scanner`, `found:<handle>`,
     /// `link:<handle>`, `search:<handle>`, `camera-off`, `live` (the engine's own service,
     /// installed by the shell).
@@ -266,13 +267,20 @@ public final class PassportHost {
         let parts = scenario.split(separator: ":", maxSplits: 1).map(String.init)
         let name = parts[0]
         let argument = parts.count > 1 ? parts[1] : "ben"
-        let signedOut = ["offer", "offer-closed", "handle", "handle-taken", "print"].contains(name)
+        let signedOut = ["offer", "offer-closed", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken", "print"].contains(name)
         let service = signedOut ? PassportFixtureService() : PassportFixtureService.signedIn()
         install(service: service, authorizer: PassportFixtureAuthorizer(), presenter: presenter)
         guard let coordinator = present() else { return }
         let flow = coordinator.flow
         Task {
             switch name {
+            case "email", "email-typo", "email-code", "email-wrong":
+                flow.startEmail()
+                guard name != "email" else { return }
+                flow.setEmailText(name == "email-typo" ? "ana@gmial.com" : "ana@example.com")
+                guard name != "email-typo" else { return }
+                await flow.sendCode()
+                if name == "email-wrong" { flow.setCodeText("123450") }
             case "offer-closed":
                 // The server's cap: the offer's failure line.
                 service.script.signUpsClosed = true

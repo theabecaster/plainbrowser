@@ -741,28 +741,12 @@ public enum Signposts {
     #if DEBUG
     // MARK: Messages phase 0 proofs (Debug only; docs/research/messages-proofs.md)
 
-    /// Interval: a card tapped in a conversation, until its tab has grown out of the card and rests
-    /// (the switcher's card-to-tab zoom).
-    public static let messagesOpenPost: StaticString = "messages.openPost"
-    /// Interval: the tap on a card, until the moving page first moves (dead time).
-    public static let messagesOpenPostFirstFrame: StaticString = "messages.openPost.firstFrame"
-    /// Interval: Back or the edge swipe on a post tab's first page, until the page rests in its
-    /// card (or has faded, when the card is gone).
-    public static let messagesBackToConversation: StaticString = "messages.backToConversation"
-    /// Interval: Back on a post tab, until the page first moves.
-    public static let messagesBackFirstFrame: StaticString = "messages.backToConversation.firstFrame"
+    // The post zoom's intervals (`messages.openPost`, `messages.backToConversation`) are Messages'
+    // own now: `Signposts+MessagesUI.swift`.
     /// Event: a proof screen opened (message: which).
     public static let proofOpen: StaticString = "proof.open"
-    /// Interval: one card build, fetches and image included (message: host).
-    public static let proofCardBuild: StaticString = "proof.cardBuild"
-    /// Interval: a card build's fetch (the page's head or the oEmbed JSON).
-    public static let proofCardFetch: StaticString = "proof.cardFetch"
-    /// Interval: a card build's parse.
-    public static let proofCardParse: StaticString = "proof.cardParse"
-    /// Interval: a card build's image fetch and decode.
-    public static let proofCardImage: StaticString = "proof.cardImage"
-    /// Event: a card's text is ready to show (the picture follows).
-    public static let proofCardText: StaticString = "proof.cardText"
+    // The card build's intervals (`proof.card*`) are in `Signposts+MessagesUI.swift`: the
+    // builder is Messages' own now.
     /// Interval: an embed's host page shown, until the embed's iframe fired `load` (message: platform).
     public static let proofEmbedLoad: StaticString = "proof.embedLoad"
     /// Event: the first real tap on an embed.

@@ -1,0 +1,262 @@
+import XCTest
+
+/// Captures of the Messages interface on its made-up data (`-PlainMessagesDesign`), every screen
+/// and state, for design review; with a few checks of what the screens do on the way. It skips
+/// itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// `scripts/matrix.sh --rows 17,17-dark,se-ax3,duo-outer,duo-inner -only-testing:PlainUITests/MessagesCaptureTests`.
+@MainActor
+final class MessagesCaptureTests: XCTestCase {
+    private var server: TestServer!
+
+    override func setUp() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        continueAfterFailure = true
+        server = try TestServer()
+        try server.start()
+    }
+
+    override func tearDown() async throws {
+        server?.stop()
+    }
+
+    /// The list, a row's swipes, a conversation, a message's menu, a reply, the composer's card,
+    /// the info sheet and New Message, in one launch.
+    func testCapture1ListAndConversation() throws {
+        let app = launch(scenario: "standard", open: "list")
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 30), "Messages opens on its list")
+        pause(2)
+        shot("messages-list")
+
+        // The row's actions, behind a swipe each way.
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row").element(boundBy: 0)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.swipeLeft()
+        pause(1)
+        shot("messages-list-swipe-trailing")
+        list.tap()
+        pause(0.6)
+        row.swipeRight()
+        pause(1)
+        shot("messages-list-swipe-leading")
+        list.tap()
+        pause(0.6)
+
+        // A pinned conversation: Ana, with cards, a reply, reactions.
+        let pinned = app.descendants(matching: .any).matching(identifier: "messages.pinned").element(boundBy: 0)
+        if pinned.exists { pinned.tap() } else { row.tap() }
+        let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        XCTAssertTrue(conversation.waitForExistence(timeout: 10), "a tap opens the conversation")
+        pause(2)
+        shot("conversation")
+
+        let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own").allElementsBoundByIndex.last
+        if let own, own.exists {
+            // On the bubble itself, at the row's trailing end: the rest of the row is paper.
+            own.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).press(forDuration: 1.0)
+            pause(1.2)
+            shot("conversation-menu")
+            let reply = app.buttons["chat.menu.reply"].firstMatch
+            XCTAssertTrue(reply.waitForExistence(timeout: 5), "the menu has Reply")
+            reply.tap()
+            pause(1)
+            XCTAssertTrue(app.descendants(matching: .any)["chat.composer.context"].firstMatch.exists, "Reply shows what it answers")
+        }
+        // A link in the composer gets its card: text first, the picture after.
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Look at this https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.composer.card"].firstMatch.waitForExistence(timeout: 8), "a link gets a card")
+        pause(1.5)
+        shot("composer-reply-card")
+        app.buttons["chat.composer.send"].firstMatch.tap()
+        pause(2)
+        shot("conversation-sent")
+        // The draft: typed, left, and still there in the list.
+        field.typeText("Running late")
+        pause(0.8)
+        app.buttons["chat.back"].firstMatch.tap()
+        pause(1.2)
+        shot("messages-list-draft")
+
+        // A group, and its info.
+        let group = app.descendants(matching: .any).matching(identifier: "messages.pinned").element(boundBy: 1)
+        if group.exists { group.tap() }
+        XCTAssertTrue(conversation.waitForExistence(timeout: 10))
+        pause(1.5)
+        shot("group")
+        app.descendants(matching: .any)["chat.title"].firstMatch.tap()
+        pause(1)
+        shot("group-info-medium")
+        // On a short screen the members are under the medium sheet's fold.
+        for _ in 0..<3 where !app.buttons["chat.info.add"].firstMatch.exists {
+            app.swipeUp()
+            pause(0.6)
+        }
+        XCTAssertTrue(app.buttons["chat.info.add"].firstMatch.waitForExistence(timeout: 8), "the admin can add people")
+        pause(1)
+        shot("group-info")
+        app.buttons["chat.info.add"].firstMatch.tap()
+        pause(1.5)
+        shot("group-add-people")
+        app.buttons["messages.people.cancel"].firstMatch.tap()
+        pause(0.8)
+        app.buttons["Done"].firstMatch.tap()
+        pause(0.8)
+        app.buttons["chat.back"].firstMatch.tap()
+        pause(1)
+
+        app.buttons["messages.new"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "messages.people.row").firstMatch.waitForExistence(timeout: 8))
+        pause(1)
+        let people = app.descendants(matching: .any).matching(identifier: "messages.people.row")
+        people.element(boundBy: 0).tap()
+        people.element(boundBy: 1).tap()
+        pause(0.8)
+        shot("new-message-group")
+        app.terminate()
+    }
+
+    /// The states one conversation each shows: a message that did not leave, one that waits, a
+    /// card nothing could be read from, and the long history.
+    func testCapture2ConversationStates() throws {
+        for (index, name) in [(5, "failed"), (3, "waiting-muted"), (6, "fallback-sending"), (4, "long")] {
+            let app = launch(scenario: "standard", open: "conversation:\(index)")
+            XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 30), name)
+            pause(2)
+            shot("conversation-\(name)")
+            if name == "long" {
+                // Further up: the jump button shows; a pull shows the times.
+                let messages = app.descendants(matching: .any)["chat.messages"].firstMatch
+                messages.swipeDown(velocity: .fast)
+                pause(1.5)
+                XCTAssertTrue(app.descendants(matching: .any)["chat.jump"].firstMatch.waitForExistence(timeout: 5), "Jump to latest shows")
+                shot("conversation-long-scrolled")
+            }
+            app.terminate()
+        }
+    }
+
+    func testCapture3EmptyAndOffline() throws {
+        var app = launch(scenario: "empty", open: "list")
+        XCTAssertTrue(app.descendants(matching: .any)["messages.empty"].firstMatch.waitForExistence(timeout: 30), "the empty list says so")
+        pause(1.5)
+        shot("messages-empty")
+        app.terminate()
+        app = launch(scenario: "offline", open: "list")
+        XCTAssertTrue(app.descendants(matching: .any)["messages.banner"].firstMatch.waitForExistence(timeout: 30), "offline is said once")
+        pause(1.5)
+        shot("messages-offline")
+        app.terminate()
+    }
+
+    /// The page sheet's Messages chip and Send in Plain, on a page.
+    func testCapture4PageSheetAndSend() throws {
+        let app = launch(scenario: "standard", open: nil)
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        field.typeText(server.address("/long") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 30))
+        let more = app.buttons["more"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        more.tap()
+        let chip = app.buttons["menu.messages"].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "the page sheet has the Messages chip")
+        pause(1.2)
+        shot("page-sheet")
+        let send = app.buttons["menu.sendInPlain"].firstMatch
+        XCTAssertTrue(send.exists, "a page with someone to send to has Send in Plain")
+        send.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "sendPage.recent").firstMatch.waitForExistence(timeout: 10))
+        pause(1.2)
+        app.descendants(matching: .any).matching(identifier: "sendPage.recent").element(boundBy: 0).tap()
+        pause(0.8)
+        shot("send-in-plain")
+        app.buttons["sendPage.send"].firstMatch.tap()
+        pause(1.5)
+        shot("send-in-plain-sent")
+        // The chip opens Messages.
+        more.tap()
+        XCTAssertTrue(chip.waitForExistence(timeout: 10))
+        chip.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["messages"].firstMatch.waitForExistence(timeout: 10), "the chip opens Messages")
+        pause(1.5)
+        shot("messages-from-chip")
+        app.terminate()
+    }
+
+    /// The engine's own preview through the adapter (`-PlainMessagesFixtures`): the list, a
+    /// conversation, and a card's tab and its way back.
+    func testCapture5ServicePreview() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
+        pause(2)
+        shot("service-list")
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row").element(boundBy: 0)
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "the engine's conversations show")
+        row.tap()
+        let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        XCTAssertTrue(conversation.waitForExistence(timeout: 10))
+        pause(2)
+        shot("service-conversation")
+        let field = app.textViews["chat.composer.field"].firstMatch
+        field.tap()
+        field.typeText("See you there")
+        app.buttons["chat.composer.send"].firstMatch.tap()
+        pause(1.5)
+        shot("service-sent")
+        app.terminate()
+    }
+
+    /// A card opens its post in a tab, and Back on that tab returns to the conversation.
+    func testCapture6CardOpensAndBackReturns() throws {
+        let app = launch(scenario: "standard", open: "conversation:3")
+        let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        XCTAssertTrue(conversation.waitForExistence(timeout: 30))
+        pause(2)
+        let card = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5), "the card is on screen")
+        card.tap()
+        pause(1.5)
+        shot("post-open")
+        let back = app.buttons["back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "the post's tab has Back")
+        // Beside the page (the side pane) the conversation stays where it is.
+        let beside = app.descendants(matching: .any)["sidePane"].firstMatch.exists
+        if !beside { XCTAssertFalse(conversation.isHittable, "the tab covers the conversation") }
+        back.tap()
+        pause(1.5)
+        XCTAssertTrue(conversation.waitForExistence(timeout: 10) && conversation.isHittable, "Back returns to the conversation")
+        shot("post-back")
+        app.terminate()
+    }
+
+    // MARK: Pieces
+
+    private func launch(scenario: String, open: String?) -> XCUIApplication {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", scenario]
+        if let open { app.launchArguments += ["-PlainMessagesOpen", open] }
+        app.launch()
+        return app
+    }
+
+    private func shot(_ name: String) {
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = "\(name)\(suffix)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+}

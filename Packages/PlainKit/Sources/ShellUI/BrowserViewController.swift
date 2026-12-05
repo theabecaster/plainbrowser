@@ -88,6 +88,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// The Messages phase 0 proofs (`-PlainProofs`, isolated runs only; `Proofs/`).
     var proofs: ProofsController?
     #endif
+    /// Messages on this window: its full-screen surface and the post tabs' ways back (`Messages/`).
+    let messagesUI = MessagesShellState()
     let summaryUI = SummaryUIState()
     /// Site Comments in this window: the app's hooks, drafts and the open sheet (`SiteComments/`).
     let siteCommentsUI = SiteCommentsUIState()
@@ -2049,7 +2051,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         let tabPlaces = newTabItemForMore(rules) + tabItems
         if !tabPlaces.isEmpty { tail.append(tabPlaces.count > 1 ? .chips(tabPlaces) : .action(tabPlaces[0])) }
-        tail.append(.chips([history, readingList, favorites, settings]))
+        // Messages leads the app's places, for everyone (`messages-placement.md`, Option A).
+        let messages = messagesMenuItem()
+        if !sheets.isReady { messages?.attributes = .disabled }
+        tail.append(.chips((messages.map { [$0] } ?? []) + [history, readingList, favorites, settings]))
 
         guard rules.shareAndCopy, let tab = currentTab, let url = pageAddress else {
             // An empty pane of a split can still be swapped or closed, and the side pane opened.
@@ -2165,6 +2170,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             keep += siteItems
         }
         var rows: [PageSheetModel.Row] = []
+        // Send in Plain: the page to a conversation, above what keeps the page.
+        if let send = sendInPlainMenuItem(rules) { rows.append(.action(send)) }
         switch keep.count {
         case 0: break
         case 1:

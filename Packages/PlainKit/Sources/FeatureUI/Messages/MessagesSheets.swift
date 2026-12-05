@@ -1,0 +1,560 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import PerfSignposts
+import SwiftUI
+
+// Messages' low-frequency screens, in SwiftUI on Plain's paper sheets (AGENTS.md: SwiftUI for
+// low-frequency screens): a conversation's info, the people picker, and Send in Plain.
+
+/// An avatar in a SwiftUI row.
+struct ChatAvatar: UIViewRepresentable {
+    var person: ChatPerson?
+    var summary: ChatSummary?
+
+    func makeUIView(context: Context) -> ChatAvatarView { ChatAvatarView() }
+
+    func updateUIView(_ view: ChatAvatarView, context: Context) {
+        if let summary { view.show(summary) } else if let person { view.show(person) }
+    }
+}
+
+// MARK: - Info
+
+/// A conversation's info sheet: who it is with, Mute, and for a group its name and members, Add
+/// People, and Leave. The group's admin can also remove a member (`messages-placement.md`,
+/// "Group info").
+struct ChatInfoView: View {
+    let model: any MessagesUIModel
+    let conversation: UUID
+    var onDone: () -> Void
+    /// The conversation went away (left, deleted): the sheet closes and the list shows.
+    var onGone: () -> Void
+
+    @State private var name = ""
+    @State private var isAdding = false
+    @State private var confirmsLeave = false
+    @State private var confirmsDelete = false
+    @State private var removing: ChatMember?
+    @FocusState private var nameFocused: Bool
+
+    private var summary: ChatSummary? { model.summary(conversation) }
+
+    var body: some View {
+        let summary = summary
+        let members = model.members(of: conversation)
+        let canManage = model.capabilities.contains(.groups) && (members.first { $0.isMe }?.isAdmin ?? false)
+        List {
+            if let summary {
+                Section {
+                    VStack(spacing: Spacing.s) {
+                        ChatAvatar(summary: summary)
+                            .frame(width: 84, height: 84)
+                            .accessibilityHidden(true)
+                        Text(summary.title)
+                            .font(.system(.title2, design: .serif).weight(.semibold))
+                            .multilineTextAlignment(.center)
+                        if summary.isGroup {
+                            Text(MessagesWording.memberCount(summary.memberCount)).font(.subheadline).foregroundStyle(.secondary)
+                        } else if let handle = summary.people.first?.handle {
+                            Text("@\(handle)").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, Spacing.s)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .accessibilityElement(children: .combine)
+                }
+                if summary.isGroup, canManage {
+                    Section {
+                        TextField(MessagesWording.groupName, text: $name)
+                            .focused($nameFocused)
+                            .submitLabel(.done)
+                            .onSubmit(rename)
+                            .accessibilityIdentifier("chat.info.name")
+                    }
+                    .paperRows()
+                }
+                Section {
+                    muteRow(summary)
+                } footer: {
+                    if summary.isGroup { Text(MessagesWording.mutedGroupNote).foregroundStyle(.secondary) }
+                }
+                .paperRows()
+                if summary.isGroup, !members.isEmpty {
+                    Section {
+                        ForEach(members) { member in
+                            memberRow(member, canRemove: canManage && !member.isMe)
+                        }
+                        if canManage, members.count < MessagesGroupLimit.members {
+                            Button {
+                                isAdding = true
+                            } label: {
+                                Label(MessagesWording.addPeople, systemImage: "plus.circle.fill")
+                                    .foregroundStyle(Style.accent)
+                            }
+                            .accessibilityIdentifier("chat.info.add")
+                        }
+                    } header: {
+                        Text(MessagesWording.members).foregroundStyle(.secondary)
+                    }
+                    .paperRows()
+                }
+                Section {
+                    if summary.isGroup, model.capabilities.contains(.groups) {
+                        Button(MessagesWording.leaveGroup, role: .destructive) { confirmsLeave = true }
+                            .accessibilityIdentifier("chat.info.leave")
+                    } else if !summary.isGroup {
+                        Button(String(localized: "Delete Conversation"), role: .destructive) { confirmsDelete = true }
+                            .accessibilityIdentifier("chat.info.delete")
+                    }
+                }
+                .paperRows()
+            }
+        }
+        .listStyle(.insetGrouped)
+        .paperSheet()
+        .sheetTitle(String(localized: "Info"), onDone: {
+            rename()
+            onDone()
+        })
+        .onAppear {
+            name = summary?.title ?? ""
+            Signposts.signposter.emitEvent(Signposts.messagesInfo, "open")
+        }
+        .sheet(isPresented: $isAdding) {
+            PeoplePickerView(
+                model: model, mode: .add(excluding: Set(members.map(\.id))), onCancel: { isAdding = false },
+                onPick: { people, _ in
+                    isAdding = false
+                    Signposts.signposter.emitEvent(Signposts.messagesInfo, "add")
+                    model.add(people, to: conversation)
+                }
+            )
+        }
+        .alert(MessagesWording.leaveGroup, isPresented: $confirmsLeave) {
+            Button(MessagesWording.leaveGroup, role: .destructive) {
+                Signposts.signposter.emitEvent(Signposts.messagesInfo, "leave")
+                model.leave(conversation)
+                onGone()
+            }
+            Button(MessagesWording.cancel, role: .cancel) {}
+        } message: {
+            Text(MessagesWording.leaveConfirm(summary?.title ?? ""))
+        }
+        .alert(String(localized: "Delete Conversation"), isPresented: $confirmsDelete) {
+            Button(MessagesWording.delete, role: .destructive) {
+                model.delete(conversation)
+                onGone()
+            }
+            Button(MessagesWording.cancel, role: .cancel) {}
+        } message: {
+            Text(MessagesWording.deleteConfirm(summary?.title ?? ""))
+        }
+        .alert(
+            removing.map { MessagesWording.removeConfirm($0.person.name) } ?? "",
+            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
+        ) {
+            Button(MessagesWording.remove, role: .destructive) {
+                if let removing {
+                    Signposts.signposter.emitEvent(Signposts.messagesInfo, "remove")
+                    model.remove(removing.id, from: conversation)
+                }
+                removing = nil
+            }
+            Button(MessagesWording.cancel, role: .cancel) { removing = nil }
+        }
+    }
+
+    private func rename() {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let summary, summary.isGroup, !trimmed.isEmpty, trimmed != summary.title else { return }
+        model.rename(conversation, to: trimmed)
+    }
+
+    @ViewBuilder private func muteRow(_ summary: ChatSummary) -> some View {
+        if summary.isMuted() {
+            Button {
+                model.setMute(nil, for: conversation)
+            } label: {
+                Label(MessagesWording.unmute, systemImage: "bell").foregroundStyle(Style.ink)
+            }
+            .accessibilityIdentifier("chat.info.unmute")
+        } else {
+            Menu {
+                ForEach(ChatMute.allCases, id: \.self) { mute in
+                    Button(MessagesWording.mute(mute)) { model.setMute(mute, for: conversation) }
+                }
+            } label: {
+                Label(MessagesWording.mute, systemImage: "bell.slash").foregroundStyle(Style.ink)
+            }
+            .accessibilityIdentifier("chat.info.mute")
+        }
+    }
+
+    private func memberRow(_ member: ChatMember, canRemove: Bool) -> some View {
+        HStack(spacing: Spacing.m) {
+            ChatAvatar(person: member.person).frame(width: 36, height: 36).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(member.isMe ? MessagesWording.youName : member.person.name)
+                Text("@\(member.person.handle)").font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: Spacing.s)
+            if member.isAdmin {
+                Text(MessagesWording.admin).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if canRemove {
+                Button(MessagesWording.remove, role: .destructive) { removing = member }
+            }
+        }
+        .contextMenu {
+            if canRemove {
+                Button(MessagesWording.remove, systemImage: "person.badge.minus", role: .destructive) { removing = member }
+            }
+        }
+    }
+}
+
+/// The group size the picker stops at (`messages.md` §5: up to 32 members).
+nonisolated enum MessagesGroupLimit {
+    static let members = 32
+}
+
+// MARK: - People picker
+
+/// Picks people: for a new conversation (one person opens the conversation with them, several
+/// make a group with an optional name) or to add to a group.
+struct PeoplePickerView: View {
+    enum Mode: Equatable {
+        case new
+        case add(excluding: Set<UUID>)
+    }
+
+    let model: any MessagesUIModel
+    var mode: Mode = .new
+    var onCancel: () -> Void
+    /// The people picked and, for a new group, its name.
+    var onPick: ([UUID], String?) -> Void
+
+    @State private var query = ""
+    @State private var picked: [UUID] = []
+    @State private var groupName = ""
+    @FocusState private var searchFocused: Bool
+
+    private var candidates: [ChatPerson] {
+        let excluded: Set<UUID> = if case .add(let excluding) = mode { excluding } else { [] }
+        return model.friends.filter { person in
+            !excluded.contains(person.id) && (query.isEmpty || person.name.localizedCaseInsensitiveContains(query)
+                || person.handle.localizedCaseInsensitiveContains(query))
+        }
+    }
+
+    private var allowsSeveral: Bool { model.capabilities.contains(.groups) }
+
+    var body: some View {
+        let friends = candidates
+        List {
+            SheetSearchRow(prompt: MessagesWording.to, text: $query, focus: $searchFocused, identifier: "messages.people.search")
+            if mode == .new, picked.count > 1 {
+                Section {
+                    TextField(MessagesWording.groupNameOptional, text: $groupName)
+                        .accessibilityIdentifier("messages.people.groupName")
+                }
+                .paperRows()
+            }
+            Section {
+                ForEach(friends) { person in
+                    Button {
+                        toggle(person.id)
+                    } label: {
+                        HStack(spacing: Spacing.m) {
+                            ChatAvatar(person: person).frame(width: 40, height: 40).accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(person.name).foregroundStyle(Style.ink)
+                                Text("@\(person.handle)").font(.footnote).foregroundStyle(Style.inkSecondary)
+                            }
+                            Spacer(minLength: Spacing.s)
+                            if allowsSeveral || mode != .new {
+                                Image(systemName: picked.contains(person.id) ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundStyle(picked.contains(person.id) ? Style.accent : Style.inkSecondary.opacity(0.5))
+                                    .contentTransition(.symbolEffect(.replace))
+                            }
+                        }
+                    }
+                    .accessibilityAddTraits(picked.contains(person.id) ? .isSelected : [])
+                    .accessibilityIdentifier("messages.people.row")
+                }
+            }
+            .paperRows()
+        }
+        .listStyle(.insetGrouped)
+        .overlay {
+            if friends.isEmpty {
+                PaperEmptyState(
+                    message: query.isEmpty ? MessagesWording.noFriends : MessagesWording.noMatches, systemImage: "person.2"
+                )
+            }
+        }
+        .paperSheet()
+        .sheetTitle(mode == .new ? MessagesWording.newMessage : MessagesWording.addPeople) {
+            Button(MessagesWording.cancel, action: onCancel)
+                .buttonStyle(SheetHeaderButtonStyle(alignment: .leading))
+                .accessibilityIdentifier("messages.people.cancel")
+        } trailing: {
+            Button(confirmTitle) { onPick(picked, groupName.isEmpty ? nil : groupName) }
+                .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
+                .disabled(picked.isEmpty)
+                .accessibilityIdentifier("messages.people.confirm")
+        }
+        .onAppear { Signposts.signposter.emitEvent(Signposts.messagesNew, "open") }
+    }
+
+    private var confirmTitle: String {
+        switch mode {
+        case .add: MessagesWording.add
+        case .new: picked.count > 1 ? MessagesWording.create : MessagesWording.start
+        }
+    }
+
+    private func toggle(_ id: UUID) {
+        // Where groups cannot be made, a tap on a person is the choice.
+        if mode == .new, !allowsSeveral { return onPick([id], nil) }
+        if let index = picked.firstIndex(of: id) {
+            picked.remove(at: index)
+        } else if picked.count < MessagesGroupLimit.members - 1 {
+            picked.append(id)
+        }
+    }
+}
+
+// MARK: - Send in Plain
+
+/// Send in Plain: the page as its card, who gets it, a line to go with it, and an explicit Send
+/// (`messages-placement.md`, "Composer"). Recent conversations lead as avatars; every
+/// conversation is in the list under them. Send is live as soon as someone is picked: the card
+/// never gates a send.
+public struct SendPageView: View {
+    let model: any MessagesUIModel
+    let url: URL
+    let title: String?
+    var onCancel: () -> Void
+    /// Sent: the names it went to.
+    var onSent: ([String]) -> Void
+
+    @State private var card: PostCard
+    @State private var picked: [UUID] = []
+    @State private var text = ""
+    @State private var query = ""
+
+    /// The card is ready and stays as it is (a Site Comment's): nothing is fetched for it.
+    private let isCardFixed: Bool
+
+    public init(
+        model: any MessagesUIModel, url: URL, title: String?, card: PostCard? = nil, onCancel: @escaping () -> Void,
+        onSent: @escaping ([String]) -> Void
+    ) {
+        self.model = model
+        self.url = url
+        self.title = title
+        self.onCancel = onCancel
+        self.onSent = onSent
+        isCardFixed = card != nil
+        let link = SocialLink(url)
+        _card = State(initialValue: card ?? PostCard(
+            url: link?.canonicalURL ?? url, platform: link?.platform, handle: link?.handle,
+            title: title?.isEmpty == false ? title : nil, isVideo: link?.isVideoByAddress ?? false
+        ))
+    }
+
+    /// The sheet, ready to present: paper, a medium and a large detent.
+    public static func makeController(
+        model: any MessagesUIModel, url: URL, title: String?, card: PostCard? = nil, onCancel: @escaping () -> Void,
+        onSent: @escaping ([String]) -> Void
+    ) -> UIViewController {
+        let host = UIHostingController(rootView: NavigationStack {
+            SendPageView(model: model, url: url, title: title, card: card, onCancel: onCancel, onSent: onSent)
+        })
+        host.view.backgroundColor = .clear
+        host.modalPresentationStyle = .pageSheet
+        if let presentation = host.sheetPresentationController {
+            presentation.detents = [.medium(), .large()]
+            presentation.prefersGrabberVisible = true
+        }
+        return host
+    }
+
+    private var conversations: [ChatSummary] {
+        model.conversations.filter { query.isEmpty || ConversationListViewController.matches($0, query) }
+    }
+
+    public var body: some View {
+        let all = conversations
+        let recent = Array(model.conversations.prefix(8))
+        List {
+            Section {
+                SendCardPreview(card: card)
+                    .listRowInsets(EdgeInsets(top: Spacing.s, leading: Spacing.m, bottom: Spacing.s, trailing: Spacing.m))
+                TextField(MessagesWording.addMessage, text: $text, axis: .vertical)
+                    .lineLimit(1...5)
+                    .accessibilityIdentifier("sendPage.message")
+            }
+            .paperRows()
+            if query.isEmpty, recent.count > 1 {
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: Spacing.m) {
+                            ForEach(recent) { summary in
+                                recentTile(summary)
+                            }
+                        }
+                        .padding(.horizontal, Spacing.xs)
+                        .padding(.vertical, Spacing.xs)
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
+            }
+            Section {
+                SheetSearchRow(prompt: MessagesWording.search, text: $query, identifier: "sendPage.search")
+                ForEach(all) { summary in
+                    Button {
+                        toggle(summary.id)
+                    } label: {
+                        HStack(spacing: Spacing.m) {
+                            ChatAvatar(summary: summary).frame(width: 36, height: 36).accessibilityHidden(true)
+                            Text(summary.title).foregroundStyle(Style.ink)
+                            Spacer(minLength: Spacing.s)
+                            Image(systemName: picked.contains(summary.id) ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .foregroundStyle(picked.contains(summary.id) ? Style.accent : Style.inkSecondary.opacity(0.5))
+                                .contentTransition(.symbolEffect(.replace))
+                        }
+                    }
+                    .accessibilityAddTraits(picked.contains(summary.id) ? .isSelected : [])
+                    .accessibilityLabel(MessagesWording.sendToName(summary.title))
+                    .accessibilityIdentifier("sendPage.row")
+                }
+                .paperRows()
+            }
+        }
+        .listStyle(.insetGrouped)
+        .overlay {
+            if model.conversations.isEmpty {
+                PaperEmptyState(message: MessagesWording.emptyList, systemImage: "bubble.left.and.bubble.right")
+            }
+        }
+        .paperSheet()
+        .sheetTitle(MessagesWording.sendTo) {
+            Button(MessagesWording.cancel, action: onCancel)
+                .buttonStyle(SheetHeaderButtonStyle(alignment: .leading))
+                .accessibilityIdentifier("sendPage.cancel")
+        } trailing: {
+            Button(MessagesWording.send, action: send)
+                .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
+                .disabled(picked.isEmpty)
+                .accessibilityIdentifier("sendPage.send")
+        }
+        .task {
+            // The card's text, then its picture, as they are read. The basic card stands meanwhile.
+            guard !isCardFixed else { return }
+            if let built = await model.card(for: url, textReady: { card = $0 }) { card = built }
+        }
+    }
+
+    private func recentTile(_ summary: ChatSummary) -> some View {
+        let isPicked = picked.contains(summary.id)
+        return Button {
+            toggle(summary.id)
+        } label: {
+            VStack(spacing: Spacing.xs) {
+                ChatAvatar(summary: summary)
+                    .frame(width: 56, height: 56)
+                    .overlay {
+                        Circle().strokeBorder(Style.accent, lineWidth: isPicked ? 2.5 : 0).padding(-4)
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if isPicked {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.body)
+                                .foregroundStyle(.white, Style.accent)
+                                .offset(x: 4, y: 4)
+                                .transition(.scale.combined(with: .opacity))
+                        }
+                    }
+                    .padding(4)
+                Text(summary.isGroup ? summary.title : (summary.title.split(separator: " ").first.map(String.init) ?? summary.title))
+                    .font(.caption)
+                    .foregroundStyle(Style.ink)
+                    .lineLimit(1)
+            }
+            .frame(width: 72)
+        }
+        .buttonStyle(.plain)
+        .animation(.snappy(duration: 0.2), value: isPicked)
+        .accessibilityLabel(MessagesWording.sendToName(summary.title))
+        .accessibilityAddTraits(isPicked ? .isSelected : [])
+        .accessibilityIdentifier("sendPage.recent")
+    }
+
+    private func toggle(_ id: UUID) {
+        if let index = picked.firstIndex(of: id) { picked.remove(at: index) } else { picked.append(id) }
+    }
+
+    private func send() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var names: [String] = []
+        // Each conversation gets its own message: nothing tells one of them about the others.
+        for id in picked {
+            model.send(text: trimmed, card: card, replyingTo: nil, in: id)
+            if let name = model.summary(id)?.title { names.append(name) }
+        }
+        Signposts.signposter.emitEvent(Signposts.messagesSendPageSent)
+        onSent(names)
+    }
+}
+
+/// The page's card in the Send in Plain sheet: its mark, title and address, the picture when it
+/// has landed.
+private struct SendCardPreview: View {
+    let card: PostCard
+    @State private var picture: UIImage?
+
+    var body: some View {
+        HStack(spacing: Spacing.m) {
+            ZStack {
+                RoundedRectangle(cornerRadius: Radius.large, style: .continuous).fill(Color(uiColor: Palette.iconLetterFill))
+                if let picture {
+                    Image(uiImage: picture).resizable().scaledToFill().transition(.opacity)
+                } else {
+                    Image(systemName: MessageCardView.symbol(for: card.platform)).foregroundStyle(Style.inkSecondary)
+                }
+            }
+            .frame(width: 52, height: 52)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.large, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(card.authorName ?? card.title ?? ChatCardLayout.cardKind(card))
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+                Text(ChatCardLayout.addressText(card.url))
+                    .font(.footnote)
+                    .foregroundStyle(Style.inkSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("sendPage.card")
+        .task(id: card.imageData) {
+            guard let data = card.imageData else { return }
+            let image = await Task.detached { ChatPictures.decodeSmall(data, maxPixels: 200) }.value
+            withAnimation(.easeInOut(duration: Motion.crossfadeDuration)) { picture = image }
+        }
+    }
+}
+#endif

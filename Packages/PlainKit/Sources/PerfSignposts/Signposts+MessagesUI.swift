@@ -1,0 +1,77 @@
+import os
+
+/// The Messages interface's signposts (lane `msg-ui`; docs/research/messages.md §8,
+/// "Signposts"). One per user-visible interaction.
+extension Signposts {
+    /// Interval: the Messages chip tapped (or the pane's section picked), until the list has drawn.
+    public static let messagesOpen: StaticString = "messages.open"
+    /// Event: Messages closed (Done, or the pane left its section).
+    public static let messagesClose: StaticString = "messages.close"
+    /// Interval: a row tapped, until the conversation's bubbles have drawn.
+    public static let messagesOpenConversation: StaticString = "messages.openConversation"
+    /// Event: a conversation left (Back, the edge swipe).
+    public static let messagesLeaveConversation: StaticString = "messages.leaveConversation"
+    /// Interval: one window of a conversation measured off the main thread (message: the count).
+    public static let messagesMeasure: StaticString = "messages.measure"
+    /// Interval: Send tapped, until the new bubble is on screen.
+    public static let messagesSend: StaticString = "messages.send"
+    /// Event: Retry on a message that did not leave.
+    public static let messagesRetry: StaticString = "messages.retry"
+    /// Event: a reaction set or taken back (message: the emoji).
+    public static let messagesReact: StaticString = "messages.react"
+    /// Event: a reply started (message: "swipe" or "menu").
+    public static let messagesReply: StaticString = "messages.reply"
+    /// Event: an edit sent.
+    public static let messagesEdit: StaticString = "messages.edit"
+    /// Event: a message unsent.
+    public static let messagesUnsend: StaticString = "messages.unsend"
+    /// Event: a message's text or link copied.
+    public static let messagesCopy: StaticString = "messages.copy"
+    /// Event: jump to the latest message.
+    public static let messagesJumpToLatest: StaticString = "messages.jumpToLatest"
+    /// Event: a quote tapped, the conversation jumps to the original.
+    public static let messagesJumpToQuote: StaticString = "messages.jumpToQuote"
+    /// Event: the timestamps pulled into view.
+    public static let messagesTimestamps: StaticString = "messages.timestamps"
+    /// Interval: a link in the composer, until its card's text shows.
+    public static let messagesComposerCard: StaticString = "messages.composerCard"
+    /// Event: a card's picture decoded and faded in.
+    public static let messagesCardPicture: StaticString = "messages.cardPicture"
+    /// Event: a conversation pinned or unpinned, muted or unmuted, marked unread, deleted
+    /// (message: which).
+    public static let messagesListAction: StaticString = "messages.listAction"
+    /// Event: the list's search changed.
+    public static let messagesSearch: StaticString = "messages.search"
+    /// Event: New Message opened; a conversation or group started (message: which).
+    public static let messagesNew: StaticString = "messages.new"
+    /// Event: group or person info opened; a member added or removed; the group left
+    /// (message: which).
+    public static let messagesInfo: StaticString = "messages.info"
+    /// Interval: a card tapped in a conversation, until its tab has grown out of the card and rests
+    /// (the switcher's card-to-tab zoom).
+    public static let messagesOpenPost: StaticString = "messages.openPost"
+    /// Interval: the tap on a card, until the moving page first moves (dead time).
+    public static let messagesOpenPostFirstFrame: StaticString = "messages.openPost.firstFrame"
+    /// Interval: Back or the edge swipe on a post tab's first page, until the page rests in its
+    /// card (or has faded, when the card is gone).
+    public static let messagesBackToConversation: StaticString = "messages.backToConversation"
+    /// Interval: Back on a post tab, until the page first moves.
+    public static let messagesBackFirstFrame: StaticString = "messages.backToConversation.firstFrame"
+    /// Event: Send in Plain opened from the page sheet (message: "row" or "share").
+    public static let messagesSendPage: StaticString = "messages.sendPage"
+    /// Event: the page sent from the Send in Plain composer.
+    public static let messagesSendPageSent: StaticString = "messages.sendPage.sent"
+
+    // The card builder (`Messages.CardBuilder`). The names keep the proofs' prefix: the proofs'
+    // drivers and their results read them.
+    /// Interval: one card build, fetches and image included (message: host).
+    public static let proofCardBuild: StaticString = "proof.cardBuild"
+    /// Interval: a card build's fetch (the page's head or the oEmbed JSON).
+    public static let proofCardFetch: StaticString = "proof.cardFetch"
+    /// Interval: a card build's parse.
+    public static let proofCardParse: StaticString = "proof.cardParse"
+    /// Interval: a card build's image fetch and decode.
+    public static let proofCardImage: StaticString = "proof.cardImage"
+    /// Event: a card's text is ready to show (the picture follows).
+    public static let proofCardText: StaticString = "proof.cardText"
+}

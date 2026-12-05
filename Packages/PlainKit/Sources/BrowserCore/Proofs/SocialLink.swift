@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 
 /// A shared post's platform and canonical id, read from its address by Plain's own recognizer
@@ -123,4 +122,3 @@ public struct SocialLink: Hashable, Sendable, Codable {
         text.count == 11 && isID(text)
     }
 }
-#endif

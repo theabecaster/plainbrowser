@@ -119,10 +119,8 @@ extension BrowserViewController {
     /// returns to the page that opened it.
     var canGoBack: Bool {
         guard let tab = currentTab else { return false }
-        #if DEBUG
-        // A post tab of the Messages proofs goes back to its conversation.
-        if !isShowingReader, !tab.canGoBack, proofReturnsToConversation(tab) { return true }
-        #endif
+        // A post tab opened from a card goes back to its conversation.
+        if !isShowingReader, !tab.canGoBack, postReturnsToConversation(tab) { return true }
         return isShowingReader || tab.canGoBack || returnsToOpener(tab) || summaryUI.returnTab === tab
     }
 
@@ -137,13 +135,11 @@ extension BrowserViewController {
     func performBack() {
         guard let tab = currentTab else { return }
         dropLaunchCover(animated: true)
-        #if DEBUG
-        // The Messages proofs' post tab on its first page zooms back into its card (after Reader,
-        // the page's own history and a summary's source, as the chain below orders them).
-        if !isShowingReader, !tab.canGoBack, summaryUI.returnTab !== tab, proofReturnsToConversation(tab) {
-            return proofBackToConversation(tab)
+        // A post tab on its first page zooms back into its card (after Reader, the page's own
+        // history and a summary's source, as the chain below orders them).
+        if !isShowingReader, !tab.canGoBack, summaryUI.returnTab !== tab, postReturnsToConversation(tab) {
+            return postBackToConversation(tab)
         }
-        #endif
         if isShowingReader {
             closeReader(animated: true)
         } else if tab.canGoBack {
@@ -332,6 +328,7 @@ extension BrowserViewController {
             self.refreshDefaultBrowserStatus()
             // Idle tabs move to the archive once both the saved tabs and the settings are in.
             self.archiveIdleTabs()
+            self.startMessagesIfNeeded()
             #if DEBUG
             self.startProofsIfRequested()
             self.startDesignIfRequested()

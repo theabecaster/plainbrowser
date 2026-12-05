@@ -1,0 +1,179 @@
+import Foundation
+
+/// Every string of the Messages interface (`messages-placement.md` §9, "String inventory").
+nonisolated enum MessagesWording {
+    static let title = String(localized: "Messages")
+    static let done = String(localized: "Done")
+    static let back = String(localized: "Back")
+    static let newMessage = String(localized: "New Message")
+    static let search = String(localized: "Search")
+    static let emptyList = String(localized: "Messages from friends show up here.")
+    static let addFriend = String(localized: "Add a Friend")
+    static let noMatches = String(localized: "No conversations match.")
+    static let messagePlaceholder = String(localized: "Message")
+    static let send = String(localized: "Send")
+    static let sentALink = String(localized: "Sent a link")
+    static let youName = String(localized: "You")
+    static let draft = String(localized: "Draft")
+    static let waitingToSend = String(localized: "Waiting to send")
+    static let waitingForAccept = String(localized: "Waiting for them to accept")
+    static let notSent = String(localized: "Not sent")
+    static let notDelivered = String(localized: "Not Delivered")
+    static let retry = String(localized: "Retry")
+    static let delivered = String(localized: "Delivered")
+    static let read = String(localized: "Read")
+    static let sent = String(localized: "Sent")
+    static let sending = String(localized: "Sending")
+    static let edited = String(localized: "Edited")
+    static let waitingForMessage = String(localized: "Waiting for this message.")
+    static let originalGone = String(localized: "Original message not available")
+    static let offline = String(localized: "You're offline.")
+    static let cellularOff = String(localized: "Cellular data is off for Plain.")
+    static let unreachable = String(localized: "Messages can't be reached right now.")
+    static let today = String(localized: "Today")
+    static let yesterday = String(localized: "Yesterday")
+    static let jumpToLatest = String(localized: "Latest message")
+    static let reply = String(localized: "Reply")
+    static let copy = String(localized: "Copy")
+    static let copyLink = String(localized: "Copy Link")
+    static let edit = String(localized: "Edit")
+    static let editing = String(localized: "Editing")
+    static let unsend = String(localized: "Unsend")
+    static let delete = String(localized: "Delete")
+    static let cancel = String(localized: "Cancel")
+    static let open = String(localized: "Open")
+    static let pin = String(localized: "Pin")
+    static let unpin = String(localized: "Unpin")
+    static let mute = String(localized: "Mute")
+    static let unmute = String(localized: "Unmute")
+    static let markUnread = String(localized: "Mark Unread")
+    static let markRead = String(localized: "Mark Read")
+    static let muted = String(localized: "Muted")
+    static let unread = String(localized: "Unread")
+    static let members = String(localized: "Members")
+    static let addPeople = String(localized: "Add People")
+    static let add = String(localized: "Add")
+    static let remove = String(localized: "Remove")
+    static let leaveGroup = String(localized: "Leave Group")
+    static let groupName = String(localized: "Group Name")
+    static let groupNameOptional = String(localized: "Group name (optional)")
+    static let admin = String(localized: "Admin")
+    static let to = String(localized: "To")
+    static let start = String(localized: "Start")
+    static let create = String(localized: "Create")
+    static let noFriends = String(localized: "Friends you add show up here.")
+    static let tooLate = String(localized: "That message can't be changed anymore.")
+    static let couldNot = String(localized: "That didn't go through. Try again.")
+    static let unsendNote = String(localized: "Unsending removes the message for people whose phones get the change.")
+    static let mutedGroupNote = String(localized: "A muted group still notifies you of mentions and replies to you.")
+    static let addMessage = String(localized: "Add a message")
+    static let sendTo = String(localized: "Send to")
+    static let webPost = String(localized: "Link")
+    static let readOnly = String(localized: "You can't send messages here.")
+
+    static func you(_ text: String) -> String { String(localized: "You: \(text)") }
+    static func openOn(_ platform: String) -> String { String(localized: "Open on \(platform)") }
+    static func requests(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 request") : String(localized: "\(count) requests")
+    }
+    static func waiting(_ count: Int) -> String { String(localized: "\(count) waiting to send") }
+    static func newBelow(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 new message") : String(localized: "\(count) new messages")
+    }
+    static func leaveConfirm(_ name: String) -> String {
+        String(localized: "You'll stop getting messages from \(name). Its messages stay on this iPhone until you delete the conversation.")
+    }
+    static func deleteConfirm(_ name: String) -> String {
+        String(localized: "The conversation with \(name) is deleted from your devices. Others keep their copies.")
+    }
+    static func removeConfirm(_ name: String) -> String { String(localized: "Remove \(name) from the group?") }
+    static func memberCount(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 member") : String(localized: "\(count) members")
+    }
+    static func sendToName(_ name: String) -> String { String(localized: "Send to \(name)") }
+    static func sentTo(_ name: String) -> String { String(localized: "Sent to \(name)") }
+
+    static func connection(_ connection: ChatConnection) -> String? {
+        switch connection {
+        case .online: nil
+        case .offline: offline
+        case .cellularOff: cellularOff
+        case .unreachable: unreachable
+        }
+    }
+
+    static func delivery(_ delivery: ChatDelivery) -> String {
+        switch delivery {
+        case .sending: sending
+        case .waitingForAccept: waitingForAccept
+        case .sent: sent
+        case .delivered: delivered
+        case .read: read
+        case .failed: notDelivered
+        }
+    }
+
+    static func mute(_ mute: ChatMute) -> String {
+        switch mute {
+        case .hour: String(localized: "For 1 Hour")
+        case .eightHours: String(localized: "For 8 Hours")
+        case .week: String(localized: "For 1 Week")
+        case .always: String(localized: "Always")
+        }
+    }
+}
+
+/// Dates as the list and the conversation say them. The formatters are made once: creating one
+/// costs about a millisecond.
+nonisolated enum MessagesDates {
+    nonisolated(unsafe) private static let time: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    nonisolated(unsafe) private static let weekday: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("EEEE")
+        return formatter
+    }()
+
+    nonisolated(unsafe) private static let monthDay: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("MMMd")
+        return formatter
+    }()
+
+    nonisolated(unsafe) private static let full: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("yMMMd")
+        return formatter
+    }()
+
+    /// DateFormatter is safe to read from several threads; these are never changed after setup.
+    static func time(_ date: Date) -> String { time.string(from: date) }
+
+    /// The day as a separator says it: Today, Yesterday, the weekday within a week, then the date.
+    static func day(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+        switch days {
+        case ...0: return MessagesWording.today
+        case 1: return MessagesWording.yesterday
+        case 2...6: return weekday.string(from: date)
+        default:
+            return calendar.component(.year, from: date) == calendar.component(.year, from: now)
+                ? monthDay.string(from: date) : full.string(from: date)
+        }
+    }
+
+    /// A list row's time: the time today, then as `day`.
+    static func row(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        calendar.isDate(date, inSameDayAs: now) ? time(date) : day(date, now: now, calendar: calendar)
+    }
+
+    /// A separator's line: "Today 9:41 AM".
+    static func separator(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        "\(day(date, now: now, calendar: calendar)) \(time(date))"
+    }
+}

@@ -673,8 +673,9 @@ final class IntroCaptureTests: XCTestCase {
         XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 8))
         openSettings(app)
         let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About'")).firstMatch
-        // The last row: the list makes it only once scrolled to.
-        XCTAssertTrue(app.buttons["settings.music.sound"].waitForExistence(timeout: 3))
+        // The last row: the list makes it only once scrolled to. (Music may be past the fold too:
+        // the list itself says Settings is up.)
+        XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 3))
         for _ in 0..<8 where !(about.exists && about.isHittable) { app.collectionViews.firstMatch.swipeUp() }
         XCTAssertTrue(about.waitForExistence(timeout: 3))
         about.tap()

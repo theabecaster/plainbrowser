@@ -129,7 +129,7 @@ tap follows the swipe up's predicate (principle 3), so the button and the gestur
   More, a user who never sees the tip loses nothing. Tips are off under UI tests and perf runs
   (`-Plain…` launch arguments).
 - **Teaching gestures to people who never saw the intro (2026-12-02).** The same kind of
-  one-time TipKit tip, at the moment it helps, never a what's-new screen: the pinch to
+  one-time TipKit tip, at the moment it helps, never a what's-new screen except an owner-ordered update intro: the pinch to
   summarize, inside the summary sheet under its title, when Summarize Page was chosen from the
   menu after two earlier times ("Pinch to Summarize", "Pinch in on a page to summarize it.");
   drag to split, over the strip or the sidebar right after a tab drag lands there, after three
@@ -480,11 +480,37 @@ above still says what it shows, and the splash only covers it.
 | The app leaves the foreground while it plays, or was launched in the background and never came forward | Gone at once, nothing drawn in the background; no splash when it comes forward later | That is a return, not a startup. |
 | Reduce Motion | The icon's world, then a 0.2 s crossfade to the app; no dive | The motion table's rule. |
 | An isolated test run | None, unless `-PlainSplash` is given | Hundreds of UI tests launch the app; the perf launch tests and the splash's own tests pass it. |
+| A startup where an update intro is due | Plays; the dive opens onto the browser with its keyboard held; the update intro comes in as the splash ends | Nothing is built during the dive. |
 
 The splash follows the Home Screen icon as it is (`AppIcons.current`), not the app's own
 Appearance setting. Every icon looks the same on a light and a dark Home Screen, so the splash
 does too: it is the picture in the icon picker. The intro's mark wears the same icon's colors,
 and the icon picked on the intro's icon step from then on.
+
+### Update intros
+
+A short intro to one new feature, ordered by the owner, shown once per device to people who
+finished the intro before it (docs/research/update-intro.md). The intro's own step for that
+feature (rarely a few), with "New in Plain" in the rings' place, and Done. The first is Messages
+(docs/research/messages-update-intro.md), on in Plain Dev only (`FixedChoices.updateIntroMessagesShips`).
+
+| Situation | Shows | Why |
+|---|---|---|
+| A cold launch to a search whose splash ran to its end | Yes, as the splash ends; the keyboard waits under it | Between tasks |
+| A launch to the last tab within 4 hours | No, next time | Mid-task |
+| A touch or typing during the splash, a fold, the splash missed | No, next time | The user acted first |
+| A link, a widget, a shortcut, Spotlight, Handoff, a new window | No, next time | A link always wins |
+| A return from the background | Never | Not a startup |
+| The intro's own "not now" conditions (e.g. offline) | No, next time | It could only fail |
+| The intro's own "not needed" conditions (e.g. already signed in) | Never | They know the feature |
+| Shown once (any answer, or none), or met in onboarding | Never again | Once |
+| An earlier intro seen | The new one, once | Each is its own |
+| One slide | "New in Plain", the music's glyphs; no Skip (the slide's own Not Now or Done is the way out) | Two exits would repeat each other |
+| Two or more slides | The rings after "New in Plain", Skip on every slide but the last | As onboarding |
+| Plain Dev or a Debug build | Settings > About has "Show Update Intro", which shows it now | A fresh install is a new user and would never see it |
+
+While it is up, no tip starts (it takes the launch's tip slot) and the empty-tab default-browser
+card stays away for the launch. A link from another app ends it at once.
 
 ### Screens with music: the haptic music's glyph (2026-12-04)
 

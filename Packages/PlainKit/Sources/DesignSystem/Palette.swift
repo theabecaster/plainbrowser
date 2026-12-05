@@ -24,8 +24,6 @@ public enum Palette {
         /// The planet, rim to depth, and its thin atmosphere line.
         public static let planet: [UIColor] = [UIColor(rgb: 0x1B2A8F), UIColor(rgb: 0x121552)]
         public static let atmosphere = UIColor(rgb: 0x9CFFE8)
-        /// The rising sun, core to edge.
-        public static let sun: [UIColor] = [UIColor(rgb: 0xFFF8E8), UIColor(rgb: 0xFF5A4C)]
         /// The ring's shadow on the page under it.
         public static let shadow = UIColor(rgb: 0x0A2133)
         /// The coral fold, crease to free edge.

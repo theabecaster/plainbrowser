@@ -20,6 +20,7 @@ final class StemMarkView: UIView {
     private var pending: [Task<Void, Never>] = []
     private let viewLayer = CALayer()
     private let sky = CAGradientLayer()
+    /// The sun's haze along the horizon, and the sun with its corona (`SunArt`).
     private let glow = CAGradientLayer()
     private let sun = CAGradientLayer()
     private let rim = CAShapeLayer()
@@ -118,18 +119,9 @@ final class StemMarkView: UIView {
         sky.locations = [0, 0.6, 1]
         sky.startPoint = CGPoint(x: 0.5, y: 0)
         sky.endPoint = CGPoint(x: 0.5, y: (g.horizonY - viewBox.minY) / viewBox.height)
-        glow.type = .radial
-        glow.frame = CGRect(x: g.sunCenter.x - 200, y: g.sunCenter.y - 200, width: 400, height: 400)
-        glow.startPoint = CGPoint(x: 0.5, y: 0.5)
-        glow.endPoint = CGPoint(x: 1, y: 1)
         let sr = StemGeometry.sunRadius
-        sun.type = .radial
-        sun.frame = CGRect(x: g.sunCenter.x - sr, y: g.sunCenter.y - sr, width: 2 * sr, height: 2 * sr)
-        sun.cornerRadius = sr
-        sun.masksToBounds = true
-        sun.locations = [0, 0.42, 1]
-        sun.startPoint = CGPoint(x: 0.5, y: 0.375)
-        sun.endPoint = CGPoint(x: 1.125, y: 1.0)
+        glow.frame = SunArt.hazeRect(center: g.sunCenter, radius: sr)
+        sun.frame = SunArt.sunRect(center: g.sunCenter, radius: sr)
         let pr: CGFloat = 520
         let planetCenter = CGPoint(x: g.sunCenter.x, y: g.horizonY + pr)
         rim.path = CGPath(ellipseIn: CGRect(x: planetCenter.x - pr - 4, y: planetCenter.y - pr - 4,
@@ -250,8 +242,8 @@ final class StemMarkView: UIView {
     private func paint() {
         let t = theme
         sky.colors = t.sky.map(\.cgColor)
-        glow.colors = [t.sun[0].alpha(t.glow).cgColor, t.sun[0].alpha(0).cgColor]
-        sun.colors = t.sun.map(\.cgColor)
+        glow.paint(SunArt.hazeStops(t.sunColors))
+        sun.paint(SunArt.sunStops(t.sunColors))
         rim.fillColor = t.rim.cgColor
         rim.shadowColor = t.rim.cgColor
         planet.colors = t.planet.map(\.cgColor)
@@ -413,6 +405,13 @@ final class StemMarkView: UIView {
     private func add(_ animation: CAAnimation, to layer: CALayer, additive: Bool = false) {
         if additive, let property = animation as? CAPropertyAnimation { property.isAdditive = true }
         layer.add(animation, forKey: (animation as? CAPropertyAnimation)?.keyPath)
+    }
+}
+
+extension SplashTheme {
+    /// This icon's sun as `SunArt` draws it (the mark here, the splash's dawn).
+    nonisolated var sunColors: SunArt.Colors {
+        SunArt.Colors(sun.map(\.cgColor), glow: CGFloat(glow))
     }
 }
 #endif

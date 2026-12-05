@@ -172,11 +172,15 @@ struct DawnWindow: View {
             ZStack {
                 if mode == .fullColor {
                     LinearGradient(colors: BrandArt.dawnSky.map(Color.init), startPoint: .top, endPoint: .bottom)
-                    Circle()
-                        .fill(RadialGradient(
-                            colors: BrandArt.sun.map(Color.init), center: .center, startRadius: 0, endRadius: sun / 2
-                        ))
-                        .frame(width: sun, height: sun)
+                    // The sun's haze along the horizon, then the sun with its corona (`SunArt`).
+                    let haze = SunArt.hazeRect(center: .zero, radius: sun / 2)
+                    Rectangle()
+                        .fill(SunArt.swiftUIHaze(BrandArt.sunColors))
+                        .frame(width: haze.width, height: haze.height)
+                        .position(x: size.width * 0.5, y: horizon)
+                    Rectangle()
+                        .fill(SunArt.swiftUISun(BrandArt.sunColors, radius: sun / 2))
+                        .frame(width: sun * SunArt.reach, height: sun * SunArt.reach)
                         .position(x: size.width * 0.5, y: horizon)
                     Ellipse()
                         .fill(LinearGradient(colors: BrandArt.planet.map(Color.init), startPoint: .top, endPoint: .bottom))

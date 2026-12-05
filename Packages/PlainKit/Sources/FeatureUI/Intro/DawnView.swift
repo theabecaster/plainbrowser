@@ -26,6 +26,7 @@ final class DawnView: UIView {
 
     private let opening = UIView()
     private let sky = GradientView()
+    /// The sun's haze along the horizon, and the sun with its corona (`SunArt`).
     private let glow = GradientView()
     private let sun = GradientView()
     private let rim = UIView()
@@ -43,18 +44,8 @@ final class DawnView: UIView {
         sky.gradient.locations = [0, 0.6, 1]
         sky.gradient.startPoint = CGPoint(x: 0.5, y: 0)
         sky.gradient.endPoint = CGPoint(x: 0.5, y: 1)
-        glow.gradient.type = .radial
-        glow.gradient.colors = [BrandArt.sun[0].withAlphaComponent(0.85).cgColor, BrandArt.peach.withAlphaComponent(0.35).cgColor,
-                                BrandArt.peach.withAlphaComponent(0).cgColor]
-        glow.gradient.locations = [0, 0.35, 1]
-        glow.gradient.startPoint = CGPoint(x: 0.5, y: 0.5)
-        glow.gradient.endPoint = CGPoint(x: 1, y: 1)
-        sun.gradient.type = .radial
-        sun.gradient.colors = BrandArt.sun.map(\.cgColor)
-        sun.gradient.locations = [0, 0.42, 1]
-        sun.gradient.startPoint = CGPoint(x: 0.5, y: 0.375)
-        sun.gradient.endPoint = CGPoint(x: 1.125, y: 1.0)
-        sun.clipsToBounds = true
+        glow.gradient.paint(SunArt.hazeStops(BrandArt.sunColors))
+        sun.gradient.paint(SunArt.sunStops(BrandArt.sunColors))
         rim.backgroundColor = BrandArt.rim
         rim.layer.shadowColor = BrandArt.rim.cgColor
         rim.layer.shadowOpacity = 0.8
@@ -125,10 +116,8 @@ final class DawnView: UIView {
         let sunRadius = min(max(min(size.height, size.width) * 0.09, 10), 34)
         let climb = -0.3 * sunRadius + (horizonY * 0.5 + 0.3 * sunRadius) * scene.rise
         let sunCenter = CGPoint(x: min(size.width * 0.7, scene.sunMaxX - sunRadius), y: horizonY - climb)
-        sun.frame = CGRect(x: sunCenter.x - sunRadius, y: sunCenter.y - sunRadius, width: 2 * sunRadius, height: 2 * sunRadius)
-        sun.layer.cornerRadius = sunRadius
-        let glowRadius = sunRadius * 5
-        glow.frame = CGRect(x: sunCenter.x - glowRadius, y: sunCenter.y - glowRadius, width: 2 * glowRadius, height: 2 * glowRadius)
+        sun.frame = SunArt.sunRect(center: sunCenter, radius: sunRadius)
+        glow.frame = SunArt.hazeRect(center: sunCenter, radius: sunRadius)
         glow.alpha = 0.55 + 0.35 * scene.rise
     }
 

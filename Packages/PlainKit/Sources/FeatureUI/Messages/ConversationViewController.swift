@@ -349,7 +349,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool { false }
-    func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool { false }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         updateEdges()

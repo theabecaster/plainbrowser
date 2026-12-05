@@ -178,6 +178,52 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// The engine's own preview through the adapter (`-PlainMessagesFixtures`): the list, a
+    /// conversation, and a card's tab and its way back.
+    func testCapture5ServicePreview() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
+        pause(2)
+        shot("service-list")
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row").element(boundBy: 0)
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "the engine's conversations show")
+        row.tap()
+        let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        XCTAssertTrue(conversation.waitForExistence(timeout: 10))
+        pause(2)
+        shot("service-conversation")
+        let field = app.textViews["chat.composer.field"].firstMatch
+        field.tap()
+        field.typeText("See you there")
+        app.buttons["chat.composer.send"].firstMatch.tap()
+        pause(1.5)
+        shot("service-sent")
+        app.terminate()
+    }
+
+    /// A card opens its post in a tab, and Back on that tab returns to the conversation.
+    func testCapture6CardOpensAndBackReturns() throws {
+        let app = launch(scenario: "standard", open: "conversation:3")
+        let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        XCTAssertTrue(conversation.waitForExistence(timeout: 30))
+        pause(2)
+        let card = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5), "the card is on screen")
+        card.tap()
+        pause(1.5)
+        shot("post-open")
+        let back = app.buttons["back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "the post's tab has Back")
+        XCTAssertFalse(conversation.isHittable, "the tab covers the conversation")
+        back.tap()
+        pause(1.5)
+        XCTAssertTrue(conversation.waitForExistence(timeout: 10) && conversation.isHittable, "Back returns to the conversation")
+        shot("post-back")
+        app.terminate()
+    }
+
     // MARK: Pieces
 
     private func launch(scenario: String, open: String?) -> XCUIApplication {

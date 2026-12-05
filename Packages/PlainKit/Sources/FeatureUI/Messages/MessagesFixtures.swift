@@ -520,7 +520,7 @@ nonisolated enum FixturePictures {
         let space = CGColorSpaceCreateDeviceRGB()
         guard let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         let wash = washes[index % washes.count]
         func color(_ rgb: UInt32) -> CGColor {

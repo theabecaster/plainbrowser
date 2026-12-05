@@ -87,7 +87,8 @@ nonisolated struct ChatCardLayout: Hashable, Sendable {
         mark = CGRect(x: Self.padding, y: y + (headerHeight - markSide) / 2, width: markSide, height: markSide)
         let platformName = card.platform?.displayName ?? ""
         // The platform's name yields to the author's at large sizes: the mark still says it.
-        let platformWidth = platformName.isEmpty || fonts.category.isAccessibilityCategory
+        // And on the fallback card, where the first line already names it ("Instagram post").
+        let platformWidth = platformName.isEmpty || card.isFallback || fonts.category.isAccessibilityCategory
             ? 0 : ceil((platformName as NSString).size(withAttributes: [.font: fonts.cardMeta]).width)
         platform = CGRect(x: width - Self.padding - platformWidth, y: y, width: platformWidth, height: headerHeight)
         let authorX = mark.maxX + 6

@@ -311,14 +311,36 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let ownSend = new.last.flatMap { row -> Bool? in
                 if case .bubble(_, let bubble) = row.row { bubble.message.isOwn } else { nil }
             } ?? false
-            UIView.performWithoutAnimation { self.reconfigureVisible() }
-            collectionView.performBatchUpdates {
-                layout.setHeights(heights, width: width)
-                collectionView.insertItems(at: added)
-            }
-            if wasAtEnd || ownSend {
-                scrollToEnd(animated: true)
+            // No batch update: the rows are placed at once, then what is on screen glides from
+            // where it was and the new rows rise in from the composer. (UIKit's own insert
+            // animation left rows behind when a reload followed it within the same moment, as
+            // the engine's answer to a send does.)
+            let follows = wasAtEnd || ownSend
+            let before = collectionView.contentOffset.y
+            layout.setHeights(heights, width: width)
+            collectionView.reloadData()
+            collectionView.layoutIfNeeded()
+            if follows {
+                collectionView.contentOffset.y = max(0, layout.contentHeight - collectionView.bounds.height)
+                collectionView.layoutIfNeeded()
+                newBelow = 0
+                updateJump()
+                let shift = collectionView.contentOffset.y - before
+                let fresh = Set(added)
+                let cells = collectionView.visibleCells
+                for cell in cells {
+                    let isNew = collectionView.indexPath(for: cell).map(fresh.contains) ?? false
+                    if isNew { cell.alpha = 0 }
+                    if !Motion.prefersCrossfade { cell.transform = CGAffineTransform(translationX: 0, y: shift + (isNew ? 18 : 0)) }
+                }
+                Motion.animate(.spring(duration: 0.32, bounce: 0.05)) {
+                    for cell in cells {
+                        cell.alpha = 1
+                        cell.transform = .identity
+                    }
+                }
             } else {
+                restoreAnchor()
                 newBelow += added.filter { new[$0.item].id.part == .message }.count
                 updateJump()
             }

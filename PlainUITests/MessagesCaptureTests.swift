@@ -52,7 +52,8 @@ final class MessagesCaptureTests: XCTestCase {
 
         let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own").allElementsBoundByIndex.last
         if let own, own.exists {
-            own.press(forDuration: 1.0)
+            // On the bubble itself, at the row's trailing end: the rest of the row is paper.
+            own.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).press(forDuration: 1.0)
             pause(1.2)
             shot("conversation-menu")
             let reply = app.buttons["chat.menu.reply"].firstMatch
@@ -86,6 +87,10 @@ final class MessagesCaptureTests: XCTestCase {
         pause(1.5)
         shot("group")
         app.descendants(matching: .any)["chat.title"].firstMatch.tap()
+        pause(1)
+        shot("group-info-medium")
+        // On a short screen the members are under the medium sheet's fold.
+        if !app.buttons["chat.info.add"].firstMatch.isHittable { app.swipeUp() }
         XCTAssertTrue(app.buttons["chat.info.add"].firstMatch.waitForExistence(timeout: 8), "the admin can add people")
         pause(1)
         shot("group-info")

@@ -177,6 +177,8 @@ extension BrowserViewController {
         surface.view.isHidden = false
         surface.view.frame = view.bounds
         surface.view.accessibilityViewIsModal = true
+        // Messages is the screen: the bar steps out, as under the switcher.
+        setChromeHiddenForGallery(true, animated: animated)
         let done = { [weak self] in
             Signposts.signposter.endInterval(Signposts.messagesOpen, interval)
             UIAccessibility.post(notification: .screenChanged, argument: self?.messagesUI.surface?.view)
@@ -202,6 +204,7 @@ extension BrowserViewController {
         state.isSurfaceShown = false
         surface.isShown = false
         surface.view.endEditing(true)
+        setChromeHiddenForGallery(false, animated: animated)
         let finish = { [weak self] in
             guard let self, !self.messagesUI.isSurfaceShown else { return }
             surface.view.isHidden = true
@@ -360,10 +363,11 @@ extension BrowserViewController {
                 state.isSurfaceShown = false
                 surface.isShown = false
                 surface.view.isHidden = true
+                setChromeHiddenForGallery(false, animated: false)
             } else {
                 view.bringSubviewToFront(surface.view)
+                setChromeHiddenForGallery(true, animated: false)
             }
-            setChromeHiddenForGallery(false, animated: false)
             if let tab {
                 MessagesEntry.openers[tab.id] = nil
                 saveMessagesOpeners()
@@ -519,7 +523,8 @@ extension BrowserViewController {
             state.isSurfaceShown = true
             surface.isShown = true
             view.bringSubviewToFront(surface.view)
-            setChromeHiddenForGallery(false, animated: false)
+            // The bar stays out: Messages is the screen.
+            setChromeHiddenForGallery(true, animated: false)
             if let tab, session.tabs.existingTab(tab.id) != nil, messagesMayCloseForBack(tab) {
                 MessagesEntry.openers[tab.id] = nil
                 saveMessagesOpeners()

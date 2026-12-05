@@ -146,6 +146,8 @@ final class ChatMessageCell: UICollectionViewCell {
         setSwipe(reply: 0, armed: false, times: 0)
         bubbleView.alpha = 1
         body.alpha = 1
+        alpha = 1
+        transform = .identity
     }
 
     /// The message this row shows, nil for a separator or a notice.
@@ -450,13 +452,5 @@ final class ChatCollectionLayout: UICollectionViewLayout {
     }
 
     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool { false }
-
-    /// A new row arrives from just below its place, fading in: "it came from the composer".
-    override func initialLayoutAttributesForAppearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
-        guard let attributes = layoutAttributesForItem(at: itemIndexPath)?.copy() as? UICollectionViewLayoutAttributes else { return nil }
-        attributes.alpha = 0
-        if !Motion.prefersCrossfade { attributes.transform = CGAffineTransform(translationX: 0, y: 18) }
-        return attributes
-    }
 }
 #endif

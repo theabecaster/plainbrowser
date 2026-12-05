@@ -1,0 +1,216 @@
+// Package app wires the server: listeners, the pool, migrations, health,
+// the API routes and graceful shutdown.
+package app
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"plainbrowser.com/server/internal/clock"
+	"plainbrowser.com/server/internal/config"
+	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/health"
+	"plainbrowser.com/server/internal/httpx"
+)
+
+// Deps are the outside things the server talks to, each behind an
+// interface so tests run with fakes and no network.
+type Deps struct {
+	Log   *slog.Logger
+	Clock clock.Clock
+}
+
+// App is a running server.
+type App struct {
+	cfg    config.Config
+	deps   Deps
+	Pool   *pgxpool.Pool
+	Health *health.Health
+	Stats  *httpx.Stats
+
+	apiLn    net.Listener
+	healthLn net.Listener
+	servers  []*http.Server
+	api      atomic.Pointer[http.Handler]
+
+	// streamCtx ends when shutdown begins, so long-lived requests (the
+	// event stream) finish before the listeners drain.
+	streamCtx    context.Context
+	streamCancel context.CancelFunc
+	bgCancel     context.CancelFunc
+	bg           sync.WaitGroup
+	closeOnce    sync.Once
+	closeErr     error
+}
+
+// Start opens the listeners (health first, answering in every state),
+// connects the pool, runs the migrations, then opens the API.
+func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
+	if deps.Log == nil {
+		deps.Log = slog.Default()
+	}
+	if deps.Clock == nil {
+		deps.Clock = clock.System{}
+	}
+	a := &App{cfg: cfg, deps: deps, Health: health.New(), Stats: &httpx.Stats{}}
+	a.streamCtx, a.streamCancel = context.WithCancel(context.Background())
+
+	var err error
+	if a.apiLn, err = net.Listen("tcp", cfg.Addr); err != nil {
+		return nil, err
+	}
+	if cfg.HealthAddr != "" {
+		if a.healthLn, err = net.Listen("tcp", cfg.HealthAddr); err != nil {
+			_ = a.apiLn.Close()
+			return nil, err
+		}
+		a.serve(a.healthLn, a.healthMux(http.HandlerFunc(httpx.NotFound)))
+	}
+	// The API listener serves health at once; API routes answer 503 until
+	// the pool and the schema are ready.
+	a.serve(a.apiLn, a.healthMux(http.HandlerFunc(a.gate)))
+
+	a.Pool, err = db.Open(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
+	if err != nil {
+		_ = a.Close(context.Background())
+		return nil, err
+	}
+	migrations, err := db.Migrations()
+	if err == nil {
+		err = db.Migrate(ctx, a.Pool, migrations)
+	}
+	if err != nil {
+		_ = a.Close(context.Background())
+		return nil, err
+	}
+
+	a.Health.Register(health.DBCheck(a.Pool))
+	a.Health.Register(health.ErrorsCheck(a.Stats, deps.Clock.Now))
+
+	mw := &httpx.Middleware{Log: deps.Log, Now: deps.Clock.Now, Stats: a.Stats, TrustProxy: cfg.TrustProxyHeader}
+	var h http.Handler = mw.Wrap(a.routes())
+	a.api.Store(&h)
+	a.Health.APIOpen()
+
+	bgCtx, cancel := context.WithCancel(context.Background())
+	a.bgCancel = cancel
+	a.bg.Add(1)
+	go func() {
+		defer a.bg.Done()
+		a.Health.Run(bgCtx)
+	}()
+	return a, nil
+}
+
+// Addr is the API listener's address (useful with port 0 in tests).
+func (a *App) Addr() string { return a.apiLn.Addr().String() }
+
+// HealthAddr is the health listener's address: the API's unless a separate
+// one is configured.
+func (a *App) HealthAddr() string {
+	if a.healthLn != nil {
+		return a.healthLn.Addr().String()
+	}
+	return a.Addr()
+}
+
+func (a *App) healthMux(rest http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", a.Health.Healthz)
+	mux.HandleFunc("GET /readyz", a.Health.Readyz)
+	mux.Handle("/", rest)
+	return mux
+}
+
+// gate passes requests to the API once it is open.
+func (a *App) gate(w http.ResponseWriter, r *http.Request) {
+	if h := a.api.Load(); h != nil {
+		(*h).ServeHTTP(w, r)
+		return
+	}
+	w.Header().Set("Retry-After", "1")
+	httpx.WriteError(w, r, httpx.ErrUnavailable)
+}
+
+func (a *App) serve(ln net.Listener, h http.Handler) {
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	// Railway's edge speaks HTTP/1.1 or cleartext HTTP/2 to the service;
+	// TLS ends at the edge.
+	protocols.SetUnencryptedHTTP2(true)
+	srv := &http.Server{
+		Handler:           h,
+		Protocols:         &protocols,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		ErrorLog:          slog.NewLogLogger(a.deps.Log.Handler(), slog.LevelWarn),
+	}
+	a.servers = append(a.servers, srv)
+	a.bg.Add(1)
+	go func() {
+		defer a.bg.Done()
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			a.deps.Log.Error("listener stopped", slog.String("kind", "serve"))
+		}
+	}()
+}
+
+// StreamContext ends when shutdown begins. Long-lived handlers select on it.
+func (a *App) StreamContext() context.Context { return a.streamCtx }
+
+// Close shuts down gracefully: readiness fails first, streams are told to
+// end, in-flight requests get until ctx is done, then the pool closes.
+func (a *App) Close(ctx context.Context) error {
+	a.closeOnce.Do(func() {
+		a.Health.APIClosed()
+		a.streamCancel()
+		var wg sync.WaitGroup
+		errs := make([]error, len(a.servers))
+		for i, srv := range a.servers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := srv.Shutdown(ctx); err != nil {
+					errs[i] = err
+					_ = srv.Close()
+				}
+			}()
+		}
+		wg.Wait()
+		if a.bgCancel != nil {
+			a.bgCancel()
+		}
+		a.bg.Wait()
+		if a.Pool != nil {
+			a.Pool.Close()
+		}
+		a.closeErr = errors.Join(errs...)
+	})
+	return a.closeErr
+}
+
+// Run starts the server and blocks until ctx is done, then shuts down
+// within the configured grace period.
+func Run(ctx context.Context, cfg config.Config, deps Deps) error {
+	a, err := Start(ctx, cfg, deps)
+	if err != nil {
+		return err
+	}
+	a.deps.Log.Info("serving", slog.String("env", cfg.Env))
+	<-ctx.Done()
+	a.deps.Log.Info("shutting down")
+	sctx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownGrace)
+	defer cancel()
+	return a.Close(sctx)
+}

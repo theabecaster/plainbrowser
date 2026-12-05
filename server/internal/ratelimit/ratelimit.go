@@ -1,0 +1,166 @@
+// Package ratelimit holds the two counting primitives of the specs:
+//
+//   - Limiter: auth §11. Fixed windows in rate_limits, keyed by a bucket and
+//     an opaque key (the HMAC of a source address, an account id, a
+//     credential tag). Counted outside the action's transaction, before any
+//     expensive work.
+//   - Count: moderation 4.2. Fixed UTC-aligned windows in rate_counters,
+//     checked and incremented inside the action's transaction while it
+//     holds the account's account_guard row, so a refused or rolled-back
+//     action counts nothing.
+package ratelimit
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"net/netip"
+	"time"
+
+	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/httpx"
+)
+
+// Rule is one row of auth §11's table.
+type Rule struct {
+	Bucket string
+	Limit  int
+	Window time.Duration
+}
+
+// AddressKey is the stored key of a source address: HMAC-SHA256(rateKey,
+// address), with IPv6 cut to its /64 (auth §11). An IPv4-mapped IPv6
+// address counts as its IPv4 address.
+func AddressKey(rateKey []byte, addr netip.Addr) []byte {
+	addr = addr.Unmap().WithZone("")
+	var raw []byte
+	switch {
+	case !addr.IsValid():
+		raw = []byte("unknown")
+	case addr.Is4():
+		a := addr.As4()
+		raw = a[:]
+	default:
+		a := addr.As16()
+		raw = a[:8]
+	}
+	m := hmac.New(sha256.New, rateKey)
+	m.Write([]byte("plain.rate.address.v1\x00"))
+	m.Write(raw)
+	return m.Sum(nil)
+}
+
+// windowOf returns the fixed window holding now. Windows are aligned to the
+// Unix epoch, so minutes, hours and days are the UTC clock's.
+func windowOf(now time.Time, d time.Duration) (start, end time.Time) {
+	start = now.UTC().Truncate(d)
+	return start, start.Add(d)
+}
+
+// retryAfter is the whole seconds until end, at least 1.
+func retryAfter(now, end time.Time) int {
+	s := int((end.Sub(now) + time.Second - 1) / time.Second)
+	if s < 1 {
+		s = 1
+	}
+	return s
+}
+
+// Hit counts one use of rule for key and refuses with 429 rate_limited when
+// the window's count is over the limit.
+func Hit(ctx context.Context, q db.Querier, now time.Time, rule Rule, key []byte) error {
+	start, end := windowOf(now, rule.Window)
+	var n int
+	err := q.QueryRow(ctx, `INSERT INTO rate_limits (bucket, key, window_start, window_end, n)
+		VALUES ($1, $2, $3, $4, 1)
+		ON CONFLICT (bucket, key, window_start) DO UPDATE SET n = rate_limits.n + 1
+		RETURNING n`, rule.Bucket, key, start, end).Scan(&n)
+	if err != nil {
+		return err
+	}
+	if n > rule.Limit {
+		return httpx.RateLimited(retryAfter(now, end))
+	}
+	return nil
+}
+
+// HitAll applies rules in order and stops at the first refusal, so a
+// refused request counts in no later bucket.
+func HitAll(ctx context.Context, q db.Querier, now time.Time, key []byte, rules ...Rule) error {
+	for _, r := range rules {
+		if err := Hit(ctx, q, now, r, key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Check refuses when rule's window already holds its limit, without
+// counting. It guards "failures only" buckets, which Add fills.
+func Check(ctx context.Context, q db.Querier, now time.Time, rule Rule, key []byte) error {
+	start, end := windowOf(now, rule.Window)
+	var n int
+	err := q.QueryRow(ctx, `SELECT coalesce((SELECT n FROM rate_limits
+		WHERE bucket = $1 AND key = $2 AND window_start = $3), 0)`, rule.Bucket, key, start).Scan(&n)
+	if err != nil {
+		return err
+	}
+	if n >= rule.Limit {
+		return httpx.RateLimited(retryAfter(now, end))
+	}
+	return nil
+}
+
+// Add counts one event in rule's window without refusing.
+func Add(ctx context.Context, q db.Querier, now time.Time, rule Rule, key []byte) error {
+	start, end := windowOf(now, rule.Window)
+	_, err := q.Exec(ctx, `INSERT INTO rate_limits (bucket, key, window_start, window_end, n)
+		VALUES ($1, $2, $3, $4, 1)
+		ON CONFLICT (bucket, key, window_start) DO UPDATE SET n = rate_limits.n + 1`,
+		rule.Bucket, key, start, end)
+	return err
+}
+
+// Sweep deletes rate_limits rows one hour after their window ended (auth
+// §11) and rate_counters rows older than 2 days (moderation 4.2).
+func Sweep(ctx context.Context, q db.Querier, now time.Time) error {
+	if _, err := q.Exec(ctx, `DELETE FROM rate_limits WHERE window_end < $1`, now.Add(-time.Hour)); err != nil {
+		return err
+	}
+	_, err := q.Exec(ctx, `DELETE FROM rate_counters WHERE window_start < $1`, now.Add(-48*time.Hour))
+	return err
+}
+
+// Window is a moderation window: the clock minute, the clock hour or the
+// UTC day.
+type Window time.Duration
+
+// The three windows of moderation 4.2.
+const (
+	Minute = Window(time.Minute)
+	Hour   = Window(time.Hour)
+	Day    = Window(24 * time.Hour)
+)
+
+// Count checks and counts n uses of kind by account in the window holding
+// now. It must run in the action's transaction after that transaction holds
+// the account's account_guard row FOR UPDATE (wire §5 lock 1); the lock is
+// what stops two concurrent actions from both passing. Over the limit it
+// returns 429 rate_limited and counts nothing.
+func Count(ctx context.Context, tx db.Querier, now time.Time, account [16]byte, kind string, limit, n int, w Window) error {
+	start, end := windowOf(now, time.Duration(w))
+	var cur int
+	err := tx.QueryRow(ctx, `SELECT coalesce((SELECT n FROM rate_counters
+		WHERE account_id = $1 AND kind = $2 AND window_start = $3), 0)`, account, kind, start).Scan(&cur)
+	if err != nil {
+		return err
+	}
+	if cur+n > limit {
+		return httpx.RateLimited(retryAfter(now, end))
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO rate_counters (account_id, kind, window_start, n)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (account_id, kind, window_start) DO UPDATE SET n = rate_counters.n + $4`,
+		account, kind, start, n)
+	return err
+}

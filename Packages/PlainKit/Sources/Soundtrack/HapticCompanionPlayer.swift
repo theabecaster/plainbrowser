@@ -147,6 +147,9 @@ final class CoreHapticsOutput: HapticOutput {
     /// Patterns that were replaced and play on until their stop time (the engine's clock): they
     /// are still muted and stopped with the rest.
     private var retiring: [(player: any CHHapticAdvancedPatternPlayer, until: Double)] = []
+    /// After a late swap (the engine's clock): no new touch before this, in this pattern or the
+    /// next ones, because the old pattern played past the planned swap.
+    private var clearUntil = -Double.infinity
     private var muted = false
 
     init(log: (@Sendable (String) -> Void)?) {
@@ -202,7 +205,8 @@ final class CoreHapticsOutput: HapticOutput {
         do {
             retiring.removeAll { $0.until < engine.currentTime }
             var start = segment.startHost + clockOffset(engine)
-            var pattern = segment.pattern
+            // A late swap a moment ago still keeps its room.
+            var pattern = HapticPattern(touches: segment.pattern.touches.filter { start + $0.time >= clearUntil })
             var new = try pattern.touches.isEmpty ? nil : engine.makeAdvancedPlayer(with: pattern.coreHapticsPattern())
             // Read after the pattern was made, just before it is submitted. Its moment has passed
             // (this queue was held up): what is late is dropped, the rest keeps its time.
@@ -210,15 +214,15 @@ final class CoreHapticsOutput: HapticOutput {
             let late = engine.currentTime - start
             if late > 0 {
                 // The old pattern played on past the planned swap, so its last touches are not
-                // in the rules' history: the new pattern's first touches keep a pluck's length
-                // clear of now, and the rest keep their time.
-                let clear = late + FixedChoices.introHapticsMaxContinuous
-                pattern = HapticPattern(touches: pattern.touches.filter { $0.time >= clear }).dropping(before: late)
+                // in the rules' history: new touches keep a pluck's length clear of now, in this
+                // pattern and in any that replaces it before then.
+                clearUntil = start + late + FixedChoices.introHapticsMaxContinuous
+                pattern = HapticPattern(touches: pattern.touches.filter { start + $0.time >= clearUntil }).dropping(before: late)
                 start += late
-                let dropped = segment.pattern.touches.count - pattern.touches.count
-                if dropped > 0 { Signposts.signposter.emitEvent(Signposts.introHapticsDrop, "\(dropped)") }
                 new = try pattern.touches.isEmpty ? nil : engine.makeAdvancedPlayer(with: pattern.coreHapticsPattern())
             }
+            let dropped = segment.pattern.touches.count - pattern.touches.count
+            if dropped > 0 { Signposts.signposter.emitEvent(Signposts.introHapticsDrop, "\(dropped)") }
             // Before its start is sent: its first touch can never escape a duck or a hold.
             new?.isMuted = muted
             try new?.start(atTime: start)
@@ -265,6 +269,7 @@ final class CoreHapticsOutput: HapticOutput {
         stopPlayer()
         guard let engine else { return }
         self.engine = nil
+        clearUntil = -.infinity
         // Ours: no report for it.
         engine.stoppedHandler = { _ in }
         engine.resetHandler = {}

@@ -19,6 +19,9 @@ final class DawnView: UIView {
         var rise: CGFloat
         /// The horizon, as a share of the window's height from its top.
         var horizon: CGFloat = 0.72
+        /// The sun stays left of this (in the window's coordinates): in a band it would otherwise
+        /// rise into the top row's trailing controls (the haptic music's glyph, before Skip).
+        var sunMaxX: CGFloat = .infinity
     }
 
     private let opening = UIView()
@@ -121,7 +124,7 @@ final class DawnView: UIView {
         // The sun: small in a narrow band, larger in a tall window; it climbs with `rise`.
         let sunRadius = min(max(min(size.height, size.width) * 0.09, 10), 34)
         let climb = -0.3 * sunRadius + (horizonY * 0.5 + 0.3 * sunRadius) * scene.rise
-        let sunCenter = CGPoint(x: size.width * 0.7, y: horizonY - climb)
+        let sunCenter = CGPoint(x: min(size.width * 0.7, scene.sunMaxX - sunRadius), y: horizonY - climb)
         sun.frame = CGRect(x: sunCenter.x - sunRadius, y: sunCenter.y - sunRadius, width: 2 * sunRadius, height: 2 * sunRadius)
         sun.layer.cornerRadius = sunRadius
         let glowRadius = sunRadius * 5

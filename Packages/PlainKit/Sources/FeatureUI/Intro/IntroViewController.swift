@@ -338,7 +338,16 @@ public final class IntroViewController: UIViewController {
     // MARK: Steps
 
     private func scene(_ step: IntroModel.Step) -> DawnView.Scene {
-        IntroLayout.scene(step, safe: contentFrame, mode: model.mode)
+        IntroLayout.scene(step, safe: contentFrame, mode: model.mode, trailingControls: trailingControls)
+    }
+
+    /// The room the haptic music's glyph and Skip take at the dawn window's right edge, so a
+    /// band's sun rises beside them, not under them. 0 where there is no glyph (the sun was
+    /// always clear of Skip alone) and in a right-to-left layout (they are on the left).
+    private var trailingControls: CGFloat {
+        guard HapticCompanion.shared.isAvailable, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
+        // Skip's margin and width (which grows with the text size), then the glyph's 44 pt.
+        return 20 + max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: 40)) + 44
     }
 
     private func stepChanged(to step: IntroModel.Step?) {

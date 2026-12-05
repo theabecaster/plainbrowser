@@ -214,10 +214,10 @@ func TestBundles(t *testing.T) {
 		before := e.count(`SELECT count(*) FROM queue_rows`) + e.count(`SELECT count(*) FROM sent_bundles`)
 		r := send(d, token)
 		if r.Status != status || r.code() != code {
-			t.Errorf("%s: %d %q, want %d %q", name, r.Status, r.code(), status, code)
+			t.Fatalf("%s: %d %q, want %d %q (%v)", name, r.Status, r.code(), status, code, r.Body)
 		}
 		if e.count(`SELECT count(*) FROM queue_rows`)+e.count(`SELECT count(*) FROM sent_bundles`) != before {
-			t.Errorf("%s: a refusal wrote something", name)
+			t.Fatalf("%s: a refusal wrote something", name)
 		}
 		return r
 	}
@@ -271,7 +271,8 @@ func TestBundles(t *testing.T) {
 	refused("another membership hash", d, atok, 409, "membership_stale")
 	// 7. Audience.
 	d = msg()
-	d.Envelopes = d.Envelopes[:1]
+	d.Envelopes = d.Envelopes[:1] // ana's own device only
+	d.Envelopes[0].Class, d.Envelopes[0].Notify = protocol.ClassMessage, protocol.NotifyNormal
 	r = refused("a required device is missing", d, atok, 409, "devices_changed")
 	accounts := r.Body["accounts"].([]any)
 	if len(accounts) != 1 {
@@ -298,9 +299,10 @@ func TestBundles(t *testing.T) {
 	// 8. Prekeys.
 	d = msg()
 	d.Envelopes[0].Prekey[0] ^= 1
+	staleDevice := d.Envelopes[0].Device.String() // before wire() sorts the envelopes
 	r = refused("an unknown prekey", d, atok, 409, "prekey_stale")
 	stale := r.Body["devices"].([]any)
-	if len(stale) != 1 || stale[0].(map[string]any)["device_id"] != d.Envelopes[0].Device.String() || len(stale[0].(map[string]any)["prekeys"].([]any)) != 2 {
+	if len(stale) != 1 || stale[0].(map[string]any)["device_id"] != staleDevice || len(stale[0].(map[string]any)["prekeys"].([]any)) != 2 {
 		t.Fatalf("prekey_stale: %v", r.Body)
 	}
 	// 9. retract_seq.

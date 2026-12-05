@@ -129,9 +129,13 @@ func TestDeleteRacesSignIn(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				for !stop.Load() {
-					q := *pk
-					e.passkeyFinish(&q, e.passkeyBegin("sign_in", ""), "", nil)
+				// A few sign-ins each: under the account's session cap, so
+				// none of them evicts the session that deletes.
+				for n := 0; !stop.Load(); n++ {
+					if n < 2 {
+						q := *pk
+						e.passkeyFinish(&q, e.passkeyBegin("sign_in", ""), "", nil)
+					}
 					e.call("GET", "/v1/account", tok, nil)
 				}
 			}()

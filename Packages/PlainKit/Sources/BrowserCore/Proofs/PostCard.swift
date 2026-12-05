@@ -193,6 +193,19 @@ public enum OpenGraph {
         (tags["og:image"] ?? tags["twitter:image"]).map(HTMLEntities.decode).flatMap(URL.init(string:))
     }
 
+    /// The picture's width over height, known before the picture: from `og:image:width` and
+    /// `og:image:height` when the page gives them, else Instagram's own shapes (its Open Graph
+    /// picture is a square crop for a post and 9:16 for a reel; measured 2026-12-05). Nil when
+    /// nothing tells: the card then takes the shape from the picture when it lands.
+    public static func imageAspect(_ tags: [String: String], link: SocialLink?) -> Double? {
+        if let width = tags["og:image:width"].flatMap(Double.init), let height = tags["og:image:height"].flatMap(Double.init),
+           width > 0, height > 0, width.isFinite, height.isFinite {
+            return width / height
+        }
+        guard let link, link.platform == .instagram else { return nil }
+        return link.shape == .reel ? 9.0 / 16.0 : 1
+    }
+
     /// The value of attribute `name` in a tag's text, quoted or not.
     static func attribute(_ name: String, in tag: Substring) -> String? {
         var search = tag.startIndex

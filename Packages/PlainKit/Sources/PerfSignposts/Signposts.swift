@@ -741,6 +741,8 @@ public enum Signposts {
     public static let proofCardParse: StaticString = "proof.cardParse"
     /// Interval: a card build's image fetch and decode.
     public static let proofCardImage: StaticString = "proof.cardImage"
+    /// Event: a card's text is ready to show (the picture follows).
+    public static let proofCardText: StaticString = "proof.cardText"
     /// Interval: an embed's host page shown, until the embed's iframe fired `load` (message: platform).
     public static let proofEmbedLoad: StaticString = "proof.embedLoad"
     /// Event: the first real tap on an embed.

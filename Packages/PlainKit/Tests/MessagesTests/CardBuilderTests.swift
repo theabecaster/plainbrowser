@@ -16,6 +16,8 @@ import UniformTypeIdentifiers
         let local = await CardBuilder().build(URL(string: "https://192.168.0.10/p/x")!)
         #expect(local.failure == "refusedHost")
         #expect(local.card.isFallback)
+        // Its text was never read: no text time, no picture, and nothing told as ready.
+        #expect(local.textMs == nil && local.pictureMs == nil && local.card.imageAspect == nil)
     }
 
     @Test func imagesAreThumbnailedAndReencoded() throws {
@@ -25,7 +27,8 @@ import UniformTypeIdentifiers
         let source = try #require(CGImageSourceCreateWithData(jpeg as CFData, nil))
         #expect(CGImageSourceGetType(source) as String? == UTType.jpeg.identifier)
         let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
-        #expect((properties[kCGImagePropertyPixelWidth] as? Int) == LinkFetchRules.imagePixels)
+        // Decoded at the card's size, never the picture's own.
+        #expect((properties[kCGImagePropertyPixelWidth] as? Int) == LinkFetchRules.cardPixels)
         #expect(CardBuilder.thumbnail(Data("not an image".utf8)) == nil)
     }
 

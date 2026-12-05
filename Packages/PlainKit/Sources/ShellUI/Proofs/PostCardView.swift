@@ -107,7 +107,10 @@ final class PostCardView: UIView {
     /// The bubble's corner: a little rounder than the image inside it.
     static let radius: CGFloat = 18
 
-    func configure(_ card: PostCard, image: UIImage?) {
+    /// `fadesPicture`: the picture has just landed on a card already showing its text; it fades
+    /// into the place the card kept for it (`Motion.crossfadeDuration`, a fade under Reduce
+    /// Motion too: nothing moves).
+    func configure(_ card: PostCard, image: UIImage?, fadesPicture: Bool = false) {
         let platform = card.platform
         mark.image = UIImage(systemName: Self.symbol(for: platform))
         platformLabel.text = platform?.displayName
@@ -117,7 +120,13 @@ final class PostCardView: UIView {
         addressLabel.text = Self.shortAddress(card.url)
         // The address shows only on the fallback card, where nothing else says what it is.
         addressLabel.isHidden = !card.isFallback
-        imageView.image = image
+        if fadesPicture, image != nil, imageView.image == nil, window != nil {
+            UIView.transition(with: imageView, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+                self.imageView.image = image
+            }
+        } else {
+            imageView.image = image
+        }
         // The picture's place comes from the card's data (its aspect ratio), not from the picture:
         // a card is the same height before and after its picture arrives, so the list never
         // moves under a zoom that started before the pictures were ready (Back right after a

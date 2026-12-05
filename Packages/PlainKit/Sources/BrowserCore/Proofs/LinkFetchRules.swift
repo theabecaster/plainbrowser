@@ -11,8 +11,13 @@ public enum LinkFetchRules {
     public static let pageBytes = 2 * 1024 * 1024
     /// The most of an image read before decoding.
     public static let imageBytes = 8 * 1024 * 1024
-    /// The longest side of a card's image.
+    /// The longest side any fetched image is decoded to (Signal-iOS's cap).
     public static let imagePixels = 2400
+    /// The longest side of a card's picture: a card is at most 360 pt wide, 1080 px at 3x. The
+    /// platforms' own preview pictures are this size or smaller (Instagram's Open Graph image is
+    /// 640 px, YouTube's oEmbed thumbnail 480 px; measured 2026-12-05), so a card's picture is
+    /// decoded small and never upscaled; a page with a large `og:image` is decoded down to this.
+    public static let cardPixels = 1080
     /// Declared sizes past this many pixels are refused before decoding.
     public static let maxDeclaredPixels = 60_000_000
 

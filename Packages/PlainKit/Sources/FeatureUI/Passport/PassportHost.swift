@@ -154,6 +154,7 @@ public final class PassportHost {
         let host = PassportSheetController(rootView: PassportView(coordinator: coordinator) { [weak self] in self?.dismiss() })
         // Gone by Done, a swipe, or a finished sign-in: the caller goes on, once.
         host.onGone = { [weak self, weak coordinator] in
+            coordinator?.home.closing()
             if let self, let coordinator {
                 self.emailDraft = coordinator.flow.emailDraft
                 if self.coordinator === coordinator { self.coordinator = nil }
@@ -198,7 +199,10 @@ public final class PassportHost {
             if flow.stage == .offer {
                 switch request.method {
                 case .apple: await flow.continueWithApple()
-                case .email: flow.startEmail()
+                case .email:
+                    if let draft = emailDraft { flow.restore(draft) }
+                    emailDraft = nil
+                    flow.startEmail()
                 }
             }
             // The step was left meanwhile: a session a late answer made is kept, and the chip's
@@ -241,6 +245,7 @@ public final class PassportHost {
             return
         }
         coordinator?.flow.closing()
+        coordinator?.home.closing()
         coordinator = nil
         // The sheets over the Passport (a found card, the scanner) go with it.
         (presented.presentingViewController ?? presented).dismiss(animated: true, completion: completion)

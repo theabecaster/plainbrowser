@@ -199,22 +199,26 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	default:
 		return errBadRequest
 	}
-	// One code a resend interval: the app's Resend waits as long.
-	var last time.Time
-	err := s.Pool.QueryRow(ctx, `SELECT created_at FROM email_codes WHERE email = $1`, email).Scan(&last)
-	if err == nil && now.Sub(last) < emailResendAfter {
-		return httpx.RateLimited(int((emailResendAfter - now.Sub(last)).Seconds()) + 1)
-	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
 	if err := s.hit(ctx, s.emailKey(email), limEmailStartTo); err != nil {
 		return err
 	}
+	// One code a resend interval, held in one statement: two starts at once cannot both
+	// replace the code. A used code's row keeps its send time until the sweep.
 	code := newEmailCode()
-	if _, err := s.Pool.Exec(ctx, `INSERT INTO email_codes (email, code_hash, purpose, session_id, attempts, created_at, expires_at)
+	var replaced bool
+	err := s.Pool.QueryRow(ctx, `INSERT INTO email_codes (email, code_hash, purpose, session_id, attempts, created_at, expires_at)
 		VALUES ($1, $2, $3, $4, 0, $5, $6)
-		ON CONFLICT (email) DO UPDATE SET code_hash = $2, purpose = $3, session_id = $4, attempts = 0, created_at = $5, expires_at = $6`,
-		email, s.emailCodeHash(email, code), purpose, session, now, now.Add(emailCodeLife)); err != nil {
+		ON CONFLICT (email) DO UPDATE SET code_hash = $2, purpose = $3, session_id = $4, attempts = 0, created_at = $5, expires_at = $6
+		WHERE email_codes.created_at <= $5 - $7::interval
+		RETURNING true`,
+		email, s.emailCodeHash(email, code), purpose, session, now, now.Add(emailCodeLife), fmt.Sprintf("%d seconds", int(emailResendAfter.Seconds()))).Scan(&replaced)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var last time.Time
+		if err := s.Pool.QueryRow(ctx, `SELECT created_at FROM email_codes WHERE email = $1`, email).Scan(&last); err != nil {
+			return err
+		}
+		return httpx.RateLimited(max(1, int((emailResendAfter-now.Sub(last)).Seconds())+1))
+	} else if err != nil {
 		return err
 	}
 	if s.DevAuthEnabled() {
@@ -360,7 +364,9 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 				_, err := tx.Exec(ctx, `UPDATE email_codes SET attempts = attempts + 1 WHERE email = $1`, email)
 				return err
 			}
-			if _, err := tx.Exec(ctx, `DELETE FROM email_codes WHERE email = $1`, email); err != nil {
+			// Used: dead at once, but its send time stays for the resend wait.
+			if _, err := tx.Exec(ctx, `UPDATE email_codes SET attempts = $2, expires_at = $3 WHERE email = $1`,
+				email, emailCodeAttempts, now); err != nil {
 				return err
 			}
 			if sess != nil {

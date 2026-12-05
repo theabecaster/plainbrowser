@@ -226,6 +226,7 @@ func (s *Service) RestoreIdentities(ctx context.Context, tx pgx.Tx, list *Deleti
 		`DELETE FROM auth_challenges`,
 		`DELETE FROM sessions`,
 		`DELETE FROM signup_tickets`,
+		`DELETE FROM email_codes`,
 		`UPDATE invites SET reserved_until = NULL, reserved_challenge = NULL WHERE reserved_challenge IS NOT NULL`,
 		`DELETE FROM idempotency_keys`,
 	} {

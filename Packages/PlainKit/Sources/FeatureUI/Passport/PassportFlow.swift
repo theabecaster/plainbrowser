@@ -116,6 +116,8 @@ public final class PassportFlow {
     public private(set) var sentTo: String?
     /// When Resend Code turns on.
     public private(set) var resendAt: Date?
+    /// When the live code was sent: its 10 minutes run from here.
+    @ObservationIgnored private var sentAt: Date?
     /// "New code sent.", after a resend, until the code is typed.
     public private(set) var codeResent = false
 
@@ -329,8 +331,8 @@ public final class PassportFlow {
     }
 
     public var emailDraft: EmailDraft? {
-        guard emailOpen, emailStep == .code, let sentTo, let resendAt else { return nil }
-        return EmailDraft(email: sentTo, sentAt: resendAt.addingTimeInterval(-FixedChoices.emailResendDelay))
+        guard emailOpen, emailStep == .code, let sentTo, let sentAt else { return nil }
+        return EmailDraft(email: sentTo, sentAt: sentAt)
     }
 
     /// Back to Check Your Email, while the code can still work (10 minutes).
@@ -338,6 +340,7 @@ public final class PassportFlow {
         guard service.account.account == nil, now.timeIntervalSince(draft.sentAt) < FixedChoices.emailCodeLife else { return }
         emailText = draft.email
         sentTo = draft.email
+        sentAt = draft.sentAt
         resendAt = draft.sentAt.addingTimeInterval(FixedChoices.emailResendDelay)
         emailStep = .code
         emailOpen = true
@@ -415,6 +418,7 @@ public final class PassportFlow {
             sentTo = email
             codeText = ""
             codeResent = resend
+            sentAt = Date()
             resendAt = Date().addingTimeInterval(FixedChoices.emailResendDelay)
             emailStep = .code
         } catch {

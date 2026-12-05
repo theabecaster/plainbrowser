@@ -141,10 +141,9 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 	if _, err := tx.Exec(ctx, `DELETE FROM passkeys WHERE account_id = $1`, a.ID); err != nil {
 		return err
 	}
-	// Email addresses and their codes: the address is kept only to sign in.
-	if _, err := tx.Exec(ctx, `DELETE FROM email_codes WHERE email IN (SELECT email FROM email_identities WHERE account_id = $1)`, a.ID); err != nil {
-		return err
-	}
+	// The email address: kept only to sign in. A code still out is left to expire (at most 10
+	// minutes): deleting it here would take its row lock after the account's, the reverse of
+	// email/finish's order.
 	if _, err := tx.Exec(ctx, `DELETE FROM email_identities WHERE account_id = $1`, a.ID); err != nil {
 		return err
 	}

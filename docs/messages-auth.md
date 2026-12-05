@@ -274,8 +274,11 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
   the session's bearer sends a code to the account's own address; `finish` with
   `{"purpose": "reauth", "code"}` and the bearer marks the session re-authenticated (204). A
   reauth code never signs in; an account without an address gets 403 `email_no_method`.
-- **Deletion:** the address and its code go with the account (§8 step 3). A restore's removed
-  method list (§8) matches the email tag too.
+- **Deletion:** the address goes with the account (§8 step 3); a code still out is left to
+  expire (10 minutes at most), so deletion never takes a code's row lock after the account's
+  (finish takes them the other way). A used code stays as a dead row until the sweep, keeping the
+  30-second resend wait. A restore deletes every code. A restore's removed method list (§8)
+  matches the email tag too.
 - **Mail:** `PLAIN_MAIL` is `resend` (Resend's API, `PLAIN_RESEND_API_KEY`, from
   `PLAIN_MAIL_FROM`, default `Plain <signin@plainbrowser.com>`), `log` (dev only: the log holds
   the codes) or `off`. Default: `resend` when the key is set, else `log` in dev and `off` in

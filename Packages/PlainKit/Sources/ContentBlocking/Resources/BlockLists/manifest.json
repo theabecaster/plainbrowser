@@ -3,11 +3,11 @@
   "formatVersion" : 1,
   "lists" : [
     {
-      "bytes" : 4038430,
+      "bytes" : 4019917,
       "file" : "blocklist-01.json",
       "name" : "blocklist-01",
-      "ruleCount" : 35000,
-      "sha256" : "18f53195d1fa992c371e65e30eec9cbe2607580006d4d3b52774dd3c4eeddca7"
+      "ruleCount" : 34832,
+      "sha256" : "8d5b532aa66d5f14fdd5faf23c57f98f1fd20d203b61f9dcc6ee09e622572fff"
     },
     {
       "bytes" : 1752961,
@@ -17,33 +17,33 @@
       "sha256" : "01780d703678a0d09cbbfd538e80e38da701e019733de3935528f10e8d885937"
     },
     {
-      "bytes" : 3093537,
+      "bytes" : 3075348,
       "file" : "blocklist-03.json",
       "name" : "blocklist-03",
-      "ruleCount" : 27671,
-      "sha256" : "e16e32214d288a9b47bdb27804b4441e35ee11a76734c0a6f83405c2e7bccc79"
+      "ruleCount" : 27504,
+      "sha256" : "606f18a98dd270ebc2d5d0a305c21e7bfe03364068d8f458b4cf45d2652ae3e3"
     },
     {
-      "bytes" : 3099747,
+      "bytes" : 3081546,
       "file" : "blocklist-04.json",
       "name" : "blocklist-04",
-      "ruleCount" : 27659,
-      "sha256" : "bfff87e371ed869ccdff400feb4f03fd8f464cbd130546439e86bc9c33cfa292"
+      "ruleCount" : 27492,
+      "sha256" : "7d5f01e1c7bd1eb290ef6d2e8a049558ef404ca5b74adc69e84070e343afda2d"
     },
     {
-      "bytes" : 3092362,
+      "bytes" : 3074159,
       "file" : "blocklist-05.json",
       "name" : "blocklist-05",
-      "ruleCount" : 27666,
-      "sha256" : "62a149c44aca4d543eb3bc45ea0191e090a20d0aab688f95363cc6e25d5e92ec"
+      "ruleCount" : 27499,
+      "sha256" : "46a70b0d8f156746d3dc054d80c81461d1e6a6bc5b1858af8d39100105d15123"
     },
     {
-      "bytes" : 2124948,
+      "bytes" : 2134534,
       "file" : "blocklist-06.json",
       "kind" : "cookieBanners",
       "name" : "blocklist-06",
-      "ruleCount" : 11133,
-      "sha256" : "38c3b666263411e8b04729e78924ce18b97717411d576581e462ecdfa60afd05"
+      "ruleCount" : 11134,
+      "sha256" : "d6af1ebc0b04bd70e3ee8d07bf2038d2f2fcfb08f798429b6e26bbcb05e23a84"
     }
   ],
   "maxRulesPerList" : 35000,

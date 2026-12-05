@@ -273,6 +273,8 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     /// The first-run launch: the corner folds first (`SplashFold`), ending `SplashFold.settle`
     /// before the dive's start. Nil on every other launch.
     private let fold: SplashFoldKit?
+    /// Whether it draws the fold before the dive.
+    var folds: Bool { fold != nil }
     /// The landed fold's still frame is drawn: nothing more until the dive.
     private var landed = false
     private let onLanded: (@Sendable () -> Void)?

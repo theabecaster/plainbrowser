@@ -331,7 +331,7 @@ nonisolated enum ChatMeasurer {
         if !footerParts.isEmpty {
             let text = footerParts.joined(separator: " · ")
             let size = (text as NSString).size(withAttributes: [.font: fonts.footerStrong])
-            let footerSize = CGSize(width: min(ceil(size.width) + 2, width - leading - margin), height: ceil(size.height))
+            let footerSize = CGSize(width: min(ceil(size.width) + 12, width - leading - margin), height: ceil(size.height))
             var frame = place(footerSize, at: y + 3)
             if !own { frame.origin.x += insets.left }
             layout.footer = frame

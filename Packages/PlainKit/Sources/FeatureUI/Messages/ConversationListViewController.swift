@@ -521,6 +521,7 @@ final class ConversationRowCell: UICollectionViewListCell {
     private let preview = UILabel()
     private let state = UIImageView()
     private let count = UILabel()
+    private let top = UIStackView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -548,7 +549,11 @@ final class ConversationRowCell: UICollectionViewListCell {
         count.setContentHuggingPriority(.required, for: .horizontal)
         count.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let top = UIStackView(arrangedSubviews: [title, state, time])
+        let meta = UIStackView(arrangedSubviews: [state, time])
+        meta.spacing = Spacing.xs + Spacing.xxs
+        meta.alignment = .firstBaseline
+        top.addArrangedSubview(title)
+        top.addArrangedSubview(meta)
         top.spacing = Spacing.xs + Spacing.xxs
         top.alignment = .firstBaseline
         let bottom = UIStackView(arrangedSubviews: [preview, count])
@@ -597,6 +602,12 @@ final class ConversationRowCell: UICollectionViewListCell {
 
     func show(_ summary: ChatSummary, now: Date, showsPin: Bool) {
         let unread = summary.isUnread
+        // At the accessibility sizes the name has its own line: beside the time it was cut to a word.
+        let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        top.axis = large ? .vertical : .horizontal
+        top.alignment = large ? .leading : .firstBaseline
+        top.spacing = large ? 0 : Spacing.xs + Spacing.xxs
+        title.numberOfLines = large ? 2 : 1
         dot.isHidden = !unread
         avatar.show(summary)
         title.font = MessagesDesign.font(.body, weight: .semibold)

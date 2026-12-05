@@ -249,15 +249,15 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
 echo "== perf A/B on $host: base $base_ref (${base_sha[1,8]}) vs candidate $cand_ref (${cand_sha[1,8]}); tests: ${(j:, :)tests}"
-ssh $ssh_opts $host "mkdir -p ~/$dir/base ~/$dir/cand ~/$dir/tool"
-git archive $base_sha | ssh $ssh_opts $host "tar -x -C ~/$dir/base"
-git archive $cand_sha | ssh $ssh_opts $host "tar -x -C ~/$dir/cand"
+tmo 60 ssh $ssh_opts $host "mkdir -p ~/$dir/base ~/$dir/cand ~/$dir/tool"
+git archive $base_sha | tmo 600 ssh $ssh_opts $host "tar -x -C ~/$dir/base"
+git archive $cand_sha | tmo 600 ssh $ssh_opts $host "tar -x -C ~/$dir/cand"
 {
   print -r -- "export AB_DIR=\$HOME/$dir AB_SIM=$sim_name AB_ROUNDS=$rounds AB_MAX_ROUNDS=$max_rounds"
   print -r -- "export AB_TESTS=${(q)${(j: :)tests}} AB_METRICS=${(q)${(F)metrics}}"
 } >$out/env.zsh
-scp -q scripts/lib/perf_ab.py scripts/lib/sim.zsh $BUDGETS $out/env.zsh $host:$dir/tool/
-scp -q $SELF $host:$dir/tool/perf-ab.sh
+tmo 120 scp -q -o ConnectTimeout=10 scripts/lib/perf_ab.py scripts/lib/sim.zsh $BUDGETS $out/env.zsh $host:$dir/tool/
+tmo 120 scp -q -o ConnectTimeout=10 $SELF $host:$dir/tool/perf-ab.sh
 
 held='for f in /tmp/plain-priority.*; do [ -e "$f" ] || continue; [ "$f" = /tmp/plain-priority.'$lane' ] && continue; [ -n "$(find "$f" -mmin -180 2>/dev/null)" ] && exit 1; done; exit 0'
 wait_limit=${PLAIN_AB_WAIT:-3600}

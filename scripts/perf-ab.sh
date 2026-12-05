@@ -126,8 +126,10 @@ if [[ ${1:-} == --on-host || ${1:-} == --measure ]]; then
       -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 600 >$log 2>&1 || rc=$?
     (( round == 0 )) && { rm -rf $bundle; return 0; }
     json=$(tmo 180 xcrun xcresulttool get test-results metrics --path $bundle 2>/dev/null || print -r -- '[]')
+    # A test passed only when xcodebuild says so: a crash, a timeout or a runner failure leaves
+    # no "passed" line even when some of its values were recorded.
     for t in $ran; do
-      grep -q "error: -\[PlainUITests.PerfTests $t\]" $log 2>/dev/null && failed+=$t
+      grep -q "^Test Case '-\[PlainUITests.PerfTests $t\]' passed" $log 2>/dev/null || failed+=$t
     done
     for m in ${(k)test_of}; do
       t=${${test_of[$m]#PerfTests/}%\(\)}
@@ -239,9 +241,10 @@ mkdir -p $out
 
 # Stops the remote job (its processes all carry the folder's path; the [p] keeps the pattern from
 # matching this command's own shell), deletes its simulator, then its folder. Safe to run twice.
+# The command names the folder only in two pieces, so the pattern never matches its own shell.
 pat="[p]${dir#p}/"
-cleanup_cmd="pkill -f ${(q)pat}tool/perf-ab.sh; sleep 2; pkill -9 -f ${(q)pat} 2>/dev/null; u=\$(cat ~/$dir/out/udid 2>/dev/null); [[ -z \$u ]] && u=\$(xcrun simctl list devices -j | jq -r --arg n $sim_name '[.devices[][] | select(.name == \$n)][0].udid // empty'); if [[ -n \$u ]]; then xcrun simctl shutdown \$u 2>/dev/null; xcrun simctl delete \$u; fi; rm -rf ~/$dir; true"
-cleanup() { ssh $ssh_opts $host "zsh -lc ${(q)cleanup_cmd}" >/dev/null 2>&1 || true; }
+cleanup_cmd="b=~/plain-lanes; n=${dir#plain-lanes/}; pkill -f ${(q)pat}tool/perf-ab.sh; sleep 2; pkill -9 -f ${(q)pat} 2>/dev/null; u=\$(cat \$b/\$n/out/udid 2>/dev/null); [[ -z \$u ]] && u=\$(xcrun simctl list devices -j | jq -r --arg n $sim_name '[.devices[][] | select(.name == \$n)][0].udid // empty'); if [[ -n \$u ]]; then xcrun simctl shutdown \$u 2>/dev/null; xcrun simctl delete \$u; fi; rm -rf \$b/\$n; true"
+cleanup() { tmo 300 ssh $ssh_opts $host "zsh -lc ${(q)cleanup_cmd}" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
@@ -270,7 +273,7 @@ while (( SECONDS - start < wait_limit )); do
 done
 (( r == 75 )) && { print -u2 "perf-ab: no free slot on $host in $wait_limit s; refusing"; exit 3; }
 (( r == 124 || r == 137 || r == 142 )) && { print -u2 "perf-ab: past the ${deadline} s deadline; stopped"; r=3; }
-rsync -az --exclude '*.xcresult' "$host:$dir/out/" $out/ 2>/dev/null || true
+tmo 600 rsync -az -e "ssh ${ssh_opts[*]}" --exclude '*.xcresult' "$host:$dir/out/" $out/ 2>/dev/null || true
 (( r == 0 )) || { print -u2 "perf-ab: stopped with exit $r (logs: $out)"; exit $r; }
 
 # ---------------------------------------------------------------- report and log

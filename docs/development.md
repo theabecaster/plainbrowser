@@ -271,10 +271,13 @@ scripts/perf-ab.sh origin/dev --tests testLaunch,testKeystrokeToSuggestions --ro
   the priority marks, like `plain-remote.zsh`), builds both refs in Release there in
   `~/plain-lanes/<lane>-ab-<stamp>`, then holds both of that Mac's slots while it measures on one
   `plain-<lane>-ab-<stamp>` simulator. The lane is `PLAIN_LANE` (default the checkout's folder
-  name). Every step has a time limit, the whole job `simAb.deadlineSeconds` (2 h).
+  name). Every step has a time limit, the whole job `simAb.deadlineSeconds` (2.5 h).
+- A full A/B takes 70 to 80 min (about 10 min per round of each build); `--tests` narrows it to
+  what a change can touch (two tests: about 20 min).
 - Rounds alternate the order (base first, then candidate first). Defaults and limits are in
-  `perf/budgets.json` under `simAb`: 3 rounds, up to 5 for inconclusive metrics (their tests
-  only), margin max(slack, 3% of the base), a 95% t interval over the rounds' differences, load under 0.75 per core, at most 40 min
+  `perf/budgets.json` under `simAb`: 3 rounds, up to 8 for inconclusive metrics (their tests
+  only), margin max(slack, 5% of the base), a 95% t interval over the rounds' differences, load
+  under 0.75 per core, at most 40 min
   waiting for the other slot and 10 min for the load. `PLAIN_AB_WAIT` (seconds, default 3600)
   bounds the wait for a first slot.
 - Output: a table per metric (base median, candidate median, difference, interval, margin,

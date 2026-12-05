@@ -69,13 +69,14 @@ reliable size for the device's (it can be larger or smaller). The A/B therefore 
 - **Decision per metric** (`scripts/lib/perf_ab.py`): the round is the unit, since both builds
   ran back to back in it and a slow minute on the host hits both. Each round gives d = median of
   the candidate's iterations - median of the base's. The estimate is the mean d; its 95% interval
-  a Student t interval over the rounds (k - 1 degrees of freedom: t = 4.30 at 3 rounds, 2.78 at
-  5), with the spread the larger of the rounds' variance and one round's own variance from its
+  a Student t interval over the rounds (k - 1 degrees of freedom: t = 4.30 at 3 rounds, 2.36 at
+  8), with the spread the larger of the rounds' variance and one round's own variance from its
   iterations (bootstrapped), so three rounds that agree by chance cannot fake a tight interval.
-  Margin = max(the metric's `slack`, `simAb.minEffect` 3% x base median).
+  Margin = max(the metric's `slack`, `simAb.minEffect` 5% x base median); 3% was tried first and
+  the A/A (section 6) showed it is inside the simulator's noise for the launch metrics.
   Worse: interval above 0 and estimate past the margin. Better: the mirror. Same: the whole
   interval inside +-margin. Otherwise inconclusive: those metrics' tests get more rounds, up to
-  `simAb.maxRounds` (5); still inconclusive then, the A/B exits 4. Fewer complete rounds than
+  `simAb.maxRounds` (8); still inconclusive then, the A/B exits 4. Fewer complete rounds than
   asked (a test failed) is inconclusive too, never "same". A first version used a bootstrap that
   resampled the rounds; with three rounds it gave false "worse" verdicts (Codex review, round 1).
   A Mann-Whitney test was the other option; it asks whether the distributions differ at all, not
@@ -83,16 +84,16 @@ reliable size for the device's (it can be larger or smaller). The A/B therefore 
 - **Tests that fail**: per test and build. A test the candidate fails and the base passes fails
   the A/B (exit 1); a test the base fails leaves no baseline, so the A/B refuses to judge it
   (exit 4). A test that records no value counts as failed.
-- **Time limits**: every build and run has one, and the whole job `simAb.deadlineSeconds` (2 h);
+- **Time limits**: every build and run has one, and the whole job `simAb.deadlineSeconds` (2.5 h);
   the driver then stops the remote job and deletes its simulator and folder. Each A/B has its own
   folder and simulator (`<lane>-ab-<stamp>`), so two from one lane never collide.
-- **Error rates, simulated** (the decision with 3 rounds and up to 5, 400 trials each, a 300 ms
-  metric, iteration noise and an independent per-build per-round shift of the sizes given):
-  A/A with 2-3 ms noise: 93% same, 7% inconclusive, 0 worse; with 5 ms: 0.5% worse, 91%
-  inconclusive; with 10-20 ms: 1.25% worse, 97.5% inconclusive. A true +10 ms (5 ms noise): 47%
-  worse, 52% inconclusive; +15 ms: 83% worse; +25 ms: 100% worse. So a false block is about 1%
-  per metric (about 10% over 11 metrics at the worst noise), and a noisy metric says
-  inconclusive rather than guessing.
+- **Error rates, simulated** (the decision as shipped: 3 rounds, up to 8, margin 5%, 400 trials
+  each, a 300 ms metric, iteration noise and an independent per-build per-round shift of the
+  sizes given): A/A with 3 ms: 100% same; with 5 ms: 99% same, 0.2% better, 0 worse; with 10 ms:
+  1.2% worse, 1.8% better, 60% inconclusive. A true regression, at 5 ms / 10 ms noise: +10 ms
+  (3%, under the margin) 16% / 28% worse; +15 ms 66% / 53%; +20 ms 98% / 83%; +30 ms 100%. So a
+  false block is about 1% per metric on a noisy metric and none on a quiet one; a change under 5%
+  passes by design.
 - **Exit codes**: 0 nothing worse, 1 a metric worse (or the candidate failed tests the base
   passed), 2 build or setup failure, 3 host busy (refused), 4 still inconclusive.
 - **Output**: a markdown table (base median, candidate median, difference, interval, margin,
@@ -135,6 +136,29 @@ server's port on `lo0`, and be removed in an `EXIT` trap. Not built yet: no budg
 | ProMotion 120 Hz cadence, both Duo screens | The simulator renders at the Mac's cadence | Device pass |
 | Memory pressure, jetsam | No limits on a simulator | Device pass |
 
-## 6. Validation
+## 6. Validation (m6desk and macdesk, 2026-12-04)
 
-To fill in from the runs.
+**A/A, dev against dev** (m6desk, both slots held, load 1.8 to 8.9 on 12 cores; 3 rounds of the
+11 tests, then 2 more of launch, last tab and swipe; 76 min in all, 5 of them waiting for a slot).
+With the first decision (bootstrap, 3% margin): 8 same, 3 inconclusive, none worse. The same
+samples through the shipped decision: 10 same, last tab inconclusive (interval -19 to +17 ms
+against a 17 ms margin; with 8 rounds it narrows). What the run showed:
+
+- On a quiet test Mac the simulator is steady: gallery, gallery tab, focus, suggest, link paint
+  and memory move under 1.5 ms (0.1 to 1%) between rounds; launch, last tab and the bar swipe move
+  10 to 15 ms (the swipe's iterations are bimodal, 289 or 305 ms).
+- Two builds of the same commit differed by about 8 ms (1.6%) in launch in four rounds of five:
+  separate builds are not bit-identical in their timing. A margin under ~3% would read that as a
+  regression; hence 5%.
+- On a quiet host the simulator's launch (500 ms) is about 1.9x the device's (273), field (237)
+  about 1.0x: the 3x of the logged sim rows was mostly host load.
+
+**Injected delay** (macdesk; a throwaway branch sleeping 15 ms before the local suggestions; 3
+rounds of the suggestions and gallery tests; 32 min, 15 of them waiting for the other slot and
+for the load to settle): suggestions **worse**, +12.1 ms (4.9 to 17.5 ms), interval +10.6 to
++13.5, in all three rounds; gallery **same** (+0.1 ms, interval -0.2 to +0.4); exit 1. The branch
+is deleted.
+
+**Run time**: builds 1 to 2 min each; one round of all 11 tests about 10 min per build, so the
+default A/B is about 70 to 80 min, more when metrics need extra rounds. Narrow it with `--tests`
+to the tests a change can touch (two tests: about 20 min).

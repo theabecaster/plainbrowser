@@ -22,17 +22,13 @@ extension MessagesService {
         #endif
         let server = FixedChoices.MessagesServer.resolve(bundleID: bundle.bundleIdentifier, isDebugBuild: debug)
         let bundleID = bundle.bundleIdentifier ?? "dev.abrahamgonzalez.plainbrowser"
-        // The same Keychain groups, service and App Group folder as the extensions use
-        // (`MessagesSharedEnvironment`), so they read this app's token, keys and snapshot.
         let shared = MessagesSharedEnvironment.current(bundle: bundle, api: server.apiBaseURL, bundlePrefix: bundleID)
-        let group = bundle.object(forInfoDictionaryKey: MessagesSharedEnvironment.Key.keychainGroup) as? String ?? ""
-        let keychain = shared?.keychain ?? KeychainConfiguration(
-            bundlePrefix: bundleID, appGroup: MessagesSharedEnvironment.appKeychainGroup(shared: group, bundlePrefix: bundleID), sharedGroup: group
-        )
-        let secrets = KeychainSecretStore.make(configuration: keychain, process: .app)
+        let secrets = liveSecretStore(bundle: bundle, server: server)
         let root: URL
-        if TestIsolation.isActive, let isolated = TestIsolation.folder("Messages") {
-            root = isolated
+        if TestIsolation.isActive {
+            // Fails closed: an isolated run never falls through to the owner's folder.
+            root = TestIsolation.folder("Messages")
+                ?? FileManager.default.temporaryDirectory.appending(path: "PlainIsolatedMessages", directoryHint: .isDirectory)
         } else {
             root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         }
@@ -49,5 +45,20 @@ extension MessagesService {
         configuration.trustNotification = shared?.trustNotification
         let engine = MessagesEngine(configuration)
         return MessagesService(backend: engine)
+    }
+
+    /// The app's Keychain store for this build's server, alone: what `live` reads its secrets
+    /// from, for readers that need no engine (the update intro's check). Making it touches nothing.
+    nonisolated static func liveSecretStore(bundle: Bundle, server: FixedChoices.MessagesServer) -> any SecretStore {
+        let bundleID = bundle.bundleIdentifier ?? "dev.abrahamgonzalez.plainbrowser"
+        // The same Keychain groups, service and App Group folder as the extensions use
+        // (`MessagesSharedEnvironment`), so they read this app's token, keys and snapshot; the
+        // update intro's eligibility check reads through this same store.
+        let shared = MessagesSharedEnvironment.current(bundle: bundle, api: server.apiBaseURL, bundlePrefix: bundleID)
+        let group = bundle.object(forInfoDictionaryKey: MessagesSharedEnvironment.Key.keychainGroup) as? String ?? ""
+        let keychain = shared?.keychain ?? KeychainConfiguration(
+            bundlePrefix: bundleID, appGroup: MessagesSharedEnvironment.appKeychainGroup(shared: group, bundlePrefix: bundleID), sharedGroup: group
+        )
+        return KeychainSecretStore.make(configuration: keychain, process: .app)
     }
 }

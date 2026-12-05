@@ -217,6 +217,9 @@ extension StepView {
                 DisplayText(lead: "Let Plain ", emphasis: "browse", trail: " for you")
                     .accessibilityFocused($headingFocused)
                     .entrance(1)
+            case .messages:
+                MessagesHeading()
+                    .accessibilityFocused($headingFocused)
             case .defaultBrowser:
                 DisplayText(lead: "Make Plain your ", emphasis: "default", trail: "")
                     .accessibilityFocused($headingFocused)
@@ -278,6 +281,9 @@ struct IntroStepPicture: View {
                 // As on the phone: it grows with the text up to the largest standard size.
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .entrance(2)
+        case .messages:
+            MessagesConversation()
+                .entrance(3)
         case .defaultBrowser:
             // Shown, not told: a link from another app opening in Plain, already blocked.
             LinkHandoffDemo()

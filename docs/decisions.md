@@ -7497,6 +7497,116 @@ hear the music, and someone with sound to tap to mute it. Details: `docs/researc
 - **The tap plays the selection tick**, unlike the haptics glyph: on Silent the first tap changes
   nothing heard.
 
+## Update intros, and Messages in the intro (2026-12-05, msg-update-intro lane)
+
+Owner, 2026-12-04: "never a what's-new screen" (decisions, "tips for updaters") now reads "only
+owner-ordered update intros". Messages needs an account the user must create, which no tip can
+do, and the owner wants the same screen for the few later features he picks. Every other feature
+still reaches updaters through its own place and at most one tip. Built per
+`docs/research/update-intro.md` (the mechanism) and `messages-update-intro.md` (the first
+instance, `messages-2026-12`). Decisions taken building it:
+
+- **A flavor of the intro, not a second screen.** `IntroViewController(update:)`, `IntroModel`'s
+  `Flavor`, and `StepView` reading it in the top row and the last button: the paper, dawn, step
+  views, layouts and motion are onboarding's own. `UpdateIntroSlide` mirrors the step types an
+  update intro uses, so the rules and the attempt build and test on macOS (`swift test`).
+- **On in Plain Dev only** (`FixedChoices.updateIntroMessagesShips`, the `.dev` bundle id), for
+  both the update intro and onboarding's Messages step: the owner reviews them there; TestFlight,
+  the App Store and a Release Plain build keep both off until the invite gate lifts. Onboarding
+  marks `messages-2026-12` seen whatever the flag says.
+- **Onboarding's Messages step** (placement §7): after Browse for Me, before the default-browser
+  step; Skip stays; Not Now goes on (or ends the intro when it is the last step); a finished
+  Passport trip goes on. `-PlainIntroMessages` (Debug, isolated runs) adds it anywhere for tests.
+- **Replaying it: Settings > About > Show Update Intro, Plain Dev and Debug builds only.** A
+  fresh install is a new user whose onboarding marks the intro seen, so the owner would never see
+  it. The row closes the sheet (and any keyboard: it draws above every window) and shows the
+  current intro now over the browser. A launch argument alone would not reach the owner's Plain
+  Dev, which he opens from the Home Screen. Rejected: clearing "seen" for the next calm startup
+  (a relaunch within 4 hours opens the last tab, so it would not come).
+  `-PlainShowUpdateIntro` stays the tests' way (Debug, isolated runs).
+- **Test arguments override the ships flag.** `-PlainShowUpdateIntro`, `-PlainUpdateIntroDue` and
+  `-PlainRespectUpdateIntroSeen` would otherwise do nothing in any build where it is off.
+- **The launch-search token is read as the state it stands for:** the field open and empty, the
+  search opening, no sheet or gallery up (`BrowserViewController.isInUntouchedLaunchSearch`).
+  Typing, a link, closing the field and a navigation each change one of these, so no counter is
+  threaded through the browser.
+- **Passport is a seam.** The step's buttons call `PassportSignIn` (set by the app on the intro; named apart from msg-passport's `PassportEntry` rows),
+  which owns Apple's sheet, the passkey, the handle and the print, and reports `finished`,
+  `offer(line:)`, `notNow` or `banned`. Callbacks after the step was left draw nothing (the slide
+  generation). Unwired, a button says "Messages can't be reached right now."
+- **Messages' eligibility reads through `MessagesUpdateEligibility.probe`**, which the app sets
+  from the Messages engine (session evidence, the account key, the `hasSession` mirror). Until
+  then it reads none (absent), and the network path is the real `NWPathMonitor`.
+- **Left for later, with the reason:** the rings turning into a progress line and "New in Plain"
+  moving above the headline at the accessibility sizes (no intro has more than two slides; the
+  words cap at the largest standard size, as Skip does); `isCoveredByOverlay` for toasts and the
+  Page Appearance suggestion (neither starts over an untouched launch search; tips take the
+  launch's one slot); on wide screens the top row stays over the dawn window, as onboarding's
+  does, rather than in ink over the words; when a slide does not fit, the picture goes, then the
+  step scrolls with its buttons pinned, as onboarding's steps do.
+## Passport: sign-up, the card, friends and links (2026-12-05, msg-passport lane)
+
+Phase 1 of the Plain Passport (`docs/research/messages.md` §7, `docs/messages-auth.md`,
+`docs/research/messages-share-profile.md`, `docs/research/share-plain.md`). Code:
+`FeatureUI/Passport/`. Where the specs were silent:
+
+- **One card from the offer to the print.** The sign-up keeps the Passport card on screen the
+  whole way: blank on the offer, the handle written on it as it is typed, then the print (the
+  card rises, the handle types itself once more, the member line and number arrive, the stamp
+  lands with one `tap`). The plan says "the card slides up"; keeping it up from the first screen
+  shows the account as one object being filled in and saves a second layout. A tap on the card
+  ends the print at its end state; Done is live from the start.
+- **The stamp is a ring in the accent**, askew by 12°, pressed in with the print's spring. No new
+  color: Lagoon is the one accent.
+- **Handle field words.** "Handle unavailable" (placement §9) for taken and reserved. A local
+  rule that fails names itself in one short line ("Letters, numbers, . and _ only.", "Start with
+  a letter or number.", "Can't end with a dot.", "Can't have two dots in a row.", "Add a
+  letter."), so the fix is plain. Too short says nothing: the button waits. The field lowercases,
+  drops spaces and a leading `@`, and stops at 20. The check runs 0.35 s after the last key.
+- **Continue with Apple is drawn by Plain**, in Apple's look (the ink of the appearance, the
+  Apple logo, the system's capsule): the system button starts its own request, and Plain needs
+  the server's nonce first.
+- **Passkeys:** built to auth §5.1 (the local-only assertion, the "No passkey was used." dialog,
+  the code before the passkey, unknown-credential reports on definitive refusals only, the
+  rename to `@handle`). Not built: the Keychain record of an interrupted registration (auth
+  §5.1, test P11); a registration that loses its answer leaves a stray passkey until the next
+  sign-in with it.
+- **Test sign-in** shows only in Debug builds of Plain Dev (the dev server refuses it elsewhere)
+  and with the fixtures. `-PlainPassport <scenario>` (Debug) runs the whole Passport on a
+  scripted account with no server.
+- **Hosts** follow `PlainLinkScheme` (`plainbrowser.dev` is the dev service's web host and
+  scheme; everything else is prod), so Passport adds no Info.plist host key.
+- **No radio methods.** QR and link only, as the research decided (no Bluetooth, local network
+  or Nearby Interaction). The lead confirmed.
+- **Links.** `https://<web host>/@handle#k=…`, `/join#code` and the own-scheme forms are taken
+  where links arrive (`PassportLinkCenter`): an open command from another app, the pages' Open
+  in Plain button, and a cold launch (the link waits for the browser). The AASA has no
+  `applinks` section (auth §3). Not built: stopping a `/@handle` page typed or tapped inside
+  Plain before its request; it loads the page, whose button then opens the found card.
+- **A pending invite or add link is kept in memory**, not in the Keychain (share-plain §5 asks
+  for a Keychain item): only the engine's allowlisted file may touch the Keychain. It survives
+  the sign-up in the same launch, which is the cold-launch case; it does not survive a relaunch.
+- **A typed handle nobody has** says "No one has that handle." with Invite a Friend under it
+  (share-plain §2's picker rule, applied to Add a Friend's field).
+- **Invite a Friend's value** comes from the engine's allowance (valid codes, whether it may
+  mint): "2 left" is 3 minus the valid codes; an unshared code reads "1 ready". The unshared
+  code is kept in memory for the Passport's life.
+- **Requests in the Passport:** one row with the count, only while there are any; Accept opens
+  the conversation, Delete removes the request. The Messages list's own row is msg-ui's.
+- **Messages' privacy rows** (blocked people, who can add me, read receipts) are slots
+  (`PassportHost.entries`): the Passport shows the row and presents the other lane's screen.
+- **Notifications row** shows only when they are off ("Off in Settings") or quiet ("Delivered
+  Quietly") and opens Plain's page in Settings. The one ask is
+  `PassportNotifications.askAfterFirstSend()`, for the conversation to call after a send.
+- **Camera:** the purpose string names both uses. A denied camera shows "Camera is off for
+  Plain" with Settings over the Passport, every time; a restricted one "Camera is restricted".
+  Fold or unfold while scanning presents the scanner again in the other form (full screen or
+  form sheet), which restarts the camera; share-profile §6.10 asks for no restart.
+- **Delete Account** asks for a fresh sign-in only when the server says so, with the sheet of
+  the method the account signed in with, then deletes. A cancelled sheet changes nothing.
+
+- **The scanner follows the app's active state from `UIApplication` notifications, not `scenePhase`.** In a cover presented from a hosting controller `scenePhase` never turned `.active`, so the camera never started (found on the simulator with the scan fixture, 2026-12-05). The Passport's notifications row refreshes the same way.
+- **The print's button says Continue.** The header's Done closes the Passport; the button goes on to it. Two "Done" with two outcomes was the design review's finding.
 ## Messages engine: what phase 1 builds, and what it leaves (2026-12-05, msg-core lane)
 
 The engine below the UI: `Packages/PlainKit/Sources/Messages/` (`MessagesService` is the seam,
@@ -7564,7 +7674,6 @@ takes `{"secret", "name"}` and answers `SignedIn`; the same name is the same acc
   included, never carries it and signs in with Apple.
 - `server/scripts/with-local-server.sh` runs a command against a throwaway Postgres and the Go
   server in this mode; the engine's live tests use it (`PLAIN_MESSAGES_TEST_URL`).
-||||||| efa74454
 
 ## Messages: test friends on the dev server (2026-12-05, msg-testers lane)
 
@@ -7925,7 +8034,73 @@ wrappers over `Packages/PlainKit/Sources/Messages/Notifications/`. Specs:
 - Fixed values: `NotificationChoices`, `ShareChoices`, `ShareTargets.recentsLimit`,
   `HandoffStore`'s lifetimes, each with its reason in place.
 
+## Messages engine: what phase 1 builds, and what it leaves (2026-12-05, msg-core lane)
 
+The engine below the UI: `Packages/PlainKit/Sources/Messages/` (`MessagesService` is the seam,
+`Engine/` the store, the wire client and the sync loops). The specs are the contract; these are
+the choices where they were silent, or where phase 1 does less than they describe.
+
+- **The seam.** `MessagesService` (`@Observable @MainActor`) publishes plain values
+  (`ConversationSummary`, `MessageItem`, `Friend`, `FriendRequest`) and takes actions; a
+  `MessagesBackend` protocol sits under it with two implementations, the live `MessagesEngine`
+  and the in-memory fixtures (`MessagesService.preview()`, `-PlainMessagesFixtures`). Ids on the
+  seam are lowercase UUID strings, as on the wire. Send is synchronous and optimistic (the
+  bubble's id is its client id from the tap on); everything else is `async`.
+- **The store lives in the `Messages` target, not `Storage`** (storage S4.1 says `Storage`).
+  The engine owns the single instance and nothing else reads it, and `Storage` was closed to
+  other lanes while it moved off GRDB. The schema is the spec's block byte for byte (`m1.initial`,
+  generated from `docs/messages-storage.md`; a test compares them). `m2.engine` and `m3.groups`
+  add the engine's own columns: delivered and read marks on a message, the DM's other member,
+  who added this account to a group, a sent-profile mark, the pin's verification date.
+- **Own edits and reactions are applied when they are sent**, not when their own envelope comes
+  back (storage S6.13, S6.18 draw them from the outbox until then). The own copy only gives them
+  their `seq`. Simpler to read, and the bubble never changes twice; the cost is that an edit the
+  server refuses for good stays on the sender's screen as edited.
+- **Pins are stored as the accepted chain of lists and rebuilt from it.** A rebuilt pin knows
+  which devices left but not at which queue number, so after a relaunch an envelope from a
+  removed device that was queued before its removal is held as unverified instead of accepted.
+  Phase 1 has one device per person, so this only meets a reinstall.
+- **A phone without the account key replaces the identity** (protocol §6): a reinstall on a
+  simulator, or a phone with iCloud Keychain off. Contacts see the identity change and must
+  accept it. At the 5-device cap, enrollment replaces the oldest entry without asking: in phase 1
+  every entry is a dead install of the same phone.
+- **A DM is created when the conversation is opened**, online, not as a queued outbox operation
+  (share-profile §5.2 step 5 queues it). Offline, opening a new conversation fails with
+  `.offline` and nothing is pinned.
+- **Receipts.** `delivered` goes out once per sender per queue batch; `read` on `markRead`, only
+  with the switch on and only in accepted conversations. A request tells its sender nothing.
+- **Reports** send what the reporter saw: evidence rows up to `seenThroughSeq`, counted as built
+  (10 chosen, 40 context, 50 in all; context farthest from a chosen message goes first).
+- **The server by build** (owner, 2026-12-05): `FixedChoices.MessagesServer.resolve`. Plain Dev
+  and Debug builds use `api.dev.plainbrowser.com`; the TestFlight and App Store app uses
+  `api.plainbrowser.com`. Each server has its own store folder and Keychain service. An
+  unreachable server leaves Messages signed out or offline; nothing else in Plain depends on it.
+- **Not in phase 1's engine:** photos and videos (a `media` message shows "Update Plain to see
+  this message."), the profile photo (the name is sent; the photo is kept nowhere), resend
+  requests for messages that could not be opened (they show as such), the trust snapshot and
+  handoff records for the extensions (the push and share lanes), typing, search on the seam (the
+  FTS index is kept up to date), pins, mark unread, and retrying a card picture whose download
+  failed for lack of network.
+
+## Messages: dev sign-in (2026-12-05, msg-core lane)
+
+The spec has no way to make an account without Apple or a passkey, and the simulator and the
+engine's tests need two accounts that talk. `POST /v1/auth/dev` (`server/internal/auth/dev.go`)
+takes `{"secret", "name"}` and answers `SignedIn`; the same name is the same account.
+
+- **Dev only, twice over:** the route is registered only when `PLAIN_ENV=dev` and
+  `PLAIN_DEV_AUTH_SECRET` (at least 32 characters) is set; config refuses the variable in prod.
+  A wrong secret answers 404, like a server without the route.
+- **The secret is the gate:** the invite gate and the accounts-created limits are skipped; the
+  account cap and tombstones still apply. The account's method row is an `apple_identities` row
+  with sub `dev:<name>` and no refresh token, so every later path treats it as an ordinary account.
+- **In the app:** `MessagesService.signInForDevelopment(name:)` works only against the dev
+  server and only when the build carries the secret: the Info.plist key `PlainDevAuthSecret`,
+  filled from the gitignored `Config/Signing.local.xcconfig` in Debug builds only, or the
+  `PLAIN_DEV_AUTH_SECRET` environment variable in tests. A Release build, Plain Dev on a phone
+  included, never carries it and signs in with Apple.
+- `server/scripts/with-local-server.sh` runs a command against a throwaway Postgres and the Go
+  server in this mode; the engine's live tests use it (`PLAIN_MESSAGES_TEST_URL`).
 ## Messages engine: groups and what the extensions read (2026-12-05, msg-core lane)
 
 - **Groups on the seam** (`MessagesService+Groups.swift`): create with a name and members, add,

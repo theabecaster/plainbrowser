@@ -40,10 +40,19 @@ final class LaunchUIState {
     var isFreshSearch = false
     /// Between the page and the open search sheet: the page shows through, sharp and dimmed.
     let frost = FrostView()
-    /// The launch splash covers the first screen: the field's keyboard waits for it to open.
-    var keyboardHeld = false
+    /// What keeps the field's keyboard down at launch: the splash, and an update intro coming up
+    /// as the splash ends (docs/research/update-intro.md §3.5). It rises when the last goes.
+    var keyboardHolds: Set<LaunchKeyboardHold> = []
     /// The field's keyboard bar items while the keyboard is held (`holdLaunchKeyboard`).
     var heldBarGroups: (leading: [UIBarButtonItemGroup], trailing: [UIBarButtonItemGroup])?
+}
+
+/// What holds the launch search's keyboard down (`holdLaunchKeyboard`).
+public enum LaunchKeyboardHold: Hashable, Sendable {
+    /// The launch splash is over the first screen.
+    case splash
+    /// An update intro comes up as the splash ends, and is up.
+    case updateIntro
 }
 
 // MARK: - Launch and return (docs/state-rules.md, "Launch and return")
@@ -57,8 +66,12 @@ extension BrowserViewController {
     /// `launch` interval means what it always did, but its keyboard stays down: iOS draws the
     /// keyboard above every window of the app, and it would lie over the splash. An empty input
     /// view stands in until `releaseLaunchKeyboard`. Call before the view appears.
-    public func holdLaunchKeyboard() {
-        launchUI.keyboardHeld = true
+    /// A second hold only joins the first: the work is done once, when the first is taken.
+    public func holdLaunchKeyboard(_ hold: LaunchKeyboardHold = .splash) {
+        let first = launchUI.keyboardHolds.isEmpty
+        launchUI.keyboardHolds.insert(hold)
+        if hold == .updateIntro { Signposts.signposter.emitEvent(Signposts.updateIntroHold) }
+        guard first else { return }
         pill.textField.inputView = UIView()
         // An iPad draws the keyboard's shortcuts bar (undo, paste, dictation) even with no
         // keyboard: it would lie across the splash. It goes with the keyboard and comes back
@@ -73,17 +86,42 @@ extension BrowserViewController {
         bar.allowsHidingShortcuts = true
     }
 
-    /// The splash is opening (or gone): the keyboard rises, if the field still has focus.
-    public func releaseLaunchKeyboard() {
-        guard launchUI.keyboardHeld else { return }
-        launchUI.keyboardHeld = false
+    /// The splash is opening (or gone), or the update intro closed: when no hold is left the
+    /// keyboard rises if the field still has focus and `reload` asks for it (a command's page
+    /// opening asks not to). Releasing a hold that is not held does nothing.
+    public func releaseLaunchKeyboard(_ hold: LaunchKeyboardHold = .splash, reload: Bool = true) {
+        guard launchUI.keyboardHolds.remove(hold) != nil, launchUI.keyboardHolds.isEmpty else { return }
         pill.textField.inputView = nil
         if let groups = launchUI.heldBarGroups {
             pill.textField.inputAssistantItem.leadingBarButtonGroups = groups.leading
             pill.textField.inputAssistantItem.trailingBarButtonGroups = groups.trailing
             launchUI.heldBarGroups = nil
         }
-        pill.textField.reloadInputViews()
+        if reload { pill.textField.reloadInputViews() }
+    }
+
+    // MARK: Update intros (docs/research/update-intro.md §3.4, §3.5)
+
+    /// Validation step 5: still in the launch search as the launch left it, with nothing over
+    /// it: the field open and empty, no sheet, gallery or menu up. Typing, a link, closing the
+    /// field or a navigation all change one of these (the spec's launch-search token, read as
+    /// the state it stands for; docs/decisions.md, "Update intros").
+    public var isInUntouchedLaunchSearch: Bool {
+        launchOpensSearch && isEditingAddress && (pill.textField.text ?? "").isEmpty
+            && presentedViewController == nil && !isShowingGallery
+    }
+
+    /// Validation step 6: the launch's one tip slot (`FeatureTips`), so no tip follows the update
+    /// intro in the same launch.
+    public func claimLaunchTipSlot() -> Bool {
+        FeatureTips.claimLaunchSlot()
+    }
+
+    /// The update intro closed over an untouched launch search: the field takes focus again if
+    /// it lost it, so the keyboard rises under the dissolve.
+    public func restoreLaunchSearchFocus() {
+        guard isEditingAddress, !pill.textField.isFirstResponder else { return }
+        _ = pill.beginEditing()
     }
 
     /// Before the first layout: the last tab's picture and bar, or the fresh search's frost.

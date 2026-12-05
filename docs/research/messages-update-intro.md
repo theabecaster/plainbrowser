@@ -251,7 +251,7 @@ New in `FixedChoices.swift`, with its reason as the comment:
 
 | Name | Value | Reason |
 |---|---|---|
-| `updateIntroMessagesShips` | `false` until the invite gate is lifted | While sign-up needs an invite (the alpha, `messages.md` §10), an updater without a code would meet a door they cannot open. In the alpha the invite link is the door. The owner turns this on in the build that lifts the gate. Onboarding marks the id even while it is off, so alpha users who onboard with the Messages step never see it later |
+| `updateIntroMessagesShips` | `false` until the invite gate is lifted, except in Plain Dev (the `.dev` bundle id), where the owner reviews it (lead, 2026-12-05; the onboarding Messages step follows the same flag) | While sign-up needs an invite (the alpha, `messages.md` §10), an updater without a code would meet a door they cannot open. In the alpha the invite link is the door. The owner turns this on in the build that lifts the gate. Onboarding marks the id even while it is off, so alpha users who onboard with the Messages step never see it later |
 
 ## 7. Tests specific to Messages
 

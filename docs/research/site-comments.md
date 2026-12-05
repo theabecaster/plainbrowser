@@ -1,6 +1,6 @@
 # Site Comments: research and design
 
-Status: design, draft 1 (2026-12-04), branch `site-comments` (based on `messages`). Planning only,
+Status: design, draft 2 after three review rounds (2026-12-04), branch `site-comments` (based on `messages`). Planning only,
 nothing built. Owner's ask, 2026-12-04: "Let's call it Site Comments. Specific paths under the
 base URL don't get their own space; the base URL gets its own space, and subdomains get their own
 comment space too. It's like a comment list or thread, by base domain. I don't want to make it
@@ -170,7 +170,9 @@ only private shape is a downloaded list of active hosts checked on the device; n
 
 On the phone: the sheet's data lives in memory and goes when the sheet closes. The app keeps the
 ids of comments it liked (to draw the filled heart), in the Messages database; Clear History and
-Data and Sign Out erase them. A draft is kept per host in memory while the app runs, never on disk.
+Data and Sign Out erase them. The heart is this phone's memory, not the server's: after a sign-out
+or on another phone a liked comment shows an empty heart, and a tap answers with the server's
+`{liked, like_count}`, which the app takes as the truth (accepted). A draft is kept per host in memory while the app runs, never on disk.
 
 ### Privacy text
 
@@ -207,7 +209,7 @@ again.
 | Replies | A comment with `parent_id` is a reply. The parent is always a top-level comment: a reply to a reply stores the top-level id as its parent and the replied-to account in `reply_to`, shown as a non-editable "@ana" before the text. `reply_to` must be the author of the parent or of a `visible` reply in that sub-thread, else `400 malformed`. One level of nesting, flat inside it |
 | Likes | One per account per comment, on comments and replies; a toggle; the count is public, the likers are not. No dislikes |
 | Edit | None. Why: a comment liked or reported must not change under its likes or report |
-| Delete | The author deletes their own, any time. A `visible` reply goes. A `visible` top-level comment without replies goes; with replies it becomes `deleted`, shown as "Deleted comment" (no author, no text), so its sub-thread keeps its place. A `held` or `removed` comment (which its author no longer sees) becomes `removed` with its body cleared; the report keeps its copy |
+| Delete | The author deletes their own at any time while not banned (a banned account keeps Delete Account, auth §7.3). A `visible` reply goes. A `visible` top-level comment without replies goes; with replies it becomes `deleted`, shown as "Deleted comment" (no author, no text), so its sub-thread keeps its place. A `held` or `removed` comment (which its author no longer sees) becomes `removed` with its body cleared; the report keeps its copy |
 | States | `visible` → `deleted` (author) · `visible` → `held` (owner) · `held` → `visible` (owner's `restore`) · any → `removed` (owner, or the author on a held one) · `removed` is final. Nothing moves a `deleted` or `removed` comment back, so deletion never loosens moderation and a restore never undoes a deletion |
 | Order | Top-level: newest first from the server, ranked on the phone (section 5). Replies: oldest first, a conversation |
 | Pages | 30 top-level comments a page; 20 replies a page |
@@ -269,7 +271,8 @@ again.
   size). VoiceOver names states: the heart is "Like" with "Selected" once liked and the count as
   its value; the replies button "2 Replies, collapsed" or "expanded"; a pending comment
   "Sending"; the counter "12 characters left". After a menu, the report sheet or the Passport
-  screen closes, focus returns to the comment that opened it.
+  screen closes, focus returns to the control that opened it (the comment's menu button, or the
+  composer's "Sign In to Comment"); after a sign-in for Reply, to the reply field.
 - **Loading:** nothing for 0.5 s, then the system's small progress indicator centered.
 - **Load failures** (one sentence each, with Try Again): "You're offline.", "Site Comments couldn't
   load." Off states, no button, and they win over everything else in the sheet: "Comments are off for this site." (host off), "Site Comments are
@@ -286,8 +289,9 @@ again.
 - **What can act, one predicate per action** (`SiteCommentRules`, used by the buttons, the menu
   and VoiceOver alike): Reply and Like show when signed out (they lead to sign-in) or when signed
   in, not banned, the mode is `on` and the host is `open` or `slow`; otherwise they are left out.
-  Report shows signed out (it leads to sign-in) and signed in, in every mode; Delete shows on
-  one's own comments in every mode, as the server allows both.
+  Unlike (on a comment this phone liked) shows when signed in and not banned, in every mode.
+  Report shows signed out (it leads to sign-in) and signed in and not banned, in every mode;
+  Delete shows on one's own comments when not banned, in every mode, as the server allows.
   Copy Text always; Send in Messages when signed in with a conversation.
 - **One post at a time.** While a post is pending, the field is empty and disabled ("Posting…"),
   so a failure that returns the text never overwrites a newer draft.
@@ -310,7 +314,7 @@ again.
 | Post | The new comment appears at the top of the list (its sub-thread for a reply) at once, faded to 60 % until the server answers, then full | `success` when the server accepts (an outcome after a wait); `failed` with the post failures above |
 | Like | The heart fills with a small scale `.spring(0.32, bounce 0.12)`; the count rolls (`contentTransition(.numericText())`) | `selection` (a state changed in place) |
 | Expand, collapse replies | Height `.snappy(0.25)`; the chevron-free button text swaps | None |
-| Delete own | The row collapses `.snappy(0.2)` | `close` |
+| Delete own | A row that goes collapses `.snappy(0.2)`; a root with replies crossfades in place to "Deleted comment" and its replies stay | `close` |
 | Report sent | After the server accepts it, the comment collapses out of your view | `success`, with the collapse |
 | Opening at a shared comment | Scrolls to it; its ground holds the accent at 12 % for 1 s, then fades `.easeInOut(0.2)` | None |
 | Reduce Motion | Every move becomes the `.easeInOut(0.2)` crossfade; the tint holds and fades the same way | Unchanged |
@@ -354,6 +358,8 @@ first tap.
 
 ## 9. Sharing a comment in Messages
 
+- The card is a copy: deleting, removing or expiring the comment does not change cards already
+  sent, and the privacy text says "People you send a comment to keep their copy."
 - Long press → Send in Messages opens the Messages composer (person picker) with a card. The
   card is an ordinary protocol `card` body, built on the sender's phone: `url`
   `https://plainbrowser.com/c#<host>/<comment id>` (in the fragment, so no web server or edge log
@@ -364,8 +370,10 @@ first tap.
   rules and a UUID check (anything else is an ordinary link card), and draws a Site Comments card: the
   host's first letter on Plain's site tile (no favicon fetch), `@handle`, the text up to 3 lines.
 - A tap opens a child tab loading `https://<host>/` (as any card opens, plan §4) and the Site
-  Comments sheet over it at that comment: one `one` request for the id, without an account. A reply opens
-  with its sub-thread expanded. The thread's own state wins: with the host or the service off,
+  Comments sheet over it at that comment: one `one` request for the id, without an account. A
+  shared reply shows under its parent alone, its sub-thread opened to it, with "2 More Replies"
+  above it to load the rest; the sheet scrolls to it and VoiceOver focus lands on it. The
+  thread's own state wins: with the host or the service off,
   the sheet shows that state alone. Otherwise, a comment that is gone (deleted, expired, removed,
   hidden) opens the thread at the top with "This comment is no longer here." above it.
 - Outside Plain, `plainbrowser.com/c` is one static page with "Open in Plain" and the App Store
@@ -559,13 +567,14 @@ ban lock comments in the same order.
   same account and body hash answer `201` with the stored comment and nothing else runs (a retry
   after a lost answer), anything else `409 id_reused`; then `comments_mode` and the host's row
   (unlocked); filters; limits: the per-account counters, then the host-wide counter
-  `(kind = host_minute, key = host)` by the same upsert, which serializes concurrent posts on that
+  `(nil account, kind = host_minute, scope = host)` by the same upsert, which serializes concurrent posts on that
   row, so exactly 60 pass in a minute; for a reply, the parent `FOR UPDATE`, which must be live
   (the visibility rule), top-level and of the same host; set its `reply_count + 1`, `last_reply_at
   = now()`, `expires_at` per section 7; insert with `created_at = now()`.
 - **Like:** guard; the comment `FOR UPDATE` (its root first for a reply); it must be readable by
   the visibility rule; insert `ON CONFLICT DO NOTHING`; `like_count + 1` and the like counter only
-  if inserted. Unlike mirrors it.
+  if inserted. **Unlike:** guard; the comment `FOR UPDATE`; delete the caller's like row if any and
+  lower the count; no visibility or mode check, so an existing like can always be taken back.
 - **Delete:** guard; for a reply, its root then the reply, `FOR UPDATE`; section 7's delete rule.
 - **Report:** guard; the comment `FOR UPDATE`; insert `ON CONFLICT (comment_id, reporter) DO
   NOTHING`, answering the stored report either way; counted toward the daily limit only if
@@ -605,7 +614,9 @@ same holds.
   `expire_comments`; §9.5 gains the commands of section 10; §9.4 notes that read routes log the
   route template only, like every route.
 - **Moderation (`messages-moderation.md`):** §3 gains rule 10; §4.1 gains the comment limits;
-  §5.2 step 3's locks and §7.5's pending case count comment reports; §6.2 the commands; §7.1
+  §4.2's `rate_counters` gains a `scope` column (empty for per-account counters, the host for the
+  per-host ones; the host-wide counter uses the nil account id); §5.2 step 3's locks and §7.5's
+  pending case count comment reports; §6.2 the commands; §7.1
   `--comment-report` and the likes step; §9 comment reports keep their text copy 90 days.
 - **Auth (`messages-auth.md` §8):** "an open report" includes an open comment report naming the
   account (its `author`). **Protocol:** none (a comment card is a `card`).
@@ -718,3 +729,13 @@ public build", next to Messages' own gates.
   UX: a visible `ellipsis` menu button beside the long press; one availability predicate per
   action across buttons, menu and VoiceOver; like and delete failures restore the state with a
   one-line toast; one post in flight with a disabled field.
+- 2026-12-04, round 3, the last allowed (Codex adversarial: 2 blocking, 3 polish; Codex UX: 3
+  blocking, 1 polish). Fixed in text, **not re-reviewed**: unlike has no visibility or mode check;
+  a banned account is offered no Report or Delete (auth §7.3 refuses them; Delete Account stays);
+  Unlike has its own predicate, shown in every mode; deleting a root with replies crossfades to
+  "Deleted comment" instead of collapsing; a shared reply opens under its parent alone, focused,
+  with the rest one tap away. Polish: `rate_counters` gains a `scope` column (moderation §4.2
+  addition); the heart is accepted as device-local and reconciled from each answer; the privacy
+  text says people keep a shared comment's copy; VoiceOver focus returns to the invoking control,
+  or the reply field after sign-in. No blocking finding is known to remain; these last fixes are
+  narrowings and should be checked once by the build's Codex code review.

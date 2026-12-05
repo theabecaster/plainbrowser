@@ -153,9 +153,10 @@ it and Plain does nothing more; on false Plain goes on as written.
 | `intent:` (Android) links | — | A tap loads its `S.browser_fallback_url` in the tab when that is http(s); otherwise nothing |
 | `plainbrowser:` (Plain's own, branch `messages`) and Plain's own domain | Handled inside Plain, never checked | Handled inside Plain |
 
-**Arrivals in order.** Links from other apps go through one queue per app process: each waits
-for its own answer, and tabs appear in arrival order (a later false waits for an earlier
-pending one). The tab's window, mode and profile are decided when it appears, by today's rules
+**Arrivals in order.** Links from other apps go through one queue per app process: tabs appear
+in arrival order (a later false waits for an earlier pending one), and an arrival that reaches
+`appLinkArrivalWait` without an answer shows its unloaded tab and leaves the queue, so one
+silent check never holds the ones after it. The tab's window, mode and profile are decided when it appears, by today's rules
 (`tabForArrivingContent`, D11), not when the link came: nothing was shown before, so the tab
 lands where the user is now. A window that closed meanwhile hands its pending links to the
 active window, as pending commands do today.
@@ -169,9 +170,10 @@ tap on a page follows WebKit, as in Safari, which has no such exception either.
 
 ### 4.2 The redirect check, exactly
 
-- **Who owns it.** Only a load Plain starts with `load(_:)` for `.otherApp`, a chat link or a
-  comment link, into the tab Plain made for that link (a chat's child tab is one: Plain makes
-  it and loads it). Tabs a page opens (`window.open`, `target=_blank`, WebKit's
+- **Who owns it.** Only a load Plain starts with `load(_:)` for `.otherApp`, a chat link, a
+  comment link or a link leaving a post frame: into the tab Plain made for that link (a chat's
+  child tab is one: Plain makes it and loads it), or, for a frame exit, the frame's own tab
+  (the full site is a Plain load in a normal tab web view, messages.md §4). Tabs a page opens (`window.open`, `target=_blank`, WebKit's
   `createWebViewWith`) never get a window, so sign-in popups and their callbacks are untouched.
   The slot keeps an `AppLinkRedirectWindow`: the `WKNavigation` that `load(_:)` returned, the
   URLs already checked, and a check count.
@@ -214,12 +216,17 @@ Plain's existing presenter (`EngineHost.tab(_:openExternally:)`), unchanged in w
   `apps.apple.com`) are universal links and follow 4.1.
 - Not remembered. Safari does not remember it, and a remembered yes would let the site open the
   app later without a tap.
-- "Tapped" means a real touch: `navigationType == .linkActivated` (or a new-window action, which
+- "Tapped" means a real tap: `navigationType == .linkActivated` (or a new-window action, which
   WebKit asks for only from a gesture, since `javaScriptCanOpenWindowsAutomatically` is off)
-  **and** a touch or hardware key press on that tab's web view within `tapWindow` (1 s). WebKit
+  **and** a tap (a touch that ended without moving, not a scroll), a hardware Return or Space,
+  or an accessibility activation on that tab's web view within `tapWindow` (1 s). WebKit
   reports `.linkActivated` for a script's synthetic click too, so the type alone is not proof.
-  The touch time comes from a passive gesture recognizer on the web view (recognizes with
-  everything, cancels nothing; Chrome uses the same "tapped recently" test for call schemes).
+  The tap time comes from a passive tap recognizer on the web view (recognizes with everything,
+  cancels nothing; Chrome uses the same "tapped recently" test for call schemes). What "tapped"
+  unlocks is small on purpose: the direct schemes skip the question (a mail or message composer
+  the user can cancel; iOS's own call confirmation), and a page may ask again after a Cancel.
+  Every other scheme still asks. The remaining hole, a script clicking a `mailto:` link within a
+  second of a real tap elsewhere, opens a composer once; that is the accepted cost.
   A subframe may ask only when tapped (today's rule; an embedded map's "Open in app" button is
   a real case).
 
@@ -228,9 +235,10 @@ Plain's existing presenter (`EngineHost.tab(_:openExternally:)`), unchanged in w
 | Case | What the user sees |
 |---|---|
 | Link from another app, chat link, comment link: the app has it | No tab is made. The app opens. Coming back, Plain is as it was. |
-| A redirect hop handed off | The new tab was on screen for the hops (its progress bar showing, as Safari shows its tab while a tracker redirects). It closes without the Reopen toast (it never showed a page; that is navigation, not a close by hand) and the tab before it shows again. A chat's child tab returns to the conversation (its Back target). As the window's only tab, the window's fallback applies (state-rules §6, "Closing a tab"). Only while that redirect window is still open: a user action ends it first. |
+| A redirect hop of a post-frame exit handed off | The frame's tab stays on the frame, as it was. |
+| A redirect hop handed off (a tab Plain made for the link) | The new tab was on screen for the hops (its progress bar showing, as Safari shows its tab while a tracker redirects). It closes without the Reopen toast (it never showed a page; that is navigation, not a close by hand) and the tab before it shows again. A chat's child tab returns to the conversation (its Back target). As the window's only tab, the window's fallback applies (state-rules §6, "Closing a tab"). Only while that redirect window is still open: a user action ends it first. |
 | Tapped page link handed off by WebKit | The page stays as it was; the provisional load ends silently (error 102). A `target=_blank` tap makes no child tab. |
-| The arrival check has not answered after `appLinkArrivalWait` (3 s) | A failure fallback, not the normal path (no-app answers took 161 ms at worst): the tab appears with the link's address and its progress bar, but loads nothing yet. On false it loads; on true it closes as above. So the link is never lost and no page shows under an app. |
+| The arrival check has not answered after `appLinkArrivalWait` (3 s) | A failure fallback, not the normal path (no-app answers took 161 ms at worst): the tab appears with the link's address and its progress bar, but loads nothing yet. On false it loads; on true it closes as above. The tab owns the pending answer like a redirect window: Stop, typing an address, Back, another load or closing the tab drops it, and a late answer then changes nothing. So the link is never lost and no page shows under an app. |
 
 ### 4.5 Back to Plain, and back to the app
 
@@ -276,7 +284,7 @@ Plain's existing presenter (`EngineHost.tab(_:openExternally:)`), unchanged in w
 | `shortcuts:` | Always asks. Its https form (`icloud.com/shortcuts/...`) opens the Shortcuts app's import screen (section 3), which runs nothing |
 | `intent:` | Never handed to iOS; only an http(s) fallback loads |
 | Ping-pong with an app that sends links back | `appLinkReturnWindow`, per host, and no redirect window for the returned load |
-| A script fakes a click (`a.click()`, `dispatchEvent`): WebKit still reports `.linkActivated` | "Tapped" also needs a real touch or key press on that tab's web view in the last second (4.3) |
+| A script fakes a click (`a.click()`, `dispatchEvent`): WebKit still reports `.linkActivated` | "Tapped" also needs a real tap (not a scroll), key press or accessibility activation on that tab's web view in the last second, and only unlocks the direct schemes and asking again (4.3) |
 
 ### 4.8 For the owner
 
@@ -336,8 +344,11 @@ card's long press (this plan); (B) the app when installed, the frame otherwise.
   a link that arrives while the scene is inactive waits; a closed window's pending link moves.
 - Return window: a link to a host handed off 59 s ago (other parameters) loads unchecked with no
   redirect window; at 61 s it is checked again.
-- Tapped: `.linkActivated` with a touch 0.5 s before is tapped; without a touch, or 1.5 s after,
-  it is not.
+- Tapped: `.linkActivated` with a tap 0.5 s before is tapped; with a scroll 0.5 s before, no
+  touch, or a tap 1.5 s before, it is not.
+- Arrival queue: the first never answers and the second answers false: the second's tab shows
+  at the first's 3 s mark, after the first's unloaded tab. A pending arrival tab that the user
+  stops or types into ignores a late answer.
 - Prompt gate: after Cancel, an untapped navigation does not ask, a tapped one does; a script
   navigation or reload does not reset it; a tap-started navigation does.
 
@@ -376,6 +387,9 @@ card's long press (this plan); (B) the app when installed, the frame otherwise.
 6. `tel:` tapped: only iOS's call confirmation. `maps:` and `itms-apps:` tapped in Safari: does
    Safari ask? Match it.
 7. `appLink.check` latency on the Duo with many apps installed.
+8. VoiceOver double tap on a `mailto:` link: opens Mail with no Plain question.
+9. "Open in browser" from an app that answers on another host, or after a minute: does it bounce
+   back to the app? (The return list is a bounded loop guard, not full parity.)
 
 ## 10. Implementation plan (next round)
 

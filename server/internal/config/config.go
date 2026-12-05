@@ -69,6 +69,38 @@ type Config struct {
 	AASAApps []string
 	// DBVolumeBytes is PLAIN_DB_VOLUME_BYTES for the disk check (operations 9.2).
 	DBVolumeBytes int64
+	// Bucket is the S3-compatible object store: attachments and the
+	// deletion list. Endpoint empty: none configured (an in-memory store
+	// in dev; prod refuses to start).
+	Bucket Bucket
+	// APNs is the push provider key. KeyPEM empty: pushes are not sent (the
+	// jobs wait).
+	APNs APNs
+	// SupportEmail is PLAIN_SUPPORT_EMAIL: the address /support shows.
+	SupportEmail string
+	// RestoreID and DBMoved are PLAIN_RESTORE_ID and PLAIN_DB_MOVED
+	// (operations 7.3).
+	RestoreID string
+	DBMoved   string
+}
+
+// Bucket holds the PLAIN_BUCKET_* settings.
+type Bucket struct {
+	Endpoint  string
+	Region    string
+	Name      string
+	AccessKey string
+	SecretKey string
+	PathStyle bool
+}
+
+// APNs holds the PLAIN_APNS_* settings.
+type APNs struct {
+	TeamID string
+	KeyID  string
+	KeyPEM string
+	// Topic is the environment's bundle id (apns-topic).
+	Topic string
 }
 
 // Getenv is os.Getenv's shape, injected for tests.
@@ -167,6 +199,22 @@ func Load(get Getenv) (Config, error) {
 	if len(c.AASAApps) == 0 && c.AppleTeamID != "" && len(c.AppleAudiences) > 0 {
 		c.AASAApps = []string{c.AppleTeamID + "." + c.AppleAudiences[0], c.AppleTeamID + "." + c.AppleAudiences[0] + ".share"}
 	}
+	c.Bucket = Bucket{Endpoint: get("PLAIN_BUCKET_ENDPOINT"), Region: def(get("PLAIN_BUCKET_REGION"), "auto"),
+		Name: get("PLAIN_BUCKET_NAME"), AccessKey: get("PLAIN_BUCKET_ACCESS_KEY_ID"),
+		SecretKey: get("PLAIN_BUCKET_SECRET_ACCESS_KEY"), PathStyle: get("PLAIN_BUCKET_PATH_STYLE") == "1"}
+	if n := btoi(c.Bucket.Endpoint != "") + btoi(c.Bucket.Name != "") + btoi(c.Bucket.AccessKey != "") + btoi(c.Bucket.SecretKey != ""); n != 0 && n != 4 {
+		errs = append(errs, "PLAIN_BUCKET_ENDPOINT, PLAIN_BUCKET_NAME, PLAIN_BUCKET_ACCESS_KEY_ID and PLAIN_BUCKET_SECRET_ACCESS_KEY go together")
+	}
+	c.APNs = APNs{TeamID: def(get("PLAIN_APNS_TEAM_ID"), c.AppleTeamID), KeyID: get("PLAIN_APNS_KEY_ID"),
+		KeyPEM: get("PLAIN_APNS_PRIVATE_KEY"), Topic: get("PLAIN_APNS_TOPIC")}
+	if c.APNs.Topic == "" && len(c.AppleAudiences) > 0 {
+		c.APNs.Topic = c.AppleAudiences[0]
+	}
+	if (c.APNs.KeyID != "") != (c.APNs.KeyPEM != "") || (c.APNs.KeyPEM != "" && (c.APNs.TeamID == "" || c.APNs.Topic == "")) {
+		errs = append(errs, "PLAIN_APNS_KEY_ID and PLAIN_APNS_PRIVATE_KEY go together, with a team id and a topic")
+	}
+	c.RestoreID, c.DBMoved = get("PLAIN_RESTORE_ID"), get("PLAIN_DB_MOVED")
+	c.SupportEmail = get("PLAIN_SUPPORT_EMAIL")
 	c.GetPlainURL = get("GET_PLAIN_URL")
 	c.GetPlainAuto = get("GET_PLAIN_AUTO") != "0"
 	key, err := decodeKey(get("PLAIN_RATE_KEY"))

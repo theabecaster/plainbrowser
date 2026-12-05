@@ -14,8 +14,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"plainbrowser.com/server/internal/apns"
 	"plainbrowser.com/server/internal/apple"
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/bucket"
@@ -43,6 +45,9 @@ type Deps struct {
 	// Bucket is the object store. Nil: an in-memory one, for local runs
 	// only; Start refuses that in prod.
 	Bucket bucket.Store
+	// Push sends notifications. Nil: the real APNs client when the key is
+	// configured, else none (the jobs wait). Tests pass a fake.
+	Push apns.Sender
 	// ManualJobs stops the scheduler from running jobs on its own; tests
 	// run them by name.
 	ManualJobs bool
@@ -72,9 +77,12 @@ type App struct {
 	streamCtx    context.Context
 	streamCancel context.CancelFunc
 	bgCancel     context.CancelFunc
-	bg           sync.WaitGroup
-	closeOnce    sync.Once
-	closeErr     error
+	bgCtx        context.Context
+	// startCode is the readiness code that keeps the API closed, if any.
+	startCode atomic.Pointer[string]
+	bg        sync.WaitGroup
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // Start opens the listeners (health first, answering in every state),
@@ -125,26 +133,107 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	a.Health.Register(health.DBCheck(a.Pool))
 	a.Health.Register(a.Jobs.HealthCheck(deps.Clock.Now()))
 	a.Health.Register(health.ErrorsCheck(a.Stats, deps.Clock.Now))
+	a.Health.Register(a.Devs.ObjectsCheck())
+	a.Health.Register(a.Devs.PushCheck())
+	if !deps.ManualJobs {
+		// Not in tests: they set the fake bucket's failure hooks while the
+		// health loop would be reading them.
+		a.Health.Register(health.Consecutive("bucket", 3, func(ctx context.Context) error {
+			_, err := a.deps.Bucket.List(ctx, "banned/")
+			return err
+		}))
+	}
+
+	bgCtx, cancel := context.WithCancel(context.Background())
+	a.bgCancel, a.bgCtx = cancel, bgCtx
+	// The database is checked before anything serves (operations 7.3): a
+	// restore step runs here; another database without the runbook's id
+	// keeps the listener closed, and /readyz says why.
+	a.Health.Register(func(context.Context) []string {
+		if code := a.startCode.Load(); code != nil && *code != "" {
+			return []string{*code}
+		}
+		return nil
+	})
+	a.bg.Add(1)
+	go func() {
+		defer a.bg.Done()
+		a.Health.Run(bgCtx)
+	}()
+	code, err := a.checkDatabase(ctx)
+	if code == "" && err != nil {
+		_ = a.Close(context.Background())
+		return nil, err
+	}
+	if code != "" {
+		a.startCode.Store(&code)
+		a.Health.Evaluate(ctx)
+		deps.Log.Error("start", slog.String("kind", code))
+		if code == codeRestoreFail {
+			// Retried every 60 seconds; it never serves in between.
+			a.bg.Add(1)
+			go func() {
+				defer a.bg.Done()
+				for {
+					select {
+					case <-bgCtx.Done():
+						return
+					case <-time.After(restoreRetry):
+					}
+					code, _ := a.checkDatabase(bgCtx)
+					a.startCode.Store(&code)
+					if code == "" {
+						a.open(bgCtx)
+						a.Health.Evaluate(bgCtx)
+						return
+					}
+				}
+			}()
+		}
+		return a, nil
+	}
+	a.open(ctx)
+	return a, nil
+}
+
+// open starts the stream hub, opens the API and starts the jobs and the
+// push worker. It runs once the database is known to be the right one.
+func (a *App) open(ctx context.Context) {
+	cfg, deps, bgCtx := a.cfg, a.deps, a.bgCtx
+	a.Health.Register(a.Devs.Hub.HealthCheck())
+	a.bg.Add(1)
+	go func() {
+		defer a.bg.Done()
+		a.Devs.Hub.Run(bgCtx)
+	}()
+	// The API opens once the hub listens, so no stream starts deaf. If the
+	// hub is slow the API opens anyway: streams re-read on their own timer.
+	select {
+	case <-a.Devs.Hub.Ready():
+	case <-time.After(10 * time.Second):
+	case <-ctx.Done():
+	}
 
 	mw := &httpx.Middleware{Log: deps.Log, Now: deps.Clock.Now, Stats: a.Stats, TrustProxy: cfg.TrustProxyHeader}
 	var h http.Handler = mw.Wrap(a.routes())
 	a.api.Store(&h)
 	a.Health.APIOpen()
 
-	bgCtx, cancel := context.WithCancel(context.Background())
-	a.bgCancel = cancel
-	a.bg.Add(2)
-	go func() {
-		defer a.bg.Done()
-		a.Health.Run(bgCtx)
-	}()
+	if !deps.ManualJobs {
+		// The push worker; tests send by hand.
+		a.bg.Add(1)
+		go func() {
+			defer a.bg.Done()
+			a.Devs.RunPush(bgCtx)
+		}()
+	}
+	a.bg.Add(1)
 	go func() {
 		defer a.bg.Done()
 		if !deps.ManualJobs {
 			a.Jobs.Run(bgCtx)
 		}
 	}()
-	return a, nil
 }
 
 // Addr is the API listener's address (useful with port 0 in tests).
@@ -335,7 +424,23 @@ func (a *App) buildAuth() error {
 		WakeRevocations: func() { a.Jobs.Wake("apple_revocations") },
 		WakeDeletes:     func() { a.Jobs.Wake("finish_deletes") },
 	}
-	a.Devs = &devices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth}
+	if deps.Push == nil && cfg.APNs.KeyPEM != "" {
+		key, err := apple.ParseP8([]byte(cfg.APNs.KeyPEM))
+		if err != nil {
+			return err
+		}
+		client, err := apns.New(apns.Config{TeamID: cfg.APNs.TeamID, KeyID: cfg.APNs.KeyID, Key: key, Now: deps.Clock.Now})
+		if err != nil {
+			return err
+		}
+		deps.Push = client
+	}
+	a.Devs = &devices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, Shutdown: a.streamCtx,
+		Bucket: deps.Bucket, Push: deps.Push, PushTopic: cfg.APNs.Topic, JoinBase: "https://" + cfg.WebHost}
+	// The hub's listening connection is its own, never one of the pool's.
+	a.Devs.Hub = devices.NewHub(func(ctx context.Context) (*pgx.Conn, error) {
+		return pgx.ConnectConfig(ctx, a.Pool.Config().ConnConfig.Copy())
+	}, deps.Log)
 	if _, none := deps.Hooks.(auth.NoHooks); none {
 		// The devices layer is auth's hooks unless a test replaced them.
 		a.Auth.Hooks = a.Devs
@@ -344,14 +449,34 @@ func (a *App) buildAuth() error {
 		a.Jobs.Add(j)
 	}
 	a.Jobs.Add(jobs.Job{Name: "retire_prekeys", Interval: time.Minute, Run: a.Devs.RetirePrekeys})
+	a.Jobs.Add(jobs.Job{Name: "tick", Interval: time.Minute, Run: a.tick})
+	a.Jobs.Add(jobs.Job{Name: "attachments", Interval: time.Minute, Run: a.Devs.RunAttachments})
+	a.Jobs.Add(jobs.Job{Name: "sweep", Interval: 24 * time.Hour, Run: a.Devs.Sweep})
 	a.Jobs.Add(jobs.Job{Name: "expire_queue", Interval: 10 * time.Minute, Run: a.Devs.ExpireQueue})
 	a.Jobs.Add(jobs.Job{Name: "expire_keys", Interval: 24 * time.Hour, Run: func(ctx context.Context) error {
 		if _, err := a.Pool.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < $1`, deps.Clock.Now().Add(-24*time.Hour)); err != nil {
 			return err
 		}
+		if err := a.Devs.ExpireUnread(ctx); err != nil {
+			return err
+		}
+		if err := a.Devs.ExpireUploadCounters(ctx); err != nil {
+			return err
+		}
 		return a.Devs.ExpireDedup(ctx)
 	}})
+	a.Jobs.Add(jobs.Job{Name: "expire_push", Interval: time.Hour, Run: func(ctx context.Context) error {
+		if err := a.Devs.ExpirePush(ctx); err != nil {
+			return err
+		}
+		return a.Devs.ExpireVisible(ctx)
+	}})
+	a.Jobs.Add(jobs.Job{Name: "report_reminder", Interval: time.Hour, Run: a.Devs.RemindReports})
+	a.Jobs.Add(jobs.Job{Name: "expire_reports", Interval: 24 * time.Hour, Run: a.Devs.ExpireReports})
 	a.Jobs.Add(jobs.Job{Name: "expire_limits", Interval: time.Hour, Run: func(ctx context.Context) error {
+		if err := a.Devs.ExpireTyping(ctx); err != nil {
+			return err
+		}
 		return ratelimit.Sweep(ctx, a.Pool, deps.Clock.Now())
 	}})
 	a.deps = deps

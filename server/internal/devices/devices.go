@@ -15,12 +15,15 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"plainbrowser.com/server/internal/apns"
 	"plainbrowser.com/server/internal/auth"
+	"plainbrowser.com/server/internal/bucket"
 	"plainbrowser.com/server/internal/clock"
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
@@ -34,6 +37,21 @@ type Service struct {
 	Clock clock.Clock
 	Log   *slog.Logger
 	Auth  *auth.Service
+
+	// Hub fans notifications out to the open event streams; Shutdown ends
+	// when the server begins to stop. Stream holds the stream's timings.
+	// Push sends notifications; nil: none are sent and the jobs wait.
+	// PushTopic is the environment's bundle id.
+	Push           apns.Sender
+	PushTopic      string
+	pushAuthFailed atomic.Bool
+	// JoinBase is the web origin of invite links ("https://plainbrowser.com").
+	JoinBase string
+	// Bucket is the object store for attachments.
+	Bucket   bucket.Store
+	Hub      *Hub
+	Shutdown context.Context
+	Stream   StreamConfig
 }
 
 var b64 = base64.RawURLEncoding.Strict()
@@ -492,6 +510,17 @@ func (s *Service) endDevices(ctx context.Context, tx pgx.Tx, devices []ids.ID, c
 	if _, err := tx.Exec(ctx, `DELETE FROM device_queues WHERE device_id = ANY($1)`, sorted); err != nil {
 		return err
 	}
+	// Its pushes, its sound reservations and its read positions go with it.
+	for _, q := range []string{
+		`DELETE FROM push_jobs WHERE device_id = ANY($1)`,
+		`DELETE FROM push_rows WHERE device_id = ANY($1)`,
+		`DELETE FROM device_reads WHERE device_id = ANY($1)`,
+		`DELETE FROM visible WHERE device_id = ANY($1)`,
+	} {
+		if _, err := tx.Exec(ctx, q, sorted); err != nil {
+			return err
+		}
+	}
 	set := `signed_out_at = coalesce(signed_out_at, $2)`
 	if column == "removed_at" {
 		set = `removed_at = $2, in_list = false`
@@ -630,36 +659,47 @@ type Row struct {
 // a queue's numbers become visible in increasing order with no gaps. A
 // device without a queue (signed out or removed) gets nothing.
 func (s *Service) Enqueue(ctx context.Context, tx pgx.Tx, devices []ids.ID, row Row) error {
+	_, err := s.enqueue(ctx, tx, devices, row)
+	return err
+}
+
+// enqueue is Enqueue, returning each device's queue number of the row.
+func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, devices []ids.ID, row Row) (map[ids.ID]int64, error) {
+	numbers := map[ids.ID]int64{}
 	if len(devices) == 0 {
-		return nil
+		return numbers, nil
 	}
 	sorted := append([]ids.ID(nil), devices...)
 	sortIDs(sorted)
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, sorted); err != nil {
-		return err
+		return nil, err
 	}
 	body, err := json.Marshal(row.Body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	rows, err := tx.Query(ctx, `WITH n AS (
 			UPDATE device_queues SET last_q = last_q + 1 WHERE device_id = ANY($1) RETURNING device_id, last_q)
 		INSERT INTO queue_rows (device_id, q, kind, at, conversation_id, seq, sender_account, body)
-		SELECT device_id, last_q, $2, $3, $4, $5, $6, $7::jsonb FROM n RETURNING device_id`,
+		SELECT device_id, last_q, $2, $3, $4, $5, $6, $7::jsonb FROM n RETURNING device_id, q`,
 		sorted, row.Kind, row.At, row.Conversation, row.Seq, row.Sender, string(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	got, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
-	if err != nil {
-		return err
+	var d ids.ID
+	var q int64
+	if _, err := pgx.ForEachRow(rows, []any{&d, &q}, func() error {
+		numbers[d] = q
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	for _, d := range got {
+	for d := range numbers {
 		if _, err := tx.Exec(ctx, `SELECT pg_notify('queue', $1)`, d.String()); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return numbers, nil
 }
 
 // DevicesSignedOut implements auth.Hooks: the wire's "device signed out"
@@ -676,9 +716,24 @@ func (s *Service) DevicesSignedOut(ctx context.Context, tx pgx.Tx, account ids.I
 	return s.endDevices(ctx, tx, devices, "signed_out_at", now)
 }
 
-// PreserveForReports implements auth.Hooks. Reports are a later milestone.
-func (s *Service) PreserveForReports(context.Context, pgx.Tx, ids.ID, [][]byte, string, time.Time) error {
-	return nil
+// PreserveForReports implements auth.Hooks (moderation 7.5): when an
+// account that an open report names deletes itself, its tombstone tags are
+// kept as a pending case, so a ban can still stand on that report.
+func (s *Service) PreserveForReports(ctx context.Context, tx pgx.Tx, account ids.ID, tags [][]byte, handle string, now time.Time) error {
+	var open bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM reports WHERE state = 'open' AND reported @> ARRAY[$1]::uuid[])`, account).Scan(&open); err != nil {
+		return err
+	}
+	if !open {
+		return nil
+	}
+	var h *string
+	if handle != "" {
+		h = &handle
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO pending_cases (account_id, tags, handle, created_at) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (account_id) DO UPDATE SET tags = $2, handle = $3`, account, tags, h, now)
+	return err
 }
 
 // DeleteAccountData implements auth.Hooks: operations 5.1's step for the
@@ -730,6 +785,22 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		return err
 	}
 	for _, q := range []string{
+		// Its read positions, counting rows, mutes, visible signals, blocks
+		// and accepted pairs in both directions, and its requests; and the
+		// counting rows and pending request messages of what it sent.
+		`DELETE FROM device_reads WHERE device_id IN (SELECT device_id FROM devices WHERE account_id = $1)`,
+		`DELETE FROM account_reads WHERE account_id = $1`,
+		`DELETE FROM unread_items WHERE account_id = $1 OR sender = $1`,
+		`DELETE FROM visible WHERE account_id = $1`,
+		`DELETE FROM push_jobs WHERE account_id = $1 OR sender = $1`,
+		`DELETE FROM blocks WHERE blocker = $1 OR blocked = $1`,
+		`DELETE FROM accepted WHERE a = $1 OR b = $1`,
+		`DELETE FROM request_messages WHERE sender = $1 OR conversation_id IN (
+			SELECT m.conversation_id FROM conversation_members m JOIN conversations c ON c.id = m.conversation_id
+			WHERE m.account_id = $1 AND c.kind = 'dm')`,
+		`UPDATE conversation_members SET muted_until = NULL, state = 'accepted', requested_by = NULL WHERE account_id = $1`,
+		`DELETE FROM typing_marks WHERE device_id IN (SELECT device_id FROM devices WHERE account_id = $1)`,
+		`DELETE FROM rate_counters WHERE account_id = $1`,
 		`DELETE FROM prekeys WHERE account_id = $1`,
 		`DELETE FROM idempotency_keys WHERE account_id = $1`,
 		`DELETE FROM sent_bundles WHERE account_id = $1`,
@@ -738,6 +809,15 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		if _, err := tx.Exec(ctx, q, account); err != nil {
 			return err
 		}
+	}
+	// Every attachment it reserved is failed, so the job removes its
+	// objects, and loses its account id (operations 5.1).
+	if _, err := tx.Exec(ctx, `UPDATE attachments SET state = 'failed', failed_at = coalesce(failed_at, $2), account_id = NULL
+		WHERE account_id = $1`, account, now); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM upload_counters WHERE account_id = $1`, account); err != nil {
+		return err
 	}
 	// The identity row is marked deleted and kept with the list history;
 	// device rows stay too, so their ids never return.

@@ -142,7 +142,7 @@ type appleRequest struct {
 func (s *Service) HandleApple(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var req appleRequest
-	if err := body(w, r, &req); err != nil {
+	if err := s.finishBody(w, r, &req); err != nil {
 		return err
 	}
 	// A body without a nonce has nothing to claim. An empty identity token
@@ -452,14 +452,15 @@ func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 		Ticket B64    `json:"signup_ticket"`
 		Code   string `json:"invite_code"`
 	}
-	if err := body(w, r, &req); err != nil {
+	if err := s.finishBody(w, r, &req); err != nil {
 		return err
-	}
-	if len(req.Ticket) != 32 || len(req.Code) > 32 {
-		return errBadRequest
 	}
 	if err := s.finishGuard(ctx, r); err != nil {
 		return err
+	}
+	if len(req.Ticket) != 32 || len(req.Code) > 32 {
+		s.finishFailed(ctx, r)
+		return errBadRequest
 	}
 	now := s.now()
 	addr := s.addrKey(r)

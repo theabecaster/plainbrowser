@@ -21,6 +21,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"plainbrowser.com/server/internal/apns/apnstest"
 	"plainbrowser.com/server/internal/app"
 	"plainbrowser.com/server/internal/apple"
 	"plainbrowser.com/server/internal/apple/appletest"
@@ -29,6 +30,7 @@ import (
 	"plainbrowser.com/server/internal/clock"
 	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/ops"
 	"plainbrowser.com/server/internal/testpg"
 )
 
@@ -107,6 +109,10 @@ type env struct {
 	signer *appletest.Signer
 	apple  *appletest.API
 	bucket *bucket.Memory
+	push   *apnstest.Fake
+	cfg    config.Config
+	deps   app.Deps
+	pushN  int // pushes a test has already looked at
 	hooks  *hooks
 	logs   *syncBuffer
 	base   string
@@ -128,11 +134,13 @@ func newEnvWith(t *testing.T, realDevices bool) *env {
 	e := &env{t: t, clock: clock.NewFake(t0), signer: appletest.NewSigner("kid1"), hooks: &hooks{}, logs: &syncBuffer{}}
 	e.apple = appletest.NewAPI(e.signer)
 	e.bucket = bucket.NewMemory(e.clock.Now)
+	e.push = apnstest.New(e.clock.Now)
 	cfg := config.Config{Env: "prod", Addr: "127.0.0.1:0", DatabaseURL: testpg.URL(t), DBMaxConns: 16,
 		RateKey: bytes.Repeat([]byte{1}, 32), TombstoneKey: tombstoneKey, AppleAudiences: []string{prodAud},
-		TrustProxyHeader: true, PasskeyRPID: prodRP, PasskeyOrigin: prodOrigin, LogLevel: "info", ShutdownGrace: 5 * time.Second}
+		TrustProxyHeader: true, PasskeyRPID: prodRP, PasskeyOrigin: prodOrigin, LogLevel: "info", ShutdownGrace: 5 * time.Second,
+		APNs: config.APNs{Topic: prodAud}, WebHost: "plainbrowser.com", APIHost: "api.plainbrowser.com"}
 	deps := app.Deps{Log: slog.New(slog.NewJSONHandler(e.logs, nil)), Clock: e.clock,
-		AppleKeys: e.signer, Apple: e.apple, Bucket: e.bucket, ManualJobs: true}
+		AppleKeys: e.signer, Apple: e.apple, Bucket: e.bucket, Push: e.push, ManualJobs: true}
 	if !realDevices {
 		deps.Hooks = e.hooks
 	}
@@ -140,6 +148,7 @@ func newEnvWith(t *testing.T, realDevices bool) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.cfg, e.deps = cfg, deps
 	e.app, e.base = a, "http://"+a.Addr()
 	a.Auth.Sleep = func(context.Context, time.Duration) {}
 	// The flow tests make more calls than the limits of auth §11 allow.
@@ -156,9 +165,50 @@ func newEnvWith(t *testing.T, realDevices bool) *env {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = a.Close(ctx)
+		_ = e.app.Close(ctx)
 	})
 	return e
+}
+
+// restart stops the server and starts it again on the same database, with
+// the configuration changed by edit: a deploy, or a start after a restore.
+func (e *env) restart(edit func(*config.Config)) {
+	e.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = e.app.Close(ctx)
+	cfg := e.cfg
+	if edit != nil {
+		edit(&cfg)
+	}
+	a, err := app.Start(context.Background(), cfg, e.deps)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.app, e.base = a, "http://"+a.Addr()
+	if a.Auth != nil {
+		a.Auth.Sleep = func(context.Context, time.Duration) {}
+	}
+}
+
+// ops runs one plain-server command against the test's database and
+// bucket and returns what it printed.
+func (e *env) ops(args ...string) (string, error) {
+	e.t.Helper()
+	var out bytes.Buffer
+	env := &ops.Env{Pool: e.app.Pool, Bucket: e.bucket, Clock: e.clock, Auth: e.app.Auth, Out: &out}
+	err := env.Run(context.Background(), args)
+	return out.String(), err
+}
+
+// mustOps fails the test when the command fails.
+func (e *env) mustOps(args ...string) string {
+	e.t.Helper()
+	out, err := e.ops(args...)
+	if err != nil {
+		e.t.Fatalf("plain-server %v: %v", args, err)
+	}
+	return out
 }
 
 func (e *env) secret(s string) string {

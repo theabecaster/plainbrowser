@@ -460,13 +460,26 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 		}
 	}
 
+	// Requests and blocks (wire §8), under lock 3.
+	plan, err := s.planDelivery(ctx, tx, c, b, sender, device, accounts, owner, capped, now)
+	if err != nil {
+		return fail(err)
+	}
+
 	// The writes: seq, the dedup key, then each recipient's row.
 	if err := tx.QueryRow(ctx, `UPDATE conversations SET last_seq = last_seq + 1 WHERE id = $1 RETURNING last_seq`, c.ID).Scan(&seq); err != nil {
 		return fail(err)
 	}
 	c.LastSeq = seq
-	if _, err := tx.Exec(ctx, `INSERT INTO sent_bundles (account_id, device_id, client_id, hash, conversation_id, seq, class, accepted_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, sender, device, b.ClientID, b.hash[:], c.ID, seq, int16(b.class), now); err != nil {
+	counted := false
+	for _, e := range b.Envelopes {
+		counted = counted || (e.Class == protocol.ClassMessage && (e.Notify == protocol.NotifyNormal || e.Notify == protocol.NotifyPing))
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO sent_bundles (account_id, device_id, client_id, hash, conversation_id, seq, class, accepted_at, counted)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, sender, device, b.ClientID, b.hash[:], c.ID, seq, int16(b.class), now, counted); err != nil {
+		return fail(err)
+	}
+	if err := plan.apply(ctx, tx, c, b, sender, seq, now); err != nil {
 		return fail(err)
 	}
 	// Lock 5 for every recipient device, in id order, then the rows.
@@ -474,7 +487,11 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 		return fail(err)
 	}
 	classNames, notifyNames := names(protocol.ClassNames), names(protocol.NotifyNames)
+	var pushes []pushTarget
 	for _, e := range b.Envelopes {
+		if plan.blocked[owner[e.Device]] {
+			continue // content stops both ways between blocked accounts
+		}
 		notify := e.Notify
 		if capped && notify == protocol.NotifyPing {
 			notify = protocol.NotifyNormal
@@ -483,9 +500,17 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 		row := Row{Kind: "envelope", At: now, Conversation: &conv, Seq: &seq, Sender: &sender, Body: map[string]any{
 			"sender_device": device, "client_id": b.ClientID, "class": classNames[e.Class], "notify": notifyNames[notify],
 			"retract_seq": b.retract, "prekey_id": B64(e.Prekey[:]), "enc": B64(e.Enc[:]), "ct": B64(e.CT)}}
-		if err := s.Enqueue(ctx, tx, []ids.ID{e.Device}, row); err != nil {
+		numbers, err := s.enqueue(ctx, tx, []ids.ID{e.Device}, row)
+		if err != nil {
 			return fail(err)
 		}
+		if q, queued := numbers[e.Device]; queued && owner[e.Device] != sender {
+			pushes = append(pushes, pushTarget{device: e.Device, account: owner[e.Device], notify: notify, q: q})
+		}
+	}
+	// One notification job per recipient row whose precedence allows a push.
+	if err := s.pushForBundle(ctx, tx, c, b, plan, sender, seq, pushes, now); err != nil {
+		return fail(err)
 	}
 	return seq, now, false, nil
 }
@@ -571,6 +596,9 @@ func (s *Service) HandleBundle(w http.ResponseWriter, r *http.Request) error {
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
 		if err := guard(ctx, tx, sess.Account); err != nil {
+			return err
+		}
+		if err := checkSanction(ctx, tx, sess.Account); err != nil {
 			return err
 		}
 		c, err := lockConversation(ctx, tx, b.Conversation)

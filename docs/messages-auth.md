@@ -555,7 +555,8 @@ The gate's numbers are moderation's (§2). The mechanics here:
   exchange). If the gate is on, it answers `invite_required` (403) with a `signup_ticket`: 32
   random bytes, base64url, stored hashed, single use, holding the verified `aud`, `sub`, `iat`,
   the token's `nonce` value (for §4.5's response check) and the authorization code, valid until the earlier of 4 minutes from now and the identity token's
-  `iat` + 5 minutes (the code's life). The app shows the invite field;
+  `iat` + 5 minutes (the code's life). A ticket that is unknown, used or past that time answers
+  `apple_expired` (401), like the token it stands for. The app shows the invite field;
   `POST /v1/auth/signup` with the ticket and the code consumes the ticket, checks the invite,
   exchanges the Apple code and creates the account. A ticket that expires is deleted with its
   code; the user starts again with the Apple sheet. One Apple sheet covers the normal case.
@@ -1115,6 +1116,8 @@ None. Every choice above is a default the owner can overturn; the ones the plan 
 are listed in the review history.
 
 ## 16. Review history
+
+- **Spec change, 2026-12-04 (server lane `msg-server-2`).** §6.3's Apple path now names the answer for a signup ticket that is unknown, used or expired: `apple_expired` (401), what the first server lane built. §11: a finish request whose body cannot be decoded counts as a failed finish for its address.
 
 - **Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6, the last, found 2 (edits and reactions applied only from the queue, in `seq` order, storage S6.15 and S6.18; a deleted account's last list stays readable for bootstrap, protocol §10, wire §4). Round 7 reviewed those and found 4 more (own self copies pass the body and membership checks before they apply; nothing at or below `cleared_seq` returns; bundles check a prekey's upper time bound themselves; conversation history is kept while any past member's account exists), fixed the same day. Round 8, the last, found 2 (an own edit or reaction applies from its self copy once, only while its outbox item exists; a handoff import discards a record whose message was deleted after its self copy came; storage S6.18, S6.21). **Those two fixes were not reviewed again.**** Here: times in milliseconds (§9.1); invite endpoints left to the wire spec; a removed sign-in method writes a `removed/` deletion-list object before its row goes (§5.5, §4.6); a session's end is its device's end (§7.5); Delete Account writes its object first, and a repeat with the same token confirms by `token_hash` (§8); "incident" is an open report; logs carry no account id; the Share extension never enrolls; first identity is decided by the server's list, not `created`; the passkey-limit string.
 

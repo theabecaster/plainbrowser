@@ -139,6 +139,9 @@ nonisolated public enum EngineChoices {
     public static let directSchemes: Set<String> = ["mailto", "sms", "tel", "telprompt", "facetime", "facetime-audio"]
     /// Schemes that always ask, tapped or not: they run automations (Chrome's rule).
     public static let alwaysAskSchemes: Set<String> = ["shortcuts", "workflow"]
+    /// The load bar's fill while a tab waits for a late app check with nothing loading: WebKit's
+    /// own first step, so the bar reads as "started", as it does when a load begins.
+    public static let heldLoadProgress = 0.1
     /// Plain's own domain: its links are handled inside Plain, never offered to an app.
     public static let plainHost = "plainbrowser.com"
 

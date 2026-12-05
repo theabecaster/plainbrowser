@@ -73,6 +73,38 @@ nonisolated public enum AppLinkRules {
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
+    /// What a link the user tapped outside a page (a chat bubble, a comment) is.
+    public enum TappedLink: Equatable, Sendable {
+        /// http or https: offered to its app, then a tab.
+        case web
+        /// Mail, Messages, phone, FaceTime: opens at once.
+        case open
+        /// Another app's scheme: "Open this link in another app?".
+        case ask
+        /// An `intent:` link's web fallback: treated as that web link.
+        case fallback(URL)
+        /// One of Plain's own links.
+        case own
+        /// Nothing Plain opens: an in-page scheme (`javascript:`, `data:`, `file:`...) or an
+        /// `intent:` link with no web fallback.
+        case refuse
+    }
+
+    public static func tappedLink(_ url: URL) -> TappedLink {
+        switch NavigationRules.schemeKind(of: url) {
+        case .web: return .web
+        case .inPage: return .refuse
+        case .external:
+            switch NavigationRules.externalAction(for: url, tapped: true, isMainFrame: true) {
+            case .open: return .open
+            case .ask: return .ask
+            case .load(let fallback): return .fallback(fallback)
+            case .own: return .own
+            case .ignore: return .refuse
+            }
+        }
+    }
+
     /// Whether a custom-scheme navigation counts as tapped by the user. WebKit reports a link
     /// activation for a script's `click()` too, so the type is not proof: it also takes a real
     /// tap on that web view within `tapWindow`, or an assistive technology doing the activating

@@ -8,12 +8,22 @@ public enum PlainCommand: Hashable, Sendable {
     case focusSearch
     /// Search for the text with the engine chosen in Settings, in a new tab.
     case search(String)
-    /// Open a web page in a new tab.
-    case open(URL)
+    /// Open a web page in a new tab. `from` says who asked: a link another app handed Plain is
+    /// offered to the app that claims it first (docs/research/app-links.md); one the user asked
+    /// Plain for (a widget, Siri, Shortcuts, Spotlight, Handoff) never is.
+    case open(URL, from: LinkOrigin = .system)
     case newTab
     case newPrivateTab
     /// The tab switcher.
     case showTabs
+}
+
+/// Who asked Plain to open a web page.
+public enum LinkOrigin: Hashable, Sendable {
+    /// Another app or a notification opened a web link, and Plain is the default browser.
+    case otherApp
+    /// The user asked for Plain: a widget, an App Intent, a Spotlight result, Handoff.
+    case system
 }
 
 /// The `plainbrowser:` links widgets use to reach the app (`widgetURL`, `Link`), and the reverse:
@@ -39,7 +49,7 @@ public enum PlainLink {
         case .search(let query):
             components.host = "search"
             components.queryItems = [URLQueryItem(name: "q", value: query)]
-        case .open(let url):
+        case .open(let url, _):
             components.host = "open"
             components.queryItems = [URLQueryItem(name: "url", value: url.absoluteString)]
         case .newTab: components.host = "new-tab"
@@ -53,7 +63,8 @@ public enum PlainLink {
     /// The command `url` stands for, or nil when it is neither a Plain link nor a web page.
     public static func command(from url: URL) -> PlainCommand? {
         guard let scheme = url.scheme?.lowercased() else { return nil }
-        if scheme == "http" || scheme == "https" { return .open(url) }
+        // A plain web link comes from another app (Plain is the default browser).
+        if scheme == "http" || scheme == "https" { return .open(url, from: .otherApp) }
         guard scheme == Self.scheme, let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             return nil
         }
@@ -69,6 +80,11 @@ public enum PlainLink {
             guard let address = value("url"), let page = URL(string: address),
                   let pageScheme = page.scheme?.lowercased(), pageScheme == "http" || pageScheme == "https"
             else { return nil }
+            #if DEBUG
+            // UI tests reach the other-app path this way: the simulator's default browser is
+            // Safari, so a web link opened there never comes to Plain.
+            if value("from") == "app" { return .open(page, from: .otherApp) }
+            #endif
             return .open(page)
         case "new-tab": return .newTab
         case "private-tab": return .newPrivateTab

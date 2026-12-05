@@ -18,7 +18,9 @@ extension BrowserViewController {
         // A later command supersedes a Show Tabs still waiting for the saved tabs: the gallery
         // must not pop up over what the user asked for next.
         if command != .showTabs { showTabsAwaitingSession = false }
-        if case .open(let url) = command { return open(externalURL: url) }
+        if case .open(let url, let origin) = command {
+            return open(externalURL: url, source: origin == .otherApp ? .otherApp : .system)
+        }
         let root = navigationController ?? self
         // Not animated: the app is coming forward, and the gallery checks for a sheet at once.
         if root.presentedViewController != nil { root.dismiss(animated: false) }

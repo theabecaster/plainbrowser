@@ -104,9 +104,39 @@ final class FakeHost: EngineHost {
         return proceedPastCertificateError
     }
 
-    func tab(_ tab: Tab, openExternally url: URL) async -> Bool {
+    /// Each custom-scheme open the shell was asked for, and whether it was to ask first.
+    var externalOpens: [(url: URL, asking: Bool)] = []
+    var externalResult = ExternalOpenResult.opened
+    func tab(_ tab: Tab, openExternally url: URL, asking: Bool) async -> ExternalOpenResult {
         externalURLs.append(url)
-        return true
+        externalOpens.append((url, asking))
+        return externalResult
+    }
+
+    /// Redirect hops offered to apps, and the paths an app "takes".
+    var appOffers: [URL] = []
+    var appTakesPaths: Set<String> = []
+    /// While true, an offer waits here for its answer (a check that has not answered yet).
+    var holdsAppAnswers = false
+    func tab(_ tab: Tab, appTakes url: URL) async -> Bool {
+        appOffers.append(url)
+        while holdsAppAnswers { try? await Task.sleep(for: .milliseconds(5)) }
+        return appTakesPaths.contains(url.path())
+    }
+
+    var tabsTakenByApps: [Tab] = []
+    func pool(_ pool: WebViewPool, appTookLinkIn tab: Tab) {
+        tabsTakenByApps.append(tab)
+    }
+
+    var openFailures = 0
+    func tabCouldNotOpenLink(_ tab: Tab) {
+        openFailures += 1
+    }
+
+    var plainLinks: [URL] = []
+    func tab(_ tab: Tab, openPlainLink url: URL) {
+        plainLinks.append(url)
     }
 
     func pool(_ pool: WebViewPool, shouldResubmitFormIn tab: Tab) async -> Bool {

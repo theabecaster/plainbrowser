@@ -1136,6 +1136,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     func beginAddressEditing() {
         // Locked private tabs open nothing until they are unlocked.
         guard !isPrivateLocked else { return }
+        // The user took the tab: it no longer closes for an app, and a late app answer is dropped.
+        currentTab?.endAppHandoff()
         // The drawer over the bar steps back: the field and its rows take the screen.
         collapseFloatingSidebar()
         focusUI.intent = nil

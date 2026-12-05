@@ -44,9 +44,12 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         // handler decides its navigation; this tab's mode and rules must not change.
         guard let targetFrame = action.targetFrame else {
             if NavigationRules.schemeKind(of: url) == .external {
-                // `target=_blank` to another app: WebKit only gets here from a user gesture.
+                // `target=_blank` to another app: WebKit only gets here from a user gesture, and
+                // a real tap makes it tapped (`AppLinkRules.isTapped`).
                 decisionHandler(.cancel, preferences)
-                pool.openExternally(url, from: tab)
+                pool.openExternally(
+                    url, from: tab, tapped: pool.isTapped(tab, isLinkActivation: true), isMainFrame: true
+                )
             } else {
                 decisionHandler(.allow, preferences)
             }
@@ -58,10 +61,11 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         switch NavigationRules.schemeKind(of: url) {
         case .external:
             decisionHandler(.cancel, preferences)
-            // Ask only for the page itself or a tap; iframes can't pop app prompts.
-            if isMainFrame || action.navigationType == .linkActivated {
-                pool.openExternally(url, from: tab)
-            }
+            // The page itself may ask; an iframe only from a real tap (`externalAction`).
+            pool.openExternally(
+                url, from: tab, tapped: pool.isTapped(tab, isLinkActivation: action.navigationType == .linkActivated),
+                isMainFrame: isMainFrame
+            )
             return
         case .inPage:
             decisionHandler(.allow, preferences)
@@ -81,13 +85,14 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         // Desktop or mobile, decided now for this page. It becomes the tab's when the page commits;
         // a later fold switches it only through `WebViewPool+ContentMode`.
-        pool.slot(for: tab)?.pendingNavigationIsFormSubmission =
+        let slot = pool.slot(for: tab)
+        slot?.pendingNavigationIsFormSubmission =
             action.request.httpMethod == "POST" || action.navigationType == .formResubmitted
         let mode = pool.contentMode(for: url, in: tab)
         preferences.preferredContentMode = mode == .desktop ? .desktop : .mobile
         let agent = mode == .desktop ? EngineChoices.desktopUserAgent : nil
         if webView.customUserAgent != agent { webView.customUserAgent = agent }
-        if let slot = pool.slot(for: tab) {
+        if let slot {
             pool.contentModeWillNavigate(slot, mode: mode, isBackForward: action.navigationType == .backForward)
             pool.applyContentRules(slot, mainFrameURL: url, isPrivate: tab.isPrivate)
         }
@@ -95,6 +100,19 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         // of the same site keeps it, so nothing changes under the page leaving).
         pool.applyInterfaceStyle(to: webView, site: NavigationRules.siteKey(for: url), isPrivate: tab.isPrivate)
 
+        if let slot {
+            // A navigation the user tapped for lets the page ask about an app again after a Cancel.
+            if slot.appLinks.promptGate.isCancelled,
+               pool.isTapped(tab, isLinkActivation: action.navigationType == .linkActivated || action.navigationType == .formSubmitted) {
+                slot.appLinks.promptGate.userNavigated()
+            }
+            // A redirect hop of a load Plain started from outside is offered to apps first
+            // (docs/research/app-links.md, 4.2). Every other navigation has no window: one nil check.
+            if slot.appLinks.window != nil,
+               pool.offerRedirectHop(action, url: url, in: slot, tab: tab, decide: { decisionHandler($0, preferences) }) {
+                return
+            }
+        }
         // `.allow` also lets WebKit hand a tapped cross-site link to an app that claims it.
         decisionHandler(.allow, preferences)
     }
@@ -150,6 +168,8 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             tab.isFormResult = slot.pendingNavigationIsFormSubmission
             tab.set(\.isAwaitingResubmit, false)
             tab.set(\.isPDF, slot.pendingNavigationIsPDF)
+            pool.appLinkNavigationEnded(navigation, in: slot, committed: true)
+            slot.appLinks.toldOpenFailed = false
             pool.contentModeDidCommit(slot)
             slot.pendingNavigationIsPDF = false
             // The old document's frames, and their media, are gone; the new one reports its own
@@ -182,6 +202,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         signposter.webView(webView, didFail: navigation, withError: error)
         endRestore()
         if let tab, let pool, let slot = pool.slot(for: tab) {
+            pool.appLinkNavigationEnded(navigation, in: slot, committed: false)
             pool.contentModeDidFail(slot, navigation: navigation)
         }
         report(error as NSError)
@@ -195,6 +216,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         restorePageStyle(webView)
         let error = error as NSError
         if let tab, let pool, let slot = pool.slot(for: tab) {
+            pool.appLinkNavigationEnded(navigation, in: slot, committed: false)
             pool.contentModeDidFail(slot, navigation: navigation)
         }
         if NavigationRules.isCertificateError(error), let tab, let pool {

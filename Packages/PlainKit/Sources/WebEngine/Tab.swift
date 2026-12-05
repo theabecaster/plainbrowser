@@ -164,6 +164,9 @@ public final class Tab: Identifiable {
     @ObservationIgnored var restoration: TabRestorationState?
     /// The current page came from a form submission (POST).
     @ObservationIgnored var isFormResult = false
+    /// The link this tab shows as its address, loading nothing, until a late app check answers
+    /// (`holdForApp`).
+    @ObservationIgnored var appLinkHold: URL?
     /// `restoration` holds only the address: the full state (history, scroll, sessionStorage) is
     /// in the tab's saved file, read off the main thread when the tab first gets a web view.
     @ObservationIgnored var readsSavedState = false
@@ -195,10 +198,12 @@ public final class Tab: Identifiable {
     }
 
     public func goBack() {
+        pool?.userNavigated(in: self)
         pool?.perform(in: self) { $0.goBack() }
     }
 
     public func goForward() {
+        pool?.userNavigated(in: self)
         pool?.perform(in: self) { $0.goForward() }
     }
 
@@ -219,6 +224,7 @@ public final class Tab: Identifiable {
     /// was read (a navigation or `pushState` moved the pages): the row named one page, and a
     /// different one must never open.
     public func go(to step: HistoryStep) {
+        pool?.userNavigated(in: self)
         pool?.perform(in: self) { webView in
             guard let item = webView.backForwardList.item(at: step.offset), ObjectIdentifier(item) == step.entry,
                   item.url == step.url else { return }
@@ -228,6 +234,7 @@ public final class Tab: Identifiable {
 
     /// Reloads, restoring a discarded tab first.
     public func reload() {
+        pool?.endAppLinkWait(of: self)
         pool?.reload(self)
     }
 
@@ -236,6 +243,7 @@ public final class Tab: Identifiable {
     /// part way down is that place, not the top (docs/decisions.md, "A pull to refresh lands at
     /// the top").
     public func reloadAtTop() {
+        pool?.endAppLinkWait(of: self)
         pool?.reloadAtTop(self)
     }
 
@@ -243,10 +251,12 @@ public final class Tab: Identifiable {
     /// origin, which asks the server again for the page and everything on it (`no-cache`) instead
     /// of revalidating what it keeps. A discarded tab is restored first.
     public func reloadFromOrigin() {
+        pool?.endAppLinkWait(of: self)
         pool?.reloadFromOrigin(self)
     }
 
     public func stopLoading() {
+        pool?.endAppLinkWait(of: self)
         pool?.existingWebView(for: self)?.stopLoading()
     }
 

@@ -1,6 +1,7 @@
 import Foundation
 #if canImport(Security)
 import Security
+import BrowserCore
 
 /// The names that differ between Plain and Plain Dev (protocol §4 rule 1): the service prefix and
 /// the two access groups. The app target supplies them; nothing here knows a bundle id.
@@ -64,9 +65,23 @@ public struct KeychainSecretStore: SecretStore {
     public let configuration: KeychainConfiguration
     public let process: SecretStoreProcess
 
-    public init(configuration: KeychainConfiguration, process: SecretStoreProcess) {
+    /// Internal: callers outside MessagesCore get a store through `make(...)`, which returns an
+    /// in-memory store under `TestIsolation`, so no test run can reach the owner's Keychain.
+    init(configuration: KeychainConfiguration, process: SecretStoreProcess) {
         self.configuration = configuration
         self.process = process
+    }
+
+    /// The store the app uses: the Keychain, except in an isolated test run (UI and perf tests run
+    /// on the owner's phone), which gets an in-memory store and never calls `SecItem*`.
+    /// `isolated` is a parameter so a test can ask for either; the app passes nothing.
+    public static func make(
+        configuration: KeychainConfiguration,
+        process: SecretStoreProcess,
+        isolated: Bool = TestIsolation.isActive
+    ) -> any SecretStore {
+        if isolated { return InMemorySecretStore(process: process) }
+        return KeychainSecretStore(configuration: configuration, process: process)
     }
 
     private func attributes(_ item: SecretItem) throws -> KeychainAttributes {

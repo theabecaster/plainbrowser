@@ -7496,3 +7496,37 @@ hear the music, and someone with sound to tap to mute it. Details: `docs/researc
   clock either way. On is heard under VoiceOver (the user's explicit choice); Automatic is not.
 - **The tap plays the selection tick**, unlike the haptics glyph: on Silent the first tap changes
   nothing heard.
+
+## Intro music: always recoverable, one saved choice, fades, timing (2026-12-05, intro-glyph-fix lane)
+
+The owner's Duo, after the music glyph landed: one tap (Automatic to Off) silenced the music and
+the haptics and hid both glyphs for the run; a run that began with the music Off was dead; after
+a lock nothing came back; the haptics did not feel in time. Details: `docs/research/intro-sound.md`
+("Conditions", "The music glyph", "Fades", "Device trace") and `docs/research/intro-haptics.md`
+(§2.3a, §2.3b).
+
+- **Root cause of the dead runs:** the session-ownership check (review round 1 of the glyph
+  lane) compared the session's options with the options Plain asked for; iOS reports `.ambient`
+  as mixing with others, so Plain's own next session call read as "a page took the session" and
+  silenced the run for good, glyphs hidden. Now the check compares with what the session
+  reported after Plain set it, and Off never touches the session.
+- **Plain's own changes are never other audio:** the silence-secondary-audio hint is believed
+  only when `isOtherAudioPlaying` says another app plays, and never within 1 s of Plain's own
+  audio change (its category, its engine, the haptic engine); then Plain only asks again.
+- **Always recoverable:** other audio ending brings the music back (asked every 2 s while
+  silent for it, and at the hint's end); "its end is not waited for" is gone, it left no way
+  back. Becoming active ends an interruption whose end iOS never reported. A run that begins
+  Off is a live clock run (haptics and both glyphs). A glyph never hides for a choice.
+- **One saved choice:** every glyph and Settings > Music (new: Sound, Haptic Music) change the
+  same saved values. A screen-local rule was asked for and reversed the same day ("too
+  complicated").
+- **Fades, never cuts,** on equal-power curves: in 1.6 s (warm-up hidden in its quiet start,
+  from the first rendered sample), mute 1.2 s, other audio 0.8 s, resign 0.5 s, takeover 0.3 s;
+  cuts only for a call (iOS) and headphones pulled. The haptics follow by intensity.
+- **Timing:** touches at the sound's output time (render + `outputLatency` + one I/O buffer −
+  Taptic delay, 0 until measured), beat 0 re-anchored from the audio engine's clock after the
+  first buffer and each loop, a fresh pattern each loop. Debug: `-PlainIntroHapticsOffsetMs`,
+  `-PlainSoundtrackTrace`.
+- **Top row aligned:** the controls sit `rowInset` (8 pt) inside the window's top and trailing
+  edges, with matched 20 pt gaps (`controlPadding` 10 each side) and 44 pt targets on one center
+  line with the rings; Skip's word as far from the edge as the first ring.

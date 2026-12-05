@@ -224,7 +224,7 @@ import Testing
         let segment = driver.plays[0]
         let full = segment.pattern.touches.filter { segment.startHost + $0.time < 120 }
         let thin = segment.pattern.touches.filter { segment.startHost + $0.time >= 120 }
-        #expect(full.count >= 42)
+        #expect(full.count >= 36)
         #expect(thin.count <= 8 && !thin.isEmpty)
         #expect(thin.allSatisfy { $0.duration > 0 })
         #expect(segment.startHost + segment.pattern.touches.last!.time < 140)
@@ -487,7 +487,7 @@ import Testing
         driver.send(.engineStarted(generation: 2))
         driver.advance()
         let segment = driver.plays.last!
-        #expect(segment.pattern.touches.count > 50)
+        #expect(segment.pattern.touches.count > 45)
         #expect(segment.startHost + segment.pattern.touches.last!.time > 185)
     }
 

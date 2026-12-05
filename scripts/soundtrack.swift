@@ -1374,7 +1374,7 @@ func play(_ triggers: [Trigger], name: String, passes: Int, passBeats: Int, tail
         let audio = readAudio(wav)
         guard audio.count >= frames - Int(sampleRate) else { fail("\(stem): the render is too short (\(audio.count) of \(frames) frames)") }
         out.add(audio)
-        if ProcessInfo.processInfo.environment["SOUNDTRACK_KEEP_TEMP"] == nil { try? FileManager.default.removeItem(at: wav) }
+        try? FileManager.default.removeItem(at: wav)
     }
     return out
 }
@@ -1947,7 +1947,7 @@ func render(samples: String, to directory: URL) {
     let temp = FileManager.default.temporaryDirectory.appendingPathComponent("plain-soundtrack-\(ProcessInfo.processInfo.processIdentifier)")
     try? FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
     tempFolder = temp
-    defer { if ProcessInfo.processInfo.environment["SOUNDTRACK_KEEP_TEMP"] == nil { try? FileManager.default.removeItem(at: temp) }; tempFolder = nil }
+    defer { try? FileManager.default.removeItem(at: temp); tempFolder = nil }
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let tools = Tools(samples: library, sfizz: sfizz, temp: temp)
     let room = loadRoom(library.appendingPathComponent("imreverbs/\(roomName).wav"))
@@ -1961,7 +1961,6 @@ func render(samples: String, to directory: URL) {
         let played = triggers(for: part, tools)
         let dry = play(played, name: part.name, passes: 3, passBeats: loopBeats, tailBeats: 8, tools)
         let (wet, reduction) = master(dry.slice(0 ..< 3 * loopFrames), polishes[part.name]!, room: room)
-        if ProcessInfo.processInfo.environment["SOUNDTRACK_KEEP_TEMP"] != nil { writeWAV(wet, to: temp.appendingPathComponent(part.name + "-wet.wav")); writeWAV(dry, to: temp.appendingPathComponent(part.name + "-dry.wav")) }
         var loop = wet.slice(loopFrames ..< 2 * loopFrames)
         let third = wet.slice(2 * loopFrames ..< 3 * loopFrames)
         // Is the render periodic? Pass 2 against pass 3.

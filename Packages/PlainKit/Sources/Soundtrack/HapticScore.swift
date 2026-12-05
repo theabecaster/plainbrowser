@@ -348,6 +348,43 @@ struct HapticScore: Sendable {
     }
 }
 
+/// The haptic music's level over time, on the sound's equal-power curve (owner, 2026-12-05:
+/// haptics follow the music's fades by intensity). Host-clock seconds.
+struct HapticEnvelope: Sendable, Equatable {
+    var from: Double
+    var to: Double
+    var startHost: Double
+    var length: Double
+
+    static let full = HapticEnvelope(from: 1, to: 1, startHost: 0, length: 0)
+
+    func value(atHost host: Double) -> Double {
+        guard length > 0 else { return to }
+        return SoundtrackMath.equalPower(from: from, to: to, (host - startHost) / length)
+    }
+
+    var endHost: Double { startHost + length }
+
+    /// A move to `target` from wherever the level is at `now`.
+    func moving(to target: Double, at now: Double, over seconds: Double) -> HapticEnvelope {
+        HapticEnvelope(from: value(atHost: now), to: target, startHost: now, length: seconds)
+    }
+
+    /// The level from `host` on, as control points (seconds from `host`) for Core Haptics'
+    /// intensity control: empty at full level. At most 9 points (the engine takes 16).
+    func points(fromHost host: Double) -> [HapticPattern.LevelPoint] {
+        if host >= endHost { return to >= 1 ? [] : [.init(time: 0, value: to)] }
+        let first = max(host, startHost)
+        var points: [HapticPattern.LevelPoint] = []
+        if first > host { points.append(.init(time: 0, value: from)) }
+        for step in 0...8 {
+            let at = first + (endHost - first) * Double(step) / 8
+            points.append(.init(time: at - host, value: value(atHost: at)))
+        }
+        return points
+    }
+}
+
 /// A pattern for the haptic engine: touches with times in seconds from the pattern's start.
 /// Its dictionary and JSON are AHAP (Apple Haptic and Audio Pattern), so a golden file opens in
 /// any AHAP previewer.
@@ -362,9 +399,20 @@ struct HapticPattern: Sendable, Equatable {
         var struck = false
     }
 
-    var touches: [Touch]
+    /// A point of the level curve (`HapticIntensityControl`, which scales every touch).
+    struct LevelPoint: Sendable, Equatable {
+        var time: Double
+        var value: Double
+    }
 
-    init(touches: [Touch]) { self.touches = touches }
+    var touches: [Touch]
+    /// The music's fade over this pattern (empty: full level throughout).
+    var level: [LevelPoint] = []
+
+    init(touches: [Touch], level: [LevelPoint] = []) {
+        self.touches = touches
+        self.level = level
+    }
 
     /// - Parameter startBeat: the beat the pattern's time 0 is.
     init(_ notes: [HapticNote], startBeat: Double, secondsPerBeat: Double) {
@@ -380,7 +428,10 @@ struct HapticPattern: Sendable, Equatable {
     /// passed; it never plays it late).
     func dropping(before seconds: Double) -> HapticPattern {
         guard seconds > 0 else { return self }
-        return HapticPattern(touches: touches.filter { $0.time >= seconds }.map { var touch = $0; touch.time -= seconds; return touch })
+        return HapticPattern(
+            touches: touches.filter { $0.time >= seconds }.map { var touch = $0; touch.time -= seconds; return touch },
+            level: Self.shifted(level, by: seconds)
+        )
     }
 
     /// The AHAP dictionary (`CHHapticPattern(dictionary:)` takes it as is).
@@ -406,7 +457,29 @@ struct HapticPattern: Sendable, Equatable {
             ] as [String: Any]]
             return touch.struck ? [tap(touch), pluck] : [pluck]
         }
-        return ["Version": 1.0, "Pattern": events]
+        var pattern = events
+        if !level.isEmpty {
+            pattern.append(["ParameterCurve": [
+                "ParameterID": "HapticIntensityControl", "Time": 0.0,
+                "ParameterCurveControlPoints": level.map { ["Time": Self.rounded($0.time), "ParameterValue": Self.rounded($0.value)] },
+            ] as [String: Any]])
+        }
+        return ["Version": 1.0, "Pattern": pattern]
+    }
+
+    /// A level curve moved `seconds` earlier: the value at the new start, then the rest.
+    static func shifted(_ level: [LevelPoint], by seconds: Double) -> [LevelPoint] {
+        guard !level.isEmpty, seconds > 0 else { return level }
+        let later = level.filter { $0.time > seconds }.map { LevelPoint(time: $0.time - seconds, value: $0.value) }
+        let before = level.last { $0.time <= seconds }
+        let after = level.first { $0.time > seconds }
+        let now: Double = switch (before, after) {
+        case let (b?, a?): b.value + (a.value - b.value) * (seconds - b.time) / (a.time - b.time)
+        case let (b?, nil): b.value
+        case let (nil, a?): a.value
+        case (nil, nil): 1
+        }
+        return [LevelPoint(time: 0, value: now)] + later
     }
 
     func ahapJSON() throws -> Data {

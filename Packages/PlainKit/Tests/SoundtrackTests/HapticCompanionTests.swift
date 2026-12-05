@@ -64,8 +64,16 @@ import Testing
         #expect(recording.entries.first == .startEngine(1))
         #expect(plays.count == 1 && plays[0].scene == "inside")
 
-        // Off: the pattern stops, the engine idles, the glyph stays.
+        // Off: the feel fades out on the mute's curve, then the pattern stops; the engine
+        // idles, the glyph stays.
         companion.toggle()
+        await companion.settle()
+        if case let .level(envelope)? = recording.entries.last {
+            #expect(envelope.to == 0 && envelope.length == FixedChoices.soundtrackMuteFade)
+        } else {
+            Issue.record("no fade-out: \(recording.entries)")
+        }
+        try? await Task.sleep(for: .seconds(FixedChoices.soundtrackMuteFade + 0.2))
         await companion.settle()
         #expect(recording.entries.last == .stopPlayer)
         #expect(companion.isAvailable && !companion.isOn)
@@ -81,8 +89,11 @@ import Testing
 
         companion.end(.fade)
         await companion.settle()
-        #expect(recording.entries.last == .stopEngine)
         #expect(!companion.isAvailable)
+        // The feel fades with the sound, then the engine goes.
+        try? await Task.sleep(for: .seconds(FixedChoices.soundtrackEndFade + 0.2))
+        await companion.settle()
+        #expect(recording.entries.last == .stopEngine)
         // After the run: nothing more reaches the engine.
         let count = recording.entries.count
         companion.uiHapticPlayed()
@@ -120,6 +131,7 @@ import Testing
         #expect(companion.isAvailable)
         #expect(!recording.entries.contains(.stopEngine))
         companion.end(.fade, run: second)
+        try? await Task.sleep(for: .seconds(FixedChoices.soundtrackEndFade + 0.2))
         await companion.settle()
         #expect(recording.entries.last == .stopEngine)
         #expect(!companion.isAvailable)

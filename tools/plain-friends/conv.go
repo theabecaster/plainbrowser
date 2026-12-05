@@ -76,16 +76,22 @@ func (f *Friend) applyCommit(ctx context.Context, convID proto.ID, cb, sig []byt
 
 // fetchCommits applies the commits in (after, through] from the server.
 func (f *Friend) fetchCommits(ctx context.Context, conv proto.ID, after, through uint64) error {
-	list, err := f.c.Commits(ctx, conv, after, through)
-	if err != nil {
-		return err
-	}
-	for _, e := range list {
-		if err := f.applyCommit(ctx, conv, e.Commit, e.Sig, e.Seq); err != nil {
+	for {
+		list, err := f.c.Commits(ctx, conv, after, through)
+		if err != nil {
 			return err
 		}
+		for _, e := range list {
+			if err := f.applyCommit(ctx, conv, e.Commit, e.Sig, e.Seq); err != nil {
+				return err
+			}
+		}
+		head := f.conv(conv).Head()
+		if len(list) == 0 || head == nil || head.Version >= through || head.Version <= after {
+			return nil
+		}
+		after = head.Version // pages hold at most 100 commits
 	}
-	return nil
 }
 
 // Send describes one bundle (protocol §8, messages-api §5).

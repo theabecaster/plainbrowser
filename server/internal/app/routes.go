@@ -1,11 +1,13 @@
 package app
 
 import (
+	"io"
 	"net"
 	"net/http"
 	"strings"
 
 	"plainbrowser.com/server/internal/httpx"
+	"plainbrowser.com/server/internal/ops"
 	"plainbrowser.com/server/internal/web"
 )
 
@@ -37,6 +39,10 @@ func (a *App) routes() http.Handler {
 	// Dev sign-in: the dev environment with its secret set, never prod.
 	if au.DevAuthEnabled() {
 		app("POST /v1/auth/dev", au.HandleDev)
+	}
+	// The testers command over HTTP, under the same condition (ops/testers.go).
+	if ops.TestersEnabled(au) {
+		app("POST /v1/dev/testers", ops.HandleTesters(&ops.Env{Pool: a.Pool, Clock: a.deps.Clock, Auth: au, Out: io.Discard}))
 	}
 	dv := a.Devs
 	app("POST /v1/account/identity", dv.HandleIdentity)

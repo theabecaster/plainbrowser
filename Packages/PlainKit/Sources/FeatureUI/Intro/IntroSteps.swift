@@ -73,34 +73,38 @@ struct StepView: View {
     var topRow: some View {
         HStack(spacing: 0) {
             topRowLeading
-                .padding(.leading, 30)
+                .padding(.leading, IntroLayout.rowInset + IntroLayout.controlPadding)
             Spacer()
             // The music's glyphs (sound, then haptics), immediately before Skip; each there only
             // where it can act (docs/state-rules.md, "Intro"). Skip keeps its place with or
             // without them.
             IntroMusicGlyphs(on: .sky)
-            // The frame is inside the label, so the whole 44 pt square takes the tap (outside the
+            // The frame is inside the label, so the whole target takes the tap (outside the
             // button it only spaced a 35 x 20 pt target).
             if model.showsSkip {
                 Button { model.skip() } label: {
                     Text("Skip")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(.white)
+                        .padding(.horizontal, IntroLayout.controlPadding)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(.rect)
                 }
-                .padding(.trailing, 20)
+                .padding(.trailing, IntroLayout.rowInset)
                 .accessibilityIdentifier("introSkip")
                 .accessibilityHint("Ends the introduction")
             } else {
-                // The glyphs keep Skip's margin from the window's edge.
-                Color.clear.frame(width: 20, height: 1)
+                // The glyphs keep Skip's inset from the window's edge.
+                Color.clear.frame(width: IntroLayout.rowInset, height: 1)
             }
         }
         .frame(height: IntroLayout.topRow)
-        // Inside the window, which stops at its widest on wide screens (the Duo's inner screen):
-        // spread over the whole width, the rings and Skip landed white on the paper.
+        // Exactly the window's width (which stops at its widest on wide screens, the Duo's inner
+        // screen): the controls are inset from the window's edges, not the screen's.
         .frame(maxWidth: IntroLayout.windowMaxWidth)
+        .padding(.horizontal, IntroLayout.windowInset)
+        // Below the window's top edge by `rowInset` (centered on a band).
+        .padding(.top, IntroLayout.rowTop(step, safeHeight: model.safeHeight, wide: model.mode.isWide))
     }
 
     /// The rings, or for an update intro the words that say why it is here.

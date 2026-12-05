@@ -7469,8 +7469,8 @@ like it goes away". Replaces the strengths, the bass's shape and the held-slide 
   hold across swaps. The glyph is the way to stop it.
 - **Limits kept:** 60 ms spacing, the motor on at most 20 % of any 20 s, quiet under the
   keyboard and a sheet, off with other audio, Low Power, a hot phone or no Taptic Engine. The
-  owner allowed 35 % and 40 ms; the music does not need them (measured about 10 % duty, 2.2
-  touches a second, never closer than 0.30 s). Energy: an estimate of about 0.1 W while a slide
+  owner allowed 35 % and 40 ms; the music does not need them (measured about 10 % duty, about 2
+  touches a second, never closer than 0.28 s, on the 16-bar score too). Energy: an estimate of about 0.1 W while a slide
   is up, under 1 % of the battery an hour; to be measured on the Duo.
 
 ## Intro music: a glyph to mute it or hear it on Silent (2026-12-05, intro-sound-glyph lane)
@@ -7558,6 +7558,10 @@ them is sealed and signed by protocol v1, the same as between two phones. Dev on
   holding the handle `plain.<name>`. Handles that start with `plain` are reserved (auth §6.4 rule 6),
   so no real person can take one, and only this owner command can assign them. Running it again is
   safe. It prints only the invite codes and the handles.
+- **`POST /v1/dev/testers`** `{"secret", "invites"}` runs the same code over HTTP, because the
+  dev container is not reachable by `railway ssh` overnight. It exists under the same condition as
+  `POST /v1/auth/dev` (dev, secret set), a wrong secret answers 404, and it returns
+  `{"invites": [...], "handles": [...]}`.
 - **Keys are made by the bot, not the command.** `tools/plain-friends` signs in with
   `POST /v1/auth/dev`. It generates the account key, the device key and five prekey windows on its
   own machine, then publishes them with `POST /v1/account/identity`, the app's own path. No private
@@ -7622,3 +7626,93 @@ Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §1
   spec says (it was missing).
 - **The engine seam is a protocol** (`MessagesSafetyEngine`), which `MessagesService` meets, so
   the sheet's model is tested against the preview engine with failures on demand.
+## Intro music: always recoverable, one saved choice, fades, timing (2026-12-05, intro-glyph-fix lane)
+
+The owner's Duo, after the music glyph landed: one tap (Automatic to Off) silenced the music and
+the haptics and hid both glyphs for the run; a run that began with the music Off was dead; after
+a lock nothing came back; the haptics did not feel in time. Details: `docs/research/intro-sound.md`
+("Conditions", "The music glyph", "Fades", "Device trace") and `docs/research/intro-haptics.md`
+(§2.3a, §2.3b).
+
+- **Root cause of the dead runs:** the session-ownership check (review round 1 of the glyph
+  lane) compared the session's options with the options Plain asked for; iOS reports `.ambient`
+  as mixing with others, so Plain's own next session call read as "a page took the session" and
+  silenced the run for good, glyphs hidden. Now the check compares with what the session
+  reported after Plain set it, and Off never touches the session.
+- **Plain's own changes are never other audio:** the silence-secondary-audio hint is believed
+  only when `isOtherAudioPlaying` says another app plays, and never within 1 s of Plain's own
+  audio change (its category, its engine, the haptic engine); then Plain only asks again.
+- **Always recoverable:** other audio ending brings the music back (asked every 2 s while
+  silent for it, and at the hint's end); "its end is not waited for" is gone, it left no way
+  back. Becoming active ends an interruption whose end iOS never reported. A run that begins
+  Off is a live clock run (haptics and both glyphs). A glyph never hides for a choice.
+- **One saved choice:** every glyph and Settings > Music (new: Sound, Haptic Music) change the
+  same saved values. A screen-local rule was asked for and reversed the same day ("too
+  complicated").
+- **Fades, never cuts,** on equal-power curves: in 1.6 s (warm-up hidden in its quiet start,
+  from the first rendered sample), mute 1.2 s, other audio 0.8 s, resign 0.5 s, takeover 0.3 s;
+  cuts only for a call (iOS) and headphones pulled. The haptics follow by intensity.
+- **Timing:** touches at the sound's output time (render + `outputLatency` + one I/O buffer −
+  Taptic delay, 0 until measured), beat 0 re-anchored from the audio engine's clock after the
+  first buffer and each loop, a fresh pattern each loop. Debug: `-PlainIntroHapticsOffsetMs`,
+  `-PlainSoundtrackTrace`.
+- **Top row aligned:** the controls sit `rowInset` (8 pt) inside the window's top and trailing
+  edges, with matched 20 pt gaps (`controlPadding` 10 each side) and 44 pt targets on one center
+  line with the rings; Skip's word as far from the edge as the first ring.
+
+## Intro music, redone as a played quartet (2026-12-05, intro-live-music lane)
+
+The owner, on the Duo: "the music sounds too MIDI; I want something more like live music; it
+needs to be redone." Supersedes "Sources" in the intro soundtrack entry of 2026-12-04. Detail and
+numbers: `docs/research/intro-sound.md` §9 and §11.
+
+- **Same piece, new players.** Key, tempo, chords, scenes, loudness targets, the figures, the
+  ending and the engine are unchanged. The render script now plays the score as a band would and
+  renders it with sfizz from multisampled recordings; one convolved room, gentle glue and a
+  little saturation replace the plate reverb.
+- **16 bars, 40 s (owner).** The eight chords twice, A A', so a held slide hears the loop half as
+  often. The size budget goes from 2 MB to 3.5 MB; 3.09 MB ships. For the app this is data only
+  (`score.json`: `loopBeats` 64, `loopFrames` 1 920 000); the haptics read the same file.
+- **Timing is measured.** The guitar's place in the bar comes from GuitarSet's bossa nova comping
+  (annotations only, owner-approved); the rest from the lead's research
+  (`live-music-techniques`): the accent on 3, every chord change pushed an eighth, a fixed lag
+  per player, a slow shared drift. Where GuitarSet and the research disagreed (the research had
+  the bar's later eighths 12 and 18 ms early; guitarists play them 3 to 9 ms late), the guitar
+  and bass follow the measurement and the percussion follows the research at half strength, so
+  no two players are more than about 20 ms apart.
+- **Libraries and licenses.** Only rendered audio ships; nothing below is in the app or the repo.
+  | Library | License |
+  |---|---|
+  | FreePats Spanish Classical Guitar (nylon guitar) | CC0 1.0 |
+  | Karoryfer Shinyguitar (guitar hand noises only) | CC0 1.0 |
+  | Karoryfer Sneakybass (upright bass) | CC0 1.0 |
+  | Karoryfer Swirly Drums (brushes, close microphones) | CC0 1.0 |
+  | Versilian VCSL (small shaker, vibraphone with soft mallets) | CC0 1.0 |
+  | jRhodes3d, Jeff Learman (Rhodes) | Samples CC BY; music made with them CC0 |
+  | Voxengo IM Reverbs, "Small Drum Room" (the room) | Free for any use, commercial included; not redistributed |
+  | GuitarSet, Xi et al. (timing measurements) | CC BY 4.0 |
+  | sfizz (the sampler, a render tool) | BSD 2-Clause; not linked or shipped |
+- **The guitar is a substitution.** The owner named quartertone's ClassicalGuitar-multisampled
+  (Freesound pack 11573, CC BY 4.0). Freesound gives pack downloads only to a signed-in account,
+  and the lane does not sign in or ask for credentials. FreePats' guitar is CC0 (read on its own
+  page), a real nylon guitar sampled at nearly every semitone, with one velocity and no noises;
+  the noises come from Shinyguitar. If the owner downloads the Freesound pack, the guitar's
+  sampler is one function in `scripts/soundtrack.swift`.
+- **Credits (owner: "remember to update credits").** Settings > About > Intro Music is now a
+  list of rows, not a text file: Guitar (Spanish Classical Guitar, FreePats · CC0 1.0), Guitar
+  Hand Noises (Shinyguitar, Karoryfer Samples · CC0 1.0), Bass (Sneakybass, Karoryfer Samples ·
+  CC0 1.0), Brushes (Swirly Drums, Karoryfer Samples · CC0 1.0), Shaker and Vibraphone (VCSL,
+  Versilian Studios · CC0 1.0), Rhodes (jRhodes3d by Jeff Learman · CC BY 4.0), Room (IM
+  Reverbs, Voxengo · free to use), Timing (GuitarSet by Xi, Bittner, Pauwels, Ye and Bello ·
+  CC BY 4.0). Each row opens its source's page, in the Source Code row's style. CC0 sources are
+  credited as a courtesy; the two CC BY ones because they ask. Nothing is credited that is not in
+  the recording: sfizz is a tool, and the MuseScore_General notice went with the soundfont. The
+  same list ships as `Soundtrack/NOTICE.txt`; a test keeps the two the same.
+- **Nothing is left to the sampler's chance.** Which take, which fret, how bright and how far
+  into the attack are drawn from a seed in the script, so a render repeats.
+- **Felt notes are exported as heard (lead, after the owner felt the haptics off the beat).** For
+  the bass's notes and the brush taps, `score.json`'s onset is the attack's peak measured in the
+  rendered audio, and its velocity the strength heard there; same fields, no schema change. The
+  bass's pluck now lands on its note (its samples were lined up by the finger's touch, up to
+  60 ms early). The render fails when an attack has no note; the numbers are in
+  `docs/research/intro-sound.md` §11.

@@ -192,7 +192,7 @@ let package = Package(
         // The rules, the scheduler's math, and the real graph rendered offline from the shipped clips.
         // Fixtures: the haptic music's golden AHAP files, read from the source tree.
         .testTarget(name: "SoundtrackTests", dependencies: ["Soundtrack", "BrowserCore"], exclude: ["Fixtures"]),
-        .testTarget(name: "FeatureUITests", dependencies: ["FeatureUI", "Storage", "BrowserCore", "DesignSystem", "BrowserImport", "Messages"]),
+        .testTarget(name: "FeatureUITests", dependencies: ["FeatureUI", "Storage", "BrowserCore", "DesignSystem", "BrowserImport", "Messages", "Soundtrack"]),
         // Import: zip, bookmark and history files (synthetic fixtures built in the tests), and the
         // merge into a database.
         .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore"]),

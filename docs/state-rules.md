@@ -525,7 +525,7 @@ felt (docs/research/intro-haptics.md). One glyph turns the feel off and on
 | Low Power Mode, or the phone is hot (thermal state serious or critical) | Not shown; the haptic music is off. Both come back by themselves | The user asked the phone to save power; decorative haptics are the first thing to drop |
 | The user's own audio is playing, or a page is playing sound | Not shown for the rest of that run | The soundtrack is silent for them, and a rhythm in the hand against another song is two songs at once |
 | The haptic engine failed twice in a run | Not shown for the rest of that run | The intro matters more |
-| Typing a handle (Passport), the keyboard up, a sheet of Plain's over the step, Plain not active | Shown, in its state; the haptic music is quiet and comes back by itself | Hiding it would make it jump on and off within one screen |
+| Off (its own state), typing a handle (Passport), the keyboard up, a sheet of Plain's over the step, Plain not active | Shown, in its state; the haptic music is quiet and comes back by itself | Hiding it would make it jump on and off within one screen |
 | VoiceOver | Shown: a toggle button, "Haptic Music", "On" or "Off". The haptic music plays (the sound does not) | A felt rhythm does not compete with speech |
 | Off (the slash) | Stays off on every later step, update intro and Passport visit, and after a relaunch, until it is tapped again | One remembered choice (`FixedChoices.introHapticsOffKey`), on by default |
 
@@ -545,9 +545,10 @@ the music, someone with sound can tap to mute it.
 | Automatic (the default): the Silent switch decides | `speaker.wave.2`. VoiceOver: "Music", "Automatic", hint "Follows Silent Mode" | iOS cannot tell Plain the switch's state, so the glyph shows what plays when the phone is not on Silent |
 | Off | `speaker.slash`; never heard. VoiceOver: "Music", "Off". The haptic music plays on | One tap from the default: whoever hears the music mutes it at once |
 | On | `speaker.wave.2`; heard even on Silent. VoiceOver: "Music", "On", hint "Plays even in Silent Mode" | From Off, the next tap. Automatic never comes back: the choice is the user's from then on |
-| The user's own audio or a page's sound has the run; the sound failed; headphones pulled | Not shown for the rest of that run | Silent whatever it says (On mixes with their audio and stays silent under it, as before) |
-| Plain not active, a call, VoiceOver | Shown, in its state | Hiding it would make it jump; On is heard under VoiceOver, Automatic is not |
-| Its choice | Kept for every later step, update intro and Passport visit, and after a relaunch (`FixedChoices.soundtrackMusicKey`) | One remembered choice |
+| Another app's audio is playing | Not shown while it plays; back with the music's fade-in when it stops (asked every 2 s) | Silent whatever it says (On mixes with their audio and stays silent under it) |
+| A page's sound has the session; the sound failed; headphones pulled | Not shown for the rest of that run | An outside cause the glyph cannot change |
+| Off, Plain not active, a lock, a call, VoiceOver | Shown, in its state | Never hidden for a choice the user can undo: one tap brings it back (owner, 2026-12-05) |
+| Its choice | One saved choice, shared with Settings > Music > Sound, kept after a relaunch (`FixedChoices.soundtrackMusicKey`) | One global choice (owner, 2026-12-05; a screen-local rule was tried and dropped the same day) |
 
 A tap plays the selection tick (on Silent the first tap changes nothing heard) and swaps the
 symbol with the system's replace effect (a crossfade under Reduce Motion). Mid-step, Off fades the

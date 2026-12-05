@@ -1,0 +1,196 @@
+import Foundation
+import MessagesCore
+import PlainSQLite
+
+/// `messages.sqlite` (docs/messages-storage.md): the one writer of Messages' data. Foundation and
+/// PlainSQLite only. The engine owns the single instance; no UI code holds it. Every entry point
+/// is async and runs on the SQLite layer's own queues, never the main thread.
+final class MessagesStore: Sendable {
+    let writer: any DatabaseWriter
+    /// The folder that holds the database and the attachments; nil in memory.
+    let directory: URL?
+
+    static var migrator: Migrator {
+        var m = Migrator()
+        m.registerMigration("m1.initial") { db in try db.execute(sql: MessagesSchema.initial) }
+        // The engine's own columns and tables, beside the spec's (docs/decisions.md, "Messages
+        // engine: storage choices").
+        m.registerMigration("m2.engine") { db in
+            try db.execute(sql: """
+                CREATE TABLE engine_value (
+                  key TEXT PRIMARY KEY NOT NULL,
+                  value BLOB NOT NULL
+                ) WITHOUT ROWID;
+                ALTER TABLE contact ADD COLUMN verified_at INTEGER;
+                ALTER TABLE contact ADD COLUMN verified_method INTEGER;
+                ALTER TABLE conversation ADD COLUMN peer_contact_id INTEGER;
+                ALTER TABLE conversation ADD COLUMN outgoing_request INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE conversation ADD COLUMN profile_sent INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE message ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE message ADD COLUMN read INTEGER NOT NULL DEFAULT 0;
+                """)
+        }
+        return m
+    }
+
+    /// Opens (creating and migrating) the database under `directory` (S3, S4.2, S4.3).
+    static func open(directory: URL) throws -> MessagesStore {
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        #if os(iOS)
+        // S3.2: protected until first unlock, so a locked phone can still finish a batch.
+        try? fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: directory.path)
+        #endif
+        let path = directory.appending(path: "messages.sqlite").path
+        let pool = try DatabasePool(path: path, label: "Plain.Messages") { db in
+            // S4.3: unsend and delete must remove the text from the file.
+            try db.execute(sql: "PRAGMA secure_delete = ON")
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        // S4.3: once acknowledged, the server deletes the envelope; a commit lost to an OS crash
+        // would be a message lost for good.
+        try pool.bootstrapWrite { db in try db.execute(sql: "PRAGMA synchronous = FULL") }
+        try migrator.migrate(pool)
+        #if os(iOS)
+        for suffix in ["", "-wal", "-shm"] {
+            try? fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: path + suffix)
+        }
+        #endif
+        return MessagesStore(writer: pool, directory: directory)
+    }
+
+    static func inMemory() throws -> MessagesStore {
+        let db = try InMemoryDatabase(label: "Plain.Messages") { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON")
+        }
+        try migrator.migrate(db)
+        return MessagesStore(writer: db, directory: nil)
+    }
+
+    private init(writer: any DatabaseWriter, directory: URL?) {
+        self.writer = writer
+        self.directory = directory
+    }
+
+    func read<T: Sendable>(_ body: @escaping @Sendable (Database) throws -> T) async throws -> T {
+        try await writer.read(body)
+    }
+
+    func write<T: Sendable>(_ body: @escaping @Sendable (Database) throws -> T) async throws -> T {
+        try await writer.write(body)
+    }
+
+    func close() { try? writer.close() }
+}
+
+// MARK: - Values
+
+/// Storage's enumerations (S5 "Enumerations"). Raw values are never renumbered.
+enum StoredConversationState: Int64 { case active = 0, request = 1, left = 2, deleted = 3, unverifiable = 4 }
+
+enum StoredMessageKind: Int64 {
+    case text = 0, media = 1, card = 2, system = 3, undecryptable = 4
+    /// The engine's own: a kind this build does not know (protocol §9, "needs a newer version").
+    case unsupported = 5
+}
+
+enum StoredMessageState: Int64 { case queued = 0, sent = 1, failed = 2, received = 3, unsent = 4 }
+
+enum StoredOutboxKind: Int64 { case message = 0, edit = 1, unsend = 2, reaction = 3, receipt = 4, control = 5 }
+
+enum StoredOutboxState: Int64 { case waiting = 0, ready = 1, sealed = 2, failed = 3, expired = 4, accepted = 5 }
+
+enum StoredContactState: Int64 { case known = 0, accepted = 1, blocked = 2, deleted = 3 }
+
+/// What an outbox item seals (stored as JSON in `outbox.content`).
+struct OutboxContent: Codable, Sendable, Equatable {
+    enum Audience: String, Codable, Sendable {
+        /// Every required device (a `message` bundle).
+        case everyone
+        /// The other members' devices and the own devices (edit, unsend).
+        case members
+        /// One account's devices (a receipt to a message's sender), plus nothing else.
+        case account
+        /// The own devices only (`sync`).
+        case own
+    }
+
+    var body: Data
+    var envelopeClass: UInt8
+    var audience: Audience
+    /// For `.account`.
+    var toAccount: String?
+    var replyClientID: String?
+    var replyAuthor: String?
+    /// A reaction's target author gets `quiet`; everyone else `none`.
+    var quietAccount: String?
+    /// An unsend's `retract_seq`.
+    var retractSeq: UInt64?
+    /// Accounts whose handle the text mentions: they get `ping`.
+    var pingAccounts: [String] = []
+}
+
+/// The card members a message row keeps beside its indexed text columns (`message.card_data`).
+struct StoredCardData: Codable, Sendable, Equatable {
+    var handle: String?
+    var video: Bool?
+    var durationMs: UInt64?
+    var imageAspect: Double?
+    var thumb: Data?
+    var attachmentRowID: Int64?
+}
+
+extension ID16 {
+    /// Client ids are stored as 16-byte blobs (S5 "Value encoding").
+    init?(blob: Data?) {
+        guard let blob, let id = ID16(blob) else { return nil }
+        self = id
+    }
+}
+
+/// A signed value as one blob: `u32 length || first || second` (`contact.device_list`,
+/// `membership_change.change`).
+enum SignedBlob {
+    static func encode(_ first: Data, _ second: Data) -> Data {
+        var w = ByteWriter(capacity: 4 + first.count + second.count)
+        w.u32(UInt32(first.count))
+        w.bytes(first)
+        w.bytes(second)
+        return w.data
+    }
+
+    static func decode(_ blob: Data) -> (Data, Data)? {
+        var r = ByteReader(blob)
+        guard let n = try? r.u32(), let first = try? r.bytes(Int(n)), let second = try? r.bytes(r.remaining) else { return nil }
+        return (first, second)
+    }
+}
+
+extension Database {
+    func int(_ sql: String, _ arguments: StatementArguments = []) throws -> Int64? {
+        try Int64.fetchOne(self, sql: sql, arguments: arguments)
+    }
+
+    func engineValue(_ key: String) throws -> Data? {
+        try Data.fetchOne(self, sql: "SELECT value FROM engine_value WHERE key = ?", arguments: [key])
+    }
+
+    func setEngineValue(_ key: String, _ value: Data?) throws {
+        if let value {
+            try execute(sql: "INSERT INTO engine_value (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", arguments: [key, value])
+        } else {
+            try execute(sql: "DELETE FROM engine_value WHERE key = ?", arguments: [key])
+        }
+    }
+
+    /// The contact row of an account, made when missing.
+    func contactID(_ account: ID16, nowMs: UInt64) throws -> Int64 {
+        if let id = try int("SELECT id FROM contact WHERE account_id = ?", [account.uuidString]) { return id }
+        try execute(sql: "INSERT INTO contact (account_id, updated_at) VALUES (?, ?)", arguments: [account.uuidString, Int64(nowMs)])
+        return lastInsertedRowID
+    }
+
+    func conversationRowID(_ conversation: ID16) throws -> Int64? {
+        try int("SELECT id FROM conversation WHERE server_id = ?", [conversation.uuidString])
+    }
+}

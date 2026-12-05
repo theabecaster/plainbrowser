@@ -65,6 +65,9 @@ func TestE2E(t *testing.T) {
 	got := map[string]int{}
 	var convs = map[proto.ID]uint8{}
 	me.observe = func(in *Incoming) {
+		if in.Header.SenderAccount == me.st.AccountID {
+			return // the person's own self copies
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		k := in.Body.T

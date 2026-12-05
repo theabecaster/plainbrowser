@@ -1,14 +1,25 @@
 import Foundation
+import Messages
 import Network
 import os
 
-// The Messages update intro's own rules (docs/research/messages-update-intro.md §1.2). The
-// Messages engine is a separate lane: what it knows (a session, the account key) reaches these
-// rules through `MessagesUpdateEligibility.probe`, which the app sets at launch.
+// The Messages update intro's own rules (docs/research/messages-update-intro.md §1.2). What the
+// Messages engine knows (a session, the account key, a sign-in in this process) reaches them
+// through `MessagesUpdateEligibility.probe`: the live Keychain reads by default, and the app adds
+// its `MessagesService` once it makes one (`MessagesUpdateProbe.live(service:)`).
 
 /// One Keychain read: there, not there, or unreadable now (locked, an error).
 public nonisolated enum MessagesPresence: Sendable, Equatable {
     case present, absent, unavailable
+
+    /// From a read that answers true, false, or nil when it could not read.
+    init(_ read: Bool?) {
+        switch read {
+        case .some(true): self = .present
+        case .some(false): self = .absent
+        case .none: self = .unavailable
+        }
+    }
 }
 
 /// What the eligibility reads, from the Messages engine. The defaults read nothing (no engine
@@ -38,6 +49,19 @@ public nonisolated struct MessagesUpdateProbe: Sendable {
         self.networkSatisfied = networkSatisfied
     }
 
+    /// The real reads: the Keychain store `MessagesService.live` uses, with no engine (nothing
+    /// opened, sent or written), and the app's service for a sign-in in this process.
+    public static func live(
+        bundle: Bundle = .main, service: @escaping @MainActor @Sendable () -> MessagesService? = { nil }
+    ) -> MessagesUpdateProbe {
+        let reads = MessagesService.updateIntroReads(bundle: bundle)
+        return MessagesUpdateProbe(
+            session: { MessagesPresence(reads.session()) },
+            accountKey: { MessagesPresence(reads.accountKey()) },
+            hasSession: { service()?.hasSession ?? false }
+        )
+    }
+
     /// One `NWPathMonitor`, cancelled after its first answer.
     public static func pathSatisfied() async -> Bool {
         await withCheckedContinuation { continuation in
@@ -60,12 +84,13 @@ public nonisolated struct MessagesUpdateProbe: Sendable {
 /// Messages' eligibility (messages-update-intro.md §1.2). Not for someone signed in here or with
 /// an account on another device; not now when offline or the Keychain can't be read.
 public nonisolated struct MessagesUpdateEligibility: UpdateIntroEligibility {
-    /// Set by the app as it launches (the Messages engine's reads); the defaults until then.
+    /// The live Keychain reads; the app replaces it with `.live(service:)` once it has its
+    /// `MessagesService`, so a sign-in in this process counts at once.
     public static var probe: MessagesUpdateProbe {
         get { current.withLock { $0 } }
         set { current.withLock { $0 = newValue } }
     }
-    private static let current = OSAllocatedUnfairLock(initialState: MessagesUpdateProbe())
+    private static let current = OSAllocatedUnfairLock(initialState: MessagesUpdateProbe.live())
 
     private let override: MessagesUpdateProbe?
 

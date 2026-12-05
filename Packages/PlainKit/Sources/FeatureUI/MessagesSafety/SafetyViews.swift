@@ -9,10 +9,13 @@ import UserNotifications
 /// Passport > Blocked: the people this account blocked, each with Unblock.
 public struct BlockedPeopleView: View {
     let model: BlockedPeopleModel
+    /// Given when the list is a sheet's first screen: Done in place of Back.
+    let onDone: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(model: BlockedPeopleModel) {
+    public init(model: BlockedPeopleModel, onDone: (() -> Void)? = nil) {
         self.model = model
+        self.onDone = onDone
     }
 
     public var body: some View {
@@ -44,10 +47,23 @@ public struct BlockedPeopleView: View {
             }
         }
         .paperSheet()
-        .sheetTitle(String(localized: "Blocked"))
+        .modifier(BlockedTitle(onDone: onDone))
         .navigationTitle(String(localized: "Blocked"))
         .task { if model.phase == .loading { await model.load() } }
         .accessibilityIdentifier("blockedPeople")
+    }
+}
+
+/// Back when pushed, Done when the list is a sheet of its own.
+private struct BlockedTitle: ViewModifier {
+    let onDone: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let onDone {
+            content.sheetTitle(String(localized: "Blocked"), onDone: onDone)
+        } else {
+            content.sheetTitle(String(localized: "Blocked"))
+        }
     }
 }
 
@@ -99,7 +115,7 @@ public struct MessagesPrivacyRows: View {
                             UIApplication.shared.open(url)
                         }
                     } label: {
-                        ValueLabel(String(localized: "Notifications"), value: notificationsValue).foregroundStyle(Style.ink)
+                        ValueLabel(String(localized: "Notifications"), value: model.notificationsValue).foregroundStyle(Style.ink)
                     }
                     .accessibilityIdentifier("passport.notifications")
                 }
@@ -129,14 +145,6 @@ public struct MessagesPrivacyRows: View {
         .task { if !model.isLoaded { await model.load() } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.refreshNotifications() } }
-        }
-    }
-
-    private var notificationsValue: String {
-        switch model.notifications {
-        case .on, .notAsked: String(localized: "On")
-        case .quiet: String(localized: "Delivered Quietly")
-        case .off: String(localized: "Off in Settings")
         }
     }
 

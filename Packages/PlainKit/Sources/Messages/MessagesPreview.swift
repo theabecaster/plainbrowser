@@ -29,6 +29,7 @@ actor PreviewBackend: MessagesBackend {
     private var outgoingWaiting: Set<String> = []
     private var blocked: Set<String> = []
     private var drafts: [String: String] = [:]
+    private var receipts = true
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
     private let directory: [String: Friend]
     private let start = Date()
@@ -192,6 +193,7 @@ actor PreviewBackend: MessagesBackend {
             }
         }))
         emit(.friends(accepted.compactMap(\.peer).sorted { $0.handle < $1.handle }))
+        emit(.blocked(blocked))
     }
 
     private func touch(_ id: String) {
@@ -216,6 +218,15 @@ actor PreviewBackend: MessagesBackend {
     }
 
     // MARK: MessagesBackend
+
+    nonisolated var apiBaseURL: URL { URL(string: "https://api.dev.plainbrowser.com")! }
+    nonisolated var clientHeader: String { "ios/0/\(MessagesRules.protocolVersion)" }
+
+    /// The fixtures have no server: every request is offline.
+    func authorizedData(for request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        guard account.isReady else { throw MessagesError.notSignedIn }
+        throw MessagesError.offline
+    }
 
     func setActive(_ active: Bool) {}
 
@@ -303,6 +314,28 @@ actor PreviewBackend: MessagesBackend {
         }
         publishLists()
     }
+
+    func blockedPeople() -> [Friend] {
+        blocked.sorted().map { id in
+            var friend = directory.values.first { $0.id == id } ?? Friend(id: id, handle: "")
+            friend.isBlocked = true
+            return friend
+        }
+    }
+
+    func report(
+        conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
+        contextMessageIDs: [String]
+    ) throws -> Bool {
+        guard let c = byID[conversationID], chosenMessageIDs.allSatisfy({ id in c.messages.contains { $0.id == id } }) else {
+            throw MessagesError.notFound
+        }
+        return true
+    }
+
+    func readReceipts() -> Bool { receipts }
+    func setReadReceipts(_ on: Bool) { receipts = on }
+    func banRule() -> Int? { nil }
 
     func messages(conversationID: String, limit: Int) -> (items: [MessageItem], hasEarlier: Bool) {
         let all = byID[conversationID]?.messages ?? []

@@ -30,6 +30,12 @@ public final class MessagesService {
     /// Unread messages across accepted conversations: the chip's "2 new" and the app badge.
     public private(set) var unreadCount = 0
 
+    /// Every account this one blocked, not only friends.
+    public private(set) var blockedAccountIDs: Set<String> = []
+    /// The rule the ban names (docs/messages-moderation.md §7.4), when `account` is `.banned`
+    /// and the server said which.
+    public private(set) var bannedRule: Int?
+
     @ObservationIgnored private let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
     @ObservationIgnored private var pump: Task<Void, Never>?
@@ -61,6 +67,10 @@ public final class MessagesService {
             if requests != list { requests = list }
         case .friends(let list):
             if friends != list { friends = list }
+        case .blocked(let ids):
+            if blockedAccountIDs != ids { blockedAccountIDs = ids }
+        case .bannedRule(let rule):
+            if bannedRule != rule { bannedRule = rule }
         case .messagesChanged(let id):
             threads[id]?.thread?.reload()
         }
@@ -78,6 +88,22 @@ public final class MessagesService {
     /// The APNs device token, from `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`.
     public func registerPushToken(_ token: Data, sandbox: Bool) {
         Task { await backend.registerPushToken(token, sandbox: sandbox) }
+    }
+
+    // MARK: Authorized requests (for features that share Messages' account, like Site Comments)
+
+    /// The API host of this build's environment (`FixedChoices.messagesAPI`).
+    public nonisolated var apiBaseURL: URL { backend.apiBaseURL }
+    /// The `Plain-Client` header value, for example `ios/412/1`.
+    public nonisolated var clientHeader: String { backend.clientHeader }
+
+    /// Sends `request` on Messages' URLSession with `Authorization: Bearer <token>` of the bound
+    /// session and the `Plain-Client` header. Returns any HTTP status rather than throwing it.
+    /// Throws `.notSignedIn` with no bound session and `.offline` on a transport failure. A 401
+    /// `session_invalid` answer ends the session here as it does for Messages' own calls (the
+    /// account state becomes `.signInAgain`), and is still returned.
+    public nonisolated func authorizedData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try await backend.authorizedData(for: request)
     }
 
     // MARK: Account
@@ -117,6 +143,41 @@ public final class MessagesService {
     public func delete(_ request: FriendRequest) async throws { try await backend.delete(requestID: request.id) }
     public func block(accountID: String) async throws { try await backend.setBlocked(true, accountID: accountID) }
     public func unblock(accountID: String) async throws { try await backend.setBlocked(false, accountID: accountID) }
+
+    /// The device's block list with handles resolved, `isBlocked` true on each.
+    public func blockedPeople() async throws -> [Friend] { try await backend.blockedPeople() }
+
+    // MARK: Safety and preferences
+
+    /// Reports messages (docs/messages-protocol.md §12, docs/messages-moderation.md §5.1). The
+    /// report is built from the evidence this device kept for each message, each applied edit
+    /// included with its message's role, signed, stored, then sent. True: the server took it.
+    /// False: it is queued on this device and sends by itself. Throws `.rateLimited`, `.banned`,
+    /// or `.notFound` when a message's evidence is gone (older than 30 days).
+    public func report(
+        conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
+        contextMessageIDs: [String]
+    ) async throws -> Bool {
+        try await backend.report(
+            conversationID: conversationID, category: category, note: note, reportedAccountIDs: reportedAccountIDs,
+            chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs
+        )
+    }
+
+    /// The read-receipts switch (plan §5): on by default, off both ways.
+    public func readReceipts() async -> Bool { await backend.readReceipts() }
+
+    /// Sets the switch on this device and tells the account's other devices (`sync prefs`).
+    public func setReadReceipts(_ on: Bool) async throws { try await backend.setReadReceipts(on) }
+
+    /// Asks the server for the account's status: the ban's rule, or nil when the account is
+    /// active. Refreshes `bannedRule`.
+    @discardableResult
+    public func banRule() async throws -> Int? {
+        let rule = try await backend.banRule()
+        if bannedRule != rule { bannedRule = rule }
+        return rule
+    }
 
     // MARK: One conversation
 
@@ -223,6 +284,12 @@ public final class MessagesThread {
     public private(set) var hasEarlier = false
     /// False until the first window has been read from the store.
     public private(set) var isLoaded = false
+
+    /// Every account this one blocked, not only friends.
+    public private(set) var blockedAccountIDs: Set<String> = []
+    /// The rule the ban names (docs/messages-moderation.md §7.4), when `account` is `.banned`
+    /// and the server said which.
+    public private(set) var bannedRule: Int?
 
     @ObservationIgnored private let backend: any MessagesBackend
     @ObservationIgnored private var limit = MessagesThread.pageSize

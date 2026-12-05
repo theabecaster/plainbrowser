@@ -7,6 +7,10 @@ enum MessagesBackendEvent: Sendable {
     case conversations([ConversationSummary])
     case requests([FriendRequest])
     case friends([Friend])
+    /// Every account this one blocked, friends or not.
+    case blocked(Set<String>)
+    /// The rule a ban names (moderation §7.4), when the account is banned and the server said.
+    case bannedRule(Int?)
     /// Something in this conversation's messages changed: its open thread reads its window again.
     case messagesChanged(conversationID: String)
 }
@@ -19,6 +23,12 @@ protocol MessagesBackend: Sendable {
 
     /// The app became active or inactive: the event stream is held only while active.
     func setActive(_ active: Bool) async
+
+    /// The API host of this build's environment, and the `Plain-Client` header value.
+    var apiBaseURL: URL { get }
+    var clientHeader: String { get }
+    /// Sends `request` with the bound session's token. Any HTTP status is returned, not thrown.
+    func authorizedData(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
 
     // Account.
     func appleNonce() async throws -> String
@@ -35,6 +45,16 @@ protocol MessagesBackend: Sendable {
     func accept(requestID: String) async throws
     func delete(requestID: String) async throws
     func setBlocked(_ blocked: Bool, accountID: String) async throws
+
+    func blockedPeople() async throws -> [Friend]
+    func report(
+        conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
+        contextMessageIDs: [String]
+    ) async throws -> Bool
+    func readReceipts() async -> Bool
+    func setReadReceipts(_ on: Bool) async throws
+    /// `GET /v1/account/status`: the ban's rule, nil when active. Also sent as `.bannedRule`.
+    func banRule() async throws -> Int?
 
     // Messages.
     /// The newest `limit` messages, oldest first, and whether older ones exist.

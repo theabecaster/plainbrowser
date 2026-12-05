@@ -149,6 +149,27 @@ public struct KeychainSecretStore: SecretStore {
         }.sorted()
     }
 
+    /// Whether any account key is here (this device's, or one iCloud Keychain synced from another
+    /// device), without knowing its account: the update intro's check (messages-update-intro.md
+    /// §1.2). Reads attributes only, never the key.
+    public func hasAccountKey() throws -> Bool {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecUseDataProtectionKeychain: true,
+            kSecAttrService: configuration.service,
+            kSecAttrAccessGroup: configuration.appGroup,
+            kSecAttrSynchronizable: kSecAttrSynchronizableAny,
+            kSecReturnAttributes: true,
+            kSecMatchLimit: kSecMatchLimitAll,
+        ]
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        if status == errSecItemNotFound { return false }
+        guard status == errSecSuccess else { throw SecretStoreError.keychain(status) }
+        let rows = out as? [[CFString: Any]] ?? []
+        return rows.contains { ($0[kSecAttrAccount] as? String)?.hasPrefix("account-key.") == true }
+    }
+
     public func deleteDeviceItems() throws {
         let status = SecItemDelete(deviceItemsQuery as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw SecretStoreError.keychain(status) }

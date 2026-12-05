@@ -7497,6 +7497,55 @@ hear the music, and someone with sound to tap to mute it. Details: `docs/researc
 - **The tap plays the selection tick**, unlike the haptics glyph: on Silent the first tap changes
   nothing heard.
 
+## Update intros, and Messages in the intro (2026-12-05, msg-update-intro lane)
+
+Owner, 2026-12-04: "never a what's-new screen" (decisions, "tips for updaters") now reads "only
+owner-ordered update intros". Messages needs an account the user must create, which no tip can
+do, and the owner wants the same screen for the few later features he picks. Every other feature
+still reaches updaters through its own place and at most one tip. Built per
+`docs/research/update-intro.md` (the mechanism) and `messages-update-intro.md` (the first
+instance, `messages-2026-12`). Decisions taken building it:
+
+- **A flavor of the intro, not a second screen.** `IntroViewController(update:)`, `IntroModel`'s
+  `Flavor`, and `StepView` reading it in the top row and the last button: the paper, dawn, step
+  views, layouts and motion are onboarding's own. `UpdateIntroSlide` mirrors the step types an
+  update intro uses, so the rules and the attempt build and test on macOS (`swift test`).
+- **On in Plain Dev only** (`FixedChoices.updateIntroMessagesShips`, the `.dev` bundle id), for
+  both the update intro and onboarding's Messages step: the owner reviews them there; TestFlight,
+  the App Store and a Release Plain build keep both off until the invite gate lifts. Onboarding
+  marks `messages-2026-12` seen whatever the flag says.
+- **Onboarding's Messages step** (placement §7): after Browse for Me, before the default-browser
+  step; Skip stays; Not Now goes on (or ends the intro when it is the last step); a finished
+  Passport trip goes on. `-PlainIntroMessages` (Debug, isolated runs) adds it anywhere for tests.
+- **Replaying it: Settings > About > Show Update Intro, Plain Dev and Debug builds only.** A
+  fresh install is a new user whose onboarding marks the intro seen, so the owner would never see
+  it. The row closes the sheet (and any keyboard: it draws above every window) and shows the
+  current intro now over the browser. A launch argument alone would not reach the owner's Plain
+  Dev, which he opens from the Home Screen. Rejected: clearing "seen" for the next calm startup
+  (a relaunch within 4 hours opens the last tab, so it would not come).
+  `-PlainShowUpdateIntro` stays the tests' way (Debug, isolated runs).
+- **Test arguments override the ships flag.** `-PlainShowUpdateIntro`, `-PlainUpdateIntroDue` and
+  `-PlainRespectUpdateIntroSeen` would otherwise do nothing in any build where it is off.
+- **The launch-search token is read as the state it stands for:** the field open and empty, the
+  search opening, no sheet or gallery up (`BrowserViewController.isInUntouchedLaunchSearch`).
+  Typing, a link, closing the field and a navigation each change one of these, so no counter is
+  threaded through the browser.
+- **Passport is a seam.** The step's buttons call `PassportSignIn` (set by the app on the intro; named apart from msg-passport's `PassportEntry` rows),
+  which owns Apple's sheet, the passkey, the handle and the print, and reports `finished`,
+  `offer(line:)`, `notNow` or `banned`. Callbacks after the step was left draw nothing (the slide
+  generation). Unwired, a button says "Messages can't be reached right now."
+- **Messages' eligibility reads through `MessagesUpdateEligibility.probe`**, which the app sets
+  from the Messages engine (session evidence, the account key, the `hasSession` mirror). Until
+  then it reads none (absent), and the network path is the real `NWPathMonitor`.
+- **Left for later, with the reason:** the rings turning into a progress line and "New in Plain"
+  moving above the headline at the accessibility sizes (no intro has more than two slides; the
+  words cap at the largest standard size, as Skip does); `isCoveredByOverlay` for toasts and the
+  Page Appearance suggestion (neither starts over an untouched launch search; tips take the
+  launch's one slot); on wide screens the top row stays over the dawn window, as onboarding's
+  does, rather than in ink over the words; when a slide does not fit, the picture goes, then the
+  step scrolls with its buttons pinned, as onboarding's steps do.
+||||||| a61c69fd
+
 ## Messages: test friends on the dev server (2026-12-05, msg-testers lane)
 
 So the owner has someone to talk to on the dev server, there are three test friends, `@plain.ana`,

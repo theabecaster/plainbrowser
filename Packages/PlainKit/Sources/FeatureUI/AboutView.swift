@@ -44,6 +44,17 @@ public struct AboutView: View {
                     .foregroundStyle(.secondary)
             }
             .paperRows()
+
+            // Plain Dev and Debug only: a fresh install is a new user, who never meets the
+            // update intro, so the owner replays it here (docs/decisions.md, "Update intros").
+            if UpdateIntroReplay.isAvailable {
+                Section {
+                    Button("Show Update Intro") { UpdateIntroReplay.request() }
+                        .tint(.primary)
+                        .accessibilityIdentifier("aboutShowUpdateIntro")
+                }
+                .paperRows()
+            }
         }
         .paperSheet()
         .sheetTitle("About")

@@ -78,7 +78,7 @@ public nonisolated enum DefaultBrowserPrompts {
     /// default never sees it.
     public static func showsEmptyTabCard(
         arguments: [String] = ProcessInfo.processInfo.arguments, defaults: UserDefaults = TestIsolation.defaults,
-        introSeenThisLaunch: Bool = IntroGate.wasSeenThisLaunch, entitled: Bool = WebBrowserEntitlement.isPresent
+        introSeenThisLaunch: Bool = IntroGate.wasSeenThisLaunch || UpdateIntroGate.shownThisLaunch, entitled: Bool = WebBrowserEntitlement.isPresent
     ) -> Bool {
         guard isEnabled(arguments: arguments, entitled: entitled), !introSeenThisLaunch,
               !defaults.bool(forKey: cardDismissedKey) else { return false }

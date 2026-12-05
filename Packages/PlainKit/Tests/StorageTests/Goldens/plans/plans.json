@@ -1,0 +1,616 @@
+[
+  {
+    "plan" : [
+      "SCAN closedTab"
+    ],
+    "sql" : "SELECT * FROM \"closedTab\" ORDER BY \"rowID\""
+  },
+  {
+    "plan" : [
+      "SCAN downloadEntry USING INDEX downloadEntry_on_finishedAt"
+    ],
+    "sql" : "SELECT * FROM \"downloadEntry\" ORDER BY \"finishedAt\""
+  },
+  {
+    "plan" : [
+      "SEARCH favicon USING INDEX sqlite_autoindex_favicon_1 (host=?)"
+    ],
+    "sql" : "SELECT * FROM \"favicon\" WHERE \"host\" = ?"
+  },
+  {
+    "plan" : [
+      "SCAN favorite USING INDEX favorite_on_position"
+    ],
+    "sql" : "SELECT * FROM \"favorite\" ORDER BY \"position\""
+  },
+  {
+    "plan" : [
+      "SEARCH favorite USING INDEX sqlite_autoindex_favorite_1 (url=?)"
+    ],
+    "sql" : "SELECT * FROM \"favorite\" WHERE \"url\" = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH historyPlace USING INDEX sqlite_autoindex_historyPlace_1 (url=?)"
+    ],
+    "sql" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = ?"
+  },
+  {
+    "plan" : [
+      "SCAN historyVisit USING INDEX historyVisit_on_visitedAt"
+    ],
+    "sql" : "SELECT * FROM \"historyVisit\" ORDER BY \"visitedAt\" DESC LIMIT 10"
+  },
+  {
+    "plan" : [
+      "SCAN historyVisit USING INDEX historyVisit_on_visitedAt"
+    ],
+    "sql" : "SELECT * FROM \"historyVisit\" ORDER BY \"visitedAt\" DESC LIMIT 3"
+  },
+  {
+    "plan" : [
+      "SCAN historyVisit USING INDEX historyVisit_on_visitedAt"
+    ],
+    "sql" : "SELECT * FROM \"historyVisit\" ORDER BY \"visitedAt\" DESC LIMIT 64"
+  },
+  {
+    "plan" : [
+      "SCAN profile",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT * FROM \"profile\" ORDER BY \"position\""
+  },
+  {
+    "plan" : [
+      "SEARCH readingListItem USING INDEX sqlite_autoindex_readingListItem_1 (url=?)"
+    ],
+    "sql" : "SELECT * FROM \"readingListItem\" WHERE \"url\" = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH tab USING INDEX tab_on_isArchived_archivedAt (isArchived=?)"
+    ],
+    "sql" : "SELECT * FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"archivedAt\" DESC LIMIT 1 OFFSET 1"
+  },
+  {
+    "plan" : [
+      "SEARCH tab USING INDEX tab_on_isArchived_archivedAt (isArchived=?)"
+    ],
+    "sql" : "SELECT * FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"archivedAt\" DESC LIMIT 200 OFFSET 0"
+  },
+  {
+    "plan" : [
+      "SEARCH tab USING INDEX tab_on_isArchived_position (isArchived=?)"
+    ],
+    "sql" : "SELECT * FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"position\""
+  },
+  {
+    "plan" : [
+      "SEARCH tab USING INDEX tab_on_isArchived_archivedAt (isArchived=?)"
+    ],
+    "sql" : "SELECT * FROM \"tab\" WHERE (\"isArchived\" = ?) AND (\"profileID\" = ?) ORDER BY \"archivedAt\" DESC LIMIT 200 OFFSET 0"
+  },
+  {
+    "plan" : [
+      "SCAN tabWindow",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT * FROM \"tabWindow\" ORDER BY \"position\""
+  },
+  {
+    "plan" : [
+      "SCAN readingListItem",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT * FROM readingListItem\nORDER BY readAt IS NOT NULL, readAt DESC, addedAt DESC\nLIMIT ?"
+  },
+  {
+    "plan" : [
+      "SCAN syncDevice",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT * FROM syncDevice WHERE updatedAt >= ? ORDER BY updatedAt DESC"
+  },
+  {
+    "plan" : [
+      "SEARCH historyVisit USING INDEX historyVisit_on_url (url=?)"
+    ],
+    "sql" : "SELECT 1 FROM historyVisit WHERE url = ? AND visitedAt BETWEEN ? AND ? LIMIT 1"
+  },
+  {
+    "plan" : [
+      "SEARCH favorite USING COVERING INDEX favorite_on_position"
+    ],
+    "sql" : "SELECT COALESCE(MAX(position) + 1, 0) FROM favorite"
+  },
+  {
+    "plan" : [
+      "SCAN favorite USING COVERING INDEX favorite_on_position"
+    ],
+    "sql" : "SELECT COUNT(*) FROM \"favorite\""
+  },
+  {
+    "plan" : [
+      "SEARCH favorite USING COVERING INDEX sqlite_autoindex_favorite_1 (url=?)"
+    ],
+    "sql" : "SELECT COUNT(*) FROM \"favorite\" WHERE \"url\" = ?"
+  },
+  {
+    "plan" : [
+      "SCAN readingListItem USING COVERING INDEX readingListItem_on_readAt_addedAt"
+    ],
+    "sql" : "SELECT COUNT(*) FROM \"readingListItem\""
+  },
+  {
+    "plan" : [
+      "SEARCH readingListItem USING COVERING INDEX sqlite_autoindex_readingListItem_1 (url=?)"
+    ],
+    "sql" : "SELECT COUNT(*) FROM \"readingListItem\" WHERE \"url\" = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH tab USING COVERING INDEX tab_on_isArchived_archivedAt (isArchived=?)"
+    ],
+    "sql" : "SELECT COUNT(*) FROM \"tab\" WHERE \"isArchived\" = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH tab USING INDEX tab_on_isArchived_archivedAt (isArchived=?)"
+    ],
+    "sql" : "SELECT COUNT(*) FROM \"tab\" WHERE (\"isArchived\" = ?) AND (\"profileID\" = ?)"
+  },
+  {
+    "plan" : [
+      "SCAN tab USING COVERING INDEX tab_on_isArchived_archivedAt"
+    ],
+    "sql" : "SELECT COUNT(*) FROM \"tab\" WHERE NOT \"isArchived\""
+  },
+  {
+    "plan" : [
+      "SEARCH historyVisit USING INDEX historyVisit_on_url (url=?)"
+    ],
+    "sql" : "SELECT DISTINCT url FROM historyVisit WHERE visitedAt <= ? AND url = ?"
+  },
+  {
+    "plan" : [
+      "SCAN historyVisit USING INDEX historyVisit_on_url"
+    ],
+    "sql" : "SELECT DISTINCT url FROM historyVisit WHERE visitedAt >= ?"
+  },
+  {
+    "plan" : [
+      "SCAN CONSTANT ROW",
+      "SCALAR SUBQUERY 1",
+      "  SEARCH readingListItem USING COVERING INDEX readingListItem_on_readAt_addedAt (readAt=?)"
+    ],
+    "sql" : "SELECT EXISTS (SELECT 1 FROM readingListItem WHERE readAt IS NULL)"
+  },
+  {
+    "plan" : [
+      "SCAN CONSTANT ROW",
+      "SCALAR SUBQUERY 1",
+      "  SEARCH syncExcluded USING COVERING INDEX sqlite_autoindex_syncExcluded_1 (kind=? AND key=?)"
+    ],
+    "sql" : "SELECT EXISTS (SELECT 1 FROM syncExcluded WHERE kind = ? AND key = ?)"
+  },
+  {
+    "plan" : [
+      "SCAN CONSTANT ROW",
+      "SCALAR SUBQUERY 1",
+      "  SEARCH syncHistoryClear USING COVERING INDEX sqlite_autoindex_syncHistoryClear_1 (id=?)"
+    ],
+    "sql" : "SELECT EXISTS (SELECT 1 FROM syncHistoryClear WHERE id = ?)"
+  },
+  {
+    "plan" : [
+      "SEARCH sitePermission USING INDEX sqlite_autoindex_sitePermission_1 (site=? AND permission=?)"
+    ],
+    "sql" : "SELECT allowed FROM sitePermission WHERE site = ? AND permission = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH r USING COVERING INDEX sqlite_autoindex_readingListItem_1 (url=?)",
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)"
+    ],
+    "sql" : "SELECT c.data FROM readingListCopy c\nJOIN readingListItem r ON r.id = c.itemID\nWHERE r.url = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH syncOutbox USING INDEX sqlite_autoindex_syncOutbox_1 (kind=? AND key=?)"
+    ],
+    "sql" : "SELECT changedAt FROM syncOutbox WHERE kind = ? AND key = ?"
+  },
+  {
+    "plan" : [
+      "SCAN historyPlace USING COVERING INDEX historyPlace_on_searchOrder"
+    ],
+    "sql" : "SELECT count(*) FROM historyPlace"
+  },
+  {
+    "plan" : [
+      "SEARCH i USING INDEX sqlite_autoindex_inputHistory_1 (input>? AND input<?)",
+      "SEARCH p USING INDEX sqlite_autoindex_historyPlace_1 (url=?) LEFT-JOIN",
+      "USE TEMP B-TREE FOR GROUP BY",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT i.url, max(i.useCount) AS use, p.title, p.frecency\nFROM inputHistory i\nLEFT JOIN historyPlace p ON p.url = i.url\nWHERE i.input >= ? AND i.input < ?\nGROUP BY i.url\nORDER BY use DESC\nLIMIT ?"
+  },
+  {
+    "plan" : [
+      "SCAN favorite USING COVERING INDEX favorite_on_position"
+    ],
+    "sql" : "SELECT id FROM favorite ORDER BY position"
+  },
+  {
+    "plan" : [
+      "SCAN syncHistoryClear"
+    ],
+    "sql" : "SELECT id FROM syncHistoryClear WHERE toDate < ?"
+  },
+  {
+    "plan" : [
+      "MERGE (UNION)",
+      "  LEFT",
+      "    SCAN tab USING COVERING INDEX sqlite_autoindex_tab_1",
+      "  RIGHT",
+      "    SCAN closedTab",
+      "    USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT id FROM tab UNION SELECT id FROM closedTab"
+  },
+  {
+    "plan" : [
+      "SCAN tab"
+    ],
+    "sql" : "SELECT id FROM tab WHERE NOT isArchived"
+  },
+  {
+    "plan" : [
+      "SCAN tab"
+    ],
+    "sql" : "SELECT id FROM tab WHERE isArchived"
+  },
+  {
+    "plan" : [
+      "SCAN tab"
+    ],
+    "sql" : "SELECT id FROM tab WHERE isArchived\n  AND (archivedAt < ? OR (archivedAt IS NULL AND lastActiveAt < ?))"
+  },
+  {
+    "plan" : [
+      "SCAN tab",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT id FROM tab WHERE isArchived\nORDER BY archivedAt DESC LIMIT -1 OFFSET ?"
+  },
+  {
+    "plan" : [
+      "SCAN tab"
+    ],
+    "sql" : "SELECT id FROM tab WHERE isArchived AND profileID = ?"
+  },
+  {
+    "plan" : [
+      "SCAN profile"
+    ],
+    "sql" : "SELECT id, name FROM profile"
+  },
+  {
+    "plan" : [
+      "SEARCH profile USING INDEX sqlite_autoindex_profile_1 (id=?)"
+    ],
+    "sql" : "SELECT id, name, position FROM profile WHERE id = ?"
+  },
+  {
+    "plan" : [
+      "SCAN favorite USING INDEX favorite_on_position"
+    ],
+    "sql" : "SELECT id, url FROM favorite ORDER BY position"
+  },
+  {
+    "plan" : [
+      "SCAN syncHistoryClear"
+    ],
+    "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+  },
+  {
+    "plan" : [
+      "SEARCH historyVisit USING INDEX historyVisit_on_url (url=?)"
+    ],
+    "sql" : "SELECT id, visitedAt FROM historyVisit WHERE url = ? AND count IS NOT NULL LIMIT 1"
+  },
+  {
+    "plan" : [
+      "SEARCH syncExcluded USING COVERING INDEX sqlite_autoindex_syncExcluded_1 (kind=?)"
+    ],
+    "sql" : "SELECT key FROM syncExcluded WHERE kind = ?"
+  },
+  {
+    "plan" : [
+      "SCAN setting"
+    ],
+    "sql" : "SELECT key, value FROM setting"
+  },
+  {
+    "plan" : [
+      "SEARCH syncRecord USING INDEX sqlite_autoindex_syncRecord_1 (recordName=?)"
+    ],
+    "sql" : "SELECT kind, key FROM syncRecord WHERE recordName = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH syncRecord USING INDEX sqlite_autoindex_syncRecord_1 (recordName=?)"
+    ],
+    "sql" : "SELECT lastHash FROM syncRecord WHERE recordName = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH syncRecord USING INDEX sqlite_autoindex_syncRecord_2 (kind=? AND key=?)"
+    ],
+    "sql" : "SELECT modifiedAt FROM syncRecord WHERE kind = ? AND key = ?"
+  },
+  {
+    "plan" : [
+      "SCAN s VIRTUAL TABLE INDEX 64:M1><",
+      "SEARCH p USING INDEX historyPlace_on_searchOrder (searchOrder=?)"
+    ],
+    "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?\nORDER BY s.rowid LIMIT ?"
+  },
+  {
+    "plan" : [
+      "SCAN s VIRTUAL TABLE INDEX 64:M2><",
+      "SEARCH p USING INDEX historyPlace_on_searchOrder (searchOrder=?)"
+    ],
+    "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?\nORDER BY s.rowid LIMIT ?"
+  },
+  {
+    "plan" : [
+      "SCAN s VIRTUAL TABLE INDEX 64:M1",
+      "SEARCH p USING INDEX historyPlace_on_searchOrder (searchOrder=?)"
+    ],
+    "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE ? ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ?\nORDER BY s.rowid LIMIT ?"
+  },
+  {
+    "plan" : [
+      "SEARCH sitePermission USING INDEX sqlite_autoindex_sitePermission_1 (site=?)"
+    ],
+    "sql" : "SELECT permission, allowed FROM sitePermission WHERE site = ?"
+  },
+  {
+    "plan" : [
+      "SCAN CONSTANT ROW"
+    ],
+    "sql" : "SELECT plain_sync_tracking()"
+  },
+  {
+    "plan" : [
+      "SCAN s VIRTUAL TABLE INDEX 0:M2",
+      "SEARCH r USING INTEGER PRIMARY KEY (rowid=?)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT r.* FROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nWHERE readingListSearch MATCH ?\nORDER BY r.readAt IS NOT NULL, r.readAt DESC, r.addedAt DESC\nLIMIT ?"
+  },
+  {
+    "plan" : [
+      "SCAN s VIRTUAL TABLE INDEX 0:M2",
+      "SEARCH r USING INTEGER PRIMARY KEY (rowid=?)",
+      "SEARCH p USING INDEX sqlite_autoindex_historyPlace_1 (url=?) LEFT-JOIN",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT r.url, r.title, r.readAt IS NULL AS unread, p.frecency\nFROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nLEFT JOIN historyPlace p ON p.url = r.url\nWHERE readingListSearch MATCH ?\nORDER BY unread DESC, r.addedAt DESC\nLIMIT ?"
+  },
+  {
+    "plan" : [
+      "SEARCH syncLoser USING INDEX syncLoser_on_winnerName (winnerName=?)"
+    ],
+    "sql" : "SELECT recordName FROM syncLoser WHERE winnerName = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH syncRecord USING INDEX sqlite_autoindex_syncRecord_2 (kind=? AND key=?)"
+    ],
+    "sql" : "SELECT recordName FROM syncRecord WHERE kind = ? AND key = ?"
+  },
+  {
+    "plan" : [
+      "SCAN syncOutbox"
+    ],
+    "sql" : "SELECT revision, kind, key, changedAt FROM syncOutbox ORDER BY revision LIMIT ?"
+  },
+  {
+    "plan" : [
+      "SEARCH syncOutbox USING INDEX sqlite_autoindex_syncOutbox_1 (kind=? AND key=?)"
+    ],
+    "sql" : "SELECT revision, kind, key, changedAt FROM syncOutbox WHERE kind = ? AND key = ?"
+  },
+  {
+    "plan" : [
+      "SCAN blockingAllowList"
+    ],
+    "sql" : "SELECT site FROM blockingAllowList"
+  },
+  {
+    "plan" : [
+      "SCAN cookieBannersOff"
+    ],
+    "sql" : "SELECT site FROM cookieBannersOff"
+  },
+  {
+    "plan" : [
+      "SCAN sitePageAppearance"
+    ],
+    "sql" : "SELECT site, appearance FROM sitePageAppearance"
+  },
+  {
+    "plan" : [
+      "SEARCH trackerBlock USING COVERING INDEX sqlite_autoindex_trackerBlock_1 (day>?)",
+      "USE TEMP B-TREE FOR GROUP BY",
+      "USE TEMP B-TREE FOR count(DISTINCT)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT site, count(DISTINCT tracker) AS n FROM trackerBlock WHERE day >= ?\nGROUP BY site ORDER BY n DESC, site ASC"
+  },
+  {
+    "plan" : [
+      "SCAN siteContentMode"
+    ],
+    "sql" : "SELECT site, mode FROM siteContentMode"
+  },
+  {
+    "plan" : [
+      "SCAN siteHiddenItems"
+    ],
+    "sql" : "SELECT site, selectors, changed FROM siteHiddenItems"
+  },
+  {
+    "plan" : [
+      "SCAN sitePageZoom"
+    ],
+    "sql" : "SELECT site, zoom FROM sitePageZoom"
+  },
+  {
+    "plan" : [
+      "SEARCH syncRecord USING INDEX sqlite_autoindex_syncRecord_1 (recordName=?)"
+    ],
+    "sql" : "SELECT systemFields FROM syncRecord WHERE recordName = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH syncRecord USING INDEX sqlite_autoindex_syncRecord_1 (recordName=?)"
+    ],
+    "sql" : "SELECT systemFields, lastHash FROM syncRecord WHERE recordName = ?"
+  },
+  {
+    "plan" : [
+      "SCAN tabSearch VIRTUAL TABLE INDEX 0:M2",
+      "SEARCH tab USING INTEGER PRIMARY KEY (rowid=?)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT tab.* FROM tab\nJOIN tabSearch ON tabSearch.rowid = tab.rowid\nWHERE tabSearch MATCH ? AND tab.isArchived\n  AND (? IS NULL OR tab.profileID = ?)\nORDER BY tab.archivedAt DESC\nLIMIT ?"
+  },
+  {
+    "plan" : [
+      "SEARCH historyVisit USING INDEX historyVisit_on_url (url=?)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT title FROM historyVisit\nWHERE url = ? AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1"
+  },
+  {
+    "plan" : [
+      "SEARCH historyVisit USING INDEX historyVisit_on_url (url=?)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT title FROM historyVisit\nWHERE url = ? AND visitedAt >= ? AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1"
+  },
+  {
+    "plan" : [
+      "SEARCH trackerBlock USING COVERING INDEX sqlite_autoindex_trackerBlock_1 (day>?)",
+      "USE TEMP B-TREE FOR GROUP BY",
+      "USE TEMP B-TREE FOR count(DISTINCT)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT tracker, count(DISTINCT site) AS n FROM trackerBlock WHERE day >= ?\nGROUP BY tracker ORDER BY n DESC, tracker ASC"
+  },
+  {
+    "plan" : [
+      "SCAN favorite USING COVERING INDEX sqlite_autoindex_favorite_1"
+    ],
+    "sql" : "SELECT url FROM favorite"
+  },
+  {
+    "plan" : [
+      "SCAN historyPlace"
+    ],
+    "sql" : "SELECT url FROM historyPlace WHERE lastVisitedAt < ?"
+  },
+  {
+    "plan" : [
+      "SCAN historyPlace USING INDEX historyPlace_on_frecency"
+    ],
+    "sql" : "SELECT url FROM historyPlace WHERE lastVisitedAt >= ?\nORDER BY frecency ASC LIMIT ?"
+  },
+  {
+    "plan" : [
+      "SEARCH syncHistoryClear USING INDEX sqlite_autoindex_syncHistoryClear_1 (id=?)"
+    ],
+    "sql" : "SELECT url, fromDate, toDate FROM syncHistoryClear WHERE id = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH historyPlace USING INDEX sqlite_autoindex_historyPlace_1 (url=?)"
+    ],
+    "sql" : "SELECT url, title FROM historyPlace WHERE url IN (?)"
+  },
+  {
+    "plan" : [
+      "SEARCH historyPlace USING INDEX historyPlace_sites (address>? AND address<?)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT url, title, frecency FROM historyPlace INDEXED BY historyPlace_sites\nWHERE address >= ? AND address < ?\n  AND instr(address, '/') = 0 AND instr(address, '?') = 0\nORDER BY frecency DESC\nLIMIT 1"
+  },
+  {
+    "plan" : [
+      "SCAN f",
+      "SEARCH p USING INDEX sqlite_autoindex_historyPlace_1 (url=?) LEFT-JOIN",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT url, title, frecency, position FROM (\n    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,\n           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack\n    FROM favorite f\n    LEFT JOIN historyPlace p ON p.url = f.url\n)\nWHERE ((url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\'))\n   OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0\nORDER BY frecency IS NULL, frecency DESC, position"
+  },
+  {
+    "plan" : [
+      "SCAN f",
+      "SEARCH p USING INDEX sqlite_autoindex_historyPlace_1 (url=?) LEFT-JOIN",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT url, title, frecency, position FROM (\n    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,\n           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack\n    FROM favorite f\n    LEFT JOIN historyPlace p ON p.url = f.url\n)\nWHERE (haystack LIKE ? ESCAPE '\\')\n   OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0\nORDER BY frecency IS NULL, frecency DESC, position"
+  },
+  {
+    "plan" : [
+      "SCAN tab",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT url, title, profileID, lastActiveAt FROM tab\nWHERE NOT isArchived AND url IS NOT NULL AND lastActiveAt >= ? ORDER BY lastActiveAt DESC LIMIT ?"
+  },
+  {
+    "plan" : [
+      "SEARCH v USING INDEX historyVisit_on_url (url=?)",
+      "LIST SUBQUERY 1",
+      "  SCAN s VIRTUAL TABLE INDEX 0:M2",
+      "  SEARCH p USING INDEX historyPlace_on_searchOrder (searchOrder=?)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT v.* FROM historyVisit v\nWHERE v.url IN (\n    SELECT p.url FROM historyRanked s\n    JOIN historyPlace p ON p.searchOrder = s.rowid\n    WHERE historyRanked MATCH ?\n)\nORDER BY v.visitedAt DESC\nLIMIT ?"
+  },
+  {
+    "plan" : [
+      "SEARCH setting USING INDEX sqlite_autoindex_setting_1 (key=?)"
+    ],
+    "sql" : "SELECT value FROM setting WHERE key = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH syncState USING INDEX sqlite_autoindex_syncState_1 (key=?)"
+    ],
+    "sql" : "SELECT value FROM syncState WHERE key = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH historyVisit USING INDEX historyVisit_on_url (url=?)"
+    ],
+    "sql" : "SELECT visitedAt FROM historyVisit WHERE url = ?"
+  },
+  {
+    "plan" : [
+      "SEARCH historyVisit USING INDEX historyVisit_on_url (url=?)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT visitedAt, kind FROM historyVisit\nWHERE url = ? AND visitedAt >= ? ORDER BY visitedAt DESC LIMIT ?"
+  },
+  {
+    "plan" : [
+      "SEARCH historyVisit USING INDEX historyVisit_on_url (url=?)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = ? ORDER BY visitedAt"
+  }
+]

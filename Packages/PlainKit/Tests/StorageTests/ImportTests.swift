@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -189,15 +189,18 @@ import Testing
         #expect(try await database.searchHistory("tide").isEmpty)
     }
 
-    @Test func migrationAddsTheCountToAnExistingHistory() throws {
-        let queue = try DatabaseQueue()
-        try AppDatabase.migrator.migrate(queue, upTo: "v15.closedSplitFocus")
-        try queue.write { db in
+    @Test func migrationAddsTheCountToAnExistingHistory() async throws {
+        let migration = try SteppedMigration(upTo: "v15.closedSplitFocus")
+        try await migration.writer.write { db in
             try db.execute(sql: "INSERT INTO historyVisit (url, title, visitedAt, kind) VALUES ('https://a.example/', 'A', '2026-11-01 10:00:00.000', 0)")
         }
-        try AppDatabase.migrator.migrate(queue)
-        let count = try queue.read { db in try Row.fetchOne(db, sql: "SELECT count FROM historyVisit")! }
-        #expect(count["count"] as Int? == nil, "a visit recorded before stands for one")
+        try migration.finish()
+        let (visits, counted) = try await migration.writer.read { db in
+            (try Int.fetchOne(db, sql: "SELECT count(*) FROM historyVisit") ?? 0,
+             try Int.fetchOne(db, sql: "SELECT count(*) FROM historyVisit WHERE count IS NOT NULL") ?? 0)
+        }
+        #expect(visits == 1)
+        #expect(counted == 0, "a visit recorded before stands for one")
     }
 
     /// SQLite narrows the favorites before the exact match, and never drops one the exact match

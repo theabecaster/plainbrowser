@@ -1,10 +1,8 @@
 import Foundation
-import GRDB
+import PlainSQLite
 
 /// A cached site icon, keyed by host.
-public struct Favicon: Hashable, Sendable, Codable, FetchableRecord, PersistableRecord {
-    public static let databaseTableName = Schema.favicon
-
+public struct Favicon: Hashable, Sendable, Codable {
     /// Lowercased host, for example `www.apple.com`.
     public var host: String
     /// Encoded image bytes as fetched. Decoding happens off-main in the UI layer.
@@ -42,7 +40,7 @@ extension AppDatabase {
     /// Drops icons not refreshed since `date`.
     public func removeFavicons(updatedBefore date: Date) async throws {
         try await writer.write { db in
-            _ = try Favicon.filter(Column("updatedAt") < date).deleteAll(db)
+            try db.execute(sql: "DELETE FROM \"\(Schema.favicon)\" WHERE \"updatedAt\" < ?", arguments: [date])
         }
     }
 
@@ -50,7 +48,7 @@ extension AppDatabase {
     /// clear made at the same time).
     public func clearFavicons() async throws {
         try await writer.write { db in
-            _ = try Favicon.deleteAll(db)
+            try db.execute(sql: "DELETE FROM \"\(Schema.favicon)\"")
         }
         await maintenance.scheduleCompaction()
     }

@@ -1,13 +1,11 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 
 /// A page saved to read later (docs/research/bookmarks.md). Unread until it is opened from the
 /// reading list. Its reader copy, when the page had an article, is stored apart
 /// (`AppDatabase.savedCopy(for:)`), so lists never read it.
-public struct ReadingListItem: Hashable, Sendable, Codable, Identifiable, FetchableRecord, MutablePersistableRecord {
-    public static let databaseTableName = Schema.readingListItem
-
+public struct ReadingListItem: Hashable, Sendable, Codable, Identifiable {
     public var id: Int64?
     public var url: URL
     /// The URL as people type it, for the full-text index (`HistoryPlace.searchableAddress`).
@@ -29,10 +27,6 @@ public struct ReadingListItem: Hashable, Sendable, Codable, Identifiable, Fetcha
     /// Minutes to read the saved copy (at least 1), or nil without one.
     public var readingMinutes: Int? {
         copyLength.map { max(1, Int((Double($0) / Double(FixedChoices.readingCharactersPerMinute)).rounded())) }
-    }
-
-    public mutating func didInsert(_ inserted: InsertionSuccess) {
-        id = inserted.rowID
     }
 }
 
@@ -68,7 +62,7 @@ extension AppDatabase {
         let compressed = try await Self.compress(page.copy)
         return try await writer.write { db in
             let title = page.title?.trimmingCharacters(in: .whitespacesAndNewlines)
-            var item = try ReadingListItem.filter(Column("url") == page.url).fetchOne(db)
+            var item = try Self.readingListItem(url: page.url, in: db)
                 ?? ReadingListItem(
                     id: nil, url: page.url, address: HistoryPlace.searchableAddress(page.url), title: nil,
                     siteName: nil, excerpt: nil, addedAt: date, readAt: nil, copyLength: nil
@@ -93,16 +87,27 @@ extension AppDatabase {
     /// The reading list item for exactly `url`, or nil when the page is not saved.
     public func readingListItem(for url: URL) async throws -> ReadingListItem? {
         try await writer.read { db in
-            try ReadingListItem.filter(Column("url") == url).fetchOne(db)
+            try Self.readingListItem(url: url, in: db)
         }
+    }
+
+    /// The item for exactly `url`: the query builder's SQL, with the record's column list in
+    /// place of `*`.
+    static func readingListItem(url: some DatabaseValueConvertible, in db: Database) throws -> ReadingListItem? {
+        try ReadingListItem.fetchOne(
+            db,
+            sql: "SELECT \(ReadingListItem.table.projection) FROM \"\(Schema.readingListItem)\" WHERE \"url\" = ?",
+            arguments: [url])
     }
 
     /// Whether `url` is a favorite and whether it is in the reading list, in one read (the page
     /// menu asks both as it opens).
     public func marks(for url: URL) async throws -> (isFavorite: Bool, isSaved: Bool) {
         try await writer.read { db in
-            let favorite = try Favorite.filter(Column("url") == url).fetchCount(db) > 0
-            let saved = try ReadingListItem.filter(Column("url") == url).fetchCount(db) > 0
+            let favorite = try Int.fetchOne(
+                db, sql: "SELECT COUNT(*) FROM \"\(Schema.favorite)\" WHERE \"url\" = ?", arguments: [url]) ?? 0 > 0
+            let saved = try Int.fetchOne(
+                db, sql: "SELECT COUNT(*) FROM \"\(Schema.readingListItem)\" WHERE \"url\" = ?", arguments: [url]) ?? 0 > 0
             return (favorite, saved)
         }
     }
@@ -117,7 +122,7 @@ extension AppDatabase {
                 try ReadingListItem.fetchAll(
                     db,
                     sql: """
-                    SELECT * FROM \(Schema.readingListItem)
+                    SELECT \(ReadingListItem.table.projection) FROM \(Schema.readingListItem)
                     ORDER BY readAt IS NOT NULL, readAt DESC, addedAt DESC
                     LIMIT ?
                     """,
@@ -130,7 +135,7 @@ extension AppDatabase {
             try ReadingListItem.fetchAll(
                 db,
                 sql: """
-                SELECT r.* FROM \(Schema.readingListSearch) s
+                SELECT \(ReadingListItem.table.projection(alias: "r")) FROM \(Schema.readingListSearch) s
                 JOIN \(Schema.readingListItem) r ON r.id = s.rowid
                 WHERE \(Schema.readingListSearch) MATCH ?
                 ORDER BY r.readAt IS NOT NULL, r.readAt DESC, r.addedAt DESC
@@ -153,15 +158,22 @@ extension AppDatabase {
     /// Marks the item read (`at` a date) or unread (nil).
     public func setReadingListItemRead(id: Int64, at date: Date?) async throws {
         try await writer.write { db in
-            _ = try ReadingListItem.filter(key: id).updateAll(db, Column("readAt").set(to: date))
+            // A nil date is a literal NULL in the text, as the query builder wrote it.
+            let table = "\"\(Schema.readingListItem)\""
+            if let date {
+                try db.execute(sql: "UPDATE \(table) SET \"readAt\" = ? WHERE \"id\" = ?", arguments: [date, id])
+            } else {
+                try db.execute(sql: "UPDATE \(table) SET \"readAt\" = NULL WHERE \"id\" = ?", arguments: [id])
+            }
         }
     }
 
     /// Marks the page at `url` read, if it is saved and unread.
     public func markReadingListRead(url: URL, at date: Date = Date()) async throws {
         try await writer.write { db in
-            _ = try ReadingListItem.filter(Column("url") == url && Column("readAt") == nil)
-                .updateAll(db, Column("readAt").set(to: date))
+            try db.execute(
+                sql: "UPDATE \"\(Schema.readingListItem)\" SET \"readAt\" = ? WHERE (\"url\" = ?) AND (\"readAt\" IS NULL)",
+                arguments: [date, url])
         }
     }
 
@@ -175,7 +187,7 @@ extension AppDatabase {
     /// Removes the page at `url` from the reading list, with its copy.
     public func removeFromReadingList(url: URL) async throws {
         try await writer.write { db in
-            _ = try ReadingListItem.filter(Column("url") == url).deleteAll(db)
+            try db.execute(sql: "DELETE FROM \"\(Schema.readingListItem)\" WHERE \"url\" = ?", arguments: [url])
         }
     }
 
@@ -223,10 +235,12 @@ extension AppDatabase {
             LIMIT ?
             """)
         return try Row.fetchAll(statement, arguments: [pattern, limit]).compactMap { row in
-            guard let url = URL(string: row["url"]) else { return nil }
-            return PageCandidate(
-                url: url, title: row["title"], frecency: row["frecency"], isFavorite: false, isSaved: row["unread"]
-            )
+            // By index: url, title, unread, frecency.
+            guard let url = URL(string: row[0] as String) else { return nil }
+            let title: String? = row[1]
+            let unread: Bool = row[2]
+            let frecency: Double? = row[3]
+            return PageCandidate(url: url, title: title, frecency: frecency, isFavorite: false, isSaved: unread)
         }
     }
 }

@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -115,14 +115,14 @@ import Testing
     @Test func migrationAddsTheReadingListToAnExistingDatabase() throws {
         // A database as v0.1 left it (every migration before the reading list), with a favorite
         // and a visit in it.
-        let queue = try DatabaseQueue()
+        let queue = try InMemoryDatabase()
         try AppDatabase.migrator.migrate(queue, upTo: "v8.cookieBannersOff")
-        try queue.write { db in
+        try queue.bootstrapWrite { db in
             try db.execute(sql: "INSERT INTO favorite (url, title, position) VALUES ('https://a.example/', 'A', 0)")
             try db.execute(sql: "INSERT INTO historyVisit (url, title, visitedAt, kind) VALUES ('https://a.example/', 'A', '2026-11-01 10:00:00.000', 0)")
         }
         try AppDatabase.migrator.migrate(queue)
-        let (tables, favorites, visits) = try queue.read { db in
+        let (tables, favorites, visits) = try queue.bootstrapRead { db in
             (
                 try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE name LIKE 'readingList%'"),
                 try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM favorite"),
@@ -132,5 +132,18 @@ import Testing
         #expect(Set(["readingListItem", "readingListCopy", "readingListSearch"]).isSubset(of: Set(tables)))
         #expect(favorites == 1, "favorites are kept")
         #expect(visits == 1, "history is kept")
+    }
+
+    /// The SQL gate's projection rule for the list's search, whose record table is joined under
+    /// an alias (`SELECT r.* FROM readingListSearch s JOIN readingListItem r`): only that
+    /// record's columns under that alias pass.
+    @Test func theSearchProjectionIsTheJoinedRecordsColumns() {
+        let rest = " FROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nWHERE readingListSearch MATCH ?\nLIMIT ?"
+        let s0 = "SELECT r.*" + rest
+        #expect(SQLGate.projectionChange(s0, "SELECT " + ReadingListItem.table.projection(alias: "r") + rest) != nil)
+        #expect(SQLGate.projectionChange(s0, "SELECT " + ReadingListItem.table.projection(alias: "s") + rest) == nil)
+        #expect(SQLGate.projectionChange(s0, "SELECT " + ReadingListItem.table.projection + rest) == nil)
+        #expect(SQLGate.projectionChange(s0, "SELECT " + Favorite.table.projection(alias: "r") + rest) == nil)
+        #expect(SQLGate.projectionChange("SELECT s.*" + rest, "SELECT " + ReadingListItem.table.projection(alias: "s") + rest) == nil)
     }
 }

@@ -1,0 +1,2027 @@
+{
+  "scenario" : "Tabs",
+  "steps" : [
+    {
+      "call" : "loadTabSession() empty",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\" FROM \"tabWindow\" ORDER BY \"position\""
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "SELECT \"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"position\""
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 4,
+          "sql" : "SELECT \"id\", \"name\", \"position\" FROM \"profile\" ORDER BY \"position\""
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 5,
+          "sql" : "SELECT \"rowID\", \"batchID\", \"tabPosition\", \"closedAt\", \"id\", \"windowID\", \"windowIndex\", \"previousTabID\", \"pane\", \"wasFocused\", \"splitID\", \"splitSide\", \"splitFocused\", \"url\", \"title\", \"openerID\", \"isPinned\", \"createdAt\", \"lastActiveAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"closedTab\" ORDER BY \"rowID\""
+        }
+      ]
+    },
+    {
+      "call" : "save first session",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303031"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74312e6578616d706c652f706167653f6e3d31"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "4f6e65"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30312e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30312e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\""
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303032"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74322e6578616d706c652f706167653f6e3d32"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 2
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30322e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303031"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30322e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 5,
+          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\""
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303033"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74332e6578616d706c652f706167653f6e3d33"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "5468726565"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30332e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30332e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 9,
+          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\""
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303034"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74342e6578616d706c652f706167653f6e3d34"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "466f757220f09f8d95"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 3
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30342e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30342e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "74342e6a7067"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 7
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 13,
+          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\""
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303035"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74352e6578616d706c652f706167653f6e3d35"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "576f726b20746162"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30352e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313031"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30352e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030323030"
+              }
+            }
+          ],
+          "index" : 17,
+          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\""
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030323030"
+              }
+            }
+          ],
+          "index" : 21,
+          "sql" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN (?, ?)"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "506572736f6e616c"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            }
+          ],
+          "index" : 22,
+          "sql" : "INSERT INTO profile (id, name, position) VALUES (?, ?, ?)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030323030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "576f726b"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            }
+          ],
+          "index" : 24,
+          "sql" : "INSERT INTO profile (id, name, position) VALUES (?, ?, ?)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 26,
+          "sql" : "DELETE FROM \"tabWindow\""
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d3030303030303030303030312c30303030303030302d303030302d343030302d383030302d303030303030303030303032"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "5b7b22666f6375736564223a312c226964223a2230303030303030302d303030302d343030302d383030302d303030303030303030333030222c2274616273223a5b2230303030303030302d303030302d343030302d383030302d303030303030303030303031222c2230303030303030302d303030302d343030302d383030302d303030303030303030303032225d7d5d"
+              }
+            }
+          ],
+          "index" : 27,
+          "sql" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES (?,?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313031"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : ""
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030323030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : ""
+              }
+            }
+          ],
+          "index" : 28,
+          "sql" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES (?,?,?,?,?,?)"
+        }
+      ]
+    },
+    {
+      "call" : "loadTabSession()",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\" FROM \"tabWindow\" ORDER BY \"position\""
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "SELECT \"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"position\""
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 4,
+          "sql" : "SELECT \"id\", \"name\", \"position\" FROM \"profile\" ORDER BY \"position\""
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 5,
+          "sql" : "SELECT \"rowID\", \"batchID\", \"tabPosition\", \"closedAt\", \"id\", \"windowID\", \"windowIndex\", \"previousTabID\", \"pane\", \"wasFocused\", \"splitID\", \"splitSide\", \"splitFocused\", \"url\", \"title\", \"openerID\", \"isPinned\", \"createdAt\", \"lastActiveAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"closedTab\" ORDER BY \"rowID\""
+        }
+      ]
+    },
+    {
+      "call" : "save title, active date and order change",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303031"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74312e6578616d706c652f706167653f6e3d31"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "4f6e652072656e616d6564"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 2
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30383a32302e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30312e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\""
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303032"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74322e6578616d706c652f706167653f6e3d32"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30322e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303031"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30322e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 6,
+          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\""
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 11,
+          "sql" : "DELETE FROM \"tabWindow\""
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d3030303030303030303030312c30303030303030302d303030302d343030302d383030302d303030303030303030303032"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "5b7b22666f6375736564223a312c226964223a2230303030303030302d303030302d343030302d383030302d303030303030303030333030222c2274616273223a5b2230303030303030302d303030302d343030302d383030302d303030303030303030303031222c2230303030303030302d303030302d343030302d383030302d303030303030303030303032225d7d5d"
+              }
+            }
+          ],
+          "index" : 12,
+          "sql" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES (?,?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313031"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : ""
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030323030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : ""
+              }
+            }
+          ],
+          "index" : 13,
+          "sql" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES (?,?,?,?,?,?)"
+        }
+      ]
+    },
+    {
+      "call" : "save without t4",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303034"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "DELETE FROM tab WHERE isArchived = ? AND id IN (?)"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 5,
+          "sql" : "DELETE FROM \"tabWindow\""
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d3030303030303030303030312c30303030303030302d303030302d343030302d383030302d303030303030303030303032"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "5b7b22666f6375736564223a312c226964223a2230303030303030302d303030302d343030302d383030302d303030303030303030333030222c2274616273223a5b2230303030303030302d303030302d343030302d383030302d303030303030303030303031222c2230303030303030302d303030302d343030302d383030302d303030303030303030303032225d7d5d"
+              }
+            }
+          ],
+          "index" : 6,
+          "sql" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES (?,?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313031"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : ""
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030323030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : ""
+              }
+            }
+          ],
+          "index" : 7,
+          "sql" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES (?,?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 8,
+          "sql" : "SELECT id FROM tab UNION SELECT id FROM closedTab"
+        }
+      ]
+    },
+    {
+      "call" : "archive t6, t7, t8",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303036"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74362e6578616d706c652f706167653f6e3d36"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "536978"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30362e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a31363a34302e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30362e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\""
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303037"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74372e6578616d706c652f706167653f6e3d37"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "536576656e2072656369706573"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30372e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a31363a34302e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30372e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 5,
+          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\""
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1000
+              }
+            }
+          ],
+          "index" : 9,
+          "sql" : "SELECT id FROM tab WHERE isArchived\nORDER BY archivedAt DESC LIMIT -1 OFFSET ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303038"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74382e6578616d706c652f706167653f6e3d38"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "576f726b206172636869766564"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30382e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a33333a32302e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30382e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030323030"
+              }
+            }
+          ],
+          "index" : 10,
+          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\""
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1000
+              }
+            }
+          ],
+          "index" : 14,
+          "sql" : "SELECT id FROM tab WHERE isArchived\nORDER BY archivedAt DESC LIMIT -1 OFFSET ?"
+        }
+      ]
+    },
+    {
+      "call" : "archivedTabs()",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"archivedAt\" DESC LIMIT 200 OFFSET 0"
+        }
+      ]
+    },
+    {
+      "call" : "archivedTabs(work)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030323030"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"tab\" WHERE (\"isArchived\" = ?) AND (\"profileID\" = ?) ORDER BY \"archivedAt\" DESC LIMIT 200 OFFSET 0"
+        }
+      ]
+    },
+    {
+      "call" : "archivedTabs(limit 1, offset 1)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"archivedAt\" DESC LIMIT 1 OFFSET 1"
+        }
+      ]
+    },
+    {
+      "call" : "archivedTabCount()",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT COUNT(*) FROM \"tab\" WHERE \"isArchived\" = ?"
+        }
+      ]
+    },
+    {
+      "call" : "archivedTabCount(personal)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT COUNT(*) FROM \"tab\" WHERE (\"isArchived\" = ?) AND (\"profileID\" = ?)"
+        }
+      ]
+    },
+    {
+      "call" : "searchArchivedTabs(recipes)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "2272656369706573222a"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 200
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"tab\".\"id\", \"tab\".\"url\", \"tab\".\"title\", \"tab\".\"position\", \"tab\".\"lastActiveAt\", \"tab\".\"isArchived\", \"tab\".\"archivedAt\", \"tab\".\"windowID\", \"tab\".\"openerID\", \"tab\".\"isPinned\", \"tab\".\"createdAt\", \"tab\".\"thumbnailFile\", \"tab\".\"thumbnailRevision\", \"tab\".\"profileID\" FROM tab\nJOIN tabSearch ON tabSearch.rowid = tab.rowid\nWHERE tabSearch MATCH ? AND tab.isArchived\n  AND (? IS NULL OR tab.profileID = ?)\nORDER BY tab.archivedAt DESC\nLIMIT ?"
+        }
+      ]
+    },
+    {
+      "call" : "searchArchivedTabs(t7.ex)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "2274372e6578222a"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 200
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"tab\".\"id\", \"tab\".\"url\", \"tab\".\"title\", \"tab\".\"position\", \"tab\".\"lastActiveAt\", \"tab\".\"isArchived\", \"tab\".\"archivedAt\", \"tab\".\"windowID\", \"tab\".\"openerID\", \"tab\".\"isPinned\", \"tab\".\"createdAt\", \"tab\".\"thumbnailFile\", \"tab\".\"thumbnailRevision\", \"tab\".\"profileID\" FROM tab\nJOIN tabSearch ON tabSearch.rowid = tab.rowid\nWHERE tabSearch MATCH ? AND tab.isArchived\n  AND (? IS NULL OR tab.profileID = ?)\nORDER BY tab.archivedAt DESC\nLIMIT ?"
+        }
+      ]
+    },
+    {
+      "call" : "searchArchivedTabs(\"quoted\" work)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "222222776f726b222a"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030323030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030323030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 200
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"tab\".\"id\", \"tab\".\"url\", \"tab\".\"title\", \"tab\".\"position\", \"tab\".\"lastActiveAt\", \"tab\".\"isArchived\", \"tab\".\"archivedAt\", \"tab\".\"windowID\", \"tab\".\"openerID\", \"tab\".\"isPinned\", \"tab\".\"createdAt\", \"tab\".\"thumbnailFile\", \"tab\".\"thumbnailRevision\", \"tab\".\"profileID\" FROM tab\nJOIN tabSearch ON tabSearch.rowid = tab.rowid\nWHERE tabSearch MATCH ? AND tab.isArchived\n  AND (? IS NULL OR tab.profileID = ?)\nORDER BY tab.archivedAt DESC\nLIMIT ?"
+        }
+      ]
+    },
+    {
+      "call" : "searchArchivedTabs(empty)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"archivedAt\" DESC LIMIT 200 OFFSET 0"
+        }
+      ]
+    },
+    {
+      "call" : "unarchive t6",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303036"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "DELETE FROM tab WHERE isArchived = ? AND id IN (?)"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 5,
+          "sql" : "SELECT id FROM tab UNION SELECT id FROM closedTab"
+        }
+      ]
+    },
+    {
+      "call" : "pruneArchive(before 1500)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a32353a30302e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a32353a30302e303030"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "SELECT id FROM tab WHERE isArchived\n  AND (archivedAt < ? OR (archivedAt IS NULL AND lastActiveAt < ?))"
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303037"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "DELETE FROM tab WHERE isArchived = ? AND id IN (?)"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 6,
+          "sql" : "SELECT id FROM tab UNION SELECT id FROM closedTab"
+        }
+      ]
+    },
+    {
+      "call" : "deleteProfile(work)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030323030"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "SELECT id FROM tab WHERE isArchived AND profileID = ?"
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303038"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "DELETE FROM tab WHERE isArchived = ? AND id IN (?)"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 6,
+          "sql" : "SELECT id FROM tab UNION SELECT id FROM closedTab"
+        }
+      ]
+    },
+    {
+      "call" : "archive t6 again; deleteArchived([t6])",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303036"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74362e6578616d706c652f706167653f6e3d36"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "536978"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30362e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a35303a30302e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30362e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\""
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1000
+              }
+            }
+          ],
+          "index" : 5,
+          "sql" : "SELECT id FROM tab WHERE isArchived\nORDER BY archivedAt DESC LIMIT -1 OFFSET ?"
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303036"
+              }
+            }
+          ],
+          "index" : 6,
+          "sql" : "DELETE FROM tab WHERE isArchived = ? AND id IN (?)"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 10,
+          "sql" : "SELECT id FROM tab UNION SELECT id FROM closedTab"
+        }
+      ]
+    },
+    {
+      "call" : "archive t6; deleteArchived(nil)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303036"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74362e6578616d706c652f706167653f6e3d36"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "536978"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30362e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a35303a30302e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30362e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\""
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1000
+              }
+            }
+          ],
+          "index" : 5,
+          "sql" : "SELECT id FROM tab WHERE isArchived\nORDER BY archivedAt DESC LIMIT -1 OFFSET ?"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 6,
+          "sql" : "SELECT id FROM tab WHERE isArchived"
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303036"
+              }
+            }
+          ],
+          "index" : 7,
+          "sql" : "DELETE FROM tab WHERE isArchived = ? AND id IN (?)"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 11,
+          "sql" : "SELECT id FROM tab UNION SELECT id FROM closedTab"
+        }
+      ]
+    },
+    {
+      "call" : "referencedTabIDs()",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT id FROM tab UNION SELECT id FROM closedTab"
+        }
+      ]
+    },
+    {
+      "call" : "removeOrphanedTabStates(cutoff)",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT id FROM tab UNION SELECT id FROM closedTab"
+        }
+      ]
+    },
+    {
+      "call" : "save without t2, t3 and the work profile",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303031"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f74312e6578616d706c652f706167653f6e3d31"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "4f6e652072656e616d6564"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30383a32302e303030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30312e303030"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\""
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303032"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303033"
+              }
+            }
+          ],
+          "index" : 6,
+          "sql" : "DELETE FROM tab WHERE isArchived = ? AND id IN (?,?)"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            }
+          ],
+          "index" : 13,
+          "sql" : "DELETE FROM \"profile\" WHERE \"id\" <> ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "506572736f6e616c"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            }
+          ],
+          "index" : 15,
+          "sql" : "INSERT INTO profile (id, name, position) VALUES (?, ?, ?)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 16,
+          "sql" : "DELETE FROM \"tabWindow\""
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313030"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030303031"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : ""
+              }
+            }
+          ],
+          "index" : 17,
+          "sql" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES (?,?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030313031"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 1
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : ""
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030323030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : ""
+              }
+            }
+          ],
+          "index" : 18,
+          "sql" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES (?,?,?,?,?,?)"
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 19,
+          "sql" : "SELECT id FROM tab UNION SELECT id FROM closedTab"
+        }
+      ]
+    },
+    {
+      "call" : "loadTabSession() last",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\" FROM \"tabWindow\" ORDER BY \"position\""
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "SELECT \"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"position\""
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 4,
+          "sql" : "SELECT \"id\", \"name\", \"position\" FROM \"profile\" ORDER BY \"position\""
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 5,
+          "sql" : "SELECT \"rowID\", \"batchID\", \"tabPosition\", \"closedAt\", \"id\", \"windowID\", \"windowIndex\", \"previousTabID\", \"pane\", \"wasFocused\", \"splitID\", \"splitSide\", \"splitFocused\", \"url\", \"title\", \"openerID\", \"isPinned\", \"createdAt\", \"lastActiveAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"closedTab\" ORDER BY \"rowID\""
+        }
+      ]
+    }
+  ]
+}

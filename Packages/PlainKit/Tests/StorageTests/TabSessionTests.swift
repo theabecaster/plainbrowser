@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Synchronization
 import Testing
@@ -362,10 +362,10 @@ import Testing
     // MARK: Migration
 
     @Test func tabsSavedBeforeWindowsLoadIntoTheFirstWindowInOrder() throws {
-        let queue = try DatabaseQueue()
+        let queue = try InMemoryDatabase()
         try AppDatabase.migrator.migrate(queue, upTo: "v3.siteIndex")
         let ids = [UUID(), UUID()]
-        try queue.write { db in
+        try queue.bootstrapWrite { db in
             for (position, id) in ids.enumerated().reversed() {
                 try db.execute(
                     sql: "INSERT INTO tab (id, url, title, position, lastActiveAt, isArchived) VALUES (?, ?, ?, ?, ?, 0)",
@@ -374,7 +374,7 @@ import Testing
             }
         }
         try AppDatabase.migrator.migrate(queue)
-        let session = try queue.read { db in try AppDatabase.readTabSession(db) }
+        let session = try queue.bootstrapRead { db in try AppDatabase.readTabSession(db) }
         #expect(session.windows.isEmpty)
         let store = TabStore(session: session)
         #expect(store.windows[0].tabIDs == ids)

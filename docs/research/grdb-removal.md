@@ -1,5 +1,8 @@
 # Replacing GRDB with Plain's own SQLite layer: plan
 
+Status: done. Step 3 removed GRDB on 2026-12-04 (`own-sqlite-s3`); see docs/decisions.md, "PlainSQLite
+replaces GRDB". The text below is the record as written.
+
 Status: plan only, revision 4 (2026-12-03), against `dev` at `b428c630` (after the iCloud sync
 merge). Nothing is built. GRDB 7.12.0 (`92a554cd`) is the reference. Sources: three code audits
 (GRDB's source, Plain's call sites, `Sync.swift`), a platform/perf probe, and three Codex review rounds.

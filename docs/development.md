@@ -16,6 +16,11 @@ Xcode 27.2+, XcodeGen (`brew install xcodegen`) and `jq`. Every script runs from
 
 Package tests alone: `cd Packages/PlainKit && swift test`.
 
+PlainSQLite's concurrency stress suite scales with `PLAIN_STRESS_SCALE` (default 1), and runs under
+the sanitizers: `PLAIN_STRESS_SCALE=20 swift test --filter FuzzStressTests`,
+`swift test --sanitize=thread --filter FuzzStressTests`. The perf tests in
+`PlainSQLiteTests/Benchmarks.swift` run with the rest.
+
 ## Test isolation
 
 Tests on the owner's device are isolated. Every UI, perf and capture launch goes through `XCUIApplication.isolated()`, which adds `-PlainInMemoryStore` (or a test adds `-PlainTestStore`), and the app honors these in Debug and Release (`TestIsolation` in BrowserCore). An isolated run uses a temporary database, tab state, thumbnails, downloads and TipKit store, a separate defaults suite, its own website data store (never the default one, so the owner's cookies and logins are never read or changed) and a private pasteboard. It never changes the Home Screen icon or adds to Photos. Browse for Me's hidden pages (results and sources) always load in a non-persistent store made for each run, in tests and in real use, so they never touch the tabs' store; UI tests run them scripted (`-PlainTestSummaries`: no network, a scripted model) and the engine tests read saved pages from a local server. Apple Intelligence's availability is fixed in isolated runs too: an ineligible phone, or the states listed by the Debug `-PlainAIAvailability off,available` (one per check, the last kept; `OnDeviceAI` in ShellUI). Only WebKit's compiled blocking lists stay shared: a cache built from the bundled lists, with no user data.
@@ -344,7 +349,7 @@ Xcode Cloud builds for TestFlight when this Mac is busy. It uses only the 25 com
 
 - `scripts/testflight.sh <notes> --cloud` builds on Xcode Cloud. `--auto` does so only when this Mac is busy: two or more `xcodebuild` processes, or a 1-minute load above 1.5 × the core count. `--auto` builds locally when the Mac is free, when Xcode Cloud is not set up, when the checkout is not the pushed head of its branch, or when Xcode Cloud can't start (for example, the budget guard says no). Without either flag, nothing changes.
 - Xcode Cloud archives and uploads the build itself, for internal testing only. So a cloud build goes to `TESTFLIGHT_INTERNAL_GROUP_ID` (it must be an internal group), never to an external one. The script waits for the run and stops unless Apple reports that it built this `HEAD`. Then it tags `tf/<build>`, sets the notes, and adds the build to the group: Xcode Cloud builds never join a group by themselves, even one set to all builds.
-- Xcode Cloud builds the branch head on GitHub, so push first. `ci_scripts/ci_post_clone.sh` generates the project there: it installs XcodeGen, writes `DEVELOPMENT_TEAM = $CI_TEAM_ID`, sets `CURRENT_PROJECT_VERSION`, and copies PlainKit's package pins into the project, because Xcode Cloud does not resolve packages itself.
+- Xcode Cloud builds the branch head on GitHub, so push first. `ci_scripts/ci_post_clone.sh` generates the project there: it installs XcodeGen, writes `DEVELOPMENT_TEAM = $CI_TEAM_ID`, and sets `CURRENT_PROJECT_VERSION`. Plain has no remote packages, so there are no package pins to copy.
 - **Build numbers.** Xcode Cloud replaces `CFBundleVersion` with its own counter (1, 2, 3...) on every build it uploads, whatever the project says. Local builds use `yyMMddHHmm`, so cloud builds sort below them in TestFlight. App Store Connect accepts this for iOS (each version and build pair only has to be unique). To keep them in order, set Xcode Cloud > Settings > Build Number > Next Build Number in App Store Connect above the latest local build; the API can't set it.
 - The workflow `TestFlight` starts only by hand: no branch, pull request, tag or schedule trigger. It has one Archive action (any iOS device, scheme Plain, Release, internal-only TestFlight upload), no tests, and a clean build.
 

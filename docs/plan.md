@@ -58,13 +58,12 @@ Other budgets, not yet in the gate:
 | Leaf screens | SwiftUI via `UIHostingController`: settings, history, bookmarks, menus | Low-frequency screens, faster to build. |
 | Animation | One spring vocabulary through `UIView.animate(SwiftUI.Animation)` (iOS 18+) | Same springs in UIKit and SwiftUI, free velocity handoff from gestures. |
 | Models | `@Observable`, one object per tab; per-frame values (progress, scroll, drag) never in observed models | Avoids over-invalidation. |
-| Storage | GRDB 7 (SQLite + FTS5) | Full-text omnibox search, async off-main writes, Sendable. SwiftData has no full-text search and degrades past ~100k rows. |
+| Storage | SQLite + FTS5 through PlainSQLite, Plain's own layer (GRDB 7 until 2026-12; see docs/decisions.md) | Full-text omnibox search, async off-main writes, Sendable. SwiftData has no full-text search and degrades past ~100k rows. |
 | Concurrency | Swift 6, default MainActor in UI modules only; storage/core nonisolated, `@concurrent` for heavy work | Keeps database work off the main thread. |
 | Project | XcodeGen spec + one local SPM package with many targets | Agent-friendly, fast incremental builds, no `.pbxproj` merge pain (same as Rex DUO). |
 | Deployment target | iOS 27.2 | Duo APIs start at 27.1, but `UIView.LayoutRegion.bar(onEdge:)` needs 27.2. Duo runs 27.3. |
 
 Dependencies (whole list):
-- GRDB.swift (MIT).
 - mozilla/readability.js (Apache-2.0), bundled as a resource.
 - duckduckgo/TrackerRadarKit (Apache-2.0) for tracker rules; EasyList compiled at build time.
 - duckduckgo/autoconsent (MPL-2.0) for cookie banners (P1).
@@ -75,7 +74,7 @@ Dependencies (whole list):
 One local package, targets:
 
 - `BrowserCore`: tab/session models, URL fixup, address-bar intent rules, frecency ranking. Pure Swift, `swift test` on macOS in seconds.
-- `Storage`: GRDB migrations; history, bookmarks, favorites, sessions, favicons; FTS5.
+- `Storage`: migrations (PlainSQLite); history, bookmarks, favorites, sessions, favicons; FTS5.
 - `WebEngine`: shared `WKWebViewConfiguration`, web view pool and tiering, user scripts, snapshot service, `interactionState` + sessionStorage save/restore, navigation/UI delegates split DuckDuckGo-style.
 - `ContentBlocking`: rule compile + cache by content hash; never compiled at launch.
 - `Reader`: readability.js in an isolated `WKContentWorld`.
@@ -261,7 +260,7 @@ Dropped: outer-screen "peek" (no API), hinge gestures (gimmick), tabletop video 
 - Launch-time and hitch tests running on the Duo from the first milestone.
 
 **M1 — Core browsing**
-- Search-first launch, URL bar with intent rules (URL vs search), search suggestions, history + favorites (GRDB FTS5), favorites above the keyboard.
+- Search-first launch, URL bar with intent rules (URL vs search), search suggestions, history + favorites (SQLite FTS5), favorites above the keyboard.
 - Search engine picker in Settings (Google by default). Engines: Google, DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Startpage, Yahoo, Perplexity, ChatGPT, plus a custom engine (any URL with `%s`). Suggestions come from the engine's own endpoint where one works (Google, DuckDuckGo, Brave, Kagi, Startpage). Otherwise they come from DuckDuckGo, because Bing's endpoint is dead.
 - Navigation, progress, back/forward gestures, pull to refresh, collapsing toolbar done the no-relayout way.
 - Content blocking (EasyList + EasyPrivacy + tracker list), HTTPS upgrade.

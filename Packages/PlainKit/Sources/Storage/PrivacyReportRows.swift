@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 
 /// The Privacy Report's stored rows: one per day, site and tracker (`Schema.trackerBlock`).
 /// Written only through `HistoryRecorder` (`HistoryChange.trackers`), so clears run in order
@@ -33,11 +33,11 @@ enum PrivacyReportRows {
         let trackers = try Row.fetchAll(db, sql: """
             SELECT tracker, count(DISTINCT site) AS n FROM \(Schema.trackerBlock) WHERE day >= ?
             GROUP BY tracker ORDER BY n DESC, tracker ASC
-            """, arguments: [first]).map { PrivacyReportSummary.Entry(name: $0["tracker"], count: $0["n"]) }
+            """, arguments: [first]).map { PrivacyReportSummary.Entry(name: $0[0], count: $0[1]) }
         let sites = try Row.fetchAll(db, sql: """
             SELECT site, count(DISTINCT tracker) AS n FROM \(Schema.trackerBlock) WHERE day >= ?
             GROUP BY site ORDER BY n DESC, site ASC
-            """, arguments: [first]).map { PrivacyReportSummary.Entry(name: $0["site"], count: $0["n"]) }
+            """, arguments: [first]).map { PrivacyReportSummary.Entry(name: $0[0], count: $0[1]) }
         return PrivacyReportSummary(trackerCount: trackers.count, siteCount: sites.count, trackers: trackers, sites: sites)
     }
 }

@@ -1,0 +1,1239 @@
+{
+  "scenario" : "Maintenance",
+  "steps" : [
+    {
+      "call" : "lastMaintenance() none",
+      "dumps" : {
+        "favicon" : {
+          "columns" : [
+            "host",
+            "data",
+            "updatedAt"
+          ],
+          "rows" : [
+            [
+              "text:7374616c652e6578616d706c65",
+              "blob:01",
+              "text:323032342d30332d30312030303a30303a30302e303030"
+            ]
+          ]
+        },
+        "historyPlace" : {
+          "columns" : [
+            "id",
+            "url",
+            "address",
+            "title",
+            "visitCount",
+            "lastVisitedAt",
+            "frecency",
+            "searchOrder"
+          ],
+          "rows" : [
+            [
+              "integer:1",
+              "text:68747470733a2f2f6f6c642e6578616d706c652f",
+              "text:6f6c642e6578616d706c65",
+              "text:4f6c64",
+              "integer:1",
+              "text:323032342d30332d30312030303a30303a30302e303030",
+              "real:40686ef5ccdfa3d1",
+              "integer:-220076845561806848"
+            ],
+            [
+              "integer:2",
+              "text:68747470733a2f2f6d697865642e6578616d706c652f",
+              "text:6d697865642e6578616d706c65",
+              "text:4d69786564",
+              "integer:2",
+              "text:323032362d30322d32382032333a35383a32302e303030",
+              "real:406a8ab09dcb44a2",
+              "integer:-239066897935499264"
+            ],
+            [
+              "integer:3",
+              "text:68747470733a2f2f6e65772e6578616d706c652f",
+              "text:6e65772e6578616d706c65",
+              "text:4e6577",
+              "integer:1",
+              "text:323032362d30322d32382032333a35393a31302e303030",
+              "real:406a8ab0b9bc5038",
+              "integer:-239066912934330368"
+            ]
+          ]
+        },
+        "historyVisit" : {
+          "columns" : [
+            "id",
+            "url",
+            "title",
+            "visitedAt",
+            "kind",
+            "count"
+          ],
+          "rows" : [
+            [
+              "integer:1",
+              "text:68747470733a2f2f6f6c642e6578616d706c652f",
+              "text:4f6c64",
+              "text:323032342d30332d30312030303a30303a30302e303030",
+              "integer:0",
+              "null"
+            ],
+            [
+              "integer:2",
+              "text:68747470733a2f2f6d697865642e6578616d706c652f",
+              "text:4d69786564",
+              "text:323032342d30332d30312030303a30303a31302e303030",
+              "integer:0",
+              "null"
+            ],
+            [
+              "integer:3",
+              "text:68747470733a2f2f6d697865642e6578616d706c652f",
+              "text:4d69786564",
+              "text:323032362d30322d32382032333a35383a32302e303030",
+              "integer:0",
+              "null"
+            ],
+            [
+              "integer:4",
+              "text:68747470733a2f2f6e65772e6578616d706c652f",
+              "text:4e6577",
+              "text:323032362d30322d32382032333a35393a31302e303030",
+              "integer:0",
+              "null"
+            ]
+          ]
+        },
+        "inputHistory" : {
+          "columns" : [
+            "input",
+            "url",
+            "useCount",
+            "lastUsedAt"
+          ],
+          "rows" : [
+            [
+              "text:6e65",
+              "text:68747470733a2f2f6e65772e6578616d706c652f",
+              "real:3ff0000000000000",
+              "text:323032362d30322d32382032333a35393a32302e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : null,
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:maintenance.lastRun"
+          ],
+          "expanded" : "SELECT value FROM setting WHERE key = 'maintenance.lastRun'",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT value FROM setting WHERE key = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "runDailyMaintenanceIfDue(clock: now)",
+      "dumps" : {
+        "favicon" : {
+          "columns" : [
+            "host",
+            "data",
+            "updatedAt"
+          ],
+          "rows" : [
+
+          ]
+        },
+        "historyPlace" : {
+          "columns" : [
+            "id",
+            "url",
+            "address",
+            "title",
+            "visitCount",
+            "lastVisitedAt",
+            "frecency",
+            "searchOrder"
+          ],
+          "rows" : [
+            [
+              "integer:2",
+              "text:68747470733a2f2f6d697865642e6578616d706c652f",
+              "text:6d697865642e6578616d706c65",
+              "text:4d69786564",
+              "integer:2",
+              "text:323032362d30322d32382032333a35383a32302e303030",
+              "real:406a8ab09dcb44a2",
+              "integer:-239066897935499264"
+            ],
+            [
+              "integer:3",
+              "text:68747470733a2f2f6e65772e6578616d706c652f",
+              "text:6e65772e6578616d706c65",
+              "text:4e6577",
+              "integer:1",
+              "text:323032362d30322d32382032333a35393a31302e303030",
+              "real:406a8ab0b9bc5038",
+              "integer:-239066912934330368"
+            ]
+          ]
+        },
+        "historyVisit" : {
+          "columns" : [
+            "id",
+            "url",
+            "title",
+            "visitedAt",
+            "kind",
+            "count"
+          ],
+          "rows" : [
+            [
+              "integer:3",
+              "text:68747470733a2f2f6d697865642e6578616d706c652f",
+              "text:4d69786564",
+              "text:323032362d30322d32382032333a35383a32302e303030",
+              "integer:0",
+              "null"
+            ],
+            [
+              "integer:4",
+              "text:68747470733a2f2f6e65772e6578616d706c652f",
+              "text:4e6577",
+              "text:323032362d30322d32382032333a35393a31302e303030",
+              "integer:0",
+              "null"
+            ]
+          ]
+        },
+        "inputHistory" : {
+          "columns" : [
+            "input",
+            "url",
+            "useCount",
+            "lastUsedAt"
+          ],
+          "rows" : [
+            [
+              "text:6e65",
+              "text:68747470733a2f2f6e65772e6578616d706c652f",
+              "real:3fef333333333333",
+              "text:323032362d30322d32382032333a35393a32302e303030"
+            ]
+          ]
+        },
+        "setting" : {
+          "columns" : [
+            "key",
+            "value"
+          ],
+          "rows" : [
+            [
+              "text:6d61696e74656e616e63652e6c61737452756e",
+              "text:313737323332333230302e30"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+        "expiredVisits" : 2,
+        "removedFavicons" : 1,
+        "removedPlaces" : 1
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:maintenance.lastRun"
+          ],
+          "expanded" : "SELECT value FROM setting WHERE key = 'maintenance.lastRun'",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT value FROM setting WHERE key = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 5,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:2025-03-01 00:00:00.000"
+          ],
+          "expanded" : "DELETE FROM historyVisit WHERE visitedAt < '2025-03-01 00:00:00.000'",
+          "index" : 6,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM historyVisit WHERE visitedAt < ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 7,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_visit_ad"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_visit_ad"
+        },
+        {
+          "decodedArguments" : [
+            "text:2025-03-01 00:00:00.000"
+          ],
+          "expanded" : "SELECT url FROM historyPlace WHERE lastVisitedAt < '2025-03-01 00:00:00.000'",
+          "index" : 9,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT url FROM historyPlace WHERE lastVisitedAt < ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT count(*) FROM historyPlace",
+          "index" : 10,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT count(*) FROM historyPlace"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://old.example/"
+          ],
+          "expanded" : "DELETE FROM historyPlace WHERE url = 'https://old.example/'",
+          "index" : 11,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM historyPlace WHERE url = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 12,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER historyRanked_ad"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 13,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 14,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://old.example/"
+          ],
+          "expanded" : "DELETE FROM historyVisit WHERE url = 'https://old.example/'",
+          "index" : 15,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM historyVisit WHERE url = ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://old.example/"
+          ],
+          "expanded" : "DELETE FROM inputHistory WHERE url = 'https://old.example/'",
+          "index" : 16,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM inputHistory WHERE url = ?"
+        },
+        {
+          "decodedArguments" : [
+            "real:0.975"
+          ],
+          "expanded" : "UPDATE inputHistory SET useCount = useCount * 0.975",
+          "index" : 17,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "UPDATE inputHistory SET useCount = useCount * ?"
+        },
+        {
+          "decodedArguments" : [
+            "real:0.01"
+          ],
+          "expanded" : "DELETE FROM inputHistory WHERE useCount < 0.01",
+          "index" : 18,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM inputHistory WHERE useCount < ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:2025-12-01 00:00:00.000"
+          ],
+          "expanded" : "DELETE FROM favicon WHERE updatedAt < '2025-12-01 00:00:00.000'",
+          "index" : 19,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM favicon WHERE updatedAt < ?"
+        },
+        {
+          "decodedArguments" : [
+            "int:20483"
+          ],
+          "expanded" : "DELETE FROM trackerBlock WHERE day < 20483",
+          "index" : 20,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM trackerBlock WHERE day < ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 21,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 22,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "INSERT INTO historyRanked(historyRanked) VALUES('optimize')",
+          "index" : 23,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO historyRanked(historyRanked) VALUES('optimize')"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "INSERT INTO historyLead(historyLead) VALUES('optimize')",
+          "index" : 24,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO historyLead(historyLead) VALUES('optimize')"
+        },
+        {
+          "decodedArguments" : [
+            "text:maintenance.lastRun",
+            "text:1772323200.0"
+          ],
+          "expanded" : "INSERT INTO setting (key, value) VALUES ('maintenance.lastRun', '1772323200.0')\nON CONFLICT(key) DO UPDATE SET value = excluded.value",
+          "index" : 25,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?)\nON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 26,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA optimize",
+          "index" : 27,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "PRAGMA optimize"
+        }
+      ]
+    },
+    {
+      "call" : "lastMaintenance()",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : "date:41da68e060000000",
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:maintenance.lastRun"
+          ],
+          "expanded" : "SELECT value FROM setting WHERE key = 'maintenance.lastRun'",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT value FROM setting WHERE key = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "runDailyMaintenanceIfDue(clock: now + 1h) not due",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : null,
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:maintenance.lastRun"
+          ],
+          "expanded" : "SELECT value FROM setting WHERE key = 'maintenance.lastRun'",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT value FROM setting WHERE key = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "runMaintenance(maxPlaces: 1, now + 2 days)",
+      "dumps" : {
+        "historyPlace" : {
+          "columns" : [
+            "id",
+            "url",
+            "address",
+            "title",
+            "visitCount",
+            "lastVisitedAt",
+            "frecency",
+            "searchOrder"
+          ],
+          "rows" : [
+            [
+              "integer:3",
+              "text:68747470733a2f2f6e65772e6578616d706c652f",
+              "text:6e65772e6578616d706c65",
+              "text:4e6577",
+              "integer:1",
+              "text:323032362d30322d32382032333a35393a31302e303030",
+              "real:406a8ab0b9bc5038",
+              "integer:-239066912934330368"
+            ]
+          ]
+        },
+        "historyVisit" : {
+          "columns" : [
+            "id",
+            "url",
+            "title",
+            "visitedAt",
+            "kind",
+            "count"
+          ],
+          "rows" : [
+            [
+              "integer:4",
+              "text:68747470733a2f2f6e65772e6578616d706c652f",
+              "text:4e6577",
+              "text:323032362d30322d32382032333a35393a31302e303030",
+              "integer:0",
+              "null"
+            ]
+          ]
+        },
+        "inputHistory" : {
+          "columns" : [
+            "input",
+            "url",
+            "useCount",
+            "lastUsedAt"
+          ],
+          "rows" : [
+            [
+              "text:6e65",
+              "text:68747470733a2f2f6e65772e6578616d706c652f",
+              "real:3feda8d4fdf3b645",
+              "text:323032362d30322d32382032333a35393a32302e303030"
+            ]
+          ]
+        },
+        "setting" : {
+          "columns" : [
+            "key",
+            "value"
+          ],
+          "rows" : [
+            [
+              "text:6d61696e74656e616e63652e6c61737452756e",
+              "text:313737323439363030302e30"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+        "expiredVisits" : 0,
+        "removedFavicons" : 0,
+        "removedPlaces" : 1
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:2025-03-03 00:00:00.000"
+          ],
+          "expanded" : "DELETE FROM historyVisit WHERE visitedAt < '2025-03-03 00:00:00.000'",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM historyVisit WHERE visitedAt < ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:2025-03-03 00:00:00.000"
+          ],
+          "expanded" : "SELECT url FROM historyPlace WHERE lastVisitedAt < '2025-03-03 00:00:00.000'",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT url FROM historyPlace WHERE lastVisitedAt < ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT count(*) FROM historyPlace",
+          "index" : 3,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT count(*) FROM historyPlace"
+        },
+        {
+          "decodedArguments" : [
+            "text:2025-03-03 00:00:00.000",
+            "int:1"
+          ],
+          "expanded" : "SELECT url FROM historyPlace WHERE lastVisitedAt >= '2025-03-03 00:00:00.000'\nORDER BY frecency ASC LIMIT 1",
+          "index" : 4,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT url FROM historyPlace WHERE lastVisitedAt >= ?\nORDER BY frecency ASC LIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://mixed.example/"
+          ],
+          "expanded" : "DELETE FROM historyPlace WHERE url = 'https://mixed.example/'",
+          "index" : 5,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM historyPlace WHERE url = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 6,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER historyRanked_ad"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 7,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://mixed.example/"
+          ],
+          "expanded" : "DELETE FROM historyVisit WHERE url = 'https://mixed.example/'",
+          "index" : 9,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM historyVisit WHERE url = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 10,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_visit_ad"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://mixed.example/"
+          ],
+          "expanded" : "DELETE FROM inputHistory WHERE url = 'https://mixed.example/'",
+          "index" : 11,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM inputHistory WHERE url = ?"
+        },
+        {
+          "decodedArguments" : [
+            "real:0.950625"
+          ],
+          "expanded" : "UPDATE inputHistory SET useCount = useCount * 0.950625",
+          "index" : 12,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "UPDATE inputHistory SET useCount = useCount * ?"
+        },
+        {
+          "decodedArguments" : [
+            "real:0.01"
+          ],
+          "expanded" : "DELETE FROM inputHistory WHERE useCount < 0.01",
+          "index" : 13,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM inputHistory WHERE useCount < ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:2025-12-03 00:00:00.000"
+          ],
+          "expanded" : "DELETE FROM favicon WHERE updatedAt < '2025-12-03 00:00:00.000'",
+          "index" : 14,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM favicon WHERE updatedAt < ?"
+        },
+        {
+          "decodedArguments" : [
+            "int:20485"
+          ],
+          "expanded" : "DELETE FROM trackerBlock WHERE day < 20485",
+          "index" : 15,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM trackerBlock WHERE day < ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 16,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 17,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "INSERT INTO historyRanked(historyRanked) VALUES('optimize')",
+          "index" : 18,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO historyRanked(historyRanked) VALUES('optimize')"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "INSERT INTO historyLead(historyLead) VALUES('optimize')",
+          "index" : 19,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO historyLead(historyLead) VALUES('optimize')"
+        },
+        {
+          "decodedArguments" : [
+            "text:maintenance.lastRun",
+            "text:1772496000.0"
+          ],
+          "expanded" : "INSERT INTO setting (key, value) VALUES ('maintenance.lastRun', '1772496000.0')\nON CONFLICT(key) DO UPDATE SET value = excluded.value",
+          "index" : 20,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?)\nON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 21,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA optimize",
+          "index" : 22,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "PRAGMA optimize"
+        }
+      ]
+    },
+    {
+      "call" : "compact()",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "VACUUM",
+          "index" : 0,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "VACUUM"
+        }
+      ]
+    }
+  ]
+}

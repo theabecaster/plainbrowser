@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 import Synchronization
 
 // iCloud sync's side of the database (docs/decisions.md, "iCloud sync"). Storage knows nothing
@@ -175,137 +175,7 @@ public enum SyncPayload: Hashable, Sendable {
     case device(tabs: [DeviceTab])
 }
 
-/// The two switches of one database's change tracking, read by its triggers through SQL
-/// functions registered on every connection. `tracking`: this database syncs (persisted in
-/// `syncState`, read at open). `applying`: the write under way is sync applying another device's
-/// change, which must not be sent back. Writes are serialized on the one writer connection, so a
-/// flag set for the length of a write transaction holds for exactly that write.
-final class SyncFlags: Sendable {
-    private let tracking = Mutex(false)
-    private let applying = Mutex(false)
-
-    var isTracking: Bool { tracking.withLock { $0 } }
-
-    func setTracking(_ on: Bool) { tracking.withLock { $0 = on } }
-
-    /// Runs `body` with `applying` set; called only inside a write transaction.
-    func whileApplying<T>(_ body: () throws -> T) rethrows -> T {
-        applying.withLock { $0 = true }
-        defer { applying.withLock { $0 = false } }
-        return try body()
-    }
-
-    func register(in db: Database) {
-        db.add(function: DatabaseFunction("plain_sync_tracking", argumentCount: 0, pure: false) { [self] _ in
-            tracking.withLock { $0 } && !applying.withLock { $0 }
-        })
-    }
-}
-
-/// The sync tables and the triggers that fill the outbox.
-enum SyncSchema {
-    static let trackingKey = "tracking"
-    static let deviceIDKey = "deviceID"
-    /// With an account other than the last: history visits and tabs from before this date stay.
-    static let eligibleSinceKey = "eligibleSince"
-    /// The favorites' order last fetched or sent, kept to place favorites that arrive after it.
-    static let favoritesOrderKey = "favoritesOrder"
-    /// Every iCloud account this device synced with (main database), so a database that starts
-    /// syncing late knows whether its data predates the current account.
-    static let accountsSeenKey = "accountsSeen"
-    /// What `stopSyncTracking` keeps: about this device and its data, not the account's state.
-    static let keptKeys = [deviceIDKey, accountKey, eligibleSinceKey, accountsSeenKey]
-    /// A fingerprint of the iCloud account last synced (kept across sign-outs), so a different
-    /// account never receives this device's existing data.
-    static let accountKey = "account"
-
-    static func create(in db: Database) throws {
-        try db.create(table: Schema.syncOutbox) { t in
-            // AUTOINCREMENT: a replaced row gets a new, never reused revision.
-            t.autoIncrementedPrimaryKey("revision")
-            t.column("kind", .text).notNull()
-            t.column("key", .text).notNull()
-            t.column("changedAt", .datetime).notNull()
-            t.uniqueKey(["kind", "key"], onConflict: .replace)
-        }
-        try db.create(table: Schema.syncRecord) { t in
-            t.column("kind", .text).notNull()
-            t.column("key", .text).notNull()
-            t.column("recordName", .text).notNull().unique()
-            // The server's last copy of the record's system fields (change tag), archived.
-            t.column("systemFields", .blob)
-            // The fingerprint of the value last sent or applied: an equal value is not sent again.
-            t.column("lastHash", .text)
-            // When the value it holds was written (here or on another device): last writer wins.
-            t.column("modifiedAt", .datetime)
-            t.primaryKey(["kind", "key"])
-        }
-        // A record merged into another (the same URL under two names): deleted in iCloud once the
-        // record it merged into is saved, so its data is never lost on the way.
-        try db.create(table: Schema.syncLoser) { t in
-            t.primaryKey("recordName", .text)
-            t.column("winnerName", .text).notNull().indexed()
-        }
-        try db.create(table: Schema.syncHistoryClear) { t in
-            t.primaryKey("id", .text)
-            t.column("url", .text)
-            t.column("fromDate", .datetime)
-            t.column("toDate", .datetime).notNull()
-        }
-        // Things this device had before it synced with the current iCloud account, when that
-        // account is not the one it synced with before: they never go to it.
-        try db.create(table: Schema.syncExcluded) { t in
-            t.column("kind", .text).notNull()
-            t.column("key", .text).notNull()
-            t.primaryKey(["kind", "key"])
-        }
-        try db.create(table: Schema.syncDevice) { t in
-            t.primaryKey("id", .text)
-            t.column("name", .text).notNull()
-            t.column("kind", .text).notNull()
-            t.column("updatedAt", .datetime).notNull()
-            t.column("tabs", .blob).notNull()
-        }
-        try db.create(table: Schema.syncState) { t in
-            t.primaryKey("key", .text)
-            t.column("value", .blob).notNull()
-        }
-
-        // Each trigger marks one thing dirty. `plain_sync_tracking()` is false while this database
-        // does not sync and while sync applies a change it fetched.
-        let now = "strftime('%Y-%m-%d %H:%M:%f', 'now')"
-        func mark(_ kind: SyncKind, _ key: String) -> String {
-            "INSERT OR REPLACE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES ('\(kind.rawValue)', \(key), \(now));"
-        }
-        func trigger(_ name: String, _ event: String, on table: String, when extra: String = "", _ body: String) throws {
-            let condition = extra.isEmpty ? "plain_sync_tracking()" : "plain_sync_tracking() AND (\(extra))"
-            try db.execute(sql: "CREATE TRIGGER \(name) AFTER \(event) ON \(table) WHEN \(condition) BEGIN \(body) END")
-        }
-        let favorite = Schema.favorite, reading = Schema.readingListItem
-        try trigger("sync_favorite_ai", "INSERT", on: favorite, mark(.favorite, "new.url") + mark(.favoritesOrder, "''"))
-        try trigger("sync_favorite_ad", "DELETE", on: favorite, mark(.favorite, "old.url") + mark(.favoritesOrder, "''"))
-        try trigger("sync_favorite_title", "UPDATE OF title", on: favorite, mark(.favorite, "new.url"))
-        try trigger(
-            "sync_favorite_position", "UPDATE OF position", on: favorite, when: "old.position IS NOT new.position",
-            mark(.favoritesOrder, "''"))
-        try trigger("sync_reading_ai", "INSERT", on: reading, mark(.readingItem, "new.url"))
-        try trigger("sync_reading_ad", "DELETE", on: reading, mark(.readingItem, "old.url"))
-        try trigger(
-            "sync_reading_au", "UPDATE OF title, siteName, excerpt, addedAt, readAt", on: reading, mark(.readingItem, "new.url"))
-        try trigger("sync_visit_ai", "INSERT", on: Schema.historyVisit, mark(.historyPage, "new.url"))
-        try trigger("sync_visit_ad", "DELETE", on: Schema.historyVisit, mark(.historyPage, "old.url"))
-        try trigger("sync_visit_title", "UPDATE OF title", on: Schema.historyVisit, mark(.historyPage, "new.url"))
-        try trigger("sync_profile_ai", "INSERT", on: Schema.profile, mark(.profile, "new.id"))
-        try trigger("sync_profile_ad", "DELETE", on: Schema.profile, mark(.profile, "old.id"))
-        try trigger("sync_profile_au", "UPDATE OF name, position", on: Schema.profile, mark(.profile, "new.id"))
-        // This device's open tabs: any change to an open (not archived) row, or a row leaving them.
-        try trigger("sync_tab_ai", "INSERT", on: Schema.tab, when: "NOT new.isArchived", mark(.device, "''"))
-        try trigger("sync_tab_ad", "DELETE", on: Schema.tab, when: "NOT old.isArchived", mark(.device, "''"))
-        try trigger(
-            "sync_tab_au", "UPDATE OF url, title, isArchived, lastActiveAt, profileID", on: Schema.tab,
-            when: "NOT new.isArchived OR NOT old.isArchived", mark(.device, "''"))
-    }
-
+extension SyncSchema {
     /// Records a history delete for every device, in the delete's own transaction. Only while
     /// this database syncs; the visits it removes mark their pages through the triggers.
     static func recordHistoryClear(url: String?, from: Date?, to: Date, in db: Database) throws {
@@ -335,13 +205,6 @@ extension AppDatabase {
         try Data.fetchOne(
             db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.eligibleSinceKey]
         ).flatMap { String(data: $0, encoding: .utf8) }.flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
-    }
-
-    static func readSyncTracking(_ db: Database) throws -> Bool {
-        guard try db.tableExists(Schema.syncState) else { return false }
-        return try Data.fetchOne(
-            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.trackingKey]
-        ) != nil
     }
 
     /// Whether this database's changes are being tracked for iCloud.
@@ -419,7 +282,7 @@ extension AppDatabase {
         try run(
             "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) SELECT ?, url, ? FROM \(Schema.favorite)",
             [SyncKind.favorite.rawValue, stamp])
-        if try Favorite.fetchCount(db) > 0 {
+        if try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \"\(Schema.favorite)\"") ?? 0 > 0 {
             try run("INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) VALUES (?, '', ?)", [SyncKind.favoritesOrder.rawValue, stamp])
         }
         try run(
@@ -437,7 +300,7 @@ extension AppDatabase {
         try run(
             "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) SELECT ?, id, ? FROM \(Schema.syncHistoryClear)",
             [SyncKind.historyClear.rawValue, stamp])
-        if try TabRecord.filter(!Column("isArchived")).fetchCount(db) > 0 {
+        if try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \"\(Schema.tab)\" WHERE NOT \"isArchived\"") ?? 0 > 0 {
             try run("INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) VALUES (?, '', ?)", [SyncKind.device.rawValue, stamp])
         }
         return count
@@ -517,13 +380,15 @@ extension AppDatabase {
     /// The outbox's size now and after every change to it, from any writer: sync sends soon after.
     /// Ends when the consuming task is cancelled.
     public func syncOutboxChanges() -> AsyncStream<Int> {
-        let observation = ValueObservation
-            .tracking { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM \(Schema.syncOutbox)") ?? 0 }
-        let writer = writer
+        // Every commit that touched the outbox reports its size, equal to the last one or not
+        // (no duplicate removal): a change that keeps the count is still a change to send.
+        let observation = writer.observe(tracking: [Schema.syncOutbox], removeDuplicates: false) { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM \(Schema.syncOutbox)") ?? 0
+        }
         return AsyncStream { continuation in
             let task = Task {
                 do {
-                    for try await count in observation.values(in: writer) where count > 0 {
+                    for try await count in observation where count > 0 {
                         continuation.yield(count)
                     }
                 } catch {}
@@ -534,8 +399,9 @@ extension AppDatabase {
     }
 
     private static func change(_ row: Row) -> SyncChange? {
-        guard let kind = SyncKind(rawValue: row["kind"]) else { return nil }
-        return SyncChange(entity: SyncEntity(kind, row["key"]), changedAt: row["changedAt"], revision: row["revision"])
+        // By index: revision, kind, key, changedAt (every caller selects them in this order).
+        guard let kind = SyncKind(rawValue: row[1] as String) else { return nil }
+        return SyncChange(entity: SyncEntity(kind, row[2] as String), changedAt: row[3] as Date, revision: row[0] as Int64)
     }
 
     /// `entity`'s change waiting to be sent, if any.
@@ -638,7 +504,7 @@ extension AppDatabase {
                 arguments: [data, hash, modifiedAt, recordName])
             // The order iCloud holds now is ours: later favorites are placed by it.
             if hash != nil, try Self.entity(forRecordName: recordName, in: db)?.kind == .favoritesOrder {
-                try Self.storeFavoritesOrder(try Favorite.order(Column("position")).fetchAll(db).map(\.url.absoluteString), in: db)
+                try Self.storeFavoritesOrder(try Self.favoritesInOrder(db).map(\.url.absoluteString), in: db)
             }
             let losers = try String.fetchAll(
                 db, sql: "SELECT recordName FROM \(Schema.syncLoser) WHERE winnerName = ?", arguments: [recordName])
@@ -743,15 +609,15 @@ extension AppDatabase {
         let since = try eligibleSince(in: db)
         switch entity.kind {
         case .favorite:
-            guard let favorite = try Favorite.filter(Column("url") == entity.key).fetchOne(db) else { return nil }
+            guard let favorite = try Self.favorite(url: entity.key, in: db) else { return nil }
             return .favorite(url: favorite.url, title: favorite.title)
         case .favoritesOrder:
-            let urls = try Favorite.order(Column("position")).fetchAll(db).map(\.url)
+            let urls = try Self.favoritesInOrder(db).map(\.url)
                 .filter { $0.absoluteString.count <= SyncLimits.url && !excluded.contains($0.absoluteString) }
                 .prefix(SyncLimits.orderedFavorites)
             return urls.isEmpty ? nil : .favoritesOrder(Array(urls))
         case .readingItem:
-            guard let item = try ReadingListItem.filter(Column("url") == entity.key).fetchOne(db) else { return nil }
+            guard let item = try Self.readingListItem(url: entity.key, in: db) else { return nil }
             return .readingItem(SyncedReadingItem(
                 url: item.url, title: item.title.map(SyncLimits.text), siteName: item.siteName.map(SyncLimits.text),
                 excerpt: item.excerpt.map { String($0.prefix(SyncLimits.excerpt)) },
@@ -955,8 +821,11 @@ extension AppDatabase {
         switch payload {
         case .favorite(let url, let title):
             guard !localIsNewer else { break }
-            if try Favorite.filter(Column("url") == url).fetchCount(db) > 0 {
-                if let title { try Favorite.filter(Column("url") == url).updateAll(db, Column("title").set(to: title)) }
+            let favorite = "\"\(Schema.favorite)\""
+            if try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(favorite) WHERE \"url\" = ?", arguments: [url]) ?? 0 > 0 {
+                if let title {
+                    try db.execute(sql: "UPDATE \(favorite) SET \"title\" = ? WHERE \"url\" = ?", arguments: [title, url])
+                }
             } else {
                 let next = try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(position) + 1, 0) FROM \(Schema.favorite)") ?? 0
                 var favorite = Favorite(id: nil, url: url, title: title, position: next)
@@ -978,7 +847,7 @@ extension AppDatabase {
             try orderFavorites(by: urls.map(\.absoluteString), in: db)
         case .readingItem(let synced):
             guard !localIsNewer else { break }
-            if var item = try ReadingListItem.filter(Column("url") == synced.url).fetchOne(db) {
+            if var item = try Self.readingListItem(url: synced.url, in: db) {
                 item.title = synced.title ?? item.title
                 item.siteName = synced.siteName ?? item.siteName
                 item.excerpt = synced.excerpt ?? item.excerpt
@@ -1032,7 +901,8 @@ extension AppDatabase {
             // Only for a visit kept here (never one a history delete took) that is the page's newest.
             if let cleanTitle = title.flatMap({ $0.isEmpty ? nil : $0 }), let incoming = visits.map(\.date).max(),
                let newestLocal, abs(incoming.timeIntervalSince(newestLocal)) <= tolerance {
-                try HistoryPlace.filter(Column("url") == url).updateAll(db, Column("title").set(to: cleanTitle))
+                try db.execute(
+                    sql: "UPDATE \"\(Schema.historyPlace)\" SET \"title\" = ? WHERE \"url\" = ?", arguments: [cleanTitle, url])
                 try db.execute(
                     sql: "UPDATE \(Schema.historyVisit) SET title = ? WHERE url = ? AND visitedAt BETWEEN ? AND ?",
                     arguments: [cleanTitle, key, incoming.addingTimeInterval(-tolerance), incoming.addingTimeInterval(tolerance)])
@@ -1051,8 +921,10 @@ extension AppDatabase {
 
     static func historyClears(in db: Database) throws -> [SyncedHistoryClear] {
         try Row.fetchAll(db, sql: "SELECT id, url, fromDate, toDate FROM \(Schema.syncHistoryClear)").map { row in
-            let url: String? = row["url"]
-            return SyncedHistoryClear(id: row["id"], url: url.flatMap(URL.init(string:)), from: row["fromDate"], to: row["toDate"])
+            // By index: id, url, fromDate, toDate.
+            let url: String? = row[1]
+            let from: Date? = row[2]
+            return SyncedHistoryClear(id: row[0] as String, url: url.flatMap(URL.init(string:)), from: from, to: row[3] as Date)
         }
     }
 
@@ -1065,15 +937,15 @@ extension AppDatabase {
         var arguments: StatementArguments = [clear.to]
         if let since {
             conditions.append("visitedAt >= ?")
-            _ = arguments.append(contentsOf: [since])
+            arguments += [since]
         }
         if let url = clear.url {
             conditions.append("url = ?")
-            _ = arguments.append(contentsOf: [url.absoluteString])
+            arguments += [url.absoluteString]
         }
         if let from = clear.from {
             conditions.append("visitedAt >= ?")
-            _ = arguments.append(contentsOf: [from])
+            arguments += [from]
         }
         let filter = conditions.joined(separator: " AND ")
         let urls = try String.fetchAll(db, sql: "SELECT DISTINCT url FROM \(Schema.historyVisit) WHERE \(filter)", arguments: arguments)
@@ -1104,12 +976,12 @@ extension AppDatabase {
                 guard try Self.pendingChange(entity, in: db) == nil else { return }
                 switch entity.kind {
                 case .favorite:
-                    _ = try Favorite.filter(Column("url") == entity.key).deleteAll(db)
+                    try db.execute(sql: "DELETE FROM \"\(Schema.favorite)\" WHERE \"url\" = ?", arguments: [entity.key])
                     let ids = try Int64.fetchAll(db, sql: "SELECT id FROM \(Schema.favorite) ORDER BY position")
                     let statement = try db.cachedStatement(sql: "UPDATE \(Schema.favorite) SET position = ? WHERE id = ?")
                     for (position, id) in ids.enumerated() { try statement.execute(arguments: [position, id]) }
                 case .readingItem:
-                    _ = try ReadingListItem.filter(Column("url") == entity.key).deleteAll(db)
+                    try db.execute(sql: "DELETE FROM \"\(Schema.readingListItem)\" WHERE \"url\" = ?", arguments: [entity.key])
                 case .historyClear:
                     try db.execute(sql: "DELETE FROM \(Schema.syncHistoryClear) WHERE id = ?", arguments: [entity.key])
                 case .historyPage, .favoritesOrder, .profile, .device:

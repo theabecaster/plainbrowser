@@ -31,18 +31,34 @@ let package = Package(
         .library(name: "CloudSync", targets: ["CloudSync"]),
         .library(name: "WidgetUI", targets: ["WidgetUI"]),
     ],
-    dependencies: [
-        .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.12.0"),
-    ],
     targets: [
         // Layer 0: pure models and rules. Foundation only, nonisolated.
         .target(name: "BrowserCore"),
 
-        // Layer 1: persistence. GRDB, nonisolated, async API.
+        // Layer 1: persistence. Nonisolated, async API.
+        // PlainSQLite (docs/research/own-sqlite-design.md): Plain's own SQLite layer, below Storage.
+        // Foundation and SQLite only. Frontend/ holds values, rows, fetching, records and the
+        // migrator; Backend/ is the frozen contract over the SQLite C API.
+        // Everything in it is `package` access, so nothing leaks into Storage's API.
+        .target(
+            name: "PlainSQLite",
+            dependencies: ["PlainSQLiteShim"],
+            exclude: ["Backend/Shim"],
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
+        ),
+        // Backend-private C shim: sqlite3_db_config is variadic, so Swift cannot call it.
+        .target(
+            name: "PlainSQLiteShim",
+            path: "Sources/PlainSQLite/Backend/Shim",
+            linkerSettings: [.linkedLibrary("sqlite3")]
+        ),
         .target(
             name: "Storage",
             // PerfSignposts: maintenance and compaction intervals show up in Instruments.
-            dependencies: ["BrowserCore", "PerfSignposts", .product(name: "GRDB", package: "GRDB.swift")]
+            // PlainSQLite: Plain's own SQLite layer, the only way Storage reaches SQLite.
+            // MemberImportVisibility: a file sees only the members of modules it imports itself.
+            dependencies: ["BrowserCore", "PerfSignposts", "PlainSQLite"],
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
 
         // Leaves.
@@ -93,7 +109,7 @@ let package = Package(
         // The system's copies of the favorites (Spotlight, the App Group file, widget timelines)
         // and the activities the system hands back. Engine layer: it reads Storage, never the UI.
         .target(name: "SystemSync", dependencies: ["Storage", "PlainShared", "BrowserCore"]),
-        // iCloud sync (docs/decisions.md, "iCloud sync"): CKSyncEngine over the GRDB databases.
+        // iCloud sync (docs/decisions.md, "iCloud sync"): CKSyncEngine over the app's databases.
         // Engine layer: it reads and writes Storage, never the UI; the app wires it to the shell.
         .target(name: "CloudSync", dependencies: ["Storage", "BrowserCore", "PerfSignposts"]),
 
@@ -139,7 +155,8 @@ let package = Package(
         // Record mapping and every sync rule against a fake transport (no iCloud), on macOS.
         .testTarget(
             name: "CloudSyncTests",
-            dependencies: ["CloudSync", "Storage", "BrowserCore", .product(name: "GRDB", package: "GRDB.swift")]
+            dependencies: ["CloudSync", "Storage", "BrowserCore", "PlainSQLite"],
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
         // Links, the shared favorites file, the Spotlight sync with a fake index (macOS), and the
         // widget's timeline and rendered faces (iOS simulator, xcodebuild).
@@ -150,7 +167,24 @@ let package = Package(
         // Import: zip, bookmark and history files (synthetic fixtures built in the tests), and the
         // merge into a database.
         .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore"]),
-        .testTarget(name: "StorageTests", dependencies: ["Storage", .product(name: "GRDB", package: "GRDB.swift")]),
+        // Goldens and Fixtures: the step-0 oracle of the GRDB removal (docs/research/own-sqlite-design.md,
+        // section 8), recorded on GRDB 7.12 and frozen: transcripts, schema and migration
+        // checkpoints, query plans, typed bindings, and database files GRDB wrote.
+        .testTarget(
+            name: "StorageTests",
+            dependencies: ["Storage", "PlainSQLite"],
+            resources: [.copy("Goldens"), .copy("Fixtures")],
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
+        ),
+        // The PlainSQLite contract: the backend, values, rows, records, migrator, observation,
+        // concurrency stress and the fuzz findings' reproducers.
+        .testTarget(
+            name: "PlainSQLiteTests",
+            dependencies: ["PlainSQLite"],
+            // Values: the value and date-parser goldens GRDB 7.12 recorded in step 0, frozen.
+            resources: [.copy("Values")],
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
+        ),
         // WebKit tests; they run on an iOS simulator (xcodebuild) and are empty on macOS.
         .testTarget(name: "ContentBlockingTests", dependencies: ["ContentBlocking"]),
         // The shell's chrome rules (collapse, pull to refresh, geometry) and the address bar's

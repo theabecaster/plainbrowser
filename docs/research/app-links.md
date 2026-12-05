@@ -427,4 +427,14 @@ card's long press (this plan); (B) the app when installed, the frame otherwise.
 
 ## 11. Review
 
-CODEX_ROUNDS
+Codex (`codex exec`), adversarial technical pass plus a UX pass, three rounds:
+
+| Round | Blocking | What changed |
+|---|---|---|
+| 1 | 13 | Redirect detection specified (GET, path not host, POST never); provenance (`.otherApp` vs `.system`); no app names (schemes are not owned; `canOpenURL` deprecated); no remembered sites or page Open in App; private and abuse rules tightened; tests that reach Plain (a claimed link itself never does) |
+| 2 | 8 | Hops tied to `action.mainFrameNavigation` (public in iOS 27); held handlers settle on any end, no timer; arrival queue and destination at show time; "tapped" needs a real touch; chat child tabs vs page popups; links leaving the post frame try the app; today's prompt words kept |
+| 3 | 4 | Queue releases a silent check at 3 s; the unloaded arrival tab owns its answer; a scroll is not a tap and "tapped" unlocks only the direct schemes; frame exits get a redirect window |
+
+Left as logged, non-blocking after round 3: the return list is a bounded loop guard (another
+host or a return after 60 s is checked again; device check 9); accessibility activation is in
+the "tapped" rule and on the device list (check 8).

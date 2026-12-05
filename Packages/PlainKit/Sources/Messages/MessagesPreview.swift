@@ -30,6 +30,7 @@ actor PreviewBackend: MessagesBackend {
     private var blocked: Set<String> = []
     private var drafts: [String: String] = [:]
     private var receipts = true
+    private var groupMembers: [String: [GroupMember]] = [:]
     private var method: SignInMethod?
     private var profile = MessagesProfile()
     private var minted: [Invite] = []
@@ -422,6 +423,64 @@ actor PreviewBackend: MessagesBackend {
     func readReceipts() -> Bool { receipts }
     func setReadReceipts(_ on: Bool) { receipts = on }
     func banRule() -> Int? { nil }
+
+    // MARK: Groups
+
+    func createGroup(name: String, memberAccountIDs: [String]) throws -> String {
+        guard memberAccountIDs.count < MessagesService.maxGroupMembers, name.count <= 64 else { throw MessagesError.tooLong }
+        let id = UUID().uuidString.lowercased()
+        var summary = ConversationSummary(id: id, kind: .group, title: name.isEmpty ? "Group" : name, memberCount: memberAccountIDs.count + 1, lastActivity: Date())
+        summary.isAdmin = true
+        byID[id] = Conversation(summary: summary, messages: [])
+        groupMembers[id] = [GroupMember(friend: Friend(id: Self.me.id, handle: Self.me.handle ?? ""), isAdmin: true, isMe: true)]
+            + memberAccountIDs.map { account in
+                GroupMember(friend: directory.values.first { $0.id == account } ?? Friend(id: account, handle: ""), isAdmin: false, isMe: false)
+            }
+        order.append(id)
+        publishLists()
+        return id
+    }
+
+    func members(conversationID: String) -> [GroupMember] {
+        if let members = groupMembers[conversationID] { return members }
+        guard let c = byID[conversationID] else { return [] }
+        let me = GroupMember(friend: Friend(id: Self.me.id, handle: Self.me.handle ?? ""), isAdmin: c.summary.kind == .group, isMe: true)
+        if let peer = c.summary.peer { return [me, GroupMember(friend: peer, isAdmin: false, isMe: false)] }
+        // The fixture group: the people who wrote in it.
+        var seen = Set([Self.me.id])
+        let others = c.messages.compactMap { m -> GroupMember? in
+            guard seen.insert(m.sender.accountID).inserted else { return nil }
+            return GroupMember(friend: Friend(id: m.sender.accountID, handle: m.sender.handle ?? "", name: m.sender.name), isAdmin: false, isMe: false)
+        }
+        return [me] + others
+    }
+
+    func changeGroup(conversationID: String, change: GroupChange) throws {
+        guard byID[conversationID] != nil else { throw MessagesError.notFound }
+        var list = members(conversationID: conversationID)
+        switch change {
+        case .add(let ids):
+            for id in ids where !list.contains(where: { $0.id == id }) {
+                list.append(GroupMember(friend: directory.values.first { $0.id == id } ?? Friend(id: id, handle: ""), isAdmin: false, isMe: false))
+            }
+        case .remove(let ids): list.removeAll { ids.contains($0.id) }
+        case .promote(let ids): for i in list.indices where ids.contains(list[i].id) { list[i].isAdmin = true }
+        case .demote(let ids): for i in list.indices where ids.contains(list[i].id) { list[i].isAdmin = false }
+        case .leave:
+            try deleteConversation(conversationID: conversationID)
+            groupMembers[conversationID] = nil
+            return
+        }
+        groupMembers[conversationID] = list
+        byID[conversationID]?.summary.memberCount = list.count
+        publishLists()
+    }
+
+    func renameGroup(conversationID: String, name: String) throws {
+        guard byID[conversationID] != nil else { throw MessagesError.notFound }
+        byID[conversationID]?.summary.title = name.isEmpty ? "Group" : name
+        publishLists()
+    }
 
     func messages(conversationID: String, limit: Int) -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {
         let all = byID[conversationID]?.messages ?? []

@@ -74,6 +74,11 @@ enum BodyEncoder {
         json(["t": "profile", "name": String(String.UnicodeScalarView(clean(name).unicodeScalars.prefix(64)))])
     }
 
+    /// `commit` is the hash of the commit the name describes: the envelope's own membership hash.
+    static func groupMeta(commit: Bytes32, name: String) -> Data {
+        json(["t": "group_meta", "commit": Base64URL.encode(commit.raw), "name": String(String.UnicodeScalarView(clean(name).unicodeScalars.prefix(64)))])
+    }
+
     static func syncPrefs(readReceipts: Bool) -> Data {
         json(["t": "sync", "op": "prefs", "read_receipts": readReceipts])
     }

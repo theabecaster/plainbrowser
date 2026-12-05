@@ -85,6 +85,12 @@ protocol MessagesBackend: Sendable {
     func invites() async throws -> InviteAllowance
     func mintInvite() async throws -> Invite
 
+    // Groups.
+    func createGroup(name: String, memberAccountIDs: [String]) async throws -> String
+    func members(conversationID: String) async -> [GroupMember]
+    func changeGroup(conversationID: String, change: GroupChange) async throws
+    func renameGroup(conversationID: String, name: String) async throws
+
     // Messages.
     /// The newest `limit` messages, oldest first, whether older ones exist, and the highest
     /// conversation `seq` this device has processed (a report's snapshot).

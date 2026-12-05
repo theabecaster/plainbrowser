@@ -286,6 +286,9 @@ extension MessagesEngine {
             try db.execute(
                 sql: "UPDATE conversation SET state = ? WHERE id = ? AND state IN (0, 1)", arguments: [StoredConversationState.left.rawValue, row]
             )
+        } else {
+            // Added back to a group this account was removed from.
+            try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 2", arguments: [row])
         }
     }
 

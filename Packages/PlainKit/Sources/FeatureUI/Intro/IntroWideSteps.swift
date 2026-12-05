@@ -19,7 +19,7 @@ extension StepView {
                 .entrance(step == .promise ? 4 : 0)
                 .accessibilitySortPriority(4)
             Color.clear
-                .frame(height: max(0, IntroLayout.reserve(step, safeHeight: model.safeHeight)))
+                .frame(height: max(0, IntroLayout.reserve(step, safeHeight: model.spreadHeight)))
             mark
             ViewThatFits(in: .vertical) {
                 VStack(spacing: 0) {
@@ -39,7 +39,8 @@ extension StepView {
             }
             .padding(.horizontal, 24)
         }
-        .frame(maxHeight: capsHeight ? IntroLayout.regularMaxHeight : .infinity)
+        .frame(height: model.spreadHeight)
+        .padding(.top, model.spreadTop)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .foregroundStyle(IntroStyle.text)
         .accessibilityElement(children: .contain)
@@ -61,10 +62,15 @@ extension StepView {
         .frame(maxWidth: .infinity)
     }
 
-    /// Two columns (the inner screen in landscape, iPads in landscape): the words lead, with the
-    /// buttons at the foot of their column; the dawn window and the step's picture are beside
-    /// them (`IntroRules.columns`, on the Duo's crease). Placed from the view's coordinates, left
-    /// to right whatever the language (the view controller swaps the spans for right to left).
+    /// Two columns (the inner screen in landscape, iPads in landscape), read like a book's
+    /// spread: the art leads (the dawn window, the mark and the step's picture), then the headline,
+    /// its line and the buttons, at the foot of the trailing column under the thumb. The spread
+    /// keeps the phone's margins and stops at `FixedChoices.introWideMaxHeight`, centered. The
+    /// top row runs across it on one center line: the rings on the window's sky, the music's glyph
+    /// and Skip on the paper over the words, Skip's word on the spread's trailing edge. The
+    /// headline and the picture share the center line of the room under the window. Placed from
+    /// the view's coordinates, left to right whatever the language (the view controller swaps the
+    /// spans for right to left; `IntroRules.columns` meets them on the Duo's crease).
     func wideBody(words: ClosedRange<CGFloat>, picture: ClosedRange<CGFloat>) -> some View {
         WideColumns(
             words: words.lowerBound - model.safeMinX, wordsWidth: words.upperBound - words.lowerBound,
@@ -74,6 +80,9 @@ extension StepView {
         } pictureView: {
             pictureColumn
         }
+        .frame(height: model.spreadHeight)
+        .padding(.top, model.spreadTop)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .foregroundStyle(IntroStyle.text)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("intro.\(step.rawValue)")
@@ -90,28 +99,64 @@ extension StepView {
         }
     }
 
+    private var wideRowTop: CGFloat {
+        IntroLayout.rowTop(step, safeHeight: model.spreadHeight, wide: true)
+    }
+
+    /// The top row's trailing half: the music's glyph and Skip, ink on the paper over the words.
+    /// Skip's word ends on the column's edge (its tap area reaches past it), as the window's edge
+    /// ends the art on the other side.
+    private var wordsRow: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            MusicToggle(on: .paper)
+            if model.showsSkip {
+                skipButton(on: .paper)
+                    .padding(.trailing, -IntroLayout.controlPadding)
+            }
+        }
+        .frame(height: IntroLayout.topRow)
+        .padding(.top, wideRowTop)
+        .entrance(step == .promise ? 4 : 0)
+        .accessibilitySortPriority(4)
+    }
+
+    /// The top row's leading half: the rings (or "New in Plain"), white on the window's sky, inset
+    /// from its edge as on the phone.
+    private var pictureRow: some View {
+        HStack(spacing: 0) {
+            topRowLeading
+                .padding(.leading, IntroLayout.rowInset + IntroLayout.controlPadding)
+            Spacer(minLength: 0)
+        }
+        .frame(height: IntroLayout.topRow)
+        .padding(.top, wideRowTop)
+        .entrance(step == .promise ? 4 : 0)
+        .accessibilitySortPriority(4)
+    }
+
     private var wordsColumn: some View {
         VStack(spacing: 0) {
-            // Beside a band, the words center on the room under it, level with the picture.
-            if IntroLayout.isBand(step) {
-                Color.clear.frame(height: IntroLayout.windowTop + IntroLayout.windowHeight(step, safeHeight: model.safeHeight))
-            }
-            // Centered in the room above the buttons; it scrolls only where it can't fit.
+            wordsRow
+            Color.clear
+                .frame(height: max(0, IntroLayout.wideRoomTop(step, safeHeight: model.spreadHeight) - wideRowTop - IntroLayout.topRow))
+            // The headline on the room's center line, level with the picture; the buttons at the
+            // foot. Where they can't both fit, the words scroll above the buttons.
             ViewThatFits(in: .vertical) {
-                VStack(spacing: 0) {
-                    Spacer(minLength: 16)
+                CenteredAboveFoot {
                     wordsStack
-                    Spacer(minLength: 16)
+                    actions
                 }
-                ScrollView {
-                    wordsStack.padding(.vertical, 16)
+                VStack(spacing: 0) {
+                    ScrollView {
+                        wordsStack.padding(.vertical, 16)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollIndicators(.hidden)
+                    actions
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollIndicators(.hidden)
             }
-            actions
         }
-        .padding(.horizontal, 24)
     }
 
     private var wordsStack: some View {
@@ -125,11 +170,9 @@ extension StepView {
 
     private var pictureColumn: some View {
         VStack(spacing: 0) {
-            topRow
-                .entrance(step == .promise ? 4 : 0)
-                .accessibilitySortPriority(4)
+            pictureRow
             Color.clear
-                .frame(height: max(0, IntroLayout.reserve(step, safeHeight: model.safeHeight, wide: true)))
+                .frame(height: max(0, IntroLayout.reserve(step, safeHeight: model.spreadHeight, wide: true)))
             mark
             switch step {
             case .promise:
@@ -167,7 +210,6 @@ extension StepView {
                 .accessibilitySortPriority(2)
             }
         }
-        .padding(.horizontal, 24)
     }
 
     /// The default-browser step's mark, standing on the window's sill (its promise-step twin is
@@ -332,6 +374,38 @@ private struct IntroIconGrid: View {
         }
         .frame(maxWidth: max(300, 2 * tile + 60))
         .task { await model.loadPreviews() }
+    }
+}
+
+/// The wide layout's words column: the words centered in the room, the buttons at its foot.
+/// The words rise only as far as they must to keep `IntroLayout.wideButtonGap` over the buttons.
+/// Its ideal height is the two stacked, so a `ViewThatFits` falls back to scrolling where they
+/// don't fit.
+private struct CenteredAboveFoot: Layout {
+    static let gap = IntroLayout.wideButtonGap
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        // An unspecified or infinite proposal (a probe) gets the parts' own size, never infinity.
+        let proposedWidth = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        let proposedHeight = proposal.height.flatMap { $0.isFinite ? $0 : nil }
+        let width = ProposedViewSize(width: proposedWidth, height: nil)
+        let words = subviews[0].sizeThatFits(width), foot = subviews[1].sizeThatFits(width)
+        let needed = words.height + Self.gap + foot.height
+        return CGSize(width: proposedWidth ?? max(words.width, foot.width), height: max(needed, proposedHeight ?? 0))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let width = ProposedViewSize(width: bounds.width, height: nil)
+        let words = subviews[0].sizeThatFits(width), foot = subviews[1].sizeThatFits(width)
+        let footTop = bounds.maxY - foot.height
+        subviews[1].place(at: CGPoint(x: bounds.midX, y: footTop), anchor: .top,
+                          proposal: ProposedViewSize(width: bounds.width, height: foot.height))
+        let centered = bounds.midY - words.height / 2
+        let top = max(bounds.minY, min(centered, footTop - Self.gap - words.height))
+        subviews[0].place(at: CGPoint(x: bounds.midX, y: top), anchor: .top,
+                          proposal: ProposedViewSize(width: bounds.width, height: words.height))
     }
 }
 

@@ -76,7 +76,7 @@ public final class MessagesSafety {
     public func confirmBlock(_ person: Friend, from presenter: UIViewController, completion: ((Bool) -> Void)? = nil) {
         let alert = UIAlertController(
             title: String(localized: "Block \(person.atHandle)?"),
-            message: String(localized: "Their messages and invites stop. They aren't told."),
+            message: String(localized: "They can't message you or add you to groups. They aren't told."),
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: String(localized: "Block"), style: .destructive) { [weak self, weak presenter] _ in

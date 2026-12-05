@@ -81,9 +81,10 @@ struct SiteCommentRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenLabel)
         .accessibilityActions {
-            // Each link, by where it goes: "Open nytimes.com".
-            ForEach(Array(CommentLinks.links(in: comment.body).enumerated()), id: \.offset) { _, link in
-                Button(String(localized: "Open \(link.host)")) { model.openLink(link.url, in: comment) }
+            // Each link, by where it goes: "Open nytimes.com"; two to one site by more than that.
+            let links = CommentLinks.links(in: comment.body)
+            ForEach(Array(zip(links, SiteCommentText.spokenNames(links)).enumerated()), id: \.offset) { _, item in
+                Button(String(localized: "Open \(item.1)")) { model.openLink(item.0.url, in: comment) }
             }
             if hasMenu { menuItems }
         }

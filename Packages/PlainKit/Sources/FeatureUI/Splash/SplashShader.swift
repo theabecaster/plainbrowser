@@ -186,3 +186,143 @@ fragment float4 hole_fragment(HoleOut in [[stage_in]], texture2d<float> dawn [[t
     return float4(v.rgb, v.a + (1.0 - v.a) * dim);
 }
 """
+
+/// Metal source for the first-run launch's fold (docs/decisions.md, "Launch splash: the fold
+/// first"), compiled only on that launch, so no other launch pays for it. Pteron's sticker peel
+/// (~/pteron, `StickerPeelShader.swift`, AGPL-3.0), adapted to the P's corner: the corner is a
+/// `SplashFold.grid` x `grid` vertex mesh over its picture, in UIKit points; a cylinder of
+/// radius R rolls from the corner's tip toward the crease along `d`. Points behind the fold line
+/// wrap around it and past `phiMax` (a half turn) leave it as a straight tail lying back over the
+/// ring, underside up. When the fold line reaches the crease and the roll has shrunk to nothing,
+/// the tail is the icon's fold, mirrored over the crease to the texel.
+///
+/// Passes: the corner (two-sided, lit: paper in front, coral behind) and its shadow on the ring;
+/// `quad_*` lays the fold's baked contact shadow over the ring as the corner lands. The ring itself
+/// is the splash's own still sheet (`sheet_*` with the mark-without-its-fold picture).
+///
+/// `Uniforms` must match `SplashFoldUniforms` in SplashTimeline.swift, field for field.
+nonisolated let splashFoldShaderSource = """
+#include <metal_stdlib>
+using namespace metal;
+
+constant uint N = \(SplashFold.grid);
+
+struct Uniforms {
+    float4 view;    // screen centre.xy, size.wh (points)
+    float4 rect;    // corner picture origin.xy, size.wh (points)
+    float4 peel;    // roll origin c0.xy (the corner's tip), unit direction d.xy (toward the crease)
+    float4 curl;    // fold line p, radius R, max wrap angle, eye distance D
+    float4 shade;   // corner shadow opacity, shadow reach per point of height, baked shadow opacity, unused
+    float4 tile;    // the baked contact shadow's picture: origin.xy, size.wh
+    float4 hole;    // the ring's centre.xy, the window's radius, unused
+};
+
+struct Sheet { float3 pos; float3 n; float s; };
+
+static Sheet bend(uint vid, constant Uniforms &u, thread float2 &uv) {
+    uv = float2(vid % N, vid / N) / float(N - 1);
+    float2 x = u.rect.xy + uv * u.rect.zw;
+    float2 d = u.peel.zw;
+    float p = u.curl.x, R = u.curl.y, phiMax = u.curl.z;
+    float s = p - dot(x - u.peel.xy, d);          // > 0: turned, this far behind the fold line
+    float3 pos = float3(x, 0.0);
+    float3 n = float3(0.0, 0.0, 1.0);
+    if (s > 0.0) {
+        float phi = min(s / R, phiMax);
+        float e = s - R * phi;                        // straight tail past the roll
+        float along = R * sin(phi) + e * cos(phi);
+        pos = float3(x + d * (s - along), R * (1.0 - cos(phi)) + e * sin(phi));
+        n = float3(d * sin(phi), cos(phi));
+    }
+    return { pos, n, max(s, 0.0) };
+}
+
+// Perspective about the screen's centre with the eye D points away, as the dive's camera at rest.
+static float4 project(float3 pos, constant Uniforms &u) {
+    float w = (u.curl.w - pos.z) / u.curl.w;
+    float2 ndc = (pos.xy - u.view.xy) * 2.0 / u.view.zw;
+    return float4(ndc.x, -ndc.y, (0.5 - pos.z / 4000.0) * w, w);
+}
+
+struct CornerOut {
+    float4 position [[position]];
+    float2 uv;
+    float3 n;
+    float s;
+};
+
+vertex CornerOut corner_vertex(uint vid [[vertex_id]], constant Uniforms &u [[buffer(0)]]) {
+    float2 uv;
+    Sheet sh = bend(vid, u, uv);
+    return { project(sh.pos, u), uv, sh.n, sh.s };
+}
+
+fragment float4 corner_fragment(CornerOut in [[stage_in]], bool front [[front_facing]],
+                                texture2d<float> paper [[texture(0)]], texture2d<float> under [[texture(1)]],
+                                sampler smooth [[sampler(0)]], sampler exact [[sampler(1)]],
+                                constant Uniforms &u [[buffer(0)]]) {
+    // Still flat: the picture's own texels, so the first frame is the Core Animation splash's.
+    if (in.s <= 0.0 && front) { return paper.sample(exact, in.uv); }
+    float4 c = front ? paper.sample(smooth, in.uv, level(0.0)) : under.sample(smooth, in.uv, level(0.0));
+    if (c.a <= 0.002) { discard_fragment(); }
+    float3 n = normalize(in.n);
+    if (!front) { n = -n; }
+    float3 L = normalize(float3(-0.35, -0.55, 0.75));     // top left, in front: the dive's light
+    const float ka = 0.55, kd = 0.45;
+    // Normalized so the flat sheet gets exactly 1.
+    float lit = (ka + kd * max(dot(n, L), 0.0)) / (ka + kd * L.z);
+    if (front) { return float4(c.rgb * lit, c.a); }
+    // The underside, darker deep in the roll where the light can't reach.
+    float R = u.curl.y;
+    float fold = mix(0.82, 1.0, smoothstep(0.0, 1.5 * R, in.s - 0.5 * M_PI_F * R));
+    return float4(c.rgb * min(lit, 1.04) * fold, c.a);
+}
+
+struct ShadowOut {
+    float4 position [[position]];
+    float2 uv;
+    float z;
+    float2 at;      // where the shadow lands (points)
+};
+
+// The corner dropped onto the ring, pushed down and right (away from the light) by its height.
+vertex ShadowOut corner_shadow_vertex(uint vid [[vertex_id]], constant Uniforms &u [[buffer(0)]]) {
+    float2 uv;
+    Sheet sh = bend(vid, u, uv);
+    float z = max(sh.pos.z, 0.0);
+    float2 xy = sh.pos.xy + z * u.shade.y * float2(0.35, 0.6);
+    return { project(float3(xy, 0.01), u), uv, z, xy };
+}
+
+fragment float4 corner_shadow_fragment(ShadowOut in [[stage_in]], texture2d<float> paper [[texture(0)]],
+                                       sampler smooth [[sampler(0)]], constant Uniforms &u [[buffer(0)]]) {
+    float contact = smoothstep(0.0, 1.5, in.z);           // nothing under the flat part
+    // None in the window: the dawn is far behind the ring, as the splash's own shadows have it.
+    float ring = saturate(length(in.at - u.hole.xy) - u.hole.z + 0.5);
+    contact *= ring;
+    if (contact <= 0.0) { discard_fragment(); }
+    // Sharp at the fold, softer under the high part: blur by reading smaller mips.
+    float a = paper.sample(smooth, in.uv, level(log2(1.0 + in.z / 2.0))).a;
+    float o = u.shade.x * contact * a;
+    if (o <= 0.002) { discard_fragment(); }
+    return float4(0.0, 0.0, 0.0, o);
+}
+
+struct QuadOut {
+    float4 position [[position]];
+    float2 uv;
+};
+
+// The fold's baked contact shadow on the ring, flat, at `shade.z` of its strength.
+vertex QuadOut quad_vertex(uint vid [[vertex_id]], constant Uniforms &u [[buffer(0)]]) {
+    float2 corner = float2(float(vid & 1), float(vid >> 1));
+    return { project(float3(u.tile.xy + corner * u.tile.zw, 0.0), u), corner };
+}
+
+fragment float4 quad_fragment(QuadOut in [[stage_in]], texture2d<float> shadow [[texture(0)]],
+                              sampler exact [[sampler(1)]], constant Uniforms &u [[buffer(0)]]) {
+    float4 c = shadow.sample(exact, in.uv) * u.shade.z;
+    if (c.a <= 0.002) { discard_fragment(); }
+    return c;
+}
+"""

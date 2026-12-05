@@ -472,7 +472,7 @@ above still says what it shows, and the splash only covers it.
 | Situation | Splash | Why |
 |---|---|---|
 | Cold launch from the Home Screen or the app switcher (the app was not running) | Plays: the icon's world from the first frame, then the dive (0.66 s); on a search-first launch the keyboard rises as the dive lands | The owner: "for the startup." |
-| First run | Plays; the dive opens onto the intro | The intro comes after the splash. |
+| First run | Plays; the P's corner lies flat on the first frame and turns over to the icon's fold (0.36 s, a tap as it lands), then the dive (a build-up of taps to its end) opens onto the intro. Reduce Motion: the folded mark and the crossfade, no taps | The intro comes after the splash; the owner: "have the logo animate the fold before the zoom in." |
 | Cold launch by a link from another app, a widget, a shortcut, a Spotlight result or Handoff | None | A link always wins: the page comes first. |
 | Return from the background (the app still running), however long away | None | Not a startup; the user is where they left off. |
 | A second window (Open in New Window), or a scene the system makes later | None | Once per launch. |
@@ -643,7 +643,7 @@ Rules: `docs/messages-moderation.md` §4.3, §5, §7.4; placement §5 and §8. C
 | What | Shows when | Never |
 |---|---|---|
 | Report… (message menu) | A message someone else sent, received on this device with text or a card, under 30 days old (its evidence is kept 30 days) | On own messages, unsent or unreadable ones, or older ones (nothing could be verified) |
-| Report sheet | Category (none picked at first), then the messages that go ("These messages are sent to Plain."): the reported ones with a filled check, then "Includes 10 Messages Around It", which lists the context (10 each side, 40 items at most, an edit counting as an item) in place, each with a plus (a tap reports it too). A tap on a context message reports it too; the last reported one can't be unchosen. Note (optional, 280). "Block @ana" switch while exactly one person is reported and not blocked. Send is enabled with a category. Sending: a spinner in Send's place, Cancel stays, swipe-down off | No step two, no second confirmation: the preview is the confirmation |
+| Report sheet | "What Plain gets" first: the reported ones with a filled check, then "Show Nearby Messages", which lists the context (10 each side, 40 items at most, an edit counting as an item) in place, each with a plus (a tap reports it too); the footer says it in numbers ("Plain gets this message and 10 messages near it, so it can see what happened."). Then "Why are you reporting this?" with the categories, none picked at first. A tap on a context message reports it too; the last reported one can't be unchosen. Note (optional, 280). "Block @ana" switch while exactly one person is reported and not blocked. Send is enabled with a category. Sending: a spinner in Send's place, Cancel stays, swipe-down off | No step two, no second confirmation: the preview is the confirmation |
 | Report sent | "Sent to Plain." with a check that lands (`success`), or "Report will send when you're online." with a clock; the sheet closes after 0.9 s. A block sent with it that failed keeps the sheet up: "Couldn't block @ana." with Done and Block | A count, a status for later (phase 1 has none) |
 | Report over the limit | Send disabled, the footer says "You can send more reports tomorrow. You can still block.", and the switch becomes a Block button | Retry |
 | Report with nothing to send (a person with no reportable message) | "No messages to report." with Block | Send |
@@ -959,10 +959,13 @@ Signposts: `messages.notification.reply` (interval), `messages.notification.open
 | "Add a message…" | With the picker | A note with a link is optional. |
 | Search | With the picker; filters by name and handle | Past a screenful of conversations. |
 | A conversation row | Accepted conversations, most recent first: avatar, name, "@handle" or "4 people", and a circle that fills when picked. A tap picks or unpicks; several picks are separate sends | Picked state on the row itself. |
-| "No conversations yet. Start one in Plain." | Signed in with no conversation; no Send, no picker | One sentence, no dead control. |
+| "No conversations yet. Start one in Plain, then share this again." | Signed in with no conversation; no Send, no picker | One sentence, no dead control. |
 | "Plain can send links and text." | The shared item holds neither | — |
-| "Sign in to Messages in Plain first." + Save for Later | Signed out. Save for Later only with something to save | An extension cannot open Plain; the item is kept 7 days and offered once after sign-in. |
-| The outcome | A filled check and "Sends when you open Plain" (or "Saved for later"), alone, for 1.6 s, then the sheet closes | It never promises a delivery time. |
+| "Open Plain and sign in to Messages to send this." + Save for Later | Signed out. Save for Later only with something to save | An extension cannot open Plain; the item is kept 7 days and offered once after sign-in. |
+| The outcome | A filled check and "It sends the next time you open Plain." (or "Saved for later"), alone, for 2.2 s (4.5 s under VoiceOver, so the announcement is heard), then the sheet closes | It never promises a delivery time. |
+| A failed pick's line (above the link) | After a Send that reached only some picks, or none, with the session still on: what failed and why, then who it still goes to. "Couldn't send to Ana: that chat is gone." (the chat left the list); "Couldn't save it for Leo. Free up space on your iPhone, then tap Send again." (Leo stays picked). The sent picks are never sent again. When nothing is left to try again and something was sent, the line is the outcome instead (4 s, an unfilled tint) | Each failure in its own words, with what to do; one chat never holds back the others. |
+| A sign-out during Send | The signed-out state above, nothing written | The real cause, not a guess. |
+| "Couldn't save this. Free up space on your iPhone, then try again." + Save for Later | Save for Later failed; nothing of it is left | A failed save never closes the sheet silently. |
 
 Signposts: `messages.share.open`, `messages.share.send` (intervals).
 

@@ -14,7 +14,7 @@ public struct SoundtrackTimeline: Sendable, Equatable {
     public var loopBeats: Int
     /// The route's output latency in seconds when the transport started (0 with no audio).
     public var outputLatency: TimeInterval
-    /// False while the clock runs with no sound (VoiceOver, an audio failure): followers may
+    /// False while the clock runs with no sound (the glyph off at the start, an audio failure): followers may
     /// still play.
     public var hasAudio: Bool
 

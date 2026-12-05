@@ -177,6 +177,11 @@ public final class IntroViewController: UIViewController {
         view.safeAreaLayoutGuide.layoutFrame
     }
 
+    /// Where the dawn and the mark are placed: the page the steps are on (`IntroLayout.spread`).
+    private var stage: CGRect {
+        IntroLayout.spread(safe: contentFrame, bounds: view.bounds, mode: model.mode)
+    }
+
     /// UIKit re-runs this when the reserved regions change (the fold): lay out again for them.
     override public func updateViewConstraints() {
         super.updateViewConstraints()
@@ -196,13 +201,18 @@ public final class IntroViewController: UIViewController {
         guard let columns = IntroRules.columns(
             safe: Double(safe.minX)...Double(safe.maxX), widthRegular: widthRegular, heightRegular: heightRegular,
             accessibilityText: traits.preferredContentSizeCategory.isAccessibilityCategory,
-            fold: fold, foldActive: division?.isActive ?? false
+            safeHeight: Double(safe.height), fold: fold, foldActive: division?.isActive ?? false
         ) else { return .regular }
-        let left = CGFloat(columns.words.lowerBound)...CGFloat(columns.words.upperBound)
-        let right = CGFloat(columns.picture.lowerBound)...CGFloat(columns.picture.upperBound)
-        // The words lead: on the right in a right-to-left language.
+        // The spread keeps the phone's side margin from the safe edges (more where it is centered).
+        let margin = CGFloat(FixedChoices.introWideMargin)
+        let leftLower = CGFloat(columns.words.lowerBound)
+        let rightUpper = CGFloat(columns.picture.upperBound)
+        let left = max(leftLower, safe.minX + margin)...CGFloat(columns.words.upperBound)
+        let right = CGFloat(columns.picture.lowerBound)...min(rightUpper, safe.maxX - margin)
+        // The art leads, the words and buttons follow (art, headline, line, buttons): the art on
+        // the right in a right-to-left language.
         let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        return rightToLeft ? .wide(words: right, picture: left) : .wide(words: left, picture: right)
+        return rightToLeft ? .wide(words: left, picture: right) : .wide(words: right, picture: left)
     }
 
     override public func viewDidLayoutSubviews() {
@@ -212,6 +222,9 @@ public final class IntroViewController: UIViewController {
         if model.safeHeight != safe.height { model.safeHeight = safe.height }
         if model.safeMinX != safe.minX { model.safeMinX = safe.minX }
         let mode = mode(safe: safe)
+        let spread = IntroLayout.spread(safe: safe, bounds: view.bounds, mode: mode)
+        if model.spreadTop != spread.minY - safe.minY { model.spreadTop = spread.minY - safe.minY }
+        if model.spreadHeight != spread.height { model.spreadHeight = spread.height }
         if model.mode != mode {
             let changed = laidOut != nil
             model.mode = mode
@@ -374,7 +387,7 @@ public final class IntroViewController: UIViewController {
     // MARK: Steps
 
     private func scene(_ step: IntroModel.Step) -> DawnView.Scene {
-        IntroLayout.scene(step, safe: contentFrame, mode: model.mode, trailingControls: trailingControls)
+        IntroLayout.scene(step, safe: stage, mode: model.mode, trailingControls: trailingControls)
     }
 
     /// The room the music's glyph and Skip take at the dawn window's right edge, so a band's
@@ -382,7 +395,8 @@ public final class IntroViewController: UIViewController {
     /// of Skip alone) and in a right-to-left layout (they are on the left).
     private var trailingControls: CGFloat {
         let shown = HapticCompanion.shared.isAvailable || Soundtrack.shared.canChooseMusic
-        guard shown, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
+        // On wide screens they are on the paper over the words, not in the window.
+        guard shown, !model.mode.isWide, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
         // Skip's inset and width (which grows with the text size), then the glyph's target. An
         // update intro's last slide has no Skip: the inset alone.
         let skip = model.showsSkip ? max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: 33) + 2 * IntroLayout.controlPadding) : 0
@@ -456,7 +470,7 @@ public final class IntroViewController: UIViewController {
 
     private func layoutMark() {
         guard markPlace != .gone else { return }
-        let safe = contentFrame
+        let safe = stage
         let target: CGRect
         switch markPlace {
         case .splash:

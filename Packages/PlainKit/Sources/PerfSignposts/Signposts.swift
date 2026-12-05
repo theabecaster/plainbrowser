@@ -316,6 +316,13 @@ public enum Signposts {
     public static let launchSplashDive: StaticString = "launch.splashDive"
     /// Event: the dive's frame timing (message: frames, intervals, late frames, CPU and GPU time).
     public static let launchSplashFrames: StaticString = "launch.splashFrames"
+    /// Interval: the first-run launch's fold before the dive, from scheduling it to the corner
+    /// landing (Core Animation's completion; message "landed", or "missed" as an event when its
+    /// pictures were not drawn in time and the splash went on without it).
+    public static let launchSplashFold: StaticString = "launch.splashFold"
+    /// Event: a haptic cue with an animation (the fold's landing, the dive's build-up). Message:
+    /// the cue, its taps and how far ahead it was scheduled (ms).
+    public static let hapticCue: StaticString = "haptics.cue"
 
     // MARK: Tabs (TabStore). The shell emits these around its `TabStore` calls.
 

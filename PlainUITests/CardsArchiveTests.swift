@@ -141,7 +141,10 @@ final class CardsArchiveTests: XCTestCase {
     /// A tab never shown since launch draws its site on paper in the light appearance, where the
     /// switcher used to show a dark slab: its card is bright, and names the page.
     func testRelaunchedTabsNeverShownDrawTheirSiteOnPaper() throws {
-        var app = try launch(["-PlainTestStore", "-PlainResetStore"])
+        // The link's menu without WebKit's drag lift under it, which XCUITest waits 60 s on at
+        // each step (`TestIsolation.disablesMenuDrag`, as PrivateModeTests): two such waits ran
+        // the test past its 2 minutes. It drags nothing.
+        var app = try launch(["-PlainTestStore", "-PlainResetStore", "-PlainUITestNoMenuDrag"])
         go(app, to: "/a", heading: "Page A")
         openBInBackground(app)
         XCUIApplication.leaveForAnotherApp()

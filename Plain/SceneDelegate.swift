@@ -234,12 +234,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // App Intents run in this process; their commands come to the window that connected or
         // became active last (waiting ones arrive now).
         takeCommandInbox(in: windowScene)
+        // After the intro was seen this is one defaults read; no intro code runs. A link from
+        // another app (or a widget, a shortcut) opens at once: the intro waits for the next launch.
+        // So does a new window.
+        let showsIntro = pendingCommands.isEmpty && newWindowRequest == nil && pendingImportToken == nil
+            && IntroGate.shouldShow(arguments: arguments)
         // The launch splash, if this launch has one: its pictures and shaders start off the main
         // thread now, while the browser is built. A link from another app (or a widget, a
-        // shortcut) and a new window get none.
+        // shortcut) and a new window get none. Over the intro, the P's corner folds first.
         launchSplash = LaunchSplash(
             scene: windowScene, arguments: arguments, launchedForCommand: !pendingCommands.isEmpty || pendingImportToken != nil,
-            isNewWindow: newWindowRequest != nil
+            isNewWindow: newWindowRequest != nil, firstRun: showsIntro
         )
         launchSplash?.onEnd = { [weak self] ending in
             self?.launchSplash = nil
@@ -247,10 +252,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             UpdateIntroAttempt.shared.splashEnded(ending.rawValue)
         }
         observeUpdateIntroReplay(in: windowScene)
-        // After the intro was seen this is one defaults read; no intro code runs. A link from
-        // another app (or a widget, a shortcut) opens at once: the intro waits for the next launch.
-        // So does a new window.
-        if pendingCommands.isEmpty, newWindowRequest == nil, pendingImportToken == nil, IntroGate.shouldShow(arguments: arguments) {
+        if showsIntro {
             showIntro(in: windowScene)
         } else {
             showBrowser(in: windowScene)
@@ -323,18 +325,18 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 LaunchFirstFrame.launchEnded = true
                 Signposts.signposter.endInterval(Signposts.launch, launchInterval, "\(launch.opening.name)")
             }
-            // Messages comes into being here, after the first frame, and meets this window:
-            // before the launch's links, so a comment's link (`/c#`) finds Site Comments.
-            if let self, let browser = self.browser {
-                self.services.startMessages()
-                self.services.connectMessages(to: browser)
-            }
             // Links that launched the app open once the launch focus is done, so the search
-            // field never comes up over their page. A new window's page opens the same way.
+            // field never comes up over their page. A new window's page opens the same way. Each
+            // meets Messages first when it has something to open (`meetMessages`).
             self?.openNewWindowRequest()
             self?.performPendingCommands()
             self?.performPendingImport()
-            self?.updateIntroAfterFirstFrame()
+            // This runs before the first frame is committed (`viewIsAppearing`): Messages and the
+            // update intro's check wait for the frame to be on screen (`LaunchFirstFrame`).
+            LaunchFirstFrame.afterFirstFrame { [weak self] in
+                self?.meetMessages()
+                self?.updateIntroAfterFirstFrame()
+            }
         }
         // The navigation controller gives the page buttons a place in the system's vertical bar
         // (iPhone Duo). Its navigation bar stays hidden; the browser shows its toolbar only where
@@ -526,7 +528,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// In order. A search waits (with what follows it) until the saved engine is in, so it never
     /// goes to the default engine by mistake on a cold launch.
     private func performPendingCommands() {
-        guard let browser else { return }
+        guard let browser, !pendingCommands.isEmpty else { return }
+        // Before the links: a comment's link (`/c#`) finds Site Comments.
+        meetMessages()
         while let command = pendingCommands.first {
             if case .search = command, !addressBarReady { return }
             pendingCommands.removeFirst()
@@ -536,12 +540,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
+    /// Messages comes into being (once per process) and meets this window (once per window):
+    /// after the first frame, or sooner when a link opens and might need Site Comments.
+    private func meetMessages() {
+        guard let browser else { return }
+        services.startMessages()
+        services.connectMessages(to: browser)
+    }
+
     /// A window made by "Open in New Window" opens its page (a private one in a private tab), or
     /// stays on its search when it was made empty.
     private func openNewWindowRequest() {
         guard let browser, let request = newWindowRequest else { return }
         newWindowRequest = nil
         guard let url = request.url else { return }
+        meetMessages()
         browser.openInThisWindow(url, isPrivate: request.isPrivate)
     }
 
@@ -634,6 +647,18 @@ private enum LaunchFirstFrame {
     private static var pending = true
     /// The `launch` interval ended (the first window's screen was ready).
     static var launchEnded = false
+    /// The interval ended: the first frame is on screen.
+    private static var ended = false
+    /// Work that waits for the first frame (`afterFirstFrame`).
+    private static var waiting: [@MainActor () -> Void] = []
+
+    /// Runs `work` once the first frame is on screen, on the main queue's next turn after it
+    /// (at once when it already is), so nothing in it is inside `launch.firstFrame` or delays
+    /// that frame.
+    static func afterFirstFrame(_ work: @escaping @MainActor () -> Void) {
+        guard ended else { return waiting.append(work) }
+        work()
+    }
 
     static func endAtNextFrame() {
         guard pending else { return }
@@ -649,6 +674,12 @@ private enum LaunchFirstFrame {
         @objc func fire(_ link: CADisplayLink) {
             link.invalidate()
             Signposts.signposter.endInterval(Signposts.launchFirstFrame, launchFirstFrameInterval)
+            ended = true
+            let work = waiting
+            waiting = []
+            DispatchQueue.main.async {
+                for item in work { item() }
+            }
         }
     }
 }

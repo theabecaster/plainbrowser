@@ -192,9 +192,10 @@ final class IntroTests: XCTestCase {
         XCTAssertEqual(glyph.label, "Music")
         XCTAssertEqual(glyph.value as? String, "On", "on by default")
         XCTAssertFalse(app.descendants(matching: .any)["introHapticsToggle"].firstMatch.exists, "a second glyph")
-        // In Skip's row, immediately before it, a full 44 pt target.
+        // In Skip's row, immediately before it. The glyph draws tight (12 pt gaps) and its tap area
+        // reaches `IntroLayout.targetOutset` (8 pt) past each side: a full 44 pt target.
         XCTAssertEqual(glyph.frame.midY, skip.frame.midY, accuracy: 1)
-        XCTAssertGreaterThanOrEqual(glyph.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(glyph.frame.width + 2 * 8, 44)
         XCTAssertGreaterThanOrEqual(glyph.frame.height, 44)
         XCTAssertLessThanOrEqual(glyph.frame.maxX, skip.frame.minX + 1)
         XCTAssertLessThan(skip.frame.minX - glyph.frame.maxX, 12, "the glyph is not beside Skip")
@@ -212,11 +213,15 @@ final class IntroTests: XCTestCase {
         waitForSoundtrack(app, "silent:muted")
         if felt { waitForSoundtrack(app, "haptics:stop") }
         XCTAssertEqual(soundtrackLog(app).components(separatedBy: "started:").count - 1, 1, soundtrackLog(app))
+        // Off's symbol (speaker.slash) is narrower than On's (speaker.wave.2): the glyph keeps
+        // its trailing edge beside Skip, and its leading edge moves with the symbol.
+        XCTAssertEqual(glyph.frame.maxX, place.maxX, accuracy: 1)
+        let offPlace = glyph.frame
         // Off stays off on the next step, in the same place; Skip did not move either.
         tapNext(app, step: "promise")
         waitForSoundtrack(app, "scene:inside")
         XCTAssertEqual(glyph.value as? String, "Off")
-        XCTAssertEqual(glyph.frame.minX, place.minX, accuracy: 1)
+        XCTAssertEqual(glyph.frame.minX, offPlace.minX, accuracy: 1)
         XCTAssertEqual(skip.frame.minX, skipPlace.minX, accuracy: 1)
         XCTAssertFalse(soundtrackLog(app).contains("haptics:scene:inside"), "felt while off: \(soundtrackLog(app))")
 

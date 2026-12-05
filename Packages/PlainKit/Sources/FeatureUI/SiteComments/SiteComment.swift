@@ -165,7 +165,11 @@ enum SiteCommentsMotion {
 /// Every sentence Site Comments shows (docs/research/site-comments.md, "Strings").
 enum SiteCommentsWording {
     static let title = String(localized: "Site Comments")
-    static let publicLine = String(localized: "Public. Not affiliated with this site.")
+    /// Whose words these are, and whose they are not: the site's name, never "this site".
+    static func publicLine(host: String) -> String {
+        String(localized: "Public comments from people who use Plain. Not run by \(host).")
+    }
+    static let reported = String(localized: "Report sent. Thank you.")
     static let empty = String(localized: "No comments yet.")
     static let field = String(localized: "Add a comment")
     static let posting = String(localized: "Posting…")
@@ -184,9 +188,12 @@ enum SiteCommentsWording {
     static func moreReplies(_ count: Int) -> String {
         count == 1 ? String(localized: "1 More Reply") : String(localized: "\(count) More Replies")
     }
+    /// The rule by its name, never its number: a number means nothing to the person reading it.
     static func banned(rule: Int?) -> String {
-        guard let rule else { return String(localized: "Your account was ended.") }
-        return String(localized: "Your account was ended for breaking rule \(rule).")
+        guard let title = rule.flatMap(MessagesRule.title) else {
+            return String(localized: "Your account was closed for breaking Plain's rules.")
+        }
+        return String(localized: "Your account was closed for breaking a rule: \(title).")
     }
 
     static func message(_ failure: SiteCommentsLoadFailure) -> String {
@@ -208,15 +215,22 @@ enum SiteCommentsWording {
         switch failure {
         case .offline: String(localized: "You're offline.")
         case .server: String(localized: "Couldn't post.")
-        case .blockedText: String(localized: "This comment can't be posted.")
-        case .linksNotAllowed: String(localized: "Links can be posted after your first week.")
-        case .tooManyLinks: String(localized: "Only 2 links fit in a comment.")
-        case .blockedLink: String(localized: "This link can't be posted.")
+        // Each refusal says how to post after all: the draft stays in the field.
+        case .blockedText: String(localized: "This comment can't be posted. Change it and try again.")
+        case .linksNotAllowed: String(localized: "New accounts can post links after a week. Remove the link to post now.")
+        case .tooManyLinks: String(localized: "A comment can have 2 links. Remove the others to post.")
+        case .blockedLink: String(localized: "This link can't be posted. Remove it to post.")
         case .duplicate: String(localized: "You already posted this.")
         case .limited(let seconds): String(localized: "You can post again in \(wait(seconds)).")
         // No line: the composer's place shows the new state.
         case .changed: ""
         }
+    }
+
+    /// A limit's line at `now`, counting down to `end`: "You can post again in 4 min.", then
+    /// "3 min", down to the last seconds.
+    static func limitLine(until end: Date, now: Date) -> String {
+        message(SiteCommentsPostFailure.limited(seconds: max(1, Int(end.timeIntervalSince(now).rounded(.up)))))
     }
 
     /// The real wait: seconds under a minute, minutes under an hour, then hours.

@@ -25,7 +25,7 @@ extension FixedChoices {
     /// The note: 280 Unicode scalars and 1,120 UTF-8 bytes, the server's limits.
     public static let messagesReportNoteScalars = 280
     public static let messagesReportNoteBytes = 1120
-    /// "Sent to Plain." stays this long before the sheet closes: long enough to read, short
+    /// "Report sent. Thank you." stays this long before the sheet closes: long enough to read, short
     /// enough not to wait on.
     public static let messagesReportDoneHold: Duration = .milliseconds(900)
     /// Where the ban notice sends people with a question or an appeal (moderation §7.4, §11).

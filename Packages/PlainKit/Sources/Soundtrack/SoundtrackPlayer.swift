@@ -65,8 +65,8 @@ final class SoundtrackEventHub: Sendable {
 /// `Soundtrack` only sends it messages, which it handles in the order sent.
 actor SoundtrackPlayer {
     enum Message: Sendable {
-        /// Open the files for `owner` (0: the intro's screens, whose run takes them over).
-        case prepare(owner: Int)
+        /// Open the files ahead of a run, which takes them over.
+        case prepare
         /// A new run: the player reads whether other audio is playing, then begins.
         case begin(run: Int, cue: SoundtrackCue, pageAudio: Bool)
         /// Plain came back to the front, a quiet window after Plain's own change ended, or the
@@ -85,6 +85,9 @@ actor SoundtrackPlayer {
         /// Read beat 0's place from the audio engine's clock again (after the first buffer, then
         /// once a loop).
         case anchorCheck(generation: Int)
+        /// VoiceOver turned on or off (and its state at each run's start): the music sits
+        /// under speech while it runs. A level only: it never starts or stops a run.
+        case voiceOver(Bool)
     }
 
     private struct HandedOver: Error {}
@@ -132,14 +135,14 @@ actor SoundtrackPlayer {
     /// The stems are open and the one-shots decoded.
     private var assetsReady = false
     private var transport: Transport?
+    /// The mixer's speech level (`Message.voiceOver`), kept for the next graph.
+    private var speechLevel: Double = 1
     /// Graphs fading out after a stop, until they are released.
     private var fading: [SoundtrackGraph] = []
     private var isTicking = false
     /// A look at the user's own audio is on its way.
     private var recheckScheduled = false
     private var nextOneShot = 0
-    /// Who asked for the files to be open ahead of a run.
-    private var preparedFor: Set<Int> = []
     private var audibility = SoundtrackAudibility.off
     #if os(iOS)
     /// The category and options Plain last set, if it set them.
@@ -169,12 +172,10 @@ actor SoundtrackPlayer {
         }
         for await message in messages {
             switch message {
-            case let .prepare(owner):
-                preparedFor.insert(owner)
+            case .prepare:
                 prepare()
             case let .begin(run, cue, pageAudio):
                 // The run owns the files from here: they close when it ends.
-                preparedFor = []
                 handle(.begin(run: run, cue: cue, otherAudio: !pageAudio && otherAudioIsPlaying, pageAudio: pageAudio))
             case .recheckOtherAudio:
                 handle(.otherAudio(otherAudioIsPlaying))
@@ -195,6 +196,8 @@ actor SoundtrackPlayer {
                 latencyMayHaveChanged()
             case let .anchorCheck(generation):
                 checkAnchor(generation)
+            case let .voiceOver(running):
+                voiceOver(running)
             }
         }
     }
@@ -335,6 +338,7 @@ actor SoundtrackPlayer {
                 made.setStemLevel(1, at: 0, over: frames(FixedChoices.soundtrackFadeIn), curve: .equalPower)
                 made.setDuck(ducked ? 0 : 1, at: 0, over: 0)
                 made.setMute(music == .off ? 0 : 1, at: 0, over: 0)
+                made.setSpeech(speechLevel, at: 0, over: 0)
                 // Beat 0 is set once the engine runs, a little ahead of that moment.
                 OwnAudioChanges.mark("engine start")
                 startHost = try made.start(lead: FixedChoices.soundtrackStartLead)
@@ -425,6 +429,16 @@ actor SoundtrackPlayer {
         let off = music == .off
         graph.setMute(off ? 0 : 1, at: transport.frame, over: frames(off ? FixedChoices.soundtrackMuteFade : FixedChoices.soundtrackFadeIn))
         hub.send(.muted(generation: transport.generation, off))
+        tick()
+    }
+
+    /// VoiceOver came or went: the music moves to its level under speech, or back.
+    private func voiceOver(_ running: Bool) {
+        let level = running ? FixedChoices.soundtrackVoiceOverLevel : 1
+        guard level != speechLevel else { return }
+        speechLevel = level
+        guard let transport, let graph = transport.graph else { return }
+        graph.setSpeech(level, at: transport.frame, over: frames(FixedChoices.soundtrackVoiceOverFade))
         tick()
     }
 

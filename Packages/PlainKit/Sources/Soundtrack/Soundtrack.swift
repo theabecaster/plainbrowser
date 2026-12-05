@@ -96,7 +96,7 @@ public final class Soundtrack {
     /// Opens the music's files off the main thread, so the first note needs no disk. Call it
     /// once the first frame is on screen; `begin` does the same work if it was not called.
     public func prepare() {
-        send(.prepare(owner: 0))
+        send(.prepare)
     }
 
     /// Starts a run of music on `cue`. Keep the run and end it from the exit the user takes.
@@ -164,6 +164,7 @@ public final class Soundtrack {
     private func sendConditions() {
         send(.event(.music(music)))
         #if canImport(UIKit)
+        send(.voiceOver(UIAccessibility.isVoiceOverRunning))
         let state = UIApplication.shared.applicationState
         send(.event(.foreground(state != .background)))
         send(.event(.active(state == .active)))
@@ -183,6 +184,7 @@ public final class Soundtrack {
         // Their audio may have started or stopped while Plain was away.
         observe(UIApplication.willEnterForegroundNotification) { [.recheckOtherAudio, .event(.foreground(true))] }
         observe(PageAudio.began) { [.event(.pageAudioBegan)] }
+        observe(UIAccessibility.voiceOverStatusDidChangeNotification) { [.voiceOver(UIAccessibility.isVoiceOverRunning)] }
         #endif
     }
 }

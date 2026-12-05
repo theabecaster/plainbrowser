@@ -118,6 +118,33 @@ public enum FixedChoices {
     /// so the page comes up toward the viewer instead of sitting flat behind a growing circle.
     public static let splashContentZoom: Double = 1.08
 
+    // MARK: Launch splash: the fold first (docs/decisions.md, "Launch splash: the fold first")
+
+    /// On the first-run launch only (the intro is under the splash), the P's corner lies flat as
+    /// paper on the first frame and turns over to the icon's fold before the dive (the owner's
+    /// ask, 2026-12-05). Every other launch is unchanged: no fold, no extra pictures, no delay.
+    public static let splashFoldsOnFirstRun = true
+    /// The corner's roll over the crease (`SplashFold.curve`): a little quicker than the intro
+    /// mark's 0.46 s fold (the splash is the way in, and the intro's mark folds again
+    /// soon after). Long enough to read the paper turning over, coral side up.
+    public static let splashFoldDuration: TimeInterval = 0.36
+    /// The beat between the fold landing and the dive's first movement, so the landing reads as
+    /// one event and the dive as the next. The renderer swaps in here (it needs
+    /// `splashRendererLead`), so this is never shorter than that. Fold and beat add 0.46 s.
+    public static let splashFoldSettle: TimeInterval = 0.1
+    /// The fold lands as one crisp tap: strong and defined, but under the dive's peak, which is
+    /// the moment the app arrives.
+    public static let splashFoldHaptic: (intensity: Double, sharpness: Double) = (0.8, 0.7)
+    /// The dive is felt as a build-up: this many taps from the camera's first movement to the
+    /// opening clearing the screen, closer together each time (their times go as
+    /// `(i / (n - 1))^spacing`, so the gaps shrink from about 0.15 s to 0.07 s, never under
+    /// `hapticMinimumGap`), rising in strength and sharpness, the last and strongest one as the
+    /// zoom completes. Then nothing: the intro's mark lands with its own tap a second later.
+    public static let splashDiveHapticTaps = 7
+    public static let splashDiveHapticSpacing: Double = 0.75
+    public static let splashDiveHapticIntensity: (from: Double, to: Double) = (0.3, 1.0)
+    public static let splashDiveHapticSharpness: (from: Double, to: Double) = (0.3, 0.9)
+
     // MARK: First run
 
     /// A short intro on first launch only (the owner's choice, docs/ui-reference.md, "First run"),
@@ -137,6 +164,15 @@ public enum FixedChoices {
     /// Pro 13-inch in landscape, 1376 pt) the words and the picture drift into two islands, so the
     /// pair keeps to the middle. The Duo's inner screen (951) and an iPad mini (1133) are near it.
     public static let introWideMaxWidth: Double = 1000
+    /// The tallest the two-column intro grows: past it (an iPad Pro 13-inch in landscape, about
+    /// 1000 pt) the picture, the headline and the buttons drift apart over empty paper, so the
+    /// spread keeps to the middle, about 4:3 with `introWideMaxWidth`. The Duo's inner screen
+    /// (668) and an iPad mini (744) are under it and fill their height.
+    public static let introWideMaxHeight: Double = 760
+    /// The two-column intro's outer margin, between the screen's safe edge and the spread (the
+    /// dawn window on one side, Skip's word on the other). The phone's 24 pt side margin; on an
+    /// iPad the spread's centering adds to it.
+    public static let introWideMargin: Double = 24
     // MARK: Intro soundtrack (docs/research/intro-sound.md)
 
     /// The first-run intro (and later the update intros and Passport's sign-up) play a quiet
@@ -170,6 +206,12 @@ public enum FixedChoices {
     /// Plain before it ends, which is fine), back with the fade-in's length. Owner, 2026-12-05:
     /// longer than expected, not so long it seems gone.
     public static let soundtrackDuckFade: Double = 0.5
+    /// The music's level while VoiceOver runs: about 8 dB down, so speech sits clearly on top
+    /// while the music still carries the intro (lead, 2026-12-05, after the owner kept the
+    /// music on under VoiceOver). Turning VoiceOver on or off mid-intro moves it over
+    /// `soundtrackVoiceOverFade`, never a jump.
+    public static let soundtrackVoiceOverLevel: Double = 0.4
+    public static let soundtrackVoiceOverFade: Double = 0.8
     public static let soundtrackReturnFade: Double = soundtrackFadeIn
     /// "At once" for sound: short enough to read as a cut, long enough not to click. Also the
     /// least time before an ending chord, so a cleared stinger is gone before it lands.

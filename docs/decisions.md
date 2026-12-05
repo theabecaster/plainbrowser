@@ -2741,18 +2741,31 @@ Leave the start-up animation playing as it does now; don't force it anywhere." N
   mark's own fold curve (0.5, 0, 0.2, 1) and perspective (eye 1500 canvas units), so the splash's
   fold and the intro mark's fold move alike. The fold's contact shadow comes in over the turn's
   last part. 0.1 s later the dive starts exactly as before. Added: 0.46 s.
-- **Rendered by Core Animation on the render server, not in the Metal shader.** The fold happens
-  while the Core Animation splash is on screen (the Metal renderer takes over only for the dive),
-  so it is four pre-drawn pictures (`SplashFoldArt`: the mark without its fold, the contact shadow,
-  the corner's paper side and its coral side, drawn off the main thread beside the splash's own)
-  and one keyframed 3D turn on a `CATransformLayer`, scheduled whole once. The main thread does
-  nothing per frame; no masks, shadows or offscreen passes. The shader and the renderer are
-  untouched, so the dive costs what it did. At the turn's end the fold's layers and the mark's
-  own picture swap in one frame (both animations end at the same media time); the pictures are
-  drawn from the same shapes and compose to the mark (`SplashFoldTests.theLandedFoldIsTheMark`),
-  and the renderer's first frame, which is that picture, swaps in after the landing, in the beat.
-  The first frame never waits for the fold's pictures: if they are not drawn in time, that
-  launch has no fold (`launch.splashFold` event "missed").
+- **Drawn with Pteron's sticker peel, in the splash's own renderer** (owner, 2026-12-05: "for the
+  logo fold, use the same method Pteron uses; it's light, smooth and performant"). Pteron is the
+  owner's app (~/pteron, AGPL-3.0, compatible with Plain's AGPL-3.0-only); its
+  `StickerPeelShader.swift` is adapted, not linked: the corner is a 48 x 48 vertex mesh over its
+  picture; a cylinder rolls from the corner's tip toward the crease; points behind the fold line
+  wrap around it and past a half turn lie back over the ring as a straight tail, underside up;
+  two passes, the two-sided lit corner (paper in front, coral behind, darker deep in the roll)
+  and its shadow on the ring (none in the window, where the dawn is far behind). The roll's
+  radius tightens from 5 pt to nothing as the fold line reaches the crease, so the landed tail is
+  the icon's fold mirrored over the crease. Plain's renderer draws it (`splashFoldShaderSource`,
+  `SplashFoldKit`, `SplashRenderer.encodeFold`) on its own render thread, clocked by its
+  `CAMetalDisplayLink`: the main thread does nothing per frame and nothing is allocated per
+  frame. The fold's shaders and pictures are compiled and uploaded only on the first-run launch
+  (`SplashKit(fold:)`), so the dive's library, pipelines and the normal launch are untouched.
+  Under the corner, the splash's own still sheet draws the mark without its fold; the fold's
+  baked contact shadow comes in over the turn's last part. Once landed, the renderer draws the
+  mark's still frame (the same picture: `SplashFoldTests.theLandedFoldIsTheMark`), and the dive
+  follows 0.1 s later as before. Whoever draws the dive draws the fold, so the renderer must be
+  ready before the fold starts (`splashRendererLead` before it, not before the dive).
+- **Fallback, as Pteron keeps one:** when the renderer is not ready in time or Metal fails, Core
+  Animation turns the corner as flat layers on a `CATransformLayer` (pre-drawn pictures, one
+  keyframed 3D turn scheduled whole on the render server), then plays the iris. The first frame
+  is the Core Animation splash in both cases, and never waits for the fold's pictures (drawn off
+  the main thread beside the splash's own): if they are not drawn in time, that launch has no
+  fold (`launch.splashFold` event "missed").
 - **Haptics.** One crisp tap as the corner lands (0.8 intensity, 0.7 sharpness); through the dive,
   seven taps from its first movement to the opening clearing the screen, closer together (gaps
   0.15 s down to 0.07 s) and rising in strength (0.3 to 1.0) and sharpness (0.3 to 0.9), the last

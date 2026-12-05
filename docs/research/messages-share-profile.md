@@ -1,6 +1,6 @@
 # Messages: sharing your Passport in person
 
-Status: research and design, draft 2, 2026-12-04, branch `msg-nearby`. Docs only: no app or
+Status: research and design, draft 3, 2026-12-04, branch `msg-nearby`. Docs only: no app or
 server code. Owner, 2026-12-04: "add a way to share your profile with BLE or QR code or both;
 make the UI elegant and sexy." Owner clarifications the same day: "elegant and sexy" means
 Plain's own style (its materials, type, spacing, `Motion` values and haptics), no new effects;
@@ -149,6 +149,14 @@ Inputs: the **provenance** (`scan`: Plain's scanner read it; `link`: any URL or
 **after** Plain's normal list fetch (protocol §5 runs first, so a new server key has already moved
 the contact to `changed` with a candidate). `fp(x)` is protocol §13's fingerprint.
 
+- **Staging.** For someone who is not yet a contact, the fetched list is checked by protocol §5's
+  first-contact rules and held in memory only. Nothing is pinned until the table says so and the
+  action passes its fences (section 5.2). A refusal leaves no contact and no pin.
+- **Two kinds of `changed`.** Protocol §5 and §6 enter `changed` for a new account key
+  (**identity changed**, `C` ≠ `P`) and for a device-list fork under the same key (**devices
+  changed**, `C` = `P`, a different list). `k` names an account key only, so a code can settle
+  the first kind and never the second.
+
 | State after the fetch | Code | `scan` | `link` |
 |---|---|---|---|
 | Not a contact; server key `S` | `k` = `fp(S)` | Add pins `S` `verified` | Add pins `S` `tofu` |
@@ -157,9 +165,11 @@ the contact to `changed` with a candidate). `fp(x)` is protocol §13's fingerpri
 | `tofu` or `verified`, pin `P` | `k` = `fp(P)` | Becomes `verified` | No change |
 | `tofu` or `verified` | no `k` | No change | No change |
 | `tofu` or `verified` | `k` ≠ `fp(P)` | Refused, no change | Refused, no change |
-| `changed`, pin `P`, candidate `C` | `k` = `fp(C)` | Accept pins `C` `verified` (protocol §6 Accept) | Accept pins `C` `tofu` (the ordinary Accept) |
-| `changed` | `k` = `fp(P)` | Refused: the screen shows the old key, so the candidate did not come from it. Stays `changed` | Refused, stays `changed` |
-| `changed` | no `k`, or `k` matches neither | Refused, stays `changed` | Refused, stays `changed` |
+| Identity changed, pin `P`, candidate `C` ≠ `P` | `k` = `fp(C)` | Accept pins `C` `verified` (protocol §6 Accept) | Accept pins `C` `tofu` (the ordinary Accept) |
+| Identity changed | `k` = `fp(P)` | Refused: the screen shows the old key, so the candidate did not come from it. Stays `changed` | Refused, stays `changed` |
+| Identity changed | no `k`, or `k` matches neither | Refused, stays `changed` | Refused, stays `changed` |
+| Devices changed (same key) | `k` = `fp(P)` | The key matches; the seal shows only if the pin was `verified`. The device-list choice stays with protocol §5's Accept, unchanged by the scan | No change |
+| Devices changed | otherwise | Refused, no change | Refused, no change |
 
 Every transition [app] is applied only after a fence (section 5.2, step 6). A refusal changes no
 state anywhere.
@@ -170,7 +180,7 @@ state anywhere.
 |---|---|---|
 | Found card | `checkmark.seal.fill` beside the handle, in `Style.accent`; VoiceOver "Verified" | No seal |
 | Conversation header | The seal after the name, at the name's cap height; VoiceOver "@ben, verified" | Nothing |
-| Person info | Row "Verified", value the date ("Dec 4"); footer "You scanned Ben's code, and it matched." (the profile name, else the handle) | Row "Verify" in the accent, a menu: **Scan Code**, **Compare Numbers** (section 6.7) |
+| Person info | Row "Verified", value the date ("Dec 4"); footer by method: "You scanned Ben's code, and it matched." or "You compared numbers with Ben." (the profile name, else the handle). The method and date are stored with the pin | Row "Verify" in the accent, a menu: **Scan Code**, **Compare Numbers** (section 6.7) |
 | Identity changed | The seal goes; placement §5's row "Ben's identity changed." with Accept and Verify | Same |
 
 Verified state lives on the device that scanned (protocol pins are per device). Accepted limit:
@@ -284,12 +294,21 @@ app-scheme = the environment's scheme (share-plain §4.3), exactly
    While checking, the seal's slot is empty and the button disabled; after 1 s the slot reads
    "Checking…" (`FixedChoices.slowLineDelay`, the invite mint's pattern). Try Again repeats the
    check for that handle, at most 3 times per scanner session; then only Done.
-5. **The action.** Add: pins per section 3, creates the DM (protocol §4 commit). Message: opens
-   the conversation. Accept: protocol §6 Accept with section 3's pin. Then, if a `met` is
-   allowed (section 5.4), it is sent. The scanner closes and the conversation opens, keyboard
-   up. No haptic: the result is on screen.
-6. **Fences [app].** Every check and action carries the signed-in account id, a scanner
-   session id and an attempt id. A result whose account, session or attempt is no longer
+5. **The action.** Add: in one storage transaction, writes the pin of section 3 and queues the
+   DM's creating commit (protocol §4) in the outbox as a durable operation with its own id. The
+   pin stands on its own: it records a key check that happened, whatever the commit's fate.
+   Message: opens the conversation; a `scan` that upgraded the pin to `verified` was written
+   before the button enabled. Accept: protocol §6 Accept with section 3's pin. Then, if a `met`
+   is allowed (section 5.4), it is queued after the commit. The scanner closes and the
+   conversation opens, keyboard up. No haptic: the result is on screen.
+   **The commit's outcome** belongs to the outbox, not the scanner: success changes nothing on
+   screen; an unknown outcome retries with the same commit (the server answers a repeat with
+   `duplicate`, api §5); a definitive refusal (`not_allowed`) shows the row "Couldn't add @ben."
+   with Try Again at the top of the conversation and leaves the pin as it is. Nothing is rolled
+   back, so a later verification is never overwritten.
+6. **Fences [app].** Every check and the action's local transaction carry the signed-in account
+   id, a scanner session id and an attempt id (the outbox operation, once queued, carries only the
+   account id). A result whose account, session or attempt is no longer
    current is dropped without touching state. Before any pin or Accept the app re-reads, in the
    same storage transaction: the contact's state and keys (unchanged since the check), and the
    block list (not blocked). A difference ends the attempt with "Couldn't check @ben's code." and
@@ -356,7 +375,7 @@ the card (the intro's headline face), system text styles elsewhere, `Spacing` to
 |---|---|
 | Shape | ID-1 ratio, 1.586 : 1, landscape. The intro's paper card: continuous corners, radius 20 pt; 1 pt edge of `BrandArt.ink` at 8 % (`BlockingDemo`) |
 | Width | min(container width − 2 × `Spacing.xl`, 400 pt) (`FixedChoices.passportCardMaxWidth`) |
-| Front | Plan §7 (mark, `@handle`, "Member since December 2026", "No. 004213", tilt sheen). Theme follows Appearance. Its text stops growing at the largest non-accessibility size, as fixed chrome does (`ui-reference.md`); the screen's rows and VoiceOver carry the full text |
+| Front | Plan §7 (mark, `@handle`, "Member since December 2026", "No. 004213", tilt sheen). Theme follows Appearance. Its text stops growing at the largest non-accessibility size, since the card is a fixed object. At accessibility sizes the Passport screen adds, under the card, rows that grow and wrap: Handle, Member Since, Number |
 | Back | Brand paper, resolved light in every appearance. The QR centered, side = card height − 2 × `Spacing.l` (rounded down to whole modules). The Plain mark, 24 pt, light variant, in the top leading corner `Spacing.m` in. No words: the handle is on the front, on the found card, and in VoiceOver |
 
 Sizes on the five requested screens (pt; px per module):
@@ -436,7 +455,7 @@ shows.
 | Viewfinder | Square, side = min(width − 96, height × 0.42, 300); centered horizontally, its center at 42 % of the height (50 % at compact height). Continuous corners, radius 20 (the card's). Outline 1.5 pt Brand paper (2 pt under Increase Contrast). Outside: `Palette.galleryDim` |
 | Done | Glass capsule (`Glass`, interactive), "Done" semibold, trailing top, 16 pt in from the safe area, 44 pt tall |
 | My Code | Glass capsule, `qrcode` and "My Code", centered, `Spacing.xl` above the bottom safe area, 44 pt. Opens the code view (6.4) over the scanner, camera stopped; closing it restarts the camera |
-| Line | Footnote, Brand paper on the dim, centered, `Spacing.m` under the viewfinder; fades in with `Motion.quick`, out after 2 s. VoiceOver announces it once |
+| Line | Footnote in `Style.ink` on an opaque paper capsule (`Palette.paperCard`, padding `Spacing.s` × `Spacing.m`), centered, `Spacing.m` under the viewfinder, so it reads over any camera image; fades in with `Motion.quick`, out after 2 s (interruption lines stay while the interruption lasts). VoiceOver announces it once |
 | Compact height (phones in landscape) | Viewfinder side = min(height × 0.6, 300), centered; Done top trailing, My Code bottom trailing |
 | No torch, no zoom | The codes are on lit screens; a torch adds glare |
 
@@ -486,8 +505,10 @@ with the system sheet presentation; in the form sheet, it slides up inside with
   (`PageStateView`) and the summary (`SummaryView`). Its title follows section 5.2. A failure
   replaces the button with one footnote line and, where listed, a plain accent button.
 - VoiceOver: focus moves to the card, read "@ben, verified" (or "@ben"), then the button; while
-  checking, the button reads "Checking". The verdict is announced once. Large text: the sheet
-  grows and scrolls; the mini card's text caps as the front's does.
+  checking, the button reads "Checking". The verdict is announced once.
+- Large text: the sheet grows and scrolls. At accessibility sizes the mini card is left out and
+  the handle with its seal is a title line in New York that grows and wraps; checked on `se-ax3`
+  with a 20-character handle.
 
 ### 6.6 Where it lives
 
@@ -503,12 +524,28 @@ Nothing else: no prompt, tip, badge or toast invites anyone to scan.
 
 ### 6.7 Verify from person info
 
-- **Scan Code** opens the scanner bound to Ben's account id (section 5.2 step 2). A matching
-  code shows the found card with the seal and **Done** as its only control; a mismatch shows
-  "This code doesn't match @ben." Nothing changes for anyone else.
+- **Scan Code** opens the scanner bound to Ben's account id (section 5.2 step 2). The check is
+  section 5.2's, with section 3's `scan` column:
+  - `tofu` and a match: the pin becomes `verified` (method scan) through the fences, **before**
+    the found card shows the seal; its only control is Done, which returns to person info.
+  - Identity changed and `k` = `fp(C)`: the found card shows "Ben's identity changed." and
+    **Accept**, as in section 5.2; Accept returns to person info.
+  - Devices changed: the found card says "Ben's devices changed." with Done; the choice stays in
+    the conversation's row (protocol §5).
+  - A refusal: "This code doesn't match @ben." Nothing changes.
 - **Compare Numbers** opens the safety number (protocol §13): 60 digits in 12 groups of 5,
-  monospaced digits, with "Mark as Verified" and the footer "Matches the number on Ben's
-  phone?". Marking sets `verified` with the same fences. It needs no camera.
+  monospaced digits, with **Mark as Verified** and the footer "Matches the number on Ben's
+  phone?". It needs no camera.
+  - The number is drawn from a **snapshot**: Ben's account id and the key it uses, which is the
+    pin, or the candidate when Ben's identity changed (the screen then says "Ben's identity
+    changed." above the number). Ana's own key completes it.
+  - Mark as Verified carries the snapshot. Through the fences, it commits only if the contact's
+    state still matches it: the pin becomes `verified` (method numbers), or, for a changed
+    identity, protocol §6 Accept pins the candidate `verified`. If the state moved, nothing is
+    written and the screen redraws with the new number.
+  - The old pin and any held messages stay untouched until that commit succeeds.
+  - Devices changed (same key): the number cannot choose a device list; Mark as Verified is left
+    out and the footer reads "Ben's devices changed. Accept or Verify in the conversation." 
 
 ### 6.8 Motion and haptics inventory
 
@@ -610,8 +647,10 @@ Each answers a need; motion and symbols carry the rest.
 | Not a Plain code. | scanner | Why nothing happened | `nothingThere` | as written |
 | That's your code. / That's @ana's code. | scanner | Same | `nothingThere` | as written |
 | Checking… | found card, after 1 s | Wait | — | as written |
-| Verified | person info row; VoiceOver for the seal | The key matched a code | `checkmark.seal.fill` | as written; value the date |
-| You scanned Ben's code, and it matched. | person info footer | What verified means | — | as written |
+| Verified | person info row; VoiceOver for the seal | The key was checked | `checkmark.seal.fill` | as written; value the date |
+| You scanned Ben's code, and it matched. / You compared numbers with Ben. | person info footer | How it was checked | — | as written, by method |
+| Ben's devices changed. | found card, Compare Numbers | Why no change | — | protocol §5's wording |
+| Ben's devices changed. Accept or Verify in the conversation. | Compare Numbers footer | Where to act | — | as written |
 | Verify | person info, no seal | Act | — | as written |
 | Mark as Verified · Matches the number on Ben's phone? | Compare Numbers | Act, and what to check | — | as written |
 | Add / Message / Accept | found card, Ben's row | The next step | — | as written |
@@ -638,7 +677,8 @@ Each answers a need; motion and symbols carry the rest.
 | Two codes in view | The first decoded wins; the rest are ignored until Done |
 | The same foreign code held in view | Its line and haptic once per scanner session |
 | Handle lookups | One per distinct handle per scanner session, plus up to 3 Try Again; the API's 60 an hour applies |
-| Add fails (commit refused, `not_allowed`) | "Couldn't add @ben." (api wording) with Try Again; nothing pinned (the pin and the commit's local record are one transaction, undone on refusal) |
+| Add's commit refused (`not_allowed`) | The conversation's row "Couldn't add @ben." (api wording) with Try Again; the pin stays (section 5.2 step 5) |
+| Add's commit outcome unknown | The outbox retries the same commit; a repeat answers `duplicate` |
 | A stale result (sign-out, another scan, a block, the contact changed) | Dropped by the fences (5.2 step 6) |
 | `met` refused or not sent within 10 minutes | Dropped silently; it carries nothing the user wrote |
 | `met` with a used, expired or unknown `n` | Nothing shown; the request is an ordinary one |
@@ -703,7 +743,12 @@ covered (found card, My Code), the app leaves the foreground, or the scanner clo
 - **Live codes (unit):** issue-time life on a test clock, cap of 4, single match, renewal on
   screen, memory only, cleared on sign-out.
 - **Trust table (unit):** every row of section 3 for both provenances, against a fake lookup,
-  list fetch and pin store; refusals change nothing; fences drop stale results.
+  list fetch and pin store; a first-contact mismatch leaves no contact and no pin; a same-key
+  device-list fork is never settled by a code; refusals change nothing; fences drop stale
+  results; Compare Numbers' snapshot refuses a moved state.
+- **Add's outbox (unit):** a delayed refusal after the scanner closed shows the conversation row
+  and keeps the pin; a refusal arriving after a later verification leaves that verification;
+  an unknown outcome retries the same commit.
 - **`met` (unit + fixture):** body fixture; class 1, `notify` 0; sent only in section 5.4's
   states; never sent from a `link`; Ben's matching and every row of 5.4's table.
 - **UI tests:** the capture seam sits after decoding: `-PlainScanFixture <json>` feeds decoded
@@ -787,3 +832,9 @@ the code and `met` carry over.
   card's back holds only the code and the mark; content-sized sheets; the intro's card treatment;
   `Style.accent`; VoiceOver actions and announcements without moving focus; wording that claims
   only the match.
+- **Codex round 2** (2026-12-04): adversarial, 4 blocking; UX and design, 4 blocking. All taken
+  in draft 3: first-contact lists staged in memory until the check passes; identity-changed and
+  devices-changed told apart, a code never settling a device-list fork; Verify's commits
+  defined, Compare Numbers bound to a snapshot of the key it shows; Add's DM commit owned by the
+  outbox with no rollback; the verification method stored and named in the footer; the handle
+  unbounded at accessibility sizes; scanner lines on an opaque paper capsule.

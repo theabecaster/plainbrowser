@@ -1,0 +1,412 @@
+import BrowserCore
+import Foundation
+import MessagesCore
+import PlainSQLite
+
+// The outbox (docs/messages-storage.md §6 "Sending"; docs/messages-api.md §5, §14): every send
+// is a stored item first, sealed per recipient device, posted, and retried by itself until the
+// server's answer is known.
+extension MessagesEngine {
+    func wakeOutbox() { outboxWake?.yield() }
+
+    struct OutboxItem: Sendable {
+        let id: Int64
+        let clientID: ID16
+        let conversation: ID16
+        let conversationRow: Int64
+        let messageID: Int64?
+        let kind: StoredOutboxKind
+        let content: OutboxContent
+        let state: StoredOutboxState
+        let attempts: Int
+        let createdAt: UInt64
+        let bundle: Data?
+    }
+
+    /// The outbox wait for the nth attempt without an answer.
+    nonisolated static func outboxDelay(attempts: Int) -> TimeInterval {
+        let ladder = FixedChoices.messagesOutboxBackoff
+        return ladder[min(max(attempts, 1), ladder.count) - 1]
+    }
+
+    func runOutbox(_ signal: AsyncStream<Void>) async {
+        for await _ in signal {
+            if Task.isCancelled { return }
+            await drainOutbox()
+        }
+    }
+
+    /// Sends what is due, oldest first. One item at a time: a conversation's order is its
+    /// messages' order.
+    private func drainOutbox() async {
+        while !Task.isCancelled, let store, token != nil, session?.enrolled == true {
+            let now = nowMs
+            let due = try? await store.read { db -> (item: OutboxItem?, next: Int64?) in
+                let row = try Row.fetchOne(
+                    db,
+                    sql: """
+                        SELECT o.id, o.client_id, o.conversation_id, o.message_id, o.kind, o.content, o.state, o.attempts, o.created_at, o.bundle,
+                          c.server_id
+                        FROM outbox o JOIN conversation c ON c.id = o.conversation_id
+                        WHERE o.state IN (1, 2) AND o.next_attempt_at <= ?
+                          AND NOT EXISTS (SELECT 1 FROM outbox e WHERE e.conversation_id = o.conversation_id AND e.id < o.id AND e.state IN (0, 1, 2) AND e.kind IN (0, 1, 2, 3) AND o.kind IN (0, 1, 2, 3))
+                        ORDER BY o.id LIMIT 1
+                        """,
+                    arguments: [Int64(now)]
+                )
+                let next = try db.int("SELECT min(next_attempt_at) FROM outbox WHERE state IN (1, 2)")
+                guard let row, let client = ID16(blob: row["client_id"] as Data), let conversation = ID16(uuidString: row["server_id"]),
+                      let content = try? JSONDecoder().decode(OutboxContent.self, from: row["content"] as Data)
+                else { return (nil, next) }
+                return (
+                    OutboxItem(
+                        id: row["id"], clientID: client, conversation: conversation, conversationRow: row["conversation_id"],
+                        messageID: row["message_id"], kind: StoredOutboxKind(rawValue: row["kind"]) ?? .message, content: content,
+                        state: StoredOutboxState(rawValue: row["state"]) ?? .ready, attempts: Int(row["attempts"] as Int64),
+                        createdAt: UInt64(row["created_at"] as Int64), bundle: row["bundle"]
+                    ),
+                    next
+                )
+            }
+            guard let due, let item = due.item else {
+                // Nothing due now: come back when the earliest wait ends.
+                if let next = due?.next, UInt64(next) > now {
+                    let wait = Double(UInt64(next) - now) / 1000
+                    Task { [weak self, sleep = config.sleep] in
+                        await sleep(wait)
+                        await self?.wakeOutbox()
+                    }
+                }
+                await publishUnsent()
+                return
+            }
+            let outcome = await deliver(item)
+            await settle(item, outcome)
+            if case .stop = outcome { return }
+        }
+    }
+
+    enum SendOutcome: Sendable {
+        case sent(seq: UInt64, at: UInt64)
+        /// No answer, or the server asked for a wait: try again after it.
+        case retry(after: TimeInterval?)
+        /// The other side has not accepted the request: hold until it does.
+        case waitForAccept
+        /// "Not Delivered".
+        case failed(String)
+        /// The session ended or the app must update: the loop stops, the item stays.
+        case stop
+    }
+
+    /// Seals (or takes the stored bundle) and posts one item, following api §14's actions.
+    private func deliver(_ item: OutboxItem) async -> SendOutcome {
+        guard let token else { return .stop }
+        // An item with no answer yet resends the identical stored bundle (the reseal rule).
+        var bundle: Wire.BundleRequest? = item.state == .sealed ? item.bundle.flatMap { try? Wire.decode(Wire.BundleRequest.self, from: $0) } : nil
+        for _ in 0..<4 {
+            if bundle == nil {
+                do { bundle = try await seal(item) } catch let refusal as SealRefusal {
+                    switch refusal {
+                    case .offline: return .retry(after: nil)
+                    case .cannotSend(let why): return .failed(why)
+                    }
+                } catch { return .failed("seal") }
+                if let bundle, let data = try? Wire.encode(bundle) { await storeBundle(item, data) }
+            }
+            guard let request = bundle else { return .failed("seal") }
+            do {
+                let answer: Wire.BundleResponse = try await api.call("POST", "/v1/bundles", token: token, body: request)
+                return .sent(seq: answer.seq, at: answer.acceptedAt)
+            } catch {
+                if error.isUnknownOutcome { return .retry(after: nil) }
+                let wire = error.wire
+                switch error.code ?? "" {
+                case "membership_stale":
+                    guard var chain = await chain(of: item.conversation), let wire else { return .failed("membership_stale") }
+                    let commits = (wire.commits ?? []).compactMap { try? $0.parsed() }
+                    await loadPins(commits.map(\.commit.actorAccount))
+                    let decision = chain.handleStale(
+                        headVersion: wire.membershipVersion ?? 0, commits: commits, actorKey: { [trust] a, d in trust[a]?.historicalDeviceKey(d) }
+                    )
+                    chains[item.conversation] = chain
+                    guard decision == .reseal else { return .failed("cannot_verify") }
+                    bundle = nil
+                case "devices_changed":
+                    for account in wire?.accounts ?? [] {
+                        if let list = try? account.list.parsed() { await offerList(list, of: account.accountID, source: .outOfBand(nowMs: nowMs)) }
+                        noteOffered(account.accountID, account.devices)
+                    }
+                    bundle = nil
+                case "prekey_stale":
+                    // The answer names devices, not accounts: every member's prekeys are read again.
+                    if let chain = await chain(of: item.conversation) {
+                        for m in chain.sendState.members { offered[m.account] = nil }
+                    }
+                    bundle = nil
+                case "not_found":
+                    // A DM the server lost (a restore): made again, then resent (protocol §10 rule 9).
+                    guard var chain = await chain(of: item.conversation), chain.handleNotFound() == .recreateDM,
+                          let peer = chain.sendState.members.map(\.account).first(where: { $0 != own?.account }),
+                          (try? await createDM(with: peer, replacing: true)) != nil
+                    else { return .failed("not_found") }
+                    bundle = nil
+                case "request_pending": return .waitForAccept
+                case "id_reused":
+                    // A bundle with this id is committed: the item is sent (api §14).
+                    return .sent(seq: wire?.seq ?? 0, at: nowMs)
+                case "rate_limited", "quota":
+                    if case .http(_, _, _, let retry) = error { return .retry(after: retry ?? 5) }
+                    return .retry(after: 5)
+                case "clock_ahead": return .retry(after: 60)
+                case "idempotency_in_progress": return .retry(after: 1)
+                case "session_invalid", "account_banned", "upgrade_required", "device_required":
+                    handleSessionError(error)
+                    return .stop
+                case "not_member":
+                    _ = await drainQueue()
+                    return .failed("not_member")
+                default:
+                    return .failed(error.code ?? "refused")
+                }
+            }
+        }
+        return .retry(after: nil)
+    }
+
+    private func storeBundle(_ item: OutboxItem, _ data: Data) async {
+        guard let store else { return }
+        _ = try? await store.write { db in
+            try db.execute(sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE id = ? AND state IN (1, 2)", arguments: [data, item.id])
+        }
+    }
+
+    private func settle(_ item: OutboxItem, _ outcome: SendOutcome) async {
+        guard let store else { return }
+        let now = nowMs
+        var changed = true
+        switch outcome {
+        case .sent(let seq, let at):
+            _ = try? await store.write { db in
+                if let message = item.messageID, item.kind == .message, seq > 0 {
+                    try db.execute(
+                        sql: "UPDATE message SET seq = coalesce(seq, ?), sort_key = CASE WHEN seq IS NULL THEN ? ELSE sort_key END, server_at = coalesce(server_at, ?), state = CASE WHEN state IN (0, 2) THEN 1 ELSE state END WHERE id = ?",
+                        arguments: [Int64(seq), Int64(seq), Int64(at), message]
+                    )
+                    try Self.bumpConversation(item.conversationRow, seq: seq, at: at, unread: false, in: db)
+                }
+                try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [item.id])
+            }
+            // The first message of a new DM is the request the other side sees.
+        case .retry(let after):
+            let age = Double(now - min(now, item.createdAt)) / 1000
+            if after == nil, age >= FixedChoices.messagesOutboxGiveUpAfter, item.kind != .receipt {
+                await markFailed(item, error: "no_answer")
+            } else if item.kind == .receipt, age >= FixedChoices.messagesOutboxGiveUpAfter {
+                _ = try? await store.write { db in try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [item.id]) }
+            } else {
+                let wait = after ?? Self.outboxDelay(attempts: item.attempts + 1)
+                _ = try? await store.write { db in
+                    try db.execute(
+                        sql: "UPDATE outbox SET attempts = attempts + 1, next_attempt_at = ? WHERE id = ?",
+                        arguments: [Int64(now + UInt64(wait * 1000)), item.id]
+                    )
+                }
+                changed = false
+            }
+        case .waitForAccept:
+            _ = try? await store.write { db in
+                try db.execute(sql: "UPDATE outbox SET state = 0, bundle = NULL WHERE id = ?", arguments: [item.id])
+                try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE id = ?", arguments: [item.conversationRow])
+            }
+        case .failed(let why):
+            if item.kind == .receipt || item.kind == .control {
+                _ = try? await store.write { db in try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [item.id]) }
+                changed = false
+            } else {
+                await markFailed(item, error: why)
+            }
+        case .stop:
+            changed = false
+        }
+        if changed {
+            await publishAll()
+            emit(.messagesChanged(conversationID: item.conversation.uuidString))
+        }
+    }
+
+    private func markFailed(_ item: OutboxItem, error: String) async {
+        guard let store else { return }
+        Self.log.error("outbox item failed: \(error, privacy: .public)")
+        _ = try? await store.write { db in
+            try db.execute(sql: "UPDATE outbox SET state = 3, last_error = ?, bundle = NULL WHERE id = ?", arguments: [error, item.id])
+            if let message = item.messageID, item.kind == .message {
+                try db.execute(sql: "UPDATE message SET state = 2 WHERE id = ? AND state = 0", arguments: [message])
+            }
+        }
+    }
+
+    // MARK: Sealing (protocol §8 "Signing and sealing")
+
+    enum SealRefusal: Error { case offline, cannotSend(String) }
+
+    /// Builds the bundle of an item: the audience at the conversation's send state, one envelope
+    /// per device, each signed by this device and sealed to that device's current prekey.
+    private func seal(_ item: OutboxItem) async throws -> Wire.BundleRequest {
+        guard let own, let deviceKey else { throw SealRefusal.cannotSend("no_device") }
+        guard let chain = await chain(of: item.conversation) else { throw SealRefusal.cannotSend("no_conversation") }
+        if let refusal = chain.sendRefusal(for: own.account) {
+            throw SealRefusal.cannotSend(refusal == .notMember ? "not_member" : "cannot_verify")
+        }
+        let state = chain.sendState
+        let content = item.content
+        let members: [ID16] = switch content.audience {
+        case .everyone, .members: state.members.map(\.account)
+        case .account: [content.toAccount.flatMap(ID16.init(uuidString:))].compactMap { $0 }
+        case .own: [own.account]
+        }
+        // Lists and prekeys: fetched when unknown or older than an hour (a prekey window is a week).
+        let now = nowMs
+        for account in members {
+            let fresh = offered[account].map { now - min(now, $0.at) < MessagesRules.hourMs } ?? false
+            if trust[account] == nil { _ = await pin(of: account) }
+            if trust[account] == nil || !fresh {
+                do { try await refreshDevices(account) } catch {
+                    if error.isUnknownOutcome { throw SealRefusal.offline }
+                    if account == own.account { throw SealRefusal.cannotSend(error.code ?? "own_list") }
+                }
+            }
+        }
+        var plan = AudiencePlanner.plan(
+            members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
+            offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now
+        )
+        if case .failure(let failure) = plan {
+            let account: ID16 = switch failure { case .needList(let a), .needNewerList(let a): a }
+            do { try await refreshDevices(account) } catch { if error.isUnknownOutcome { throw SealRefusal.offline } }
+            plan = AudiencePlanner.plan(
+                members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
+                offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now
+            )
+        }
+        guard case .success(let audience) = plan else { throw SealRefusal.cannotSend("no_keys") }
+        guard !audience.targets.isEmpty else { throw SealRefusal.cannotSend("no_devices") }
+
+        guard let senderTs = Identifiers.clientIDTimestamp(item.clientID),
+              let envelopeClass = EnvelopeClass(rawValue: content.envelopeClass)
+        else { throw SealRefusal.cannotSend("bad_item") }
+        let reply: ReplyTarget? = {
+            guard let c = content.replyClientID.flatMap(ID16.init(uuidString:)), let a = content.replyAuthor.flatMap(ID16.init(uuidString:))
+            else { return nil }
+            return ReplyTarget(clientID: c, senderAccount: a)
+        }()
+        let bodyHash = Crypto.sha256(content.body)
+        let isMessageKind = item.kind == .message
+        var envelopes = [BundleHashInput.Envelope]()
+        for target in audience.targets {
+            let isOwn = target.account == own.account
+            // The own devices get a `self` copy; the others the bundle's class (protocol §8).
+            let cls: EnvelopeClass = isOwn ? .selfCopy : envelopeClass
+            var notify = Notify.none
+            if !isOwn {
+                if content.retractSeq != nil {
+                    notify = .retract
+                } else if item.kind == .reaction {
+                    notify = content.quietAccount == target.account.uuidString ? .quiet : .none
+                } else if isMessageKind, envelopeClass == .message, BodyEncoder.metNonce(content.body) == nil {
+                    let pinged = content.pingAccounts.contains(target.account.uuidString) || reply?.senderAccount == target.account
+                    notify = pinged ? .ping : .normal
+                }
+            }
+            let header = EnvelopeHeader(
+                envelopeClass: cls, notify: notify, conversationID: item.conversation, membershipVersion: state.version,
+                membershipHash: state.hash, senderAccount: own.account, senderDevice: own.device, recipientAccount: target.account,
+                recipientDevice: target.device, prekeyID: target.prekey.prekey.prekeyID, clientID: item.clientID, senderTs: senderTs,
+                reply: reply, bodyLen: UInt32(content.body.count), bodyHash: bodyHash
+            )
+            let sealed: SealedEnvelope
+            do {
+                sealed = try Envelope.seal(header: header, body: content.body, deviceKey: deviceKey, recipientPrekey: target.prekey.prekey.prekeyPub)
+            } catch { throw SealRefusal.cannotSend("seal") }
+            envelopes.append(.init(
+                deviceID: target.device, prekeyID: target.prekey.prekey.prekeyID, envelopeClass: cls, notify: notify, enc: sealed.enc, ct: sealed.ct
+            ))
+        }
+        let input = BundleHashInput(
+            clientID: item.clientID, conversationID: item.conversation, membershipVersion: state.version, membershipHash: state.hash,
+            retractSeq: content.retractSeq, excluded: content.audience == .everyone ? audience.excluded : [], envelopes: envelopes
+        )
+        do { return try Wire.BundleRequest(input) } catch { throw SealRefusal.cannotSend("bundle") }
+    }
+
+    // MARK: Enqueue
+
+    /// Adds an item in the caller's transaction.
+    nonisolated static func enqueue(
+        _ content: OutboxContent, kind: StoredOutboxKind, clientID: ID16, conversationRow: Int64, messageID: Int64?, nowMs: UInt64,
+        in db: Database
+    ) throws {
+        try db.execute(
+            sql: """
+                INSERT OR IGNORE INTO outbox (client_id, conversation_id, message_id, kind, content, state, next_attempt_at, created_at)
+                VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                """,
+            arguments: [clientID.bytes, conversationRow, messageID, kind.rawValue, try JSONEncoder().encode(content), Int64(nowMs), Int64(nowMs)]
+        )
+    }
+
+    func publishUnsent() async {
+        guard let store else { return }
+        let count = (try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (0, 1, 2)") } ?? 0) ?? 0
+        emit(.unsentCount(Int(count)))
+    }
+
+    // MARK: Conversations
+
+    /// Creates the DM with `peer` on the server (a signed create commit, protocol §10) and
+    /// locally. An existing one on the server is adopted after its commit verifies.
+    @discardableResult
+    func createDM(with peer: ID16, replacing: Bool = false) async throws -> ID16 {
+        guard let own, let deviceKey, let store else { throw MessagesError.notSignedIn }
+        let conversation = Identifiers.dmConversationID(own.account, peer)
+        if !replacing, try await store.read({ db in try db.conversationRowID(conversation) }) != nil, await chain(of: conversation) != nil {
+            return conversation
+        }
+        // The other side must have keys before anything can be sealed to it.
+        if await pin(of: peer) == nil {
+            do { try await refreshDevices(peer) } catch { throw surfaced(error) }
+            guard trust[peer] != nil else { throw MessagesError.notFound }
+        }
+        let now = nowMs
+        let commit = try Commit(
+            conversationID: conversation, kind: .dm, predVersion: 0, predHash: .zero, op: .create, actorAccount: own.account,
+            actorDevice: own.device, issuedAt: now, targets: [],
+            members: [Member(account: own.account, role: .admin), Member(account: peer, role: .admin)]
+        )
+        let mine = try SignedCommit(signing: commit, with: deviceKey)
+        var signed = mine
+        var actorKey = deviceKey.publicKey
+        do {
+            try await authed { token throws(APIError) in
+                try await self.api.run("POST", "/v1/conversations/\(conversation.uuidString)/commits", token: token, body: Wire.CommitRequest(mine))
+            }
+        } catch let error as APIError {
+            // The DM exists: its version 1 commit comes back and becomes the base (api §5).
+            guard error.code == "exists", let existing = try? error.wire?.existingCommit() else { throw surfaced(error) }
+            await loadPins([existing.commit.actorAccount])
+            guard let key = historicalKey(existing.commit.actorAccount, existing.commit.actorDevice) else { throw MessagesError.notAllowed }
+            signed = existing
+            actorKey = key
+        }
+        guard let chain = MembershipChain(created: signed, actorKey: actorKey) else { throw MessagesError.notAllowed }
+        chains[conversation] = chain
+        let account = own.account
+        try await store.write { db in
+            try self.insertConversation(chain, state: .active, mutedUntil: nil, generation: nil, in: db, nowMs: now, own: account)
+            // Creating a DM accepts the other side (api §8).
+            try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [peer.uuidString])
+            try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state IN (1, 3)", arguments: [conversation.uuidString])
+        }
+        await publishAll()
+        return conversation
+    }
+}

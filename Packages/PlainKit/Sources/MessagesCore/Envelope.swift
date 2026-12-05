@@ -180,6 +180,16 @@ public struct EnvelopePlaintext: Equatable, Sendable {
     /// `len(P)`.
     public let bucket: Int
 
+    /// For a plaintext a device stored after opening it (a held or parked envelope, storage
+    /// `held_envelope`): the parts are the ones `Envelope.parse` gave.
+    public init(header: EnvelopeHeader, headerBytes: Data, body: Data, sig: Data, bucket: Int) {
+        self.header = header
+        self.headerBytes = headerBytes
+        self.body = body
+        self.sig = sig
+        self.bucket = bucket
+    }
+
     /// `S` = `label("plain.envelope.v1") || H`, what the sender's device key signed.
     public var signedBytes: Data { Envelope.signedBytes(header: headerBytes) }
 

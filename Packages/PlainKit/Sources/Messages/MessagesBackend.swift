@@ -54,7 +54,7 @@ protocol MessagesBackend: Sendable {
     func blockedPeople() async throws -> [Friend]
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String]
+        contextMessageIDs: [String], seenThroughSeq: Int64?
     ) async throws -> Bool
     func readReceipts() async -> Bool
     func setReadReceipts(_ on: Bool) async throws
@@ -86,8 +86,9 @@ protocol MessagesBackend: Sendable {
     func mintInvite() async throws -> Invite
 
     // Messages.
-    /// The newest `limit` messages, oldest first, and whether older ones exist.
-    func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool)
+    /// The newest `limit` messages, oldest first, whether older ones exist, and the highest
+    /// conversation `seq` this device has processed (a report's snapshot).
+    func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64)
     /// `id` was made by the service, so the bubble is on screen before this returns.
     func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async
     func retry(messageID: String, conversationID: String) async

@@ -75,14 +75,28 @@ enum SoundtrackMath {
         let x = min(1, max(0, t))
         return x * x * (3 - 2 * x)
     }
+
+    /// An equal-power fade from `from` to `to` at progress `t` (0 to 1): a rise follows a sine,
+    /// so it is clearly there within its first eighth (sin 0.196 = 0.19, -14 dB); a fall follows
+    /// a cosine, so it leaves gently and is gone at the end. Never a step.
+    static func equalPower(from: Double, to: Double, _ t: Double) -> Double {
+        let x = min(1, max(0, t))
+        if to >= from { return from + (to - from) * sin(x * .pi / 2) }
+        return to + (from - to) * cos(x * .pi / 2)
+    }
 }
 
 /// A level moving from one value to another over a stretch of the music clock.
 struct SoundtrackRamp: Sendable, Equatable {
+    /// A scene's mix moves on a smoothstep; a fade (in, out, a mute, a return) on an equal-power
+    /// curve (owner, 2026-12-05: audible at once, never stuck, never a jump).
+    enum Curve: Sendable, Equatable { case smooth, equalPower }
+
     var from: Double
     var to: Double
     var start: Int64
     var frames: Int64
+    var curve = Curve.smooth
 
     init(_ value: Double) {
         from = value; to = value; start = 0; frames = 0
@@ -91,16 +105,21 @@ struct SoundtrackRamp: Sendable, Equatable {
     func value(at frame: Int64) -> Double {
         guard frames > 0, frame < start + frames else { return to }
         guard frame > start else { return from }
-        return from + (to - from) * SoundtrackMath.smoothstep(Double(frame - start) / Double(frames))
+        let t = Double(frame - start) / Double(frames)
+        switch curve {
+        case .smooth: return from + (to - from) * SoundtrackMath.smoothstep(t)
+        case .equalPower: return SoundtrackMath.equalPower(from: from, to: to, t)
+        }
     }
 
     func isRunning(at frame: Int64) -> Bool { frames > 0 && frame < start + frames && from != to }
 
     /// A new target, from wherever the level is now (also in the middle of a ramp).
-    mutating func move(to target: Double, at frame: Int64, over frames: Int64) {
+    mutating func move(to target: Double, at frame: Int64, over frames: Int64, curve: Curve = .smooth) {
         from = value(at: frame)
         to = target
         start = frame
         self.frames = frames
+        self.curve = curve
     }
 }

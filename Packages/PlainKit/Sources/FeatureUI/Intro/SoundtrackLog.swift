@@ -55,6 +55,7 @@ public enum SoundtrackLog {
                 case let .ending(_, ending): record("ending:\(ending)")
                 case let .stopped(_, reason): record("stopped:\(reason.rawValue)")
                 case let .muted(_, muted): record(muted ? "music:muted" : "music:unmuted")
+                case let .firstBuffer(_, ms): record("firstBuffer:\(ms)ms")
                 case .cancelled, .ducked, .latency: break
                 }
             }

@@ -186,11 +186,13 @@ final class SoundtrackGraph {
         for index in sceneLevels.indices { sceneLevels[index].move(to: index < gains.count ? gains[index] : 0, at: frame, over: frames) }
     }
 
-    func setStemLevel(_ level: Double, at frame: Int64, over frames: Int64) { stemLevel.move(to: level, at: frame, over: frames) }
+    func setStemLevel(_ level: Double, at frame: Int64, over frames: Int64, curve: SoundtrackRamp.Curve = .smooth) {
+        stemLevel.move(to: level, at: frame, over: frames, curve: curve)
+    }
     func setAccentLevel(_ level: Double, at frame: Int64, over frames: Int64) { accentLevel.move(to: level, at: frame, over: frames) }
-    func setDuck(_ level: Double, at frame: Int64, over frames: Int64) { duck.move(to: level, at: frame, over: frames) }
-    func setCut(_ level: Double, at frame: Int64, over frames: Int64) { cut.move(to: level, at: frame, over: frames) }
-    func setMute(_ level: Double, at frame: Int64, over frames: Int64) { mute.move(to: level, at: frame, over: frames) }
+    func setDuck(_ level: Double, at frame: Int64, over frames: Int64) { duck.move(to: level, at: frame, over: frames, curve: .equalPower) }
+    func setCut(_ level: Double, at frame: Int64, over frames: Int64) { cut.move(to: level, at: frame, over: frames, curve: .equalPower) }
+    func setMute(_ level: Double, at frame: Int64, over frames: Int64) { mute.move(to: level, at: frame, over: frames, curve: .equalPower) }
 
     /// Sets every node's volume for `frame`. Returns whether a ramp is still moving.
     @discardableResult

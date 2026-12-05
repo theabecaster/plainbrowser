@@ -1,0 +1,142 @@
+import Foundation
+
+/// The event stream, `GET /v1/events` (wire §6).
+extension Wire {
+    /// `meta`: the first event, and again after paging catches up.
+    public struct MetaEvent: Wire.Model {
+        public let head: UInt64
+        public let expiredThrough: UInt64
+        public let retiredPrekeys: [RetiredPrekey]
+        /// This stream's generation; a newer one closes it with `replaced`.
+        public let generation: UInt64
+
+        enum CodingKeys: String, CodingKey {
+            case head, expiredThrough = "expired_through", retiredPrekeys = "retired_prekeys", generation
+        }
+    }
+
+    /// `typing`: one `ephemeral` envelope, never stored or replayed.
+    public struct TypingEvent: Wire.Model {
+        public let conversationID: ID16
+        public let senderAccount: ID16
+        public let senderDevice: ID16
+        public let prekeyID: B64
+        public let enc: B64
+        public let ct: B64
+
+        public func sealed() throws -> SealedEnvelope { SealedEnvelope(enc: try enc.bytes32(), ct: ct.data) }
+
+        enum CodingKeys: String, CodingKey {
+            case conversationID = "conversation_id", senderAccount = "sender_account", senderDevice = "sender_device",
+                 prekeyID = "prekey_id", enc, ct
+        }
+    }
+
+    /// `read`: this account's read position moved.
+    public struct ReadEvent: Wire.Model {
+        public let conversationID: ID16
+        public let seq: UInt64
+
+        enum CodingKeys: String, CodingKey { case conversationID = "conversation_id", seq }
+    }
+
+    /// One stream event (wire §6). `unknown` is an event type this client ignores; `malformed` is a
+    /// known type whose data did not decode, which the client treats as a broken stream.
+    public enum Event: Equatable, Sendable {
+        case meta(MetaEvent)
+        case row(QueueRow)
+        case typing(TypingEvent)
+        case read(ReadEvent)
+        /// The `: hb` comment, every 25 s without other bytes.
+        case heartbeat
+        case rollover
+        case resync(head: UInt64)
+        case replaced(generation: UInt64)
+        case revoked
+        case unknown(String)
+        case malformed(String)
+
+        private struct Head: Decodable { let head: UInt64 }
+        private struct Generation: Decodable { let generation: UInt64 }
+        private struct Empty: Decodable {}
+
+        init(name: String, data: Data) {
+            do {
+                switch name {
+                case "meta": self = .meta(try Wire.decode(MetaEvent.self, from: data))
+                case "row": self = .row(try Wire.decode(QueueRow.self, from: data))
+                case "typing": self = .typing(try Wire.decode(TypingEvent.self, from: data))
+                case "read": self = .read(try Wire.decode(ReadEvent.self, from: data))
+                case "rollover":
+                    _ = try Wire.decode(Empty.self, from: data)
+                    self = .rollover
+                case "resync": self = .resync(head: try Wire.decode(Head.self, from: data).head)
+                case "replaced": self = .replaced(generation: try Wire.decode(Generation.self, from: data).generation)
+                case "revoked":
+                    _ = try Wire.decode(Empty.self, from: data)
+                    self = .revoked
+                default: self = .unknown(name)
+                }
+            } catch {
+                self = .malformed(name)
+            }
+        }
+    }
+
+    /// An incremental `text/event-stream` parser (wire §6; the WHATWG event stream format): feed it
+    /// bytes in any chunks, get the complete events out. Lines end with LF or CRLF; `event:`,
+    /// `data:` and `id:` fields build an event, a blank line dispatches it, other fields are
+    /// ignored, and a comment is ignored except the `: hb` heartbeat.
+    public struct EventStreamParser: Sendable {
+        private var line: [UInt8] = []
+        private var name: String?
+        private var data: [UInt8] = []
+        private var hasData = false
+        /// The last `id:` seen. The client resumes from its last processed `q`, not from this.
+        public private(set) var lastEventID: String?
+
+        public init() {}
+
+        public mutating func feed(_ bytes: some Sequence<UInt8>) -> [Event] {
+            var events = [Event]()
+            for b in bytes {
+                guard b == 0x0A else {
+                    line.append(b)
+                    continue
+                }
+                if line.last == 0x0D { line.removeLast() }
+                if let e = process(line[...]) { events.append(e) }
+                line.removeAll(keepingCapacity: true)
+            }
+            return events
+        }
+
+        private mutating func process(_ line: ArraySlice<UInt8>) -> Event? {
+            if line.isEmpty { return dispatch() }
+            let colon = line.firstIndex(of: UInt8(ascii: ":")) ?? line.endIndex
+            var value = colon < line.endIndex ? line[(colon + 1)...] : []
+            if value.first == 0x20 { value = value.dropFirst() }
+            if colon == line.startIndex { return value.elementsEqual("hb".utf8) ? .heartbeat : nil }
+            switch String(decoding: line[..<colon], as: UTF8.self) {
+            case "event": name = String(decoding: value, as: UTF8.self)
+            case "data":
+                if hasData { data.append(0x0A) }
+                data.append(contentsOf: value)
+                hasData = true
+            case "id": if !value.contains(0) { lastEventID = String(decoding: value, as: UTF8.self) }
+            default: break
+            }
+            return nil
+        }
+
+        private mutating func dispatch() -> Event? {
+            defer {
+                name = nil
+                data.removeAll(keepingCapacity: true)
+                hasData = false
+            }
+            guard hasData else { return nil }
+            return Event(name: name ?? "message", data: Data(data))
+        }
+    }
+}

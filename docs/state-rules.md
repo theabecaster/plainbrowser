@@ -604,6 +604,8 @@ apply only to what it leaves open.
    → loaded. Crashed and resend have one button each (Reload); failed has Try Again. Failed for
    want of the network while cellular data (or Wi-Fi) is off for Plain: "Cellular data is off for
    Plain." with Open Settings, and Try Again under it; turning it back on reloads the page.
+   Blocked by Plain's own content blocking (WebKit 104) while it is on for the site: "Plain
+   blocked this page." with Turn Off for This Site in place of Try Again.
    **Stop** ends a load without an error page. Stopped before the new page committed: the tab
    stays on the page it was showing, with that page's address and controls; a tab that had no
    page goes back to Start. Stopped after commit: the partly loaded page counts as loaded, with

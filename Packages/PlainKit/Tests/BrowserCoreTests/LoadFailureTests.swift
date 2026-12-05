@@ -39,9 +39,12 @@ import Testing
         // WebKit refuses restricted ports (9, 25, ...) itself.
         #expect(LoadFailure(domain: "WebKitErrorDomain", code: 103) == .blockedPort)
         #expect(LoadFailure(domain: "WebKitErrorDomain", code: 103).message == "Plain doesn't open pages on this port.")
-        // Screen Time's and content filters' blocks.
-        #expect(LoadFailure(domain: "WebKitErrorDomain", code: 104) == .restricted)
+        // Screen Time's and content filters' blocks (WebKit's WKErrorRef.h: 105, 106).
+        #expect(LoadFailure(domain: "WebKitErrorDomain", code: 105) == .restricted)
         #expect(LoadFailure(domain: "WebKitErrorDomain", code: 106) == .restricted)
         #expect(LoadFailure.restricted.message == "This site is restricted on this iPhone.")
+        // Plain's own content blocking (104, FrameLoadBlockedByContentBlocker) is not Screen Time.
+        #expect(LoadFailure(domain: "WebKitErrorDomain", code: 104) == .blockedByPlain)
+        #expect(LoadFailure.blockedByPlain.message == "Plain blocked this page.")
     }
 }

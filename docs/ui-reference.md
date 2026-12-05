@@ -324,7 +324,10 @@ and the two-finger scrub closes the search field or the overview.
   long to answer.", "This site's connection isn't private.", "This address doesn't work.",
   "This site keeps redirecting.", "The site sent something Plain can't show.", "Plain doesn't
   open pages on this port.", "This site is restricted on this iPhone." (Screen Time), else
-  "Plain couldn't open this page."
+  "Plain couldn't open this page." A page Plain's own content blocking stopped (a `$document`
+  rule; WebKit error 104) says "Plain blocked this page." with Turn Off for This Site instead of
+  Try Again, which would only fail again: it turns Content Blocking off for the site, as Site
+  Settings does, and loads the page.
   They name the real cause: "Cellular data is off for Plain." is not "You're offline."
 - A summary that can't be written says so in one line of Plain's (`SummaryFailure`), never the
   model's text and never "Apple Intelligence": "This page can't be summarized." (or "This search

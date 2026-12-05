@@ -799,6 +799,17 @@ extension BrowserViewController {
                     message: block.notice.message, button: "Open Settings",
                     action: { Self.openSettings() }, secondary: ("Try Again", tryAgain)
                 ))
+            } else if error.failure == .blockedByPlain, let retry, let host = retry.host(),
+                      session.isBlockingEnabled(for: retry, isPrivate: tab.isPrivate) {
+                // Plain's own rule blocked the page: trying again fails the same way, so the
+                // button is the one way through, Content Blocking off for the site (as in Site
+                // Settings), then the page again.
+                let isPrivate = tab.isPrivate
+                state.show(.init(message: PageStateView.message(for: error), button: "Turn Off for This Site") { [weak self, weak tab] in
+                    Signposts.signposter.emitEvent(Signposts.pageStateAction, "blocking off")
+                    self?.session.blocker.setBlockingEnabled(false, forHost: host, isPrivate: isPrivate)
+                    tab?.load(retry)
+                })
             } else {
                 state.show(.init(message: PageStateView.message(for: error), button: "Try Again", action: tryAgain))
             }

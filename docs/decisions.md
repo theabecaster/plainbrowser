@@ -8341,11 +8341,20 @@ page. What was decided where the spec is silent:
   kept in the app's defaults (`PostFrames`, as the post tabs' ways back), read off the main
   thread as the window is made and adopted when the tab first gets a web view. A tab whose web
   view came first has its restore stopped. Private tabs keep nothing; cards never open in one.
+  The store keeps the 200 frames noted last, oldest dropped first (closed tabs' entries are not
+  removed one by one, since the store spans every window), and its writes run in order, so an
+  older snapshot never lands after a newer one (Codex review, 2026-12-05).
+- **Launch picture.** A tab showing the frame leaves a picture of the frame's view (Plain's
+  header over the embed, `postFrameSnapshot`) for the next launch, so a relaunch returns to the
+  frame like any last tab instead of opening search (no picture means search). The picture
+  fades once the frame has settled (shown, fallback or stopped), not on the empty site view's
+  load. The bar swipe's preview of the tab uses the same picture.
 - **Page tools.** Reader, Find, Translate, Zoom, Hide Items, Page Appearance, Desktop Site,
   Cookie Banners, Print and Summarize are absent in the frame (`ChromeState.isPostFrame`).
   Share, Copy Link, Favorite and Read Later use the post's real address.
 - **The switcher's card** for a tab showing the frame has no picture (it draws the site, as a
-  tab never shown): the tab's own web view is empty, and a picture of the embed is not taken.
+  tab never shown): the tab's own web view is empty. Only the launch picture and the swipe
+  preview draw the frame.
 - **Not recorded in History.** The frame is not a visit to the platform's site; the full site is.
 - **Dependencies:** none added.
 

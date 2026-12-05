@@ -455,6 +455,8 @@ extension MessagesEngine {
         let now = nowMs
         func record(state: Int64, file: String?) async {
             _ = try? await store.write { db in
+                // A message unsent or deleted while its picture was on its way keeps none.
+                guard try db.int("SELECT 1 FROM message WHERE id = ? AND state != ?", [messageID, StoredMessageState.unsent.rawValue]) != nil else { return }
                 try db.execute(sql: "DELETE FROM attachment WHERE message_id = ? AND kind = 2", arguments: [messageID])
                 try db.execute(
                     sql: """
@@ -485,6 +487,7 @@ extension MessagesEngine {
             let file = ref.id.uuidString + ".jpg"
             try plain.write(to: directory.appending(path: file), options: .atomic)
             await record(state: 2, file: file)
+            await sweepAttachmentFiles()
         } catch let error as APIError where error.isUnknownOutcome {
             // The stand-in stays; the next open of the conversation does not retry by itself in
             // phase 1 (docs/decisions.md).

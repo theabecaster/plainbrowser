@@ -97,6 +97,19 @@ extension MessagesEngine {
                         )
                         try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind = 0", arguments: [id])
                         try Self.bumpConversation(conversationID, seq: fields.seq, at: fields.at, unread: false, in: db)
+                        // Unsent while it was on its way: the unsend follows it now.
+                        if fromThisDevice, (existing["state"] as Int64) == StoredMessageState.unsent.rawValue,
+                           try db.int("SELECT 1 FROM outbox WHERE message_id = ? AND kind = 2", [id]) == nil {
+                            let content = OutboxContent(
+                                body: BodyEncoder.unsend(target: fields.clientID, targetSeq: fields.seq),
+                                envelopeClass: EnvelopeClass.control.rawValue, audience: .members, retractSeq: fields.seq
+                            )
+                            try Self.enqueue(
+                                content, kind: .unsend, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: conversationID,
+                                messageID: id, nowMs: now, in: db
+                            )
+                            result.wake = true
+                        }
                     }
                     result.changed = true
                     return result
@@ -149,13 +162,9 @@ extension MessagesEngine {
                     arguments: [messageID, conversationID, author, fields.clientID.bytes]
                 )
                 result.parked = try Row.fetchAll(
-                    db, sql: "SELECT effect, seq FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ? ORDER BY seq",
+                    db, sql: "SELECT id, effect, seq FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ? ORDER BY seq",
                     arguments: [conversationID, author, fields.clientID.bytes]
-                ).map { ParkedEffect(bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)) }
-                try db.execute(
-                    sql: "DELETE FROM pending_effect WHERE conversation_id = ? AND target_author_id = ? AND target_client_id = ?",
-                    arguments: [conversationID, author, fields.clientID.bytes]
-                )
+                ).map { ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)) }
                 result.changed = true
 
             case .reaction(let targetClient, let targetAuthor, let emoji, let remove):
@@ -259,6 +268,7 @@ extension MessagesEngine {
                 let sentAt = UInt64(message["sent_at"] as Int64)
                 guard header.senderTs - min(header.senderTs, sentAt) <= MessagesRules.unsendWindowMs else { return result }
                 try Self.eraseMessage(message["id"], in: db)
+                result.erased = true
                 try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
                 try Self.recountUnread(conversationID, in: db)
                 result.changed = true
@@ -312,21 +322,68 @@ extension MessagesEngine {
         if let metFrom = result.metFrom, let n = metN { await noteScan(n: n, from: metFrom, conversation: fields.conversationID) }
         if let (messageID, ref) = result.image { fetchCardImage(messageID: messageID, ref: ref, conversation: fields.conversationID) }
         if result.readNow { await sendReadPosition(fields.conversationID) }
-        // Effects that waited for this message: each is opened again as if it had just come.
-        for parked in result.parked {
-            guard let (headerBytes, rest) = SignedBlob.decode(parked.bytes), let (bodyBytes, sig) = SignedBlob.decode(rest),
-                  let h = try? EnvelopeHeader(parsing: headerBytes), let parsed = try? Body.parse(bodyBytes)
-            else { continue }
-            let p = EnvelopePlaintext(header: h, headerBytes: headerBytes, body: bodyBytes, sig: sig, bucket: MessagesRules.paddingBuckets[0])
-            let again = OpenedEnvelope(plaintext: p, body: parsed, notify: h.notify)
-            // Its queue row is long committed: only the effect runs (the heldID path skips the cursor).
-            try? await applyBody(
-                again, fields: Wire.EnvelopeFields(q: 0, seq: parked.seq, at: h.senderTs, conversationID: fields.conversationID, header: h), heldID: -1
-            )
+        if result.wake { wakeOutbox() }
+        if result.erased { await sweepAttachmentFiles() }
+        await applyParked(result.parked, conversation: fields.conversationID)
+    }
+
+    /// Effects that waited for their message: each is opened again as if it had just come, and
+    /// leaves the parked table only once it is applied, so a quit in between loses nothing.
+    func applyParked(_ effects: [ParkedEffect], conversation: ID16) async {
+        guard let store else { return }
+        for parked in effects {
+            let id = parked.id
+            if let (headerBytes, rest) = SignedBlob.decode(parked.bytes), let (bodyBytes, sig) = SignedBlob.decode(rest),
+               let h = try? EnvelopeHeader(parsing: headerBytes), let parsed = try? Body.parse(bodyBytes) {
+                let p = EnvelopePlaintext(header: h, headerBytes: headerBytes, body: bodyBytes, sig: sig, bucket: MessagesRules.paddingBuckets[0])
+                let again = OpenedEnvelope(plaintext: p, body: parsed, notify: h.notify)
+                // Its queue row is long committed: only the effect runs (the heldID path skips the cursor).
+                do {
+                    try await applyBody(
+                        again, fields: Wire.EnvelopeFields(q: 0, seq: parked.seq, at: h.senderTs, conversationID: conversation, header: h), heldID: -1
+                    )
+                } catch { continue }
+            }
+            _ = try? await store.write { db in try db.execute(sql: "DELETE FROM pending_effect WHERE id = ?", arguments: [id]) }
+        }
+    }
+
+    /// Parked effects whose message is already here (the app quit between the two): applied now.
+    func resumeParked() async {
+        guard let store else { return }
+        let rows = (try? await store.read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT p.id, p.effect, p.seq, c.server_id FROM pending_effect p JOIN conversation c ON c.id = p.conversation_id
+                    WHERE EXISTS (SELECT 1 FROM message m WHERE m.conversation_id = p.conversation_id
+                      AND m.author_id = p.target_author_id AND m.client_id = p.target_client_id)
+                    ORDER BY p.seq
+                    """
+            ).map { (ParkedEffect(id: $0["id"], bytes: $0["effect"], seq: UInt64($0["seq"] as Int64)), $0["server_id"] as String) }
+        }) ?? []
+        for (effect, conversation) in rows {
+            guard let id = ID16(uuidString: conversation) else { continue }
+            await applyParked([effect], conversation: id)
+        }
+    }
+
+    /// Unsend removes the picture's file with its row: files no attachment row names are deleted.
+    func sweepAttachmentFiles() async {
+        guard let store, let directory = store.directory?.appending(path: "Attachments") else { return }
+        guard let names = try? await store.read({ db in try String.fetchSet(db, sql: "SELECT file_name FROM attachment WHERE file_name IS NOT NULL") })
+        else { return }
+        let fm = FileManager.default
+        for file in (try? fm.contentsOfDirectory(atPath: directory.path)) ?? [] where !names.contains(file) && !file.hasPrefix(".") {
+            let url = directory.appending(path: file)
+            // A file just written may not have its row yet (an upload or download in progress).
+            let written = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
+            if Date().timeIntervalSince(written) > 60 { try? fm.removeItem(at: url) }
         }
     }
 
     struct ParkedEffect: Sendable {
+        let id: Int64
         let bytes: Data
         let seq: UInt64
     }
@@ -337,6 +394,8 @@ extension MessagesEngine {
         var metFrom: ID16?
         var readNow = false
         var parked: [ParkedEffect] = []
+        var wake = false
+        var erased = false
         var image: (Int64, AttachmentRef)?
     }
 

@@ -8131,3 +8131,25 @@ takes `{"secret", "name"}` and answers `SignedIn`; the same name is the same acc
 - **A dev sign-in to an existing account counts as re-authenticated** (`/v1/auth/dev`): the
   secret is the proof. A reinstalled simulator without its account key can replace its
   identity, and a test account can be deleted (`deleteAccount()`), with no second step.
+
+## Messages engine: the Codex round (2026-12-05, msg-core lane)
+
+One round, twelve findings, eleven fixed:
+
+- A row that must wait no longer leaves its advanced chain in memory (the retry was taken for a
+  repeat); held envelopes are checked against the replay records; an undecryptable placeholder
+  is not made for a cleared or deleted conversation, a consumed id or a recorded failure.
+- A pin whose identity change was not accepted stays `changed` across a relaunch
+  (`ContactTrust.holdAsChanged`), with its candidate offered again.
+- An item with no answer for ten minutes fails but keeps its sealed bundle, and Retry resends
+  that bundle. An unsend made while the send was on its way also follows the own copy.
+- Parked effects leave their table only once applied, and those whose message is already here
+  are applied at the next start. Unsend removes picture files (a sweep of files no row names),
+  and a download for an unsent message stores nothing.
+- Enrollment as a new device drops bundles sealed by the old one (sealed again) and its held
+  envelopes. An answer for a session the device no longer holds is treated as no answer.
+  Delete Account erases the account key only on the server's yes.
+- **Left:** a store whose device-key hash does not match the Keychain is still deleted and the
+  device enrolls again (storage S11.1 asks for a journaled rebind that keeps the history). In
+  phase 1 this is a restore onto another phone or a wiped Keychain; the history is on the
+  server's queue only for what was not acknowledged.

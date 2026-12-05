@@ -314,7 +314,7 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE message SET state = 0 WHERE id = ?", arguments: [ref.rowID])
             // The same client id: a bundle the server did take answers `duplicate` (api §5).
             try db.execute(
-                sql: "UPDATE outbox SET state = 1, attempts = 0, next_attempt_at = ?, created_at = ?, last_error = NULL WHERE message_id = ? AND state = 3",
+                sql: "UPDATE outbox SET state = CASE WHEN bundle IS NULL THEN 1 ELSE 2 END, attempts = 0, next_attempt_at = ?, created_at = ?, last_error = NULL WHERE message_id = ? AND state = 3",
                 arguments: [Int64(now), Int64(now), ref.rowID]
             )
         }
@@ -381,6 +381,7 @@ extension MessagesEngine {
             return nil
         }
         if let outcome { throw outcome }
+        await sweepAttachmentFiles()
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
         wakeOutbox()

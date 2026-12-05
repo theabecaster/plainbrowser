@@ -398,6 +398,13 @@ import Testing
         await likes.set(true, comment: Self.id(1), account: "a")
         await likes.set(true, comment: Self.id(2), account: "a")
         await likes.set(false, comment: Self.id(2), account: "a")
+        // The app names the folder late: what was liked in memory is written then.
+        let late = CommentLikes(directory: nil)
+        await late.set(true, comment: Self.id(9), account: "z")
+        let other = FileManager.default.temporaryDirectory.appendingPathComponent("plain-comments-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: other) }
+        await late.use(directory: other)
+        #expect(await CommentLikes(directory: other).liked(for: "z") == [Self.id(9)])
         // A new instance reads the file.
         #expect(await CommentLikes(directory: directory).liked(for: "a") == [Self.id(1)])
         // Another account, or none: erased, on disk too.

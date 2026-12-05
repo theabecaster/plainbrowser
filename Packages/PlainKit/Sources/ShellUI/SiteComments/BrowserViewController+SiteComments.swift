@@ -20,13 +20,17 @@ import WebEngine
     public var showPassport: ((_ over: UIViewController, _ closed: @escaping @MainActor () -> Void) -> Void)?
     /// Send in Messages: opens Messages' person picker with this card over the given sheet.
     public var sendInMessages: ((_ card: MessageCard, _ over: UIViewController) -> Void)?
+    /// Plain's data folder (the database's; a temporary one in an isolated test run): the liked
+    /// hearts are kept in it. Nil: they are kept in memory only.
+    public var dataDirectory: URL?
 
     public init(
-        messages: MessagesService? = nil,
+        messages: MessagesService? = nil, dataDirectory: URL? = nil,
         showPassport: ((UIViewController, @escaping @MainActor () -> Void) -> Void)? = nil,
         sendInMessages: ((MessageCard, UIViewController) -> Void)? = nil
     ) {
         self.messages = messages
+        self.dataDirectory = dataDirectory
         self.showPassport = showPassport
         self.sendInMessages = sendInMessages
     }
@@ -49,7 +53,10 @@ extension BrowserViewController {
     /// The app's wiring for Site Comments (Messages' service, the Passport screen, Send in Messages).
     public var siteCommentsHooks: SiteCommentsHooks {
         get { siteCommentsUI.hooks }
-        set { siteCommentsUI.hooks = newValue }
+        set {
+            siteCommentsUI.hooks = newValue
+            if let directory = newValue.dataDirectory { Task { await CommentLikes.shared.use(directory: directory) } }
+        }
     }
 
     // MARK: The page sheet's row

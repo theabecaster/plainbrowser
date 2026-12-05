@@ -5,7 +5,9 @@ import Foundation
 /// server's truth. Kept for one account; Sign Out, another account and Clear History and Data
 /// erase it.
 ///
-/// One small file in Application Support, read on the first use and written off the main thread.
+/// One small file in Plain's data folder (the app names it: the database's folder, a temporary
+/// one in an isolated test run), read on the first use and written off the main thread. Until
+/// the app has named the folder, the hearts live in memory only.
 public actor CommentLikes {
     private struct Stored: Codable {
         var account: String
@@ -15,22 +17,27 @@ public actor CommentLikes {
     /// The newest this many are kept: far more than anyone sees again.
     static let limit = 5_000
 
-    private let file: URL
+    private var file: URL?
     private var stored: Stored?
     private var didLoad = false
 
     /// The app's one store, so Clear History and Data erases what the open sheet reads.
-    public static let shared = CommentLikes(directory: defaultDirectory())
+    public static let shared = CommentLikes(directory: nil)
 
-    public init(directory: URL) {
-        file = directory.appendingPathComponent("site-comment-likes.json")
+    public init(directory: URL?) {
+        file = directory.map(Self.file)
     }
 
-    /// Plain's own folder for it.
-    public static func defaultDirectory() -> URL {
-        let base = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
-            ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent("SiteComments", isDirectory: true)
+    /// The app's data folder, once known.
+    public func use(directory: URL) {
+        let file = Self.file(in: directory)
+        guard file != self.file else { return }
+        self.file = file
+        if stored == nil { didLoad = false } else { save() }
+    }
+
+    private static func file(in directory: URL) -> URL {
+        directory.appendingPathComponent("SiteComments", isDirectory: true).appendingPathComponent("likes.json")
     }
 
     /// The liked ids of `account`; another account's (or none, signed out) are erased first.
@@ -57,17 +64,17 @@ public actor CommentLikes {
     public func erase() {
         stored = nil
         didLoad = true
-        try? FileManager.default.removeItem(at: file)
+        if let file { try? FileManager.default.removeItem(at: file) }
     }
 
     private func load() {
         guard !didLoad else { return }
         didLoad = true
-        stored = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Stored.self, from: $0) }
+        stored = file.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(Stored.self, from: $0) }
     }
 
     private func save() {
-        guard let stored, let data = try? JSONEncoder().encode(stored) else { return }
+        guard let file, let stored, let data = try? JSONEncoder().encode(stored) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }

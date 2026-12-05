@@ -7522,7 +7522,8 @@ prototype became the feature: `FeatureUI/SiteComments/` is out of `DEBUG`, `Shel
   an escaped ASCII character has no key (the server would read it differently).
 - **The row needs Messages wired** (`BrowserViewController.siteCommentsHooks.messages`): it gives
   the API host and the session. A window without it has no row.
-- **The liked hearts are one small file** (`Application Support/SiteComments`), not rows in the
+- **The liked hearts are one small file** (`SiteComments/likes.json` in Plain's data folder, which
+  the app names through `SiteCommentsHooks.dataDirectory`; a temporary one in an isolated run), not rows in the
   Messages database: the database is msg-core's this phase, and the data is a set of ids. It
   holds one account's ids; another account, a sign-out (seen at the next read) and Clear History
   and Data erase it. At most 5,000 ids.

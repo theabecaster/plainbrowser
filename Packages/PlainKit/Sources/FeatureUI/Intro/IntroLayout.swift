@@ -63,13 +63,16 @@ enum IntroLayout {
             // under it), the same band elsewhere.
             switch step {
             case .promise: return max(200, safeHeight - windowTop - (markSize / 2 - markLift) - wideFootRoom)
-            case .defaultBrowser: return clamp(safeHeight * 0.36, 170, 300)
+            case .defaultBrowser, .messages: return clamp(safeHeight * 0.36, 170, 300)
             default: break
             }
         }
         return switch step {
         case .promise: clamp(safeHeight * 0.40, 200, 360)
         case .defaultBrowser: clamp(safeHeight * 0.28, 170, 280)
+        // Under the window the headline, a line, the conversation and three buttons: a shorter
+        // window than the default step's, so the picture keeps its room on a small phone.
+        case .messages: clamp(safeHeight * 0.2, 120, 220)
         case .inside, .icon, .blocking, .browseForMe: clamp(safeHeight * 0.085, 56, 76)
         }
     }
@@ -82,6 +85,7 @@ enum IntroLayout {
         case .icon: 0.55
         case .blocking: 0.75
         case .browseForMe: 0.88
+        case .messages: 0.94
         case .defaultBrowser: 1
         }
     }

@@ -162,23 +162,28 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var showedIntro = false
     /// The browser was built (on launch, or when the intro finished).
     private var browserShown = false
-    private weak var browser: BrowserViewController?
+    weak var browser: BrowserViewController?
     /// What the system asked for before the browser could do it: web links from other apps,
     /// widget links, App Intents, Spotlight results and Handoff (docs/research/system-integration.md).
-    private var pendingCommands: [PlainCommand] = []
+    var pendingCommands: [PlainCommand] = []
     /// Another browser's data the system brought before the browser was up (`receiveBrowserData`).
-    private var pendingImportToken: UUID?
+    var pendingImportToken: UUID?
     /// The address bar has the saved search engine, so a search goes to the right engine.
     private var addressBarReady = false
     /// A new window was asked for ("Open in New Window"): its page, or nil for the start page, and
     /// whether it is private. Nil when the scene was not made for that.
-    private var newWindowRequest: (url: URL?, isPrivate: Bool)?
+    var newWindowRequest: (url: URL?, isPrivate: Bool)?
     /// When the scene last went to the background: a long absence opens a fresh search on return.
     private var leftAt: Date?
     private var currentMemory: LaunchMemory?
     /// The launch splash, from the scene connecting until it is gone (a cold launch's first
     /// scene only; docs/state-rules.md, "Launch splash").
     private var launchSplash: LaunchSplash?
+    /// An update intro's window, above the browser's, only while one is up
+    /// (docs/research/update-intro.md; `SceneDelegate+UpdateIntro`).
+    var updateIntroWindow: UIWindow?
+    var updateIntroController: IntroViewController?
+    var replayObserver: (any NSObjectProtocol)?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
@@ -202,6 +207,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             return
         }
         newWindowRequest = options.userActivities.lazy.compactMap(Windows.request(in:)).first
+        // Another window opening for a link or as a new window: an update intro in the first
+        // one gives way (docs/research/update-intro.md §3.4, "Any scene's command ends it").
+        if newWindowRequest != nil || !options.urlContexts.isEmpty || !options.userActivities.isEmpty {
+            UpdateIntroAttempt.shared.commandArrived()
+        }
         // A window an isolated test run asks for is marked, so the owner never sees it.
         SceneState.sessionDidConnect(session, isNewWindow: newWindowRequest != nil)
         _ = services.database
@@ -224,7 +234,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             scene: windowScene, arguments: arguments, launchedForCommand: !pendingCommands.isEmpty || pendingImportToken != nil,
             isNewWindow: newWindowRequest != nil
         )
-        launchSplash?.onEnd = { [weak self] in self?.launchSplash = nil }
+        launchSplash?.onEnd = { [weak self] ending in
+            self?.launchSplash = nil
+            // A calm startup's update intro comes in as the splash goes (§3.4).
+            UpdateIntroAttempt.shared.splashEnded(ending.rawValue)
+        }
+        observeUpdateIntroReplay(in: windowScene)
         // After the intro was seen this is one defaults read; no intro code runs. A link from
         // another app (or a widget, a shortcut) opens at once: the intro waits for the next launch.
         // So does a new window.
@@ -242,6 +257,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// takes focus and the keyboard rises) while the intro dissolves off the top.
     private func showIntro(in windowScene: UIWindowScene) {
         let intro = IntroViewController(aiAvailability: OnDeviceAI.availabilityCheck())
+        intro.passportEntry = passportEntry
         showedIntro = true
         let window = UIWindow(windowScene: windowScene)
         window.windowLevel = .normal + 1
@@ -305,6 +321,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             self?.openNewWindowRequest()
             self?.performPendingCommands()
             self?.performPendingImport()
+            self?.updateIntroAfterFirstFrame()
         }
         // The navigation controller gives the page buttons a place in the system's vertical bar
         // (iPhone Duo). Its navigation bar stays hidden; the browser shows its toolbar only where
@@ -314,6 +331,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if let launchSplash {
             browser.holdLaunchKeyboard()
             launchSplash.onOpening = { [weak browser] in browser?.releaseLaunchKeyboard() }
+            // A second hold when an update intro might come in as the splash ends.
+            beginUpdateIntroAttempt(browser: browser, opening: launch.opening)
         }
         let navigation = UINavigationController(rootViewController: browser)
         navigation.setNavigationBarHidden(true, animated: false)
@@ -451,6 +470,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     private func receiveBrowserData(_ activity: NSUserActivity, in scene: UIScene) -> Bool {
         guard let token = Self.importToken(in: activity) else { return false }
+        UpdateIntroAttempt.shared.commandArrived()
         launchSplash?.end()
         if let browser, browser.viewIfLoaded?.window != nil {
             browser.receiveBrowserData(token: token)
@@ -469,7 +489,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// shows now and the intro comes back on the next launch.
     private func receive(_ commands: [PlainCommand], in scene: UIScene) {
         guard !commands.isEmpty else { return }
-        // A link always wins: the splash gives way at once.
+        // A link always wins: an update intro and the splash give way at once.
+        UpdateIntroAttempt.shared.commandArrived()
         launchSplash?.end()
         pendingCommands += commands
         if browser?.viewIfLoaded?.window != nil {
@@ -581,6 +602,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidDisconnect(_ scene: UIScene) {
         launchSplash?.sceneDidLeave()
         if showedIntro { IntroMusic.introSceneDisconnected() }
+        UpdateIntroAttempt.shared.sceneDisconnected(self)
+        if let replayObserver { NotificationCenter.default.removeObserver(replayObserver) }
         CommandInbox.shared.handler = nil
         browser?.privateSceneDidLeave()
         session?.sceneDidDisconnect()

@@ -1,0 +1,134 @@
+import BrowserCore
+import FeatureUI
+import Foundation
+import ShellUI
+import UIKit
+
+// Update intros in the app (docs/research/update-intro.md): this scene holds the attempt when its
+// launch splash plays. The rules and the state machine are FeatureUI's (`UpdateIntroRules`,
+// `UpdateIntroAttempt`); this places the window, holds the keyboard and gives focus back.
+extension SceneDelegate: UpdateIntroHost {
+    /// Passport's entry for the intro's Messages step, onboarding's and the update intro's.
+    /// Nil until Passport (lane msg-passport) is wired here: the step then says Messages can't
+    /// be reached.
+    var passportEntry: PassportEntry? { nil }
+
+    /// Before the first frame, from values in memory (§3.2): when an update intro might show, the
+    /// browser takes a second keyboard hold, which stays until the attempt ends.
+    func beginUpdateIntroAttempt(browser: BrowserViewController, opening: OpeningScreen) {
+        guard let current = UpdateIntros.current else { return }
+        let override = UpdateIntroOverride.from(ProcessInfo.processInfo.arguments)
+        let defaults = TestIsolation.defaults
+        let might = UpdateIntroRules.mightShow(
+            current: current, override: override, introSeen: defaults.bool(forKey: IntroGate.seenKey),
+            seen: UpdateIntroGate.isSeen(current, defaults: defaults), onboardedThisLaunch: IntroGate.wasSeenThisLaunch,
+            instanceMightShow: current.eligibility.mightShow(), opening: opening,
+            launchedForCommand: !pendingCommands.isEmpty || pendingImportToken != nil || newWindowRequest != nil,
+            hasSplash: true
+        )
+        guard might, UpdateIntroAttempt.shared.begin(current, override: override, host: self) else { return }
+        browser.holdLaunchKeyboard(.updateIntro)
+    }
+
+    /// After the first frame: the check starts off the main thread, and the newest intro this
+    /// device has run is raised whatever happens next (§2.2).
+    func updateIntroAfterFirstFrame() {
+        guard let current = UpdateIntros.current else { return }
+        UpdateIntroGate.raiseNewest(to: current)
+        UpdateIntroAttempt.shared.startCheck()
+    }
+
+    // MARK: UpdateIntroHost
+
+    func updateIntroBlocker() -> String? {
+        guard window?.windowScene?.activationState == .foregroundActive else { return "inactive" }
+        guard let browser, browser.isInUntouchedLaunchSearch, pendingCommands.isEmpty, pendingImportToken == nil,
+              newWindowRequest == nil else { return "busy" }
+        return nil
+    }
+
+    func claimUpdateIntroTipSlot() -> Bool {
+        browser?.claimLaunchTipSlot() ?? false
+    }
+
+    var updateIntroSearchUnchanged: Bool {
+        browser?.isInUntouchedLaunchSearch ?? false
+    }
+
+    func releaseUpdateIntroHold(reload: Bool) {
+        browser?.releaseLaunchKeyboard(.updateIntro, reload: reload)
+    }
+
+    func presentUpdateIntro(_ intro: UpdateIntro, generation: Int) {
+        guard let windowScene = window?.windowScene else { return }
+        let controller = IntroViewController(update: intro, slides: UpdateIntros.presentedSlides(of: intro))
+        controller.passportEntry = passportEntry
+        controller.onUpdateExit = { reason in UpdateIntroAttempt.shared.close(reason, generation: generation) }
+        let introWindow = UIWindow(windowScene: windowScene)
+        introWindow.windowLevel = .normal + 1
+        AppAppearance.prepare(introWindow)
+        introWindow.rootViewController = controller
+        introWindow.makeKeyAndVisible()
+        TestIsolationMarker.install(in: introWindow)
+        updateIntroWindow = introWindow
+        updateIntroController = controller
+    }
+
+    func dismissUpdateIntro(_ reason: UpdateIntroCloseReason, restoreFocus: Bool, generation: Int) {
+        guard let introWindow = updateIntroWindow, let controller = updateIntroController else {
+            releaseUpdateIntroHold(reload: false)
+            UpdateIntroAttempt.shared.closed(generation: generation)
+            return
+        }
+        if reason.isAbrupt {
+            // A link's page is the change: gone at once, and the keyboard stays down for it.
+            controller.cutForCommand()
+            removeUpdateIntroWindow(introWindow)
+            window?.makeKey()
+            releaseUpdateIntroHold(reload: false)
+            UpdateIntroAttempt.shared.closed(generation: generation)
+            return
+        }
+        // Focus first, at the dissolve's start, so the keyboard rises under it.
+        window?.makeKey()
+        if restoreFocus { browser?.restoreLaunchSearchFocus() }
+        releaseUpdateIntroHold(reload: restoreFocus)
+        controller.dissolve { [weak self] in
+            self?.removeUpdateIntroWindow(introWindow)
+            UpdateIntroAttempt.shared.closed(generation: generation)
+        }
+    }
+
+    private func removeUpdateIntroWindow(_ introWindow: UIWindow) {
+        introWindow.isHidden = true
+        guard updateIntroWindow === introWindow else { return }
+        updateIntroWindow = nil
+        updateIntroController = nil
+    }
+
+    // MARK: Replay (Plain Dev and Debug)
+
+    /// Settings > About's "Show Update Intro": the window in front closes its sheets and shows
+    /// the current update intro now.
+    func observeUpdateIntroReplay(in windowScene: UIWindowScene) {
+        guard UpdateIntroReplay.isAvailable, replayObserver == nil else { return }
+        replayObserver = NotificationCenter.default.addObserver(
+            forName: UpdateIntroReplay.requested, object: nil, queue: .main
+        ) { [weak self, weak windowScene] _ in
+            MainActor.assumeIsolated {
+                guard let self, let windowScene, windowScene.activationState == .foregroundActive,
+                      let current = UpdateIntros.current, let browser = self.browser else { return }
+                // The keyboard draws above every window: a focused field gives it up first.
+                let show = {
+                    browser.view.window?.endEditing(true)
+                    UpdateIntroAttempt.shared.replay(current, host: self)
+                }
+                if let sheet = browser.presentedViewController {
+                    sheet.dismiss(animated: true) { show() }
+                } else {
+                    show()
+                }
+            }
+        }
+    }
+}

@@ -98,13 +98,17 @@ for result in embeds:
 # The harness version whose measures this summary scores (ProofContext.harnessVersion).
 HARNESS = 2
 
-# Reels whose screenshot a person has read: Instagram draws its own notice in place of the video
-# (no player; a tap opens the post on Instagram). The screen sees only the signs of it (`notice`
-# in the result), which a player that never came up would also give, so a link counts as shown
-# only when it is listed here. Add a link after reading its screenshot, with the date.
-READ_NOTICES = {
-    "https://www.instagram.com/reel/DfWzUuNAeGd/": "2026-12-04",
-}
+# Reels of this run whose screenshot a person has read: Instagram draws its own notice in place
+# of the video (no player; a tap opens the post on Instagram). The screen sees only the signs of
+# it (`notice` in the result), which a player that never came up would also give, so a link
+# counts as shown only when this run's own <out>/read-notices.txt lists its address (one a line):
+# written by whoever read that run's screenshot, never carried to another run.
+READ_NOTICES = set()
+try:
+    with open(os.path.join(out, "read-notices.txt")) as f:
+        READ_NOTICES = {line.strip() for line in f if line.strip()}
+except OSError:
+    pass
 
 
 def embed_status(result):
@@ -113,9 +117,8 @@ def embed_status(result):
     if verdict.startswith("played") and result.get("context", {}).get("harness", 1) < HARNESS:
         return "LOOK", "played, by an older harness whose playing signal was not reliable"
     if result.get("notice") and verdict in ("unclassified", "none"):
-        read = READ_NOTICES.get(result.get("url", ""))
-        if read:
-            return "PASS", f"shown (Instagram's notice, no player; screenshot read {read})"
+        if result.get("url", "") in READ_NOTICES:
+            return "PASS", "shown (Instagram's notice, no player; this run's screenshot read)"
         return "LOOK", "Instagram's notice, or a player that never came up"
     errors = [e for e in result.get("playerEvents", []) if " error " in f" {e} "]
     if result.get("platform") == "youtube" and any(e.endswith(" 153") for e in errors):
@@ -221,6 +224,13 @@ for case, test, title in cases:
             zoom_ok = False
     elif test_outcome == "Passed" and landed:
         status = "PASS"
+    elif test_outcome == "Passed" and case not in ("deleted", "interrupt") and any(
+        e.get("end") == "card" and not e.get("fades") and e.get("cardShift") is None for e in backs
+    ):
+        # An older harness: nothing says where the card was when the page landed.
+        status = "INCONCLUSIVE (no card shift recorded; run it again)"
+        if zoom_ok is not None:
+            zoom_ok = False
     else:
         status = f"FAIL ({test_outcome}{'' if landed else ', zoom did not land on its card'})"
         if zoom_ok is not None:
@@ -254,6 +264,7 @@ elif memory:
     untapped = memory.get("playedUntapped") or []
     checks = {
         "no jetsam": not abnormal,
+        "ten tabs open": memory.get("tabsOpened", 0) >= 10,
         "two live embeds, one playing, 60 s": live >= 60,
         "nothing played before its tap": not untapped,
         "each killed embed recovered": killed == [0, 1] and replayed == [0, 1],

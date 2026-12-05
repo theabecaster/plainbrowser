@@ -403,7 +403,7 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         // sent its height), the embed holds no media at all (WebKit's state is `none`) and every
         // tap asks for the post's own page on Instagram. A player that never came up reads the
         // same, so the verdict stays unclassified: the summary counts the link as shown only
-        // once its screenshot has been read (`READ_NOTICES` in proofs-summary.py).
+        // once that run's screenshot has been read (the run's `read-notices.txt`, proofs-summary.py).
         let expectsVideo = links[safe: proofs.embedIndex]?.expectsVideo ?? false
         result.notice = expectsVideo && result.autoVerdict == "unclassified" && result.measuredHeight != nil
             && result.playbackState == "none" && asksForOwnPost(result)

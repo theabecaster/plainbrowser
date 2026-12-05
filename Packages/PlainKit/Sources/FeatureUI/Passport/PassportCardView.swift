@@ -162,10 +162,11 @@ struct PassportCardFront: View {
             ],
             startPoint: .leading, endPoint: .trailing
         )
-        .frame(width: size.width * 0.9, height: size.height * 2.4)
+        // Tall enough that the turned band's ends stay outside the card at every tilt.
+        .frame(width: size.width * 0.9, height: size.height * 4)
         .fixedSize()
         .rotationEffect(.degrees(24))
-        .offset(x: size.width * (0.05 + 0.55 * tilt.width), y: -size.height * 0.7 + size.height * 0.25 * tilt.height)
+        .offset(x: size.width * (0.05 + 0.55 * tilt.width), y: size.height * 0.25 * tilt.height)
         .blendMode(colorScheme == .dark ? .plusLighter : .multiply)
     }
 }

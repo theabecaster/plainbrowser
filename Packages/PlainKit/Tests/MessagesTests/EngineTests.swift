@@ -277,6 +277,8 @@ import Testing
     @Test func editRules() async throws {
         let pair = try await Pair.make()
         let mine = await pair.ana.send("v0", in: pair.conversation)
+        // Ben knows the conversation once its first message reaches him.
+        try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["v0"] }
         let theirs = await pair.ben.send("ben's", in: pair.conversation)
         try await eventually("both delivered") {
             let a = await pair.ana.texts(in: pair.conversation), b = await pair.ben.texts(in: pair.conversation)
@@ -309,6 +311,8 @@ import Testing
     @Test func unsendRules() async throws {
         let pair = try await Pair.make()
         let mine = await pair.ana.send("regret", in: pair.conversation)
+        // Ben knows the conversation once its first message reaches him.
+        try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["regret"] }
         let theirs = await pair.ben.send("fine", in: pair.conversation)
         try await eventually("both delivered") {
             let a = await pair.ana.texts(in: pair.conversation), b = await pair.ben.texts(in: pair.conversation)
@@ -350,10 +354,16 @@ import Testing
         await pair.server.fail("/v1/bundles", times: 1000)
         let id = await pair.ana.send("never mind", in: pair.conversation)
         try await pair.ana.engine.unsend(messageID: id, conversationID: pair.conversation)
-        #expect(await pair.ana.texts(in: pair.conversation).isEmpty)
+        // Gone at once; where an attempt had begun, it shows as unsent until the server settles it.
+        #expect(await pair.ana.texts(in: pair.conversation).allSatisfy { $0 == "<unsent>" })
         await pair.server.fail("/v1/bundles", times: 0)
         _ = await pair.ana.send("this one", in: pair.conversation)
-        try await eventually("only the second arrives") { await pair.ben.texts(in: pair.conversation) == ["this one"] }
+        try await eventually("only the second arrives") {
+            let ben = await pair.ben.texts(in: pair.conversation), store = await pair.ana.engine.store
+            let waiting = (try? await store?.read { db in try Int64.fetchOne(db, sql: "SELECT count(*) FROM outbox WHERE kind IN (0, 2)") ?? 0 }) ?? 1
+            return ben.filter { $0 != "<unsent>" } == ["this one"] && waiting == 0
+        }
+        #expect(await pair.ana.texts(in: pair.conversation).contains("never mind") == false)
         await pair.stop()
     }
 

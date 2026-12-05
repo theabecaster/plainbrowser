@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import PlainSQLite
 @testable import Messages
 import MessagesCore
 import Testing
@@ -150,6 +151,21 @@ struct Pair {
         let friend = try await ana.engine.lookUp(handle: "ben")
         let conversation = try await ana.engine.openConversation(withAccount: friend.id)
         return Pair(server: server, ana: ana, ben: ben, conversation: conversation, sleeps: sleeps, clock: clock)
+    }
+
+    /// What a stalled test needs to see.
+    func dump() async -> String {
+        var out = "now=\(clock.now) sleeps=\(sleeps.all.suffix(12)) "
+        for (name, d) in [("ana", ana), ("ben", ben)] {
+            let store = await d.engine.store
+            let rows = (try? await store?.read { db in
+                try Row.fetchAll(db, sql: "SELECT kind, state, attempts, last_error, next_attempt_at, created_at FROM outbox").map {
+                    "\($0["kind"] as Int64)/\($0["state"] as Int64)/\($0["attempts"] as Int64)/\(($0["last_error"] as String?) ?? "-")/\($0["next_attempt_at"] as Int64)/\($0["created_at"] as Int64)"
+                }
+            }) ?? []
+            out += "\(name): conn=\(await d.probe.connection) outbox=\(rows) texts=\(await d.texts(in: conversation)) "
+        }
+        return out + "bundles=\(await server.count("POST /v1/bundles"))"
     }
 
     func stop() async {

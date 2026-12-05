@@ -7949,3 +7949,10 @@ wrappers over `Packages/PlainKit/Sources/Messages/Notifications/`. Specs:
 - **`MessagesService.live` uses the extensions' Keychain configuration**
   (`MessagesSharedEnvironment`), so the token, the device key and the push secret are the same
   items the extensions read.
+- **An unsend of a message that is on its way** (its bundle sealed, the answer unknown) clears
+  the text at once and keeps the outbox row; the unsend follows when the message has its `seq`,
+  and a message that never gets through is removed. Only an item never sealed is simply deleted,
+  and the outbox marks an item sealed before it posts it, so one removed meanwhile is not sent.
+- **A dev sign-in to an existing account counts as re-authenticated** (`/v1/auth/dev`): the
+  secret is the proof. A reinstalled simulator without its account key can replace its
+  identity, and a test account can be deleted (`deleteAccount()`), with no second step.

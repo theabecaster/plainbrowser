@@ -359,6 +359,13 @@ extension MessagesEngine {
             guard ref.author == own.account, ref.state != .unsent else { return .notAllowed }
             guard now - min(now, ref.sentAt) <= MessagesRules.unsendWindowMs else { return .tooLate }
             guard let seq = ref.seq else {
+                if try db.int("SELECT 1 FROM outbox WHERE message_id = ? AND kind = 0 AND state = 2", [ref.rowID]) != nil {
+                    // A sealed bundle may have reached the server, or be on its way: the text
+                    // goes now, and the unsend follows when the message has its `seq`.
+                    try Self.eraseMessage(ref.rowID, in: db)
+                    try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind IN (1, 3)", arguments: [ref.rowID])
+                    return nil
+                }
                 // It never left this device: it simply goes.
                 try db.execute(sql: "DELETE FROM outbox WHERE message_id = ?", arguments: [ref.rowID])
                 try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [ref.rowID])

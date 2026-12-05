@@ -164,4 +164,20 @@ struct LiveRoundTripTests {
         try await eventually("Ben still gets messages", seconds: 20) { await ben.texts(in: group).last == "Just us" }
         for p in all { await p.engine.setActive(false) }
     }
+
+    /// A reinstall without the account key (a wiped Keychain): the same account signs in again
+    /// and replaces its identity.
+    @Test(.enabled(if: url != nil && secret != nil))
+    func reinstallWithoutTheAccountKey() async throws {
+        let url = try #require(Self.url), secret = try #require(Self.secret)
+        let run = String(UInt64(Date().timeIntervalSince1970 * 1000) % 100_000_000, radix: 36)
+        let first = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
+        try await first.signUp(name: "mr_ana_\(run)", handle: "mrana\(run)")
+        let account = await first.accountID
+        let second = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
+        try await second.engine.signInForDevelopment(name: "mr_ana_\(run)")
+        try await eventually("enrolled again", seconds: 20) { await second.probe.account.isReady }
+        #expect(await second.accountID == account)
+        await second.engine.signOut()
+    }
 }

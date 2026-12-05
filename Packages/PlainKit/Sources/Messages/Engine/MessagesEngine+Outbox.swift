@@ -96,6 +96,8 @@ extension MessagesEngine {
         case failed(String)
         /// The session ended or the app must update: the loop stops, the item stays.
         case stop
+        /// The item left the outbox while it was being sealed: nothing was posted.
+        case gone
     }
 
     /// Seals (or takes the stored bundle) and posts one item, following api §14's actions.
@@ -111,7 +113,9 @@ extension MessagesEngine {
                     case .cannotSend(let why): return .failed(why)
                     }
                 } catch { return .failed("seal") }
-                if let bundle, let data = try? Wire.encode(bundle) { await storeBundle(item, data) }
+                // The item is marked sealed before anything is posted; one removed meanwhile
+                // (an unsend before it left) is not sent.
+                guard let bundle, let data = try? Wire.encode(bundle), await storeBundle(item, data) else { return .gone }
             }
             guard let request = bundle else { return .failed("seal") }
             do {
@@ -173,11 +177,13 @@ extension MessagesEngine {
         return .retry(after: nil)
     }
 
-    private func storeBundle(_ item: OutboxItem, _ data: Data) async {
-        guard let store else { return }
-        _ = try? await store.write { db in
+    /// False when the item is no longer in the outbox.
+    private func storeBundle(_ item: OutboxItem, _ data: Data) async -> Bool {
+        guard let store else { return false }
+        return (try? await store.write { db in
             try db.execute(sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE id = ? AND state IN (1, 2)", arguments: [data, item.id])
-        }
+            return try db.int("SELECT 1 FROM outbox WHERE id = ? AND state = 2", [item.id]) != nil
+        }) ?? false
     }
 
     private func settle(_ item: OutboxItem, _ outcome: SendOutcome) async {
@@ -193,6 +199,17 @@ extension MessagesEngine {
                         arguments: [Int64(seq), Int64(seq), Int64(at), message]
                     )
                     try Self.bumpConversation(item.conversationRow, seq: seq, at: at, unread: false, in: db)
+                    // Unsent while it was on its way: the unsend follows it now.
+                    if try db.int("SELECT 1 FROM message WHERE id = ? AND state = ?", [message, StoredMessageState.unsent.rawValue]) != nil {
+                        let content = OutboxContent(
+                            body: BodyEncoder.unsend(target: item.clientID, targetSeq: seq), envelopeClass: EnvelopeClass.control.rawValue,
+                            audience: .members, retractSeq: seq
+                        )
+                        try Self.enqueue(
+                            content, kind: .unsend, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: item.conversationRow,
+                            messageID: message, nowMs: now, in: db
+                        )
+                    }
                 }
                 try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [item.id])
             }
@@ -225,7 +242,7 @@ extension MessagesEngine {
             } else {
                 await markFailed(item, error: why)
             }
-        case .stop:
+        case .stop, .gone:
             changed = false
         }
         if changed {
@@ -241,6 +258,11 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE outbox SET state = 3, last_error = ?, bundle = NULL WHERE id = ?", arguments: [error, item.id])
             if let message = item.messageID, item.kind == .message {
                 try db.execute(sql: "UPDATE message SET state = 2 WHERE id = ? AND state = 0", arguments: [message])
+                // Unsent while it was on its way and never delivered: nothing is left to keep.
+                if try db.int("SELECT 1 FROM message WHERE id = ? AND state = ? AND seq IS NULL", [message, StoredMessageState.unsent.rawValue]) != nil {
+                    try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [item.id])
+                    try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [message])
+                }
             }
         }
     }

@@ -249,7 +249,9 @@ final class NewTabTests: XCTestCase {
         // First run: no tab. ⌘T makes the first one (no way back: nothing was on screen), its field
         // closes onto its start screen, and Tabs is there for it.
         closeSheet(app)
-        app.typeKey("t", modifierFlags: .command)
+        // Outside a field the Duo simulator can drop a typed key before it reaches the app: that
+        // skips, a key that arrives and opens nothing still fails (`typeKeyReachingPlain`).
+        try app.typeKeyReachingPlain("t", modifierFlags: .command)
         expectNewTabField(app)
         closeSheet(app)
         XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3))
@@ -279,7 +281,8 @@ final class NewTabTests: XCTestCase {
         let app = try launch()
         closeSheet(app)
         for _ in 0..<3 {
-            app.typeKey("t", modifierFlags: .command)
+            // As above: a key the simulator never delivers skips, one Plain ignores fails.
+            try app.typeKeyReachingPlain("t", modifierFlags: .command)
             expectNewTabField(app)
             // Typed text, as a person would (an untouched close keeps it too).
             app.textFields["searchField"].typeText("x")

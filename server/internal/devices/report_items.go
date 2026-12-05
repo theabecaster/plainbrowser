@@ -12,6 +12,7 @@ import (
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/protocol"
 )
 
 // Header is the envelope header H (protocol §8), as far as a report needs
@@ -93,7 +94,9 @@ func VerifyItem(ctx context.Context, q db.Querier, it ReportItem, reporter, conv
 	if httpx.DecodeJSON(it.Body, &body) != nil {
 		return view
 	}
-	if _, isString := body["t"].(string); !isString {
+	// The body keeps §9's rules for its kind, and the header is a
+	// message's: anything else is never shown as text.
+	if h.Class != protocol.ClassMessage || !validBody(body) {
 		return view
 	}
 	// The device's key: every device that ever appeared in one of the
@@ -139,7 +142,7 @@ func (v ItemView) Lines() []string {
 			out = append(out, name+Safe(value))
 		}
 	}
-	switch kind := str("t"); kind {
+	switch str("t") {
 	case "text":
 		add("", str("text"))
 	case "edit":
@@ -161,8 +164,6 @@ func (v ItemView) Lines() []string {
 			out = append(out, "Attachment (not shown): media")
 		}
 		add("", str("text"))
-	default:
-		out = append(out, "("+Safe(kind)+")")
 	}
 	if len(out) == 0 {
 		out = []string{"(empty)"}

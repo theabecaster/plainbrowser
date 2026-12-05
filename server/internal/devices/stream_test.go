@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"plainbrowser.com/server/internal/httpx"
@@ -337,4 +338,44 @@ func FuzzReport(f *testing.F) {
 			_ = it.ItemHash()
 		}
 	})
+}
+
+// Protocol §12: a report item's body keeps §9's rules for its kind, or the
+// item is "Could not be verified".
+func TestReportBodyRules(t *testing.T) {
+	ref := `{"id":"018f2f6e-0000-7000-8000-000000000001","key":"` + strings.Repeat("A", 43) + `","sha256":"` + strings.Repeat("A", 43) +
+		`","size":10,"type":"image/jpeg","w":1,"h":1,"expires_at":5}`
+	for body, want := range map[string]bool{
+		`{"t":"text","text":"hi"}`:                                     true,
+		`{"t":"text","text":"hi","extra":1}`:                           true,
+		`{"t":"text","text":""}`:                                       false,
+		`{"t":"text"}`:                                                 false,
+		`{"t":"text","text":5}`:                                        false,
+		"{\"t\":\"text\",\"text\":\"a\\u202eb\"}":                      true,
+		"{\"t\":\"text\",\"text\":\"\\u202e\"}":                        false,
+		`{"t":"text","text":"hi","mentions":["x"]}`:                    false,
+		`{"t":"text","text":"` + strings.Repeat("x", 4001) + `"}`:      false,
+		`{"t":"card","url":"https://example.com/a"}`:                   true,
+		`{"t":"card","url":"http://example.com/a"}`:                    false,
+		`{"t":"card","url":"https://example.com","title":7}`:           false,
+		`{"t":"card","url":"https://example.com","image":` + ref + `}`: true,
+		`{"t":"card","url":"https://example.com","image":{}}`:          false,
+		`{"t":"media","items":[` + ref + `]}`:                          true,
+		`{"t":"media","items":[]}`:                                     false,
+		`{"t":"media","items":[{"id":"x"}]}`:                           false,
+		`{"t":"edit","text":"new"}`:                                    false,
+		`{"t":"edit","target":"018f2f6e-0000-7000-8000-000000000001","mode":"text","text":"new"}`:  true,
+		`{"t":"edit","target":"018f2f6e-0000-7000-8000-000000000001","mode":"other","text":"new"}`: false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001"}`:                         false,
+		`{"t":"later"}`: false,
+		`{"t":7}`:       false,
+	} {
+		var m map[string]any
+		if err := httpx.DecodeJSON([]byte(body), &m); err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		if got := validBody(m); got != want {
+			t.Errorf("%s: %v, want %v", body, got, want)
+		}
+	}
 }

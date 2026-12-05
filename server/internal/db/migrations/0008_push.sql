@@ -40,7 +40,4 @@ CREATE TABLE push_rows (
 -- A busy group: 20 or more counted messages in the trailing 10 minutes;
 -- it ends below 5 in 10 minutes.
 ALTER TABLE conversations ADD COLUMN busy boolean NOT NULL DEFAULT false;
--- counted: the bundle is a message that counts (notify normal or ping to
--- someone); reactions and silent messages are not "counted messages".
-ALTER TABLE sent_bundles ADD COLUMN counted boolean NOT NULL DEFAULT false;
-CREATE INDEX sent_bundles_recent ON sent_bundles (conversation_id, accepted_at) WHERE counted;
+CREATE INDEX sent_bundles_recent ON sent_bundles (conversation_id, accepted_at);

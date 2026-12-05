@@ -1,0 +1,208 @@
+package devices
+
+import (
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"strconv"
+	"testing"
+
+	"plainbrowser.com/server/internal/httpx"
+	"plainbrowser.com/server/internal/ids"
+)
+
+func testHub() *Hub { return NewHub(nil, slog.New(slog.NewTextHandler(io.Discard, nil))) }
+
+func testStream(device, session ids.ID, gen int64) *stream {
+	return &stream{device: device, session: session, gen: gen, kick: make(chan struct{}, 1), events: make(chan streamEvent, streamBuffer)}
+}
+
+func kicked(st *stream) bool {
+	select {
+	case <-st.kick:
+		return true
+	default:
+		return false
+	}
+}
+
+// The hub wakes only the streams a notification names, never blocks, and
+// marks a stream whose buffer is full a slow consumer (wire §6 rule 2).
+func TestHubDispatch(t *testing.T) {
+	h := testHub()
+	dev, other, sess := ids.NewV4(), ids.NewV4(), ids.NewV4()
+	a, b := testStream(dev, sess, 3), testStream(other, ids.NewV4(), 1)
+	if !h.reserve(2) || !h.reserve(2) || h.reserve(2) || h.Streams() != 2 {
+		t.Fatal("reserve does not hold the cap")
+	}
+	h.add(a)
+	h.add(b)
+	h.dispatch(chanQueue, dev.String())
+	if !kicked(a) || kicked(b) {
+		t.Fatal("queue: wrong stream woken")
+	}
+	// A second wake-up while one is pending is the same wake-up.
+	h.dispatch(chanQueue, dev.String())
+	h.dispatch(chanQueue, dev.String())
+	if !kicked(a) || kicked(a) {
+		t.Fatal("wake-ups did not coalesce")
+	}
+	// Generations: only a higher one wakes the stream.
+	h.dispatch(chanStream, dev.String()+":3")
+	h.dispatch(chanStream, dev.String()+":2")
+	if kicked(a) {
+		t.Fatal("an older generation woke a newer stream")
+	}
+	h.dispatch(chanStream, dev.String()+":4")
+	if !kicked(a) {
+		t.Fatal("a newer generation did not wake the stream")
+	}
+	h.dispatch(chanRevoked, sess.String())
+	if !kicked(a) || kicked(b) {
+		t.Fatal("session_revoked: wrong stream woken")
+	}
+	// Events: delivered in order; the 257th overflows.
+	for i := 0; i < streamBuffer; i++ {
+		h.dispatch(chanEphemeral, dev.String()+" typing {\"n\":"+strconv.Itoa(i)+"}")
+	}
+	if a.overflow.Load() || kicked(a) {
+		t.Fatal("overflow before the buffer was full")
+	}
+	h.dispatch(chanEphemeral, dev.String()+" read {}")
+	if !a.overflow.Load() || !kicked(a) {
+		t.Fatal("a full buffer did not mark the stream")
+	}
+	if ev := <-a.events; ev.name != "typing" || string(ev.data) != `{"n":0}` {
+		t.Fatalf("%+v", ev)
+	}
+	if len(b.events) != 0 {
+		t.Fatal("an event reached another device")
+	}
+	// Unknown shapes are ignored.
+	for _, p := range []string{"", "x", dev.String(), dev.String() + " nope {}", dev.String() + " typing", dev.String() + ":x", ":1"} {
+		for _, c := range []string{chanQueue, chanStream, chanRevoked, chanEphemeral, "other"} {
+			h.dispatch(c, p)
+		}
+	}
+	h.wakeAll()
+	if !kicked(a) || !kicked(b) {
+		t.Fatal("wakeAll")
+	}
+	h.remove(a)
+	h.remove(b)
+	h.release()
+	h.release()
+	if h.Streams() != 0 || len(h.byDevice) != 0 || len(h.bySession) != 0 {
+		t.Fatal("remove left state behind")
+	}
+	if h.Listening() || len(h.HealthCheck()(nil)) != 1 {
+		t.Fatal("a hub that never listened reports healthy")
+	}
+}
+
+func TestParseCursor(t *testing.T) {
+	for _, c := range []struct {
+		header, query string
+		want          int64
+		ok            bool
+	}{
+		{"", "", 0, true}, {"7", "", 7, true}, {"", "9", 9, true}, {"7", "9", 7, true}, {"0", "", 0, true},
+		{"9007199254740991", "", 9007199254740991, true}, {"9007199254740992", "", 0, false},
+		{"-1", "", 0, false}, {"+1", "", 0, false}, {"1.0", "", 0, false}, {" 1", "", 0, false}, {"", "x", 0, false},
+	} {
+		r, _ := http.NewRequest("GET", "/v1/events?after="+c.query, nil)
+		if c.query == "" {
+			r, _ = http.NewRequest("GET", "/v1/events", nil)
+		}
+		if c.header != "" {
+			r.Header.Set("Last-Event-ID", c.header)
+		}
+		if got, ok := parseCursor(r); got != c.want || ok != c.ok {
+			t.Errorf("%q %q: %d %v", c.header, c.query, got, ok)
+		}
+	}
+}
+
+func FuzzHubDispatch(f *testing.F) {
+	dev := ids.NewV4()
+	f.Add(chanQueue, dev.String())
+	f.Add(chanStream, dev.String()+":5")
+	f.Add(chanEphemeral, dev.String()+" typing {}")
+	f.Add(chanRevoked, "x")
+	f.Fuzz(func(t *testing.T, channel, payload string) {
+		h := testHub()
+		st := testStream(dev, dev, 1)
+		h.add(st)
+		h.dispatch(channel, payload)
+		select {
+		case ev := <-st.events:
+			if ev.name != "typing" && ev.name != "read" {
+				t.Fatalf("event %q", ev.name)
+			}
+		default:
+		}
+	})
+}
+
+func FuzzTypingRequest(f *testing.F) {
+	f.Add([]byte(`{"membership_version":1,"envelopes":[{"device_id":"06dfb466-6e95-8bc3-a0ab-bee80129ff95","prekey_id":"IEV9Sx9HQ37PteT63RXL6g","class":"ephemeral","enc":"Eb_YINy55I7vywS9rkg1d2z8QwHVGWUqG_P-k09WIyU","ct":""}]}`))
+	f.Add([]byte(`{"envelopes":[]}`))
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		var req typingRequest
+		if httpx.DecodeJSON(raw, &req) != nil {
+			return
+		}
+		if req.check() != nil {
+			return
+		}
+		if len(req.Envelopes) < 1 || len(req.Envelopes) > 160 {
+			t.Fatalf("%d envelopes accepted", len(req.Envelopes))
+		}
+		for _, e := range req.Envelopes {
+			if e.Class != "ephemeral" || len(e.CT) != 528 || len(e.Enc) != 32 || len(e.PrekeyID) != 16 {
+				t.Fatalf("accepted %+v", e)
+			}
+		}
+	})
+}
+
+// The bundle parser: whatever it accepts is canonical, has the hash it
+// names, and never carries an ephemeral envelope (wire §5 checks 1 and 2).
+func FuzzParseBundle(f *testing.F) {
+	for _, name := range []string{"bundle-request.json", "commit-create-request.json", "report-request.json"} {
+		if raw, err := os.ReadFile("../../../docs/messages-fixtures/" + name); err == nil {
+			f.Add(raw)
+		}
+	}
+	f.Add([]byte(`{"client_id":"01a23e59-d788-77ed-85e7-19a7d552df44","envelopes":[{}]}`))
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		var w wireBundle
+		if httpx.DecodeJSON(raw, &w) != nil {
+			return
+		}
+		b, err := parseBundle(&w)
+		if err != nil {
+			if b != nil {
+				t.Fatal("a refused bundle was returned")
+			}
+			return
+		}
+		if n := len(b.Envelopes); n < 1 || n > 160 {
+			t.Fatalf("%d envelopes accepted", n)
+		}
+		if !b.Canonical() || b.Hash() != b.hash || string(b.hash[:]) != string(w.Hash) {
+			t.Fatal("accepted bundle is not canonical or its hash differs")
+		}
+		for _, e := range b.Envelopes {
+			if e.Class < 1 || e.Class > 3 {
+				t.Fatalf("class %d accepted", e.Class)
+			}
+		}
+		// It encodes again as JSON.
+		if _, err := json.Marshal(w); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

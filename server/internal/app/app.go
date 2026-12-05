@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"plainbrowser.com/server/internal/apple"
@@ -126,14 +127,27 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	a.Health.Register(a.Jobs.HealthCheck(deps.Clock.Now()))
 	a.Health.Register(health.ErrorsCheck(a.Stats, deps.Clock.Now))
 
+	bgCtx, cancel := context.WithCancel(context.Background())
+	a.bgCancel = cancel
+	a.Health.Register(a.Devs.Hub.HealthCheck())
+	a.bg.Add(3)
+	go func() {
+		defer a.bg.Done()
+		a.Devs.Hub.Run(bgCtx)
+	}()
+	// The API opens once the hub listens, so no stream starts deaf. If the
+	// hub is slow the API opens anyway: streams re-read on their own timer.
+	select {
+	case <-a.Devs.Hub.Ready():
+	case <-time.After(10 * time.Second):
+	case <-ctx.Done():
+	}
+
 	mw := &httpx.Middleware{Log: deps.Log, Now: deps.Clock.Now, Stats: a.Stats, TrustProxy: cfg.TrustProxyHeader}
 	var h http.Handler = mw.Wrap(a.routes())
 	a.api.Store(&h)
 	a.Health.APIOpen()
 
-	bgCtx, cancel := context.WithCancel(context.Background())
-	a.bgCancel = cancel
-	a.bg.Add(2)
 	go func() {
 		defer a.bg.Done()
 		a.Health.Run(bgCtx)
@@ -335,7 +349,11 @@ func (a *App) buildAuth() error {
 		WakeRevocations: func() { a.Jobs.Wake("apple_revocations") },
 		WakeDeletes:     func() { a.Jobs.Wake("finish_deletes") },
 	}
-	a.Devs = &devices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth}
+	a.Devs = &devices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, Shutdown: a.streamCtx}
+	// The hub's listening connection is its own, never one of the pool's.
+	a.Devs.Hub = devices.NewHub(func(ctx context.Context) (*pgx.Conn, error) {
+		return pgx.ConnectConfig(ctx, a.Pool.Config().ConnConfig.Copy())
+	}, deps.Log)
 	if _, none := deps.Hooks.(auth.NoHooks); none {
 		// The devices layer is auth's hooks unless a test replaced them.
 		a.Auth.Hooks = a.Devs
@@ -352,6 +370,9 @@ func (a *App) buildAuth() error {
 		return a.Devs.ExpireDedup(ctx)
 	}})
 	a.Jobs.Add(jobs.Job{Name: "expire_limits", Interval: time.Hour, Run: func(ctx context.Context) error {
+		if err := a.Devs.ExpireTyping(ctx); err != nil {
+			return err
+		}
 		return ratelimit.Sweep(ctx, a.Pool, deps.Clock.Now())
 	}})
 	a.deps = deps

@@ -34,6 +34,12 @@ type Service struct {
 	Clock clock.Clock
 	Log   *slog.Logger
 	Auth  *auth.Service
+
+	// Hub fans notifications out to the open event streams; Shutdown ends
+	// when the server begins to stop. Stream holds the stream's timings.
+	Hub      *Hub
+	Shutdown context.Context
+	Stream   StreamConfig
 }
 
 var b64 = base64.RawURLEncoding.Strict()

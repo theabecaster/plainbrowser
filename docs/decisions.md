@@ -7509,6 +7509,10 @@ them is sealed and signed by protocol v1, the same as between two phones. Dev on
   holding the handle `plain.<name>`. Handles that start with `plain` are reserved (auth §6.4 rule 6),
   so no real person can take one, and only this owner command can assign them. Running it again is
   safe. It prints only the invite codes and the handles.
+- **`POST /v1/dev/testers`** `{"secret", "invites"}` runs the same code over HTTP, because the
+  dev container is not reachable by `railway ssh` overnight. It exists under the same condition as
+  `POST /v1/auth/dev` (dev, secret set), a wrong secret answers 404, and it returns
+  `{"invites": [...], "handles": [...]}`.
 - **Keys are made by the bot, not the command.** `tools/plain-friends` signs in with
   `POST /v1/auth/dev`. It generates the account key, the device key and five prekey windows on its
   own machine, then publishes them with `POST /v1/account/identity`, the app's own path. No private

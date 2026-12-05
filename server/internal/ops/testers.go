@@ -23,10 +23,15 @@ package ops
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -34,6 +39,7 @@ import (
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/handles"
+	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
 )
 
@@ -48,57 +54,128 @@ var testerName = regexp.MustCompile(`^[a-z0-9]{1,14}$`)
 // DevName is the dev sign-in name of the test friend name.
 func DevName(name string) string { return "friend_" + name }
 
+// TestersResult is what one run made: invite codes (XXXX-XXXX-XXXX) and
+// the friends' handles.
+type TestersResult struct {
+	Invites []string `json:"invites"`
+	Handles []string `json:"handles"`
+	created map[string]bool
+	ids     map[string]ids.ID
+}
+
 func (e *Env) testers(ctx context.Context, names []string, invites string) error {
-	if e.Auth == nil || e.Auth.Cfg.Env != "dev" {
-		return errors.New("testers runs only on the dev server (PLAIN_ENV=dev)")
-	}
 	n := 1
 	if invites != "" {
 		var err error
-		if n, err = strconv.Atoi(invites); err != nil || n < 0 || n > 20 {
+		if n, err = strconv.Atoi(invites); err != nil {
 			return errors.New("--invites is 0 to 20")
 		}
+	}
+	res, err := e.Testers(ctx, names, n)
+	if err != nil {
+		return err
+	}
+	if len(res.Invites) > 0 {
+		e.printf("Invite codes (one sign-up each, 7 days):\n")
+	}
+	for _, c := range res.Invites {
+		e.printf("  %s\n", c)
+	}
+	e.printf("Test friends (the plain-friends bot signs in as each name):\n")
+	for _, h := range res.Handles {
+		name := strings.TrimPrefix(h, "plain.")
+		state := "ready"
+		if res.created[name] {
+			state = "created"
+		}
+		e.printf("  @%s  sign-in name %s  account %s  %s\n", h, DevName(name), res.ids[name], state)
+	}
+	return nil
+}
+
+// Testers mints n invites and makes the named friends (default
+// DefaultTesters). Dev only. The command and POST /v1/dev/testers run it.
+func (e *Env) Testers(ctx context.Context, names []string, n int) (*TestersResult, error) {
+	if e.Auth == nil || e.Auth.Cfg.Env != "dev" {
+		return nil, errors.New("testers runs only on the dev server (PLAIN_ENV=dev)")
+	}
+	if n < 0 || n > 20 {
+		return nil, errors.New("--invites is 0 to 20")
 	}
 	if len(names) == 0 {
 		names = DefaultTesters
 	}
 	for _, name := range names {
 		if !testerName.MatchString(name) {
-			return fmt.Errorf("a tester name is 1 to 14 of a-z and 0-9: %q", name)
+			return nil, fmt.Errorf("a tester name is 1 to 14 of a-z and 0-9: %q", name)
 		}
 	}
+	res := &TestersResult{Invites: []string{}, Handles: []string{}, created: map[string]bool{}, ids: map[string]ids.ID{}}
 	now := e.Clock.Now()
-	if n > 0 {
-		e.printf("Invite codes (one sign-up each, 7 days):\n")
-	}
 	for i := 0; i < n; i++ {
 		_, code, err := auth.MintInvite(ctx, e.Pool, nil, now)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		e.printf("  %s-%s-%s\n", code[0:4], code[4:8], code[8:12])
+		res.Invites = append(res.Invites, code[0:4]+"-"+code[4:8]+"-"+code[8:12])
 	}
 	if n > 0 {
 		if err := e.logRow(ctx, "testers invite", nil, nil, nil, strconv.Itoa(n)); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	e.printf("Test friends (the plain-friends bot signs in as each name):\n")
 	for _, name := range names {
 		id, created, err := e.tester(ctx, name, now)
 		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		state := "ready"
-		if created {
-			state = "created"
-		}
-		e.printf("  @plain.%s  sign-in name %s  account %s  %s\n", name, DevName(name), id, state)
+		res.Handles = append(res.Handles, "plain."+name)
+		res.created[name], res.ids[name] = created, id
 		if err := e.logRow(ctx, "testers", &id, nil, nil, "plain."+name); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return res, nil
+}
+
+// TestersEnabled reports whether POST /v1/dev/testers is served: the dev
+// environment with the dev sign-in secret set, as POST /v1/auth/dev.
+func TestersEnabled(a *auth.Service) bool { return a != nil && a.DevAuthEnabled() }
+
+// HandleTesters is POST /v1/dev/testers {"secret", "invites"}: the testers
+// command over HTTP for a dev server whose container the owner cannot
+// reach. A wrong secret answers 404, like a server without the route.
+// Answers {"invites": [...], "handles": [...]}.
+func HandleTesters(e *Env) httpx.Handler {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		if !TestersEnabled(e.Auth) {
+			return httpx.ErrNotFound
+		}
+		var req struct {
+			Secret  string `json:"secret"`
+			Invites *int   `json:"invites"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+			return httpx.ErrNotFound
+		}
+		if subtle.ConstantTimeCompare([]byte(req.Secret), []byte(e.Auth.Cfg.DevAuthSecret)) != 1 {
+			return httpx.ErrNotFound
+		}
+		n := 1
+		if req.Invites != nil {
+			n = *req.Invites
+		}
+		if n < 0 || n > 20 {
+			return httpx.E(http.StatusBadRequest, "bad_request", "invites is 0 to 20")
+		}
+		res, err := e.Testers(r.Context(), nil, n)
+		if err != nil {
+			return err
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httpx.WriteJSON(w, http.StatusOK, res)
+		return nil
+	}
 }
 
 // tester makes sure the dev account for name exists and holds the handle

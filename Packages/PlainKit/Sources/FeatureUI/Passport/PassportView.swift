@@ -190,7 +190,7 @@ struct PassportHomeView: View {
             }
             .paperRows()
 
-            if !coordinator.entries.isEmpty || PassportNotifications.rowValue(coordinator.notifications) != nil {
+            if !coordinator.entries.isEmpty || notificationsValue != nil {
                 Section {
                     ForEach(coordinator.entries) { entry in
                         Button { coordinator.entry = entry } label: {
@@ -204,7 +204,7 @@ struct PassportHomeView: View {
                         .accessibilityIdentifier("passportEntry." + entry.id)
                     }
                     // Only when notifications can't arrive as asked: the row is the way back.
-                    if let value = PassportNotifications.rowValue(coordinator.notifications) {
+                    if let value = notificationsValue {
                         Button { coordinator.openSettings() } label: {
                             LabeledContent { Text(value) } label: { row("Notifications", "bell") }
                         }
@@ -269,6 +269,12 @@ struct PassportHomeView: View {
             guard scenePhase == .active else { return }
             await coordinator.refreshNotifications()
         }
+    }
+
+    /// The Passport's own Notifications row, unless the privacy rows bring theirs.
+    private var notificationsValue: String? {
+        guard !coordinator.entries.contains(where: { $0.id == "messages.notifications" }) else { return nil }
+        return PassportNotifications.rowValue(coordinator.notifications)
     }
 
     private var displayName: String {

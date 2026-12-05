@@ -11,6 +11,16 @@ extension BrowserViewController {
     /// chip, the avatar or a link.
     public func installPassport(messages: MessagesService) {
         PassportHost.shared.install(messages: messages) { [weak self] in self?.navigationController ?? self }
+        // Messages' privacy rows (Blocked, Read Receipts, Notifications) are the safety lane's:
+        // the Passport shows the rows and presents their screens.
+        PassportHost.shared.entries = {
+            MessagesSafety.passportEntries(messages: messages).map { entry in
+                PassportEntry(
+                    id: entry.id, title: entry.title, systemImage: entry.systemImage, value: entry.value,
+                    makeViewController: entry.makeViewController
+                )
+            }
+        }
     }
 
     /// Shows the Passport over this window.

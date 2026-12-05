@@ -204,7 +204,7 @@ again.
 | Property | Rule |
 |---|---|
 | Body | 1 to 500 Unicode scalar values and at most 2,000 UTF-8 bytes, after trimming white space at both ends. No C0 or C1 control character except line feed; no bidi control (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069); no U+FEFF; at most 10 line feeds; no more than 2 in a row. Else `400 malformed` |
-| Links | Shown as plain text, never tappable, for everyone. A body with a URL (`scheme://` or a `www.` word) from an account younger than 7 days is refused `422 links_not_allowed`. Why: links are what spam and phishing come for |
+| Links | Tappable, opening in a new tab (owner). A link is an `http://` or `https://` URL, or a word starting `www.` (taken as `https://`), ending at white space; trailing `.,;:!?` and an unbalanced `)` are not part of it. One parser, shared as fixtures by the app and the server (not the system's data detector, whose rules differ). A link whose host has no key under section 4 (an IP, `localhost`, a private name, a non-default port) stays plain text. At most 2 links a comment (`422 too_many_links`). Spam defenses stay: an account younger than 7 days posts no link (`422 links_not_allowed`), and section 10's link filter applies |
 | Id | A UUIDv7 chosen by the device; it is the comment's id and the retry key |
 | Replies | A comment with `parent_id` is a reply. The parent is always a top-level comment: a reply to a reply stores the top-level id as its parent and the replied-to account in `reply_to`, shown as a non-editable "@ana" before the text. `reply_to` must be the author of the parent or of a `visible` reply in that sub-thread, else `400 malformed`. One level of nesting, flat inside it |
 | Likes | One per account per comment, on comments and replies; a toggle; the count is public, the likers are not. No dislikes |
@@ -295,6 +295,19 @@ again.
   Copy Text always; Send in Messages when signed in with a conversation.
 - **One post at a time.** While a post is pending, the field is empty and disabled ("Posting…"),
   so a failure that returns the text never overwrites a newer draft.
+- **Links in a comment** show in the accent, as their host in ASCII followed by the path cut to 24
+  characters with "…" (`nytimes.com/2026/12/04/tech…`), never the raw text, so the reader sees
+  where it goes. A tap opens it in a new regular tab beside the page, through the same entry point
+  as a link tapped in a page, so a link that belongs to an installed app follows the app-links
+  plan (branch `app-links`, Safari-style handoff) with nothing of its own here. The sheet closes
+  as the tab opens; the new tab's first-page Back returns to the page it came from (state-rules
+  §8), and reopening Site Comments starts at the comment the link was in (its id is kept in memory
+  for that host while the app runs). The load sends no `Referer` and has no opener, so the target
+  site learns nothing about the thread. A long press on a link opens Plain's link menu (Open in New
+  Tab, Open in Private Tab, Copy Link, Share; ui-reference "Context menus on links") with the full
+  address as its title; the comment's own menu stays on the `ellipsis` button and the long press
+  elsewhere. VoiceOver reads a link as "Link, nytimes.com" and offers Open as its action. No
+  haptic: the tab opening is the answer.
 - **Like and delete failures.** The heart and count, or the deleted row, go back to what they
   were, and a toast says why in one line ("You're offline.", "Couldn't delete."). No Try Again: the
   control itself is the retry. No haptic beyond the `selection` already played.
@@ -340,8 +353,9 @@ Every string, all new:
 | Sub-thread | "1 Reply", "2 Replies", "More Replies", "Hide Replies" |
 | Deleted parent | "Deleted comment" |
 | Menu | "Reply", "Like", "Unlike", "Copy Text", "Send in Messages", "Report", "Block @ana", "Delete" |
+| Link menu | Plain's existing link items: "Open in New Tab", "Open in Private Tab", "Copy Link", "Share" |
 | Report categories | Moderation §3's five, unchanged |
-| Errors | "You're offline.", "Site Comments couldn't load.", "Couldn't post.", "Comments are off for this site.", "Site Comments are off right now.", "Commenting is paused right now.", "Links can be posted after your first week.", "This comment can't be posted.", "You already posted this.", "You can post again in 4 min.", "This comment is no longer here." |
+| Errors | "You're offline.", "Site Comments couldn't load.", "Couldn't post.", "Comments are off for this site.", "Site Comments are off right now.", "Commenting is paused right now.", "Links can be posted after your first week.", "This comment can't be posted.", "This link can't be posted.", "Only 2 links fit in a comment.", "You already posted this.", "You can post again in 4 min.", "This comment is no longer here." |
 | Card (in Messages) | the host · `@handle` · the comment's text, up to 3 lines |
 
 VoiceOver: a comment reads "@ana, 4 hours ago, <text>, 12 likes, 2 replies"; the row reads
@@ -349,7 +363,7 @@ VoiceOver: a comment reads "@ana, 4 hours ago, <text>, 12 likes, 2 replies"; the
 
 ### Signposts
 
-`comments.open` (row tap to first rows on screen, or to the empty or failure state),
+`comments.link` (link tap to the new tab's first paint), `comments.open` (row tap to first rows on screen, or to the empty or failure state),
 `comments.page`, `comments.replies`, `comments.post` (tap to server answer), `comments.like`,
 `comments.friends` (the index match and `get`). A perf budget `commentsSheetMs` (row tap to the
 sheet's first frame, network excluded) goes in `perf/budgets.json`; the network part is
@@ -398,6 +412,10 @@ category is 5 (Something else). The header line says the thread is not the site'
   normalized body. A match: `422 blocked_text` ("This comment can't be posted."). It is a
   floor, not a judge; reports do the rest.
 - **Links:** section 7.
+- **Link filter:** a link whose host, or any parent domain of it, is in
+  `server/comments/blocked-hosts.txt` (owner-maintained; it starts with the common URL shorteners,
+  so the host a reader sees is where the link really goes) is refused `422 blocked_link` ("This
+  link can't be posted.").
 - **Duplicates:** a body whose bytes, after section 7's trimming, equal another comment or reply
   by the same account on the same host created in the last 24 hours: `422 duplicate`.
 
@@ -452,7 +470,7 @@ an author's delete: safety and removal work in every mode.
 
 ### Law and App Store (lawyer's read before any public build)
 
-- **1.2 user content:** filter (word list, link rule, limits), report with a timely answer (24
+- **1.2 user content:** filter (word list, link rules and host filter, limits), report with a timely answer (24
   hours), block (Messages blocks), published contact (`plainbrowser.com/support`, shown with the
   terms) ([guidelines](https://developer.apple.com/app-store/review/guidelines/)). 1.1.6 (random or
   anonymous chat): every writer is a signed-in handle.
@@ -550,7 +568,7 @@ A comment in an answer: `id`, `author` (`account_id`, `handle`; absent for a del
 
 New error codes: `400 bad_host` (the server runs section 4's check and refuses anything a device
 would not send), `403 comments_off` (host off or global off), `403 read_only`, `422
-blocked_text`, `422 links_not_allowed`, `422 duplicate`, `429 host_busy`. Existing:
+blocked_text`, `422 links_not_allowed`, `422 too_many_links`, `422 blocked_link`, `422 duplicate`, `429 host_busy`. Existing:
 `rate_limited`, `account_banned`, `not_found`, `malformed`, `too_large` (16 KiB request limit for
 every comment route).
 
@@ -655,6 +673,13 @@ public build", next to Messages' own gates.
   tags, with and without friend matches, always 8 prefixes of 8 distinct tags; none below 8 tags; nothing is fetched on navigation (UI test over 20 page loads).
 - **Ranking:** a friend's comment of 20 h ago ranks above a stranger's of now; likes shift
   `6 h × log2(1 + n)` capped at 48 h; ties by id; a later page never reorders the earlier ones.
+- **Links:** shared parser fixtures (http, https, `www.`, trailing punctuation, parentheses,
+  `javascript:` and `plainbrowser:` never linked, IP and `localhost` and port hosts as text, IDN
+  hosts shown in ASCII); the shown text is host plus 24 path characters; a tap opens a new tab
+  with no `Referer` and no opener and closes the sheet; an app link goes through the shared
+  link-opening entry point (asserted with a fake); Back returns to the page; reopening lands on
+  the comment; the long-press link menu; 3 links refused; a shortener host and a subdomain of a
+  blocked host refused.
 - **Server:** body limits and characters; links for a 6-day and a 7-day account; word filter after
   NFKC; duplicate; each limit at, over, and across the window; `host_busy` with 61 concurrent
   posts (60 pass); reply to a reply refused unless it names the top-level parent; reply on an
@@ -739,3 +764,9 @@ public build", next to Messages' own gates.
   text says people keep a shared comment's copy; VoiceOver focus returns to the invoking control,
   or the reply field after sign-in. No blocking finding is known to remain; these last fixes are
   narrowings and should be checked once by the build's Codex code review.
+- 2026-12-04, owner correction (not a review round): links in comments are tappable and open in a
+  new tab, following the app-links plan for installed apps, instead of plain text. Kept: no links
+  under 7 days; added a host filter (shorteners first), 2 links a comment, links shown as their
+  host and path, one shared link parser, no `Referer` or opener. Strings, signposts and tests
+  updated. No Codex round: it does not change the privacy design (a tap is an ordinary
+  navigation; Plain's server sees nothing).

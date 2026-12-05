@@ -260,7 +260,8 @@ func EmailCodeMessage(to, code, domain string) mail.Message {
 
 // emailCodeHTML is table-based and inline-styled for Apple Mail, Gmail and
 // Outlook; the <style> block only adds dark mode where the client reads it.
-// The serif is Apple's New York (ui-serif) with lining figures, Georgia elsewhere.
+// The serif is Apple's New York (ui-serif), Georgia elsewhere; the code's
+// fallbacks skip Georgia (old-style figures) for faces with lining digits.
 // Colors: paper #FFF6E6 and ink #0A2133 by day, the reverse by night; the
 // supporting ink is the ink at 72% (#4E5D68) and 76% (#C6C3BC).
 func emailCodeHTML(code, domain string) string {
@@ -282,7 +283,7 @@ func emailCodeHTML(code, domain string) string {
 		`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:420px">` +
 		mark +
 		`<tr><td class="pl-ink" style="font-family:ui-serif,'New York',Georgia,'Times New Roman',serif;font-size:22px;line-height:28px;color:#0A2133;padding:0 0 20px 0">Your Plain code</td></tr>` +
-		`<tr><td class="pl-ink" style="font-family:ui-serif,'New York',Georgia,'Times New Roman',serif;font-size:44px;line-height:52px;font-weight:bold;letter-spacing:8px;font-variant-numeric:lining-nums tabular-nums;color:#0A2133;padding:0 0 20px 0">` + code + `</td></tr>` +
+		`<tr><td class="pl-ink" style="font-family:ui-serif,'New York',Charter,'Bitstream Charter','Times New Roman',Times,serif;font-size:44px;line-height:52px;font-weight:bold;letter-spacing:8px;font-variant-numeric:lining-nums tabular-nums;font-feature-settings:'lnum' 1,'tnum' 1;color:#0A2133;padding:0 0 20px 0">` + code + `</td></tr>` +
 		`<tr><td class="pl-soft" style="font-family:-apple-system,'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#4E5D68;padding:0 0 8px 0">It expires in 10 minutes.</td></tr>` +
 		`<tr><td class="pl-soft" style="font-family:-apple-system,'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#4E5D68;padding:0 0 32px 0">If you didn&#8217;t ask for this, ignore this email.</td></tr>` +
 		`<tr><td class="pl-soft pl-rule" style="font-family:-apple-system,'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:#4E5D68;border-top:1px solid #E7DCCB;padding:16px 0 0 0">Plain &#183; plainbrowser.com</td></tr>` +

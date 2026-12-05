@@ -29,6 +29,8 @@ var getPNG []byte
 
 // markPNG is Plain's mark at 56 pt @2x, for the sign-in email's header
 // (auth §4A): served from the web host so the email loads nothing else.
+// To change the mark, replace mark@2x.png (112×112 PNG); nothing else
+// refers to its bytes.
 //
 //go:embed mark@2x.png
 var markPNG []byte

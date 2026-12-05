@@ -291,7 +291,7 @@ func TestSealRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(enc) != 32 || len(ct) != 256+16 {
+	if len(enc) != 32 || len(ct) != 512+16 {
 		t.Fatalf("enc %d ct %d", len(enc), len(ct))
 	}
 	p, err := OpenHPKE(hx(t, pk, "prekey_private"), HPKEInfo(h.RecipientAccount, h.RecipientDevice, h.PrekeyID), enc, ct)

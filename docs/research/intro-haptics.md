@@ -103,10 +103,12 @@ blur), the shaker and ride (constant eighths are the buzz), the Rhodes (held cho
 (above the actuator's band, §1.2), the ending's pickup (it lands too close to Let's Go's
 `success`). The Passport `stamp` is felt through the UI's own `tap`, not the companion.
 
-**Density and duty.** Per 8-bar pass (20 s): 32 bass notes (8 of them downbeats) and 20
-cross-stick taps (or the guitar's strums), merged to 44 touches: 2.2 a second, never more than
-0.95 s apart, never closer than 0.30 s. Measured from the goldens: the motor is on **about 10 %**
-of any 20 s (16 × 0.06 s + 16 × 0.04 s of tail, transients counted as 30 ms). The limits stay:
+**Density and duty.** Per 16-bar pass of the A/A′ score (40 s, `intro-live-music`): 55 bass
+notes (16 of them downbeats, the chord changes) and 38 cross-stick taps (or the guitar's strums
+where the brushes rest), merged to 38 to 44 touches in any 20 s: about 2 a second, never more than
+0.95 s apart, never closer than 0.28 s. The sparser bass line is filled by the cross-stick and
+the strums, so no extra accents were needed. Measured from the goldens: the motor is on **about
+10 %** of any 20 s (tails of 0.06 s and 0.04 s, transients counted as 30 ms). The limits stay:
 20 % of any 20 s and 60 ms spacing. The owner allowed up to about 35 % and 40 ms; the score does
 not need them, and every extra touch would have no note under it.
 
@@ -143,11 +145,37 @@ one pluck a bar, then nothing, after the HIG's "a haptic ... can become tiresome
 owner judged the fading feel as the music leaving, and the glyph turns it off for anyone who
 tires of it.
 
-One pattern covers 40 s (`introHapticsPatternLength`). Thirty seconds in
-(`introHapticsRefresh`), a fresh pattern from now replaces it, as any other decision does (§4.3):
-it starts a lead from now, carries the touches already handed over, and so keeps the spacing and
-the duty across the swap. A newer decision (a slide change, a figure) makes its own refresh; an
-older one's does nothing.
+One pattern covers 50 s (`introHapticsPatternLength`, more than the 40 s loop). A lead before each loop's first beat (at
+most 45 s, `introHapticsRefresh`), a fresh pattern from now replaces it, as any other decision
+does (§4.3): it starts a lead from now, carries the touches already handed over, and so keeps
+the spacing and the duty across the swap. A newer decision (a slide change, a figure) makes its
+own refresh; an older one's does nothing.
+
+### 2.3a Timing (owner, on the Duo, 2026-12-05: "not in time with the music")
+
+Each touch is scheduled at the host time its note leaves the speaker: beat 0's render host time,
+the beat on the tempo grid (`beat × 60 / bpm`, never summed intervals), and the route's output
+path (`outputLatency` plus one `ioBufferDuration`, read again on every route change: AirPods add
+150 to 250 ms), minus the Taptic Engine's own delay (`introHapticsTapticLatency`: 0, since Apple
+publishes no figure and Core Haptics schedules on its own clock; to be tuned on the Duo). Beat 0
+is re-read from the audio engine's clock after the first buffer and once a loop; a move over
+0.5 ms re-anchors every later touch (`reanchored`), and each loop's pattern is made fresh from
+that clock, so nothing drifts over the 8-bar loop or the 16-bar A/A′ form. Fades and the warm-up
+change levels only, never times. Debug builds take `-PlainIntroHapticsOffsetMs <n>` (for
+example −40, −20, 0, +20) to compare variants on the device, and `-PlainSoundtrackTrace` logs
+each touch's scheduled time against its sound's output time (intro-sound.md, "Device trace").
+
+### 2.3b Envelopes (owner, 2026-12-05: haptics follow the music's fades)
+
+The feel follows the sound's fades by intensity (Core Haptics' `HapticIntensityControl`, which
+scales every touch), on the same equal-power curves and lengths (intro-sound.md, "Fades"): in
+over 1.6 s at each start and return, out over 0.5 s when Plain resigns, 0.8 s when another app's
+audio begins, 0.3 s when a link takes over, the sound's 0.7 s on Skip, 1.2 s when the haptics
+glyph turns it off (and in over 1.6 s when it turns it back on). A new pattern carries the level
+as its curve; the one playing gets it scheduled. On a fade-out the last hits get softer and the
+engine stops only once the level is at zero. A call, headphones pulled or a page taking the
+session stay cuts, as the sound's do. The UI-haptic duck, a sheet and the keyboard stay an
+on-off mute.
 
 ### 2.4 Endings
 
@@ -612,10 +640,9 @@ itself.
    exactly, so the build keeps it, unmodified (a tint only). The fallback named in §6
    (`iphone.radiowaves.left.and.right` / `iphone.slash`) is restricted as well ("may only be used
    to refer to Apple's iPhone") and fits less exactly. An owner pick.
-2. **Bass pickups are shorter.** The bass line has 32 notes a loop, not the 24 estimated in §2.1.
-   Notes held a beat or more get the longer tail (0.06 s); the pickups between get 0.04 s.
-   Measured: 44 touches per 20 s (2.2 a second), about 10 % duty (it was under 18 % with the
-   earlier 0.12 s swells).
+2. **Bass pickups are shorter.** Notes held a beat or more get the longer tail (0.06 s); the
+   pickups between get 0.04 s. Measured on the 16-bar score: 38 to 44 touches per 20 s (about 2 a
+   second), about 10 % duty (it was under 18 % with the earlier 0.12 s swells).
 3. **No touch while a pluck still sounds.** The merge keeps the 60 ms rule and also drops a touch
    that would start inside the pluck before it, so two never stack into something stronger than
    either (the "softer than UI haptics" rule would otherwise depend on luck).

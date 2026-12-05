@@ -68,7 +68,9 @@ public struct MusicToggle: View {
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                         .foregroundStyle(ground == .sky ? Color.white : IntroStyle.text)
-                        .frame(width: 44, height: 44)
+                        // Matched gaps with its neighbors, never under a 44 pt target.
+                        .padding(.horizontal, IntroLayout.controlPadding)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(.rect)
                 }
                 .accessibilityIdentifier(Self.identifier)

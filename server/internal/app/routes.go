@@ -1,14 +1,12 @@
 package app
 
 import (
-	"bytes"
-	_ "embed"
-	"html/template"
+	"net"
 	"net/http"
-	"regexp"
 	"strings"
 
 	"plainbrowser.com/server/internal/httpx"
+	"plainbrowser.com/server/internal/web"
 )
 
 // routes builds the API mux. Every pattern names its method, so the log's
@@ -35,75 +33,40 @@ func (a *App) routes() http.Handler {
 	app("POST /v1/account/handle/check", au.HandleHandleCheck)
 	app("PUT /v1/account/handle", au.HandleHandleSet)
 	app("POST /v1/account/delete", au.HandleDelete)
+	app("POST /v1/invites/preview", au.HandleInvitePreview)
 	// Apple calls this one: no Plain-Client header.
 	mux.Handle("POST /v1/auth/apple/notifications", httpx.Handler(au.HandleAppleNotice))
-	if a.cfg.GetURL != "" {
-		mux.HandleFunc("GET /get", a.getPlain)
-		mux.HandleFunc("GET /get/plain.png", a.getImage)
-	}
-	return mux
+	a.Web = web.New(web.Config{Host: a.cfg.WebHost, Target: a.cfg.GetPlainURL, Auto: a.cfg.GetPlainAuto,
+		Scheme: a.cfg.AppScheme, RateKey: a.cfg.RateKey, Now: a.deps.Clock.Now, Log: a.deps.Log})
+	return a.byHost(mux, a.Web)
 }
 
-//go:embed static/plain.png
-var plainImage []byte
-
-// getPage is the body of GET /get. The share-design lane may refine the
-// copy and the image; the contract is here: Plain's own Open Graph tags,
-// so a link preview shows Plain and never the destination, and an
-// immediate script-free redirect.
-var getPage = template.Must(template.New("get").Parse(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>Plain</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="A fast, native web browser for iPhone.">
-<meta property="og:title" content="Plain">
-<meta property="og:description" content="A fast, native web browser for iPhone.">
-<meta property="og:type" content="website">
-<meta property="og:image" content="{{.Image}}">
-<meta name="twitter:card" content="summary">
-<meta name="referrer" content="no-referrer">
-<meta http-equiv="refresh" content="0; url={{.Target}}">
-</head>
-<body>
-<p><a href="{{.Target}}" rel="noreferrer">Get Plain</a></p>
-</body>
-</html>
-`))
-
-var plainHost = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:[0-9]{1,5})?$`)
-
-// getPlain is GET /get, served the same on every host of the service
-// (plainbrowser.com and the API host): a tiny page with Plain's Open Graph
-// tags and an immediate redirect to PLAIN_GET_URL (meta refresh 0 plus a
-// plain link). No cookie, no script, nothing read from the request but the
-// host for the image's absolute URL. The request log's one line (route,
-// status, duration) is the request count and the only trace.
-func (a *App) getPlain(w http.ResponseWriter, r *http.Request) {
-	image := "/get/plain.png"
-	if host := strings.ToLower(r.Host); plainHost.MatchString(host) {
-		image = "https://" + host + image
-	}
-	var buf bytes.Buffer
-	if err := getPage.Execute(&buf, struct{ Image, Target string }{image, a.cfg.GetURL}); err != nil {
-		httpx.WriteError(w, r, err)
-		return
-	}
-	h := w.Header()
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Cache-Control", "public, max-age=300")
-	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(buf.Bytes())
-}
-
-func (a *App) getImage(w http.ResponseWriter, _ *http.Request) {
-	h := w.Header()
-	h.Set("Content-Type", "image/png")
-	h.Set("Cache-Control", "public, max-age=86400")
-	h.Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write(plainImage)
+// byHost routes by exact Host (share-plain §4.1): the API host serves /v1
+// and no web route, the web host only the web routes, and any other Host
+// gets 421 with an empty body. With routing off (local runs) /v1 goes to
+// the API and everything else to the web routes.
+func (a *App) byHost(api, site http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !a.cfg.HostRouting {
+			if strings.HasPrefix(r.URL.Path, "/v1/") {
+				api.ServeHTTP(w, r)
+			} else {
+				site.ServeHTTP(w, r)
+			}
+			return
+		}
+		host := strings.ToLower(r.Host)
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		switch host {
+		case a.cfg.APIHost:
+			api.ServeHTTP(w, r)
+		case a.cfg.WebHost:
+			site.ServeHTTP(w, r)
+		default:
+			r.Pattern = "misdirected"
+			w.WriteHeader(http.StatusMisdirectedRequest)
+		}
+	})
 }

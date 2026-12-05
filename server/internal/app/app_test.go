@@ -241,82 +241,91 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-func TestGetPage(t *testing.T) {
+// G5: host routing. G8: the sentinel reaches no log line.
+func TestHostRouting(t *testing.T) {
 	var logs syncBuffer
 	cfg := testConfig(t)
-	cfg.GetURL = "https://beta.example.net/join/xyz123?a=1&b=2"
+	cfg.HostRouting, cfg.APIHost, cfg.WebHost = true, "api.plainbrowser.com", "plainbrowser.com"
+	cfg.GetPlainURL, cfg.GetPlainAuto, cfg.AppScheme = "https://testflight.apple.com/join/AbCd1234", true, "plainbrowser"
 	a := start(t, cfg, &logs)
-	req, _ := http.NewRequest("GET", "http://"+a.Addr()+"/get?src=SENTINEL55", nil)
-	req.Host = "plainbrowser.com"
-	req.Header.Set("Cookie", "id=SENTINEL55")
-	req.Header.Set("Referer", "https://SENTINEL55.example/")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	page := string(raw)
-	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "text/html; charset=utf-8" ||
-		resp.Header.Get("Cache-Control") != "public, max-age=300" || resp.Header.Get("Set-Cookie") != "" ||
-		resp.Header.Get("Location") != "" {
-		t.Fatalf("%d %v", resp.StatusCode, resp.Header)
-	}
-	// The redirect: a meta refresh 0 and a plain link, both to the target
-	// (HTML-escaped). No script.
-	target := "https://beta.example.net/join/xyz123?a=1&amp;b=2"
-	refresh := `<meta http-equiv="refresh" content="0; url=` + target + `">`
-	link := `<a href="` + target + `" rel="noreferrer">`
-	if !strings.Contains(page, refresh) || !strings.Contains(page, link) {
-		t.Fatalf("redirect missing:\n%s", page)
-	}
-	if strings.Contains(strings.ToLower(page), "<script") {
-		t.Fatal("the page has a script")
-	}
-	// Outside the redirect, no part of the target appears: a preview shows
-	// Plain's own tags only.
-	rest := strings.Replace(strings.Replace(page, refresh, "", 1), link, "", 1)
-	for _, part := range []string{"beta.example.net", "example.net", "join", "xyz123", "a=1"} {
-		if strings.Contains(rest, part) {
-			t.Fatalf("the page reveals %q outside the redirect:\n%s", part, rest)
+	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	call := func(host, method, path, body string) (int, string, http.Header) {
+		var rd io.Reader
+		if body != "" {
+			rd = strings.NewReader(body)
 		}
-	}
-	for _, want := range []string{`<meta property="og:title" content="Plain">`, `<meta property="og:description" content="`,
-		`<meta property="og:image" content="https://plainbrowser.com/get/plain.png">`, `<title>Plain</title>`} {
-		if !strings.Contains(page, want) {
-			t.Fatalf("missing %s", want)
-		}
-	}
-	if strings.Contains(page, "SENTINEL55") || strings.Contains(logs.String(), "SENTINEL55") ||
-		strings.Contains(logs.String(), "plainbrowser.com") || !strings.Contains(logs.String(), `"route":"/get"`) {
-		t.Fatalf("request data leaked: %s", logs.String())
-	}
-	// The same handler answers on the API host; a hostile Host header is
-	// not reflected.
-	for host, wantImage := range map[string]string{
-		"api.plainbrowser.com":   `content="https://api.plainbrowser.com/get/plain.png"`,
-		`evil.example"><script>`: `content="/get/plain.png"`,
-	} {
-		req, _ := http.NewRequest("GET", "http://"+a.Addr()+"/get", nil)
+		req, _ := http.NewRequest(method, "http://"+a.Addr()+path, rd)
 		req.Host = host
-		resp, err := http.DefaultClient.Do(req)
+		req.Header.Set("Referer", "https://SENTINEL88.example/")
+		req.Header.Set("Plain-Client", "ios/1/1")
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := c.Do(req)
 		if err != nil {
-			continue // the server may refuse a malformed Host outright
+			t.Fatal(err)
 		}
-		raw, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if resp.StatusCode == 200 && (!strings.Contains(string(raw), wantImage) || strings.Contains(string(raw), "<script")) {
-			t.Fatalf("host %q: %s", host, raw)
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b), resp.Header
+	}
+	// The apex serves the web routes.
+	if code, body, h := call("plainbrowser.com", "GET", "/get?x=SENTINEL88", ""); code != 200 || !strings.Contains(body, "og:title") || h.Get("Set-Cookie") != "" {
+		t.Fatalf("/get on the apex: %d", code)
+	}
+	if code, _, h := call("PlainBrowser.com:443", "GET", "/get/go", ""); code != 302 || h.Get("Location") != cfg.GetPlainURL {
+		t.Fatalf("/get/go: %d %q", code, h.Get("Location"))
+	}
+	if code, _, _ := call("plainbrowser.com", "GET", "/@SENTINEL88", ""); code != 200 {
+		t.Fatalf("/@handle: %d", code)
+	}
+	if code, _, _ := call("plainbrowser.com", "GET", "/join?c=SENTINEL88", ""); code != 200 {
+		t.Fatalf("/join: %d", code)
+	}
+	// /v1 on the apex: 404. Web routes on the API host: 404.
+	if code, _, _ := call("plainbrowser.com", "POST", "/v1/invites/preview", `{"code":"SENTINEL88XY"}`); code != 404 {
+		t.Fatalf("/v1 on the apex: %d", code)
+	}
+	for _, path := range []string{"/get", "/get/go", "/get.png", "/join", "/@ana"} {
+		if code, _, _ := call("api.plainbrowser.com", "GET", path, ""); code != 404 {
+			t.Fatalf("%s on the API host: %d", path, code)
 		}
 	}
-	// The image is served by the server.
-	code, body, h := get(t, http.DefaultClient, "http://"+a.Addr()+"/get/plain.png")
-	if code != 200 || h.Get("Content-Type") != "image/png" || !strings.HasPrefix(body, "\x89PNG") {
-		t.Fatalf("image: %d %s", code, h.Get("Content-Type"))
+	// The API host serves /v1: a preview of an unknown code is 404 not_found
+	// from the API, with the code only in the body.
+	if code, body, _ := call("api.plainbrowser.com", "POST", "/v1/invites/preview", `{"code":"SENT1NE188XY"}`); code != 404 || !strings.Contains(body, `"not_found"`) {
+		t.Fatalf("preview: %d %s", code, body)
 	}
-	// Without a configured URL the route does not exist.
-	b := start(t, testConfig(t), nil)
-	if code, _, _ := get(t, http.DefaultClient, "http://"+b.Addr()+"/get"); code != 404 {
-		t.Fatalf("unconfigured /get: %d", code)
+	// Any other Host: 421, empty body. Health answers on every host.
+	for _, host := range []string{"evil.example", "www.plainbrowser.com", "plainbrowser.com.evil.example", a.Addr()} {
+		if code, body, _ := call(host, "GET", "/get", ""); code != 421 || body != "" {
+			t.Fatalf("host %s: %d %q", host, code, body)
+		}
+	}
+	if code, body, _ := call("healthcheck.railway.app", "GET", "/healthz", ""); code != 200 || body != "ok" {
+		t.Fatalf("healthz: %d", code)
+	}
+	if code, _, _ := call("anything.example", "GET", "/readyz", ""); code != 200 {
+		t.Fatalf("readyz: %d", code)
+	}
+	out := logs.String()
+	for _, secret := range []string{"SENTINEL88", "SENT1NE188XY", "sentinel88", "testflight", "evil.example", "plainbrowser.com"} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("the log holds %q:\n%s", secret, out)
+		}
+	}
+	for _, route := range []string{`"route":"/get"`, `"route":"/get/go"`, `"route":"/@{handle}"`, `"route":"/join"`,
+		`"route":"/v1/invites/preview"`, `"route":"misdirected"`} {
+		if !strings.Contains(out, route) {
+			t.Fatalf("no log line for %s:\n%s", route, out)
+		}
+	}
+}
+
+// Without host routing (a local run) the web routes and /v1 share a host.
+func TestNoHostRouting(t *testing.T) {
+	a := start(t, testConfig(t), nil)
+	if code, body, _ := get(t, http.DefaultClient, "http://"+a.Addr()+"/get"); code != 200 || !strings.Contains(body, "Plain isn't available yet.") {
+		t.Fatalf("%d %s", code, body)
 	}
 }

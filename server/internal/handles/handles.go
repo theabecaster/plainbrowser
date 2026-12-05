@@ -125,3 +125,29 @@ func plainMap(h string) string {
 	}
 	return sb.String()
 }
+
+// Shape lowercases ASCII letters and applies rules 1 to 3 only (length,
+// characters, dots). The web's /@handle page uses it: the page never looks
+// a handle up, so it must not say which handles are reserved or taken.
+func Shape(input string) (string, bool) {
+	b := []byte(input)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	h := string(b)
+	if len(h) < 3 || len(h) > 20 {
+		return "", false
+	}
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_') {
+			return "", false
+		}
+	}
+	if h[0] == '.' || h[0] == '_' || h[len(h)-1] == '.' || strings.Contains(h, "..") {
+		return "", false
+	}
+	return h, true
+}

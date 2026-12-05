@@ -3,12 +3,14 @@ package auth
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
 )
 
@@ -229,4 +231,57 @@ func (s *Service) inviteFailed(ctx context.Context, addrKey []byte, sub string) 
 	}
 	s.fail(ctx, limInviteAddr, addrKey)
 	s.fail(ctx, limInviteDay, serviceKey)
+}
+
+// HandleInvitePreview is POST /v1/invites/preview (wire §11, share-plain
+// §6): the code travels in the body, so no invite code is ever in a
+// request line. No session. It counts against the same per-address redeem
+// attempt limits as a failed redemption, so it is no cheaper oracle than
+// redeeming.
+func (s *Service) HandleInvitePreview(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := body(w, r, &req); err != nil {
+		return err
+	}
+	if len(req.Code) > 64 {
+		return errBadRequest
+	}
+	addr := s.addrKey(r)
+	if err := s.inviteAttempt(ctx, addr, ""); err != nil {
+		return err
+	}
+	s.inviteFailed(ctx, addr, "")
+	normal, ok := NormalizeInvite(req.Code)
+	if !ok {
+		return httpx.ErrNotFound
+	}
+	now := s.now()
+	var expires time.Time
+	var used, revoked *time.Time
+	var handle *string
+	var blocked *bool
+	err := s.Pool.QueryRow(ctx, `SELECT i.expires_at, i.used_at, i.revoked_at, a.handle, a.invite_hold OR a.banned_at IS NOT NULL
+		FROM invites i LEFT JOIN accounts a ON a.id = i.inviter WHERE i.code_hash = $1`, InviteHash(normal)).Scan(&expires, &used, &revoked, &handle, &blocked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	state := "valid"
+	switch {
+	case used != nil:
+		state = "used"
+	case revoked != nil || !expires.After(now) || (blocked != nil && *blocked):
+		state = "expired"
+	}
+	out := map[string]any{"state": state}
+	if state == "valid" && handle != nil {
+		out["inviter_handle"] = *handle
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
 }

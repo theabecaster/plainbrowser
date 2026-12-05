@@ -50,9 +50,19 @@ type Config struct {
 	AppleTeamID string
 	AppleKeyID  string
 	AppleKeyPEM string
-	// GetURL is where GET /get redirects: the public beta link today, the
-	// App Store later. Empty: /get answers 404.
-	GetURL string
+	// HostRouting routes by exact Host (share-plain §4.1): APIHost serves
+	// /v1, WebHost the web routes, any other Host gets 421. Off (local
+	// runs), every route answers on every host.
+	HostRouting bool
+	APIHost     string
+	WebHost     string
+	// GetPlainURL is GET_PLAIN_URL, validated by the web package: an
+	// invalid value never stops the service.
+	GetPlainURL string
+	// GetPlainAuto is GET_PLAIN_AUTO: /get moves on at once.
+	GetPlainAuto bool
+	// AppScheme is the environment's app URL scheme.
+	AppScheme string
 	// DBVolumeBytes is PLAIN_DB_VOLUME_BYTES for the disk check (operations 9.2).
 	DBVolumeBytes int64
 }
@@ -134,14 +144,19 @@ func Load(get Getenv) (Config, error) {
 	if n := btoi(c.AppleTeamID != "") + btoi(c.AppleKeyID != "") + btoi(c.AppleKeyPEM != ""); n != 0 && n != 3 {
 		errs = append(errs, "PLAIN_APPLE_TEAM_ID, PLAIN_APPLE_KEY_ID and PLAIN_APPLE_PRIVATE_KEY go together")
 	}
-	if v := get("PLAIN_GET_URL"); v != "" {
-		u, err := url.Parse(v)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
-			errs = append(errs, "PLAIN_GET_URL must be an https URL")
-		} else {
-			c.GetURL = u.String()
-		}
+	apiHost, webHost, scheme := "api.dev.plainbrowser.com", "dev.plainbrowser.com", "plainbrowser.dev"
+	if c.Env == "prod" {
+		apiHost, webHost, scheme = "api.plainbrowser.com", "plainbrowser.com", "plainbrowser"
 	}
+	c.APIHost = strings.ToLower(def(get("PLAIN_API_HOST"), apiHost))
+	c.WebHost = strings.ToLower(def(get("PLAIN_WEB_HOST"), webHost))
+	c.AppScheme = def(get("PLAIN_APP_SCHEME"), scheme)
+	c.HostRouting = get("PLAIN_HOST_ROUTING") != "0"
+	if c.APIHost == c.WebHost {
+		errs = append(errs, "PLAIN_API_HOST and PLAIN_WEB_HOST must differ")
+	}
+	c.GetPlainURL = get("GET_PLAIN_URL")
+	c.GetPlainAuto = get("GET_PLAIN_AUTO") != "0"
 	key, err := decodeKey(get("PLAIN_RATE_KEY"))
 	if err != nil {
 		errs = append(errs, "PLAIN_RATE_KEY must be base64url of at least 32 bytes")

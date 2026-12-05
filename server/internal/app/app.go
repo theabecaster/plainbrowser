@@ -26,6 +26,7 @@ import (
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/jobs"
 	"plainbrowser.com/server/internal/ratelimit"
+	"plainbrowser.com/server/internal/web"
 	"plainbrowser.com/server/internal/webauthn"
 )
 
@@ -55,6 +56,7 @@ type App struct {
 	Pool   *pgxpool.Pool
 	Health *health.Health
 	Stats  *httpx.Stats
+	Web    *web.Site
 	Auth   *auth.Service
 	Jobs   *jobs.Runner
 

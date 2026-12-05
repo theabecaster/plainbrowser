@@ -41,7 +41,7 @@ func TestLoadRefusals(t *testing.T) {
 		"PLAIN_DB_MAX_CONNS":     {"PLAIN_DB_MAX_CONNS": "1"},
 		"PLAIN_SHUTDOWN_GRACE_S": {"PLAIN_SHUTDOWN_GRACE_S": "-1"},
 		"PLAIN_DB_VOLUME_BYTES":  {"PLAIN_DB_VOLUME_BYTES": "big"},
-		"PLAIN_GET_URL":          {"PLAIN_GET_URL": "http://example.com/x"},
+		"PLAIN_API_HOST":         {"PLAIN_API_HOST": "x.example", "PLAIN_WEB_HOST": "X.example"},
 		"PLAIN_TOMBSTONE_KEY":    {"PLAIN_TOMBSTONE_KEY": ""},
 		"PLAIN_PASSKEY_ORIGIN":   {"PLAIN_PASSKEY_ORIGIN": "https://plainbrowser.com/"},
 		"PLAIN_APPLE_TEAM_ID":    {"PLAIN_APPLE_TEAM_ID": "T"},
@@ -82,5 +82,28 @@ func TestEnvironmentIdentifiers(t *testing.T) {
 	if prod.PasskeyRPID != "plainbrowser.com" || prod.PasskeyOrigin != "https://plainbrowser.com" ||
 		prod.AppleAudiences[0] != "dev.abrahamgonzalez.plainbrowser" {
 		t.Fatalf("prod: %+v", prod)
+	}
+}
+
+func TestWebSettings(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+	c, err := Load(env(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.HostRouting || c.APIHost != "api.dev.plainbrowser.com" || c.WebHost != "dev.plainbrowser.com" ||
+		c.AppScheme != "plainbrowser.dev" || !c.GetPlainAuto || c.GetPlainURL != "" {
+		t.Fatalf("%+v", c)
+	}
+	base["PLAIN_ENV"], base["PLAIN_HOST_ROUTING"], base["GET_PLAIN_AUTO"] = "prod", "0", "0"
+	// A bad link value must never stop the service: Load accepts it.
+	base["GET_PLAIN_URL"] = "http://evil.example/"
+	c, err = Load(env(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.HostRouting || c.APIHost != "api.plainbrowser.com" || c.WebHost != "plainbrowser.com" ||
+		c.AppScheme != "plainbrowser" || c.GetPlainAuto || c.GetPlainURL != "http://evil.example/" {
+		t.Fatalf("%+v", c)
 	}
 }

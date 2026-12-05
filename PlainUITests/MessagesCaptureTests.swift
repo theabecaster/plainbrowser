@@ -90,7 +90,10 @@ final class MessagesCaptureTests: XCTestCase {
         pause(1)
         shot("group-info-medium")
         // On a short screen the members are under the medium sheet's fold.
-        if !app.buttons["chat.info.add"].firstMatch.isHittable { app.swipeUp() }
+        for _ in 0..<3 where !app.buttons["chat.info.add"].firstMatch.exists {
+            app.swipeUp()
+            pause(0.6)
+        }
         XCTAssertTrue(app.buttons["chat.info.add"].firstMatch.waitForExistence(timeout: 8), "the admin can add people")
         pause(1)
         shot("group-info")

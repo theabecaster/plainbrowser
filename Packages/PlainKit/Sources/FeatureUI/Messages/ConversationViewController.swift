@@ -675,8 +675,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
               view.window != nil else { return nil }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
-        parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: view.layer.cornerRadius)
-        return UITargetedPreview(view: view, parameters: parameters)
+        // The row lifts, cut to the bubble's shape: the text and the quote are the row's own
+        // views over the bubble, so the bubble's view alone would lift empty.
+        let frame = view.convert(view.bounds, to: cell.contentView)
+        parameters.visiblePath = UIBezierPath(roundedRect: frame, cornerRadius: view.layer.cornerRadius)
+        return UITargetedPreview(view: cell.contentView, parameters: parameters)
     }
 
     // MARK: Taps and swipes

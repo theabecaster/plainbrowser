@@ -417,6 +417,16 @@ public struct ControlRules: Sendable, Equatable {
     /// Zoom acts on the page, which is hidden under the reader.
     public var zoom: Bool { isPageShowing && !state.isReaderOpen }
 
+    /// The page sheet's Site Comments row (docs/research/site-comments.md, section 8): a regular
+    /// tab whose page is loaded, or whose Reader is open, and whose address has a thread
+    /// (`CommentHost.key`). Hidden in private tabs, on the start screen, while loading, and on
+    /// failed and crashed pages. The key is passed in: it is worked out when the sheet opens,
+    /// never with the chrome's state on navigation.
+    public func siteComments(hostKey: String?) -> Bool {
+        guard hostKey != nil, state.hasPage, !state.isPrivate else { return false }
+        return state.condition == .loaded || state.isReaderOpen
+    }
+
     /// Stays on a failed page: a remembered Desktop Site choice can be why it failed.
     public var desktopSite: Bool {
         guard state.hasPage, state.isWebPage, !state.isReaderOpen else { return false }

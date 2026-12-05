@@ -1,6 +1,6 @@
 # Sharing Plain with friends who don't have it
 
-Status: research and plan, draft 2 (2026-12-04), branch `msg-phone`. Docs only: no app or
+Status: research and plan, draft 3 (2026-12-04), branch `msg-phone`. Docs only: no app or
 server code. The lead updates the specs after the owner sees this.
 
 Owner, 2026-12-04: "keep the account creation simple, just add a new [way] that is elegant and
@@ -38,7 +38,7 @@ used in section 1.
 - **Through an install,** nothing survives automatically. Without SDKs, the honest way back is
   the link itself. The invite page says, in one line, to come back after installing and tap
   **Open in Plain** (`plainbrowser://join#<code>`). Plain keeps that code until it is used or
-  dead. After sign-up, Messages opens on a conversation with whoever invited them.
+  dead. After sign-up, Messages opens a message to whoever invited them, ready to type.
 
 ## 1. Prior art and research
 
@@ -110,7 +110,8 @@ sheet is open, the app reads again at `next_at`.
 | Minting | Disabled, VoiceOver "Creating invite" | after 1 s, "Creating invite…" in the footer |
 
 An unshared code (section 3) counts toward `left` on the server. Locally it means the next tap
-shares it again instead of minting, so the value shows the server's count unchanged.
+shares it again instead of minting. So while one exists and is `valid`, the control is enabled in
+every state except `hold`, whatever `allowed` says, and its value reads "1 ready".
 
 ## 3. What is shared, and the mint
 
@@ -131,20 +132,26 @@ shares it again instead of minting, so the value shows the server's count unchan
 
 **The mint, exactly:**
 
-1. **One at a time.** The control is disabled from the tap until the share sheet closes or the
-   mint fails.
+1. **One at a time, bound to its owner.** The control is disabled from the tap until the share
+   sheet closes or the mint fails. Every attempt carries the signed-in account id and a random
+   attempt id. A result whose account is no longer the signed-in one, or whose attempt is not
+   the current one, is dropped without touching storage.
 2. **Reuse first.** The app keeps at most one **unshared code** (id, code, expiry) in the
    Keychain, this device only (the allowlisted Keychain file, plan §8). If one exists, still
    unexpired, and `GET /v1/invites` lists its id as `valid`, the tap shares it without a mint.
-3. **Otherwise mint** with `POST /v1/invites` and an idempotency key (wire §3, `idem`). The key
-   is stored with the request before it is sent and kept until an answer arrives. A retry after
-   a lost answer sends the same key and gets the same code back. So a lost response never uses
-   a second slot. The answer is stored as the unshared code before the sheet opens.
-4. **Bounded.** No answer within 10 s: the attempt ends with "Messages can't be reached right
-   now." The key is kept, and the next tap retries with it.
+3. **Otherwise mint** with `POST /v1/invites` and an idempotency key (wire §3, `idem`), kept in
+   memory for this attempt only. A network failure retries once at once with the same key, which
+   returns the same code if the first request committed. The answer is stored as the unshared
+   code before the sheet opens. The replay record on the server holds the code's response for
+   wire §3's 24 hours, the same as any idempotent answer.
+4. **Bounded.** No answer within 10 s, retry included: the attempt ends with "Messages can't be
+   reached right now." and the key is dropped. Accepted limit: if that attempt had committed, one
+   code nobody received holds a slot until it expires (7 days at most). No longer-lived key is
+   kept to avoid it, since it would outlive the server's 24-hour replay window anyway.
 5. **Context.** If the sheet or picker that started it has closed, or the app left the
    foreground, the answer is stored and no share sheet appears. The next tap shares it (step 2).
-6. **After the sheet.** `completed == true`: the unshared code is cleared. The app cannot know
+6. **After the sheet.** `completed == true`: the unshared code is cleared, but only if it is still
+   the code (by id) that this sheet shared. The app cannot know
    who got it and does not ask. `completed == false`: the code stays unshared, so cancelling
    costs nothing. No delete is sent, so the weekly limit stays exactly moderation's.
 7. **Sign-out and Delete Account** clear the unshared code and the key with the other Messages
@@ -156,7 +163,8 @@ shares it again instead of minting, so the value shows the server's count unchan
 
 - `plainbrowser.com` (the apex) points at the same Railway Go service as `api.plainbrowser.com`.
   It is DNS-only at Cloudflare like `api.`, because Cloudflare's proxy has a 100 s idle limit and
-  buffering. The service routes by exact `Host`. `api.plainbrowser.com` serves `/v1/…` only. The
+  buffering. The service routes by exact `Host`. `api.plainbrowser.com` serves `/v1/…` and the
+  moderation review routes `/ops/…` (auth §5.6, moderation §6, unchanged), and no web route. The
   apex serves only the web routes: `/get`, `/get/go`, `/get.png`, `/join`, `/@<handle>`,
   `/.well-known/apple-app-site-association` (auth §3) and `/support` (moderation §11). Any other
   `Host` gets `421` with an empty body.
@@ -213,8 +221,8 @@ which mode ships, and the doc does not promise one tap before P1 passes.
 - Headers: `Cache-Control: public, max-age=300` (safe, since the page holds no target).
 
 **`GET /get/go`, `HEAD /get/go`.** `302`, `Location: <target>`, `Cache-Control: no-store`, no
-body. With no valid target, it gives `302` to `/get`, whose page says "Plain isn't available
-yet." and has no link, so there is no loop.
+body. With no valid target it answers `200` itself with the "Plain isn't available yet." page,
+`no-store`, never a redirect, so a cached `/get` cannot loop.
 
 **`GET /get.png`.** A 1200×630 PNG: the paper ground with the app icon and "Plain" in the intro's
 New York face. It is made by hand once from `Brand/`, embedded with `//go:embed`, and served with
@@ -230,7 +238,10 @@ server, Railway's edge, Cloudflare and every log see only `/join`.
   and tap Open in Plain.", and **Open in Plain**, all full width.
 - **Open in Plain** is built by one inline script (allowed by its CSP hash). It reads
   `location.hash`, normalises it by auth §6.3's rules and, only if it passes, sets the href to
-  `plainbrowser://join#<code>`. A bad or missing fragment leaves the button out and replaces the
+  `<scheme>://join#<code>`. `<scheme>` is the environment's app scheme, a server config value
+  that is a constant in the page: `plainbrowser` in `prod`, and Plain Dev's own
+  `plainbrowser$(PLAIN_BUNDLE_SUFFIX)` scheme (`Plain/Info.plist`) in `dev`. So a dev link never
+  opens the TestFlight app. A bad or missing fragment leaves the button out and replaces the
   line with "This invite link is incomplete." The script does nothing else and makes no
   request.
 - No meta refresh: the person must choose. `Cache-Control: public, max-age=300` (it is the same
@@ -240,7 +251,7 @@ server, Railway's edge, Cloudflare and every log see only `/join`.
 segment must pass auth §6.4 rules 1 to 3 after lowercasing, or the route gives `404`. It is
 rendered as text through `html/template`. Tags as `/get` with `og:description` "An invite to
 Messages." The same three-part body uses "@ana" in place of "You're invited to Plain." The script
-builds `plainbrowser://add/<handle>#k=<fp>`, carrying the `k` fragment only if it is 22 base64url
+builds `<scheme>://add/<handle>#k=<fp>`, carrying the `k` fragment only if it is 22 base64url
 characters (protocol §13's 16 bytes), so key pinning survives the browser-to-app handoff. With no
 valid `k`, the link carries none, and the app pins on first use (protocol §5) as for a handle
 search. The server never looks the handle up, so the page is the same for taken and free handles
@@ -286,18 +297,19 @@ HTTP logs can hold one.
 | 2 | Ben taps it, without Plain. Safari shows `/join`: "You're invited to Plain.", Get Plain, "Then come back here and tap Open in Plain.", Open in Plain |
 | 3 | Get Plain, then `/get/go`, then TestFlight: install TestFlight, then Plain (Apple's own two steps). Nothing passes through the install |
 | 4a | Ben comes back to the invite (the thread or the Safari tab) and taps Open in Plain. `plainbrowser://join#<code>` opens Plain, which stores the **pending invite** (below) and calls the invite preview once (wire §11). `valid`: the intro's Messages step (or, after the intro, the Passport screen the chip opens) shows "@ana invited you." in place of "For friends who use Plain." `used` or `expired`: it shows "This invite was already used." or "This invite has expired." (placement §5's wording), and the pending invite is deleted. Preview unreachable: the normal line, and the code is still tried at sign-up |
-| 4b | Ben opened Plain from the home screen instead. The intro runs unchanged. Whenever Messages needs an invite (auth §6.3, `invite_required`), the field's placeholder reads "Invite link or code". Its system **Paste** control (`UIPasteControl`, no prompt) accepts the whole link or the code, and the app extracts the code from a link's fragment |
+| 4b | Ben opened Plain from the home screen instead. The intro runs unchanged. Whenever Messages needs an invite (auth §6.3, `invite_required`), the field's placeholder reads "Invite link or code". Its system **Paste** control (`UIPasteControl`, no prompt) accepts the whole link or the code. From a link, the app takes the code from the fragment only if the host is this build's own web host (`plainbrowser.com`, or `dev.plainbrowser.com` in Plain Dev) or the scheme is this build's. Anything else is refused with no request |
 | 5 | Continue with Apple or Use a Passkey. The pending code goes with the sign-up (Apple: `POST /auth/signup` with the ticket; passkey: `register/begin`'s `invite_code`). The tap is the consent auth §6.3 asks for |
-| 6 | Handle, print, enrollment. Then Done lands in Messages on a conversation with Ana: empty, the composer ready, the keyboard down |
+| 6 | Handle, print, enrollment. Then Done lands in Messages on a new-message composer addressed to @ana: empty, the keyboard down. Nothing reaches the server until Ben sends |
 
 **Landing in the inviter's conversation.** Only the `SignedIn` answer of the call that created
 the account (`created: true`) carries `"inviter": {"account_id", "handle"}`. It is null for an
 owner-minted code, with the gate off, or when the inviter is gone. The app keeps it in memory
-until Done. Then it opens the DM with that account, opening the existing DM with Ana if there is one, else creating one under wire §5's ordinary DM rules,
-so there is never a second. It pins Ana's key on first use (protocol
-§5). If the answer was lost, or the DM can't be created (inviter deleted meanwhile, offline,
-blocked), Done ends in the Messages list instead, with no message. It happens once by
-construction: no later response carries `inviter`.
+until Done. Then it opens a local composer addressed to that account, exactly what picking @ana
+in the new-message picker does. The DM is created, under wire §5's ordinary rules, only when Ben
+sends, and only then does `accepted(Ben, Ana)` exist (wire §8). If he leaves without sending,
+nothing was made. If the answer was lost, or the account is gone by Done (`GET
+/v1/accounts/{id}/devices` says `deleted` or 404), Done ends in the Messages list instead, with
+no message. It happens once by construction: no later response carries `inviter`.
 
 **No new trust.** Redemption grants nothing in messaging. A forwarded or intercepted link
 (auth §3 accepts that a `plainbrowser://` handler can be hijacked) gets a sign-up and nothing
@@ -310,16 +322,22 @@ unlocked, through the allowlisted Keychain file. It is not in a backup and not i
 The item holds the code, a random generation id and the arrival time.
 
 - A newer link replaces it with a new generation.
-- Sign-up reads the item and remembers its generation. On success, or on a terminal refusal
-  (`invite_invalid`), it deletes the item only if the generation is unchanged, so a newer link
-  that arrived meanwhile is kept.
-- It is also deleted on a successful sign-in to an existing account, on Sign Out, when the
-  preview answers `used` or `expired`, and 7 days after arrival. That last one is an upper
+- **Every asynchronous result is bound to its generation.** A preview answer, a sign-up answer
+  and the expiry check each carry the generation they read. They draw on screen, or delete the
+  item, only if the item still holds that generation, compared and deleted in one Keychain
+  operation under the allowlisted file's lock. So an old answer never deletes or relabels a
+  newer invite.
+- Deleted when sign-up with it succeeds, on a successful sign-in to an existing account, on Sign
+  Out, when the preview answers `used` or `expired`, and 7 days after arrival.
+- **Not** deleted on `invite_invalid` at sign-up. Auth §6.3 gives that code for passing states
+  too (a reservation held by another challenge, an inviter's hold), so the code stays and the
+  field shows auth §10's line. The user can try again or paste another.
+- The 7 days after arrival are an upper
   bound, since a code lives 7 days from minting (moderation §8). The server refuses an expired
   code anyway.
 - It leaves the device only in the preview call and the sign-up call.
-- Plain Dev and Plain are separate apps with separate Keychain groups, so dev and prod codes
-  never mix.
+- Plain Dev and Plain are separate apps with separate Keychain groups and schemes, and each
+  environment's pages emit its own scheme (4.3), so dev and prod codes never mix.
 
 **What does not survive, honestly:** if Ben never comes back to the link and never pastes it, he
 cannot join during the alpha. Nothing guesses.
@@ -330,7 +348,7 @@ cannot join during the alpha. Nothing guesses.
 |---|---|
 | Plan `messages.md` | §4 Discovery: add Settings → About → Share Plain (`/get`) and Messages' Invite a Friend (alpha). §7 Finding friends: Invite a Friend in the alpha, Share My Link after. §9: the web routes set no cookies, and an invite code never reaches the server outside the sign-up and preview calls |
 | Placement `messages-placement.md` | §5: Invite a Friend (sheet and picker, states), the Keychain pending invite (replaces "kept in memory" for invites), the early used or expired lines, landing in the inviter's conversation, the invite field's paste. §9: the string and motion rows of section 7. §10: "no share prompts" |
-| Auth `messages-auth.md` | §3: the apex serves the web routes and `api.` serves `/v1` only; the invite link is `https://plainbrowser.com/join#<code>` and `plainbrowser://join#<code>` (was `/join/<code>`). §6.3: the field accepts the link or the code. §9.1: `inviter` in the creating `SignedIn` only |
+| Auth `messages-auth.md` | §3: the apex serves the web routes, and `api.` serves `/v1` and `/ops` only; pages emit the environment's scheme; the invite link is `https://plainbrowser.com/join#<code>` and `plainbrowser://join#<code>` (was `/join/<code>`). §6.3: the field accepts the link or the code. §9.1: `inviter` in the creating `SignedIn` only |
 | Wire `messages-api.md` | §11: the `url` uses the fragment form; `GET /v1/invites` adds `mint` (section 2 here). `POST /v1/invites` is already `idem`; confirm a replay answers the same code |
 | Moderation `messages-moderation.md` | §8: revoked codes count toward "3 minted in any 7 days" (state it). §11: `/support` is on the apex |
 | Operations `messages-operations.md` | §9.2: `plain-server status` shows `get_url`. §11: `GET_PLAIN_URL`, `GET_PLAIN_AUTO`, and the web routes' per-process bucket |
@@ -415,9 +433,11 @@ the step drawn), `inviteLanding` (Done to the inviter's conversation drawn).
 - A1 (`swift test`) `sharePlainURL` per build host. The activity item source returns the URL and
   metadata, and the HTTP seam records no request.
 - A2 Pending invite: stored on a valid scheme, ignored on an invalid one, replaced by a newer
-  link, deleted on use, on `invite_invalid`, on `used` or `expired` from the preview, on sign-in
-  and Sign Out, at 7 days (injected clock). A sign-up started with generation 1 while
-  generation 2 arrives deletes nothing. The item survives a relaunch.
+  link, deleted on use, on `used` or `expired` from the preview, on sign-in and Sign Out, at 7 days
+  (injected clock), and kept on `invite_invalid`. A sign-up or preview started with generation 1
+  while generation 2 arrives deletes and draws nothing. A mint answer arriving after Sign Out, or
+  for another attempt, touches no storage. A Plain Dev build refuses a pasted prod link. The
+  item survives a relaunch.
 - A3 Mint (scripted server): a disabled control during the mint; a replay after a dropped answer
   uses the same key; a 10 s timeout shows the line and keeps the key; closing the sheet mid-mint
   presents nothing and the next tap shares the stored code; a cancelled share keeps the code
@@ -426,7 +446,8 @@ the step drawn), `inviteLanding` (Done to the inviter's conversation drawn).
   six states of section 2 render in the sheet and the picker, and the picker shows the action
   only after a successful search with no match.
 - A5 (UI) Scheme with the intro up: "@ana invited you."; with a `used` preview, the used line;
-  sign-up sends the code; Done lands in Ana's conversation. With `SignedIn` lost, the list.
+  sign-up sends the code; Done lands in a composer to @ana and no DM exists until Send. With
+  `SignedIn` lost, the list.
 - A6 Paste in the invite field: a full link, a code with dashes, and junk (refused with no
   request).
 - Matrix: `matrix.sh --quick` on About (`se`, `17`, `duo-inner`, `ipad-mini`) and on the Add a
@@ -449,8 +470,8 @@ the step drawn), `inviteLanding` (Done to the inviter's conversation drawn).
 | Mint `invite_limit` (raced past the cached value) | The control re-reads `GET /v1/invites` and shows its state |
 | Stored unshared code no longer `valid` (used by someone it reached, expired, revoked) | Dropped, and the tap mints |
 | `plainbrowser://join` with a malformed fragment | Ignored. Nothing is stored, and Plain opens normally |
-| Preview fails | The normal line. The code is tried at sign-up, where `invite_invalid` says "That invite code doesn't work." (auth §10) and deletes it |
-| Inviter deleted, before or after redemption | Redemption refuses (auth §6.3), or `inviter` is null, or DM creation fails: the list |
+| Preview fails | The normal line. The code is tried at sign-up, where `invite_invalid` says "That invite code doesn't work." (auth §10). The code is kept (section 5) |
+| Inviter deleted, before or after redemption | Redemption refuses (auth §6.3), or `inviter` is null, or the account is gone by Done: the list |
 | `/get` target unset or invalid | Section 4.3 |
 
 ## 10. Privacy and policy
@@ -495,3 +516,13 @@ None. Two choices are made here that the owner may revisit cheaply:
   - UX: the one-line return instruction on `/join`, paste of a whole link, early used or expired
     lines, a "Creating invite…" state, picker and disabled-state rules, and an invite-specific
     card line.
+- Codex round 2, 2026-12-04: 8 blocking, 1 polish. All taken in draft 3:
+  - Landing opens a local composer, and no DM or acceptance exists until Ben sends.
+  - Mint idempotency is per attempt (one retry, 10 s), with the one-lost-code limit stated.
+  - A valid unshared code stays shareable when `allowed` is false.
+  - Every pending-invite and mint result is bound to its generation, account and attempt.
+  - `invite_invalid` no longer deletes the pending code.
+  - Each environment's pages emit its own app scheme, and pasted links are checked against the
+    build.
+  - `/ops` stays on the API host.
+  - `/get/go` with no target answers the unavailable page itself.

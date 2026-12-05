@@ -55,8 +55,8 @@ public nonisolated struct AboutInfo: Sendable {
         )
     }
 
-    /// Notices that must ship with what Plain bundles: the intro music's soundfont (MIT) asks
-    /// for its acknowledgements with every derivative, and the rendered clips are one.
+    /// Credits for what Plain bundles: the intro music's sample libraries (CC0, and one CC BY),
+    /// its room, and GuitarSet (CC BY 4.0), whose measurements time the guitar.
     static var credits: [Document] {
         [Document(title: "Intro Music", source: .introMusic)]
     }

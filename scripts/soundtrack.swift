@@ -1,21 +1,27 @@
 // soundtrack.swift: composes, renders and checks Plain's intro soundtrack.
 // See docs/research/intro-sound.md. Run through the wrappers:
 //
-//   scripts/make-soundtrack.sh --soundfont /path/to/MuseScore_General.sf3 [--audition DIR]
+//   scripts/soundtrack-samples.sh DIR      (fetches the sample libraries, builds sfizz)
+//   scripts/make-soundtrack.sh --samples DIR [--audition DIR]
 //   scripts/check-soundtrack.sh
 //
-// render: writes MIDI from the score below (seeded, so the same every run), renders each stem
-//   and one-shot with FluidSynth, polishes with Apple's EQ and reverb offline, cuts the loop on
-//   exact samples, sets levels from measured loudness, encodes AAC into the Soundtrack module's
-//   resources and writes score.json (the manifest the engine reads, and every note for other
-//   consumers such as haptics). Then it runs the check.
+// render: plays the score below as a quartet would (seeded, so the same every run): places
+//   every note by the pattern's measured timing, each player's lag and a slow drift; picks the
+//   recording for every note from multisampled instruments; renders each stem and one-shot
+//   with sfizz; adds EQ, one real room (an impulse response, convolved with vDSP), gentle glue
+//   (Apple's dynamics processor) and a little saturation; cuts the loop on exact samples, sets
+//   levels from measured loudness, encodes AAC into the Soundtrack module's resources and
+//   writes score.json (the manifest the engine reads, and every note for other consumers such
+//   as haptics). Then it runs the check.
 // check: decodes the shipped files and fails on a wrong length, clipping, a click at a loop
 //   seam, a scene outside the loudness window, a true peak over the limit or a size over budget.
-//   It needs no soundfont.
+//   It needs no samples.
 //
-// FluidSynth and the soundfont are render tools only. Neither ships; the soundfont is never
-// committed. Temporary MIDI and WAV files live in a temp folder that is removed at the end.
+// sfizz and the sample libraries are render tools only. None ships and none is committed.
+// Temporary SFZ, MIDI and WAV files live in a temp folder that is removed at the end.
 
+import Accelerate
+import AudioToolbox
 import AVFAudio
 import Foundation
 
@@ -23,10 +29,11 @@ import Foundation
 
 let sampleRate = 48_000.0
 let bpm = 96.0
-/// 30 000 samples and 625 ms: every bar line is a whole sample, millisecond and FluidSynth block.
+/// 30 000 samples and 625 ms: every bar line is a whole sample and a whole millisecond.
 let beatFrames = Int(sampleRate * 60 / bpm)
 let beatsPerBar = 4
-let loopBars = 8
+/// The form twice (A A'): 40 s, so a slide that is held hears the loop half as often.
+let loopBars = 16
 let loopBeats = loopBars * beatsPerBar
 let loopFrames = loopBeats * beatFrames
 let eighthFrames = beatFrames / 2
@@ -45,10 +52,12 @@ let sceneWindow = -22.0 ... -18.0
 /// Sparse scenes are raised to at least this.
 let sceneFloorLUFS = -21.0
 let truePeakLimitDB = -1.0
-let sizeBudgetBytes = 2_000_000
+let sizeBudgetBytes = 3_500_000
 /// Each stem alone, before the whole mix is scaled so the full band lands on `fullBandLUFS`.
 let stemBalanceLUFS: [String: Double] = ["guitar": -23.5, "bass": -25.5, "brushes": -31.0, "rhodes": -30.5, "vibes": -26.5]
 let lowPresence = 0.45
+/// The one room every stem and clip is played in (Voxengo's IM Reverbs).
+let roomName = "Small Drum Room"
 /// One-shots, by their loudest 400 ms.
 let oneShotMomentaryLUFS: [String: Double] = ["step-1": -24, "step-2": -24, "step-3": -24, "ending": -19.5, "stamp": -25]
 let stemBitrates: [String: Int] = ["guitar": 128_000, "bass": 96_000, "brushes": 112_000, "rhodes": 96_000, "vibes": 96_000]
@@ -78,7 +87,7 @@ let fullScene = "browseForMe"
 
 // MARK: - Small tools
 
-/// The render's temp folder (MIDI and WAV): removed on every exit, a failure included.
+/// The render's temp folder (SFZ, MIDI and WAV): removed on every exit, a failure included.
 nonisolated(unsafe) var tempFolder: URL?
 
 func fail(_ message: String) -> Never {
@@ -424,6 +433,12 @@ struct Note {
     /// In beats.
     var length: Double
     var drum: String? = nil
+    /// The guitar's string, 1 (high E) to 6. One note sounds per string.
+    var string: Int? = nil
+    /// How it is played, for the sampler: thumb, finger, down, up, stir and the noises.
+    var art: String? = nil
+    /// A player's noise (a damped string, a hand moving): rendered, but not a note of the score.
+    var texture = false
 }
 
 struct Part {
@@ -435,18 +450,104 @@ struct Part {
 }
 
 /// The harmony, one chord a bar: I, I, ii, V, iii, vi, ii, V in D.
-let chordNames = ["Dmaj9", "D6/9", "Em9", "A13", "F#m7", "Bm9", "Em9", "A13"]
+let chordNames = ["Dmaj9", "D6/9", "Em9", "A13", "F#m7", "Bm9", "Em9", "A13", "Dmaj9", "D6/9", "Em9", "A13", "F#m7", "Bm9", "Em9", "A13"]
+/// The form is A A': the same eight chords twice, played differently the second time.
+let formBars = 8
 
 /// Eighth-note position in a bar to beats.
 func eighth(_ bar: Int, _ position: Double) -> Double { Double(bar * beatsPerBar) + position / 2 }
 
+/// One millisecond, in beats, at 96 BPM.
+let msBeats = 0.0016
+
+// MARK: The feel (docs/research/intro-sound.md §2, "Played, not sequenced")
+
+/// Where a player sits against the grid. Nothing here is random per note except `jitter`: the
+/// same place in the bar is early or late by the same amount every time, as a player's hands are.
+struct Feel {
+    /// The player's own lead (negative) or lag, in ms.
+    var lag: Double
+    /// Seeds the player's own drift and the small rest.
+    var seed: UInt64
+    /// The pattern's own timing, in ms, by eighth of the bar.
+    var micro: [Double] = [0, 0, 0, 0, 0, 0, 0, 0]
+    /// The rest, in ms: what is left when the pattern and the drift are taken out.
+    var jitter = 1.2
+}
+
+/// Measured, not guessed: the medians of 36 bossa nova comping takes by six guitarists in
+/// GuitarSet (Xi et al., CC BY 4.0; its annotations only), by eighth of the bar, each take
+/// against its own median. scripts/soundtrack-guitarset.py prints them. The fingers push the
+/// last eighth (the chord that anticipates the bar) 5 ms early; the thumb is late off the beat.
+let fingerMicro: [Double] = [1.8, 3.2, 0.5, 3.2, 0.7, -1.1, -1.8, -5.2]
+let thumbMicro: [Double] = [-1.0, 6.4, 0.9, 9.0, -3.0, 4.6, -2.4, -4.5]
+/// Samba percussion plays the second half of each half bar early (Naveda 2009, Haugen 2014:
+/// 12 and 18 ms at the sixteenth). Halved here, at the eighth, so the shaker and the guitar
+/// stay within 20 ms of each other.
+let percussionMicro: [Double] = [0, 0, -6, -9, 0, 0, -6, -9]
+
+/// A table's value at a beat: between eighths it is interpolated.
+func microtiming(_ beat: Double, _ table: [Double]) -> Double {
+    let bar = Double(beatsPerBar)
+    let place = (beat.truncatingRemainder(dividingBy: bar) + bar).truncatingRemainder(dividingBy: bar) * 2
+    let index = min(7, Int(place)), fraction = place - Double(index)
+    return table[index] * (1 - fraction) + table[(index + 1) % 8] * fraction
+}
+
+/// A slow wander with more of the slow than of the fast (1/f): five sines whose periods divide
+/// the loop, so it comes back to where it began at the seam. Unit standard deviation.
+func wander(_ beat: Double, seed: UInt64, loop: Int) -> Double {
+    var random = Seeded(seed)
+    var sum = 0.0, power = 0.0
+    for k in 1 ... 5 {
+        let phase = Double(random.next() >> 11) / Double(1 << 53) * 2 * .pi
+        sum += sin(2 * .pi * Double(k) * beat / Double(loop) + phase) / Double(k)
+        power += 0.5 / Double(k * k)
+    }
+    return sum / power.squareRoot()
+}
+
+/// The band's drift in ms: half shared (the band breathes together: a tempo arc under 0.5% that
+/// is back on the grid at the seam), half the player's own. About 4 ms standard deviation, held
+/// inside 9 ms so a figure on the engine's grid still lands with the band.
+func drift(_ beat: Double, seed: UInt64, loop: Int) -> Double {
+    let value = 2.8 * wander(beat, seed: 7, loop: loop) + 2.8 * wander(beat, seed: seed, loop: loop)
+    return min(9, max(-9, value))
+}
+
+/// Places a part's notes as its player would. In a loop: the pattern's microtiming, the player's
+/// lag, the drift, then the small rest. In a one-shot: the lag and the rest only.
+func perform(_ notes: [Note], feel: Feel, loop: Int?, lag: (Note) -> Double = { _ in 0 }) -> [Note] {
+    var random = Seeded(feel.seed &* 31 &+ 5)
+    return notes.map { note in
+        var note = note
+        var ms = feel.lag + lag(note) + random.soft() * feel.jitter
+        if let loop { ms += microtiming(note.beat, feel.micro) + drift(note.beat, seed: feel.seed, loop: loop) }
+        note.beat += ms * msBeats
+        return note
+    }
+}
+
+/// A phrase breathes: each two bars swell by `depth` and fall back. Then a few steps of chance.
+func shaped(_ notes: [Note], seed: UInt64, depth: Double = 8, chance: Double = 3, range: ClosedRange<Int> = 14 ... 112) -> [Note] {
+    var random = Seeded(seed)
+    return notes.map { note in
+        var note = note
+        guard !note.texture else { return note }
+        let phrase = (note.beat.truncatingRemainder(dividingBy: 8) + 8).truncatingRemainder(dividingBy: 8) / 8
+        let swell = depth * (2 * sin(.pi * phrase) - 1)
+        note.velocity = min(range.upperBound, max(range.lowerBound, note.velocity + Int((swell + random.soft() * chance).rounded())))
+        return note
+    }
+}
+
 /// Moves each note a few milliseconds and a few velocity steps, the same way on every run.
+/// One-shots only: the loop's parts use `perform`.
 func humanize(_ notes: [Note], seed: UInt64, timing: Double, velocity: Double, late: Double = 0) -> [Note] {
     var random = Seeded(seed)
     return notes.map { note in
         var note = note
-        // In beats: 1 ms is 0.0016 of a beat at 96 BPM.
-        note.beat += (random.soft() * timing + late) * 0.0016
+        note.beat += (random.soft() * timing + late) * msBeats
         note.velocity = min(110, max(12, note.velocity + Int((random.soft() * velocity).rounded())))
         return note
     }
@@ -454,9 +555,7 @@ func humanize(_ notes: [Note], seed: UInt64, timing: Double, velocity: Double, l
 
 /// Makes a part safe to render and to export: every onset on a MIDI tick; a loop's note that was
 /// moved before beat 0 goes to the loop's end (where the pass before plays it); and a note never
-/// rings into the next note of its own pitch, because that note's start would end both (a
-/// synthesizer has one voice per key), cutting the second one short when the first one's end
-/// arrives.
+/// rings into the next note of its own pitch and string.
 func settle(_ notes: [Note], loopBeats: Int?) -> [Note] {
     let tick = 1 / Double(ppq)
     var notes = notes.map { note -> Note in
@@ -473,10 +572,10 @@ func settle(_ notes: [Note], loopBeats: Int?) -> [Note] {
     }
     notes.sort { ($0.beat, $0.pitch) < ($1.beat, $1.pitch) }
     let gap = 4 * tick
-    for i in notes.indices {
+    for i in notes.indices where !notes[i].texture {
         // The next note of this pitch, around the loop when there is one.
         var next: Double?
-        for j in notes.indices where j != i && notes[j].pitch == notes[i].pitch && notes[j].drum == notes[i].drum {
+        for j in notes.indices where j != i && !notes[j].texture && notes[j].pitch == notes[i].pitch && notes[j].drum == notes[i].drum {
             var onset = notes[j].beat
             if onset <= notes[i].beat {
                 guard let loopBeats else { continue }
@@ -491,93 +590,179 @@ func settle(_ notes: [Note], loopBeats: Int?) -> [Note] {
     return notes
 }
 
+func unit(_ random: inout Seeded) -> Double { Double(random.next() >> 11) / Double(1 << 53) }
+
 func guitarPart() -> Part {
     // Thumb (root on 1, fifth on 3) and three fingers, rootless on top: x5465x, x5445x, x7577x,
-    // 5x567x, 2x222x, x2422x.
+    // 5x567x, 2x222x, x2422x. The thumb's lower note is on string 6, its higher on string 5; the
+    // fingers hold strings 4, 3 and 2.
     let thumbs: [(Int, Int)] = [(50, 45), (50, 45), (52, 47), (45, 52), (42, 49), (47, 42), (52, 47), (45, 52)]
     let fingers: [[Int]] = [
         [54, 61, 64], [54, 59, 64], [55, 62, 66], [55, 61, 66], [52, 57, 61], [54, 57, 61], [55, 62, 66], [55, 61, 66],
     ]
-    var notes: [Note] = []
+    // The batida, bar by bar: (eighth, velocity). No two-bar cell is played twice the same way:
+    // a hit is left out where the pushed chord still rings, one is added; bars 8 and 16 fill.
+    let cells: [[(Double, Int)]] = [
+        [(0, 60), (3, 64)], [(2, 62), (5, 60)], [(3, 64), (6, 54)], [(2, 62), (5, 60)],
+        [(0, 60), (3, 64)], [(2, 62), (4, 52), (5, 60)], [(3, 64)], [(2, 62), (5, 60), (6, 54)],
+        [(3, 64)], [(2, 62), (5, 60)], [(0, 58), (3, 64), (5, 54)], [(2, 62), (4, 52)],
+        [(3, 64), (6, 56)], [(2, 62), (5, 60)], [(0, 60), (3, 64)], [(2, 62), (4, 54), (5, 60), (6, 56)],
+    ]
+    var random = Seeded(11)
+    var fingerNotes: [Note] = [], thumbNotes: [Note] = [], noises: [Note] = []
+    // Every finger hit of the loop, in order: (beat, bar whose chord it plays, velocity).
+    var hits: [(Double, Int, Int)] = []
     for bar in 0 ..< loopBars {
-        let (root, fifth) = thumbs[bar]
-        notes.append(Note(beat: eighth(bar, 0), pitch: root, velocity: 64, length: 1.7))
-        notes.append(Note(beat: eighth(bar, 4), pitch: fifth, velocity: 58, length: 1.7))
-        // The bossa rhythm over two bars: 1, the "and" of 2, 4 | the "and" of 1 ... (0 3 6 | 2 5).
-        let hits: [(Double, Int, Double)] = bar % 2 == 0
-            ? [(0, 62, 1.1), (3, 66, 1.2), (6, 60, 0.8)]
-            : [(2, 64, 1.2), (5, 61, 1.3)]
-        for (position, velocity, length) in hits {
-            for (string, pitch) in fingers[bar].enumerated() {
-                // A slight roll from the low string up, and the top note sings a little.
-                notes.append(Note(beat: eighth(bar, position) + Double(string) * 0.012, pitch: pitch,
-                                  velocity: velocity + (string == 2 ? 4 : 0) - (string == 0 ? 3 : 0), length: length))
-            }
+        for (position, velocity) in cells[bar] { hits.append((eighth(bar, position), bar, velocity)) }
+        // Every chord change is pushed: the next bar's chord lands an eighth early.
+        hits.append((eighth(bar, 7), (bar + 1) % loopBars, bar % formBars == formBars - 1 ? 62 : 58))
+    }
+    for (index, (beat, bar, velocity)) in hits.enumerated() {
+        var next = hits[(index + 1) % hits.count].0
+        if next <= beat { next += Double(loopBeats) }
+        // The fingers lift part of the way to the next hit (GuitarSet: 62% at the median, half
+        // of all notes between 40 and 90%).
+        let length = (next - beat) * min(0.9, max(0.38, 0.62 + 0.25 * random.soft()))
+        // A pinch, not a roll: the fingers land within a few ms, in no fixed order (GuitarSet:
+        // 4.5 ms at the median, 2 to 8 for half of them, low to high in only 29%). The top sings.
+        let spread = 1.5 + 9 * pow(unit(&random), 1.6)
+        for (finger, pitch) in fingers[bar % formBars].enumerated() {
+            fingerNotes.append(Note(beat: beat + (unit(&random) - 0.5) * spread * msBeats, pitch: pitch,
+                                    velocity: velocity + (finger == 2 ? 4 : 0) - (finger == 0 ? 3 : 0), length: length,
+                                    string: 4 - finger, art: "finger"))
         }
-        // The next bar's chord, early and soft, on the last "and" of every second bar.
-        if bar % 2 == 1 {
-            for (string, pitch) in fingers[(bar + 1) % loopBars].enumerated() {
-                notes.append(Note(beat: eighth(bar, 7) + Double(string) * 0.012, pitch: pitch, velocity: 50, length: 0.45))
-            }
+        // The fingers damp the strings as they lift, now and then heard.
+        if length > 0.3, unit(&random) < 0.45 {
+            let string = 2 + Int(unit(&random) * 3)
+            noises.append(Note(beat: beat + length + 0.02, pitch: string, velocity: 20 + Int(unit(&random) * 10), length: 0.3, art: "mute", texture: true))
         }
     }
-    return Part(name: "guitar", instrument: "Nylon String Guitar", channel: 0, program: 24,
-                notes: settle(humanize(notes, seed: 11, timing: 7, velocity: 5), loopBeats: loopBeats))
+    for bar in 0 ..< loopBars {
+        let (root, fifth) = thumbs[bar % formBars]
+        func string(_ pitch: Int) -> Int { pitch == min(root, fifth) ? 6 : 5 }
+        // The accent is on 3, as the surdo's is.
+        thumbNotes.append(Note(beat: eighth(bar, 0), pitch: root, velocity: 52, length: 1.7, string: string(root), art: "thumb"))
+        thumbNotes.append(Note(beat: eighth(bar, 4), pitch: fifth, velocity: 62, length: 1.7, string: string(fifth), art: "thumb"))
+        // A ghosted thumb on 4 here and there.
+        if bar % 4 == 1 || bar == 14 { thumbNotes.append(Note(beat: eighth(bar, 6), pitch: root, velocity: 34, length: 0.4, string: string(root), art: "thumb")) }
+        for beat in [eighth(bar, 0) + 1.7, eighth(bar, 4) + 1.7] where unit(&random) < 0.35 {
+            noises.append(Note(beat: beat, pitch: beat < eighth(bar, 4) ? root : fifth, velocity: 22, length: 0.3, art: "release", texture: true))
+        }
+        // The left hand moves to the next chord: heard twice in each half.
+        if bar % 4 == 3 {
+            noises.append(Note(beat: eighth(bar, 7) - 0.2, pitch: bar, velocity: 20, length: 0.4, art: "shift", texture: true))
+        }
+    }
+    // One player, one drift: the fingers and the thumb each keep their own place in the bar.
+    let notes = perform(shaped(fingerNotes, seed: 12), feel: Feel(lag: 0, seed: 11, micro: fingerMicro), loop: loopBeats)
+        + perform(shaped(thumbNotes, seed: 13, depth: 5), feel: Feel(lag: 0, seed: 11, micro: thumbMicro), loop: loopBeats)
+        + perform(noises, feel: Feel(lag: 0, seed: 11), loop: loopBeats)
+    return Part(name: "guitar", instrument: "Nylon String Guitar", channel: 0, program: 24, notes: settle(notes, loopBeats: loopBeats))
 }
 
 func bassPart() -> Part {
-    // Root, fifth, fifth, then a step into the next bar's root.
-    let bars: [(Int, Int, Int)] = [
+    // Root, fifth, then a step into the next bar's root.
+    let form: [(Int, Int, Int)] = [
         (38, 33, 38), (38, 33, 39), (40, 35, 34), (33, 40, 43), (42, 37, 36), (35, 42, 41), (40, 35, 34), (33, 40, 37),
     ]
+    var random = Seeded(23)
     var notes: [Note] = []
-    for (bar, (root, fifth, approach)) in bars.enumerated() {
-        notes.append(Note(beat: eighth(bar, 0), pitch: root, velocity: 74, length: 1.4))
-        notes.append(Note(beat: eighth(bar, 3), pitch: fifth, velocity: 56, length: 0.45))
-        notes.append(Note(beat: eighth(bar, 4), pitch: fifth, velocity: 68, length: 1.4))
-        notes.append(Note(beat: eighth(bar, 7), pitch: approach, velocity: 54, length: 0.45))
+    for bar in 0 ..< loopBars {
+        let (root, fifth, approach) = form[bar % formBars]
+        // The first half alternates half notes with a dotted quarter and an eighth; the second
+        // half turns that around. The accent is on 3.
+        let halves = bar < formBars ? bar % 2 == 0 : bar % 2 == 1 && bar != loopBars - 1
+        if halves {
+            let steps = bar % 4 >= 2
+            notes.append(Note(beat: eighth(bar, 0), pitch: root, velocity: 64, length: 1.8))
+            notes.append(Note(beat: eighth(bar, 4), pitch: fifth, velocity: 74, length: steps ? 1.4 : 1.8))
+            if steps { notes.append(Note(beat: eighth(bar, 7), pitch: approach, velocity: 52, length: 0.4)) }
+        } else {
+            let last = bar % formBars == formBars - 1
+            notes.append(Note(beat: eighth(bar, 0), pitch: root, velocity: 64, length: 1.35))
+            notes.append(Note(beat: eighth(bar, 3), pitch: fifth, velocity: 50, length: 0.4))
+            notes.append(Note(beat: eighth(bar, 4), pitch: fifth, velocity: 74, length: last ? 0.9 : 1.35))
+            // Bars 8 and 16 walk into the top: two eighths.
+            if last { notes.append(Note(beat: eighth(bar, 6), pitch: fifth - 2, velocity: 56, length: 0.4)) }
+            notes.append(Note(beat: eighth(bar, 7), pitch: approach, velocity: 54, length: 0.4))
+        }
     }
-    return Part(name: "bass", instrument: "Acoustic Bass", channel: 1, program: 32,
-                notes: settle(humanize(notes, seed: 23, timing: 5, velocity: 4, late: 4), loopBeats: loopBeats))
+    // The left hand on the string before a leap, now and then heard.
+    let ordered = notes.sorted { $0.beat < $1.beat }
+    for (index, note) in ordered.enumerated() {
+        let before = ordered[(index + ordered.count - 1) % ordered.count]
+        if abs(note.pitch - before.pitch) >= 4, unit(&random) < 0.4 {
+            notes.append(Note(beat: note.beat - 0.14, pitch: note.pitch, velocity: 26 + Int(unit(&random) * 8), length: 0.3, art: "noise", texture: true))
+        }
+    }
+    // The bass sits a little behind the guitar, and moves in the bar as the guitarist's thumb does.
+    let felt = perform(shaped(notes, seed: 24, depth: 5), feel: Feel(lag: 5, seed: 23, micro: thumbMicro), loop: loopBeats)
+    return Part(name: "bass", instrument: "Acoustic Bass", channel: 1, program: 32, notes: settle(felt, loopBeats: loopBeats))
 }
 
 func brushesPart() -> Part {
-    var notes: [Note] = []
+    // The brush taps answer the guitar's rhythm, with its changes; bar 8 fills.
+    let taps: [[Double]] = [
+        [0, 3, 6], [2, 5], [3, 6], [2, 5], [0, 3, 6], [2, 5], [0, 3], [2, 5, 6],
+        [3, 6], [2, 5], [0, 3, 6], [2, 4], [3, 6], [2, 5], [0, 3], [2, 5, 6, 7],
+    ]
+    var shaker: [Note] = [], kit: [Note] = []
     for bar in 0 ..< loopBars {
-        // Shaker eighths, the offbeats softer.
+        // Shaker eighths: down on the beat, up off it, the offbeats softer, 3 leaned on.
         for position in 0 ..< 8 {
-            notes.append(Note(beat: eighth(bar, Double(position)), pitch: 82, velocity: position % 2 == 0 ? 46 : 34,
-                              length: 0.2, drum: "shaker"))
+            let accent = position == 4 ? 6 : position == 0 ? 2 : 0
+            shaker.append(Note(beat: eighth(bar, Double(position)), pitch: 82, velocity: (position % 2 == 0 ? 44 : 34) + accent,
+                               length: 0.2, drum: "shaker", art: position % 2 == 0 ? "down" : "up"))
         }
-        // The cross-stick answers the guitar's rhythm.
-        for position in bar % 2 == 0 ? [0.0, 3, 6] : [2.0, 5] {
-            notes.append(Note(beat: eighth(bar, position), pitch: 37, velocity: 40, length: 0.2, drum: "sideStick"))
+        // A ghosted sixteenth into 3, and into 1 of every second bar.
+        shaker.append(Note(beat: eighth(bar, 3.5), pitch: 82, velocity: 22, length: 0.1, drum: "shaker", art: "up"))
+        if bar % 2 == 1 { shaker.append(Note(beat: eighth(bar, 7.5), pitch: 82, velocity: 20, length: 0.1, drum: "shaker", art: "up")) }
+        for position in taps[bar] {
+            kit.append(Note(beat: eighth(bar, position), pitch: 37, velocity: position == 3 || position == 5 ? 44 : 40, length: 0.2, drum: "sideStick"))
         }
-        // A brush swirl leans into 2 and 4.
+        // Ghost taps: the brush barely touching, a sixteenth before a tap.
+        for position in bar % 2 == 0 ? [2.5] : [1.5, 4.5] {
+            kit.append(Note(beat: eighth(bar, position), pitch: 38, velocity: 20, length: 0.1, drum: "brushGhost"))
+        }
+        // The other brush stirs the head all the time, and leans into 2 and 4.
         for position in [2.0, 6] {
-            notes.append(Note(beat: eighth(bar, position), pitch: 40, velocity: 34, length: 0.9, drum: "brushSwirl"))
+            kit.append(Note(beat: eighth(bar, position), pitch: 40, velocity: 34, length: 0.9, drum: "brushSwirl", art: "stir"))
         }
     }
-    return Part(name: "brushes", instrument: "Brush Kit", channel: 9, program: 40,
-                notes: settle(humanize(notes, seed: 37, timing: 6, velocity: 5), loopBeats: loopBeats))
+    let notes = perform(shaped(shaker, seed: 38, depth: 4), feel: Feel(lag: -8, seed: 37, micro: percussionMicro), loop: loopBeats)
+        + perform(shaped(kit, seed: 39, depth: 5), feel: Feel(lag: 0, seed: 43, micro: percussionMicro), loop: loopBeats)
+    return Part(name: "brushes", instrument: "Brush Kit", channel: 9, program: 40, notes: settle(notes, loopBeats: loopBeats))
 }
 
 func rhodesPart() -> Part {
     let voicings: [[Int]] = [
         [57, 61, 64], [57, 59, 64], [55, 59, 62, 66], [55, 61, 66], [57, 61, 64], [57, 62, 66], [55, 59, 62, 66], [55, 61, 66],
     ]
+    var random = Seeded(41)
     var notes: [Note] = []
-    for (bar, voicing) in voicings.enumerated() {
+    func stab(_ beat: Double, _ voicing: [Int], velocity: Int, length: Double) {
+        let spread = 4 + 8 * unit(&random)
         for pitch in voicing {
-            notes.append(Note(beat: eighth(bar, 0) + 0.04, pitch: pitch, velocity: 46, length: 3.7))
+            notes.append(Note(beat: beat + unit(&random) * spread * msBeats, pitch: pitch, velocity: velocity, length: length))
         }
     }
-    return Part(name: "rhodes", instrument: "Tine Electric Piano", channel: 2, program: 4,
-                notes: settle(humanize(notes, seed: 41, timing: 8, velocity: 4, late: 6), loopBeats: loopBeats))
+    for bar in 0 ..< loopBars {
+        let voicing = voicings[bar % formBars]
+        // Short stabs, not pads: each bar's chord pushed an eighth early, with the guitar. The
+        // first of each four bars is leaned on, where the tines bark a little.
+        let before = (bar + loopBars - 1) % loopBars
+        stab(eighth(before, 7), voicing, velocity: bar % 4 == 0 ? 58 : 44, length: 1.5)
+        // An answer on the "and" of 2: in every second bar the first time, in the others the
+        // second time; on the "and" of 3 in bars 8 and 16.
+        let answers = bar < formBars ? bar % 2 == 1 : bar % 2 == 0 || bar == loopBars - 1
+        if answers { stab(eighth(bar, bar % formBars == formBars - 1 ? 5 : 3), voicing, velocity: 40, length: 0.8) }
+    }
+    let felt = perform(shaped(notes, seed: 42, depth: 5, range: 35 ... 70), feel: Feel(lag: 12, seed: 41, micro: fingerMicro), loop: loopBeats)
+    return Part(name: "rhodes", instrument: "Tine Electric Piano", channel: 2, program: 4, notes: settle(felt, loopBeats: loopBeats))
 }
 
 func vibesPart() -> Part {
-    // (bar, eighth, pitch, length in eighths, velocity). Rests in bars 4 and 8. No F, G, G#, A#, C
+    // (bar, eighth, pitch, length in eighths, velocity). Rests in bars 4, 8, 12 and 16. No F, G, G#, A#, C
     // or D#: each is a semitone from a stinger's note (E, F#, A, B), on the same instrument.
     let tune: [(Int, Double, Int, Double, Int)] = [
         (0, 1, 78, 3, 64), (0, 4, 76, 2, 58), (0, 6, 73, 2, 56),
@@ -588,10 +773,27 @@ func vibesPart() -> Part {
         (5, 0, 74, 3, 60), (5, 3, 73, 5, 62),
         (6, 1, 71, 1, 54), (6, 2, 74, 2, 58), (6, 4, 76, 1, 58), (6, 5, 78, 3, 64),
         (7, 0, 76, 5, 62),
+        // The second time the line turns: it climbs first, then answers itself from above.
+        (8, 2, 74, 2, 56), (8, 4, 76, 2, 58), (8, 6, 78, 2, 60),
+        (9, 0, 81, 3, 64), (9, 3, 78, 5, 62),
+        (10, 1, 76, 1, 54), (10, 2, 74, 2, 58), (10, 4, 71, 4, 62),
+        (11, 0, 73, 4, 60),
+        (12, 1, 76, 3, 64), (12, 4, 73, 2, 58), (12, 6, 69, 2, 56),
+        (13, 0, 71, 3, 60), (13, 3, 74, 5, 62),
+        (14, 1, 76, 1, 54), (14, 2, 78, 2, 58), (14, 4, 81, 4, 66),
+        (15, 0, 78, 5, 62),
     ]
-    let notes = tune.map { Note(beat: eighth($0.0, $0.1), pitch: $0.2, velocity: $0.4, length: $0.3 / 2) }
-    return Part(name: "vibes", instrument: "Vibraphone", channel: 3, program: 11,
-                notes: settle(humanize(notes, seed: 53, timing: 9, velocity: 4, late: 8), loopBeats: loopBeats))
+    let notes = tune.map { bar, position, pitch, eighths, velocity -> Note in
+        let beat = eighth(bar, position)
+        // The pedal is down inside a chord and lifts at the change: a note rings to the bar line
+        // after its written end. The line is louder as it climbs.
+        let barLine = ((beat + eighths / 2 - 0.01) / Double(beatsPerBar)).rounded(.up) * Double(beatsPerBar)
+        return Note(beat: beat, pitch: pitch, velocity: velocity + Int((Double(pitch - 74) * 0.7).rounded()), length: barLine - 0.1 - beat,
+                    art: eighths >= 3 ? "long" : nil)
+    }
+    // Laid back, and more so on the long notes.
+    let felt = perform(shaped(notes, seed: 54, depth: 6), feel: Feel(lag: 10, seed: 53), loop: loopBeats) { $0.art == "long" ? 8 : 0 }
+    return Part(name: "vibes", instrument: "Vibraphone", channel: 3, program: 11, notes: settle(felt, loopBeats: loopBeats))
 }
 
 struct OneShot {
@@ -612,7 +814,7 @@ func oneShots() -> [OneShot] {
         return OneShot(name: name, seconds: 2.5, parts: [
             Part(name: "vibes", instrument: "Vibraphone", channel: 3, program: 11,
                  notes: humanize(vibes, seed: seed, timing: 4, velocity: 3)),
-            Part(name: "rhodes", instrument: "Tine Electric Piano", channel: 2, program: 4, notes: rhodes),
+            Part(name: "rhodes", instrument: "Tine Electric Piano", channel: 2, program: 4, notes: humanize(rhodes, seed: seed + 1, timing: 2, velocity: 2, late: 5)),
         ])
     }
     let ending = OneShot(name: "ending", seconds: 4.6, parts: [
@@ -626,8 +828,11 @@ func oneShots() -> [OneShot] {
             Note(beat: 1, pitch: 78, velocity: 62, length: 5), Note(beat: 1, pitch: 83, velocity: 64, length: 5),
             Note(beat: 1.5, pitch: 88, velocity: 52, length: 4.5),
         ]),
+        // A real strum, thumb down the strings: about 25 ms a string.
         Part(name: "guitar", instrument: "Nylon String Guitar", channel: 0, program: 24, notes:
-            [50, 54, 59, 64, 69].enumerated().map { Note(beat: 1 + Double($0.offset) * 0.04, pitch: $0.element, velocity: 60 + $0.offset * 2, length: 5) }),
+            [50, 54, 59, 64, 69].enumerated().map {
+                Note(beat: 1 + Double($0.offset) * 0.04, pitch: $0.element, velocity: 60 + $0.offset * 2, length: 5, string: 5 - $0.offset, art: "thumb")
+            }),
         Part(name: "rhodes", instrument: "Tine Electric Piano", channel: 2, program: 4, notes: [
             Note(beat: 1.03, pitch: 57, velocity: 40, length: 5), Note(beat: 1.03, pitch: 64, velocity: 40, length: 5),
         ]),
@@ -658,23 +863,34 @@ func variableLength(_ value: Int) -> [UInt8] {
     return bytes
 }
 
-/// A format 0 file: the parts' notes `passes` times in a row (each pass `passBeats` long), then
+/// The render's MIDI files are finer than the score's 480 ticks a beat: two samples a tick, so
+/// a sample's own lead-in (a few ms before its attack) is placed exactly, on a whole sample.
+let renderPPQ = 15_000
+
+/// One MIDI event of a render: a key of a generated SFZ file, in beats from the pass's start.
+struct KeyNote {
+    var beat: Double
+    var key: Int
+    var velocity: Int
+    var length: Double
+}
+
+/// A format 0 file: the notes `passes` times in a row (each pass `passBeats` long), then
 /// `tailBeats` of nothing so the last notes ring out in the render.
-func midiFile(_ parts: [Part], passes: Int, passBeats: Int, tailBeats: Int) -> Data {
+func midiFile(_ notes: [KeyNote], passes: Int, passBeats: Int, tailBeats: Int) -> Data {
     // (tick, order, bytes): at the same tick, note-offs go first.
     var events: [(Int, Int, [UInt8])] = []
-    for part in parts {
-        events.append((0, 0, [0xC0 | part.channel, part.program]))
-        for pass in 0 ..< passes {
-            for note in part.notes {
-                let start = Int(((Double(pass * passBeats) + note.beat) * Double(ppq)).rounded())
-                let end = start + max(1, Int((note.length * Double(ppq)).rounded()))
-                events.append((start, 2, [0x90 | part.channel, UInt8(note.pitch), UInt8(note.velocity)]))
-                events.append((end, 1, [0x80 | part.channel, UInt8(note.pitch), 0]))
-            }
+    for pass in 0 ..< passes {
+        for note in notes {
+            // A note that leads in before the very start begins at the start (the first pass
+            // of a loop is never the one that is kept).
+            let start = max(0, Int(((Double(pass * passBeats) + note.beat) * Double(renderPPQ)).rounded()))
+            let end = start + max(1, Int((note.length * Double(renderPPQ)).rounded()))
+            events.append((start, 2, [0x90, UInt8(note.key), UInt8(note.velocity)]))
+            events.append((end, 1, [0x80, UInt8(note.key), 0]))
         }
     }
-    let endTick = (passes * passBeats + tailBeats) * ppq
+    let endTick = (passes * passBeats + tailBeats) * renderPPQ
     // Something at the very end, so the player renders the tail.
     events.append((endTick, 3, [0xBF, 7, 100]))
     events.sort { ($0.0, $0.1) < ($1.0, $1.1) }
@@ -688,7 +904,7 @@ func midiFile(_ parts: [Part], passes: Int, passBeats: Int, tailBeats: Int) -> D
     }
     track += [0x00, 0xFF, 0x2F, 0x00]
     var data = Data("MThd".utf8)
-    data.append(contentsOf: [0, 0, 0, 6, 0, 0, 0, 1, UInt8(ppq >> 8), UInt8(ppq & 0xFF)])
+    data.append(contentsOf: [0, 0, 0, 6, 0, 0, 0, 1, UInt8(renderPPQ >> 8), UInt8(renderPPQ & 0xFF)])
     data.append(Data("MTrk".utf8))
     let length = track.count
     data.append(contentsOf: [UInt8(length >> 24 & 0xFF), UInt8(length >> 16 & 0xFF), UInt8(length >> 8 & 0xFF), UInt8(length & 0xFF)])
@@ -696,15 +912,506 @@ func midiFile(_ parts: [Part], passes: Int, passBeats: Int, tailBeats: Int) -> D
     return data
 }
 
-// MARK: - Render and polish
+// MARK: - The samples
 
-func fluidsynth(_ midi: URL, to wav: URL, soundfont: String) {
-    let tool = ["/opt/homebrew/bin/fluidsynth", "/usr/local/bin/fluidsynth"].first { FileManager.default.isExecutableFile(atPath: $0) }
-    guard let tool else { fail("fluidsynth not found (brew install fluid-synth)") }
-    // The synth's own reverb and chorus are off: Apple's reverb is applied afterwards.
-    let status = run(tool, ["-ni", "-F", wav.path, "-T", "wav", "-O", "float", "-r", "\(Int(sampleRate))", "-g", "0.5",
-                            "-R", "0", "-C", "0", soundfont, midi.path])
-    guard status == 0, FileManager.default.fileExists(atPath: wav.path) else { fail("fluidsynth failed for \(midi.lastPathComponent)") }
+/// The sample libraries and sfizz, as scripts/soundtrack-samples.sh lays them out.
+struct Tools {
+    var samples: URL
+    var sfizz: String
+    var temp: URL
+}
+
+/// One recording, measured: where its attack starts and how loud it is.
+struct Sample {
+    var url: URL
+    var rate: Double
+    var frames: Int
+    /// The first frame over a tenth of the peak.
+    var onset: Int
+    /// The middle of its loudest 5 ms.
+    var loudest: Int
+    var peakDB: Double
+    var rmsDB: Double
+}
+
+nonisolated(unsafe) var measured: [String: Sample] = [:]
+
+func sample(_ url: URL) -> Sample {
+    if let known = measured[url.path] { return known }
+    guard let file = try? AVAudioFile(forReading: url) else { fail("cannot read the sample \(url.path)") }
+    let format = file.processingFormat
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(max(file.length, 1))) else { fail("no buffer") }
+    do { try file.read(into: buffer) } catch { fail("cannot decode \(url.lastPathComponent): \(error)") }
+    let count = Int(buffer.frameLength), channels = Int(format.channelCount)
+    var peak: Float = 0
+    var power = 0.0
+    var mono = [Float](repeating: 0, count: count)
+    for c in 0 ..< channels {
+        let data = buffer.floatChannelData![c]
+        for i in 0 ..< count { mono[i] += data[i] / Float(channels) }
+    }
+    for value in mono { peak = max(peak, abs(value)); power += Double(value * value) }
+    let onset = mono.firstIndex { abs($0) > peak * 0.1 } ?? 0
+    let window = max(1, Int(0.005 * format.sampleRate))
+    var loudest = 0, most = 0.0, at = 0
+    while at + window <= count {
+        var sum = 0.0
+        for i in at ..< at + window { sum += Double(mono[i] * mono[i]) }
+        if sum > most { most = sum; loudest = at + window / 2 }
+        at += window / 2
+    }
+    let result = Sample(url: url, rate: format.sampleRate, frames: count, onset: onset, loudest: loudest, peakDB: db(Double(peak)),
+                        rmsDB: db((power / Double(max(count, 1))).squareRoot()))
+    measured[url.path] = result
+    return result
+}
+
+func files(_ folder: URL) -> [URL] {
+    ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).sorted { $0.path < $1.path }
+}
+
+/// "F#3", "bb2", "Eb4" to a MIDI pitch (C4 is 60).
+func pitch(named name: String) -> Int? {
+    let steps: [Character: Int] = ["c": 0, "d": 2, "e": 4, "f": 5, "g": 7, "a": 9, "b": 11]
+    let text = Array(name.lowercased())
+    guard let first = text.first, var step = steps[first] else { return nil }
+    var index = 1
+    if index < text.count, text[index] == "#" { step += 1; index += 1 } else if index < text.count, text[index] == "b" { step -= 1; index += 1 }
+    guard let octave = Int(String(text[index...])) else { return nil }
+    return (octave + 1) * 12 + step
+}
+
+/// One sample to be played: everything the sampler needs for it. Nothing is left to the
+/// sampler's own chance: which recording, where in it, how far off pitch and how bright are all
+/// drawn here from a seed, so every render and every pass of the loop is the same.
+struct Trigger {
+    /// Where the attack lands, in beats from the pass's start.
+    var beat: Double
+    /// In beats, to the note-off.
+    var length: Double
+    var velocity: Int
+    var sample: Sample
+    /// The level of the sample's own peak at full velocity, in dBFS.
+    var level: Double = -30
+    /// The peak the level is measured from, when a family of takes shares one (its mean).
+    var referenceDB: Double? = nil
+    var semitones = 0.0
+    /// Seconds of the sample kept before its attack (a finger on the string, a brush landing).
+    var lead = 0.002
+    /// Start this many seconds into the sample instead of at its attack (a stir).
+    var start: Double? = nil
+    /// Play the sample whole, with this frame of it on the beat (a shaker's stroke is loudest at
+    /// its end: that is what is heard as the beat).
+    var anchor: Int? = nil
+    /// Extra frames skipped at the start: a little of the attack, never the same twice.
+    var skip = 0
+    var attack = 0.0015
+    var decay: Double? = nil
+    var sustain: Double? = nil
+    var release = 0.2
+    /// Low-pass corner in Hz at velocity 0, and the cents it opens by at full velocity.
+    var cutoff: Double? = nil
+    var cutoffTrack = 0.0
+    /// -100 (left) to 100.
+    var pan = 0.0
+    /// Triggers that share a number cut each other off: one voice (a string, a bass, a head).
+    var choke: Int? = nil
+
+    var offset: Int {
+        if anchor != nil { return 0 }
+        if let start { return Int(start * sample.rate) }
+        return max(0, sample.onset - Int(lead * sample.rate)) + skip
+    }
+    /// The seconds from the note-on to the attack.
+    var leadIn: Double {
+        if let anchor { return Double(anchor) / sample.rate }
+        return start != nil ? 0 : Double(sample.onset - max(0, sample.onset - Int(lead * sample.rate))) / sample.rate
+    }
+
+    /// The SFZ region that plays it, without its key.
+    func region(file: String) -> String {
+        let whole = semitones.rounded()
+        let cents = ((semitones - whole) * 100).rounded()
+        var text = "sample=\(file) pitch_keytrack=0 transpose=\(Int(whole)) tune=\(Int(cents)) loop_mode=no_loop amp_veltrack=100"
+        text += " volume=\(fmt(level - (referenceDB ?? sample.peakDB), 2)) pan=\(fmt(pan, 1)) offset=\(offset)"
+        text += " ampeg_attack=\(fmt(attack, 4)) ampeg_release=\(fmt(release, 3))"
+        if let decay, let sustain { text += " ampeg_decay=\(fmt(decay, 3)) ampeg_sustain=\(fmt(sustain, 1))" }
+        if let cutoff { text += " fil_type=lpf_2p cutoff=\(fmt(cutoff, 1)) fil_veltrack=\(Int(cutoffTrack))" }
+        if let choke { text += " group=\(choke) off_by=\(choke) off_mode=normal" }
+        return text
+    }
+}
+
+/// Small differences from hit to hit, drawn from the seed in a few steps (so the same region
+/// serves many notes): a few frames into the attack, a few cents, the filter a little open or shut.
+func vary(_ trigger: inout Trigger, _ random: inout Seeded, cents: Double = 4, filterCents: Double = 100, skip: Int = 90) {
+    trigger.semitones += (Double(Int(unit(&random) * 3)) - 1) * cents / 100
+    trigger.skip = Int(unit(&random) * 2) * skip
+    if let cutoff = trigger.cutoff { trigger.cutoff = cutoff * pow(2, (Double(Int(unit(&random) * 2)) - 0.5) * 2 * filterCents / 1200) }
+}
+
+/// A different take each time, never the one before: the next index of `count`.
+func nextTake(_ last: inout [String: Int], _ key: String, count: Int, _ random: inout Seeded) -> Int {
+    var take = Int(unit(&random) * Double(count))
+    if count > 1, take == last[key] { take = (take + 1) % count }
+    last[key] = take
+    return take
+}
+
+func nearest<T>(_ items: [(Int, T)], to pitch: Int) -> (Int, T) {
+    guard let found = items.min(by: { (abs($0.0 - pitch), $0.0) < (abs($1.0 - pitch), $1.0) }) else { fail("a sample folder is empty") }
+    return found
+}
+
+/// Nylon guitar: FreePats' Spanish classical guitar (one take a note, nearly every semitone) with
+/// the hand noises of Karoryfer's Shinyguitar. One voice a string. A repeated note takes its
+/// sample from a neighboring fret, retuned: a different recording, as a different pluck is.
+func guitarTriggers(_ notes: [Note], _ tools: Tools) -> [Trigger] {
+    let folder = files(tools.samples.appendingPathComponent("guitar-freepats")).first { $0.hasDirectoryPath }?.appendingPathComponent("samples")
+    guard let folder else { fail("no guitar samples") }
+    let roots: [(Int, URL)] = files(folder).compactMap { url in pitch(named: url.deletingPathExtension().lastPathComponent).map { ($0, url) } }
+    let noise = tools.samples.appendingPathComponent("shinyguitar/acoustic")
+    let releases: [(Int, String)] = Set(files(noise).filter { $0.lastPathComponent.contains("_release_") }
+        .map { String($0.lastPathComponent.split(separator: "_")[0]) }).compactMap { name in pitch(named: name).map { ($0, name) } }.sorted { $0.0 < $1.0 }
+    guard !roots.isEmpty, !releases.isEmpty else { fail("no guitar samples in \(tools.samples.path)") }
+    var random = Seeded(101)
+    var last: [String: Int] = [:]
+    var out: [Trigger] = []
+    for note in notes {
+        switch note.art {
+        case "mute", "shift", "release":
+            // Hand noises, far under the notes.
+            let name: String
+            if note.art == "mute" {
+                name = "mute_string\(min(6, max(1, note.pitch)))_rr\(1 + nextTake(&last, "mute", count: 5, &random))_1.wav"
+            } else if note.art == "shift" {
+                name = "mute_strings\(1 + note.pitch % 4)_rr\(1 + nextTake(&last, "shift", count: 5, &random))_1.wav"
+            } else {
+                name = "\(nearest(releases, to: note.pitch).1)_release_rr\(1 + nextTake(&last, "release", count: 5, &random))_1.wav"
+            }
+            var trigger = Trigger(beat: note.beat, length: note.length, velocity: note.velocity, sample: sample(noise.appendingPathComponent(name)))
+            trigger.level = note.art == "release" ? -30 : -36
+            trigger.release = 0.15
+            trigger.pan = -25
+            out.append(trigger)
+        default:
+            // The same fret, the one below (tuned up) or the one above (tuned down).
+            let shift = [0, -1, 1][nextTake(&last, "\(note.pitch)", count: 3, &random)]
+            let (root, url) = nearest(roots, to: note.pitch + shift)
+            var trigger = Trigger(beat: note.beat, length: note.length, velocity: note.velocity, sample: sample(url))
+            trigger.semitones = Double(note.pitch - root)
+            trigger.level = -24
+            // The thumb's flesh is rounder than the fingers' nails; a harder pluck is brighter.
+            trigger.cutoff = note.art == "thumb" ? 2000 : 2600
+            trigger.cutoffTrack = 3000
+            trigger.release = 0.14
+            trigger.pan = -25
+            trigger.choke = note.string
+            vary(&trigger, &random)
+            out.append(trigger)
+        }
+    }
+    return out
+}
+
+/// Upright bass: Karoryfer's Sneakybass, fingered, four takes a note. Its own map gives each
+/// take's tuning. Its keys are an octave over the sound (bass notation). One voice.
+func bassTriggers(_ notes: [Note], _ tools: Tools) -> [Trigger] {
+    let base = tools.samples.appendingPathComponent("sneakybass/Sneakybass")
+    func map(_ name: String) -> [Int: [(URL, Double)]] {
+        guard let text = try? String(contentsOf: base.appendingPathComponent("Programs/modules/maps/\(name)"), encoding: .utf8) else { fail("no \(name)") }
+        var out: [Int: [(URL, Double)]] = [:]
+        for block in text.components(separatedBy: "<region>").dropFirst() {
+            var fields: [String: String] = [:]
+            for line in block.split(whereSeparator: \.isNewline) {
+                let pair = line.split(separator: "=", maxSplits: 1)
+                if pair.count == 2 { fields[pair[0].trimmingCharacters(in: .whitespaces)] = pair[1].trimmingCharacters(in: .whitespaces) }
+            }
+            guard let file = fields["sample"], let key = Int(fields["lokey"] ?? ""), key == Int(fields["hikey"] ?? ""), let center = Int(fields["pitch_keycenter"] ?? "") else { continue }
+            // The maps name their samples from the Programs folder that includes them.
+            let url = base.appendingPathComponent("Programs").appendingPathComponent(file.replacingOccurrences(of: "\\", with: "/")).standardizedFileURL
+            // The semitones this take is moved by to sound the key.
+            out[key, default: []].append((url, Double(key - center) + (Double(fields["tune"] ?? "0") ?? 0) / 100))
+        }
+        return out
+    }
+    let fingers = map("sneakybass_finger_map.sfz"), noises = map("sneakybass_noise_map.sfz")
+    var random = Seeded(103)
+    var last: [String: Int] = [:]
+    var out: [Trigger] = []
+    for note in notes {
+        let key = note.pitch + 12
+        let texture = note.art == "noise"
+        guard let takes = (texture ? noises : fingers)[key], !takes.isEmpty else { fail("the bass has no key \(key)") }
+        let (url, semitones) = takes[nextTake(&last, "\(texture)\(key)", count: takes.count, &random)]
+        var trigger = Trigger(beat: note.beat, length: note.length, velocity: note.velocity, sample: sample(url))
+        trigger.semitones = semitones
+        if texture {
+            trigger.level = -34
+            trigger.release = 0.1
+        } else {
+            trigger.level = -20
+            // The finger's approach to the string is part of the note.
+            trigger.lead = 0.012
+            trigger.cutoff = 900
+            trigger.cutoffTrack = 3000
+            trigger.release = note.length < 0.6 ? 0.07 : 0.16
+            trigger.choke = 1
+            vary(&trigger, &random, cents: 3, skip: 0)
+        }
+        out.append(trigger)
+    }
+    return out
+}
+
+/// Brushes and shaker: Karoryfer's Swirly Drums (the snare's close microphones only, top and
+/// bottom; no room microphones: the room is added once, for everyone) and VCSL's small shaker.
+func brushesTriggers(_ notes: [Note], _ tools: Tools) -> [Trigger] {
+    let snare = tools.samples.appendingPathComponent("swirly/Samples")
+    let shaker = tools.samples.appendingPathComponent("vcsl/Idiophones/Struck Idiophones/Shaker, Small")
+    var random = Seeded(107)
+    var last: [String: Int] = [:]
+    var out: [Trigger] = []
+    // One level for each family of takes, so a soft take stays softer than a hard one.
+    func reference(_ urls: [URL]) -> Double { urls.map { sample($0).peakDB }.reduce(0, +) / Double(urls.count) }
+    let layers = 12
+    let tapReference = (1 ... layers).map { layer in reference((1 ... 4).map { snare.appendingPathComponent("snare_main/snare_hit_vl\(layer)_rr\($0)_top.wav") }) }
+    let shakerNames = ["HighFaster_Down", "HighFaster_Up", "LowFaster_Down", "LowFaster_Up"]
+    let shakerReference = Dictionary(uniqueKeysWithValues: shakerNames.map { name in
+        (name, reference((1 ... 2).map { shaker.appendingPathComponent("Mid_Shaker\(name)_rr\($0).wav") }))
+    })
+    for note in notes {
+        switch note.drum {
+        case "shaker":
+            // Down strokes on the beat, up strokes off it; the leaned-on strokes use the brighter shake.
+            let name = (note.velocity >= 48 ? "HighFaster_" : "LowFaster_") + (note.art == "up" ? "Up" : "Down")
+            let take = 1 + nextTake(&last, name, count: 2, &random)
+            var trigger = Trigger(beat: note.beat, length: 0.4, velocity: note.velocity, sample: sample(shaker.appendingPathComponent("Mid_Shaker\(name)_rr\(take).wav")))
+            trigger.anchor = trigger.sample.loudest
+            trigger.referenceDB = shakerReference[name]
+            trigger.level = -26
+            trigger.release = 0.1
+            trigger.pan = 45
+            vary(&trigger, &random, cents: 12, skip: 0)
+            trigger.skip = 0
+            out.append(trigger)
+        case "brushSwirl":
+            // The stir never stops: each one swells into its beat and thins under the next, from
+            // a different place in a long recording of the brush going round.
+            let level = 1 + nextTake(&last, "stirLevel", count: 2, &random)
+            let take = 1 + nextTake(&last, "stir", count: 4, &random)
+            let source = sample(snare.appendingPathComponent("snare_stir/stir_dl\(level)_rr\(take).wav"))
+            let swell = 0.32
+            var trigger = Trigger(beat: note.beat - swell / 60 * bpm, length: swell / 60 * bpm + 1.6, velocity: note.velocity, sample: source)
+            trigger.start = 0.5 + Double(Int(unit(&random) * 12)) * 0.5
+            trigger.referenceDB = source.rmsDB + 12
+            trigger.level = -30
+            trigger.attack = swell
+            trigger.decay = 0.5
+            trigger.sustain = 45
+            trigger.release = 0.7
+            trigger.pan = 25
+            out.append(trigger)
+        default:
+            // sideStick (the tap that answers the guitar), brushGhost, brushTap: the brush on the
+            // head, softer or harder by which of the kit's twelve layers is played.
+            let layer = min(layers, max(1, Int((Double(note.velocity) / 127 * Double(layers)).rounded(.up))))
+            let take = 1 + nextTake(&last, "tap\(layer)", count: 4, &random)
+            for (microphone, trim) in [("top", 0.0), ("btm", -5.0)] {
+                var trigger = Trigger(beat: note.beat, length: 0.5, velocity: note.velocity,
+                                      sample: sample(snare.appendingPathComponent("snare_main/snare_hit_vl\(layer)_rr\(take)_\(microphone).wav")))
+                // Both microphones start together, as they were recorded.
+                trigger.start = 0
+                trigger.referenceDB = tapReference[layer - 1]
+                trigger.level = -22 + trim
+                trigger.release = 0.3
+                trigger.pan = 25
+                out.append(trigger)
+            }
+        }
+    }
+    return out
+}
+
+/// Rhodes: jRhodes3d (a 1977 Mark I Stage 73, five velocity layers). The softest layer is the
+/// bell; the tines bark from the fourth up, so only the leaned-on stabs reach it.
+func rhodesTriggers(_ notes: [Note], _ tools: Tools) -> [Trigger] {
+    var layers: [Int: [(Int, URL)]] = [:]
+    for url in files(tools.samples.appendingPathComponent("jrhodes/jRhodes3d-st")) where url.pathExtension == "flac" {
+        // A_055__G3_5-ST.flac: the root key, then the layer (1 hardest, 5 softest).
+        let parts = url.lastPathComponent.split(separator: "_")
+        guard parts.count >= 4, let root = Int(parts[1]), let layer = parts.last?.first.flatMap({ Int(String($0)) }) else { continue }
+        layers[layer, default: []].append((root, url))
+    }
+    guard layers[5] != nil else { fail("no Rhodes samples") }
+    var random = Seeded(109)
+    return notes.map { note in
+        let wanted = note.velocity < 52 ? 5 : note.velocity < 76 ? 4 : note.velocity < 96 ? 3 : 2
+        let (root, url) = nearest(layers[wanted] ?? layers[5]!, to: note.pitch)
+        var trigger = Trigger(beat: note.beat, length: note.length, velocity: note.velocity, sample: sample(url))
+        trigger.semitones = Double(note.pitch - root)
+        trigger.level = -24
+        trigger.release = 0.35
+        trigger.pan = 35
+        vary(&trigger, &random, cents: 2, skip: 0)
+        return trigger
+    }
+}
+
+/// Vibraphone: VCSL, soft mallets, motor off. Its file names are an octave under the sound. The
+/// louder of its two layers is the clean one; a softer stroke is that take, darker.
+func vibesTriggers(_ notes: [Note], _ tools: Tools) -> [Trigger] {
+    let folder = tools.samples.appendingPathComponent("vcsl/Idiophones/Struck Idiophones/Vibraphone/Soft Mallets")
+    let roots: [(Int, URL)] = files(folder).filter { $0.lastPathComponent.contains("_v2_") }.compactMap { url in
+        let parts = url.lastPathComponent.split(separator: "_")
+        return parts.count > 2 ? pitch(named: String(parts[2])).map { ($0 + 12, url) } : nil
+    }
+    guard !roots.isEmpty else { fail("no vibraphone samples") }
+    var random = Seeded(113)
+    return notes.map { note in
+        let (root, url) = nearest(roots, to: note.pitch)
+        var trigger = Trigger(beat: note.beat, length: note.length, velocity: note.velocity, sample: sample(url))
+        trigger.semitones = Double(note.pitch - root)
+        trigger.level = -24
+        trigger.cutoff = 2200
+        trigger.cutoffTrack = 3600
+        // The damper bar comes down.
+        trigger.release = 0.3
+        trigger.pan = -40
+        vary(&trigger, &random, cents: 0, filterCents: 80, skip: 0)
+        return trigger
+    }
+}
+
+func triggers(for part: Part, _ tools: Tools) -> [Trigger] {
+    switch part.name {
+    case "guitar": return guitarTriggers(part.notes, tools)
+    case "bass": return bassTriggers(part.notes, tools)
+    case "brushes": return brushesTriggers(part.notes, tools)
+    case "rhodes": return rhodesTriggers(part.notes, tools)
+    case "vibes": return vibesTriggers(part.notes, tools)
+    default: fail("no sampler for \(part.name)")
+    }
+}
+
+// MARK: - Rendering with sfizz
+
+/// Plays triggers through sfizz: writes SFZ files with one region per different sound (a key
+/// each, at most `keysPerFile` a file), a MIDI file for each, renders and sums them. Triggers
+/// that cut each other off share a file.
+func play(_ triggers: [Trigger], name: String, passes: Int, passBeats: Int, tailBeats: Int, _ tools: Tools) -> Audio {
+    let keysPerFile = 120, firstKey = 4
+    struct Bank {
+        var regions: [String: Int] = [:]
+        var order: [String] = []
+        var notes: [KeyNote] = []
+        /// A voice has a file to itself.
+        var choke: Int?
+    }
+    var banks: [Bank] = []
+    var links: [String: String] = [:]
+    func link(_ sample: Sample) -> String {
+        if let known = links[sample.url.path] { return known }
+        // A plain name in the temp folder: no spaces or commas for the SFZ file to trip on.
+        let file = "\(name)-s\(links.count).\(sample.url.pathExtension)"
+        do { try FileManager.default.createSymbolicLink(at: tools.temp.appendingPathComponent(file), withDestinationURL: sample.url) } catch {
+            fail("cannot link \(sample.url.path): \(error)")
+        }
+        links[sample.url.path] = file
+        return file
+    }
+    for trigger in triggers.sorted(by: { $0.beat < $1.beat }) {
+        let region = trigger.region(file: link(trigger.sample))
+        var index: Int?
+        if let choke = trigger.choke {
+            index = banks.firstIndex { $0.choke == choke }
+            if let found = index, banks[found].regions[region] == nil, banks[found].regions.count >= keysPerFile {
+                fail("\(name): more than \(keysPerFile) different sounds in one voice")
+            }
+        } else {
+            index = banks.firstIndex { $0.choke == nil && $0.regions[region] != nil }
+                ?? banks.firstIndex { $0.choke == nil && $0.regions.count < keysPerFile }
+        }
+        if index == nil { banks.append(Bank(choke: trigger.choke)); index = banks.count - 1 }
+        let bank = index!
+        if banks[bank].regions[region] == nil {
+            banks[bank].regions[region] = firstKey + banks[bank].regions.count
+            banks[bank].order.append(region)
+        }
+        // The note-on comes before the attack by the sample's own lead-in.
+        let lead = trigger.leadIn / 60 * bpm
+        banks[bank].notes.append(KeyNote(beat: trigger.beat - lead, key: banks[bank].regions[region]!, velocity: min(127, max(1, trigger.velocity)), length: trigger.length + lead))
+    }
+    let frames = Int((Double(passes * passBeats + tailBeats) * Double(beatFrames)).rounded())
+    var out = Audio(silence: frames)
+    for (number, var bank) in banks.enumerated() {
+        // A key sounds one note at a time: a note ends before the next one on its key begins,
+        // around the loop too.
+        bank.notes.sort { ($0.key, $0.beat) < ($1.key, $1.beat) }
+        let gap = 8 / Double(renderPPQ)
+        for i in bank.notes.indices {
+            var next: Double?
+            if i + 1 < bank.notes.count, bank.notes[i + 1].key == bank.notes[i].key {
+                next = bank.notes[i + 1].beat
+            } else if passes > 1, let first = bank.notes.first(where: { $0.key == bank.notes[i].key }) {
+                next = first.beat + Double(passBeats)
+            }
+            if let next, bank.notes[i].beat + bank.notes[i].length > next - gap { bank.notes[i].length = max(gap, next - gap - bank.notes[i].beat) }
+        }
+        let stem = "\(name)-\(number)"
+        let sfz = tools.temp.appendingPathComponent(stem + ".sfz"), midi = tools.temp.appendingPathComponent(stem + ".mid")
+        let wav = tools.temp.appendingPathComponent(stem + ".wav")
+        var text = "<global> amp_veltrack=100\n"
+        for region in bank.order { text += "<region> key=\(bank.regions[region]!) \(region)\n" }
+        do {
+            try text.write(to: sfz, atomically: true, encoding: .utf8)
+            try midiFile(bank.notes, passes: passes, passBeats: passBeats, tailBeats: tailBeats).write(to: midi)
+        } catch { fail("cannot write \(stem): \(error)") }
+        let status = run(tools.sfizz, ["--sfz", sfz.path, "--midi", midi.path, "--wav", wav.path, "-s", "\(Int(sampleRate))", "-b", "256", "-p", "128", "-q", "8", "--use-eot"])
+        guard status == 0, FileManager.default.fileExists(atPath: wav.path) else { fail("sfizz_render failed for \(stem)") }
+        let audio = readAudio(wav)
+        guard audio.count >= frames - Int(sampleRate) else { fail("\(stem): the render is too short (\(audio.count) of \(frames) frames)") }
+        out.add(audio)
+        if ProcessInfo.processInfo.environment["SOUNDTRACK_KEEP_TEMP"] == nil { try? FileManager.default.removeItem(at: wav) }
+    }
+    return out
+}
+
+// MARK: - The room, the glue, the warmth
+
+/// Runs audio through Apple's own units offline. A unit's latency is taken out.
+func process(_ audio: Audio, through units: [AVAudioUnit]) -> Audio {
+    let engine = AVAudioEngine()
+    let player = AVAudioPlayerNode()
+    engine.attach(player)
+    for unit in units { engine.attach(unit) }
+    let latency = Int((units.map { $0.auAudioUnit.latency }.reduce(0, +) * sampleRate).rounded())
+    do {
+        var last: AVAudioNode = player
+        for unit in units { try engine.connectNode(last, to: unit, format: floatFormat); last = unit }
+        try engine.connectNode(last, to: engine.mainMixerNode, format: floatFormat)
+        try engine.enableManualRenderingMode(.offline, format: floatFormat, maximumFrameCount: 4096)
+        try engine.start()
+        player.scheduleBuffer(buffer(audio))
+        try player.playAudio()
+    } catch { fail("offline engine: \(error)") }
+    let total = audio.count + latency
+    var out = Audio(silence: audio.count)
+    let chunk = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 4096)!
+    var done = 0
+    while done < total {
+        let frames = AVAudioFrameCount(min(4096, total - done))
+        guard let status = try? engine.renderOffline(frames, to: chunk), status == .success else { fail("offline render failed") }
+        let count = Int(chunk.frameLength)
+        for i in 0 ..< count where done + i >= latency {
+            out.left[done + i - latency] = chunk.floatChannelData![0][i]
+            out.right[done + i - latency] = chunk.floatChannelData![1][i]
+        }
+        done += count
+    }
+    player.stop()
+    engine.stop()
+    return out
 }
 
 struct Polish {
@@ -712,26 +1419,33 @@ struct Polish {
     var highPass: Float
     /// A gentle bell: frequency, gain in dB.
     var bell: (Float, Float)?
-    /// Reverb mix, 0 to 100.
-    var reverb: Float
+    /// The room's level under the dry sound, in dB.
+    var room: Double
     /// A high shelf: frequency, gain in dB.
     var shelf: (Float, Float)? = nil
+    /// Where the player sits: the first reflections off the walls nearest to them, as
+    /// (milliseconds, dB, -1 left to 1 right).
+    var reflections: [(Double, Double, Double)] = []
+    /// The soft saturation's drive: the stem's own peak sits at this point of a tanh curve.
+    var warmth = 0.7
 }
 
+/// A 1960s combo in a small room: guitar left of center, bass in the middle, brushes right,
+/// vibraphone left, Rhodes right (the pans are in the samplers). The reflections follow.
 let polishes: [String: Polish] = [
-    "guitar": Polish(highPass: 80, bell: (2800, -2), reverb: 14),
-    "bass": Polish(highPass: 35, bell: (220, -1.5), reverb: 4),
+    "guitar": Polish(highPass: 80, bell: (2800, -1.5), room: -15, reflections: [(7, -15, -0.8), (13, -18, 0.6)]),
+    // This bass was played very quietly: mostly fundamental, which a phone's speaker cannot
+    // play. The bell brings up the string over the body, and it leans a little more on the
+    // saturation than the others, for harmonics the speaker can play.
+    "bass": Polish(highPass: 40, bell: (700, 2.5), room: -24, reflections: [(11, -20, 0)], warmth: 1.2),
     // The shaker is mostly air above 8 kHz: the shelf keeps it soft on a phone's speaker.
-    "brushes": Polish(highPass: 160, bell: (6500, -2.5), reverb: 12, shelf: (8500, -5)),
-    "rhodes": Polish(highPass: 120, bell: nil, reverb: 18),
-    "vibes": Polish(highPass: 180, bell: (3200, -1.5), reverb: 22),
-    "oneShot": Polish(highPass: 60, bell: nil, reverb: 20),
+    "brushes": Polish(highPass: 160, bell: (6500, -2), room: -13, shelf: (8500, -4), reflections: [(6, -14, 0.8), (15, -18, -0.5)], warmth: 1.5),
+    "rhodes": Polish(highPass: 120, bell: nil, room: -15, reflections: [(8, -16, 0.9), (17, -19, -0.4)]),
+    "vibes": Polish(highPass: 180, bell: (3200, -1.5), room: -13, reflections: [(9, -15, -0.9), (16, -18, 0.5)]),
+    "oneShot": Polish(highPass: 60, bell: nil, room: -13, reflections: [(9, -16, -0.7), (14, -18, 0.7)]),
 ]
 
-/// EQ and one plate reverb, rendered offline through Apple's own units.
-func polish(_ audio: Audio, _ settings: Polish, tail: Int) -> Audio {
-    let engine = AVAudioEngine()
-    let player = AVAudioPlayerNode()
+func equalizer(_ settings: Polish) -> AVAudioUnitEQ {
     let eq = AVAudioUnitEQ(numberOfBands: 3)
     eq.bands[0].filterType = .highPass
     eq.bands[0].frequency = settings.highPass
@@ -745,36 +1459,144 @@ func polish(_ audio: Audio, _ settings: Polish, tail: Int) -> Audio {
     eq.bands[2].frequency = settings.shelf?.0 ?? 8000
     eq.bands[2].gain = settings.shelf?.1 ?? 0
     eq.bands[2].bypass = settings.shelf == nil
-    let reverb = AVAudioUnitReverb()
-    reverb.loadFactoryPreset(.plate)
-    reverb.wetDryMix = settings.reverb
-    engine.attach(player); engine.attach(eq); engine.attach(reverb)
-    do {
-        try engine.connectNode(player, to: eq, format: floatFormat)
-        try engine.connectNode(eq, to: reverb, format: floatFormat)
-        try engine.connectNode(reverb, to: engine.mainMixerNode, format: floatFormat)
-        try engine.enableManualRenderingMode(.offline, format: floatFormat, maximumFrameCount: 4096)
-        try engine.start()
-        player.scheduleBuffer(buffer(audio))
-        try player.playAudio()
-    } catch { fail("offline engine: \(error)") }
-    let total = audio.count + tail
-    var out = Audio(silence: total)
-    let chunk = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 4096)!
-    var done = 0
-    while done < total {
-        let frames = AVAudioFrameCount(min(4096, total - done))
-        guard let status = try? engine.renderOffline(frames, to: chunk), status == .success else { fail("offline render failed") }
-        let count = Int(chunk.frameLength)
-        for i in 0 ..< count {
-            out.left[done + i] = chunk.floatChannelData![0][i]
-            out.right[done + i] = chunk.floatChannelData![1][i]
-        }
-        done += count
+    return eq
+}
+
+/// Apple's dynamics processor, set as gentle glue: a soft knee well under the peaks, slow enough
+/// to leave the attacks alone.
+func glue() -> AVAudioUnitEffect {
+    let unit = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
+        componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_DynamicsProcessor,
+        componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0
+    ))
+    func set(_ parameter: AudioUnitParameterID, _ value: Float) {
+        guard AudioUnitSetParameter(unit.audioUnit, parameter, kAudioUnitScope_Global, 0, value, 0) == noErr else { fail("the dynamics processor refused parameter \(parameter)") }
     }
-    player.stop()
-    engine.stop()
+    set(kDynamicsProcessorParam_Threshold, glueThresholdDB)
+    set(kDynamicsProcessorParam_HeadRoom, glueHeadRoomDB)
+    set(kDynamicsProcessorParam_ExpansionRatio, 1)
+    set(kDynamicsProcessorParam_AttackTime, 0.02)
+    set(kDynamicsProcessorParam_ReleaseTime, 0.25)
+    set(6, 0) // The make-up gain: none. Levels are set from measured loudness afterwards.
+    return unit
+}
+/// Each stem meets the glue at this loudness, so the same settings mean the same for all.
+let glueInputLUFS = -20.0
+let glueThresholdDB: Float = -19
+let glueHeadRoomDB: Float = 14
+
+/// x convolved with h, as long as x. One FFT of the whole signal (vDSP).
+func convolve(_ x: [Float], _ h: [Float]) -> [Float] {
+    let needed = x.count + h.count
+    let log2n = vDSP_Length(max(4, Int(log2(Double(needed)).rounded(.up))))
+    let n = 1 << Int(log2n)
+    guard let setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else { fail("no FFT of 2^\(log2n)") }
+    defer { vDSP_destroy_fftsetup(setup) }
+    func spectrum(_ signal: [Float]) -> ([Float], [Float]) {
+        var real = signal + [Float](repeating: 0, count: n - signal.count)
+        var imaginary = [Float](repeating: 0, count: n)
+        real.withUnsafeMutableBufferPointer { r in
+            imaginary.withUnsafeMutableBufferPointer { i in
+                var split = DSPSplitComplex(realp: r.baseAddress!, imagp: i.baseAddress!)
+                vDSP_fft_zip(setup, &split, 1, log2n, FFTDirection(kFFTDirection_Forward))
+            }
+        }
+        return (real, imaginary)
+    }
+    var (xr, xi) = spectrum(x)
+    var (hr, hi) = spectrum(h)
+    var outReal = [Float](repeating: 0, count: n), outImaginary = outReal
+    xr.withUnsafeMutableBufferPointer { a in xi.withUnsafeMutableBufferPointer { b in
+        hr.withUnsafeMutableBufferPointer { c in hi.withUnsafeMutableBufferPointer { d in
+            outReal.withUnsafeMutableBufferPointer { e in outImaginary.withUnsafeMutableBufferPointer { f in
+                var first = DSPSplitComplex(realp: a.baseAddress!, imagp: b.baseAddress!)
+                var second = DSPSplitComplex(realp: c.baseAddress!, imagp: d.baseAddress!)
+                var product = DSPSplitComplex(realp: e.baseAddress!, imagp: f.baseAddress!)
+                vDSP_zvmul(&first, 1, &second, 1, &product, 1, vDSP_Length(n), 1)
+                vDSP_fft_zip(setup, &product, 1, log2n, FFTDirection(kFFTDirection_Inverse))
+            } }
+        } }
+    } }
+    var scale = 1 / Float(n)
+    var out = [Float](repeating: 0, count: x.count)
+    vDSP_vsmul(outReal, 1, &scale, &out, 1, vDSP_Length(x.count))
     return out
+}
+
+/// The room's impulse response at 48 kHz: its silence before the first sound removed, its end
+/// faded, and scaled so that a sound and its room are equally loud before the send level.
+func loadRoom(_ url: URL) -> Audio {
+    guard let file = try? AVAudioFile(forReading: url) else { fail("cannot read the room \(url.path)") }
+    let format = file.processingFormat
+    guard let source = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)),
+          let converter = AVAudioConverter(from: format, to: floatFormat) else { fail("cannot convert the room") }
+    do { try file.read(into: source) } catch { fail("cannot decode the room: \(error)") }
+    let capacity = AVAudioFrameCount(Double(file.length) * sampleRate / format.sampleRate) + 4096
+    let converted = AVAudioPCMBuffer(pcmFormat: floatFormat, frameCapacity: capacity)!
+    var given = false
+    var error: NSError?
+    converter.convert(to: converted, error: &error) { _, status in
+        if given { status.pointee = .endOfStream; return nil }
+        given = true
+        status.pointee = .haveData
+        return source
+    }
+    if let error { fail("cannot resample the room: \(error)") }
+    let count = Int(converted.frameLength)
+    var room = Audio(left: Array(UnsafeBufferPointer(start: converted.floatChannelData![0], count: count)),
+                     right: Array(UnsafeBufferPointer(start: converted.floatChannelData![1], count: count)))
+    let peak = Float(room.samplePeak)
+    guard peak > 0 else { fail("the room is silent") }
+    let first = (0 ..< count).first { abs(room.left[$0]) > peak * 0.01 || abs(room.right[$0]) > peak * 0.01 } ?? 0
+    room = room.slice(first ..< count)
+    let fade = min(room.count, Int(0.02 * sampleRate))
+    for i in 0 ..< fade {
+        let g = Float(1 - smoothstep(Double(i) / Double(fade)))
+        room.left[room.count - fade + i] *= g; room.right[room.count - fade + i] *= g
+    }
+    var energy = 0.0
+    for i in 0 ..< room.count { energy += Double(room.left[i] * room.left[i] + room.right[i] * room.right[i]) / 2 }
+    return room.scaled(1 / energy.squareRoot())
+}
+
+/// A stem or a clip, from the sampler to the master: EQ; the player's first reflections and the
+/// one room every stem shares (so the stems still sum to the mix); gentle glue; a little
+/// saturation. Returns the audio and the glue's largest gain reduction in dB.
+func master(_ dry: Audio, _ settings: Polish, room: Audio) -> (Audio, Double) {
+    var audio = process(dry, through: [equalizer(settings)])
+    // The room hears the player from one place: the stem's sum, sent to both of its sides.
+    var mono = [Float](repeating: 0, count: audio.count)
+    for i in 0 ..< audio.count { mono[i] = (audio.left[i] + audio.right[i]) / 2 }
+    let send = Float(gain(settings.room))
+    let wetLeft = convolve(mono, room.left), wetRight = convolve(mono, room.right)
+    for (ms, level, side) in settings.reflections {
+        let delay = Int(ms / 1000 * sampleRate), g = gain(level)
+        let left = Float(g * (1 - max(0, side)) ), right = Float(g * (1 + min(0, side)))
+        for i in delay ..< audio.count { audio.left[i] += mono[i - delay] * left; audio.right[i] += mono[i - delay] * right }
+    }
+    for i in 0 ..< audio.count { audio.left[i] += wetLeft[i] * send; audio.right[i] += wetRight[i] * send }
+    // Glue, with every stem at the same loudness going in.
+    audio = audio.scaled(gain(glueInputLUFS - integratedLUFS(audio)))
+    let before = audio
+    audio = process(audio, through: [glue()])
+    // The largest reduction: the loudest 50 ms before against the same 50 ms after.
+    var reduction = 0.0
+    let window = Int(0.05 * sampleRate)
+    var at = 0, loudest = (0.0, 0)
+    func power(_ a: Audio, _ start: Int) -> Double {
+        var sum = 0.0
+        for i in start ..< start + window { sum += Double(a.left[i] * a.left[i] + a.right[i] * a.right[i]) }
+        return sum
+    }
+    while at + window <= before.count { let p = power(before, at); if p > loudest.0 { loudest = (p, at) }; at += window }
+    if loudest.0 > 0 { reduction = 10 * log10(loudest.0 / max(power(audio, loudest.1), 1e-12)) }
+    // Warmth: a tanh curve the stem's peak only leans on.
+    let drive = Float(settings.warmth / max(audio.samplePeak, 1e-6))
+    for i in 0 ..< audio.count {
+        audio.left[i] = tanh(audio.left[i] * drive) / drive
+        audio.right[i] = tanh(audio.right[i] * drive) / drive
+    }
+    return (audio, reduction)
 }
 
 // MARK: - The manifest and the note data (score.json)
@@ -799,7 +1621,8 @@ struct ScoreFile: Codable {
     struct NoteData: Codable {
         var instrument: String
         var pitch: Int
-        /// The kit's piece, a stable name: shaker, sideStick (the cross-stick), brushSwirl, brushTap.
+        /// The kit's piece, a stable name: shaker, sideStick (the tap that answers the guitar),
+        /// brushGhost, brushSwirl, brushTap.
         var drum: String?
         var velocity: Int
         var onsetBeats: Double
@@ -824,7 +1647,7 @@ struct ScoreFile: Codable {
 }
 
 func noteData(_ part: Part, loop: Bool) -> [ScoreFile.NoteData] {
-    part.notes.map { note in
+    part.notes.filter { !$0.texture }.map { note in
         // `settle` put every onset and length on a tick.
         let onset = Int((note.beat * Double(ppq)).rounded())
         let length = Int((note.length * Double(ppq)).rounded())
@@ -864,8 +1687,8 @@ func check(_ directory: URL) -> Bool {
     if !selfTest() { ok = false }
     // The grid is this script's, not the manifest's: a wrong manifest cannot agree with itself.
     if score.version != 1 || score.sampleRate != Int(sampleRate) || score.bpm != bpm || score.beatFrames != beatFrames
-        || score.loopBeats != loopBeats || score.loopFrames != loopFrames || score.loopFrames != 960_000 {
-        miss("score.json's grid is not 48 kHz, 96 BPM, 32 beats, 960 000 frames")
+        || score.loopBeats != loopBeats || score.loopFrames != loopFrames || score.loopFrames != 1_920_000 {
+        miss("score.json's grid is not 48 kHz, 96 BPM, 64 beats, 1 920 000 frames")
     }
     if score.stems.map(\.name) != stemNames { miss("score.json's stems are not \(stemNames)") }
     for stem in score.stems where stem.loopStart != rollFrames || stem.loopStart != 24_000 { miss("\(stem.name): the loop does not start at frame 24 000") }
@@ -1077,7 +1900,7 @@ func audition(_ directory: URL, cues: [(String, Double)], fadeIn: Double = 1.2) 
     return out
 }
 
-func writeAuditions(from directory: URL, to folder: URL) {
+func writeAuditions(from directory: URL, to folder: URL, against old: URL? = nil) {
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let score = loadScore(directory)
     func save(_ audio: Audio, _ name: String) {
@@ -1100,35 +1923,48 @@ func writeAuditions(from directory: URL, to folder: URL) {
     for clip in score.oneShots {
         save(readAudio(directory.appendingPathComponent(clip.file)), "oneshot-\(clip.name)")
     }
+    // An earlier render's full band, a second of nothing, then this one's.
+    if let old {
+        let before = loadScore(old)
+        let oldLoops = before.stems.map { readAudio(old.appendingPathComponent($0.file)).slice($0.loopStart ..< $0.loopStart + before.loopFrames) }
+        guard let oldGains = before.scenes[fullScene], let gains = score.scenes[fullScene] else { fail("no scene \(fullScene)") }
+        let first = sceneMix(oldLoops, oldGains), second = sceneMix(loops, gains)
+        var both = Audio(silence: first.count + Int(sampleRate) + second.count)
+        both.add(first); both.add(second, at: first.count + Int(sampleRate))
+        save(both, "ab-old-then-new-\(fullScene)")
+    }
 }
 
 // MARK: - Render
 
-func render(soundfont: String, to directory: URL) {
-    guard FileManager.default.fileExists(atPath: soundfont) else { fail("no soundfont at \(soundfont)") }
+func render(samples: String, to directory: URL) {
+    let library = URL(fileURLWithPath: samples)
+    let sfizz = library.appendingPathComponent("sfizz/build/library/bin/sfizz_render").path
+    guard FileManager.default.isExecutableFile(atPath: sfizz) else { fail("no sfizz_render at \(sfizz) (scripts/soundtrack-samples.sh builds it)") }
     let temp = FileManager.default.temporaryDirectory.appendingPathComponent("plain-soundtrack-\(ProcessInfo.processInfo.processIdentifier)")
     try? FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
     tempFolder = temp
-    defer { try? FileManager.default.removeItem(at: temp); tempFolder = nil }
+    defer { if ProcessInfo.processInfo.environment["SOUNDTRACK_KEEP_TEMP"] == nil { try? FileManager.default.removeItem(at: temp) }; tempFolder = nil }
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let tools = Tools(samples: library, sfizz: sfizz, temp: temp)
+    let room = loadRoom(library.appendingPathComponent("imreverbs/\(roomName).wav"))
+    print("Room: \(roomName), \(fmt(Double(room.count) / sampleRate, 2)) s")
 
     // Stems: three passes in a row; the middle one is the loop, with the first one's tails in it.
     let parts = [guitarPart(), bassPart(), brushesPart(), rhodesPart(), vibesPart()]
     var loops: [Audio] = []
     print("Rendering stems:")
     for part in parts {
-        let midi = temp.appendingPathComponent(part.name + ".mid")
-        let wav = temp.appendingPathComponent(part.name + ".wav")
-        try? midiFile([part], passes: 3, passBeats: loopBeats, tailBeats: 8).write(to: midi)
-        fluidsynth(midi, to: wav, soundfont: soundfont)
-        let dry = readAudio(wav)
-        guard dry.count >= 3 * loopFrames else { fail("\(part.name): the render is too short") }
-        let wet = polish(dry.slice(0 ..< 3 * loopFrames), polishes[part.name]!, tail: 0)
+        let played = triggers(for: part, tools)
+        let dry = play(played, name: part.name, passes: 3, passBeats: loopBeats, tailBeats: 8, tools)
+        let (wet, reduction) = master(dry.slice(0 ..< 3 * loopFrames), polishes[part.name]!, room: room)
+        if ProcessInfo.processInfo.environment["SOUNDTRACK_KEEP_TEMP"] != nil { writeWAV(wet, to: temp.appendingPathComponent(part.name + "-wet.wav")); writeWAV(dry, to: temp.appendingPathComponent(part.name + "-dry.wav")) }
         var loop = wet.slice(loopFrames ..< 2 * loopFrames)
         let third = wet.slice(2 * loopFrames ..< 3 * loopFrames)
         // Is the render periodic? Pass 2 against pass 3.
         var difference = 0.0
-        for i in 0 ..< loopFrames { difference = max(difference, Double(abs(loop.left[i] - third.left[i])), Double(abs(loop.right[i] - third.right[i]))) }
+        // (Not the last 10 ms: the offline engine's own edge at the end of what it was given.)
+        for i in 0 ..< loopFrames - 480 { difference = max(difference, Double(abs(loop.left[i] - third.left[i])), Double(abs(loop.right[i] - third.right[i]))) }
         let relative = db(difference) - db(max(loop.samplePeak, 1e-9))
         var note = "periodic (pass 2 against pass 3: \(fmt(relative)) dB)"
         if relative > -60 {
@@ -1141,9 +1977,9 @@ func render(soundfont: String, to directory: URL) {
                 loop.left[loopFrames - fade + i] = loop.left[loopFrames - fade + i] * (1 - w) + before.left[i] * w
                 loop.right[loopFrames - fade + i] = loop.right[loopFrames - fade + i] * (1 - w) + before.right[i] * w
             }
-            note = "pass 2 against pass 3 differ by \(fmt(relative)) dB (the reverb's own movement): seam crossfaded over 30 ms"
+            note = "pass 2 against pass 3 differ by \(fmt(relative)) dB (sfizz places a note within a sample): seam crossfaded over 30 ms"
         }
-        print("  \(part.name): \(part.notes.count) notes, \(note)")
+        print("  \(part.name): \(part.notes.filter { !$0.texture }.count) notes, \(played.count) samples played, glue \(fmt(reduction)) dB at most, \(note)")
         loops.append(loop)
     }
 
@@ -1165,8 +2001,8 @@ func render(soundfont: String, to directory: URL) {
         let map = scenePresence.first { $0.0 == scene }!.1
         return stemNames.map { map[$0] ?? 0 }
     }
-    let master = gain(fullBandLUFS - loudness(presence(fullScene)))
-    balanced = balanced.map { $0.scaled(master) }
+    let overall = gain(fullBandLUFS - loudness(presence(fullScene)))
+    balanced = balanced.map { $0.scaled(overall) }
     // Each scene's wanted level for each stem: its presence, raised as a whole when the scene is
     // sparse and would sit under the floor.
     var wanted: [String: [Double]] = [:]
@@ -1201,14 +2037,13 @@ func render(soundfont: String, to directory: URL) {
     print("Rendering one-shots:")
     var clips: [ScoreFile.Clip] = []
     for shot in oneShots() {
-        let midi = temp.appendingPathComponent(shot.name + ".mid")
-        let wav = temp.appendingPathComponent(shot.name + ".wav")
         let frames = Int(shot.seconds * sampleRate)
-        try? midiFile(shot.parts, passes: 1, passBeats: 0, tailBeats: Int(shot.seconds * bpm / 60) + 4).write(to: midi)
-        fluidsynth(midi, to: wav, soundfont: soundfont)
-        var dry = readAudio(wav)
-        if dry.count < frames { dry.add(Audio(silence: 0)); dry = Audio(left: dry.left + [Float](repeating: 0, count: frames - dry.count), right: dry.right + [Float](repeating: 0, count: frames - dry.count)) }
-        var clip = polish(dry.slice(0 ..< frames), polishes["oneShot"]!, tail: 0)
+        // Each player from their own place, then the room for all of them at once.
+        var dry = Audio(silence: frames)
+        for part in shot.parts {
+            dry.add(play(triggers(for: part, tools), name: "\(shot.name)-\(part.name)", passes: 1, passBeats: 0, tailBeats: Int(shot.seconds * bpm / 60) + 4, tools))
+        }
+        var (clip, _) = master(dry, polishes["oneShot"]!, room: room)
         // Out to silence over the last 0.4 s.
         let fade = Int(0.4 * sampleRate)
         for i in 0 ..< fade {
@@ -1216,6 +2051,8 @@ func render(soundfont: String, to directory: URL) {
             clip.left[frames - fade + i] *= g
             clip.right[frames - fade + i] *= g
         }
+        // And in from silence over the first millisecond: a sample's lead-in may not start at zero.
+        for i in 0 ..< 48 { let g = Float(i) / 48; clip.left[i] *= g; clip.right[i] *= g }
         clip = clip.scaled(gain(oneShotMomentaryLUFS[shot.name]! - momentaryMaxLUFS(clip)))
         let out = temp.appendingPathComponent(shot.name + "-clip.wav")
         writeWAV(clip, to: out)
@@ -1238,7 +2075,7 @@ func render(soundfont: String, to directory: URL) {
 
 let defaultDirectory = "Packages/PlainKit/Sources/Soundtrack/Resources/Soundtrack"
 var arguments = Array(CommandLine.arguments.dropFirst())
-guard !arguments.isEmpty else { fail("usage: soundtrack render --soundfont FILE [--out DIR] [--audition DIR] | check [--dir DIR] | audition --to DIR [--dir DIR]") }
+guard !arguments.isEmpty else { fail("usage: soundtrack render --samples DIR [--out DIR] [--audition DIR] | check [--dir DIR] | audition --to DIR [--dir DIR] [--against OLDDIR]") }
 let command = arguments.removeFirst()
 var options: [String: String] = [:]
 while arguments.count >= 2 {
@@ -1247,9 +2084,9 @@ while arguments.count >= 2 {
 }
 switch command {
 case "render":
-    guard let soundfont = options["--soundfont"] else { fail("render needs --soundfont FILE") }
+    guard let samples = options["--samples"] else { fail("render needs --samples DIR (see scripts/soundtrack-samples.sh)") }
     let directory = URL(fileURLWithPath: options["--out"] ?? defaultDirectory)
-    render(soundfont: soundfont, to: directory)
+    render(samples: samples, to: directory)
     let passed = check(directory)
     if let folder = options["--audition"] { writeAuditions(from: directory, to: URL(fileURLWithPath: folder)) }
     exit(passed ? 0 : 1)
@@ -1257,7 +2094,8 @@ case "check":
     exit(check(URL(fileURLWithPath: options["--dir"] ?? defaultDirectory)) ? 0 : 1)
 case "audition":
     guard let folder = options["--to"] else { fail("audition needs --to DIR") }
-    writeAuditions(from: URL(fileURLWithPath: options["--dir"] ?? defaultDirectory), to: URL(fileURLWithPath: folder))
+    writeAuditions(from: URL(fileURLWithPath: options["--dir"] ?? defaultDirectory), to: URL(fileURLWithPath: folder),
+                   against: options["--against"].map { URL(fileURLWithPath: $0) })
 default:
     fail("unknown command \(command)")
 }

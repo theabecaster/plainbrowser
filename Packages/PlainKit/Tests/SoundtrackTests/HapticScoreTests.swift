@@ -36,16 +36,16 @@ import Testing
 
     @Test func readsTheMusicFromTheScore() {
         #expect(score.bpm == 96)
-        #expect(score.loopBeats == 32)
+        #expect(score.loopBeats == 64)
         #expect(score.beatsPerBar == 4)
-        #expect(score.bass.count == 32)
+        #expect(score.bass.count == 55)
         // The cross-stick only: not the shaker's eighths, not the swirl.
-        #expect(score.rhythm.count == 20)
+        #expect(score.rhythm.count == 38)
         #expect(score.stingers.keys.sorted() == ["step-1", "step-2", "step-3"])
         #expect(score.stingers.values.allSatisfy { $0.count == 4 && $0 == $0.sorted() && $0[3] < 1 })
         #expect(score.endingChordBeats == 1)
         // One bass note a bar anchors it.
-        #expect(score.bass.filter(\.anchorsBar).count == 8)
+        #expect(score.bass.filter(\.anchorsBar).count == 16)
     }
 
     @Test func aSceneFeelsOnlyTheStemsItPlays() {

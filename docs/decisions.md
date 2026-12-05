@@ -8386,3 +8386,12 @@ page. What was decided where the spec is silent:
   session). Apple and passkey accounts are not affected.
 - **Clear History and Data erases the liked hearts once**, in `FeatureSheets` (the app's hook
   had added a second call).
+- **A notification that launches Plain reaches Messages.** iOS gives a cold launch's response
+  only to a delegate set before launch ends, so `MessagesLaunchReceiver` (Messages) is the
+  center's delegate from `didFinishLaunching` until a response comes; it then makes Messages
+  (`AppServices.startMessages`) and hands the response to `MessagesNotifications`. An inline
+  Reply in a background launch, with no window, now sends.
+- **Messages meets the first window before the launch's links open**, so a cold-start comment
+  link (`/c#`) opens its thread instead of a page. Each window meets Messages once.
+- **The Passport shows over the front window** and opens a conversation there, whichever window
+  installed it.

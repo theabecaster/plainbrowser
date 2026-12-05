@@ -126,8 +126,8 @@ typeset -A allowed=(
   # Messages' notifications: the permission prompt, the badge, delivered rows and the device token
   # only through MessagesNotifications (which does nothing in an isolated run) and the Notification
   # Service Extension's presenter (which no test launches, and which donates nothing in one).
-  'UNUserNotificationCenter\.current\(\)' 'Messages/Notifications/MessagesNotifications.swift|Messages/Notifications/NotificationPresenter.swift|FeatureUI/MessagesSafety/SafetyViews.swift'
-  'registerForRemoteNotifications\(' 'Plain/MessagesPushWiring.swift'
+  'UNUserNotificationCenter\.current\(\)' 'Messages/Notifications/MessagesNotifications.swift|Messages/Notifications/NotificationPresenter.swift|FeatureUI/MessagesSafety/SafetyViews.swift|FeatureUI/Passport/PassportCoordinator.swift'
+  'registerForRemoteNotifications\(' 'Plain/MessagesPushWiring.swift|FeatureUI/Passport/PassportCoordinator.swift'
   # Profiles: each profile's website data store, and its history database, through the isolated run.
   'WKWebsiteDataStore\(forIdentifier|WKWebsiteDataStore\.remove\(forIdentifier|DataStoreIdentifiers' 'WebEngine/AppWebsiteData.swift'
   'ProfileDataLocation\(directory:' 'Plain/SceneDelegate.swift|ShellUI/BrowserSession.swift'

@@ -146,7 +146,13 @@ public enum Opening {
             guard h.notify == row.notify || (h.notify == .ping && row.notify == .normal) else {
                 return .failed(.malformed)
             }
-            if case .unsend(_, let targetSeq, _) = parsed, row.retractSeq != targetSeq { return .failed(.malformed) }
+            // Read on its own, so an unsend with a wrong `target_seq` is `malformed` here even when
+            // another member of its body is invalid.
+            if let json = try? StrictJSON.parse(p.body), json.member("t") == .string("unsend") {
+                guard case .int(let targetSeq)? = json.member("target_seq"), row.retractSeq == targetSeq else {
+                    return .failed(.malformed)
+                }
+            }
         }
 
         // 5. Sender device. 6. Signature.

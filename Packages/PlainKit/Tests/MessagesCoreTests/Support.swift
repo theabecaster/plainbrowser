@@ -57,3 +57,18 @@ struct SeededRNG: RandomNumberGenerator {
         return z ^ z >> 31
     }
 }
+
+import CryptoKit
+
+/// Seals arbitrary bytes the way an envelope is sealed, for plaintexts `Envelope.seal` refuses to make.
+enum CryptoKitSeal {
+    static func seal(_ plaintext: Data, to prekey: PrekeyPrivate, account: ID16, device: ID16) throws -> SealedEnvelope {
+        var sender = try HPKE.Sender(
+            recipientKey: try Curve25519.KeyAgreement.PublicKey(rawRepresentation: prekey.publicKey.raw),
+            ciphersuite: .Curve25519_SHA256_ChachaPoly,
+            info: Envelope.info(recipientAccount: account, recipientDevice: device, prekeyID: prekey.prekeyID)
+        )
+        let ct = try sender.seal(plaintext)
+        return SealedEnvelope(enc: Bytes32(sender.encapsulatedKey)!, ct: ct)
+    }
+}

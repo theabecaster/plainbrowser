@@ -43,7 +43,7 @@ public struct Commit: Equatable, Sendable {
         guard predVersion < UInt64.max else { throw CanonicalError.badValue }
         let targets = targets.sorted()
         let members = members.sorted { $0.account < $1.account }
-        try Self.check(predVersion: predVersion, predHash: predHash, targets: targets, members: members)
+        try Self.check(op: op, predVersion: predVersion, predHash: predHash, targets: targets, members: members)
         self.conversationID = conversationID
         self.kind = kind
         self.predVersion = predVersion
@@ -57,14 +57,14 @@ public struct Commit: Equatable, Sendable {
         self.members = members
     }
 
-    private static func check(predVersion: UInt64, predHash: Bytes32, targets: [ID16], members: [Member]) throws {
+    private static func check(op: CommitOp, predVersion: UInt64, predHash: Bytes32, targets: [ID16], members: [Member]) throws {
         guard targets.count <= maxTargets, members.count <= MessagesRules.maxGroupMembers else {
             throw CanonicalError.badCount
         }
         for (a, b) in zip(targets, targets.dropFirst()) where !(a < b) { throw CanonicalError.unsorted }
         for (a, b) in zip(members, members.dropFirst()) where !(a.account < b.account) { throw CanonicalError.unsorted }
-        // "32 zero bytes for create": only version 0 has no predecessor.
-        guard predVersion > 0 || predHash.isZero else { throw CanonicalError.badValue }
+        // "0 for create" and "32 zero bytes for create": a create, and only a create, has no predecessor.
+        guard (op == .create) == (predVersion == 0), predVersion > 0 || predHash.isZero else { throw CanonicalError.badValue }
     }
 
     public func encoded() -> Data {
@@ -117,7 +117,7 @@ public struct Commit: Equatable, Sendable {
             members.append(Member(account: account, role: role))
         }
         try r.finish()
-        try Self.check(predVersion: predVersion, predHash: predHash, targets: targets, members: members)
+        try Self.check(op: op, predVersion: predVersion, predHash: predHash, targets: targets, members: members)
         self.targets = targets
         self.members = members
     }

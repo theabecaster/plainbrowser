@@ -75,7 +75,8 @@ public struct AttachmentRef: Equatable, Sendable {
         self.type = type
         w = try o.int("w")
         h = try o.int("h")
-        durationMs = try o.optional("duration_ms", o.int)
+        // `duration_ms` (video): required for a video, absent otherwise is fine.
+        durationMs = type == .mp4 ? try o.int("duration_ms") : try o.optional("duration_ms", o.int)
         expiresAt = try o.int("expires_at")
         if let text = try o.optional("thumb", o.string) {
             // Standard base64 here (the spec says "base64", not base64url).
@@ -213,8 +214,10 @@ public enum Body: Equatable, Sendable {
 
     public static func parse(_ bytes: Data) throws(BodyError) -> Body {
         do {
-            let o = try JSONObjectReader(try StrictJSON.parse(bytes))
-            return try parse(o)
+            let json = try StrictJSON.parse(bytes)
+            // "A fraction or exponent is `malformed`": in any member, known or ignored.
+            guard !json.hasOtherNumber else { throw BodyError.malformed }
+            return try parse(try JSONObjectReader(json))
         } catch {
             throw .malformed
         }
@@ -223,8 +226,6 @@ public enum Body: Equatable, Sendable {
     private static func parse(_ o: JSONObjectReader) throws -> Body {
         let t = try o.string("t")
         guard let kind = BodyKind(rawValue: t) else {
-            // An unknown kind's name is shown nowhere, but it is kept; bound it.
-            guard !t.isEmpty, t.utf8.count <= 64 else { throw BodyError.malformed }
             return .unknown(kind: t)
         }
         switch kind {

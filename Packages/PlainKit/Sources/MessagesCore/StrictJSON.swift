@@ -30,7 +30,9 @@ public enum JSONValue: Equatable, Sendable {
 
     public func member(_ name: String) -> JSONValue? {
         guard case .object(let members) = self else { return nil }
-        return members.first { $0.name == name }?.value
+        // Scalar-exact, like the duplicate check: "é" spelled two ways is two names.
+        let wanted = Array(name.utf8)
+        return members.first { $0.name.utf8.elementsEqual(wanted) }?.value
     }
 
     /// Equality that ignores the order of object members, for comparing a re-encoded fixture.
@@ -45,6 +47,16 @@ public enum JSONValue: Equatable, Sendable {
             return Double(a) == Double(b)
         default:
             return self == other
+        }
+    }
+
+    /// Whether any number anywhere in the value is outside 0 to 2^53 − 1 or not an integer.
+    public var hasOtherNumber: Bool {
+        switch self {
+        case .otherNumber: true
+        case .object(let members): members.contains { $0.value.hasOtherNumber }
+        case .array(let items): items.contains(where: \.hasOtherNumber)
+        default: false
         }
     }
 
@@ -219,6 +231,10 @@ public struct StrictJSON {
             case UInt8(ascii: "\""):
                 // The input was valid UTF-8 and escapes add only whole scalars, so this cannot fail.
                 guard let s = String(validating: out, as: UTF8.self) else { throw JSONError.invalidUTF8 }
+                // I-JSON (RFC 7493 §2.1): no noncharacters, escaped or literal, in names or values.
+                for u in s.unicodeScalars where u.value & 0xFFFE == 0xFFFE || (0xFDD0...0xFDEF).contains(u.value) {
+                    throw JSONError.invalidUTF8
+                }
                 return s
             case 0x00...0x1F: throw JSONError.syntax
             case UInt8(ascii: "\\"):

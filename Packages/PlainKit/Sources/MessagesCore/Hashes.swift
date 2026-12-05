@@ -150,6 +150,31 @@ public struct ReportManifest: Equatable, Sendable {
     public let items: [Item]
     public let createdAt: UInt64
 
+    /// The note as sent and hashed: normalized (moderation §5.1).
+    public let note: String
+
+    /// A note, normalized (moderation §5.1): no C0 or C1 control, bidi control or U+FEFF (the
+    /// characters the owner's tool would print escaped), no white space at either end, and no
+    /// other change (no Unicode normalization form).
+    public static func normalizedNote(_ note: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        for u in note.unicodeScalars {
+            switch u.value {
+            case 0x00...0x1F, 0x80...0x9F, 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069, 0xFEFF: continue
+            default: scalars.append(u)
+            }
+        }
+        var kept = Array(scalars)
+        while let last = kept.last, last.properties.isWhitespace { kept.removeLast() }
+        while let first = kept.first, first.properties.isWhitespace { kept.removeFirst() }
+        var out = String.UnicodeScalarView()
+        out.append(contentsOf: kept)
+        return String(out)
+    }
+
+    /// Throws for anything the server would refuse: a report id that is not a UUIDv7, a category
+    /// outside 1 to 5 (moderation §3), a note over 280 scalars or 1,120 bytes after
+    /// normalization, 0 or more than 5 reported accounts, 0 or more than 50 items.
     public init(
         reportID: ID16, reporterAccount: ID16, reporterDevice: ID16, conversationID: ID16, category: UInt8,
         note: String, reportedAccounts: [ID16], items: [Item], createdAt: UInt64
@@ -157,11 +182,15 @@ public struct ReportManifest: Equatable, Sendable {
         let reported = reportedAccounts.sorted()
         guard (1...5).contains(reported.count), (1...50).contains(items.count) else { throw CanonicalError.badCount }
         for (a, b) in zip(reported, reported.dropFirst()) where a == b { throw CanonicalError.unsorted }
+        let note = Self.normalizedNote(note)
+        guard Identifiers.clientIDTimestamp(reportID) != nil, (1...5).contains(category) else { throw CanonicalError.badValue }
+        guard note.unicodeScalars.count <= 280, note.utf8.count <= 1120 else { throw CanonicalError.badLength }
         self.reportID = reportID
         self.reporterAccount = reporterAccount
         self.reporterDevice = reporterDevice
         self.conversationID = conversationID
         self.category = category
+        self.note = note
         noteHash = Crypto.sha256(Data(note.utf8))
         self.reportedAccounts = reported
         self.items = items

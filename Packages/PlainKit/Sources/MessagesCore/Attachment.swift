@@ -33,7 +33,9 @@ public enum AttachmentCipher {
     }
 
     /// The number of chunks of a plaintext: at least 1 (an empty file is one empty chunk).
-    public static func chunkCount(plaintextLength: Int) -> Int { max(1, (plaintextLength + chunk - 1) / chunk) }
+    public static func chunkCount(plaintextLength: Int) -> Int {
+        max(1, plaintextLength / chunk + (plaintextLength % chunk == 0 ? 0 : 1))
+    }
 
     /// The encrypted length of a plaintext of `length` bytes.
     public static func sealedLength(plaintextLength length: Int) -> Int {
@@ -44,7 +46,10 @@ public enum AttachmentCipher {
     /// file chunk by chunk, so a 100 MB video never sits in memory.
     public static func sealChunk(_ plaintext: Data, index: UInt64, final: Bool, key: Data) throws -> Data {
         guard key.count == 32 else { throw AttachmentError.badKey }
-        guard plaintext.count <= chunk, final || plaintext.count == chunk else { throw AttachmentError.badLength }
+        // Never an empty chunk, unless the file is empty: then one empty chunk, index 0.
+        guard plaintext.count <= chunk, final || plaintext.count == chunk, !plaintext.isEmpty || index == 0 else {
+            throw AttachmentError.badLength
+        }
         let box = try ChaChaPoly.seal(
             plaintext, using: SymmetricKey(data: key), nonce: try ChaChaPoly.Nonce(data: nonce(index)),
             authenticating: aad(index, final: final)
@@ -75,7 +80,7 @@ public enum AttachmentCipher {
     /// and the last chunk's length, or nil when no plaintext seals to that length.
     public static func framing(objectLength length: Int) -> (chunks: Int, lastLength: Int)? {
         guard length >= MessagesRules.attachmentTagBytes else { return nil }
-        let n = max(1, (length + sealedChunk - 1) / sealedChunk)
+        let n = max(1, length / sealedChunk + (length % sealedChunk == 0 ? 0 : 1))
         let last = length - (n - 1) * sealedChunk
         guard last >= MessagesRules.attachmentTagBytes else { return nil }
         return (n, last)

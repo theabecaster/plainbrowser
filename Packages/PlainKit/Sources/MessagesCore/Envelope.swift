@@ -294,7 +294,6 @@ public enum Envelope {
     public static func decrypt(
         _ sealed: SealedEnvelope, prekey: PrekeyPrivate, recipientAccount: ID16, recipientDevice: ID16
     ) throws(DecryptFailure) -> Data {
-        guard isCiphertextLength(sealed.ct.count) else { throw .undecryptable }
         do {
             let key = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: prekey.raw)
             var recipient = try HPKE.Recipient(

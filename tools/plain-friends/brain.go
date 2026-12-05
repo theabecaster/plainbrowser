@@ -116,9 +116,6 @@ func (f *Friend) onEnvelope(ctx context.Context, in *Incoming) {
 		}
 		return
 	}
-	if f.st.Owner.IsZero() {
-		f.st.Owner = from
-	}
 	target := struct {
 		conv, client, author proto.ID
 		seq                  int64
@@ -165,13 +162,13 @@ func (f *Friend) onEnvelope(ctx context.Context, in *Incoming) {
 		if rand.IntN(100) < 20 {
 			quote = &proto.Reply{ClientID: target.client, SenderAccount: target.author}
 		}
-		return f.reply(ctx, target.conv, text, link, quote)
+		return f.reply(ctx, target.conv, target.author, text, link, quote)
 	})
 }
 
 // reply answers in a conversation, with the one edit, the cards, the one
 // unsend and the group as the conversation goes on.
-func (f *Friend) reply(ctx context.Context, conv proto.ID, text string, link bool, quote *proto.Reply) error {
+func (f *Friend) reply(ctx context.Context, conv, person proto.ID, text string, link bool, quote *proto.Reply) error {
 	cs := f.conv(conv)
 	answer := replyTo(f.st.Name, text, link)
 	switch {
@@ -217,10 +214,10 @@ func (f *Friend) reply(ctx context.Context, conv proto.ID, text string, link boo
 			return nil
 		})
 	}
-	if f.st.Name == f.cfg.Host && !f.st.GroupMade && cs.Kind == proto.KindDM && cs.Replies >= 2 {
-		f.st.GroupMade = true
-		owner := f.st.Owner
-		f.later(jitter(12*time.Second, 20*time.Second), "group", func(ctx context.Context) error { return f.startGroup(ctx, owner) })
+	// One group per person who talks to the host (each test account gets its own).
+	if f.st.Name == f.cfg.Host && !f.st.GroupWith[person.String()] && cs.Kind == proto.KindDM && cs.Replies >= 2 {
+		f.st.GroupWith[person.String()] = true
+		f.later(jitter(12*time.Second, 20*time.Second), "group", func(ctx context.Context) error { return f.startGroup(ctx, person) })
 	}
 	return nil
 }
@@ -241,7 +238,7 @@ func (f *Friend) startGroup(ctx context.Context, owner proto.ID) error {
 	}
 	id, err := f.createGroup(ctx, "Saturday ☀️", others)
 	if err != nil {
-		f.st.GroupMade = false
+		delete(f.st.GroupWith, owner.String())
 		return err
 	}
 	f.logf("made group %s with %d others", id, len(others))

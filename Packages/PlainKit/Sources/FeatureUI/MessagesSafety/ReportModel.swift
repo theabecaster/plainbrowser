@@ -28,6 +28,8 @@ public final class ReportModel {
     public private(set) var phase: Phase = .loading
     /// The messages that can go, oldest first.
     public private(set) var candidates: [MessageItem] = []
+    /// The thread's newest seq when the sheet loaded: the report sends nothing newer.
+    private var seenThroughSeq: Int64?
     public private(set) var selection = ReportSelection(candidates: [], chosen: [])
     public var category: ReportCategory?
     public var note = ""
@@ -85,6 +87,8 @@ public final class ReportModel {
             return
         }
         let date = now()
+        // Only what this sheet showed is sent: an edit landing while it is open stays out.
+        seenThroughSeq = thread.latestSeq
         candidates = thread.messages.filter { $0.isReportable(now: date) }
         let first: String? = switch target {
         case .message(let m): candidates.contains { $0.id == m.id } ? m.id : nil
@@ -121,7 +125,8 @@ public final class ReportModel {
         do {
             let sent = try await engine.report(
                 conversationID: target.conversationID ?? "", category: category.rawValue, note: ReportNote.normalize(note),
-                reportedAccountIDs: reported, chosenMessageIDs: selection.chosen, contextMessageIDs: selection.context
+                reportedAccountIDs: reported, chosenMessageIDs: selection.chosen, contextMessageIDs: selection.context,
+                seenThroughSeq: seenThroughSeq
             )
             if alsoBlock, let person, !person.isBlocked {
                 // The report is safe on the device by now. A failed block is said on the done

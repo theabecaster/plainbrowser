@@ -10,13 +10,25 @@ import WebEngine
 @MainActor
 enum PostFrames {
     private static let key = "messages.postFrames"
-    /// Past this many the store starts over: closed tabs' entries are few and small, and a
-    /// long-lived store never grows without bound (as the post tabs' openers).
+    /// The most frames kept: past it the oldest noted go first. Closed tabs' entries are never
+    /// removed one by one (the store spans every window), so recency bounds the store, and a
+    /// frame noted recently is never lost to old ones.
     private static let limit = 200
     private static var saved: [UUID: SavedPostFrame] = [:]
+    /// The tabs in `saved`, oldest noted first.
+    private static var order: [UUID] = []
     private static var isLoaded = false
     private static var load: Task<Void, Never>?
     private static var needsSave = false
+    /// The last write: each write waits for the one before, so an older snapshot never lands
+    /// after a newer one.
+    private static var writing: Task<Void, Never>?
+
+    /// One stored frame, in the order kept.
+    private struct Entry: Codable, Sendable {
+        var id: UUID
+        var frame: SavedPostFrame
+    }
 
     /// Gives `pool` the last launch's frames, read once, off the main thread. Asked for as the
     /// window is made, so the frames are there before the saved tabs get their web views; a tab
@@ -25,16 +37,17 @@ enum PostFrames {
         if isLoaded { return pool.restorePostFrames(saved) }
         let reading = load ?? Task {
             let key = key, limit = limit
-            let stored = await Task.detached(priority: .userInitiated) { () -> [UUID: SavedPostFrame] in
+            let stored = await Task.detached(priority: .userInitiated) { () -> [Entry] in
                 guard let data = TestIsolation.defaults.data(forKey: key),
-                      let pairs = try? JSONDecoder().decode([String: SavedPostFrame].self, from: data), pairs.count <= limit
-                else { return [:] }
-                var frames: [UUID: SavedPostFrame] = [:]
-                for (id, frame) in pairs { if let id = UUID(uuidString: id) { frames[id] = frame } }
-                return frames
+                      let entries = try? JSONDecoder().decode([Entry].self, from: data)
+                else { return [] }
+                return Array(entries.suffix(limit))
             }.value
-            // What this launch already recorded wins.
-            saved.merge(stored) { current, _ in current }
+            // What this launch already recorded wins, and stays the most recent.
+            var merged = stored.filter { saved[$0.id] == nil }
+            merged.append(contentsOf: order.compactMap { id in saved[id].map { Entry(id: id, frame: $0) } })
+            order = merged.map(\.id)
+            saved = Dictionary(merged.map { ($0.id, $0.frame) }, uniquingKeysWith: { _, last in last })
             isLoaded = true
             if needsSave { save() }
         }
@@ -51,19 +64,23 @@ enum PostFrames {
         let entry = tab.postFrame.map { SavedPostFrame(post: $0.post, isShown: tab.showsPostFrame) }
         guard saved[tab.id] != entry else { return }
         saved[tab.id] = entry
+        order.removeAll { $0 == tab.id }
+        if entry != nil { order.append(tab.id) }
+        while order.count > limit { saved[order.removeFirst()] = nil }
         save()
     }
 
-    /// Written off the main thread: the encoding is not the main thread's work.
+    /// Written off the main thread, in order: the encoding is not the main thread's work.
     private static func save() {
         // Not before the last launch's frames are in: they would be written over.
         guard isLoaded else { return needsSave = true }
         needsSave = false
-        let frames = saved
+        let entries = order.compactMap { id in saved[id].map { Entry(id: id, frame: $0) } }
         let key = key
-        Task.detached(priority: .utility) {
-            let pairs = Dictionary(uniqueKeysWithValues: frames.map { ($0.key.uuidString, $0.value) })
-            guard let data = try? JSONEncoder().encode(pairs) else { return }
+        let previous = writing
+        writing = Task.detached(priority: .utility) {
+            await previous?.value
+            guard let data = try? JSONEncoder().encode(entries) else { return }
             TestIsolation.defaults.set(data, forKey: key)
         }
     }

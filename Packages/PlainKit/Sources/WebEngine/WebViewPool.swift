@@ -928,6 +928,8 @@ public final class WebViewPool {
         of tab: Tab, width: CGFloat, timeout: Duration = EngineChoices.webKitReplyTimeout,
         completion: @escaping (UIImage?) -> Void
     ) {
+        // A post frame is the tab's page: its view (Plain's header over the embed) is the picture.
+        if tab.showsPostFrame { return completion(postFrameSnapshot(of: tab, width: width)) }
         // Not a page Screen Time covers: the snapshot would draw it without the cover.
         guard let slot = slots[tab.id], slot.container != nil, slot.webView.url != nil, width > 0,
               !slot.webView.isBlockedByScreenTime else {

@@ -15,7 +15,9 @@ import WebEngine
 /// Trust (§4): the platform's name and symbol come from Plain's recognizer; the author's name
 /// and handle come from the card and show as plain text only.
 final class PostFrameView: UIView, PostFrameSurface {
-    private let postFrame: PostFrame
+    /// Weak: the frame owns this view (`PostFrame.surface`).
+    private weak var postFrame: PostFrame?
+    private let post: FramedPost
     private var obscured = UIEdgeInsets.zero
     private weak var placedWebView: UIView?
     private var isOpening = false
@@ -33,13 +35,13 @@ final class PostFrameView: UIView, PostFrameSurface {
     private let fallbackOpen = UIButton(configuration: .borderedProminent())
     private let fallbackRetry = UIButton(configuration: .plain())
 
-    private var post: FramedPost { postFrame.post }
     private var platform: String { post.link.platform.displayName }
     /// The embed plays on black; a post, the fallback and the wait sit on Plain's ground.
-    private var showsBlackStage: Bool { post.isVideo && postFrame.phase != .unavailable }
+    private var showsBlackStage: Bool { post.isVideo && postFrame?.phase != .unavailable }
 
     init(_ postFrame: PostFrame) {
         self.postFrame = postFrame
+        post = postFrame.post
         super.init(frame: .zero)
         backgroundColor = Palette.background
         accessibilityIdentifier = "postFrame"
@@ -89,7 +91,7 @@ final class PostFrameView: UIView, PostFrameSurface {
         reloadButton.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             Haptic.tap.play(in: self)
-            self.postFrame.reload("tap")
+            self.postFrame?.reload("tap")
         }, for: .primaryActionTriggered)
         stage.addSubview(reloadButton)
 
@@ -107,7 +109,7 @@ final class PostFrameView: UIView, PostFrameSurface {
         fallbackRetry.configuration?.title = String(localized: "Try Again")
         fallbackRetry.tintColor = Palette.accent
         fallbackRetry.accessibilityIdentifier = "postFrame.fallback.retry"
-        fallbackRetry.addAction(UIAction { [weak self] _ in self?.postFrame.reload("retry") }, for: .primaryActionTriggered)
+        fallbackRetry.addAction(UIAction { [weak self] _ in self?.postFrame?.reload("retry") }, for: .primaryActionTriggered)
         for view in [fallbackLabel, fallbackOpen, fallbackRetry] { fallback.addArrangedSubview(view) }
         fallback.axis = .vertical
         fallback.alignment = .center
@@ -139,6 +141,7 @@ final class PostFrameView: UIView, PostFrameSurface {
     // MARK: State
 
     private func update(animated: Bool) {
+        guard let postFrame else { return }
         let phase = postFrame.phase
         let webView = postFrame.webView
         if placedWebView !== webView {
@@ -233,7 +236,7 @@ final class PostFrameView: UIView, PostFrameSurface {
     /// opens), else the full site in this tab, through Plain's normal navigation: Back returns
     /// to the frame.
     private func openOnPlatform() {
-        guard !isOpening, let tab = postFrame.tab else { return }
+        guard !isOpening, let tab = postFrame?.tab else { return }
         isOpening = true
         Haptic.tap.play(in: self)
         let url = post.url

@@ -218,6 +218,18 @@ extension WebViewPool {
         for tab in tabsWithWebViews() { adoptSavedPostFrame(for: tab) }
     }
 
+    /// A picture of `tab`'s post frame as it is on screen, at `width` points and
+    /// `EngineChoices.swipeSnapshotPixelsPerPoint` (`snapshot(of:)`). Nil when it is not in a window.
+    func postFrameSnapshot(of tab: Tab, width: CGFloat) -> UIImage? {
+        guard let surface = tab.postFrame?.surface, surface.window != nil, width > 0, surface.bounds.width > 0 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = EngineChoices.swipeSnapshotPixelsPerPoint * width / surface.bounds.width
+        format.opaque = true
+        return UIGraphicsImageRenderer(bounds: surface.bounds, format: format).image { _ in
+            _ = surface.drawHierarchy(in: surface.bounds, afterScreenUpdates: false)
+        }
+    }
+
     func adoptSavedPostFrame(for tab: Tab) {
         guard let saved = savedPostFrames.removeValue(forKey: tab.id), tab.postFrame == nil, !tab.isPrivate else { return }
         // The frame was the tab's page only while the tab was at the post's own address.

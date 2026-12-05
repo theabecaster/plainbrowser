@@ -313,11 +313,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             services.settingsSaved(settings, by: addressBarData)
         }
         // Read when a clear runs: the sync starts once the database is open.
-        sheets.didClearBrowsingData = { [services] in
-            await services.systemSync?.browsingDataCleared()
-            // The hearts this phone filled in Site Comments are browsing data too.
-            await CommentLikes.shared.erase()
-        }
+        sheets.didClearBrowsingData = { [services] in await services.systemSync?.browsingDataCleared() }
         let browser = BrowserViewController(
             session: self.session, data: addressBarData, sheets: sheets, launch: launch
         ) { [weak self] in

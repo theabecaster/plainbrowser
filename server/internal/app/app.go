@@ -412,7 +412,7 @@ func (a *App) buildAuth() error {
 		Pool: a.Pool, Clock: deps.Clock, Log: deps.Log,
 		Cfg: auth.Config{Env: cfg.Env, AppleAudiences: cfg.AppleAudiences,
 			Passkey:      webauthn.Params{RPID: cfg.PasskeyRPID, Origin: cfg.PasskeyOrigin},
-			TombstoneKey: cfg.TombstoneKey, RateKey: cfg.RateKey},
+			TombstoneKey: cfg.TombstoneKey, RateKey: cfg.RateKey, DevAuthSecret: cfg.DevAuthSecret},
 		Keys: apple.NewKeyCache(deps.AppleKeys, deps.Clock.Now), Apple: deps.Apple,
 		Bucket: deps.Bucket, Hooks: deps.Hooks,
 		Sleep: func(ctx context.Context, d time.Duration) {

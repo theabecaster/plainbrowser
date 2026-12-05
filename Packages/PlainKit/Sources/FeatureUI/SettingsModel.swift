@@ -309,8 +309,6 @@ enum Wording {
     static let pageAppearanceFooter = "Shows websites dark, light or as they were made, apart from Plain's own colors. Change one site from the address bar."
     static let tabLayoutUnavailableFooter = "This screen is too narrow for a tab list. Swipe up from the address bar to see your tabs."
     static let searchEngineFooter = "Searches from the address bar use this engine."
-    static let musicFooter = "Plays in the introduction and in places like Settings and History, never over a website. Automatic follows Silent Mode."
-    static let musicLowPowerFooter = "Music pauses in Low Power Mode."
     static let customEngineFooter = "Paste a search results address with %s where the search words go."
     static let clearFooter = "Removes your history, cookies and website data from this device."
     static let clearConfirmTitle = "Clear History and Data?"

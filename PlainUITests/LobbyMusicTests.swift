@@ -69,7 +69,7 @@ final class LobbyMusicTests: XCTestCase {
         glyph.tap()
         waitForLog(app, "music:muted")
         XCTAssertTrue(glyph.exists, "the glyph hid for a choice")
-        XCTAssertEqual((glyph.value as? String)?.hasPrefix("Sound Off"), true, "the glyph does not say Off: \(String(describing: glyph.value))")
+        XCTAssertEqual(glyph.value as? String, "Off", "the glyph does not say Off: \(String(describing: glyph.value))")
         // The symbol's change has settled.
         Thread.sleep(forTimeInterval: 0.6)
         shot("settings-off")

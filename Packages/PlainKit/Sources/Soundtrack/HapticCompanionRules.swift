@@ -522,7 +522,7 @@ struct HapticCompanionRules: Sendable {
         case .otherAudio: FixedChoices.soundtrackOtherAudioFade
         case .ended: FixedChoices.soundtrackTakeoverFade
         case .inactive: FixedChoices.soundtrackDuckFade
-        case .replaced, .voiceOver, .interrupted, .routeLost, .pageAudio, .failed, .routeChanged, .music: nil
+        case .replaced, .interrupted, .routeLost, .pageAudio, .failed, .routeChanged, .music: nil
         }
     }
 

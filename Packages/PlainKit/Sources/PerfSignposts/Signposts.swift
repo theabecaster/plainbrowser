@@ -588,9 +588,8 @@ public enum Signposts {
     public static let introHapticsDrop: StaticString = "introHaptics.drop"
     /// Interval: the haptic engine stopping, until it is released.
     public static let introHapticsStop: StaticString = "introHaptics.stop"
-    /// Event: the Haptic Music glyph was tapped; the message says "on" or "off".
-    public static let introHapticsToggle: StaticString = "introHaptics.toggle"
-    /// Event: the music glyph was tapped; the message is the new choice ("on" or "off").
+    /// Event: the music glyph was tapped (the music and the haptic music); the message is the
+    /// new choice ("on" or "off").
     public static let introMusicToggle: StaticString = "introMusic.toggle"
     /// Interval: a place in front to the lobby music's begin, or the dwell cancelled.
     public static let lobbyDwell: StaticString = "lobby.dwell"

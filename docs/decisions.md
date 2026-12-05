@@ -8528,3 +8528,35 @@ disagree, it wins.
 - Delete Account for an email account confirms with a fresh code in an alert.
 - Not done: linking Apple and email to one account (phase 2); keeping the code step across a
   relaunch.
+## Intro music: one glyph, on at every launch, never saved; the ringer does not matter (2026-12-05, ringer-fade lane)
+
+The owner, testing on the Duo: "by default play unless user toggles it, and it shouldn't save its
+state on restart; this simplifies the music thing", then "music and haptics mute should be one
+button, not two separate controls." This replaces the same day's three-choice music glyph
+(Automatic, On, Off), the haptic music's own glyph and Settings > Music.
+
+- **`.playback` with `.mixWithOthers`, always.** Heard whether the ringer is on or off; the
+  category never changes after the first start, so the category switch and its own hand-over
+  check in `setMusic` are gone. The guard that finds a page's session before a start stays.
+  An earlier answer in this lane (a timed silent system sound to fade the music in when Silent
+  mode turns off; no public API reads Silent mode) was dropped unshipped: the ringer no longer
+  matters.
+- **One glyph, two states** (`MusicToggle`: `speaker.wave.2` / `speaker.slash`, "Music",
+  On/Off, a toggle) immediately before Skip and Passport's close control. Off fades the music
+  out over 1.2 s and the haptic music with it on the music's envelope; On fades both in over
+  1.6 s. `HapticCompanion` follows `Soundtrack.music` and has no choice of its own. With no
+  Taptic Engine the glyph is the music's alone.
+- **Session only.** `Soundtrack.music` starts On at every launch and is never written. The keys
+  earlier builds saved (`PlainIntroMusic`, `PlainIntroHapticsOff`) are deleted the first time
+  the soundtrack is made. `FixedChoices.soundtrackMusicKey`, `introHapticsOffKey` and
+  `introHapticsDefaultOn` are gone.
+- **Settings > Music removed** (its rows, footer and UI test): nothing to set when nothing is
+  kept.
+- **VoiceOver no longer silences the music.** That rule belonged to Automatic (On was always
+  heard under VoiceOver); with On the default it would have been a glyph saying On over silence.
+  `FixedChoices.soundtrackSilentUnderVoiceOver` and the VoiceOver condition are gone; the glyph
+  is in the top row for anyone who wants it off.
+- **Kept:** the user's own audio wins (silent while it plays, the fade-in when it ends), recovery
+  after a lock or an interruption, a page's audio taking over.
+- **The lobby** is being removed by another lane; its glyph was only kept compiling (one tap
+  toggles the same choice).

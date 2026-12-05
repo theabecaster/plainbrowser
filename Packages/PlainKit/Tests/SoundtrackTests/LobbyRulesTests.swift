@@ -413,7 +413,7 @@ import Testing
     @Test func aHoldKeepsTheClockAndARejoinBringsItBack() {
         var rules = SoundtrackRules()
         #expect(rules.handle(.begin(run: 1, cue: .lobby, otherAudio: false, pageAudio: false))
-            == [.start(generation: 1, audio: true, cue: .lobby, ducked: false, music: .automatic)])
+            == [.start(generation: 1, audio: true, cue: .lobby, ducked: false, music: .on)])
         #expect(rules.handle(.hold(run: 1, true, fade: 0.06)) == [.hold(true, fade: 0.06)])
         // Twice is once; another run's hold is nothing.
         #expect(rules.handle(.hold(run: 1, true, fade: 0.06)) == [])
@@ -429,12 +429,12 @@ import Testing
         // Away and back while held: the new transport keeps the hold until the owner rejoins.
         #expect(rules.handle(.foreground(false)) == [.stop(.inactive, .cut)])
         #expect(rules.handle(.foreground(true))
-            == [.start(generation: 2, audio: true, cue: .lobby, ducked: false, music: .automatic), .hold(true, fade: 0)])
+            == [.start(generation: 2, audio: true, cue: .lobby, ducked: false, music: .on), .hold(true, fade: 0)])
         #expect(rules.handle(.hold(run: 1, false, fade: 1.6)) == [.hold(false, fade: 1.6)])
         // A new run is never held.
         _ = rules.handle(.hold(run: 1, true, fade: 0.06))
         #expect(rules.handle(.begin(run: 2, cue: .lobby, otherAudio: false, pageAudio: false))
-            == [.stop(.replaced, .cut), .start(generation: 3, audio: true, cue: .lobby, ducked: false, music: .automatic)])
+            == [.stop(.replaced, .cut), .start(generation: 3, audio: true, cue: .lobby, ducked: false, music: .on)])
         #expect(!rules.held)
     }
 
@@ -443,11 +443,11 @@ import Testing
         var rules = SoundtrackRules()
         _ = rules.handle(.begin(run: 1, cue: .lobby, otherAudio: false, pageAudio: false))
         #expect(rules.handle(.otherAudio(true)) == [.stop(.otherAudio, .quick)])
-        #expect(rules.handle(.otherAudio(false)) == [.start(generation: 2, audio: true, cue: .lobby, ducked: false, music: .automatic)])
+        #expect(rules.handle(.otherAudio(false)) == [.start(generation: 2, audio: true, cue: .lobby, ducked: false, music: .on)])
         #expect(rules.handle(.active(false)) == [.duck(true)])
         #expect(rules.handle(.active(true)) == [.duck(false)])
         #expect(rules.handle(.interrupted(true)) == [.stop(.interrupted, .cut)])
-        #expect(rules.handle(.active(true)) == [.start(generation: 3, audio: true, cue: .lobby, ducked: false, music: .automatic)])
+        #expect(rules.handle(.active(true)) == [.start(generation: 3, audio: true, cue: .lobby, ducked: false, music: .on)])
         // Off shows Off and one tap brings it back, on the same clock.
         #expect(rules.handle(.music(.off)) == [.music(.off)])
         #expect(rules.audibility == .silent(.muted))

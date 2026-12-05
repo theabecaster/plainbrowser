@@ -505,32 +505,38 @@ feature (rarely a few), with "New in Plain" in the rings' place, and Done. The f
 | The intro's own "not needed" conditions (e.g. already signed in) | Never | They know the feature |
 | Shown once (any answer, or none), or met in onboarding | Never again | Once |
 | An earlier intro seen | The new one, once | Each is its own |
-| One slide | "New in Plain", the music's glyphs; no Skip (the slide's own Not Now or Done is the way out) | Two exits would repeat each other |
+| One slide | "New in Plain", the music's glyph; no Skip (the slide's own Not Now or Done is the way out) | Two exits would repeat each other |
 | Two or more slides | The rings after "New in Plain", Skip on every slide but the last | As onboarding |
 | Plain Dev or a Debug build | Settings > About has "Show Update Intro", which shows it now | A fresh install is a new user and would never see it |
 
 While it is up, no tip starts (it takes the launch's tip slot) and the empty-tab default-browser
 card stays away for the launch. A link from another app ends it at once.
 
-### Screens with music: the haptic music's glyph (2026-12-04)
+### Screens with music: the music glyph (2026-12-05)
 
-The first-run intro, the update intros and Passport's sign-up play the soundtrack, and it is also
-felt (docs/research/intro-haptics.md). One glyph turns the feel off and on
-(`HapticMusicToggle`; `apple.haptics.and.music.note`, with a slash when off).
+The first-run intro, the update intros and Passport's sign-up (reached from an intro) play the
+soundtrack, heard and felt (docs/research/intro-sound.md, intro-haptics.md). One glyph
+(`MusicToggle`; `speaker.wave.2`, `speaker.slash` when off) turns the music and the haptic music
+off and on together. Owner, 2026-12-05: "by default play unless user toggles it, and it shouldn't
+save its state on restart; this simplifies the music thing", and "music and haptics mute should
+be one button, not two separate controls."
 
 | State | The glyph | Why |
 |---|---|---|
-| A screen with music, on a phone with a Taptic Engine | Shown from the first step after the splash to the end: in the top row immediately before Skip (alone at the trailing edge where there is no Skip; in Passport's header before its close control). White on the dawn's sky, ink on paper | It acts on this screen only, so it lives here and not in Settings |
-| No Taptic Engine (every iPad, the simulator) | Not shown | Nothing to turn off |
-| Low Power Mode, or the phone is hot (thermal state serious or critical) | Not shown; the haptic music is off. Both come back by themselves | The user asked the phone to save power; decorative haptics are the first thing to drop |
-| The user's own audio is playing, or a page is playing sound | Not shown for the rest of that run | The soundtrack is silent for them, and a rhythm in the hand against another song is two songs at once |
-| The haptic engine failed twice in a run | Not shown for the rest of that run | The intro matters more |
-| Off (its own state), typing a handle (Passport), the keyboard up, a sheet of Plain's over the step, Plain not active | Shown, in its state; the haptic music is quiet and comes back by itself | Hiding it would make it jump on and off within one screen |
-| VoiceOver | Shown: a toggle button, "Haptic Music", "On" or "Off". The haptic music plays (the sound does not) | A felt rhythm does not compete with speech |
-| Off (the slash) | Stays off on every later step, update intro and Passport visit, and after a relaunch, until it is tapped again | One remembered choice (`FixedChoices.introHapticsOffKey`), on by default |
+| A screen with music | Shown from the first step after the splash to the end: in the top row immediately before Skip (alone at the trailing edge where there is no Skip; in Passport's header before its close control). White on the dawn's sky, ink on paper. 12 pt to Skip, its target reaching past the symbol | It acts on this screen only, so it lives there |
+| On (every launch starts here) | `speaker.wave.2`; heard whether the ringer is on or off, and felt on a phone with a Taptic Engine. VoiceOver: "Music", "On", a toggle | The owner's default |
+| Off | `speaker.slash`; the sound fades out over 1.2 s and the feel with it. VoiceOver: "Music", "Off" | One tap from the default |
+| Its choice | Held for the app's session: the same on every later step, update intro and Passport in that launch; On again after a relaunch. Nothing is saved (earlier builds' saved choices are deleted) | Owner, 2026-12-05 |
+| No Taptic Engine (every iPad) | Shown; it is the music's alone | The sound is still there to turn off |
+| Low Power Mode, a hot phone, the haptic engine failed | Shown while the sound can change; the feel is off | The glyph still acts on the sound |
+| Another app's audio is playing, or a page is playing sound | Not shown while it plays (another app: back with the music's fade-in when it stops, asked every 2 s) | Silent whatever it says |
+| The sound failed or headphones were pulled, on a phone with the feel | Shown: it acts on the feel | An outside cause took only the sound |
+| Off, typing a handle (Passport), the keyboard up, a sheet of Plain's over the step, Plain not active, a call, VoiceOver | Shown, in its state | Never hidden for a choice the user can undo |
 
-Tapping it plays no haptic of its own: the answer is in the hand. It never moves Skip: the spacer
-before it takes the room.
+A tap swaps the symbol with the system's replace effect (a crossfade under Reduce Motion) and plays
+no haptic of its own: the music and its feel changing are the answer. On fades both in over 1.6 s;
+a step that began with the music off starts it from bar 1 with the usual fade-in. It never moves
+Skip: the spacer before it takes the room.
 
 ### Plain's places: lobby music and its glyph (2026-12-05)
 
@@ -556,30 +562,6 @@ title never move.
 | No touch for 5 minutes | Ended (a fade); the next touch starts a new dwell | Hidden | Nobody is there |
 | The same screen beside a page (the side pane, a popover, a medium detent) | Never | No slot | A page shows |
 | Start screen, search, the switcher, the page sheet, Site Settings, Reader, Site Comments, Search Tabs, a conversation | Never | — | Browsing, or about the page |
-
-### Screens with music: the music glyph (2026-12-05)
-
-The sound's own glyph (`MusicToggle`), immediately before the haptic music's; the two come
-together through `IntroMusicGlyphs`, so onboarding, the update intros and Passport place them
-alike: sound, haptics, then Skip. Owner, on the Duo, 2026-12-05: someone on Silent can tap to hear
-the music, someone with sound can tap to mute it.
-
-| State | The glyph | Why |
-|---|---|---|
-| A screen with music, while a choice can change what is heard | Shown from the first step after the splash to the end, the same size, color and row as the haptics glyph | It acts on this screen only |
-| Automatic (the default): the Silent switch decides | `speaker.wave.2`. VoiceOver: "Music", "Automatic", hint "Follows Silent Mode" | iOS cannot tell Plain the switch's state, so the glyph shows what plays when the phone is not on Silent |
-| Off | `speaker.slash`; never heard. VoiceOver: "Music", "Off". The haptic music plays on | One tap from the default: whoever hears the music mutes it at once |
-| On | `speaker.wave.2`; heard even on Silent. VoiceOver: "Music", "On", hint "Plays even in Silent Mode" | From Off, the next tap. Automatic never comes back: the choice is the user's from then on |
-| Another app's audio is playing | Not shown while it plays; back with the music's fade-in when it stops (asked every 2 s) | Silent whatever it says (On mixes with their audio and stays silent under it) |
-| A page's sound has the session; the sound failed; headphones pulled | Not shown for the rest of that run | An outside cause the glyph cannot change |
-| Off, Plain not active, a lock, a call, VoiceOver | Shown, in its state | Never hidden for a choice the user can undo: one tap brings it back (owner, 2026-12-05) |
-| Its choice | One saved choice, shared with Settings > Music > Sound, kept after a relaunch (`FixedChoices.soundtrackMusicKey`) | One global choice (owner, 2026-12-05; a screen-local rule was tried and dropped the same day) |
-
-A tap plays the selection tick (on Silent the first tap changes nothing heard) and swaps the
-symbol with the system's replace effect (a crossfade under Reduce Motion). Mid-step, Off fades the
-sound out over 0.4 s and On fades it in over 0.6 s on the same clock (the duck's fades); a step
-that began with the music off starts it from bar 1 with the usual fade-in. The haptic music
-follows the music's clock either way.
 
 ### Tab gallery (Gallery mode, reachable with a card to show: `others ≥ 1`, or a page on screen)
 

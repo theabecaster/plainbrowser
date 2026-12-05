@@ -7443,3 +7443,46 @@ the app, with no question and no page first. Research, sources and measurements:
   written (found with `-PlainIdleProbe`: `_UIDragSourceLiftEffect`). Not an app regression: it
   fails the same at the commit after it landed and before the PlainSQLite merge. Same rule as the
   other menu-only tests ("UI test idle stalls"); users keep the drag.
+
+## Intro music, redone as a played quartet (2026-12-05, intro-live-music lane)
+
+The owner, on the Duo: "the music sounds too MIDI; I want something more like live music; it
+needs to be redone." Supersedes "Sources" in the intro soundtrack entry of 2026-12-04. Detail and
+numbers: `docs/research/intro-sound.md` §9 and §11.
+
+- **Same piece, new players.** Key, tempo, chords, scenes, loudness targets, the figures, the
+  ending and the engine are unchanged. The render script now plays the score as a band would and
+  renders it with sfizz from multisampled recordings; one convolved room, gentle glue and a
+  little saturation replace the plate reverb.
+- **16 bars, 40 s (owner).** The eight chords twice, A A', so a held slide hears the loop half as
+  often. The size budget goes from 2 MB to 3.5 MB; 3.09 MB ships. For the app this is data only
+  (`score.json`: `loopBeats` 64, `loopFrames` 1 920 000); the haptics read the same file.
+- **Timing is measured.** The guitar's place in the bar comes from GuitarSet's bossa nova comping
+  (annotations only, owner-approved); the rest from the lead's research
+  (`live-music-techniques`): the accent on 3, every chord change pushed an eighth, a fixed lag
+  per player, a slow shared drift. Where GuitarSet and the research disagreed (the research had
+  the bar's later eighths 12 and 18 ms early; guitarists play them 3 to 9 ms late), the guitar
+  and bass follow the measurement and the percussion follows the research at half strength, so
+  no two players are more than about 20 ms apart.
+- **Libraries and licenses.** Only rendered audio ships; nothing below is in the app or the repo.
+  | Library | License |
+  |---|---|
+  | FreePats Spanish Classical Guitar (nylon guitar) | CC0 1.0 |
+  | Karoryfer Shinyguitar (guitar hand noises only) | CC0 1.0 |
+  | Karoryfer Sneakybass (upright bass) | CC0 1.0 |
+  | Karoryfer Swirly Drums (brushes, close microphones) | CC0 1.0 |
+  | Versilian VCSL (small shaker, vibraphone with soft mallets) | CC0 1.0 |
+  | jRhodes3d, Jeff Learman (Rhodes) | Samples CC BY; music made with them CC0 |
+  | Voxengo IM Reverbs, "Small Drum Room" (the room) | Free for any use, commercial included; not redistributed |
+  | GuitarSet, Xi et al. (timing measurements) | CC BY 4.0 |
+  | sfizz (the sampler, a render tool) | BSD 2-Clause; not linked or shipped |
+- **The guitar is a substitution.** The owner named quartertone's ClassicalGuitar-multisampled
+  (Freesound pack 11573, CC BY 4.0). Freesound gives pack downloads only to a signed-in account,
+  and the lane does not sign in or ask for credentials. FreePats' guitar is CC0 (read on its own
+  page), a real nylon guitar sampled at nearly every semitone, with one velocity and no noises;
+  the noises come from Shinyguitar. If the owner downloads the Freesound pack, the guitar's
+  sampler is one function in `scripts/soundtrack.swift`.
+- **Credits.** Settings > About > Intro Music shows `Soundtrack/NOTICE.txt`: every library above
+  and "GuitarSet (Xi et al.), CC BY 4.0". The MuseScore_General notice is gone with the soundfont.
+- **Nothing is left to the sampler's chance.** Which take, which fret, how bright and how far
+  into the attack are drawn from a seed in the script, so a render repeats.

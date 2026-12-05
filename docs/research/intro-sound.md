@@ -2,6 +2,10 @@
 
 Status: built, 2026-12-04, branch `msg-intro-sound` (based on `messages`). Plan revision 5 passed three
 Codex plan reviews; "As built" at the end lists what changed while building and the measured numbers.
+**Redone 2026-12-05** (branch `intro-live-music`) after the owner heard it on the Duo: "too MIDI; I
+want something more like live music." Same piece, key, tempo, scenes, one-shots and engine; now
+played by a quartet of multisampled instruments in one room, 16 bars long. §11 has what changed
+and the numbers; the sections above it are updated in place.
 
 Owner, 2026-12-04: the onboarding intro, the Messages update intro and the Passport sign-up get
 a premium background soundtrack: real instruments, soft jazz such as bossa nova, matched to the
@@ -10,8 +14,10 @@ performant, pleasant way to do something like this and implement it properly wit
 
 ## Bottom line
 
-- **Music:** a slow bossa in D major, 96 BPM, one 8-bar loop of exactly 20 s, played by five
-  sampled instruments: nylon guitar, upright bass, brushes and shaker, Rhodes, vibraphone.
+- **Music:** a slow bossa in D major, 96 BPM, one 16-bar loop (A A') of exactly 40 s, played by
+  five multisampled instruments: nylon guitar, upright bass, brushes and shaker, Rhodes, vibraphone.
+- **Played, not sequenced** (§11): measured bossa timing, a lag per player, a slow shared drift,
+  pushed chords, no two-bar cell played twice the same way, one real room.
 - **Adaptive by layers.** The five stems play in sample sync for the whole intro. A slide is a mix
   of them (a *scene*). A slide change ramps the mix at once and lands a short vibraphone figure
   (a *stinger*) on the next eighth note, at most about 0.34 s after the tap. The UI never waits.
@@ -24,12 +30,12 @@ performant, pleasant way to do something like this and implement it properly wit
   run time; a new update intro needs no new render (§2).
 - **Ready for haptics:** the score's notes ship as JSON beside the clips, and the engine
   publishes its clock and every transition, for a later Core Haptics companion (§5, §6).
-- **Cost:** about 1.8 MB of AAC in the app (budget 2 MB). Nothing runs before the first frame.
+- **Cost:** 3.1 MB of AAC in the app (budget 3.5 MB; owner, 2026-12-05). Nothing runs before the first frame.
   The engine streams from disk (about 10 MB while it plays, measured in §10) and is torn down when the intro ends.
 - **Engine:** `AVAudioEngine` with one `AVAudioPlayerNode` per stem and one for stingers, in a
   new leaf module `Soundtrack`. No dependency.
-- **Sources:** rendered offline with FluidSynth 2.6.3 from MuseScore_General.sf3 (MIT). Only the
-  rendered clips ship. The soundfont's acknowledgements ship in Settings > About.
+- **Sources:** rendered offline with sfizz from free sample libraries (CC0, one CC BY; §9). Only
+  the rendered clips ship. Credits are in Settings > About > Intro Music.
 
 ## 1. How adaptive music is done
 
@@ -64,7 +70,7 @@ long notes are kept off the stinger's register, and the lead listens to every en
 
 | | Memory | CPU | Seam |
 |---|---|---|---|
-| Decode each stem to a PCM buffer, `.loops` | 5 x 7.7 MB (20 s, 48 kHz, stereo, float) = 38 MB | Lowest | Exact |
+| Decode each stem to a PCM buffer, `.loops` | 5 x 15.4 MB (40 s, 48 kHz, stereo, float) = 77 MB | Lowest | Exact |
 | **Stream each stem with `scheduleSegment`, two loop passes always queued** | About 2 MB | Five AAC decoders, well under 1% of a core, off the render thread | Exact: queued segments are contiguous |
 
 Streaming is chosen: 38 MB for background music is not in keeping with Plain. A unit test renders
@@ -83,23 +89,25 @@ their real neighbors. The check decodes the shipped file and tests the seam it w
 | | Choice | Why |
 |---|---|---|
 | Key | D major | Sits in the nylon guitar's open, warm register; bright without being sharp |
-| Tempo | 96 BPM, eighth-note bossa feel | Slow and unhurried, in the owner's 80 to 96 range. A beat is exactly 625 ms and 30 000 samples at 48 kHz, so every bar line is a whole millisecond, a whole sample and a whole FluidSynth block (64 samples): each loop pass renders identically, which makes the seam exact |
-| Loop | 8 bars = 20.000 s = 960 000 samples | Long enough not to feel like a loop on one slide; a 4-bar loop is heard three times in 30 s |
-| Feel | Straight eighths (bossa does not swing), timing humanized by a few ms and velocities varied, from a seeded generator, the same on every pass | Not a stock loop, and still periodic |
+| Tempo | 96 BPM, eighth-note bossa feel | Slow and unhurried, in the owner's 80 to 96 range. A beat is exactly 625 ms and 30 000 samples at 48 kHz, so every bar line is a whole millisecond and a whole sample |
+| Loop | 16 bars (A A') = 40.000 s = 1 920 000 samples | The eight chords twice, played differently the second time: a held slide hears the loop half as often (owner, 2026-12-05; it was 8 bars and 20 s) |
+| Feel | Straight eighths (bossa does not swing). Timing and dynamics are a player's, not chance (§11), from a seeded generator, the same on every pass | Not a stock loop, and still periodic |
 
 ### Stems
 
-| Stem | Instrument (GM program in MuseScore_General) | Part |
+| Stem | Instrument (library, §9) | Part |
 |---|---|---|
-| `guitar` | Nylon guitar (24) | The bossa comping: thumb on the bass strings on 1 and 3, fingers on the two-bar partido alto rhythm, rootless four-note voicings with the 9th or 13th on top, small voice leading between chords |
-| `bass` | Acoustic bass (32) | Root on 1, fifth on the "and" of 2 into 3, an approach note into each new chord |
-| `brushes` | Brush kit (bank 128, 40) plus shaker | Shaker eighths with the offbeats softer, a brushed snare on the cross-stick rhythm, a quiet ride on 2 and 4. No kick |
-| `rhodes` | Electric piano 1 (4) | Held shell voicings, one per bar, arriving just after the downbeat |
-| `vibes` | Vibraphone (11) | The tune: a slow eight-bar line, mostly chord tones and long notes, rests in bars 4 and 8 so the loop breathes |
+| `guitar` | Nylon guitar (FreePats, with Shinyguitar's hand noises) | The bossa comping: thumb on the bass strings on 1 and 3 (the accent on 3), three fingers pinching rootless voicings with the 9th or 13th on top; every chord change lands an eighth early |
+| `bass` | Upright bass, fingered (Sneakybass) | Root on 1, fifth on 3 (the accent); half notes in one bar, a dotted quarter and an eighth in the next; a step into each new chord; bars 8 and 16 walk |
+| `brushes` | Brushed snare (Swirly Drums, close microphones) and small shaker (VCSL) | Shaker eighths, down on the beat and up off it; brush taps that answer the guitar; ghost taps; the other brush stirring the head all the time, leaning into 2 and 4. No kick |
+| `rhodes` | Rhodes Mark I (jRhodes3d) | Short stabs, pushed an eighth early with the guitar, and an answer on the "and" of 2 |
+| `vibes` | Vibraphone, soft mallets, motor off (VCSL) | The tune: a slow line of chord tones and long notes, rests in bars 4, 8, 12 and 16. The second eight bars turn it around |
 
-Polish, offline: high-pass on everything but the bass, a gentle presence dip on the guitar, one
-shared plate-style reverb (Apple's `AVAudioUnitReverb`, low mix) rendered per stem so the stems
-still sum to the mix. No bus compressor: the level is gentle and the peaks are checked instead.
+Mix, offline: high-pass on everything, a gentle presence dip on the guitar; each player's first
+reflections and **one real room** (a convolved impulse response, the same for every stem, so the
+stems still sum to the mix); gentle glue (Apple's dynamics processor, 0.2 to 3 dB at the loudest
+moment); a little saturation. Panned as a 1960s combo: guitar left of center, bass center,
+brushes right, vibraphone left, Rhodes right.
 
 ### Scenes
 
@@ -199,8 +207,8 @@ beat (625 ms) could land after they settle; a bar (2.5 s) would be a different m
 | True peak of every scene mix, and of any scene plus any one-shot | Under -1 dBTP |
 | Clipping | No sample at full scale in any shipped file |
 | Loop seam, on the decoded shipped file | The step across the seam and the high-frequency energy around it are within the file's own normal range (no click) |
-| Stem length | Exactly 960 000 frames between the pre-roll and post-roll |
-| Size of everything shipped | 2 MB or less |
+| Stem length | Exactly 1 920 000 frames between the pre-roll and post-roll |
+| Size of everything shipped | 3.5 MB or less (owner, 2026-12-05; it was 2 MB with the 8-bar loop) |
 
 Format: AAC-LC in `.m4a`, 48 kHz. Stems 96 to 128 kbps stereo (bass may be mono); decided by
 the size budget once rendered. Hardware decoding is not needed: five software AAC decoders cost
@@ -208,30 +216,39 @@ far less than 1% of a core.
 
 ## 5. Render pipeline
 
-`scripts/make-soundtrack.swift` (run by hand when the music changes; never in the build):
+`scripts/soundtrack-samples.sh DIR` fetches the sample libraries and builds sfizz (about 2.5 GB,
+on a test Mac, deleted afterwards). `scripts/make-soundtrack.sh --samples DIR` (run by hand when
+the music changes; never in the build) then:
 
-1. Writes one MIDI file per stem and per one-shot from the score in the script (seeded
-   humanization). The loop is written three times in a row.
-2. Renders each with `fluidsynth -ni -F … -r 48000`, reverb and chorus off.
-3. Polish with `AVAudioEngine` offline (EQ, reverb).
-4. Cuts the middle pass with its 0.5 s pre-roll and post-roll on exact sample positions.
-5. Measures each scene (ITU-R BS.1770 loudness, true peak), trims scene gains into the window.
-6. Encodes with `afconvert` into `Packages/PlainKit/Sources/Soundtrack/Resources/Soundtrack/`.
-7. Writes `score.json` beside the clips: the manifest (tempo, sample rate, loop start and
+1. Plays the score in the script: every note gets its place (§11) and its velocity, seeded.
+2. Turns every note into one sample to play: which recording, how far retuned, how bright, how
+   far into its attack. All of it is drawn from the seed in the script; nothing is left to the
+   sampler's own chance.
+3. Writes SFZ files (one region per different sound, a voice per guitar string and for the bass)
+   and MIDI files, and renders them with `sfizz_render`. The loop is rendered three times in a row.
+4. EQ (Apple's, offline), the player's first reflections, the room (an FFT convolution with vDSP),
+   glue (Apple's dynamics processor), saturation.
+5. Cuts the middle pass with its 0.5 s pre-roll and post-roll on exact sample positions.
+6. Measures each scene (ITU-R BS.1770 loudness, true peak), trims scene gains into the window.
+7. Encodes with `afconvert` into `Packages/PlainKit/Sources/Soundtrack/Resources/Soundtrack/`.
+8. Writes `score.json` beside the clips: the manifest (tempo, sample rate, loop start and
    length, stems, scenes and gains, one-shots) and **the note data** (see below).
 
-`scripts/check-soundtrack.swift` decodes the shipped files and fails on any miss of §4. It runs
-without the soundfont, so anyone can run it.
+`scripts/check-soundtrack.sh` decodes the shipped files and fails on any miss of §4. It runs
+without the samples, so anyone can run it. `scripts/soundtrack-guitarset.py` prints the timing
+measurements the guitar is played by (§11).
 
-The soundfont is never committed. Temporary MIDI and WAV go to a temp folder and are removed.
-Same inputs give the same MIDI; the audio is the same on the same FluidSynth and macOS versions.
+No sample library is committed. Temporary SFZ, MIDI and WAV go to a temp folder and are removed.
+Same inputs give the same notes and the same choice of samples; the audio is the same on the
+same sfizz and macOS versions.
 
 ### Note data for other consumers (lead, 2026-12-04)
 
 A haptic companion for the Silent switch is planned in a later lane (Core Haptics on the same
 clock). It needs the score, so `score.json` carries every event of every stem's loop and of
 every one-shot: onset in beats (from the loop's or clip's start), instrument, MIDI pitch,
-velocity (0 to 127) and duration in beats, after humanization, exactly as rendered. Haptic
+velocity (0 to 127) and duration in beats, as played (after the timing of §11), exactly as rendered. The
+players' noises (a damped string, a hand moving) are rendered but are not notes, and are not in it. Haptic
 patterns can then be generated from the same notes the ear hears.
 
 ## 6. The engine
@@ -312,9 +329,9 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
   time (the engine's, in hardware samples; only used to read "now") and file frames (the stem
   file's own, offset by the pre-roll).
 - **Loop.** Each stem node gets `scheduleSegment(file, startingFrame: preRoll, frameCount:
-  960 000, at: nil, completionCallbackType: .dataConsumed)`. Two passes are queued at the start;
-  each completion (checked against the generation) queues one more, so one to two passes (20 to
-  40 s) are always ahead.
+  1 920 000, at: nil, completionCallbackType: .dataConsumed)`. Two passes are queued at the start;
+  each completion (checked against the generation) queues one more, so one to two passes (40 to
+  80 s) are always ahead.
 - **One-shots.** Decoded once to PCM buffers. Scheduled with `scheduleBuffer(at:)` at a
   player-time sample: the next multiple of an eighth (15 000 samples) that is at least the lead
   ahead of now. The lead is two I/O buffers plus 10 ms, read from the running configuration
@@ -374,8 +391,8 @@ A haptic companion (Core Haptics, the next lane) follows the same music. What it
   timeline and events are live.
 - **`score.json`** (§5) has `"version": 1`; for every stem and one-shot, each note's onset and
   length in beats (exact MIDI ticks) and in samples, instrument, MIDI pitch, velocity, and for
-  the kit the piece's stable name (`shaker`, `sideStick` for the cross-stick, `brushSwirl`,
-  `brushTap`); `wraps: true` on a note that rings past the loop's end; each one-shot's
+  the kit the piece's stable name (`shaker`, `sideStick` for the tap that answers the guitar,
+  `brushGhost`, `brushSwirl`, `brushTap`); `wraps: true` on a note that rings past the loop's end; each one-shot's
   `accentBeats` (the ending's chord lands 1 beat into its clip); and each scene's gains.
 
 ### Conditions
@@ -476,11 +493,24 @@ slice is up (cut); reading one step for minutes (the loop holds); a second Passp
 
 ## 9. Licenses
 
-MuseScore_General.sf3 is MIT (FluidR3 by Frank Wen, FluidR3Mono by Michael Cowgill, adapted by
-S. Christian Collins, with samples from Ethan Winer and Michael Schorsch). Its acknowledgements
-must ship with derivatives: the rendered clips are derivatives, so the notice ships as
-`Soundtrack/NOTICE.txt`, shown in Settings > About with the other notices. FluidSynth (LGPL) is a
-render tool only and is not linked or shipped. Recorded in `docs/decisions.md`.
+Only rendered audio ships. No sample, impulse response or tool is in the app or the repository.
+The libraries were downloaded to a test Mac, used for the render and deleted (owner, 2026-12-05).
+
+| What | Source | License | Note |
+|---|---|---|---|
+| Nylon guitar | FreePats, Spanish Classical Guitar (roberto@zenvoid.org), 2019-06-18 | CC0 1.0 | **A substitution.** The owner named quartertone's ClassicalGuitar-multisampled (Freesound pack 11573, CC BY 4.0): Freesound serves pack downloads only to a signed-in account, and the lane does not sign in. FreePats is a real recorded nylon guitar, nearly every semitone, one velocity; license read on its page |
+| Guitar hand noises | Karoryfer Shinyguitar (release and mute samples only) | CC0 1.0 | FreePats has no noises |
+| Upright bass | Karoryfer Sneakybass 1.000 | CC0 1.0 | |
+| Brushes | Karoryfer Swirly Drums 1.104, the snare's close microphones | CC0 1.0 | |
+| Shaker, vibraphone | Versilian VCSL (Shaker, Small; Vibraphone, Soft Mallets) | CC0 1.0 | |
+| Rhodes | jRhodes3d (Jeff Learman) | Samples CC BY; "license for musicians using this to make music: CC0" (its LICENSE) | Not plain CC0 as first thought; the music use is |
+| Room | Voxengo IM Reverbs, "Small Drum Room" | Free for any use, commercial included; the file itself may not be sold or changed | Not redistributed |
+| Timing data | GuitarSet (Xi, Bittner, Pauwels, Ye, Bello; ISMIR 2018), annotations only | CC BY 4.0 | Numbers measured from it are in the script; credited |
+| Sampler | sfizz | BSD 2-Clause | A render tool: not linked, not shipped |
+
+Credits ship as `Soundtrack/NOTICE.txt`, shown in Settings > About as "Intro Music": every library
+above, and "GuitarSet (Xi et al.), CC BY 4.0". Recorded in `docs/decisions.md`. The first render's
+soundfont (MuseScore_General, MIT) is no longer used, so its notice is gone.
 
 ## 10. As built (2026-12-04)
 
@@ -541,3 +571,59 @@ Footprint on the blocking step, 8 s in (Debug, three launches each): 33, 29, 29 
 soundtrack; 43, 38, 39 MB with it. So about **10 MB while it plays** (the engine, nine players
 and five AAC decoders), more than the plan's "few MB" guess, and about 1% of one core. All of it
 is released when the music ends (the engine is stopped, the files closed, the one-shots freed).
+
+## 11. Redone as a played quartet (2026-12-05)
+
+The owner, after hearing the first render on the Duo: "the music sounds too MIDI; I want
+something more like live music; it needs to be redone." What made it sound sequenced, and what
+replaced each thing:
+
+| Was | Now |
+|---|---|
+| A General MIDI soundfont: a few looped samples an instrument, one take a note | Multisampled recordings: a different take or fret for a repeated note, velocity layers (Rhodes, brushes), four takes a note on the bass and the snare, the bass player's and the guitarist's hand noises |
+| Random jitter of a few ms on every note | **A player's timing.** By eighth of the bar, the guitar's fingers and thumb sit where 36 bossa comping takes by six guitarists sit at the median (GuitarSet; `scripts/soundtrack-guitarset.py`): the fingers push the last eighth 5 ms early, the thumb is 6 to 9 ms late off the beat. The bass follows the thumb's table. The shaker and brushes play the second half of each half bar 6 and 9 ms early (samba percussion; Naveda 2009, Haugen 2014, halved for eighths). Then a fixed lag per player (shaker -8 ms, bass +5, Rhodes +12, vibraphone +10 to +18), a slow 1/f drift (about 4 ms, half shared by the band, back on the grid at the seam, never over 9 ms), and only 1.2 ms of chance |
+| Chords rolled low to high by a fixed 7.5 ms a string | A pinch: the fingers within 1.5 to 10 ms (4.5 at the median) in no fixed order, as measured (low to high in only 29% of GuitarSet's chords). One voice a string: a new note ends the last on that string. Fingers lift 40 to 90% of the way to the next chord (measured median 62%). The ending is a real strum, 25 ms a string |
+| The same two bars four times | 16 bars, A A'. Every chord change is pushed an eighth early (guitar and Rhodes). The accent is on 3 (thumb 52 and 62, bass 64 and 74). No two-bar cell of the batida repeats exactly; the bass alternates half notes with a dotted quarter and an eighth, and turns that around in A'; ghosted thumb and brush notes; fills only in bars 8 and 16; the tune turns around in A' |
+| Flat velocities with a little chance | A swell over each two bars, the tune louder as it climbs, the Rhodes from 35 to 70 so the tines bark only on the leaned-on stabs; then 3 steps of chance |
+| Rhodes pads, four beats long | Short stabs |
+| Vibraphone notes cut at their written length | The pedal: a note rings to the bar line after its written end |
+| A brush "swirl" sample on 2 and 4 | Long recordings of a brush stirring the head, always sounding, swelling into 2 and 4 from a different place each time; taps and ghost taps over it |
+| Apple's plate reverb on each stem | One real small room for everyone (convolution), each player's own first reflections, a 1960s combo's panning, gentle glue and a little saturation |
+
+Kept exactly: the piece, key, tempo, chords, scenes and their loudness targets, the three figures,
+the ending, the stamp, their lengths, the eighth-note grid the engine places them on, the stem
+file layout (0.5 s of the loop's end, the loop, 0.5 s of its start), `score.json`'s schema
+(`version` 1, `sideStick`, `accentBeats`) and every line of the engine. What changed for the app
+is data: `loopBeats` 64, `loopFrames` 1 920 000, 16 chords, more notes. The haptics read the same
+file, so they follow the new bass line and brush taps; their golden files were rewritten.
+
+Not done, and why:
+
+- **Slide squeaks.** None of the free packs has one for nylon strings. The guitarist's hand is
+  heard instead: strings damped as the fingers lift, a release under some thumb notes, the hand
+  landing before two chord changes in each half.
+- **Velocity layers on the guitar and the vibraphone.** FreePats has one take a note; VCSL's
+  softer vibraphone layer is 20 dB quieter than its recording noise allows. Both are played
+  from one clean layer, darker when softer (a low-pass that opens with velocity).
+- **The stems are not sample-exact periodic.** sfizz places a note within a sample of where it
+  is asked, differently from pass to pass, so pass 2 and pass 3 differ (by -19 to -25 dB on
+  pitched stems, by as much as the signal on the shaker's noise). The script bends each loop's
+  last 30 ms onto the samples before its start, as §8 planned, and the check finds no click.
+
+Measured (`scripts/check-soundtrack.sh`, on the shipped files):
+
+| | First render | Now |
+|---|---|---|
+| Shipped | 1.70 MB | 3.09 MB (budget 3.5): five stems of 0.50 to 0.67 MB, five one-shots, score.json, the credits |
+| Loop | 20 s | 40 s |
+| Scenes | -21.0 to -19.0 LUFS | -21.0 (one guitar) to -19.0 LUFS (the full band) |
+| Seams | 0.00 to 0.10 of the click threshold | 0.01 to 0.59 |
+| Worst true peak while playing | -1.8 dBTP | -2.4 dBTP |
+| Worst true peak at the ending | -1.6 dBTP | -1.3 dBTP |
+| Glue, at each stem's loudest 50 ms | none | guitar 0.9, bass 3.2, brushes 1.0, Rhodes 0.2, vibraphone 0.3 dB |
+
+Timing of the render against the score (attack found in the dry stem, 48 kHz): Rhodes 2.0 ms
+late on average (2.6 ms spread, the detector's own), guitar 2.5, vibraphone 3.9; the shaker's
+loudest point lands on its note within 1.8 ms.
+
+The engine's memory was not measured again: it streams, so a longer file costs disk, not memory.

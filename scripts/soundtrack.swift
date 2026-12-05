@@ -712,13 +712,13 @@ func brushesPart() -> Part {
         for position in 0 ..< 8 {
             let accent = position == 4 ? 6 : position == 0 ? 2 : 0
             shaker.append(Note(beat: eighth(bar, Double(position)), pitch: 82, velocity: (position % 2 == 0 ? 44 : 34) + accent,
-                               length: 0.2, drum: "shaker", art: position % 2 == 0 ? "down" : "up"))
+                               length: 0.3, drum: "shaker", art: position % 2 == 0 ? "down" : "up"))
         }
         // A ghosted sixteenth into 3, and into 1 of every second bar.
         shaker.append(Note(beat: eighth(bar, 3.5), pitch: 82, velocity: 22, length: 0.1, drum: "shaker", art: "up"))
         if bar % 2 == 1 { shaker.append(Note(beat: eighth(bar, 7.5), pitch: 82, velocity: 20, length: 0.1, drum: "shaker", art: "up")) }
         for position in taps[bar] {
-            kit.append(Note(beat: eighth(bar, position), pitch: 37, velocity: position == 3 || position == 5 ? 44 : 40, length: 0.2, drum: "sideStick"))
+            kit.append(Note(beat: eighth(bar, position), pitch: 37, velocity: position == 3 || position == 5 ? 44 : 40, length: 0.4, drum: "sideStick"))
         }
         // Ghost taps: the brush barely touching, a sixteenth before a tap.
         for position in bar % 2 == 0 ? [2.5] : [1.5, 4.5] {
@@ -726,7 +726,7 @@ func brushesPart() -> Part {
         }
         // The other brush stirs the head all the time, and leans into 2 and 4.
         for position in [2.0, 6] {
-            kit.append(Note(beat: eighth(bar, position), pitch: 40, velocity: 34, length: 0.9, drum: "brushSwirl", art: "stir"))
+            kit.append(Note(beat: eighth(bar, position), pitch: 40, velocity: 34, length: 1.6, drum: "brushSwirl", art: "stir"))
         }
     }
     let notes = perform(shaped(shaker, seed: 38, depth: 4), feel: Feel(lag: -8, seed: 37, micro: percussionMicro), loop: loopBeats)
@@ -839,7 +839,7 @@ func oneShots() -> [OneShot] {
     ])
     let stamp = OneShot(name: "stamp", seconds: 1.6, parts: [
         Part(name: "vibes", instrument: "Vibraphone", channel: 3, program: 11, notes: [Note(beat: 0, pitch: 57, velocity: 56, length: 2)]),
-        Part(name: "brushes", instrument: "Brush Kit", channel: 9, program: 40, notes: [Note(beat: 0, pitch: 38, velocity: 44, length: 0.2, drum: "brushTap")]),
+        Part(name: "brushes", instrument: "Brush Kit", channel: 9, program: 40, notes: [Note(beat: 0, pitch: 38, velocity: 44, length: 0.4, drum: "brushTap")]),
     ])
     return [
         figure("step-1", [76, 81, 83, 88], seed: 61), figure("step-2", [69, 76, 78, 83], seed: 67),
@@ -1022,10 +1022,12 @@ struct Trigger {
         if let start { return Int(start * sample.rate) }
         return max(0, sample.onset - Int(lead * sample.rate)) + skip
     }
-    /// The seconds from the note-on to the attack.
+    /// The seconds from the note-on to the attack (or to the anchor), at the speed the sample is
+    /// played: a retuned sample runs faster or slower. The frames skipped are part of the attack.
     var leadIn: Double {
-        if let anchor { return Double(anchor) / sample.rate }
-        return start != nil ? 0 : Double(sample.onset - max(0, sample.onset - Int(lead * sample.rate))) / sample.rate
+        let rate = sample.rate * pow(2, semitones / 12)
+        if let anchor { return Double(anchor) / rate }
+        return start != nil ? 0 : Double(max(0, sample.onset - offset)) / rate
     }
 
     /// The SFZ region that plays it, without its key.
@@ -1186,11 +1188,11 @@ func brushesTriggers(_ notes: [Note], _ tools: Tools) -> [Trigger] {
             // Down strokes on the beat, up strokes off it; the leaned-on strokes use the brighter shake.
             let name = (note.velocity >= 48 ? "HighFaster_" : "LowFaster_") + (note.art == "up" ? "Up" : "Down")
             let take = 1 + nextTake(&last, name, count: 2, &random)
-            var trigger = Trigger(beat: note.beat, length: 0.4, velocity: note.velocity, sample: sample(shaker.appendingPathComponent("Mid_Shaker\(name)_rr\(take).wav")))
+            var trigger = Trigger(beat: note.beat, length: note.length, velocity: note.velocity, sample: sample(shaker.appendingPathComponent("Mid_Shaker\(name)_rr\(take).wav")))
             trigger.anchor = trigger.sample.loudest
             trigger.referenceDB = shakerReference[name]
             trigger.level = -26
-            trigger.release = 0.1
+            trigger.release = 0.15
             trigger.pan = 45
             vary(&trigger, &random, cents: 12, skip: 0)
             trigger.skip = 0
@@ -1202,7 +1204,7 @@ func brushesTriggers(_ notes: [Note], _ tools: Tools) -> [Trigger] {
             let take = 1 + nextTake(&last, "stir", count: 4, &random)
             let source = sample(snare.appendingPathComponent("snare_stir/stir_dl\(level)_rr\(take).wav"))
             let swell = 0.32
-            var trigger = Trigger(beat: note.beat - swell / 60 * bpm, length: swell / 60 * bpm + 1.6, velocity: note.velocity, sample: source)
+            var trigger = Trigger(beat: note.beat - swell / 60 * bpm, length: swell / 60 * bpm + note.length, velocity: note.velocity, sample: source)
             trigger.start = 0.5 + Double(Int(unit(&random) * 12)) * 0.5
             trigger.referenceDB = source.rmsDB + 12
             trigger.level = -30
@@ -1218,7 +1220,7 @@ func brushesTriggers(_ notes: [Note], _ tools: Tools) -> [Trigger] {
             let layer = min(layers, max(1, Int((Double(note.velocity) / 127 * Double(layers)).rounded(.up))))
             let take = 1 + nextTake(&last, "tap\(layer)", count: 4, &random)
             for (microphone, trim) in [("top", 0.0), ("btm", -5.0)] {
-                var trigger = Trigger(beat: note.beat, length: 0.5, velocity: note.velocity,
+                var trigger = Trigger(beat: note.beat, length: note.length, velocity: note.velocity,
                                       sample: sample(snare.appendingPathComponent("snare_main/snare_hit_vl\(layer)_rr\(take)_\(microphone).wav")))
                 // Both microphones start together, as they were recorded.
                 trigger.start = 0
@@ -1442,7 +1444,8 @@ let polishes: [String: Polish] = [
     "brushes": Polish(highPass: 160, bell: (6500, -2), room: -13, shelf: (8500, -4), reflections: [(6, -14, 0.8), (15, -18, -0.5)], warmth: 1.5),
     "rhodes": Polish(highPass: 120, bell: nil, room: -15, reflections: [(8, -16, 0.9), (17, -19, -0.4)]),
     "vibes": Polish(highPass: 180, bell: (3200, -1.5), room: -13, reflections: [(9, -15, -0.9), (16, -18, 0.5)]),
-    "oneShot": Polish(highPass: 60, bell: nil, room: -13, reflections: [(9, -16, -0.7), (14, -18, 0.7)]),
+    // A clip lands on top of the band: its peaks lean on the saturation a little more.
+    "oneShot": Polish(highPass: 60, bell: nil, room: -13, reflections: [(9, -16, -0.7), (14, -18, 0.7)], warmth: 1.3),
 ]
 
 func equalizer(_ settings: Polish) -> AVAudioUnitEQ {
@@ -2041,7 +2044,11 @@ func render(samples: String, to directory: URL) {
         // Each player from their own place, then the room for all of them at once.
         var dry = Audio(silence: frames)
         for part in shot.parts {
-            dry.add(play(triggers(for: part, tools), name: "\(shot.name)-\(part.name)", passes: 1, passBeats: 0, tailBeats: Int(shot.seconds * bpm / 60) + 4, tools))
+            // Played a beat late and cut back, so a sample's lead-in before the clip's first
+            // note is rendered, not lost.
+            let late = triggers(for: part, tools).map { trigger -> Trigger in var trigger = trigger; trigger.beat += 1; return trigger }
+            let played = play(late, name: "\(shot.name)-\(part.name)", passes: 1, passBeats: 0, tailBeats: Int(shot.seconds * bpm / 60) + 5, tools)
+            dry.add(played.slice(beatFrames ..< played.count))
         }
         var (clip, _) = master(dry, polishes["oneShot"]!, room: room)
         // Out to silence over the last 0.4 s.

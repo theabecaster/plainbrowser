@@ -124,7 +124,7 @@ import Testing
             #expect(notes.count > 10)
             for note in notes {
                 let onset = try #require(note["onsetBeats"] as? Double), samples = try #require(note["onsetSamples"] as? Int)
-                #expect(onset >= 0 && onset < 32 && abs(onset * 30_000 - Double(samples)) <= 1)
+                #expect(onset >= 0 && onset < Double(score.loopBeats) && abs(onset * 30_000 - Double(samples)) <= 1)
                 #expect(note["pitch"] is Int && note["velocity"] is Int && note["lengthBeats"] is Double && note["instrument"] is String)
             }
         }

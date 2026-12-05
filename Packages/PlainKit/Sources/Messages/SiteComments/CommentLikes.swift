@@ -19,6 +19,9 @@ public actor CommentLikes {
     private var stored: Stored?
     private var didLoad = false
 
+    /// The app's one store, so Clear History and Data erases what the open sheet reads.
+    public static let shared = CommentLikes(directory: defaultDirectory())
+
     public init(directory: URL) {
         file = directory.appendingPathComponent("site-comment-likes.json")
     }

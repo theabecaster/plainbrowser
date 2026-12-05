@@ -1,0 +1,302 @@
+#if canImport(UIKit)
+import BrowserCore
+import DesignSystem
+import FeatureUI
+import Messages
+import os
+import PerfSignposts
+import SwiftUI
+import UIKit
+import WebEngine
+
+/// What the app gives Site Comments (docs/research/site-comments.md): Messages' service for the
+/// account, the friends, the blocks and the signed-in session, and the two screens Site Comments
+/// opens but does not own. Set once, when Messages is wired to the window.
+@MainActor public struct SiteCommentsHooks {
+    /// Nil: no Site Comments in this window (the page sheet has no row).
+    public var messages: MessagesService?
+    /// Shows the Passport screen over the given sheet, and calls back when it has closed, signed
+    /// in or not (Site Comments reads the account again).
+    public var showPassport: ((_ over: UIViewController, _ closed: @escaping @MainActor () -> Void) -> Void)?
+    /// Send in Messages: opens Messages' person picker with this card over the given sheet.
+    public var sendInMessages: ((_ card: MessageCard, _ over: UIViewController) -> Void)?
+
+    public init(
+        messages: MessagesService? = nil,
+        showPassport: ((UIViewController, @escaping @MainActor () -> Void) -> Void)? = nil,
+        sendInMessages: ((MessageCard, UIViewController) -> Void)? = nil
+    ) {
+        self.messages = messages
+        self.showPassport = showPassport
+        self.sendInMessages = sendInMessages
+    }
+}
+
+/// Site Comments' state in a window. Everything is in memory and goes with the app: a draft per
+/// host, and the comment a link was opened from (the thread comes back at it).
+@MainActor final class SiteCommentsUIState {
+    var hooks = SiteCommentsHooks()
+    var drafts: [String: String] = [:]
+    var cameFrom: [String: UUID] = [:]
+    /// Created on the first tap on Site Comments: nothing of it exists at launch or on a page load.
+    var client: LiveSiteCommentsClient?
+    /// The open sheet's model, to follow the account while it is open.
+    weak var model: SiteCommentsModel?
+    var openInterval: OSSignpostIntervalState?
+}
+
+extension BrowserViewController {
+    /// The app's wiring for Site Comments (Messages' service, the Passport screen, Send in Messages).
+    public var siteCommentsHooks: SiteCommentsHooks {
+        get { siteCommentsUI.hooks }
+        set { siteCommentsUI.hooks = newValue }
+    }
+
+    // MARK: The page sheet's row
+
+    /// The thread the tab's page belongs to: its committed address's host key (with Reader open,
+    /// the article's), nil in a private tab. Worked out here, when the page sheet opens: nothing
+    /// about Site Comments runs on navigation.
+    private func siteCommentsHost(for tab: WebEngine.Tab) -> String? {
+        #if DEBUG
+        if SiteCommentsFixtures.requested != nil, !tab.isPrivate, tab.url != nil { return Self.fixtureHost }
+        #endif
+        return CommentHost.key(for: tab.url, isPrivate: tab.isPrivate)
+    }
+
+    /// The page sheet's row, right after Zoom: "Site Comments" over the host, the one tap that
+    /// opens the thread (section 8, "Entry"). `ControlRules.siteComments` decides.
+    func siteCommentsRow(for tab: WebEngine.Tab, rules: ControlRules) -> PageSheetModel.Row? {
+        var isWired = siteCommentsUI.hooks.messages != nil
+        #if DEBUG
+        isWired = isWired || SiteCommentsFixtures.requested != nil
+        #endif
+        guard isWired, let host = siteCommentsHost(for: tab), rules.siteComments(hostKey: host) else { return nil }
+        let action = UIAction(
+            title: String(localized: "Site Comments"), subtitle: host, image: UIImage(systemName: "text.bubble")
+        ) { [weak self] _ in
+            self?.showSiteComments(host: host)
+        }
+        action.accessibilityIdentifier = "menu.siteComments"
+        return .action(action)
+    }
+
+    // MARK: The sheet
+
+    /// A comment card in Messages was tapped (`SiteCommentLink`): a tab after the one on screen
+    /// loads the site, and the thread opens over it at that comment.
+    public func openSiteComments(host: String, comment: UUID?) {
+        guard CommentHost.isKey(host), siteCommentsUI.hooks.messages != nil, let url = URL(string: "https://\(host)/") else { return }
+        let open = { [weak self] in
+            guard let self else { return }
+            if self.isShowingGallery { self.dismissGalleryFading() }
+            self.endAddressEditing()
+            let previous = self.currentTab
+            let tab = previous.map { self.session.tabs.newTab(url: url, opener: $0) } ?? self.session.tabs.newTab(url: url)
+            self.show(tab)
+            self.showSiteComments(host: host, openAt: comment)
+        }
+        if presentedViewController != nil { closeSheet(then: open) } else { open() }
+    }
+
+    /// The Site Comments sheet for `host`: a page sheet with medium and large detents in a compact
+    /// window (large at once where the window is short: the SE, the Duo's outer screen), a
+    /// centered form sheet in a regular one. The first read starts here, never before.
+    func showSiteComments(host: String, openAt: UUID? = nil) {
+        guard presentedViewController == nil else { return }
+        let signposter = Signposts.signposter
+        siteCommentsUI.openInterval = signposter.beginInterval(Signposts.commentsOpen, id: signposter.makeSignpostID())
+        let sheetInterval = signposter.beginInterval(Signposts.commentsSheet, id: signposter.makeSignpostID())
+        if isEditingAddress { endAddressEditing() }
+        // No field of the browser's keeps the keyboard behind the sheet.
+        view.window?.endEditing(true)
+
+        let model = makeSiteCommentsModel(host: host, openAt: openAt)
+        siteCommentsUI.model = model
+        weak var sheet: UISheetPresentationController?
+        let hosting = UIHostingController(rootView: SiteCommentsView(model: model) {
+            // Writing wants the room: the field's focus moves a phone's sheet to large.
+            sheet?.animateChanges { sheet?.selectedDetentIdentifier = .large }
+        })
+        hosting.modalPresentationStyle = .formSheet
+        hosting.view.accessibilityIdentifier = "siteCommentsSheet"
+        var registration: (any UITraitChangeRegistration)?
+        if let presentation = hosting.sheetPresentationController {
+            sheet = presentation
+            let height = view.window?.bounds.height ?? view.bounds.height
+            Self.shape(presentation, compact: traitCollection.horizontalSizeClass == .compact)
+            presentation.selectedDetentIdentifier = height < CGFloat(FixedChoices.commentsShortWindow) ? .large : .medium
+            // A fold, an unfold or a resize moves the sheet between its two forms.
+            registration = registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (browser: BrowserViewController, _) in
+                guard let sheet else { return }
+                sheet.animateChanges { Self.shape(sheet, compact: browser.traitCollection.horizontalSizeClass == .compact) }
+            }
+        }
+        model.onClosed = { [weak self, weak model] in
+            guard let self else { return }
+            if let registration { self.unregisterForTraitChanges(registration) }
+            // The draft stays for this host while the app runs; never on disk.
+            if let model { self.siteCommentsUI.drafts[host] = model.draft.isEmpty ? nil : model.draft }
+            self.endSiteCommentsOpen("closed")
+        }
+        model.onFirstShown = { [weak self] in self?.endSiteCommentsOpen("shown") }
+        model.onDone = { [weak self] in self?.closeSheet() }
+        model.onOpenLink = { [weak self] url, comment in
+            guard let self else { return }
+            // Reopening the thread starts at the comment the link was in.
+            self.siteCommentsUI.cameFrom[host] = comment
+            // The sheet closes as the tab opens: the app first where one claims the link, else a
+            // new tab after the page, through the entry every tapped link uses.
+            self.closeSheet { [weak self] in
+                Task { await self?.openLink(url, from: .comments) }
+            }
+        }
+        model.onNeedsPassport = { [weak self, weak hosting, weak model] intent in
+            guard let self, let hosting, let showPassport = self.siteCommentsUI.hooks.showPassport else { return }
+            showPassport(hosting) { [weak self, weak model] in
+                guard let self, let model else { return }
+                // Signed in: the sheet is as it was and the action that asked happens once.
+                // Cancelled: nothing happens.
+                let account = self.siteCommentsAccount()
+                if case .signedIn = account { model.signedIn(as: account, resuming: intent) } else { model.accountChanged(account) }
+            }
+        }
+        model.onSendInMessages = { [weak self, weak hosting] comment in
+            guard let self, let hosting, let send = self.siteCommentsUI.hooks.sendInMessages,
+                  let url = SiteCommentLink.url(host: host, comment: comment.id) else { return }
+            // An ordinary card, built here: the host as its title, the author, the text. A copy:
+            // deleting the comment later does not change it.
+            send(MessageCard(url: url, title: host, caption: comment.body, handle: comment.handle), hosting)
+        }
+        model.onBlock = { [weak self, weak model] comment in
+            guard let messages = self?.siteCommentsUI.hooks.messages, let account = comment.authorID else { return }
+            Task {
+                do {
+                    try await messages.block(accountID: account)
+                } catch {
+                    model?.show(toast: String(localized: "Couldn't block @\(comment.handle ?? "")."))
+                }
+            }
+        }
+        followSiteCommentsAccount()
+        hosting.presentationController?.delegate = self
+        present(hosting, animated: true)
+        // The sheet's first frame is committed with this turn of the run loop.
+        DispatchQueue.main.async { signposter.endInterval(Signposts.commentsSheet, sheetInterval) }
+    }
+
+    private func endSiteCommentsOpen(_ message: String) {
+        guard let interval = siteCommentsUI.openInterval else { return }
+        siteCommentsUI.openInterval = nil
+        Signposts.signposter.endInterval(Signposts.commentsOpen, interval, "\(message, privacy: .public)")
+    }
+
+    private func makeSiteCommentsModel(host: String, openAt: UUID?) -> SiteCommentsModel {
+        let startAt = openAt == nil ? siteCommentsUI.cameFrom.removeValue(forKey: host) : nil
+        #if DEBUG
+        if let fixture = SiteCommentsFixtures.requested {
+            let hold = Self.fixtureValue(after: "-PlainTestCommentsTintHold").flatMap(Double.init).map { Duration.seconds($0) }
+            return SiteCommentsFixtures.model(for: fixture, host: host, tintHold: hold ?? FixedChoices.commentSharedTintHold)
+        }
+        #endif
+        return SiteCommentsModel(
+            host: host, account: siteCommentsAccount(), client: siteCommentsClient(), openAt: openAt, startAt: startAt,
+            draft: siteCommentsUI.drafts[host] ?? ""
+        )
+    }
+
+    /// The client, made on the first tap: its read session, the liked hearts and the feed.
+    private func siteCommentsClient() -> LiveSiteCommentsClient {
+        if let client = siteCommentsUI.client { return client }
+        guard let messages = siteCommentsUI.hooks.messages else { preconditionFailure("Site Comments opened without Messages") }
+        let feed = SiteCommentsFeed(client: CommentsClient(session: messages), likes: .shared) { [weak messages] in
+            await MainActor.run {
+                guard let messages else { return SiteCommentsViewer() }
+                // Friends: the people this account talks to, minus the blocked. Used on the
+                // phone only; never sent.
+                return SiteCommentsViewer(
+                    accountID: messages.account.isReady ? messages.account.account?.id : nil,
+                    friends: Set(messages.friends.filter { !$0.isBlocked }.map(\.id)), blocked: messages.blockedAccountIDs
+                )
+            }
+        }
+        let client = LiveSiteCommentsClient(feed: feed)
+        siteCommentsUI.client = client
+        return client
+    }
+
+    /// Who is looking, from Messages' account: a Passport with a handle writes; a banned account
+    /// reads; anything else (signed out, no handle yet, a session that ended) is offered sign-in.
+    private func siteCommentsAccount() -> SiteCommentsAccount {
+        guard let messages = siteCommentsUI.hooks.messages else { return .signedOut }
+        switch messages.account {
+        case .ready(let account):
+            guard let handle = account.handle else { return .signedOut }
+            let canSend = siteCommentsUI.hooks.sendInMessages != nil && !messages.conversations.isEmpty
+            return .signedIn(handle: handle, hasConversations: canSend)
+        case .banned:
+            return .banned(rule: messages.bannedRule)
+        case .loading, .signedOut, .needsHandle, .settingUp, .signInAgain, .updateRequired:
+            return .signedOut
+        }
+    }
+
+    /// While the sheet is open, the composer's place follows the account (a sign-out elsewhere, a
+    /// ban, the ban's rule arriving).
+    private func followSiteCommentsAccount() {
+        guard let messages = siteCommentsUI.hooks.messages, siteCommentsUI.model != nil else { return }
+        withObservationTracking {
+            _ = messages.account
+            _ = messages.bannedRule
+            _ = messages.conversations.isEmpty
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, let model = self.siteCommentsUI.model else { return }
+                model.accountChanged(self.siteCommentsAccount())
+                self.followSiteCommentsAccount()
+            }
+        }
+        if case .banned = messages.account, messages.bannedRule == nil {
+            Task { _ = try? await messages.banRule() }
+        }
+    }
+
+    /// Compact: two heights and the grabber that says so. Regular: the one centered card, as
+    /// Settings and History (with a medium detent a form sheet hangs from the bottom edge).
+    private static func shape(_ sheet: UISheetPresentationController, compact: Bool) {
+        sheet.detents = compact ? [.medium(), .large()] : [.large()]
+        sheet.prefersGrabberVisible = compact
+    }
+
+    // MARK: UI tests (`-PlainTestComments <state>`, Debug builds)
+
+    #if DEBUG
+    private static func fixtureValue(after argument: String) -> String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: argument), index + 1 < arguments.count,
+              !arguments[index + 1].hasPrefix("-") else { return nil }
+        return arguments[index + 1]
+    }
+
+    /// The host a scripted run names (`-PlainTestCommentsHost`): the tests' pages are served from
+    /// this Mac, which has no thread.
+    private static var fixtureHost: String { fixtureValue(after: "-PlainTestCommentsHost") ?? SiteCommentsFixtures.host }
+
+    /// `-PlainTestCommentsOpen`: the scripted state opens by itself once a page has loaded, for
+    /// captures. Without it, the page sheet's row opens it.
+    func startSiteCommentsFixtureIfRequested() {
+        guard SiteCommentsFixtures.requested != nil, ProcessInfo.processInfo.arguments.contains("-PlainTestCommentsOpen") else { return }
+        Task { [weak self] in
+            let deadline = ContinuousClock.now + .seconds(60)
+            while ContinuousClock.now < deadline {
+                guard let self else { return }
+                if let tab = self.currentTab, tab.url != nil, !tab.isLoading { break }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            try? await Task.sleep(for: .seconds(1))
+            self?.showSiteComments(host: Self.fixtureHost)
+        }
+    }
+    #endif
+}
+#endif

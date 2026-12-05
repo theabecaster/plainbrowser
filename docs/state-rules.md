@@ -852,3 +852,30 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
     open (first run, iPhone) the search sheet took the tap from Private Tab, Reopen Closed Tab and
     Archived Tabs, and private tabs could not be reached from the start screen → a touch on a
     control (or the spinnable mark) is the control's; only the start screen's paper opens search.
+
+## Site Comments (2026-12-05, site-comments lane)
+
+Spec: `docs/research/site-comments.md`, section 8. One predicate each, tested.
+
+- **The page sheet's row** ("Site Comments" over the host, after Zoom): a regular tab whose page
+  is loaded, or whose Reader is open, and whose address has a thread (`CommentHost.key`: web
+  schemes, default port, a public host; `www.` folds). Hidden in private tabs, on the start
+  screen, while loading, on failed and crashed pages, on pages without a key, and in a window
+  where Messages is not wired. `ControlRules.siteComments(hostKey:)`. Never on the pill, the
+  bar, the page or the side pane; no count, badge or tip.
+- **Nothing before the tap.** The key is worked out when the page sheet opens; the client is
+  made and the first read sent on the row's tap.
+- **The sheet's states**, each alone: loading (nothing for 0.5 s, then the spinner), the thread
+  (or "No comments yet."), a failed read ("You're offline.", "Site Comments couldn't load.", with
+  Try Again), an off state with no button and no composer ("Comments are off for this site.",
+  "This site's owner turned off Site Comments.", "Site Comments are off right now."). An off
+  state wins over everything, also when a later answer brings it.
+- **The composer's place:** the field (signed in, the thread takes writes); "Sign In to Comment"
+  (signed out, or an account without a handle or session); "Commenting is paused right now."
+  (read-only); the ban's line (banned). It follows the account while the sheet is open.
+- **Actions** (`SiteCommentsModel`): Reply and Like show signed out (they open the Passport
+  screen, then happen once) or signed in while the thread takes writes; Unlike on a comment this
+  phone liked, in every mode; Report signed out and signed in, never on one's own; Delete on
+  one's own; Copy Text always; Send in Messages signed in with a conversation; Block signed in,
+  on others'. A banned account is offered none but Copy Text.
+- **One post at a time:** the field is empty and disabled ("Posting…") until the server answers.

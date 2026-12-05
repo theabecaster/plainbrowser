@@ -7496,3 +7496,59 @@ hear the music, and someone with sound to tap to mute it. Details: `docs/researc
   clock either way. On is heard under VoiceOver (the user's explicit choice); Automatic is not.
 - **The tap plays the selection tick**, unlike the haptics glyph: on Silent the first tap changes
   nothing heard.
+
+## Site Comments: the shipping feature (2026-12-05, site-comments lane)
+
+Spec `docs/research/site-comments.md`; design `docs/research/site-comments-design.md`. The Debug
+prototype became the feature: `FeatureUI/SiteComments/` is out of `DEBUG`, `ShellUI/Design/` and
+`-PlainDesign` are gone. What the spec left open, and what was chosen:
+
+- **Where the pieces live.** `BrowserCore/SiteComments/`: `CommentHost` (the key), `CommentLinks`
+  (the link parser), `CommentRank`, `SiteCommentLink` (the card's address),
+  `ControlRules.siteComments`, `FixedChoices` values. `Messages/SiteComments/`: `CommentsClient`
+  (the calls), `CommentFriends` (the lookup), `CommentLikes`, `SiteCommentsFeed` (ranking, blocks,
+  hearts). `ShellUI/SiteComments/`: the row, the sheet's presentation, and the adapter from the
+  feed to the sheet's `SiteCommentsClient`. Why the adapter: `FeatureUI` does not depend on
+  `Messages`, and the sheet stays testable on a scripted client.
+- **Reads are a separate session by construction.** `CommentsClient` owns an ephemeral
+  `URLSession` with no cookie store, no credential store and no cache; read requests are built
+  without `Authorization` and never pass through `MessagesService.authorizedData`. Writes only go
+  through it. A test with a `URLProtocol` stub holds both.
+- **The top-level domain list is a Swift literal** generated from the server's copy of IANA's
+  list (`server/internal/handles/tlds-alpha-by-domain.txt`), not a bundled resource. Why:
+  `BrowserCore` has no resource bundle, and a bundle would reach the widget extension too. A
+  test fails when the two lists differ. The set is built once, on the first page sheet that asks.
+- **The host comes from Foundation's `URL`**, which gives it in IDNA's ASCII form. A host with
+  an escaped ASCII character has no key (the server would read it differently).
+- **The row needs Messages wired** (`BrowserViewController.siteCommentsHooks.messages`): it gives
+  the API host and the session. A window without it has no row.
+- **The liked hearts are one small file** (`Application Support/SiteComments`), not rows in the
+  Messages database: the database is msg-core's this phase, and the data is a set of ids. It
+  holds one account's ids; another account, a sign-out (seen at the next read) and Clear History
+  and Data erase it. At most 5,000 ids.
+- **A draft per host and "came from this comment"** are dictionaries on the window's
+  `SiteCommentsUIState`: in memory, gone with the app.
+- **What an answer says beyond its action** (`SiteCommentsChange`): `read_only` on a post turns
+  the composer into "Commenting is paused right now." and keeps the draft; `comments_off` reads
+  the thread again, so the off state shows alone; `session_invalid` shows "Sign In to Comment";
+  `account_banned` the ban's line; `not_found` on a like, a reply or a report removes the
+  comment with "This comment is no longer here.". None of these shows a failure line.
+- **`host_busy` reads as a limit:** "You can post again in 40 s." with the server's wait.
+  `malformed` and `too_large` read as "This comment can't be posted." (the app's counter keeps
+  both from happening).
+- **A ban whose rule is not known yet** reads "Your account was ended."; the rule's sentence
+  replaces it when `MessagesService.bannedRule` arrives.
+- **Block failed:** the comments stay hidden for this sheet, and a toast says "Couldn't block
+  @ana.".
+- **A read gives up after 15 s** (`commentsReadTimeout`), then "Site Comments couldn't load."
+- **The friends lookup drops what is not a friend's.** The eight answers include fillers and
+  can include a stranger sharing a friend's 4-byte tag: only comments whose author is a friend
+  join the first page. A failed lookup is silent; the page stands without it.
+- **Signposts:** `comments.open`, `comments.sheet` (the budgeted part: tap to the sheet's first
+  frame), `comments.page`, `comments.replies`, `comments.post`, `comments.like`,
+  `comments.friends`, `comments.link` (an event; the new tab's load has its own intervals).
+- **UI tests:** `-PlainTestComments <state>` gives the sheet a scripted client (Debug only);
+  `-PlainTestCommentsOpen` opens it by itself, `-PlainTestCommentsHost` names the host.
+- **No dependency added.**
+- **Left for later:** the long press on a link (Plain's link menu); VoiceOver focus after a
+  delete; the `commentsSheetMs` budget's perf test; the haptics inventory's rows.

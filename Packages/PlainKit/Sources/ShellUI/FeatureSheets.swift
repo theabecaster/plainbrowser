@@ -2,6 +2,7 @@ import BrowserCore
 import BrowserImport
 import FeatureUI
 import Foundation
+import Messages
 import Storage
 #if os(iOS)
 import SwiftUI
@@ -365,6 +366,8 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
         #if os(iOS)
         await Self.removeWebsiteData(profiles: others.map(\.0))
         #endif
+        // The hearts this phone filled in Site Comments.
+        await CommentLikes.shared.erase()
         await cleared()
     }
 

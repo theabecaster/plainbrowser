@@ -320,6 +320,29 @@ public final class PassportFlow {
 
     // MARK: Continue with Email
 
+    /// What survives the sheet closing while a code is out (the person went to read their
+    /// email): the address and when the code went, for the next Passport this launch.
+    public struct EmailDraft: Sendable, Equatable {
+        public let email: String
+        public let sentAt: Date
+    }
+
+    public var emailDraft: EmailDraft? {
+        guard emailOpen, emailStep == .code, let sentTo, let resendAt else { return nil }
+        return EmailDraft(email: sentTo, sentAt: resendAt.addingTimeInterval(-FixedChoices.emailResendDelay))
+    }
+
+    /// Back to Check Your Email, while the code can still work (10 minutes).
+    public func restore(_ draft: EmailDraft, now: Date = Date()) {
+        guard service.account.account == nil, now.timeIntervalSince(draft.sentAt) < FixedChoices.emailCodeLife else { return }
+        emailText = draft.email
+        sentTo = draft.email
+        resendAt = draft.sentAt.addingTimeInterval(FixedChoices.emailResendDelay)
+        emailStep = .code
+        emailOpen = true
+        sync()
+    }
+
     /// Continue with Email: the address field (or the code, when one is out).
     public func startEmail() {
         guard busy == nil else { return }

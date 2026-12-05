@@ -36,6 +36,9 @@ extension FixedChoices {
     /// Resend Code turns on this long after a code is sent: the server's own wait (auth §4A),
     /// long enough for a slow email to arrive first.
     public static let emailResendDelay: TimeInterval = 30
+    /// A sign-in code works this long (the server's, auth §4A): a closed Passport reopens on its
+    /// code step only within it.
+    public static let emailCodeLife: TimeInterval = 600
     /// The new account's card stays on screen this long after its stamp lands, then the sheet
     /// goes on to Messages by itself: the moment is seen, and costs no tap.
     public static let passportPrintHold: TimeInterval = 0.9

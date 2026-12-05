@@ -91,6 +91,8 @@ public final class PassportHost {
     private var presenter: (() -> UIViewController?)?
     private weak var presented: UIViewController?
     private var coordinator: PassportCoordinator?
+    /// A code that was out when the Passport closed: the next one opens on it.
+    private var emailDraft: PassportFlow.EmailDraft?
 
     public var isInstalled: Bool { service != nil }
 
@@ -125,6 +127,8 @@ public final class PassportHost {
         // Music only for a sign-up, and never in an isolated test run.
         let music: (any PassportMusic)? = service.account == .signedOut && !TestIsolation.isActive ? PassportSoundtrack() : nil
         let coordinator = PassportCoordinator(service: service, authorizer: authorizer, music: music, entries: entries())
+        if let emailDraft { coordinator.flow.restore(emailDraft) }
+        emailDraft = nil
         if let link { coordinator.receive(link) }
         show(coordinator, over: top, onClosed: onClosed)
         return coordinator
@@ -150,7 +154,10 @@ public final class PassportHost {
         let host = PassportSheetController(rootView: PassportView(coordinator: coordinator) { [weak self] in self?.dismiss() })
         // Gone by Done, a swipe, or a finished sign-in: the caller goes on, once.
         host.onGone = { [weak self, weak coordinator] in
-            if let self, let coordinator, self.coordinator === coordinator { self.coordinator = nil }
+            if let self, let coordinator {
+                self.emailDraft = coordinator.flow.emailDraft
+                if self.coordinator === coordinator { self.coordinator = nil }
+            }
             onClosed?()
         }
         host.modalPresentationStyle = .formSheet

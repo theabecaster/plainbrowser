@@ -118,6 +118,23 @@ final class RecordedMusic: PassportMusic {
         #expect(service.calls.contains("emailSignInFinish:123456"))
     }
 
+    @Test func aClosedPassportReopensOnTheCodeStep() async {
+        let flow = flow()
+        flow.startEmail()
+        flow.setEmailText("ana@example.com")
+        await flow.sendCode()
+        let draft = flow.emailDraft
+        #expect(draft?.email == "ana@example.com")
+        let next = PassportFlow(service: service, authorizer: authorizer, environment: .dev, isOnline: { true })
+        next.restore(try! #require(draft))
+        #expect(next.stage == .email && next.emailStep == .code && next.sentTo == "ana@example.com")
+        #expect(!next.canResend())
+        // A code past its 10 minutes is not restored.
+        let late = PassportFlow(service: service, authorizer: authorizer, environment: .dev, isOnline: { true })
+        late.restore(try! #require(draft), now: Date().addingTimeInterval(601))
+        #expect(late.stage == .offer)
+    }
+
     @Test func emailReturningUserGoesStraightIn() async {
         service.script.existingHandle = "abe"
         let flow = flow()

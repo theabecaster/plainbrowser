@@ -65,7 +65,9 @@ public struct KeychainSecretStore: SecretStore {
     public let configuration: KeychainConfiguration
     public let process: SecretStoreProcess
 
-    public init(configuration: KeychainConfiguration, process: SecretStoreProcess) {
+    /// Internal: callers outside MessagesCore get a store through `make(...)`, which returns an
+    /// in-memory store under `TestIsolation`, so no test run can reach the owner's Keychain.
+    init(configuration: KeychainConfiguration, process: SecretStoreProcess) {
         self.configuration = configuration
         self.process = process
     }

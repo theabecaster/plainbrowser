@@ -9,7 +9,8 @@ music was removed in this lane on the owner's call (`lobby-music.md`, withdrawn)
 
 Captures: `MessagesUXCaptureTests` and `SiteCommentsCaptureTests` on se, 17, se-ax3, ipad-mini,
 duo-outer, duo-inner and duo-inner-portrait. The Share sheet is captured by `ShareSheetTests`.
-One Codex review read the "before" captures as a first-time user (25 findings).
+One Codex review read the "before" captures as a first-time user (25 findings). One Codex code
+round followed (6 findings: 5 fixed, the Share localization left, below).
 
 ## Changed
 
@@ -18,7 +19,7 @@ One Codex review read the "before" captures as a first-time user (25 findings).
 | Ban notice, Site Comments' ban line | "Your account was ended for breaking rule 3." | "Your account was closed" and "Reason: Harassment."; "Think it's a mistake? Ask for a Review". In Site Comments: "…closed for breaking a rule: Harassment." | A rule's number means nothing to the reader. A bare URL is not a next step. |
 | Report (Messages) | Categories first, with no question. Send dimmed with no reason. "Includes 10 Messages Around It". "These messages are sent to Plain." | "What Plain gets" first: the message, "Show Nearby Messages", and a footer that counts what goes ("Plain gets this message and 10 messages near it, so it can see what happened."). Then "Why are you reporting this?" | People see what leaves their private chat before they choose. The question says why Send is dimmed. |
 | Report outcome | "Sent to Plain." / "Report will send when you're online." | "Report sent. Thank you." / "The report sends when you're back online." | It says what happened. |
-| Report (Site Comments) | No question, the comment cut at 3 lines; success closed the sheet and the comment vanished in silence | "Why are you reporting this?", the comment in full, then a toast: "Report sent. You won't see this comment again." | A comment that vanishes looks deleted or lost. |
+| Report (Site Comments) | No question, the comment cut at 3 lines; success closed the sheet and the comment vanished in silence | "Why are you reporting this?", the comment in full, then a toast: "Report sent. Thank you." (or "This comment is no longer here." when it was gone and nothing was reported) | A comment that vanishes looks deleted or lost. |
 | Block confirmation | "Their messages and invites stop. They aren't told." | "They can't message you or add you to groups. They aren't told." | The same words as the Blocked list. |
 | Read Receipts footer | "When off, you don't send or see read receipts." | "Others see when you've read their messages. Turn it off to hide yours; then you won't see theirs either." | It no longer explains the term with the term. |
 | Site Comments header line | "Public. Not affiliated with this site." | "Public comments from people who use Plain. Not run by nytimes.com." | It says whose words these are and names the site. |
@@ -46,5 +47,7 @@ link", "Photo", "4 new". They are short and plain already.
 - **Share search with no match:** the list goes blank, with no line saying so.
 - **The post limit's wait** ("in 4 min") does not count down. An absolute time ("at 12:45")
   needs the failure to carry its date.
+- **The Share extension's strings are plain English, not `String(localized:)`**, as all of
+  its strings were before this pass. Localizing the extension is one change for all of them.
 - **Two links to one site** read alike to VoiceOver ("Open nytimes.com"). A readable path
   needs the link's title, which the client does not have.

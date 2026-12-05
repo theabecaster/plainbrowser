@@ -13,7 +13,7 @@ conversation can use the same zoom (gallery A/B below).
 | Facebook oEmbed | Card build (last row) | Tokenless call succeeds, or the row stays tier C |
 | Card build | Card build | Instagram, YouTube, X cards ready under 1.5 s on the Duo over LTE |
 | Card-to-tab zoom | Card to tab | Lands right with a recycled cell, a deleted message, a tab switch in between, after relaunch |
-| Embeds and memory | Embeds and memory | Two playing embeds and ten tabs: no jetsam; a killed embed recovers |
+| Embeds and memory | Embeds and memory | Two live embeds, one playing, and ten tabs for 60 s: no jetsam; a killed embed recovers |
 
 ## Run them on the Duo, unattended (lead)
 
@@ -39,7 +39,18 @@ scripts/proofs-duo.sh run-all ["note"]
 
 The drivers tap like a person (XCUITest's taps are touch events for WebKit) and take the screen's
 own verdict (`verdict.auto`, `autoVerdict()` in `EmbedProofViewController`). Nothing runs in an
-embed. Results go to `tmp/PlainProofResults/<run>` in the app's container, apart from the test
+embed. Every tap on an embed lands inside the part of it that shows (the screen reports where:
+`stage=` in its state), on the player's play button when WebKit exposes one there. Playing means
+WebKit says the media is not paused and the page makes sound (`ProofPlayback`): the public state
+alone reads `playing` for a video that never started. A reel Instagram replaces with its own notice
+(no player; a tap only opens the post on Instagram) stays unclassified on the screen, which
+records the signs of it; the summary counts it as shown once that run's screenshot has been read
+and the link's address is written to the run's own `read-notices.txt` (one a line, then
+`scripts/lib/proofs-report.zsh <out>` again); it is LOOK until then, and never carried to another
+run. Every result carries the
+harness version (`ProofContext.harness`): the summary never scores an older result by today's
+rules. Screenshots are of the screen Plain is
+on (the Duo's inner one when open), upright. Results go to `tmp/PlainProofResults/<run>` in the app's container, apart from the test
 store, so each driver can reset the store without losing the earlier results.
 
 ## Run them on the Duo by hand (fallback)
@@ -119,13 +130,17 @@ Check each case and that it lands right (the page settles exactly on the card, n
 ### Embeds and memory
 
 1. **Open 10 tabs** (ten big sites through the normal tab path, each shown so it loads).
-2. **Start**: a YouTube video and an Instagram reel load. Tap play on both, then leave them
-   playing at least 60 s (the status line counts seconds with both playing).
+2. **Start**: a YouTube video and an Instagram reel load. Tap play on the reel, then on the
+   YouTube video: the reel pauses (WebKit lets one page at a time make sound, so two embeds
+   never play at once; paging needs only the one on screen playing and the next one live).
+   Leave it at least 60 s (the status line counts `live`: seconds with both embeds live and one
+   playing).
 3. **Kill A** ends embed A's web content process on purpose (WebKit's Debug-only
    `_killWebContentProcess`): it shows "Tap to reload". Tap it, then play again. Same for B.
-4. **Stop** writes `memory-<run>-<time>.json` (both-playing seconds, peak app footprint, least
-   memory left, kills, reload times); the samples are in `memory-<run>-<time>.csv` (every second:
-   app footprint, memory left, each embed playing, live tab web views, live embeds).
+4. **Stop** writes `memory-<run>-<time>.json` (live seconds, both-playing seconds, taps, peak
+   app footprint, least memory left, kills, reload times); the samples are in
+   `memory-<run>-<time>.csv` (every second: app footprint, memory left, each embed playing, live
+   tab web views, live embeds, taps, and WebKit's raw state and sound for each embed).
 5. WebKit's own processes do not count in the app's footprint. From the Mac while it runs:
    `scripts/proofs-duo.sh processes` before Start, while both play, and after Stop (WebContent
    processes should be gone after Stop), or Instruments' Activity Monitor template on the device
@@ -133,8 +148,9 @@ Check each case and that it lands right (the page settles exactly on the card, n
 6. Jetsam: a run that never reached Stop leaves a marker; the list says "Last memory run ended
    abnormally" at the next launch and writes `memory-abnormal-<time>.json`.
 
-Pass: no jetsam of the app, both played together for 60 s, each killed embed showed "Tap to
-reload" and played again, and WebContent processes went after Stop.
+Pass: no jetsam of the app, both embeds live with one playing for 60 s, nothing played before
+its tap, each killed embed showed "Tap to reload" and played again, and WebContent processes went
+after Stop.
 
 ## Simulator results (msg-proofs lane, 2026-12-04)
 
@@ -177,8 +193,62 @@ all drivers passed, the mid-zoom tap skipped (XCUITest waited for the zoom to la
   played again 2 s after the reload, no jetsam, peak app footprint 73 MB (the simulator reports
   no memory limit, so "memory left" reads 0 there).
 
+### Every screen of the Duo (msg-proofs-duo lane, 2026-12-04)
+
+The Proofs plan on the iPhone Duo simulator closed (outer, 466x678 pt) and open (inner, 950x668
+pt) and on an iPhone 17 simulator, iOS 27.2, the Mac's Wi-Fi. Simulators: these say the harnesses
+and drivers hold on every screen, not that §14 passed on the Duo. LTE and a second region stay
+not run.
+
+| §14 condition | iPhone 17 | Duo outer | Duo inner |
+|---|---|---|---|
+| Instagram embeds (30) | PASS: 16 shown, 7 played, 6 fell back, 1 Instagram's notice | PASS, the same | PASS, the same |
+| TikTok and YouTube embeds (8) | PASS: 8 played, no error 153 | PASS | PASS |
+| Card build under 1.5 s | PASS: 31/31, median 298 ms, max 777 ms | PASS: median 250 ms, max 434 ms | PASS: median 274 ms, max 1120 ms |
+| Facebook oEmbed | PASS: HTTP 200, embed HTML | PASS | PASS |
+| Card-to-tab zoom | PASS: 5 cases, card moved 0 pt | PASS | PASS |
+| Embeds and memory | PASS: 72 s live, peak 72 MB | PASS: 72 s live, peak 74 MB | PASS: 72 s live, peak 75 MB |
+| Card build over LTE, second region | not run | not run | not run |
+
+The mid-zoom tap is not run on any screen (XCUITest waits for the zoom to land).
+
+What the first Duo run found, and why:
+
+- **Black screenshots, open.** `app.screenshot()` reads the Duo's outer screen, which is off.
+  The drivers now shoot the screen Plain is on and turn the picture upright.
+- **Reels not tapped, and the inner walk ending on Instagram's wall.** The driver tapped the
+  middle of the player's Play button, which lay under the embed's visible part on the Duo's
+  short screens: the tap landed on the proof screen's own controls, and on the inner screen on
+  "Full site", which opened the reel in a normal tab (Instagram's "Watch this reel in the app"
+  wall is that page). Plain never crashed: XCTest restarts its runner after a failed assertion.
+- **Playing was not measured.** WebKit's `requestMediaPlaybackState()` reads `playing` for media
+  that is not paused, so also before it starts. Every earlier "played" and "both played 78 s"
+  rested on it. With the sound signal, tap to playing is 217 to 1051 ms (not the 110 to 135 ms
+  reported before, which was the first poll after the tap).
+- **Two embeds never play at once.** The second embed's start pauses the first (its sound stops
+  in the same second; YouTube shows paused). The memory proof now holds two live embeds, each
+  with its own web content process, one playing, for 60 s (§14's wording follows). The driver had
+  also tapped the first embed twice and never the second.
+- **Back after a relaunch landed beside its card** (inner screen; the other screens hid it). The
+  conversation is made at that Back, its cards had no pictures yet and grew when they arrived,
+  after the zoom was aimed. A card now keeps its picture's place from its data. Each back zoom
+  records how far its card moved while it ran; over a point fails.
+- **The inner zoom failures were the driver's.** The first card on the short screen lay half
+  under the header (the tap opened nothing), and Back being in the tree proved nothing where a
+  top bar keeps it there, dimmed. The driver takes a card clear of the header and checks that
+  the page is the screen.
+- **Link 11** (a reel): Instagram draws its own notice in place of the video, with "View more on
+  Instagram"; a tap opens the post. Read on all three screens: shown.
+- A post page that adds history of its own (TikTok, a few seconds after loading) takes Back and
+  the edge swipe for itself, as on any tab; the zoom back runs only from the tab's first page.
+
 ## Reviews (2026-12-04)
 
+- Every screen of the Duo: three Codex code rounds (fixed: playing without the sound signal
+  never counts, results carry the harness version and older ones are never scored by today's
+  rules, a notice is read per run, the memory proof needs its ten tabs, a back zoom needs its
+  card shift recorded). The zoom's motion is unchanged; 30 fps strips of open, Back and Back
+  after relaunch read on both screens.
 - Unattended run (round 2): three Codex code rounds, round 3 for the last fixes (fixed: the
   restore that passed when the install failed, results kept until pulled, TikTok and YouTube
   pass only by playing, a partial walk or a second tap never passes, skipped zoom cases fail the

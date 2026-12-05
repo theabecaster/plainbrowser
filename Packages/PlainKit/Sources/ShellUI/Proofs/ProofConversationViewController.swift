@@ -41,6 +41,9 @@ nonisolated struct ProofZoomEvent: Codable, Sendable {
     var cardKnown: Bool
     /// Where it ended, the card is on screen (in the conversation's visible part).
     var cardOnScreen: Bool
+    /// Back only: how far the card's picture moved between the zoom's start (where the page was
+    /// sent) and its end, in points. Over a point, the page landed beside its card.
+    var cardShift: Double? = nil
     var ms: Double
     var caseName: String
     var date: Date

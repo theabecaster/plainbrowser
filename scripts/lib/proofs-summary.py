@@ -95,9 +95,31 @@ for result in embeds:
     systems.add(context.get("system", ""))
 
 
+# The harness version whose measures this summary scores (ProofContext.harnessVersion).
+HARNESS = 2
+
+# Reels of this run whose screenshot a person has read: Instagram draws its own notice in place
+# of the video (no player; a tap opens the post on Instagram). The screen sees only the signs of
+# it (`notice` in the result), which a player that never came up would also give, so a link
+# counts as shown only when this run's own <out>/read-notices.txt lists its address (one a line):
+# written by whoever read that run's screenshot, never carried to another run.
+READ_NOTICES = set()
+try:
+    with open(os.path.join(out, "read-notices.txt")) as f:
+        READ_NOTICES = {line.strip() for line in f if line.strip()}
+except OSError:
+    pass
+
+
 def embed_status(result):
     """PASS, FAIL or LOOK (the screenshot decides) for one link, with why."""
     verdict = result.get("verdict") or result.get("autoVerdict") or "none"
+    if verdict.startswith("played") and result.get("context", {}).get("harness", 1) < HARNESS:
+        return "LOOK", "played, by an older harness whose playing signal was not reliable"
+    if result.get("notice") and verdict in ("unclassified", "none"):
+        if result.get("url", "") in READ_NOTICES:
+            return "PASS", "shown (Instagram's notice, no player; this run's screenshot read)"
+        return "LOOK", "Instagram's notice, or a player that never came up"
     errors = [e for e in result.get("playerEvents", []) if " error " in f" {e} "]
     if result.get("platform") == "youtube" and any(e.endswith(" 153") for e in errors):
         return "FAIL", "YouTube error 153"
@@ -118,7 +140,9 @@ def embed_status(result):
 
 rows = []
 counts = {}
-for index, result in enumerate(embeds):
+for position, result in enumerate(embeds):
+    # The link's place in the corpus (a walk may start part way); older results have none.
+    index = result.get("index", position)
     status, why = embed_status(result)
     platform = result.get("platform", "?")
     group = "instagram" if platform == "instagram" else "tiktok-youtube"
@@ -186,8 +210,11 @@ for case, test, title in cases:
         opens = [e for e in events if e.get("kind") == "open"]
         landed = any(e.get("end") == "card" for e in opens)
     else:
+        # On its card: the card on screen, and not moved by over a point since the zoom was aimed.
         landed = bool(backs) and all(
-            e.get("end") == "card" and not e.get("fades") and e.get("cardOnScreen") for e in backs if e.get("end") == "card"
+            e.get("end") == "card" and not e.get("fades") and e.get("cardOnScreen")
+            and e.get("cardShift") is not None and e.get("cardShift") <= 1
+            for e in backs if e.get("end") == "card"
         ) and any(e.get("end") == "card" for e in backs)
     if test_outcome == "Skipped" and case == "interrupt":
         status = "not run (XCUITest waited for the zoom to land)"
@@ -197,11 +224,24 @@ for case, test, title in cases:
             zoom_ok = False
     elif test_outcome == "Passed" and landed:
         status = "PASS"
+    elif test_outcome == "Passed" and case not in ("deleted", "interrupt") and any(
+        e.get("end") == "card" and not e.get("fades") and e.get("cardShift") is None for e in backs
+    ):
+        # An older harness: nothing says where the card was when the page landed.
+        status = "INCONCLUSIVE (no card shift recorded; run it again)"
+        if zoom_ok is not None:
+            zoom_ok = False
     else:
         status = f"FAIL ({test_outcome}{'' if landed else ', zoom did not land on its card'})"
         if zoom_ok is not None:
             zoom_ok = False
-    timings = ", ".join(f"{e.get('kind')}→{e.get('end')}{' fade' if e.get('fades') else ''} {ms(e.get('ms'))} ms" for e in events)
+    timings = ", ".join(
+        f"{e.get('kind')}→{e.get('end')}{' fade' if e.get('fades') else ''} {ms(e.get('ms'))} ms"
+        + (f" (card moved {e.get('cardShift'):.0f} pt)" if (e.get("cardShift") or 0) > 1 else "")
+        + (" (no card shift recorded)" if e.get("kind") == "back" and e.get("end") == "card" and not e.get("fades")
+           and e.get("cardShift") is None else "")
+        for e in events
+    )
     zoom_rows.append(f"| {title} | {status} | {timings or '-'} | {shot('zoom-' + case) if case != 'back' else shot('zoom-button') + ' ' + shot('zoom-swipe')} |")
 
 # Memory
@@ -211,19 +251,30 @@ for path in files("memory-*.json"):
         continue
     memory = load(path, None)
 abnormal = files("memory-abnormal-*.json")
-if memory:
+if memory and memory.get("context", {}).get("harness", 1) < HARNESS:
+    # An older harness: its playing signal read true for a video that never started.
+    memory_ok = False
+    memory_line = "INCONCLUSIVE: a result from an older harness, whose playing signal was not reliable; run it again"
+    memory_detail = "-"
+elif memory:
     killed = sorted(memory.get("killedEmbeds", []))
     replayed = sorted(memory.get("replayedEmbeds", []))
     both = memory.get("bothPlayingSeconds", 0)
+    live = memory.get("liveSeconds") or 0
+    untapped = memory.get("playedUntapped") or []
     checks = {
         "no jetsam": not abnormal,
-        "both played 60 s together": both >= 60,
+        "ten tabs open": memory.get("tabsOpened", 0) >= 10,
+        "two live embeds, one playing, 60 s": live >= 60,
+        "nothing played before its tap": not untapped,
         "each killed embed recovered": killed == [0, 1] and replayed == [0, 1],
     }
     memory_ok = all(checks.values())
     memory_line = f"{mark(memory_ok)}: " + ", ".join(f"{k} {'yes' if v else 'NO'}" for k, v in checks.items())
     memory_detail = (
-        f"Both playing {both} s of {memory.get('seconds', 0)} s; peak app footprint {memory.get('peakFootprintMB', 0):.0f} MB; "
+        f"Both live with one playing {live} s of {memory.get('seconds', 0)} s (both playing at once {both} s: WebKit pauses "
+        f"the first embed when the second starts); taps {memory.get('taps', '-')}; "
+        f"peak app footprint {memory.get('peakFootprintMB', 0):.0f} MB; "
         f"least memory left {memory.get('minAvailableMB', 0):.0f} MB; tabs {memory.get('tabsOpened', 0)}; "
         f"kills: {'; '.join(memory.get('kills', [])) or '-'}; recoveries: {'; '.join(memory.get('recoveries', [])) or '-'}"
     )
@@ -266,7 +317,7 @@ say(f"| Card build | Each card ready under 1.5 s ({network}) | {card_line} |")
 say("| Card build over LTE | The same over LTE | not run (an unattended run never changes the network) |")
 say(f"| Facebook oEmbed | Tokenless call answers, or the row stays tier C | {facebook} |")
 say(f"| Card-to-tab zoom | Lands on its card: recycled cell, deleted message, tab switch, relaunch | {'not run' if zoom_ok is None else mark(zoom_ok) + ' (cases below)'} |")
-say(f"| Embeds and memory | No jetsam; two embeds play 60 s; a killed embed recovers | {memory_line} |")
+say(f"| Embeds and memory | No jetsam; two live embeds (one playing) and ten tabs for 60 s; a killed embed recovers | {memory_line} |")
 say("| Second region | The embeds and cards from another region | not run (needs the phone somewhere else) |")
 say("")
 say("LOOK: the screen could not tell a wall drawn inside the frame from a video that did not start; the screenshot decides.")

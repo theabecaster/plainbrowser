@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// The unattended drivers of the Messages phase 0 proofs (docs/research/messages-proofs.md):
@@ -22,12 +23,12 @@ final class PlainProofUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch(_ proof: String, reset: Bool, case name: String) -> XCUIApplication {
+    private func launch(_ proof: String, reset: Bool, case name: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.isolated()
         app.launchArguments += [
             IsolatedApplication.testStoreArgument, "-PlainIntroSeen", "YES", "-PlainProofs", proof,
             "-PlainProofsRun", runID, "-PlainProofCase", name,
-        ]
+        ] + extra
         if let note = environment["PLAIN_PROOFS_NOTE"], !note.isEmpty { app.launchArguments += ["-PlainProofsNote", note] }
         if reset { app.launchArguments.append("-PlainResetStore") }
         app.launch()
@@ -42,11 +43,42 @@ final class PlainProofUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 
+    /// The screen Plain is on. An open Duo has two, and `XCUIScreen.main` (what `app.screenshot()`
+    /// reads) is the outer one, which is off and black: the inner one is the largest.
+    private func screenshot(_ app: XCUIApplication) -> XCUIScreenshot {
+        let screens = XCUIScreen.screens
+        let window = app.windows.firstMatch.frame.size
+        guard screens.count > 1, min(window.width, window.height) >= 600 else { return XCUIScreen.main.screenshot() }
+        let area = { (shot: XCUIScreenshot) in shot.image.size.width * shot.image.size.height }
+        return screens.map { $0.screenshot() }.max { area($0) < area($1) } ?? XCUIScreen.main.screenshot()
+    }
+
     private func attach(_ app: XCUIApplication, _ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
+        let shot = screenshot(app)
+        let window = app.windows.firstMatch.frame.size
+        let image = shot.image
+        let attachment: XCTAttachment
+        // The open Duo's screen comes in its own upright shape while Plain shows on its side:
+        // turned, so the picture reads as the screen does.
+        // (The image may also say so only in its orientation, which a PNG does not keep.)
+        let sideways = window.width > window.height && image.size.height > image.size.width
+        if sideways || image.imageOrientation != .up {
+            let size = sideways ? CGSize(width: image.size.height, height: image.size.width) : image.size
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = image.scale
+            let turned = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                guard sideways else { return image.draw(in: CGRect(origin: .zero, size: size)) }
+                context.cgContext.translateBy(x: size.width / 2, y: size.height / 2)
+                context.cgContext.rotate(by: .pi / 2)
+                image.draw(in: CGRect(x: -image.size.width / 2, y: -image.size.height / 2, width: image.size.width, height: image.size.height))
+            }
+            attachment = XCTAttachment(image: turned)
+        } else {
+            attachment = XCTAttachment(screenshot: shot)
+        }
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     /// Polls `condition` every 0.25 s until it holds or `timeout` passes.
@@ -71,14 +103,28 @@ final class PlainProofUITests: XCTestCase {
         return fields
     }
 
+    /// `x,y,w,h` in the window, from a proof screen's state (where its embed shows).
+    private func rect(_ text: String?) -> CGRect? {
+        let parts = (text ?? "").split(separator: ",").compactMap { Double($0) }
+        guard parts.count == 4, parts[2] > 0, parts[3] > 0 else { return nil }
+        return CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
+    }
+
+    /// A point of the window, in points from its top left corner.
+    private func point(_ app: XCUIApplication, _ point: CGPoint) -> XCUICoordinate {
+        app.windowPoint(.zero).withOffset(CGVector(dx: point.x, dy: point.y))
+    }
+
     // MARK: Embeds
 
     /// Each corpus link: wait for it to load, tap play once on a video (a real touch), give it
-    /// time to play, screenshot, take the screen's own verdict, next.
+    /// time to play, screenshot, take the screen's own verdict, next. `PLAIN_PROOF_EMBEDS_FROM`
+    /// and `PLAIN_PROOF_EMBEDS` walk a part of the corpus (the summary marks it incomplete).
     func testEmbeds() throws {
         // About 38 links at up to 40 s each when the network is slow.
         executionTimeAllowance = 2700
-        let app = launch("embeds", reset: true, case: "embeds")
+        let from = Int(environment["PLAIN_PROOF_EMBEDS_FROM"] ?? "") ?? 0
+        let app = launch("embeds", reset: true, case: "embeds", extra: from > 0 ? ["-PlainProofEmbedStart", "\(from)"] : [])
         let metrics = app.staticTexts["embedMetrics"]
         XCTAssertTrue(metrics.waitForExistence(timeout: 20))
         let limit = Int(environment["PLAIN_PROOF_EMBEDS"] ?? "")
@@ -92,18 +138,15 @@ final class PlainProofUITests: XCTestCase {
             // Instagram's height comes after the frame's load; a post it will not show never sends
             // it, and the screen calls that a fallback 3 s after the load.
             pause(3.5)
-            if state(metrics)["video"] == "1" {
-                let web = app.webViews.firstMatch
-                if web.exists {
-                    tapPlay(in: web)
-                    if !wait(10, until: { state(metrics)["playing"] == "1" }) {
-                        // A first tap that only showed the player's controls: one more, as a person would.
-                        tapPlay(in: web)
-                        wait(8) { state(metrics)["playing"] == "1" }
-                    }
-                    // A moment of the playing frame in the screenshot.
-                    pause(1.5)
+            if state(metrics)["video"] == "1", let stage = rect(state(metrics)["stage"]) {
+                tapPlay(app, in: stage)
+                if !wait(10, until: { state(metrics)["playing"] == "1" }) {
+                    // A first tap that only showed the player's controls: one more, as a person would.
+                    tapPlay(app, in: stage)
+                    wait(8) { state(metrics)["playing"] == "1" }
                 }
+                // A moment of the playing frame in the screenshot.
+                pause(1.5)
             } else {
                 wait(4) { state(metrics)["measured"] == "1" }
             }
@@ -121,15 +164,44 @@ final class PlainProofUITests: XCTestCase {
         }
     }
 
-    /// Taps the player's own play button where WebKit exposes it (TikTok's sits low, off the
-    /// middle), else the middle of the embed: where a person aims.
-    private func tapPlay(in web: XCUIElement) {
-        let play = web.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'play' OR label ==[c] 'video'")).firstMatch
-        if play.exists, play.isHittable {
-            play.tap()
-        } else {
-            web.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+    /// The player's own play button where WebKit exposes it (TikTok's sits low, off the middle).
+    private func playButton(_ app: XCUIApplication) -> XCUIElement {
+        app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'play' OR label ==[c] 'video'")).firstMatch
+    }
+
+    /// One tap where a person aims, always inside `stage` (the part of the embed that shows): on
+    /// the player's play button, scrolled into view first when it is under the stage's edge (a
+    /// tall post on a short screen), else a little above the middle of what shows. A tap at the
+    /// button's own middle would land outside the embed there: on the screen's other controls.
+    private func tapPlay(_ app: XCUIApplication, in stage: CGRect) {
+        let inside = stage.insetBy(dx: 12, dy: 12)
+        var target = CGPoint(x: stage.midX, y: stage.minY + stage.height * 0.45)
+        let play = playButton(app)
+        // The button's frame is in the screen; the stage and the taps are in the window.
+        let origin = app.windows.firstMatch.frame.origin
+        func frame() -> CGRect { play.frame.offsetBy(dx: -origin.x, dy: -origin.y) }
+        if play.exists {
+            for _ in 0..<4 {
+                let middle = CGPoint(x: frame().midX, y: frame().midY)
+                if inside.contains(middle) { break }
+                // Up or down by what is missing, at most most of the stage per drag, slowly (no fling).
+                let reach = stage.height - 80
+                let move = max(-reach, min(reach, middle.y - stage.midY))
+                guard abs(move) > 4 else { break }
+                let start = CGPoint(x: stage.minX + 24, y: stage.midY + move / 2)
+                point(app, start).press(
+                    forDuration: 0.05, thenDragTo: point(app, CGPoint(x: start.x, y: start.y - move)),
+                    withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.3
+                )
+                pause(0.4)
+            }
+            let shown = frame().intersection(inside)
+            if !shown.isNull, shown.width >= 16, shown.height >= 16 {
+                target = CGPoint(x: shown.midX, y: shown.midY)
+            }
         }
+        print("PLAYTAP button=\(play.exists ? "\(frame())" : "-") stage=\(stage) at=\(target)")
+        point(app, target).tap()
     }
 
     // MARK: Card build
@@ -165,28 +237,33 @@ final class PlainProofUITests: XCTestCase {
         app.buttons["memoryTabs"].tap()
         XCTAssertTrue(wait(90) { status.label.contains("10 tabs open") }, "ten tabs opened")
         app.buttons["memoryStart"].tap()
-        // Both host pages and their frames load.
+        // Both host pages and their frames load, and the screen reports where each embed shows.
         pause(10)
-        func embeds() -> [XCUIElement] {
-            app.webViews.allElementsBoundByIndex.filter(\.exists).sorted { $0.frame.minY < $1.frame.minY }
-        }
+        XCTAssertTrue(wait(30) { rect(state(status)["stageB"]) != nil }, "the memory screen reports its embeds")
+        // Each embed's own stage (the web views in the tree are several per embed, and the tabs').
         func play(_ index: Int) {
-            let views = embeds()
-            guard views.indices.contains(index) else { return }
-            views[index].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+            guard let stage = rect(state(status)[index == 0 ? "stageA" : "stageB"]) else { return }
+            point(app, CGPoint(x: stage.midX, y: stage.minY + stage.height * 0.45)).tap()
         }
+        // One after the other, as a person would. WebKit lets one page at a time make sound: the
+        // second embed's start pauses the first, so the run holds two live embeds with one playing.
+        // The reel first (under a minute long), then the long video, which plays on past 60 s.
         let key = ["playingA", "playingB"]
-        for index in 0..<2 {
+        for index in [1, 0] {
             play(index)
             if !wait(10, until: { state(status)[key[index]] == "1" }) {
                 // One more tap: the first may have only shown the player's controls.
                 play(index)
                 wait(10) { state(status)[key[index]] == "1" }
             }
+            XCTAssertEqual(state(status)[key[index]], "1", "embed \(index) plays after a tap")
+            // A few seconds of it on its own before the next starts.
+            pause(4)
         }
-        attach(app, "memory-both-playing")
-        XCTAssertTrue(wait(150) { (Int(state(status)["both"] ?? "") ?? 0) >= 60 || app.state != .runningForeground },
-                      "both embeds played together for 60 s")
+        attach(app, "memory-both-live")
+        XCTAssertTrue(wait(150) { (Int(state(status)["live"] ?? "") ?? 0) >= 60 || app.state != .runningForeground },
+                      "two live embeds, one playing, for 60 s")
+        attach(app, "memory-after-60")
         XCTAssertEqual(app.state, .runningForeground, "Plain still running with two embeds and ten tabs")
         for index in 0..<2 {
             app.buttons[index == 0 ? "memoryKillA" : "memoryKillB"].tap()
@@ -210,11 +287,16 @@ final class PlainProofUITests: XCTestCase {
 
     // MARK: Card to tab
 
+    /// The first card a finger can reach: its middle clear of the conversation's header and of
+    /// the screen's bottom edge (on a short screen the first card on screen lies half under the
+    /// header, and a tap at its middle would land on the header).
     private func firstCard(_ app: XCUIApplication) -> XCUIElement {
         let cards = app.descendants(matching: .any).matching(identifier: "proofCard")
+        let top = app.buttons["proofConversationClose"].frame.maxY + 16
+        let bottom = app.windows.firstMatch.frame.maxY - 24
         for index in 0..<cards.count {
             let card = cards.element(boundBy: index)
-            if card.isHittable { return card }
+            if card.isHittable, card.frame.midY > top, card.frame.midY < bottom { return card }
         }
         return cards.firstMatch
     }
@@ -234,14 +316,17 @@ final class PlainProofUITests: XCTestCase {
     private func openCard(_ app: XCUIApplication, _ name: String) {
         mark("open-\(name)")
         firstCard(app).tap()
-        XCTAssertTrue(app.buttons["back"].waitForExistence(timeout: 10), "the post tab shows")
+        // The page is the screen: the conversation has gone and Back is live. (Back alone proves
+        // nothing: with a top bar it is in the tree, dimmed, under the conversation too.)
+        let back = app.buttons["back"]
+        XCTAssertTrue(wait(10) { back.exists && back.isEnabled && !conversation(app).exists }, "the post tab shows")
         pause(capturing ? 2.5 : 1.5)
     }
 
     private func backToCard(_ app: XCUIApplication, _ name: String) {
         mark("back-\(name)")
         app.buttons["back"].tap()
-        XCTAssertTrue(conversation(app).waitForExistence(timeout: 5), "back in the conversation")
+        XCTAssertTrue(wait(5) { conversation(app).exists && conversation(app).isHittable }, "back in the conversation")
         pause(capturing ? 1.5 : 0.8)
         attach(app, "zoom-\(name)")
     }
@@ -266,7 +351,7 @@ final class PlainProofUITests: XCTestCase {
             forDuration: 0.05, thenDragTo: app.windowPoint(CGVector(dx: 0.75, dy: 0.5)),
             withVelocity: XCUIGestureVelocity(capturing ? 500 : 900), thenHoldForDuration: 0
         )
-        XCTAssertTrue(conversation(app).waitForExistence(timeout: 5), "the swipe goes back into the card")
+        XCTAssertTrue(wait(5) { conversation(app).exists && conversation(app).isHittable }, "the swipe goes back into the card")
         pause(0.8)
         attach(app, "zoom-swipe")
     }
@@ -327,7 +412,7 @@ final class PlainProofUITests: XCTestCase {
         let relaunched = launch("hub", reset: false, case: "relaunch")
         let close = relaunched.buttons["proofHubClose"].firstMatch
         if close.waitForExistence(timeout: 10) { close.tap() }
-        XCTAssertTrue(relaunched.buttons["back"].waitForExistence(timeout: 15), "the post tab is restored")
+        XCTAssertTrue(wait(15) { relaunched.buttons["back"].exists && relaunched.buttons["back"].isEnabled }, "the post tab is restored")
         pause(capturing ? 2 : 1.5)
         backToCard(relaunched, "relaunch")
     }
@@ -347,7 +432,8 @@ final class PlainProofUITests: XCTestCase {
         delete.tap()
         pause(1)
         second.buttons["proofConversationClose"].tap()
-        XCTAssertTrue(second.buttons["back"].waitForExistence(timeout: 10))
+        XCTAssertTrue(wait(10) { second.buttons["back"].exists && second.buttons["back"].isEnabled && !conversation(second).exists },
+                      "the post tab is back under the closed conversation")
         pause(capturing ? 2 : 1)
         backToCard(second, "deleted")
     }
@@ -362,10 +448,10 @@ final class PlainProofUITests: XCTestCase {
         card.tap()
         app.windowPoint(CGVector(dx: 0.5, dy: 0.5)).tap()
         pause(2)
-        if app.buttons["back"].exists, !(conversation(app).exists && conversation(app).isHittable) {
+        if !conversation(app).exists {
             throw XCTSkip("the zoom landed before the second touch came")
         }
-        XCTAssertTrue(conversation(app).exists, "the zoom turned back into the card")
+        XCTAssertTrue(conversation(app).isHittable, "the zoom turned back into the card")
         attach(app, "zoom-interrupt")
     }
 }

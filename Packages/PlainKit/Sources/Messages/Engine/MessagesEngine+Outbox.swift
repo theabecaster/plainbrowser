@@ -255,7 +255,11 @@ extension MessagesEngine {
         guard let store else { return }
         Self.log.error("outbox item failed: \(error, privacy: .public)")
         _ = try? await store.write { db in
-            try db.execute(sql: "UPDATE outbox SET state = 3, last_error = ?, bundle = NULL WHERE id = ?", arguments: [error, item.id])
+            // No answer is not a refusal: the identical bundle is what a retry resends (api §14).
+            try db.execute(
+                sql: "UPDATE outbox SET state = 3, last_error = ?, bundle = CASE WHEN ? THEN bundle ELSE NULL END WHERE id = ?",
+                arguments: [error, error == "no_answer", item.id]
+            )
             if let message = item.messageID, item.kind == .message {
                 try db.execute(sql: "UPDATE message SET state = 2 WHERE id = ? AND state = 0", arguments: [message])
                 // Unsent while it was on its way and never delivered: nothing is left to keep.

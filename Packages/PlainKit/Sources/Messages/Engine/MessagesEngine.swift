@@ -328,6 +328,9 @@ actor MessagesEngine: MessagesBackend {
     func authed<T: Sendable>(_ body: @Sendable (String) async throws(APIError) -> T) async throws(APIError) -> T {
         guard let token else { throw .http(status: 401, code: "session_invalid", body: Data(), retryAfter: nil) }
         do { return try await body(token) } catch {
+            // An answer for a session this device no longer holds says nothing about the
+            // current one: it is reported as no answer.
+            guard self.token == token else { throw .transport }
             handleSessionError(error)
             throw error
         }

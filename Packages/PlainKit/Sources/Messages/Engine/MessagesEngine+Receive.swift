@@ -21,6 +21,7 @@ extension MessagesEngine {
         }
         if streamTask == nil {
             streamTask = Task { [weak self] in
+                await self?.resumeParked()
                 await self?.maintainPrekeys()
                 await self?.flushReports()
                 await self?.runStream()
@@ -244,7 +245,12 @@ extension MessagesEngine {
         let now = nowMs
         switch row {
         case .envelope(let e):
-            return try await handleEnvelope(e)
+            do { return try await handleEnvelope(e) } catch {
+                // The row waits: the chain it advanced in memory is read again from the store,
+                // so the retry is not taken for a repeat.
+                chains[e.conversationID] = nil
+                throw error
+            }
         case .commit(let c):
             return try await handleCommit(c)
         case .deviceList(let r):
@@ -565,7 +571,17 @@ extension MessagesEngine {
         let now = nowMs
         try await store.write { db in
             var messageID: Int64?
-            if placeholder, let conversation = try db.conversationRowID(row.conversationID) {
+            // S6.5: no placeholder for what was deleted, already consumed or already recorded.
+            let suppressed = try db.int(
+                "SELECT 1 FROM conversation WHERE server_id = ? AND (cleared_seq >= ? OR state = 3)", [row.conversationID.uuidString, Int64(row.seq)]
+            ) != nil || db.int(
+                "SELECT 1 FROM replay WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
+                [row.senderAccount.uuidString, row.senderDevice.uuidString, row.clientID.bytes]
+            ) != nil || db.int(
+                "SELECT 1 FROM receive_failure WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
+                [row.senderAccount.uuidString, row.senderDevice.uuidString, row.clientID.bytes]
+            ) != nil
+            if placeholder, !suppressed, let conversation = try db.conversationRowID(row.conversationID) {
                 let author = try db.contactID(row.senderAccount, nowMs: now)
                 try db.execute(
                     sql: """
@@ -619,10 +635,16 @@ extension MessagesEngine {
             else { continue }
             let p = EnvelopePlaintext(header: h, headerBytes: header, body: body, sig: sig, bucket: MessagesRules.paddingBuckets[0])
             let chain = await chain(of: conversation)
+            let device = held.device, client = held.client
+            let replayed = (try? await store.read { db in
+                try db.int(
+                    "SELECT 1 FROM replay WHERE sender_account = ? AND sender_device = ? AND client_id = ?", [account.uuidString, device, client]
+                )
+            } ?? nil) != nil
             // Bindings were checked when the row came; the re-check starts at step 5.
             let outcome = Opening.check(
                 p, row: nil, own: own, prekeyID: h.prekeyID, nowMs: now,
-                context: Context(pin: trust[account], replayed: false, chain: chain, nowMs: now)
+                context: Context(pin: trust[account], replayed: replayed, chain: chain, nowMs: now)
             )
             guard case .accepted(let opened) = outcome else {
                 if case .failed = outcome {

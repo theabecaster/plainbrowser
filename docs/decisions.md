@@ -8496,3 +8496,35 @@ the Apple login already, and what's the code I need to enter afterwards?"
 - Open for the owner: `FixedChoices.updateIntroMessagesShips` kept Messages' intro steps to Plain
   Dev "until the invite gate lifts". The gate is off now; whether TestFlight gets them is a release
   call, so the value is unchanged.
+
+## Messages sign-in, from the user's side (2026-12-05, msg-signup-simple lane)
+
+The owner: "this whole sign-in flow needs to be thought about to be user friendly to all users,
+that was the point, not to stick to rules that in the end make it all confusing." The flow is
+docs/research/messages-signin-flow.md (researched, two Codex UX rounds); where older specs
+disagree, it wins.
+
+- **Two ways in, each both signs in and signs up:** Apple's own Continue with Apple button, the
+  main action, and a quieter Continue with Email under it (owner: "leave sign in with Apple
+  neatly"). One line under both: "Message friends who use Plain."
+- **Email sign-in** (auth §4A, wire §3A): a 6-digit code, no password. Server: `email_identities`,
+  `email_codes` (keyed HMAC, 10 minutes, 5 tries, one live code per address, 30 s between sends),
+  Resend through `PLAIN_RESEND_API_KEY` and `PLAIN_MAIL_FROM`, `PLAIN_MAIL=log` on dev without a
+  key, `POST /v1/dev/email-code` behind the dev secret. Reason for a code over a magic link: the
+  person stays in Plain, and iOS offers the code from Mail above the keyboard.
+- **Check Your Email:** the whole address with Change Email, Open Mail (the installed mail apps
+  through `LSApplicationQueriesSchemes`: Mail, Gmail, Outlook, Spark, Yahoo Mail, Proton Mail,
+  Fastmail; one is named, several are a menu), one-time-code AutoFill, the sixth digit sends,
+  paste replaces, Resend after 30 s. A closed Passport reopens on this step while the code
+  works. A likely typo in a common domain offers its fix ("Did you mean ana@gmail.com?").
+- **The email:** the code leads the subject and the first line; the last line binds it to the web
+  host (`@plainbrowser.com #123456`), Apple's domain-bound one-time-code format.
+- **One profile screen for new accounts:** Name (optional, prefilled from Apple) and Username
+  (prefilled from the name, never from the email address), then Start Messaging. "Username" on
+  screen, never "handle"; no "passport" in the flow's words.
+- **The card's print costs no tap:** the stamp lands, the card holds 0.9 s
+  (`FixedChoices.passportPrintHold`), then Messages.
+- **Errors say what to do next**, every one spoken to VoiceOver ("Checking code" too).
+- Delete Account for an email account confirms with a fresh code in an alert.
+- Not done: linking Apple and email to one account (phase 2); keeping the code step across a
+  relaunch.

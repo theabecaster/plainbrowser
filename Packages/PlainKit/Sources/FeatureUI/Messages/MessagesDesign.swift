@@ -63,6 +63,29 @@ enum MessagesDesign {
         return washes[(Int(id.uuid.15) &+ Int(id.uuid.14) &+ Int(id.uuid.7)) % washes.count]
     }
 
+    /// A person's wash from their account id (the Passport's `Friend.id`); nil when it is not a
+    /// UUID, and the avatar keeps the neutral letter fill.
+    static func avatarTint(forAccount id: String?) -> UIColor? {
+        id.flatMap(UUID.init(uuidString:)).map(avatarTint(for:))
+    }
+
+    /// An avatar's initial: New York semibold, Plain's monogram (a site with no icon shows its
+    /// letter the same way), the same in Messages and the Passport.
+    static func avatarInitialFont(side: CGFloat) -> UIFont {
+        let base = UIFont.systemFont(ofSize: side * avatarInitialScale, weight: .semibold)
+        return base.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: 0) } ?? base
+    }
+
+    /// The initial's size against the avatar's side.
+    static let avatarInitialScale: CGFloat = 0.46
+
+    /// A screen's title in its pinned header: New York at the headline size, as every sheet's
+    /// (`sheetTitle`). The list's "Messages" and a conversation's name wear the same.
+    static func titleFont() -> UIFont {
+        let descriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .headline)
+        return UIFont(descriptor: descriptor.withDesign(.serif) ?? descriptor, size: 0)
+    }
+
     static func font(_ style: UIFont.TextStyle, weight: UIFont.Weight = .regular) -> UIFont {
         ChatMetrics.font(style, weight: weight)
     }

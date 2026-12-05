@@ -53,19 +53,25 @@ import Vision
         #expect(InviteCode.normalize("7KQ2M9XB4T0U") == nil)
         #expect(InviteCode.normalize("7KQ2M9XB4T0") == nil)
         #expect(InviteCode.normalize("7KQ2M9XB4T012") == nil)
-        #expect(InviteCode.display("7KQ2M9XB4T01") == "7KQ2-M9XB-4T01")
-        #expect(InviteCode.typing("7kq2m9") == "7KQ2-M9")
-        #expect(InviteCode.typing("7kq2-m9xb-4t01-zzzz") == "7KQ2-M9XB-4T01")
     }
 
-    @Test func inviteCodeFromALinkOfThisBuildOnly() {
-        #expect(InviteCode.extract(from: " 7kq2-m9xb-4t01 ", environment: dev) == "7KQ2M9XB4T01")
-        #expect(InviteCode.extract(from: "https://dev.plainbrowser.com/join#7KQ2M9XB4T01", environment: dev) == "7KQ2M9XB4T01")
-        #expect(InviteCode.extract(from: "plainbrowser.dev://join#7kq2m9xb4t01", environment: dev) == "7KQ2M9XB4T01")
-        #expect(InviteCode.extract(from: "https://plainbrowser.com/join#7KQ2M9XB4T01", environment: dev) == nil)
-        #expect(InviteCode.extract(from: "https://evil.example/join#7KQ2M9XB4T01", environment: prod) == nil)
-        #expect(InviteCode.extract(from: "https://plainbrowser.com/join#7KQ2M9XB4T01", environment: prod) == "7KQ2M9XB4T01")
-        #expect(InviteCode.link("7KQ2M9XB4T01", environment: prod).absoluteString == "https://plainbrowser.com/join#7KQ2M9XB4T01")
+    @Test func anInviteLinkOfThisBuildOnly() {
+        // Codes are no longer needed; an old link still opens the Passport.
+        #expect(PassportLink.parse(URL(string: "https://dev.plainbrowser.com/join#7KQ2M9XB4T01")!, environment: dev) == .invite("7KQ2M9XB4T01"))
+        #expect(PassportLink.parse(URL(string: "https://evil.example/join#7KQ2M9XB4T01")!, environment: prod) == nil)
+        #expect(PassportLink.parse(URL(string: "https://plainbrowser.com/join#7KQ2M9XB4T01")!, environment: dev) == nil)
+        #expect(PassportLink.parse(URL(string: "https://plainbrowser.com/join#7KQ2M9XB4T01")!, environment: prod) == .invite("7KQ2M9XB4T01"))
+    }
+
+    @Test func emailTypoSuggestions() {
+        #expect(EmailRules.suggestion(for: "ana@gmial.com") == "ana@gmail.com")
+        #expect(EmailRules.suggestion(for: "ana@gmail.con") == "ana@gmail.com")
+        #expect(EmailRules.suggestion(for: "Ana@hotmial.com") == "ana@hotmail.com")
+        #expect(EmailRules.suggestion(for: "ana@icloud.co") == "ana@icloud.com")
+        #expect(EmailRules.suggestion(for: "ana@gmail.com") == nil)
+        #expect(EmailRules.suggestion(for: "ana@plainbrowser.com") == nil)
+        #expect(EmailRules.suggestion(for: "ana@uol.com") == nil)
+        #expect(EmailRules.suggestion(for: "@gmial.com") == nil)
     }
 
     // MARK: The code's grammar (share-profile §4)

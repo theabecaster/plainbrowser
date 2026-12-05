@@ -6,9 +6,9 @@ import Messages
 import Soundtrack
 import UIKit
 
-/// The system's sign-in sheets (docs/messages-auth.md §4.1, §5.1): Sign in with Apple asking for
-/// the name only (never the email), and platform passkeys on Plain's relying party. One request
-/// at a time; a closed sheet throws `PassportFailure.cancelled`.
+/// The system's sign-in sheet (docs/messages-auth.md §4.1): Sign in with Apple asking for the
+/// name only (never the email). One request at a time; a closed sheet throws
+/// `PassportFailure.cancelled`.
 @MainActor
 public final class PassportAuthorizer: NSObject, PassportAuthorizing {
     /// The window the sheets present over.
@@ -20,7 +20,7 @@ public final class PassportAuthorizer: NSObject, PassportAuthorizing {
         self.anchor = anchor
     }
 
-    private func perform(_ request: ASAuthorizationRequest, onlyLocal: Bool = false) async throws -> ASAuthorization {
+    private func perform(_ request: ASAuthorizationRequest) async throws -> ASAuthorization {
         // A second request while one is up would orphan the first sheet's answer.
         guard pending == nil else { throw PassportFailure.cancelled }
         let controller = ASAuthorizationController(authorizationRequests: [request])
@@ -29,11 +29,7 @@ public final class PassportAuthorizer: NSObject, PassportAuthorizing {
         self.controller = controller
         return try await withCheckedThrowingContinuation { continuation in
             pending = continuation
-            if onlyLocal {
-                controller.performRequests(options: .preferImmediatelyAvailableCredentials)
-            } else {
-                controller.performRequests()
-            }
+            controller.performRequests()
         }
     }
 
@@ -60,55 +56,6 @@ public final class PassportAuthorizer: NSObject, PassportAuthorizing {
         )
     }
 
-    public func passkeyAssertion(_ challenge: PasskeyChallenge, onlyLocal: Bool) async throws -> PasskeyAssertion {
-        let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: challenge.rpID)
-        let request = provider.createCredentialAssertionRequest(challenge: challenge.challenge)
-        request.userVerificationPreference = .required
-        request.allowedCredentials = challenge.allowCredentials.map { ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: $0) }
-        let authorization = try await perform(request, onlyLocal: onlyLocal)
-        guard let credential = authorization.credential as? ASAuthorizationPlatformPublicKeyCredentialAssertion else {
-            throw PassportFailure.signIn
-        }
-        return PasskeyAssertion(
-            challengeID: challenge.challengeID, credentialID: credential.credentialID, clientDataJSON: credential.rawClientDataJSON,
-            authenticatorData: credential.rawAuthenticatorData, signature: credential.signature,
-            userHandle: credential.userID.isEmpty ? nil : credential.userID
-        )
-    }
-
-    public func passkeyRegistration(_ challenge: PasskeyRegistrationChallenge) async throws -> PasskeyRegistration {
-        let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: challenge.rpID)
-        let request = provider.createCredentialRegistrationRequest(
-            challenge: challenge.challenge, name: challenge.userName, userID: challenge.userID
-        )
-        request.attestationPreference = .none
-        request.userVerificationPreference = .required
-        request.excludedCredentials = challenge.excludeCredentials.map { ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: $0) }
-        let authorization = try await perform(request)
-        guard let credential = authorization.credential as? ASAuthorizationPlatformPublicKeyCredentialRegistration,
-              let attestation = credential.rawAttestationObject
-        else { throw PassportFailure.signIn }
-        return PasskeyRegistration(
-            challengeID: challenge.challengeID, credentialID: credential.credentialID, clientDataJSON: credential.rawClientDataJSON,
-            attestationObject: attestation
-        )
-    }
-
-    public func passkeyRenamed(relyingParty: String, userID: Data, handle: String) {
-        Task.detached(priority: .utility) {
-            try? await ASCredentialUpdater().reportPublicKeyCredentialUpdate(
-                relyingPartyIdentifier: relyingParty, userHandle: userID, newName: handle
-            )
-        }
-    }
-
-    public func passkeyUnknown(relyingParty: String, credentialID: Data) {
-        Task.detached(priority: .utility) {
-            try? await ASCredentialUpdater().reportUnknownPublicKeyCredential(
-                relyingPartyIdentifier: relyingParty, credentialID: credentialID
-            )
-        }
-    }
 }
 
 extension PassportAuthorizer: ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
@@ -117,8 +64,7 @@ extension PassportAuthorizer: ASAuthorizationControllerDelegate, ASAuthorization
     }
 
     public func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: any Error) {
-        // Closed by the user, or (for a local-only passkey request) nothing to offer: iOS says
-        // `.canceled` for both. Anything else is a failed sign-in.
+        // Closed by the user. Anything else is a failed sign-in.
         let code = (error as? ASAuthorizationError)?.code
         finish(.failure(code == .canceled ? PassportFailure.cancelled : PassportFailure.signIn))
     }
@@ -139,20 +85,6 @@ final class PassportFixtureAuthorizer: PassportAuthorizing {
         AppleCredential(identityToken: "fixture", authorizationCode: "fixture", nonce: nonce, givenName: "Abe", familyName: nil)
     }
 
-    func passkeyAssertion(_ challenge: PasskeyChallenge, onlyLocal: Bool) async throws -> PasskeyAssertion {
-        if onlyLocal { throw PassportFailure.cancelled }
-        return PasskeyAssertion(
-            challengeID: challenge.challengeID, credentialID: Data([1]), clientDataJSON: Data(), authenticatorData: Data(),
-            signature: Data(), userHandle: nil
-        )
-    }
-
-    func passkeyRegistration(_ challenge: PasskeyRegistrationChallenge) async throws -> PasskeyRegistration {
-        PasskeyRegistration(challengeID: challenge.challengeID, credentialID: Data([2]), clientDataJSON: Data(), attestationObject: Data())
-    }
-
-    func passkeyRenamed(relyingParty: String, userID: Data, handle: String) {}
-    func passkeyUnknown(relyingParty: String, credentialID: Data) {}
 }
 
 /// The sign-up's music (docs/research/intro-sound.md §7): the intro's soundtrack and its haptic

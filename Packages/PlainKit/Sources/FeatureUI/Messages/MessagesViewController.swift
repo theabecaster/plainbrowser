@@ -168,7 +168,12 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     /// New Message: the people picker.
     public func showNewMessage() {
-        let picker = PeoplePickerView(model: model, onCancel: { [weak self] in self?.dismiss(animated: true) }) { [weak self] people, name in
+        let addFriend: (() -> Void)? = onAddFriend == nil ? nil : { [weak self] in
+            self?.dismiss(animated: true) { self?.onAddFriend?() }
+        }
+        let picker = PeoplePickerView(
+            model: model, onCancel: { [weak self] in self?.dismiss(animated: true) }, onAddFriend: addFriend
+        ) { [weak self] people, name in
             guard let self else { return }
             Signposts.signposter.emitEvent(Signposts.messagesNew, "\(people.count > 1 ? "group" : "conversation")")
             self.dismiss(animated: true)

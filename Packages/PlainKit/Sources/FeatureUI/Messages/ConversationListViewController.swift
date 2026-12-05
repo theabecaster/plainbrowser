@@ -21,11 +21,7 @@ final class ChatHeaderView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         Paper.apply(to: self)
-        titleLabel.font = UIFont(
-            descriptor: UIFontDescriptor.preferredFontDescriptor(withTextStyle: .headline).withDesign(.serif)
-                ?? .preferredFontDescriptor(withTextStyle: .headline),
-            size: 0
-        )
+        titleLabel.font = MessagesDesign.titleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.maximumContentSizeCategory = .accessibilityMedium
         titleLabel.textColor = Palette.ink
@@ -681,15 +677,39 @@ final class ConversationRowCell: UICollectionViewListCell {
 
 /// The list's first row: the search field. It scrolls away with the rows.
 final class ListSearchCell: UICollectionViewListCell {
-    let field = UISearchTextField()
+    /// The sheets' search row (`SheetSearchRow`) in UIKit: a flat capsule a step darker than the
+    /// paper, the magnifying glass in the secondary ink. Not the system's search field, whose
+    /// lifted glass no other Plain sheet shows.
+    let field = UITextField()
     var onChange: (String) -> Void = { _ in }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        field.placeholder = MessagesWording.search
+        field.attributedPlaceholder = NSAttributedString(
+            string: MessagesWording.search, attributes: [.foregroundColor: Palette.placeholderInk])
         field.font = .preferredFont(forTextStyle: .body)
         field.adjustsFontForContentSizeCategory = true
+        field.textColor = Palette.ink
+        field.borderStyle = .none
         field.backgroundColor = Palette.iconLetterFill
+        field.clipsToBounds = true
+        field.clearButtonMode = .whileEditing
+        let glass = UIImageView(image: UIImage(systemName: "magnifyingglass"))
+        glass.tintColor = Palette.inkSecondary
+        glass.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
+        glass.contentMode = .center
+        let lead = UIView()
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        lead.addSubview(glass)
+        NSLayoutConstraint.activate([
+            glass.leadingAnchor.constraint(equalTo: lead.leadingAnchor, constant: 10),
+            glass.trailingAnchor.constraint(equalTo: lead.trailingAnchor, constant: -6),
+            glass.centerYAnchor.constraint(equalTo: lead.centerYAnchor),
+            glass.topAnchor.constraint(greaterThanOrEqualTo: lead.topAnchor),
+        ])
+        field.leftView = lead
+        field.leftViewMode = .always
+        field.accessibilityTraits.insert(.searchField)
         field.tintColor = Palette.accentOnPaper
         field.returnKeyType = .search
         field.autocorrectionType = .no
@@ -710,6 +730,12 @@ final class ListSearchCell: UICollectionViewListCell {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // A capsule at every text size.
+        field.layer.cornerRadius = field.bounds.height / 2
+    }
 }
 
 /// One quiet line in the list: why nothing sends, how many requests wait, no matches.
@@ -806,11 +832,18 @@ final class PinnedCell: UICollectionViewListCell {
                 tile.menuProvider = { menu(summary.id) }
                 row.addArrangedSubview(tile)
             }
-            // A short last row keeps the tiles' width, centered.
-            if slice.count < perRow, pinned.count > perRow {
-                for _ in slice.count..<perRow { row.addArrangedSubview(UIView()) }
-            }
-            stack.addArrangedSubview(row)
+            // Every tile keeps a third of the width; a short row (one or two pinned, or the
+            // last row) sits centered, so two avatars stay a pair, not the screen's two ends.
+            let holder = UIView()
+            row.translatesAutoresizingMaskIntoConstraints = false
+            holder.addSubview(row)
+            NSLayoutConstraint.activate([
+                row.topAnchor.constraint(equalTo: holder.topAnchor),
+                row.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+                row.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
+                row.widthAnchor.constraint(equalTo: holder.widthAnchor, multiplier: CGFloat(slice.count) / CGFloat(perRow)),
+            ])
+            stack.addArrangedSubview(holder)
             index += perRow
         }
     }
@@ -910,12 +943,19 @@ final class ListEmptyView: UIView {
         label.textAlignment = .center
         label.numberOfLines = 0
         label.accessibilityIdentifier = "messages.empty"
+        // The Passport's main button (`passportMainButton`): the accent a step deeper for a
+        // white label at 4.5:1, headline type, a capsule.
         var configuration = UIButton.Configuration.filled()
         configuration.title = MessagesWording.addFriend
-        configuration.baseBackgroundColor = Palette.accent
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = UIFont.preferredFont(forTextStyle: .headline)
+            return attributes
+        }
+        configuration.baseBackgroundColor = Palette.accentFill
         configuration.baseForegroundColor = .white
         configuration.cornerStyle = .capsule
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 22, bottom: 12, trailing: 22)
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 28, bottom: 14, trailing: 28)
         button.configuration = configuration
         button.accessibilityIdentifier = "messages.addFriend"
         button.addAction(UIAction { [weak self] _ in self?.onAction() }, for: .primaryActionTriggered)

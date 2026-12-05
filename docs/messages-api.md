@@ -102,6 +102,20 @@ caller's session row exists and that its device is not signed out or removed (th
 `account_identity` row is in every such lock set, and ending a session's device takes it `FOR
 UPDATE`); otherwise 401 `session_invalid` and nothing is written.
 
+## 3A. Email sign-in
+
+Auth §4A owns the rules. The wire:
+
+| Method and path | Session | Body | Answer |
+|---|---|---|---|
+| `POST /v1/auth/email/start` | none | `{"email"}` | 204. 400 `email_invalid`, 429 `rate_limited` (`retry_after_s`), 502 `email_send_failed`, 503 `email_unavailable` |
+| `POST /v1/auth/email/start` | any (ban OK) | `{"purpose": "reauth"}` | 204; the code goes to the account's address. 403 `email_no_method` |
+| `POST /v1/auth/email/finish` | none | `{"email", "code"}` | 201 or 200 SignedIn (auth §9). 401 `email_code_wrong` or `email_code_expired` |
+| `POST /v1/auth/email/finish` | any (ban OK) | `{"purpose": "reauth", "code"}` | 204 |
+| `POST /v1/dev/email-code` | none, dev only | `{"secret", "email"}` | 200 `{"code"}`; 404 otherwise |
+
+`GET /v1/auth/methods` adds `"email": true|false`.
+
 ## 4. Accounts, devices and prekeys
 
 | Method and path | Body | Answer |

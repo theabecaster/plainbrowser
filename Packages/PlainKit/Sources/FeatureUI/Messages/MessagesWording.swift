@@ -19,14 +19,13 @@ nonisolated enum MessagesWording {
     static let waitingToSend = String(localized: "Waiting to send")
     static let waitingForAccept = String(localized: "Waiting for them to accept")
     static let notSent = String(localized: "Not sent")
-    static let notDelivered = String(localized: "Not Delivered")
     static let retry = String(localized: "Retry")
     static let delivered = String(localized: "Delivered")
     static let read = String(localized: "Read")
     static let sent = String(localized: "Sent")
     static let sending = String(localized: "Sending")
     static let edited = String(localized: "Edited")
-    static let waitingForMessage = String(localized: "Waiting for this message.")
+    static let waitingForMessage = String(localized: "This message is still on its way.")
     static let originalGone = String(localized: "Original message not available")
     static let offline = String(localized: "You're offline.")
     static let cellularOff = String(localized: "Cellular data is off for Plain.")
@@ -68,14 +67,15 @@ nonisolated enum MessagesWording {
     static let unsendNote = String(localized: "Unsending removes the message for people whose phones get the change.")
     static let mutedGroupNote = String(localized: "A muted group still notifies you of mentions and replies to you.")
     static let addMessage = String(localized: "Add a message")
-    static let sendTo = String(localized: "Send to")
+    static let sendTo = String(localized: "Send To")
     static let webPost = String(localized: "Link")
     static let readOnly = String(localized: "You can't send messages here.")
 
     static func you(_ text: String) -> String { String(localized: "You: \(text)") }
-    static func openOn(_ platform: String) -> String { String(localized: "Open on \(platform)") }
+    /// The frame's header says the same ("Open in Instagram"): one name for one action.
+    static func openOn(_ platform: String) -> String { String(localized: "Open in \(platform)") }
     static func requests(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 request") : String(localized: "\(count) requests")
+        count == 1 ? String(localized: "1 Request") : String(localized: "\(count) Requests")
     }
     static func waiting(_ count: Int) -> String { String(localized: "\(count) waiting to send") }
     static func newBelow(_ count: Int) -> String {
@@ -110,7 +110,7 @@ nonisolated enum MessagesWording {
         case .sent: sent
         case .delivered: delivered
         case .read: read
-        case .failed: notDelivered
+        case .failed: notSent
         }
     }
 

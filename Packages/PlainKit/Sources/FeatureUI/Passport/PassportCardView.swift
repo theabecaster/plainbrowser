@@ -445,6 +445,9 @@ struct PassportAvatar: View {
     var photo: Data?
     var name: String
     var size: CGFloat = 44
+    /// The person's account id: their wash, the same one Messages gives them. Without it (the
+    /// user's own profile) the neutral letter fill.
+    var accountID: String?
 
     var body: some View {
         Group {
@@ -452,16 +455,21 @@ struct PassportAvatar: View {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 ZStack {
-                    Color(uiColor: Palette.iconLetterFill)
+                    Color(uiColor: MessagesDesign.avatarTint(forAccount: accountID) ?? Palette.iconLetterFill)
                     Text(String(name.trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).prefix(1)).uppercased())
-                        .font(.system(size: size * 0.46, weight: .semibold, design: .serif))
+                        .font(Font(MessagesDesign.avatarInitialFont(side: size)))
                         .foregroundStyle(Style.ink)
                 }
             }
         }
         .frame(width: size, height: size)
         .clipShape(.circle)
-        .overlay { Circle().strokeBorder(Color(uiColor: Palette.iconTileEdge), lineWidth: 1) }
+        // The neutral fill is faint on paper: its edge draws the circle. A wash needs none.
+        .overlay {
+            if photo == nil, MessagesDesign.avatarTint(forAccount: accountID) == nil {
+                Circle().strokeBorder(Color(uiColor: Palette.iconTileEdge), lineWidth: 1)
+            }
+        }
         .accessibilityHidden(true)
     }
 }

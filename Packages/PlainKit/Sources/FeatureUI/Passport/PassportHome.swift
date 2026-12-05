@@ -5,7 +5,7 @@ import Messages
 import Observation
 import PerfSignposts
 
-/// The work with a bound: the mint and the scan check give up instead of waiting forever.
+/// The work with a bound: the scan check gives up instead of waiting forever.
 nonisolated func withPassportTimeout<T: Sendable>(
     _ seconds: TimeInterval, _ work: @escaping @MainActor () async throws -> T
 ) async throws -> T {
@@ -34,13 +34,10 @@ public final class PassportHomeModel {
     /// "@ana scanned your code.", under the card while it is on screen.
     public private(set) var scan: PassportScan?
 
-    public private(set) var allowance: InviteAllowance?
-    public private(set) var isMinting = false
-    /// "Creating invite…", once the mint has taken a noticeable time.
-    public private(set) var mintIsSlow = false
-    public private(set) var inviteFailure: PassportFailure?
-
     public private(set) var leaving: Leaving?
+    /// Delete Account for an email account: the code field is up (docs/messages-auth.md §4A).
+    public var asksForEmailCode = false
+    public var emailCodeText = ""
     public private(set) var leaveFailure: PassportFailure?
     public private(set) var isSavingProfile = false
     public private(set) var profileFailure: PassportFailure?
@@ -52,12 +49,12 @@ public final class PassportHomeModel {
     @ObservationIgnored let authorizer: any PassportAuthorizing
     @ObservationIgnored let environment: PassportEnvironment
     @ObservationIgnored let isOnline: @Sendable () -> Bool
-    @ObservationIgnored private var unshared: Invite?
     @ObservationIgnored private var codeIssued: ContinuousClock.Instant?
     @ObservationIgnored private var codeTimer: Task<Void, Never>?
     @ObservationIgnored private var codeViews = 0
     @ObservationIgnored private var listener: Task<Void, Never>?
-    @ObservationIgnored private var mintAttempt = 0
+    @ObservationIgnored private var emailCodeAnswer: CheckedContinuation<String?, Never>?
+    @ObservationIgnored private var isClosed = false
 
     public init(
         service: any PassportService, authorizer: any PassportAuthorizing, environment: PassportEnvironment = .current(),
@@ -162,84 +159,9 @@ public final class PassportHomeModel {
 
     // MARK: Invite a Friend
 
-    public func loadAllowance() async {
-        allowance = try? await service.inviteAllowance()
-    }
-
-    private var hasUnshared: Bool { unshared.map { $0.expiresAt > Date() } ?? false }
-
-    /// The row's value: "1 ready", "2 left", "None left"; nothing when it could not be read.
-    public var inviteValue: String? {
-        if hasUnshared { return "1 ready" }
-        guard let allowance else { return nil }
-        if allowance.canMint { return "\(max(1, 3 - allowance.validCount)) left" }
-        return allowance.reason == .limit ? "None left" : nil
-    }
-
-    public var inviteEnabled: Bool {
-        guard !isMinting else { return false }
-        if hasUnshared { return allowance?.reason != .hold }
-        return allowance?.canMint ?? true
-    }
-
-    /// The one sentence under the row: why it is off and when, or what just went wrong.
-    public func inviteFooter(now: Date = Date()) -> String? {
-        if mintIsSlow { return "Creating invite…" }
-        if let line = inviteFailure?.line { return line }
-        guard let allowance, !allowance.canMint, !hasUnshared else { return nil }
-        switch allowance.reason {
-        case .limit?: return allowance.nextAt.map { "You can invite again \(PassportCardText.footerDate($0, now: now))." }
-        case .new?: return allowance.nextAt.map { "You can invite friends \(PassportCardText.footerDate($0, now: now).replacingOccurrences(of: "on ", with: "from "))." }
-        case .hold?, nil: return "You can't invite friends right now."
-        }
-    }
-
-    /// Invite a Friend's tap: the link to share. An unshared code is shared again; otherwise one
-    /// is minted, bounded to `FixedChoices.inviteMintTimeout`. Nil when it failed (the footer
-    /// says why).
-    public func invite() async -> (invite: Invite, link: URL)? {
-        guard !isMinting else { return nil }
-        if hasUnshared, let unshared { return (unshared, InviteCode.link(unshared.code, environment: environment)) }
-        isMinting = true
-        inviteFailure = nil
-        mintAttempt += 1
-        let attempt = mintAttempt
-        let account = account?.id
-        let interval = Signposts.signposter.beginInterval(Signposts.passportInviteMint)
-        let slow = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(FixedChoices.slowLineDelay))
-            guard !Task.isCancelled, let self, self.isMinting, self.mintAttempt == attempt else { return }
-            self.mintIsSlow = true
-        }
-        defer {
-            slow.cancel()
-            Signposts.signposter.endInterval(Signposts.passportInviteMint, interval)
-            isMinting = false
-            mintIsSlow = false
-        }
-        do {
-            let service = service
-            let minted = try await withPassportTimeout(FixedChoices.inviteMintTimeout) { try await service.mintInvite() }
-            // An answer for another account or an older attempt touches nothing.
-            guard attempt == mintAttempt, self.account?.id == account else { return nil }
-            unshared = minted
-            return (minted, InviteCode.link(minted.code, environment: environment))
-        } catch {
-            guard attempt == mintAttempt else { return nil }
-            inviteFailure = PassportFailure(error, isOnline: isOnline())
-            Haptic.failed.play()
-            await loadAllowance()
-            return nil
-        }
-    }
-
-    /// The share sheet closed. Sent: the code is no longer this phone's to share. Cancelled: it
-    /// stays, so cancelling costs nothing.
-    public func inviteSheetClosed(_ invite: Invite, completed: Bool) async {
-        guard completed, unshared?.id == invite.id else { return }
-        unshared = nil
-        await loadAllowance()
-    }
+    /// Invite a Friend shares Plain's download link: sign-up is open, so there is no code to
+    /// mint or count (decisions, 2026-12-05).
+    public var inviteLink: URL { environment.sharePlainURL }
 
     // MARK: Profile
 
@@ -348,21 +270,45 @@ public final class PassportHomeModel {
 
     private func reauthenticate() async throws {
         switch service.signInMethod {
-        case .apple?:
+        case .apple?, .passkey?:
+            // No screen signs in with a passkey (decisions, 2026-12-05): an account from an older
+            // build that signed in with one reauthenticates with Apple, which works when it has
+            // Apple linked; otherwise the server refuses and the line says so.
             let nonce = try await service.appleNonce(.reauth)
             try await service.reauthenticateWithApple(try await authorizer.apple(nonce: nonce))
-        case .passkey?:
-            let challenge = try await service.passkeySignInBegin(.reauth)
-            try await service.passkeySignInFinish(try await authorizer.passkeyAssertion(challenge, onlyLocal: false))
+        case .email?:
+            try await service.emailReauthStart()
+            // The Passport closed while the code went out: no alert to answer.
+            guard !isClosed else { throw PassportFailure.cancelled }
+            emailCodeText = ""
+            asksForEmailCode = true
+            let code = await withCheckedContinuation { emailCodeAnswer = $0 }
+            guard let code, !code.isEmpty else { throw PassportFailure.cancelled }
+            try await service.emailReauthFinish(code: code)
         case .development?, nil:
             throw PassportFailure.signIn
         }
     }
 
+    /// The Passport is closing: a code alert still waiting is answered with Cancel.
+    public func closing() {
+        isClosed = true
+        answerEmailCode(nil)
+    }
+
+    /// The Passport is on screen (again).
+    public func opened() { isClosed = false }
+
+    /// The code alert's answer: the code, or nil for Cancel.
+    public func answerEmailCode(_ code: String?) {
+        asksForEmailCode = false
+        let answer = emailCodeAnswer
+        emailCodeAnswer = nil
+        answer?.resume(returning: code.map { String($0.filter(\.isNumber).prefix(6)) })
+    }
+
     /// Sign-out drops what this phone held for the account.
     private func forget() {
-        unshared = nil
-        allowance = nil
         code = nil
         codeIssued = nil
         scan = nil

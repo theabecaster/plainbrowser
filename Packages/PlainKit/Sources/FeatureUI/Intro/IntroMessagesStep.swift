@@ -12,7 +12,7 @@ import UIKit
 
 /// The way into Passport the step's buttons take.
 public nonisolated enum PassportSignInMethod: String, Sendable {
-    case apple, passkey
+    case apple, email
 }
 
 /// How a trip into Passport from the step ended.
@@ -91,9 +91,8 @@ struct MessagesHeading: View {
         VStack(spacing: 0) {
             DisplayText(lead: "", emphasis: "Messages", trail: "")
                 .entrance(1)
-            // One sentence a line. The promise in plain words: "end-to-end encrypted" is what it
-            // means, said so anyone can read it.
-            Text("For friends who use Plain.\nNot even Plain can read your chats.")
+            // One sentence a line; the same words as the sign-in sheet.
+            Text("Message friends who use Plain.\nOnly you and your friends can read them.")
                 .font(.title3)
                 .opacity(0.75)
                 .multilineTextAlignment(.center)
@@ -138,19 +137,16 @@ struct MessagesConversation: View {
     }
 }
 
-/// Continue with Apple, Use a Passkey and Not Now, all full width and the same height; the
-/// failure's line above them.
+/// Continue with Apple, Continue with Email and Not Now, full width and the same height; the
+/// failure's line above them. Email is an equal choice, not a fallback.
 /// While a trip into Passport is out, its button shows it is busy and neither starts another;
 /// Not Now always works.
 struct MessagesButtons: View {
     @Bindable var model: IntroModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The large glass button's height as drawn: Apple's button and Not Now take it too, so the
-    /// three are the same height at every text size.
-    @State private var buttonHeight: CGFloat = MessagesButtons.height
-
-    /// The buttons' height before the glass button is measured.
+    /// The buttons' height: the intro's large button's. Not Now grows past it with the text size.
     static let height: CGFloat = 52
+    private var buttonHeight: CGFloat { Self.height }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -166,12 +162,16 @@ struct MessagesButtons: View {
             // Apple's own control (black on light, white on dark), as its guidelines ask.
             AppleContinueButton(busy: model.messagesPending == .apple) { model.startPassport(.apple) }
                 .frame(maxWidth: .infinity, minHeight: buttonHeight, maxHeight: buttonHeight)
-            Button { model.startPassport(.passkey) } label: {
-                label("Use a Passkey", symbol: "person.badge.key.fill", method: .passkey, color: .white)
+            // The quieter second way in (owner, 2026-12-05): no Apple ID needed.
+            Button { model.startPassport(.email) } label: {
+                Label("Continue with Email", systemImage: "envelope")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(IntroStyle.action)
+                    .opacity(model.messagesPending == .email ? 0.4 : 1)
+                    .frame(maxWidth: .infinity, minHeight: buttonHeight)
+                    .contentShape(.rect)
             }
-            .introPrimaryButton()
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { buttonHeight = $0 })
-            .accessibilityIdentifier("introMessagesPasskey")
+            .accessibilityIdentifier("introMessagesEmail")
             // The intro's quiet Not Now, as wide and tall as the buttons above it.
             Button { model.messagesNotNow() } label: {
                 Text("Not Now")
@@ -185,20 +185,6 @@ struct MessagesButtons: View {
         .animation(reduceMotion ? IntroMotion.crossfade : Motion.quick, value: model.messagesLine)
         .animation(reduceMotion ? IntroMotion.crossfade : Motion.quick, value: model.messagesPending)
     }
-
-    private func label(_ title: String, symbol: String, method: PassportSignInMethod, color: Color) -> some View {
-        ZStack {
-            Label(title, systemImage: symbol)
-                .font(.headline)
-                .opacity(model.messagesPending == method ? 0 : 1)
-            if model.messagesPending == method {
-                ProgressView().tint(color)
-            }
-        }
-        .foregroundStyle(color)
-        .frame(maxWidth: .infinity, minHeight: 36)
-        .accessibilityValue(model.messagesPending == method ? "In progress" : "")
-    }
 }
 #endif
 
@@ -206,8 +192,9 @@ struct MessagesButtons: View {
 /// Apple's "Continue with Apple" button (`ASAuthorizationAppleIDButton`), as a plain control: the
 /// tap goes to the step, and Passport makes the request. Its style follows light and dark; a
 /// spinner covers it while the trip is out.
-private struct AppleContinueButton: UIViewRepresentable {
+struct AppleContinueButton: UIViewRepresentable {
     let busy: Bool
+    var identifier = "introMessagesApple"
     let action: () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
@@ -249,7 +236,7 @@ private struct AppleContinueButton: UIViewRepresentable {
         button.cornerRadius = 100
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addTarget(context.coordinator, action: #selector(Coordinator.tapped), for: .touchUpInside)
-        button.accessibilityIdentifier = "introMessagesApple"
+        button.accessibilityIdentifier = identifier
         host.insertSubview(button, at: 0)
         NSLayoutConstraint.activate([
             button.leadingAnchor.constraint(equalTo: host.leadingAnchor),

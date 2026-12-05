@@ -14,12 +14,12 @@ extension FixedChoices {
     public static let qrCorrectionLevel = "Q"
     /// The QR standard's quiet zone, in modules, on every side.
     public static let qrQuietZoneModules = 4
-    /// The check after a scan gives up after this long: the invite mint's bound.
+    /// The check after a scan gives up after this long.
     public static let scanCheckTimeout: TimeInterval = 10
     /// Try Again after a failed check, per scanner session: enough for a signal gap, bounded
     /// against the 60-an-hour lookup limit.
     public static let scanRetryMax = 3
-    /// "Checking…" and "Creating invite…" show only when the wait is noticeable.
+    /// "Checking…" shows only when the wait is noticeable.
     public static let slowLineDelay: TimeInterval = 1
     /// A scanner line stays this long: enough to read four words.
     public static let scanLineDuration: TimeInterval = 2
@@ -33,6 +33,16 @@ extension FixedChoices {
 
     // MARK: The handle
 
+    /// Resend Code turns on this long after a code is sent: the server's own wait (auth §4A),
+    /// long enough for a slow email to arrive first.
+    public static let emailResendDelay: TimeInterval = 30
+    /// A sign-in code works this long (the server's, auth §4A): a closed Passport reopens on its
+    /// code step only within it.
+    public static let emailCodeLife: TimeInterval = 600
+    /// The new account's card stays on screen this long after its stamp lands, then the sheet
+    /// goes on to Messages by itself: the moment is seen, and costs no tap.
+    public static let passportPrintHold: TimeInterval = 0.9
+
     /// A handle's length (docs/messages-auth.md §6.4, rule 1).
     public static let handleLength = 3...20
     /// The handle field asks the server this long after the last keystroke: one request per
@@ -41,11 +51,6 @@ extension FixedChoices {
 
     // MARK: Invites and sharing
 
-    /// A pending invite is dropped this long after it arrived: a code lives 7 days from minting,
-    /// so it is dead by then whatever the server says.
-    public static let pendingInviteLifetime: TimeInterval = 7 * 24 * 3600
-    /// The mint gives up after this long, retry included.
-    public static let inviteMintTimeout: TimeInterval = 10
     /// Share Plain's link: one fixed address on Plain's own host; the server sends it on to
     /// TestFlight or the App Store, so the app never names the destination.
     public static func sharePlainURL(webHost: String) -> URL { URL(string: "https://\(webHost)/get")! }

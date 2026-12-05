@@ -1,0 +1,82 @@
+import XCTest
+
+/// Captures of the Passport's scripted scenes (`-PlainPassport <scenario>`), Messages' safety
+/// screens (`-PlainDesign safety:<screen>`) and the lobby music glyph in Messages, for design
+/// review. Debug builds only (the scenes are Debug hooks); it skips itself unless
+/// `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// `scripts/matrix.sh --rows 17,17-dark -only-testing:PlainUITests/PassportCaptureTests`.
+@MainActor
+final class PassportCaptureTests: XCTestCase {
+    override func setUp() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        continueAfterFailure = true
+    }
+
+    /// Sign-up, the card, add friend, scan, a found person, requests and the profile.
+    func testCapture1Passport() throws {
+        let scenes = ["offer", "offer-closed", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken",
+                      "print", "home", "mycode", "scanned", "add", "search:ben", "found:ben", "requests", "profile", "camera-off"]
+        for scene in scenes {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainPassport", scene]
+            app.launch()
+            // The print goes on to the card by itself: caught as its stamp lands.
+            pause(scene == "scanned" ? 6 : scene == "print" ? 2.2 : 4)
+            shot("passport-\(scene.replacingOccurrences(of: ":", with: "-"))")
+            if scene == "camera-off" { answerCameraPrompt() }
+            app.terminate()
+        }
+    }
+
+    /// The camera scene asks for the camera: answered at once, or the system's alert sits over
+    /// every later capture.
+    private func answerCameraPrompt() {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for label in ["Don’t Allow", "Don't Allow"] {
+            let button = springboard.buttons[label].firstMatch
+            if button.waitForExistence(timeout: 2) {
+                button.tap()
+                return
+            }
+        }
+    }
+
+    /// Report, block and the Blocked list, the privacy rows and the ban notice.
+    func testCapture2Safety() throws {
+        for screen in ["report", "reportEmpty", "block", "blocked", "blockedEmpty", "privacy", "banned"] {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainDesign", "safety:\(screen)", "-PlainDesignDelay", "1"]
+            app.launch()
+            pause(4)
+            shot("safety-\(screen)")
+            app.terminate()
+        }
+    }
+
+    /// The intro's Messages step: Continue with Apple, Continue with Email, Not Now.
+    func testCapture4IntroMessages() throws {
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages"]
+        app.launch()
+        _ = app.buttons["introMessagesApple"].waitForExistence(timeout: 20)
+        pause(2.5)
+        shot("intro-messages")
+        app.terminate()
+    }
+
+    private func shot(_ name: String) {
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = "\(name)\(suffix)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+}

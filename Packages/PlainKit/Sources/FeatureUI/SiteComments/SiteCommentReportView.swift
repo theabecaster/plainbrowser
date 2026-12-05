@@ -14,6 +14,7 @@ struct SiteCommentReportView: View {
     @State private var isSending = false
     @State private var failed = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack {

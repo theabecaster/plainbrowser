@@ -361,9 +361,9 @@ final class IntroTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         openSettings(app)
         let sound = app.buttons["settings.music.sound"]
+        scrollIntoView(sound, in: app)
         XCTAssertTrue(sound.waitForExistence(timeout: 3), "no Settings > Music > Sound")
         XCTAssertTrue(sound.label.contains("Automatic"), sound.label)
-        scrollIntoView(sound, in: app)
         sound.tap()
         XCTAssertTrue(app.buttons["Off"].waitForExistence(timeout: 2))
         app.buttons["Off"].tap()
@@ -389,6 +389,7 @@ final class IntroTests: XCTestCase {
         XCTAssertTrue(again.textFields["searchField"].waitForExistence(timeout: 8))
         openSettings(again)
         let row = again.buttons["settings.music.sound"]
+        scrollIntoView(row, in: again)
         XCTAssertTrue(row.waitForExistence(timeout: 3))
         XCTAssertTrue(row.label.contains("On"), "Settings shows the glyph's choice: \(row.label)")
     }
@@ -656,8 +657,8 @@ final class IntroCaptureTests: XCTestCase {
         // Settings > Music: the saved choice the glyphs also change.
         openSettings(app)
         let musicRow = app.buttons["settings.music.sound"]
+        scrollIntoView(musicRow, in: app)
         if musicRow.waitForExistence(timeout: 3) {
-            scrollIntoView(musicRow, in: app)
             pause(0.6)
             shot("10-settings-music", app)
         }
@@ -796,10 +797,14 @@ private func openSettings(_ app: XCUIApplication) {
 }
 
 /// Scrolls Settings' list until `element` sits well inside the screen (a row under the fold).
+/// The list makes a row only once it comes on screen, so a row past the fold (Music, on the Duo's
+/// short outer screen) does not exist until then: scroll first, check after.
 @MainActor
 private func scrollIntoView(_ element: XCUIElement, in app: XCUIApplication) {
+    // The sheet's list, once it is up, before the first look at the row.
+    _ = app.collectionViews.firstMatch.waitForExistence(timeout: 3)
     let bottom = app.windows.firstMatch.frame.maxY - 120
-    for _ in 0..<5 where element.frame.maxY > bottom {
+    for _ in 0..<6 where !element.exists || element.frame.maxY > bottom {
         app.collectionViews.firstMatch.swipeUp(velocity: .slow)
     }
 }

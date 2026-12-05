@@ -204,7 +204,6 @@ import Testing
         model.toggleLike(ana)
         model.toggleLike(ana)
         model.toggleLike(ana)
-        #expect(client.likes == [true])
         await until { client.likes.count == 1 && model.threads[0].root.likeCount == 1 }
         try? await Task.sleep(for: .milliseconds(150))
         #expect(client.likes == [true])

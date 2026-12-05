@@ -44,13 +44,15 @@ final class SoundtrackGraph {
     private var voiceStarts: [Int64]
 
     // Levels. A stem's volume is its scene level times `stemLevel`; the mixer's output is
-    // `duck` times `cut`.
+    // `duck` times `cut` times `mute`.
     private var sceneLevels: [SoundtrackRamp]
     private var stemLevel = SoundtrackRamp(0)
     private var stingerLevel = SoundtrackRamp(1)
     private var accentLevel = SoundtrackRamp(1)
     private var duck = SoundtrackRamp(1)
     private var cut = SoundtrackRamp(1)
+    /// The music glyph: off fades the sound out, the players running on.
+    private var mute = SoundtrackRamp(1)
     private var applied: [Float]
 
     /// - Parameters:
@@ -188,6 +190,7 @@ final class SoundtrackGraph {
     func setAccentLevel(_ level: Double, at frame: Int64, over frames: Int64) { accentLevel.move(to: level, at: frame, over: frames) }
     func setDuck(_ level: Double, at frame: Int64, over frames: Int64) { duck.move(to: level, at: frame, over: frames) }
     func setCut(_ level: Double, at frame: Int64, over frames: Int64) { cut.move(to: level, at: frame, over: frames) }
+    func setMute(_ level: Double, at frame: Int64, over frames: Int64) { mute.move(to: level, at: frame, over: frames) }
 
     /// Sets every node's volume for `frame`. Returns whether a ramp is still moving.
     @discardableResult
@@ -207,9 +210,9 @@ final class SoundtrackGraph {
             let level = voice == .stingerA || voice == .stingerB ? stingers : accents
             set(stems.count + voice.rawValue, level) { voices[voice.rawValue].volume = $0 }
         }
-        set(applied.count - 1, duck.value(at: frame) * cut.value(at: frame)) { engine.mainMixerNode.outputVolume = $0 * outputScale }
+        set(applied.count - 1, duck.value(at: frame) * cut.value(at: frame) * mute.value(at: frame)) { engine.mainMixerNode.outputVolume = $0 * outputScale }
         return sceneLevels.contains { $0.isRunning(at: frame) } || stemLevel.isRunning(at: frame) || stingerLevel.isRunning(at: frame)
-            || accentLevel.isRunning(at: frame) || duck.isRunning(at: frame) || cut.isRunning(at: frame)
+            || accentLevel.isRunning(at: frame) || duck.isRunning(at: frame) || cut.isRunning(at: frame) || mute.isRunning(at: frame)
     }
 
     func stop() {

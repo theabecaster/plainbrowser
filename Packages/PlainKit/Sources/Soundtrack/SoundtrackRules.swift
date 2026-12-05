@@ -16,9 +16,35 @@ public enum SoundtrackAccent: Sendable, Equatable {
     case stamp
 }
 
+/// The music glyph's choice: one for onboarding, every update intro and Passport, remembered.
+/// iOS tells an app nothing about the Silent switch, so Automatic is the only state that depends
+/// on it; the two others are explicit.
+public enum SoundtrackMusic: String, Sendable, Equatable, CaseIterable {
+    /// The default: the Silent switch silences it (an `.ambient` session).
+    case automatic
+    /// Heard even on Silent (a `.playback` session mixed with others). Still silent under the
+    /// user's own audio or a page's sound.
+    case on
+    /// Never heard. The music's clock still runs, so the haptic music plays on.
+    case off
+
+    /// The glyph's tap. Automatic shows as sound (it plays when the phone is not on Silent), so
+    /// the first tap mutes: every tap visibly changes the glyph, and from Off the next tap is
+    /// "On", heard even on Silent. Automatic never comes back: once chosen, the user's choice
+    /// holds.
+    public var next: SoundtrackMusic {
+        switch self {
+        case .automatic, .on: .off
+        case .off: .on
+        }
+    }
+}
+
 /// Whether sound is coming out, and if not, why.
 public enum SoundtrackAudibility: Sendable, Equatable {
     public enum Reason: String, Sendable {
+        /// The music glyph is off. The clock still runs.
+        case muted
         /// VoiceOver is speaking the screen. The clock still runs.
         case voiceOver
         /// The user's own audio is playing.
@@ -43,6 +69,9 @@ public enum SoundtrackAudibility: Sendable, Equatable {
 /// Why a transport stopped.
 public enum SoundtrackStopReason: String, Sendable {
     case ended, replaced, voiceOver, otherAudio, inactive, interrupted, routeLost, pageAudio, failed, routeChanged
+    /// The music glyph changed what runs (the clock alone, or with sound): a new transport
+    /// follows at once.
+    case music
 }
 
 /// The soundtrack's decisions, with no audio and no clock in it: events in, commands out
@@ -67,6 +96,8 @@ struct SoundtrackRules: Sendable {
         var active = true
         var voiceOver = false
         var interrupted = false
+        /// The music glyph's choice.
+        var music = SoundtrackMusic.automatic
         // For the rest of the run once set:
         var otherAudio = false
         var routeLost = false
@@ -97,6 +128,8 @@ struct SoundtrackRules: Sendable {
         case failed(generation: Int)
         /// The engine stopped itself for a new route or rate.
         case configurationChanged(generation: Int)
+        /// The music glyph changed.
+        case music(SoundtrackMusic)
     }
 
     enum Fade: Sendable, Equatable {
@@ -107,10 +140,13 @@ struct SoundtrackRules: Sendable {
     }
 
     enum Command: Sendable, Equatable {
-        case start(generation: Int, audio: Bool, cue: SoundtrackCue, ducked: Bool)
+        case start(generation: Int, audio: Bool, cue: SoundtrackCue, ducked: Bool, music: SoundtrackMusic)
         case scene(SoundtrackCue)
         case accent(SoundtrackAccent)
         case duck(Bool)
+        /// The music glyph changed while the sound runs: the session's category follows it, and
+        /// the sound fades out (off) or back in, the clock running on.
+        case music(SoundtrackMusic)
         /// Fade the stems (and for a resolve, land the ending), then report `endingFinished`.
         case finish(SoundtrackEnding)
         case stop(SoundtrackStopReason, Fade)
@@ -129,7 +165,8 @@ struct SoundtrackRules: Sendable {
         if c.otherAudio { return .silent(.otherAudio) }
         if c.interrupted { return .silent(.interrupted) }
         if !c.foreground || !c.active { return .silent(.inactive) }
-        if c.voiceOver { return .silent(.voiceOver) }
+        if c.music == .off { return .silent(.muted) }
+        if c.voiceOver, c.music != .on { return .silent(.voiceOver) }
         if c.failed { return .silent(.failed) }
         if c.routeLost { return .silent(.routeLost) }
         return mode == .audio ? .playing : .silent(.inactive)
@@ -138,7 +175,10 @@ struct SoundtrackRules: Sendable {
     private var wanted: Mode {
         let c = conditions
         if !c.foreground || c.interrupted || c.otherAudio || c.pageAudio { return .none }
-        if c.voiceOver || c.failed || c.routeLost { return .clock }
+        if (c.voiceOver && c.music != .on) || c.failed || c.routeLost { return .clock }
+        // Off: no sound to make. A run that has its sound keeps it, faded to nothing, so the
+        // clock (and the haptic music on it) runs on unbroken.
+        if c.music == .off { return mode == .audio ? .audio : .clock }
         return .audio
     }
 
@@ -148,7 +188,7 @@ struct SoundtrackRules: Sendable {
         if c.otherAudio { return .otherAudio }
         if c.interrupted { return .interrupted }
         if !c.foreground { return .inactive }
-        if c.voiceOver { return .voiceOver }
+        if c.voiceOver, c.music != .on { return .voiceOver }
         if c.failed { return .failed }
         if c.routeLost { return .routeLost }
         return .ended
@@ -245,7 +285,21 @@ struct SoundtrackRules: Sendable {
             }
             generation += 1
             ducked = wantsDuck
-            return [.stop(.routeChanged, .cut), .start(generation: generation, audio: true, cue: cue, ducked: ducked)]
+            // Rebuilt from bar 1: with the music off there is no sound to rebuild.
+            let audio = conditions.music != .off
+            mode = audio ? .audio : .clock
+            return [.stop(.routeChanged, .cut), .start(generation: generation, audio: audio, cue: cue, ducked: ducked, music: conditions.music)]
+
+        case let .music(music):
+            guard music != conditions.music else { return [] }
+            conditions.music = music
+            // Sound that runs follows at once (its category and its level); the rest is a
+            // change of mode like any other.
+            var commands: [Command] = mode == .audio && phase != .idle ? [.music(music)] : []
+            // An ending rings on as it is (louder or quieter, never restarted).
+            guard case .live = phase else { return commands }
+            commands += reconcile(reason: .music)
+            return commands
         }
     }
 
@@ -273,20 +327,20 @@ struct SoundtrackRules: Sendable {
 
     /// Brings the transport to what the conditions want. Any change of mode is a stop and, when
     /// something should run, a fresh start from bar 1 with a new generation.
-    private mutating func reconcile() -> [Command] {
+    private mutating func reconcile(reason given: SoundtrackStopReason? = nil) -> [Command] {
         guard case let .live(_, cue) = phase else { return [] }
         let wanted = wanted
         guard wanted != mode else { return duckIfNeeded() }
         var commands: [Command] = []
         if mode != .none {
-            let reason = stopReason
+            let reason = given ?? stopReason
             commands.append(.stop(reason, reason == .otherAudio ? .quick : .cut))
         }
         mode = wanted
         if wanted != .none {
             generation += 1
             ducked = wantsDuck
-            commands.append(.start(generation: generation, audio: wanted == .audio, cue: cue, ducked: ducked))
+            commands.append(.start(generation: generation, audio: wanted == .audio, cue: cue, ducked: ducked, music: conditions.music))
         }
         return commands
     }

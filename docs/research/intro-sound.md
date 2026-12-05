@@ -17,8 +17,11 @@ performant, pleasant way to do something like this and implement it properly wit
   (a *stinger*) on the next eighth note, at most about 0.34 s after the tap. The UI never waits.
 - **Holds forever.** Every scene is the same seamless loop; a slide can stay up for an hour.
 - **Ending:** Let's Go lands a resolving D6/9 chord with the dissolve. Skip and Not Now fade out.
-- **No mute control.** The Silent switch and the volume buttons are the controls (`.ambient`).
-- **Silent when it should be:** Silent switch, the user's own audio playing, VoiceOver, a call,
+- **A music glyph** beside the haptics glyph: Automatic by default (the Silent switch decides,
+  `.ambient`), Off (never heard), On (heard even on Silent, `.playback` mixed with others). One
+  remembered choice (owner, on the Duo, 2026-12-05; "The music glyph" below).
+- **Silent when it should be:** Silent switch (Automatic only), the glyph Off, the user's own
+  audio playing, VoiceOver (unless On), a call,
   Plain not active, headphones pulled, a page playing sound.
 - **Update intros of any length:** a five-rung ladder of scenes, picked from the slide count at
   run time; a new update intro needs no new render (§2).
@@ -364,14 +367,15 @@ A haptic companion (Core Haptics, the next lane) follows the same music. What it
   (`CHHapticEngine.currentTime`, seconds). The follower samples it together with the host clock
   to get an offset, converts host times through it, and takes a new offset whenever either
   engine restarts.
-- **`SoundtrackAudibility`**: `.playing`, `.silent(reason)` (`voiceOver`, `otherAudio`,
-  `inactive`, `interrupted`, `routeLost`, `pageAudio`, `failed`) or `.off`.
+- **`SoundtrackAudibility`**: `.playing`, `.silent(reason)` (`muted`, `voiceOver`, `otherAudio`,
+  `inactive`, `interrupted`, `routeLost`, `pageAudio`, `failed`) or `.off`. `muted` is the glyph
+  Off.
 - **The Silent switch is not in it, and never will be.** With `.ambient` the system mutes the
   output and tells the app nothing; iOS has no supported API that reads the switch
   (`AVAudioSession.isOutputMuted`, iOS 26, is the app's own mute). The planned
-  `silentSwitchOn` and `muted` inputs were removed: nothing could set the first, and the
-  haptics' glyph controls only the haptics. With the switch on the engine still runs, so the
-  timeline and events are live.
+  `silentSwitchOn` input was removed: nothing could set it. The music glyph's choice is an input
+  (`SoundtrackMusic`). With the switch on the engine still runs, so the timeline and events are
+  live.
 - **`score.json`** (§5) has `"version": 1`; for every stem and one-shot, each note's onset and
   length in beats (exact MIDI ticks) and in samples, instrument, MIDI pitch, velocity, and for
   the kit the piece's stable name (`shaker`, `sideStick` for the cross-stick, `brushSwirl`,
@@ -385,10 +389,12 @@ none of the stopping conditions holds; each time one clears, **all** of them are
 
 | Condition | Behavior | Why |
 |---|---|---|
-| Silent switch on | Silent (the system mutes `.ambient`); the engine runs | The switch is the control |
+| Silent switch on | Automatic: silent (the system mutes `.ambient`); the engine runs. On: heard (`.playback` with `.mixWithOthers` ignores the switch) | The switch is the control unless the user chose |
+| The glyph Off | At `begin`: no sound at all, the clock runs alone. Mid-run: the sound fades out in 0.4 s on the same clock (the engine keeps running, so the haptic music's clock is unbroken) | The user's choice |
+| The glyph On | Mid-run with sound: the category moves to `.playback` (mixed) and the sound fades back in over 0.6 s. Mid-run with the clock alone (began Off): the sound starts from bar 1 with the fade-in, a new transport (`stopped(.music)`, then `started`) | The user's choice |
 | Other audio at `begin` (`isOtherAudioPlaying` or `secondaryAudioShouldBeSilencedHint`) | Silent for the whole run. Read again only on a return from the background | Never over their music. The narrower promise is honest: the hint's notification needs an active session, which a silent run does not have, so the run does not wait for their audio to end |
 | Other audio begins mid-run (`silenceSecondaryAudioHintNotification`, begin) | Fades out in 0.4 s, silent for the rest of the run. **Limit:** the hint is only sent for audio that does not mix (a music or podcast app). Another app that starts mixable audio mid-run is not reported to Plain; the two then mix, as `.ambient` is meant to | The same |
-| VoiceOver running | Silent, at start and if it turns on: the clock runs alone. If it turns off mid-run, the music starts from bar 1 | Speech must be clear |
+| VoiceOver running | Automatic: silent, at start and if it turns on: the clock runs alone. If it turns off mid-run, the music starts from bar 1. On: heard | Speech must be clear; On is the user's own choice, and the glyph is there to undo it |
 | Session became inactive (`didBecomeInactiveNotification`; a call, Siri, an alarm) | The run stops. On `resumptionRecommendationNotification` with `shouldResume`, if the run is live and every condition allows: from bar 1 with the fade-in | iOS 27's lifecycle; the pre-27 interruption notification is deprecated and not used |
 | Plain not active (a system alert, Apple's sign-in sheet, Control Center, the app switcher, a fold if the system makes it one) | The mix fades to nothing in 0.4 s and the engine keeps its place; back in 0.6 s on return | Music only while Plain is in front; nothing is lost |
 | Background | Engine torn down. On return, if every condition allows: from bar 1, fade-in | No background audio |
@@ -400,14 +406,40 @@ none of the stopping conditions holds; each time one clears, **all** of them are
 | Engine or file error | Silent, no retry; the clock runs alone | The intro matters more |
 | UI tests (isolated runs) | Off. `-PlainSoundtrack silent` runs the whole engine with the main mixer at zero | Test Macs and the owner's Mac stay quiet |
 
-### No mute control
+### The music glyph
 
-Decided: none in this lane. Plain adds a control only when no default can be right
-(`AGENTS.md`). The Silent switch silences it, the volume buttons set its level from the first
-note, it fades in rather than starting at full level, and it ends with its screen. This holds
-for the longer journeys too (reading a step for minutes, typing a handle, an error line): the
-loop is quiet, and the switch is one move away. The haptics lane's glyph turns only the haptics off (its plan, §2.7).
-Alternative for the owner: a speaker glyph beside Skip now.
+Decided by the owner on the Duo, 2026-12-05, over this lane's first answer (no control: the
+Silent switch and the volume buttons): someone on Silent should be able to tap to hear the
+music, and someone with sound to tap to mute it. `MusicToggle`, beside the haptics glyph through
+`IntroMusicGlyphs` (sound, haptics, then Skip), on the same size, color and placement rules.
+
+- **Three choices.** Automatic (the default, today's behavior: `.ambient`, the Silent switch
+  decides), Off (never heard), On (`.playback` with `.mixWithOthers`: heard even on Silent, still
+  mixed with the user's audio and silent under it, as before). One remembered choice
+  (`FixedChoices.soundtrackMusicKey`) for onboarding, the update intros and Passport.
+- **Two looks, one cycle.** iOS gives apps no Silent switch API, so the glyph cannot show what
+  is heard. Automatic shows as sound (`speaker.wave.2`): it plays wherever the phone is not on
+  Silent. The first tap goes to Off (`speaker.slash`), the next to On (`speaker.wave.2`), then
+  Off again. Automatic never comes back. Every tap changes the glyph, so no tap looks
+  unanswered: whoever hears the music mutes it with one tap; whoever is on Silent sees Off and
+  taps once more to hear it. The other order (Automatic to On first) would give the person who
+  hears the music a first tap that changes nothing they can see or hear.
+- **VoiceOver:** label "Music", value "Automatic", "On" or "Off"; a button (three states, not a
+  toggle). The Large Content Viewer shows it past the largest text size.
+- **Motion and haptic:** the symbol's replace effect on `Motion.quick` (a crossfade under Reduce
+  Motion); the selection tick on each tap (on Silent the first tap changes nothing heard). The
+  glyph comes and goes in a short fade and never moves Skip.
+- **Mid-intro:** Off fades out over `soundtrackDuckFade` (0.4 s) and On fades in over
+  `soundtrackReturnFade` (0.6 s), the engine and the clock running on; a run that began Off has
+  no engine, so On starts the sound from bar 1 with `soundtrackFadeIn`. The haptic music follows
+  the music's clock either way: it ignores the level and restarts with a new transport.
+- **Shown** while a choice can change what is heard (`Soundtrack.canChooseMusic`): not while the
+  user's audio or a page's sound has the run, nor after the sound failed or headphones were
+  pulled. Hidden, never dimmed.
+- **Not checked in the simulator** (it has no Silent switch): that On is heard on Silent, and
+  that changing the category mid-run does not restart the engine. If iOS rebuilds the engine for
+  it, the run restarts from bar 1 with the fade-in (`configurationChanged`), which is safe.
+  Device pass.
 
 ### Fixed values (`FixedChoices`)
 
@@ -508,7 +540,8 @@ What changed from the plan while building, and why.
 - **Worst-case peak, exhaustive at four times the rate:** every distinct scene, every eighth
   note, every pair of stingers 4 to 7 eighths apart, plus the stamp's true peak added whole; and
   for the ending, the scene at any point of its fade plus the ending clip plus the stamp.
-- **`Soundtrack.muted` and `silentSwitchOn` were removed** (above).
+- **`Soundtrack.muted` and `silentSwitchOn` were removed** (above). The owner later asked for a
+  music glyph (2026-12-05): `SoundtrackMusic`, an explicit choice, not a reading of the switch.
 - **Settings > About shows "Intro Music"**: the soundfont's notice. About had no notices before.
 
 Measured (`scripts/check-soundtrack.sh`, on the shipped files):

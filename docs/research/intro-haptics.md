@@ -221,10 +221,9 @@ So the companion plays whenever the music's clock runs and the glyph is on:
 
 `Soundtrack.silentSwitchOn` stays nil (§4.4, item 6).
 
-The glyph drives the companion only, not `Soundtrack.muted`. The owner asked to turn the haptic
-music off; the sound's own controls are the Silent switch and the volume buttons (intro-sound,
-"No mute control"). If the owner later wants one glyph for both, setting `muted` from it is a
-one-line change, decided then.
+The glyph drives the companion only. The sound has its own glyph beside it since 2026-12-05
+(intro-sound, "The music glyph"): the two are separate choices, so the music can be felt and not
+heard, or heard and not felt.
 
 Per the soundtrack's `Audibility`:
 
@@ -237,7 +236,7 @@ Per the soundtrack's `Audibility`:
 | `.silent(.inactive)` / `ducked(true)` | Muted, keeping its place; back with `ducked(false)` | A system sheet, Control Center |
 | `.silent(.interrupted)` | Off; back with the next `started` | A call; the soundtrack restarts from bar 1 |
 | `.silent(.routeLost)` | Plays | Headphones pulled: the sound is gone for the run, the engine still runs, the feel carries it (as on Silent) |
-| `.silent(.muted)` | Plays | Only if the owner later links them (above) |
+| `.silent(.muted)` | Plays, on the same clock (a mute mid-run only fades the sound) | The music glyph Off: the user turned the sound off, not the feel |
 | `.silent(.failed)` | Plays if a timeline exists (§4.4, item 2), else off | The music broke; the feel need not |
 | `.off` | Off | No soundtrack, no clock |
 

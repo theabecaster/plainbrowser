@@ -317,6 +317,10 @@ struct HapticCompanionRules: Sendable {
             arrangement.stingers.removeAll { ids.contains($0.id) }
             return arrangement.stingers.count == before ? [] : askRebuild()
 
+        case .muted:
+            // The sound's level is not the feel's: the music's clock runs on, and so does it.
+            return []
+
         case let .ducked(generation, value):
             guard let timeline, timeline.generation == generation else { return [] }
             inactive = value

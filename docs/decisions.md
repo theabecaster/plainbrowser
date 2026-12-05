@@ -7243,7 +7243,8 @@ holding musically while a slide stays up. Research and plan: `docs/research/intr
   audio is already playing, under VoiceOver, during a call, when Plain is not in front, after
   headphones are pulled and while a page plays sound. Plain never deactivates the session or puts
   a category back, so it can never undo a session WebKit took. A setting would be one more
-  control on every slide for a quiet sound that ends with its screen.
+  control on every slide for a quiet sound that ends with its screen. (The owner overrode "no mute
+  control" on 2026-12-05: see "Intro music: a glyph to mute it or hear it on Silent".)
 - **Off the main thread, nothing at launch.** A new leaf module `Soundtrack` (AVFAudio only, no
   dependency): pure rules (`SoundtrackRules`), the graph, and a player actor on its own serial
   queue. The files open after the first frame; the engine is released when the music ends. A
@@ -7471,3 +7472,27 @@ like it goes away". Replaces the strengths, the bass's shape and the held-slide 
   owner allowed 35 % and 40 ms; the music does not need them (measured about 10 % duty, 2.2
   touches a second, never closer than 0.30 s). Energy: an estimate of about 0.1 W while a slide
   is up, under 1 % of the battery an hour; to be measured on the Duo.
+
+## Intro music: a glyph to mute it or hear it on Silent (2026-12-05, intro-sound-glyph lane)
+
+The owner, on the Duo, overrode "no mute control": someone on Silent should be able to tap to
+hear the music, and someone with sound to tap to mute it. Details: `docs/research/intro-sound.md`,
+"The music glyph"; rules: `docs/state-rules.md`, "Screens with music: the music glyph".
+
+- **Three choices, one remembered:** Automatic (the default, the Silent switch decides:
+  `.ambient`), Off (never heard; the clock and the haptic music run on), On (heard even on
+  Silent: `.playback` with `.mixWithOthers`, still silent under the user's own audio or a page's
+  sound). One key, `PlainIntroMusic`, for onboarding, the update intros and Passport.
+- **Two looks and the cycle Automatic, Off, On, Off:** iOS gives apps no Silent switch API, so
+  Automatic shows as sound (`speaker.wave.2`), Off as `speaker.slash`, On as sound again. Every
+  tap changes the glyph: one tap mutes for whoever hears it; on Silent a tap shows Off and the
+  next plays it. Rejected: Automatic to On first, which gives the person hearing the music a tap
+  that changes nothing they can see or hear; a menu, two taps for everyone.
+- **Placement through one view:** `IntroMusicGlyphs` (sound, haptics), immediately before Skip,
+  so the update intros and Passport place both alike. Same size, color and hiding rules as the
+  haptics glyph; hidden while the run is silent whatever it says.
+- **Mid-intro:** Off fades out over the duck's 0.4 s and On back in over 0.6 s on the same
+  engine and clock; a run that began Off starts its sound from bar 1. The haptic music follows the
+  clock either way. On is heard under VoiceOver (the user's explicit choice); Automatic is not.
+- **The tap plays the selection tick**, unlike the haptics glyph: on Silent the first tap changes
+  nothing heard.

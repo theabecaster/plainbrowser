@@ -140,9 +140,13 @@ public enum FixedChoices {
     // MARK: Intro soundtrack (docs/research/intro-sound.md)
 
     /// The first-run intro (and later the update intros and Passport's sign-up) play a quiet
-    /// bossa under their slides (the owner's ask, 2026-12-04). No switch of Plain's: the Silent
-    /// switch silences it and the volume buttons set its level.
+    /// bossa under their slides (the owner's ask, 2026-12-04). By default the Silent switch
+    /// silences it and the volume buttons set its level; a glyph beside the haptics glyph turns it
+    /// on (heard even on Silent) or off (owner, on the Duo, 2026-12-05).
     public static let soundtrackEnabled = true
+    /// The user-defaults key of the music glyph's one remembered choice (onboarding, update
+    /// intros, Passport): absent for Automatic, "on" or "off".
+    public static let soundtrackMusicKey = "PlainIntroMusic"
     /// The music never starts at full level: it comes in over this long, which is also time to
     /// reach the volume buttons.
     public static let soundtrackFadeIn: Double = 1.2
@@ -173,7 +177,8 @@ public enum FixedChoices {
     /// A slide change's figure is skipped when the last one began under this many beats before:
     /// tapping Next quickly gives a moving mix, not a pile of figures.
     public static let soundtrackStingerGapBeats: Double = 2
-    /// VoiceOver speaks every step: no music under it (there is no mute to find first).
+    /// VoiceOver speaks every step: no music under it unless the user turned it on with the
+    /// glyph (then it is their choice, and the glyph turns it off again).
     public static let soundtrackSilentUnderVoiceOver = true
 
     // MARK: Intro haptic music (docs/research/intro-haptics.md)

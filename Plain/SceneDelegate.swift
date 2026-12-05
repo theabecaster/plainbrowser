@@ -3,6 +3,7 @@ import BrowserKit
 import CloudSync
 import FeatureUI
 import Foundation
+import Messages
 import PerfSignposts
 import PlainShared
 import ShellUI
@@ -56,6 +57,8 @@ final class AppServices {
     /// iCloud sync (docs/decisions.md, "iCloud sync"): nil until it starts, and for good in a build
     /// without the iCloud container or in an isolated test run.
     private(set) var cloudSync: CloudKitSync?
+    /// Messages' engine: nil until after the first frame (`startMessages`, AppMessages.swift).
+    var messages: MessagesService?
     private lazy var syncHost = AppSyncHost(services: self)
 
     /// The database once it is open; every window waits for the same opening. The daily upkeep and
@@ -310,7 +313,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             services.settingsSaved(settings, by: addressBarData)
         }
         // Read when a clear runs: the sync starts once the database is open.
-        sheets.didClearBrowsingData = { [services] in await services.systemSync?.browsingDataCleared() }
+        sheets.didClearBrowsingData = { [services] in
+            await services.systemSync?.browsingDataCleared()
+            // The hearts this phone filled in Site Comments are browsing data too.
+            await CommentLikes.shared.erase()
+        }
         let browser = BrowserViewController(
             session: self.session, data: addressBarData, sheets: sheets, launch: launch
         ) { [weak self] in
@@ -325,6 +332,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             self?.performPendingCommands()
             self?.performPendingImport()
             self?.updateIntroAfterFirstFrame()
+            // Messages comes into being here, after the first frame, and meets this window.
+            if let self, let browser = self.browser {
+                self.services.startMessages()
+                self.services.connectMessages(to: browser)
+            }
         }
         // The navigation controller gives the page buttons a place in the system's vertical bar
         // (iPhone Duo). Its navigation bar stays hidden; the browser shows its toolbar only where

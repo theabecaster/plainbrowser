@@ -56,6 +56,7 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         buildHeader()
         buildBody()
         render()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.render() }
         loading = Task { await load() }
     }
 
@@ -66,9 +67,14 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
 
     private func buildHeader() {
         header.translatesAutoresizingMaskIntoConstraints = false
+        // As a navigation bar does: the header's text stops growing where two buttons still fit
+        // a phone's width, so Cancel and Send are whole at every text size.
+        header.maximumContentSizeCategory = .extraExtraExtraLarge
         view.addSubview(header)
 
         cancelButton.configuration?.title = "Cancel"
+        cancelButton.configuration?.titleLineBreakMode = .byTruncatingTail
+        cancelButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         cancelButton.addAction(UIAction { [weak self] _ in self?.cancel() }, for: .primaryActionTriggered)
         sendButton.configuration?.cornerStyle = .capsule
         sendButton.configuration?.titleLineBreakMode = .byTruncatingTail
@@ -93,6 +99,9 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
             header.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             header.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.rowHeight),
+            header.heightAnchor.constraint(equalToConstant: Metrics.rowHeight).withPriority(.defaultLow),
+            cancelButton.bottomAnchor.constraint(lessThanOrEqualTo: header.bottomAnchor, constant: -Spacing.xs),
+            sendButton.bottomAnchor.constraint(lessThanOrEqualTo: header.bottomAnchor, constant: -Spacing.s),
             cancelButton.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: -Spacing.m),
             cancelButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             cancelButton.topAnchor.constraint(greaterThanOrEqualTo: header.topAnchor, constant: Spacing.xs),
@@ -127,15 +136,34 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
 
         // The preview, the note and the search field scroll with the list, so at large text and
         // with the keyboard up the header's Cancel and Send stay reachable.
-        let top = UIStackView(arrangedSubviews: [preview, note, search])
+        // The search bar draws its field 8 pt inside its own edges: a holder pulls it out, so the
+        // field lines up with the card and the note above it.
+        let searchHolder = UIView()
+        search.translatesAutoresizingMaskIntoConstraints = false
+        searchHolder.addSubview(search)
+        NSLayoutConstraint.activate([
+            search.topAnchor.constraint(equalTo: searchHolder.topAnchor),
+            search.bottomAnchor.constraint(equalTo: searchHolder.bottomAnchor),
+            search.leadingAnchor.constraint(equalTo: searchHolder.leadingAnchor, constant: -Spacing.s),
+            search.trailingAnchor.constraint(equalTo: searchHolder.trailingAnchor, constant: Spacing.s),
+        ])
+        let top = UIStackView(arrangedSubviews: [preview, note, searchHolder])
         top.axis = .vertical
         top.spacing = Spacing.s
         top.isLayoutMarginsRelativeArrangement = true
         top.directionalLayoutMargins = .init(top: Spacing.m, leading: Spacing.l, bottom: 0, trailing: Spacing.l)
         top.setCustomSpacing(Spacing.xs, after: note)
-        // The search bar draws its own 8 pt inset: pull it out to the text's edge.
-        search.directionalLayoutMargins = .zero
-        tableHeader = top
+        top.translatesAutoresizingMaskIntoConstraints = false
+        topCell.backgroundColor = .clear
+        topCell.selectionStyle = .none
+        topCell.separatorInset = UIEdgeInsets(top: 0, left: .greatestFiniteMagnitude, bottom: 0, right: 0)
+        topCell.contentView.addSubview(top)
+        NSLayoutConstraint.activate([
+            top.topAnchor.constraint(equalTo: topCell.contentView.topAnchor),
+            top.bottomAnchor.constraint(equalTo: topCell.contentView.bottomAnchor, constant: -Spacing.xs),
+            top.leadingAnchor.constraint(equalTo: topCell.contentView.leadingAnchor),
+            top.trailingAnchor.constraint(equalTo: topCell.contentView.trailingAnchor),
+        ])
 
         table.dataSource = self
         table.delegate = self
@@ -144,6 +172,9 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         table.rowHeight = UITableView.automaticDimension
         table.estimatedRowHeight = Metrics.rowHeight
         table.keyboardDismissMode = .interactive
+        table.sectionHeaderTopPadding = 0
+        // Row lines start at the names, under the avatars' trailing edge.
+        table.separatorInset = UIEdgeInsets(top: 0, left: Spacing.l + ShareChoices.avatarSize + Spacing.m, bottom: 0, right: 0)
         table.register(TargetCell.self, forCellReuseIdentifier: "target")
         table.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(table)
@@ -162,21 +193,9 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         ])
     }
 
-    private var tableHeader: UIStackView?
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        // A table's header view is sized by hand: fit it to the table's width.
-        guard let top = tableHeader, table.bounds.width > 0 else { return }
-        let size = top.systemLayoutSizeFitting(
-            CGSize(width: table.bounds.width, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
-        )
-        if top.frame.size != size || table.tableHeaderView !== top {
-            top.frame = CGRect(origin: .zero, size: size)
-            table.tableHeaderView = top
-        }
-    }
+    /// The preview, the note and the search field: the list's first row, so it sizes itself at
+    /// every text size and scrolls with the conversations.
+    private let topCell = UITableViewCell(style: .default, reuseIdentifier: nil)
 
     // MARK: State
 
@@ -191,6 +210,7 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
             targets = all
             shown = all
             phase = .ready
+            table.reloadData()
         }
         render()
         if let openInterval { Signposts.signposter.endInterval(Signposts.messagesShareOpen, openInterval) }
@@ -201,6 +221,8 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     /// Each control shows only in the state it works in (docs/state-rules.md).
     private func render() {
         let empty = content.isEmpty
+        // At accessibility text sizes the header holds Cancel and Send only.
+        titleLabel.isHidden = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         table.isHidden = phase != .ready || targets.isEmpty || empty
         sendButton.isHidden = table.isHidden
         sendButton.configuration?.title = ShareTargets.sendTitle(picked)
@@ -274,9 +296,21 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
 
     // MARK: Picker
 
-    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { shown.count }
+    /// Section 0 is the preview, the note and the search field; section 1 the conversations.
+    static let targetsSection = 1
+
+    func numberOfSections(in tableView: UITableView) -> Int { 2 }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        section == Self.targetsSection ? shown.count : 1
+    }
+
+    func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
+        indexPath.section == Self.targetsSection
+    }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        guard indexPath.section == Self.targetsSection else { return topCell }
         let cell = tableView.dequeueReusableCell(withIdentifier: "target", for: indexPath) as! TargetCell
         let target = shown[indexPath.row]
         cell.show(target, picked: picked.contains(target), avatar: target.avatar.flatMap { avatars[$0] })
@@ -298,6 +332,7 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        guard indexPath.section == Self.targetsSection else { return }
         tableView.deselectRow(at: indexPath, animated: true)
         let target = shown[indexPath.row]
         if let i = picked.firstIndex(of: target) { picked.remove(at: i) } else { picked.append(target) }
@@ -307,7 +342,8 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
 
     func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
         shown = ShareTargets.search(targets, searchText)
-        table.reloadData()
+        // Only the conversations: the search field's own row stays, with its focus.
+        table.reloadSections([Self.targetsSection], with: .none)
     }
 
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }

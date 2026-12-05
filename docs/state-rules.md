@@ -863,7 +863,7 @@ Rules: `docs/research/messages-notifications.md` (rows, sound, wording) and
 
 | What | When | Why |
 |---|---|---|
-| The permission prompt | Once, when Messages becomes ready (signed in, with a handle). Never at launch, never again after an answer | Asked where it means something; a No is changed in Settings, not nagged. |
+| The permission prompt | The Passport's, once, after the first send (its own rule). Nothing here prompts; a grant made later in the Settings app is picked up the next time Plain becomes active | Asked where it means something; a No is changed in Settings, not nagged. |
 | A notification | Only while Plain is not active. Active: no banner, row or sound, for every push | The conversation or the Messages caption shows it. |
 | Rows per conversation | At most two: messages, and mentions and replies to you. Each is replaced in place and grouped under the conversation | One row says the latest; a burst is not a pile. |
 | Title, text, avatar | The sender's name and picture (a group: its name, "Ana: …"), the message; "4 new", "2 mentions", "Ana and 3 more · 9 new" below when more wait | Who and what, as the conversation would show. |

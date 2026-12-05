@@ -6,8 +6,8 @@ import Observation
 import PerfSignposts
 import UserNotifications
 
-/// The app's side of Messages' notifications (notifications spec §4, §5): asking for permission
-/// once Messages is in use, handing the device token to `MessagesService`, the inline reply, a
+/// The app's side of Messages' notifications (notifications spec §4, §5): getting the device
+/// token once notifications are allowed and handing it to `MessagesService`, the inline reply, a
 /// tap on a row, showing nothing while Plain is active, and clearing rows and the badge as the
 /// user reads.
 ///
@@ -30,6 +30,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private var token: Data?
     private var registeredFor: String?
     private var asked = false
+    private var lastUnread: [String: Int] = [:]
 
     /// - Parameters:
     ///   - secrets: the shared Keychain store (for the push refs that name rows); nil in a
@@ -128,36 +129,52 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let account = service.account.account
         let ready: Bool = if case .ready = service.account { true } else { false }
         let unread = service.unreadCount
-        let read = service.conversations.filter { $0.unreadCount == 0 }.map(\.id)
+        let synced = service.connection == .connected
+        // Read here: a conversation whose unread count this process saw go to zero. A count that
+        // was never above zero says nothing (the app may not have fetched yet what a push showed).
+        let counts = Dictionary(service.conversations.map { ($0.id, $0.unreadCount) }, uniquingKeysWith: { a, _ in a })
+        let read = counts.filter { $0.value == 0 && (lastUnread[$0.key] ?? 0) > 0 }.map(\.key)
+        lastUnread = counts
 
         if ready, let account {
-            // Permission is asked once Messages is in use, never at launch and never again: a
-            // person who said no changes it in Settings (no nags).
+            // Once per readiness: the token, if notifications are already allowed.
             if !asked {
                 asked = true
-                Task { await self.authorizeAndRegister() }
+                registerIfAuthorized()
             }
             sendToken(for: account.id)
             importHandoff()
-            center.setBadgeCount(unread) { _ in }
+            // The badge follows the engine only once it has caught up with the server; before
+            // that the last push's badge is the better number.
+            if synced { center.setBadgeCount(unread) { _ in } }
             clear(conversations: read)
         } else if case .signedOut = service.account {
+            asked = false
             registeredFor = nil
             center.setBadgeCount(0) { _ in }
             center.removeAllDeliveredNotifications()
         }
     }
 
-    private func authorizeAndRegister() async {
-        let settings = await center.notificationSettings()
-        var allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
-        if settings.authorizationStatus == .notDetermined {
-            allowed = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+    /// Asks iOS for the device token when notifications are allowed, and never prompts: the one
+    /// permission prompt is the Passport's, after the first send. Runs when Messages becomes
+    /// ready, each time Plain becomes active (a grant made in the Settings app) and when the
+    /// Passport's prompt was answered (`MessagesPush.registerIfAuthorized()`).
+    public func registerIfAuthorized() {
+        guard !TestIsolation.isActive, case .ready = service.account else { return }
+        Task {
+            let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            guard status == .authorized || status == .provisional || status == .ephemeral else { return }
+            registerForRemote()
         }
-        // The token is asked for either way: with alerts off the server's pushes are dropped by
-        // iOS, and turning them on later needs no new registration.
-        _ = allowed
-        registerForRemote()
+    }
+
+    /// Call when Plain becomes active: a permission granted in Settings meanwhile gets its token,
+    /// and what the Share extension queued goes to the outbox.
+    public func appBecameActive() {
+        guard !TestIsolation.isActive else { return }
+        registerIfAuthorized()
+        importHandoff()
     }
 
     private func didRegister(token: Data) {
@@ -176,8 +193,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
     // MARK: Clearing
 
-    /// Removes the delivered rows of conversations with nothing unread (§5 "Clearing": read on
-    /// this device). The thread of a row is the conversation's push ref, recomputed here.
+    /// Removes the delivered rows of conversations just read here (§5 "Clearing": read on this
+    /// device). The thread of a row is the conversation's push ref, recomputed here.
     private func clear(conversations ids: [String]) {
         guard let secrets, !ids.isEmpty else { return }
         Task.detached(priority: .utility) {
@@ -242,6 +259,16 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         return service.conversations.first {
             ID16(uuidString: $0.id).map { PushRef.ref(pushSecret: secret, conversation: $0) } == thread
         }?.id
+    }
+}
+
+/// What other modules call without holding the coordinator.
+public enum MessagesPush {
+    /// After the permission prompt was answered (the Passport's, after the first send): gets the
+    /// device token if notifications are now allowed and hands it to `MessagesService`. Never
+    /// prompts. Safe to call at any time, any number of times.
+    @MainActor public static func registerIfAuthorized() {
+        MessagesNotifications.current?.registerIfAuthorized()
     }
 }
 

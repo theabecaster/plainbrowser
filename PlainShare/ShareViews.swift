@@ -22,7 +22,10 @@ final class LinkPreviewView: UIView {
         title.numberOfLines = 2
         detail.font = .preferredFont(forTextStyle: .footnote)
         detail.textColor = Palette.textSecondary
-        for l in [title, detail] { l.adjustsFontForContentSizeCategory = true }
+        for l in [title, detail] {
+            l.adjustsFontForContentSizeCategory = true
+            l.setContentCompressionResistancePriority(.required, for: .vertical)
+        }
         let text = UIStackView(arrangedSubviews: [title, detail])
         text.axis = .vertical
         text.spacing = Spacing.xxs

@@ -7561,12 +7561,19 @@ wrappers over `Packages/PlainKit/Sources/Messages/Notifications/`. Specs:
 - **No filtering entitlement yet** (Apple grants it by request): the app registers `filtering:
   false`, so the server sends no clear or unsend pushes. The code for both is in place and
   tested (`NotificationDecision.clear`, `.unsend`).
-- **Permission is asked once Messages is ready** (signed in, with a handle), never at launch and
-  never again. The token is requested either way. Nothing shows while Plain is active.
-- **Clearing on this device:** when a conversation has nothing unread, its delivered rows are
-  removed (the thread is the conversation's push ref); the badge is the service's unread count.
-  Simpler than the spec's "rows with `s` ≤ the read seq", which needs the read seq from the
-  engine; the two differ only while part of a conversation is read, where the rows stay.
+- **This lane never prompts.** The one permission prompt is the Passport's, after the first
+  send (`PassportNotifications.askAfterFirstSend()`), which then calls
+  `MessagesPush.registerIfAuthorized()`. The same check runs when Messages becomes ready and each
+  time Plain becomes active, so a grant made in the Settings app gets its token without a prompt.
+  Without permission no token is registered, and the server sends this device nothing. Nothing
+  shows while Plain is active.
+- **Clearing on this device:** when a conversation's unread count goes from above zero to zero
+  while Plain runs, its delivered rows are removed (the thread is the conversation's push ref).
+  A count that was never above zero clears nothing: after a push, the app may not have fetched
+  the message yet. The badge is the service's unread count, set only while the engine is
+  connected (before that the last push's badge is the better number). Simpler than the spec's
+  "rows with `s` ≤ the read seq", which needs the read seq from the engine; the two differ only
+  while part of a conversation is read, where the rows stay.
 - **Inline reply** is one action, Reply. It sends through `MessagesService.send`, the composer's
   path (store and outbox), and holds the app up to 15 s until the message has left `sending`.
   It does not mark the conversation read: only showing a message does.

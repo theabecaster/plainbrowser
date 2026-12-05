@@ -74,16 +74,16 @@ final class ShareSheetTests: XCTestCase {
     func testReadySendsOneRecordPerPickAndNamesTheOutcome() async throws {
         let (sheet, source) = try await sheet(.ready(Self.targets))
         XCTAssertFalse(sheet.table.isHidden)
-        XCTAssertEqual(sheet.table.numberOfRows(inSection: 0), 4)
+        XCTAssertEqual(sheet.table.numberOfRows(inSection: ShareViewController.targetsSection), 4)
         XCTAssertEqual(sheet.sendButton.configuration?.title, "Send")
         XCTAssertFalse(sheet.sendButton.isEnabled, "nothing picked: Send is off")
         XCTAssertTrue(sheet.status.isHidden)
         capture("share-ready")
 
-        sheet.tableView(sheet.table, didSelectRowAt: IndexPath(row: 0, section: 0))
+        sheet.tableView(sheet.table, didSelectRowAt: IndexPath(row: 0, section: ShareViewController.targetsSection))
         XCTAssertEqual(sheet.sendButton.configuration?.title, "Send to Ana")
         XCTAssertTrue(sheet.sendButton.isEnabled)
-        sheet.tableView(sheet.table, didSelectRowAt: IndexPath(row: 2, section: 0))
+        sheet.tableView(sheet.table, didSelectRowAt: IndexPath(row: 2, section: ShareViewController.targetsSection))
         XCTAssertEqual(sheet.sendButton.configuration?.title, "Send to 2")
         XCTAssertEqual(sheet.sendButton.accessibilityLabel, "Send separately to Ana Morales and Leo")
         window?.layoutIfNeeded()
@@ -91,6 +91,8 @@ final class ShareSheetTests: XCTestCase {
         let bounds = sheet.view.bounds
         XCTAssertTrue(bounds.contains(sheet.sendButton.convert(sheet.sendButton.bounds, to: sheet.view)))
         XCTAssertTrue(bounds.contains(sheet.cancelButton.convert(sheet.cancelButton.bounds, to: sheet.view)))
+        // The picked rows' checks finish their symbol change.
+        try await Task.sleep(for: .milliseconds(500))
         capture("share-picked")
 
         sheet.send()
@@ -122,12 +124,13 @@ final class ShareSheetTests: XCTestCase {
 
     func testDarkAndLargeTextKeepTheHeaderReachable() async throws {
         let (dark, _) = try await sheet(.ready(Self.targets), style: .dark)
-        dark.tableView(dark.table, didSelectRowAt: IndexPath(row: 1, section: 0))
+        dark.tableView(dark.table, didSelectRowAt: IndexPath(row: 1, section: ShareViewController.targetsSection))
         window?.layoutIfNeeded()
         capture("share-dark")
         let (large, _) = try await sheet(.ready(Self.targets), size: CGSize(width: 320, height: 568), category: .accessibilityExtraLarge)
-        large.tableView(large.table, didSelectRowAt: IndexPath(row: 0, section: 0))
+        large.tableView(large.table, didSelectRowAt: IndexPath(row: 0, section: ShareViewController.targetsSection))
         window?.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(500))
         let bounds = large.view.bounds
         XCTAssertTrue(bounds.contains(large.sendButton.convert(large.sendButton.bounds, to: large.view)))
         XCTAssertTrue(bounds.contains(large.cancelButton.convert(large.cancelButton.bounds, to: large.view)))

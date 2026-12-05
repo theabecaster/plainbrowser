@@ -8097,5 +8097,17 @@ silent:
   The avatar Send row of the placement plan (3 taps) is not built; this path is 4.
 - **Out of Debug:** `PostCard`, `SocialLink`, `LinkFetchRules`, `CardBuilder`, the card zoom's
   initializer on `TabGalleryTransition`, and their signposts.
-||||||| b6c7f4c2
-||||||| 72e8ad8a
+- **After the reviews (same day):** a card's picture is never taller than 340 pt; a taller one
+  narrows its card, so one tall video does not take the conversation. On a wide screen the
+  messages and the composer share one centered column of at most 680 pt. A message that did
+  not leave is dimmed lightly (its text keeps its contrast) and its state line wraps at large
+  text, so Retry is never cut. A row's name takes its own line at the accessibility sizes.
+  Failures are said once by the Messages root, on whichever screen shows. New rows glide in
+  without a batch update (UIKit's insert animation left rows behind when a reload followed it).
+- **With the engine's groups and safety:** groups are made and managed through the engine; a
+  conversation the engine marks read-only keeps its history and its field says "You can't send
+  messages here." Report and Block come from `MessagesSafety` into a message's and a
+  conversation's menu. Send in Plain's sheet also serves Site Comments' Send in Messages with
+  the comment's ready card. The shell connects the Passport once per window
+  (`connectPassport()`): the chip while signed out, Add a Friend, the requests row, the one
+  notification ask after the first send, and the conversation the Passport opens.

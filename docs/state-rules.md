@@ -1012,4 +1012,3 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Info: group name, Add People, Remove, Leave Group | A group, the data can manage groups, and (name, add, remove) the user is its admin | `messages.info` |
 | Info: Mute, Delete Conversation | Always (Delete for a DM) | `messages.info` |
 | Back on a post tab's first page | The tab was opened from a card: zooms back into the card, fades when the card is gone, lands on the list when the conversation is gone | `messages.backToConversation` |
-||||||| b6c7f4c2

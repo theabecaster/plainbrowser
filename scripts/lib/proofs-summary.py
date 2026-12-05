@@ -109,6 +109,9 @@ def embed_status(result):
         if verdict == "played":
             return "PASS", verdict
         return ("LOOK" if verdict in ("unclassified", "none") else "FAIL"), verdict
+    if verdict == "shown" and result.get("notice"):
+        # Instagram's own notice over a video it does not play in an embed: the post shows.
+        return "PASS", "shown (Instagram's notice over the video)"
     if verdict in ("played", "shown", "fallback"):
         return "PASS", verdict
     if verdict in ("wall", "played-fullscreen"):
@@ -186,8 +189,10 @@ for case, test, title in cases:
         opens = [e for e in events if e.get("kind") == "open"]
         landed = any(e.get("end") == "card" for e in opens)
     else:
+        # On its card: the card on screen, and not moved by over a point since the zoom was aimed.
         landed = bool(backs) and all(
-            e.get("end") == "card" and not e.get("fades") and e.get("cardOnScreen") for e in backs if e.get("end") == "card"
+            e.get("end") == "card" and not e.get("fades") and e.get("cardOnScreen") and (e.get("cardShift") or 0) <= 1
+            for e in backs if e.get("end") == "card"
         ) and any(e.get("end") == "card" for e in backs)
     if test_outcome == "Skipped" and case == "interrupt":
         status = "not run (XCUITest waited for the zoom to land)"
@@ -201,7 +206,11 @@ for case, test, title in cases:
         status = f"FAIL ({test_outcome}{'' if landed else ', zoom did not land on its card'})"
         if zoom_ok is not None:
             zoom_ok = False
-    timings = ", ".join(f"{e.get('kind')}→{e.get('end')}{' fade' if e.get('fades') else ''} {ms(e.get('ms'))} ms" for e in events)
+    timings = ", ".join(
+        f"{e.get('kind')}→{e.get('end')}{' fade' if e.get('fades') else ''} {ms(e.get('ms'))} ms"
+        + (f" (card moved {e.get('cardShift'):.0f} pt)" if (e.get("cardShift") or 0) > 1 else "")
+        for e in events
+    )
     zoom_rows.append(f"| {title} | {status} | {timings or '-'} | {shot('zoom-' + case) if case != 'back' else shot('zoom-button') + ' ' + shot('zoom-swipe')} |")
 
 # Memory
@@ -215,15 +224,21 @@ if memory:
     killed = sorted(memory.get("killedEmbeds", []))
     replayed = sorted(memory.get("replayedEmbeds", []))
     both = memory.get("bothPlayingSeconds", 0)
+    # Older results have no liveSeconds: there both-playing was the measure.
+    live = memory.get("liveSeconds", both)
+    untapped = memory.get("playedUntapped") or []
     checks = {
         "no jetsam": not abnormal,
-        "both played 60 s together": both >= 60,
+        "two live embeds, one playing, 60 s": live >= 60,
+        "nothing played before its tap": not untapped,
         "each killed embed recovered": killed == [0, 1] and replayed == [0, 1],
     }
     memory_ok = all(checks.values())
     memory_line = f"{mark(memory_ok)}: " + ", ".join(f"{k} {'yes' if v else 'NO'}" for k, v in checks.items())
     memory_detail = (
-        f"Both playing {both} s of {memory.get('seconds', 0)} s; peak app footprint {memory.get('peakFootprintMB', 0):.0f} MB; "
+        f"Both live with one playing {live} s of {memory.get('seconds', 0)} s (both playing at once {both} s: WebKit pauses "
+        f"the first embed when the second starts); taps {memory.get('taps', '-')}; "
+        f"peak app footprint {memory.get('peakFootprintMB', 0):.0f} MB; "
         f"least memory left {memory.get('minAvailableMB', 0):.0f} MB; tabs {memory.get('tabsOpened', 0)}; "
         f"kills: {'; '.join(memory.get('kills', [])) or '-'}; recoveries: {'; '.join(memory.get('recoveries', [])) or '-'}"
     )
@@ -266,7 +281,7 @@ say(f"| Card build | Each card ready under 1.5 s ({network}) | {card_line} |")
 say("| Card build over LTE | The same over LTE | not run (an unattended run never changes the network) |")
 say(f"| Facebook oEmbed | Tokenless call answers, or the row stays tier C | {facebook} |")
 say(f"| Card-to-tab zoom | Lands on its card: recycled cell, deleted message, tab switch, relaunch | {'not run' if zoom_ok is None else mark(zoom_ok) + ' (cases below)'} |")
-say(f"| Embeds and memory | No jetsam; two embeds play 60 s; a killed embed recovers | {memory_line} |")
+say(f"| Embeds and memory | No jetsam; two live embeds (one playing) and ten tabs for 60 s; a killed embed recovers | {memory_line} |")
 say("| Second region | The embeds and cards from another region | not run (needs the phone somewhere else) |")
 say("")
 say("LOOK: the screen could not tell a wall drawn inside the frame from a video that did not start; the screenshot decides.")

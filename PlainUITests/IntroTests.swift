@@ -672,8 +672,10 @@ final class IntroCaptureTests: XCTestCase {
         XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 8))
         openSettings(app)
         let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About'")).firstMatch
+        // The last row: the list makes it only once scrolled to.
+        XCTAssertTrue(app.buttons["settings.music.sound"].waitForExistence(timeout: 3))
+        for _ in 0..<8 where !(about.exists && about.isHittable) { app.collectionViews.firstMatch.swipeUp() }
         XCTAssertTrue(about.waitForExistence(timeout: 3))
-        scrollIntoView(about, in: app)
         about.tap()
         let credits = app.buttons["Intro Music"]
         XCTAssertTrue(credits.waitForExistence(timeout: 3), "no Intro Music in About")

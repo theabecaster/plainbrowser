@@ -11,7 +11,10 @@ extension View {
     ///
     /// The same screen shown another way (a side pane beside a page, a popover, a medium detent)
     /// is not a place: a page shows beside it, so it stays quiet and has no glyph.
-    public func lobbyPlace(_ place: LobbyPlace) -> some View {
+    ///
+    /// Nil while the sheet is not a place (Passport during sign-up, which has the intro's
+    /// score): the place comes and goes with the value, and the view under it keeps its identity.
+    public func lobbyPlace(_ place: LobbyPlace?) -> some View {
         modifier(LobbyPlaceModifier(place: place))
     }
 }
@@ -23,7 +26,7 @@ extension EnvironmentValues {
 }
 
 private struct LobbyPlaceModifier: ViewModifier {
-    let place: LobbyPlace
+    let place: LobbyPlace?
     /// Whether the sheet qualifies (full size, a page dimmed behind it): known once it shows.
     @State private var isPlace = false
 
@@ -31,9 +34,11 @@ private struct LobbyPlaceModifier: ViewModifier {
         content
             .environment(\.lobbyPlace, isPlace ? place : nil)
             .background {
-                LobbyProbe(place: place, isPlace: $isPlace)
-                    .frame(width: 0, height: 0)
-                    .accessibilityHidden(true)
+                if let place {
+                    LobbyProbe(place: place, isPlace: $isPlace)
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
             }
     }
 }

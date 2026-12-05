@@ -330,5 +330,13 @@ import Testing
         #expect(SiteCommentsWording.message(SiteCommentsPostFailure.limited(seconds: 240)) == "You can post again in 4 min.")
         #expect(SiteCommentsWording.message(SiteCommentsPostFailure.limited(seconds: 40)) == "You can post again in 40 s.")
     }
+
+    @Test func aFreshCommentIsSpokenAsNow() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        // The server's clock a little ahead of the phone's.
+        #expect(SiteCommentsWording.spokenAge(of: now.addingTimeInterval(2), now: now) == "now")
+        #expect(SiteCommentsWording.spokenAge(of: now.addingTimeInterval(-30), now: now) == "now")
+        #expect(SiteCommentsWording.spokenAge(of: now.addingTimeInterval(-7200), now: now) == "2 hours ago")
+    }
 }
 #endif

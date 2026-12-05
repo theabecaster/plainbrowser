@@ -8,11 +8,6 @@ import UIKit
 // launch splash plays. The rules and the state machine are FeatureUI's (`UpdateIntroRules`,
 // `UpdateIntroAttempt`); this places the window, holds the keyboard and gives focus back.
 extension SceneDelegate: UpdateIntroHost {
-    /// Passport's entry for the intro's Messages step, onboarding's and the update intro's.
-    /// Nil until Passport (lane msg-passport) is wired here: the step then says Messages can't
-    /// be reached.
-    var passportSignIn: PassportSignIn? { nil }
-
     /// Before the first frame, from values in memory (§3.2): when an update intro might show, the
     /// browser takes a second keyboard hold, which stays until the attempt ends.
     func beginUpdateIntroAttempt(browser: BrowserViewController, opening: OpeningScreen) {

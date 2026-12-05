@@ -21,6 +21,10 @@ extension BrowserViewController {
         if command != .showTabs { showTabsAwaitingSession = false }
         // A Passport link (a friend's code, an invite) opens the Passport, not a page.
         if case .open(let url, _) = command, PassportLinkCenter.shared.take(url) { return }
+        // A comment's link (`plainbrowser.com/c#<host>/<id>`) opens its thread, not a page.
+        if case .open(let url, _) = command, let target = SiteCommentLink.target(of: url), siteCommentsHooks.messages != nil {
+            return openSiteComments(host: target.host, comment: target.comment)
+        }
         if case .open(let url, let origin) = command {
             return open(externalURL: url, source: origin == .otherApp ? .otherApp : .system)
         }

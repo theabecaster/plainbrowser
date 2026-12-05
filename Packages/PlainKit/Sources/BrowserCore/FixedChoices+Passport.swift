@@ -68,6 +68,10 @@ extension FixedChoices {
     /// The sign-up's music plays at most once per launch: a second visit is quiet
     /// (docs/research/intro-sound.md §7).
     public static let passportMusicOncePerLaunch = true
+    /// How long a sign-in tapped in the intro waits for the engine's first Keychain read
+    /// (seconds). The read takes well under a second; past this the Keychain is not answering
+    /// (locked, restoring) and the step says Messages can't be reached.
+    public static let passportSessionWait = 5
     /// The profile photo as stored and sent: a square this many pixels wide, JPEG at this quality.
     /// Avatars draw at 44 to 96 pt, so 320 px holds at 3x, and the file stays near 30 KB.
     public static let profilePhotoSide = 320

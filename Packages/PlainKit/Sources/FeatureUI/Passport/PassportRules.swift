@@ -21,14 +21,23 @@ public nonisolated struct PassportEnvironment: Sendable, Equatable {
     public static let dev = PassportEnvironment(webHost: FixedChoices.messagesDevWebHost, scheme: FixedChoices.messagesDevScheme)
     public static let prod = PassportEnvironment(webHost: FixedChoices.messagesProdWebHost, scheme: "plainbrowser")
 
-    public var isDev: Bool { scheme == FixedChoices.messagesDevScheme }
+    public var isDev: Bool { webHost == FixedChoices.messagesDevWebHost }
     public var relyingParty: String { webHost }
     public var sharePlainURL: URL { FixedChoices.sharePlainURL(webHost: webHost) }
 
-    /// This build's environment: Plain Dev (scheme `plainbrowser.dev`) is `dev`, all else `prod`.
+    /// This build's environment. The web host is the one of the server the engine talks to
+    /// (`FixedChoices.MessagesServer.resolve`: Plain Dev and every Debug build use dev), so the
+    /// passkeys' relying party, the links and the test sign-in never disagree with the engine.
+    /// The scheme is the build's own (`plainbrowser.dev` in Plain Dev).
     public static func current(bundle: Bundle = .main) -> PassportEnvironment {
-        let scheme = bundle.object(forInfoDictionaryKey: "PlainLinkScheme") as? String
-        return scheme == FixedChoices.messagesDevScheme ? .dev : .prod
+        #if DEBUG
+        let debug = true
+        #else
+        let debug = false
+        #endif
+        let server = FixedChoices.MessagesServer.resolve(bundleID: bundle.bundleIdentifier, isDebugBuild: debug)
+        let scheme = bundle.object(forInfoDictionaryKey: "PlainLinkScheme") as? String ?? "plainbrowser"
+        return PassportEnvironment(webHost: server.webHost, scheme: scheme)
     }
 }
 

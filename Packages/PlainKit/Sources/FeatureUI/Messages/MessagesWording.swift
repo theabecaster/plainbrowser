@@ -9,6 +9,7 @@ nonisolated enum MessagesWording {
     static let search = String(localized: "Search")
     static let emptyList = String(localized: "Messages from friends show up here.")
     static let addFriend = String(localized: "Add a Friend")
+    static let passport = String(localized: "Passport")
     static let noMatches = String(localized: "No conversations match.")
     static let messagePlaceholder = String(localized: "Message")
     static let send = String(localized: "Send")

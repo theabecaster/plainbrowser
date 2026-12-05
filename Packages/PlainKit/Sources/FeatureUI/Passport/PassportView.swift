@@ -53,6 +53,8 @@ public struct PassportView: View {
         .modifier(ScannerPresentation(coordinator: coordinator, isCompact: sizeClass == .compact))
         .onAppear { coordinator.flow.opened() }
         .onDisappear { coordinator.flow.closing() }
+        // One of Plain's places once signed in; the sign-up has the intro's score.
+        .lobbyPlace(coordinator.flow.stage == .home ? .passport : nil)
         .accessibilityIdentifier("passport")
     }
 

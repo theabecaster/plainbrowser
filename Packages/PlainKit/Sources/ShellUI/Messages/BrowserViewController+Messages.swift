@@ -16,8 +16,8 @@ nonisolated struct MessagesOpener: Codable, Hashable, Sendable {
     var message: UUID
 }
 
-/// Messages' place in the app (lane `msg-ui`). The app sets `service` once, before the first
-/// window; the shell reads it. Without a service (and outside the fixtures) Messages has no
+/// Messages' place in the app (lane `msg-ui`). The app sets `service` once, after the first
+/// frame, and tells each window (`startMessagesIfNeeded`); the shell reads it. Without a service (and outside the fixtures) Messages has no
 /// entry anywhere: no chip, no pane section, no Send in Plain.
 @MainActor
 public enum MessagesEntry {
@@ -60,12 +60,22 @@ public enum MessagesEntry {
     static var openers: [UUID: MessagesOpener] = [:]
     static var hasLoadedOpeners = false
 
-    /// One model per process, shared by every window.
-    static let model: (any MessagesUIModel)? = {
-        if let scenario = designScenario { return MessagesFixtureModel(scenario) }
-        if service == nil, MessagesService.wantsFixtures { service = MessagesService.preview() }
-        return service.map { MessagesServiceModel(service: $0) }
-    }()
+    /// One model per process, shared by every window. Nil until the app gives its service
+    /// (after the first frame), and for good without one: made once, the first time it can be.
+    static var model: (any MessagesUIModel)? {
+        if let made { return made }
+        if let scenario = requestedDesign {
+            made = MessagesFixtureModel(scenario)
+        } else {
+            if service == nil, wantsFixtures { service = MessagesService.preview() }
+            made = service.map { MessagesServiceModel(service: $0) }
+        }
+        return made
+    }
+    private static var made: (any MessagesUIModel)?
+    /// The launch arguments, read once: `model` is asked on layout while there is no service.
+    private static let requestedDesign = designScenario
+    private static let wantsFixtures = MessagesService.wantsFixtures
 }
 
 /// Messages' state on one browser window.
@@ -79,6 +89,8 @@ final class MessagesShellState {
     /// Bumped when a zoom is replaced, so a late end is ignored.
     var zoomGeneration = 0
     var openInterval: OSSignpostIntervalState?
+    /// Messages was connected to this window (`startMessagesIfNeeded`), once.
+    var didStart = false
 }
 
 extension BrowserViewController {
@@ -112,6 +124,11 @@ extension BrowserViewController {
         showMessages(opening: id)
     }
 
+    /// Messages on its list (a sign-in just finished): what the chip opens.
+    public func openMessages() {
+        showMessages()
+    }
+
     /// A connection that is still gone a few seconds after Messages opens is said in the list;
     /// the moment it takes to connect is not.
     private func noteMessagesActive(_ model: MessagesServiceModel) {
@@ -139,6 +156,12 @@ extension BrowserViewController {
         controller.onAddFriend = { [weak controller] in
             guard let controller else { return }
             MessagesEntry.addFriend?(controller)
+        }
+        if MessagesEntry.showPassport != nil {
+            controller.onShowPassport = { [weak controller] in
+                guard let controller else { return }
+                MessagesEntry.showPassport?(controller)
+            }
         }
         // Safety's menu items (Report, Block), where the engine is the real one.
         if let adapter = model as? MessagesServiceModel {
@@ -187,6 +210,7 @@ extension BrowserViewController {
         }
         if let conversation { surface.open(conversation, animated: false) }
         guard !state.isSurfaceShown else {
+            surface.didComeToFront()
             return Signposts.signposter.endInterval(Signposts.messagesOpen, interval)
         }
         state.isSurfaceShown = true
@@ -197,8 +221,10 @@ extension BrowserViewController {
         surface.view.accessibilityViewIsModal = true
         // Messages is the screen: the bar steps out, as under the switcher.
         setChromeHiddenForGallery(true, animated: animated)
-        let done = { [weak self] in
+        let done = { [weak self, weak surface] in
             Signposts.signposter.endInterval(Signposts.messagesOpen, interval)
+            // In front, the page covered: the list's lobby music may begin.
+            if self?.messagesUI.isSurfaceShown == true { surface?.didComeToFront() }
             UIAccessibility.post(notification: .screenChanged, argument: self?.messagesUI.surface?.view)
         }
         guard animated else {
@@ -258,9 +284,19 @@ extension BrowserViewController {
         }
     }
 
+    /// A comment's card or link (`SiteCommentLink`) opens its thread at that comment, over the
+    /// site in a new tab; Messages on a phone steps aside for it. False for any other address.
+    private func messagesOpenSiteComment(_ url: URL) -> Bool {
+        guard let target = SiteCommentLink.target(of: url), siteCommentsHooks.messages != nil else { return false }
+        hideMessagesSurface(animated: false)
+        openSiteComments(host: target.host, comment: target.comment)
+        return true
+    }
+
     /// A link in a message: a new tab over Messages' place. On a phone Messages steps aside for
     /// it; beside the page (the pane) it stays.
     private func messagesOpenLink(_ url: URL) {
+        if messagesOpenSiteComment(url) { return }
         hideMessagesSurface(animated: true)
         let tab = session.tabs.newTab(url: url)
         show(tab)
@@ -271,8 +307,12 @@ extension BrowserViewController {
 
     /// After launch has settled: the post tabs' ways back are read, and what a capture run
     /// asked for opens.
-    func startMessagesIfNeeded() {
-        guard hasMessages else { return }
+    ///
+    /// Also when the app's service arrives (`MessagesEntry.service`, set after the first frame):
+    /// whichever comes last connects the window, once.
+    public func startMessagesIfNeeded() {
+        guard hasMessages, tabsUI.isLaunchDone, !messagesUI.didStart else { return }
+        messagesUI.didStart = true
         loadMessagesOpeners()
         connectPassport()
         guard let request = MessagesEntry.openRequest, let model = messagesModel else { return }
@@ -320,6 +360,7 @@ extension BrowserViewController {
         guard state.zoom == nil, !isShowingGallery else { return }
         if presentedViewController != nil { return }
         let url = Self.postAddress(for: post.card)
+        if messagesOpenSiteComment(url) { return }
         guard controller === state.surface, state.isSurfaceShown else {
             // Beside the page: the conversation stays where it is.
             Signposts.signposter.emitEvent(Signposts.messagesOpenPost, "pane")
@@ -553,6 +594,7 @@ extension BrowserViewController {
             // meanwhile (navigated, Reader, another tab on screen): then it stays, under it.
             state.isSurfaceShown = true
             surface.isShown = true
+            surface.didComeToFront()
             view.bringSubviewToFront(surface.view)
             // The bar stays out: Messages is the screen.
             setChromeHiddenForGallery(true, animated: false)

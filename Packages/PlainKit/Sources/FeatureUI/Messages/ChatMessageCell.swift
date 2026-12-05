@@ -28,12 +28,14 @@ final class ChatAvatarView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     func show(_ person: ChatPerson) {
-        guard shown != person.id || imageView.image == nil && person.avatar != nil else { return }
+        // The name can change under the same person (the handle first, then the profile's name).
+        let initial = person.name.first.map { String($0).uppercased() } ?? "?"
+        guard shown != person.id || label.text != initial || imageView.image == nil && person.avatar != nil else { return }
         shown = person.id
         backgroundColor = MessagesDesign.avatarTint(for: person.id)
         glyph.isHidden = true
         label.isHidden = false
-        label.text = person.name.first.map { String($0).uppercased() } ?? "?"
+        label.text = initial
         imageView.image = nil
         if let data = person.avatar {
             let id = person.id

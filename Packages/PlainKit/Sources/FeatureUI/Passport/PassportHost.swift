@@ -37,6 +37,35 @@ public final class PassportLinkCenter {
     }
 }
 
+/// The Passport's sheet: it tells when it has gone, however it went (Done, a swipe, a sign-in).
+private final class PassportSheetController<Content: View>: UIHostingController<Content> {
+    var onGone: (@MainActor () -> Void)?
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // Covered by the scanner is not gone.
+        guard isBeingDismissed || presentingViewController == nil, let gone = onGone else { return }
+        onGone = nil
+        gone()
+    }
+}
+
+/// The intro's music on Passport's cues (docs/research/intro-sound.md §7): the handle, the print
+/// and its stamp. The run is the intro's: it moves back to the step's own cue and ends by itself.
+@MainActor
+private final class IntroPassportMusic: PassportMusic {
+    private let run: IntroMusicRun
+
+    init(_ run: IntroMusicRun) { self.run = run }
+
+    func offer() {}
+    func handle() { run.move(to: .passportHandle) }
+    func print() { run.move(to: .passportPrint) }
+    func stamp() { run.accent(.stamp) }
+    func resolve() {}
+    func fade() {}
+}
+
 /// The Passport's one way in for the shell: install it once with the engine, then present it
 /// from the Messages chip, the avatar, or a link. One Passport at a time; a link that arrives
 /// while it is up goes to the one on screen.
@@ -80,39 +109,123 @@ public final class PassportHost {
 
     /// Shows the Passport: signed out, the offer; signed in, the card. With a link, its found
     /// card (or, signed out, the sign-up first).
+    ///
+    /// - Parameter onClosed: the caller's own way on (Site Comments' sheet under it): called once
+    ///   the Passport has gone, signed in or not. A finished sign-in then closes the Passport and
+    ///   goes back to the caller; `onSignedUp` and `onSignedIn` are not called.
     @discardableResult
-    public func present(link: PassportLink? = nil) -> PassportCoordinator? {
+    public func present(link: PassportLink? = nil, onClosed: (@MainActor () -> Void)? = nil) -> PassportCoordinator? {
         if let coordinator, presented?.presentingViewController != nil {
             if let link { coordinator.receive(link) }
             return coordinator
         }
         guard let service, let authorizer, var top = presenter?() else { return nil }
-        let interval = Signposts.signposter.beginInterval(Signposts.passportOpen)
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         (authorizer as? PassportAuthorizer)?.anchor = top.view.window
         // Music only for a sign-up, and never in an isolated test run.
         let music: (any PassportMusic)? = service.account == .signedOut && !TestIsolation.isActive ? PassportSoundtrack() : nil
         let coordinator = PassportCoordinator(service: service, authorizer: authorizer, music: music, entries: entries())
+        if let link { coordinator.receive(link) }
+        show(coordinator, over: top, onClosed: onClosed)
+        return coordinator
+    }
+
+    private func show(_ coordinator: PassportCoordinator, over top: UIViewController, onClosed: (@MainActor () -> Void)?) {
+        let interval = Signposts.signposter.beginInterval(Signposts.passportOpen)
         self.coordinator = coordinator
         coordinator.onOpenConversation = { [weak self] id in
             self?.dismiss { self?.onOpenConversation?(id) }
         }
         coordinator.onSignedUp = { [weak self] inviter in
-            guard let self, let onSignedUp = self.onSignedUp else { return }
+            guard let self else { return }
+            if onClosed != nil { return self.dismiss() }
+            guard let onSignedUp = self.onSignedUp else { return }
             self.dismiss { onSignedUp(inviter) }
         }
         coordinator.onSignedIn = { [weak self] in
-            self?.dismiss { self?.onSignedIn?() }
+            guard let self else { return }
+            if onClosed != nil { return self.dismiss() }
+            self.dismiss { self.onSignedIn?() }
         }
-        let host = UIHostingController(rootView: PassportView(coordinator: coordinator) { [weak self] in self?.dismiss() })
+        let host = PassportSheetController(rootView: PassportView(coordinator: coordinator) { [weak self] in self?.dismiss() })
+        // Gone by Done, a swipe, or a finished sign-in: the caller goes on, once.
+        host.onGone = { [weak self, weak coordinator] in
+            if let self, let coordinator, self.coordinator === coordinator { self.coordinator = nil }
+            onClosed?()
+        }
         host.modalPresentationStyle = .formSheet
         host.view.accessibilityIdentifier = "passportSheet"
         presented = host
-        if let link { coordinator.receive(link) }
         top.present(host, animated: true) {
             Signposts.signposter.endInterval(Signposts.passportOpen, interval)
         }
-        return coordinator
+    }
+
+    // MARK: The intro's Messages step
+
+    /// One trip into Passport from the intro's Messages step, onboarding's and the update
+    /// intro's (docs/research/messages-update-intro.md §2.1): the system's sheet comes up over
+    /// the intro itself, and the Passport's sheet only for what follows it (the invite, the
+    /// handle, the print, the passkey question). The intro's own music plays Passport's cues.
+    ///
+    /// Works before `install`: onboarding runs before any browser window exists.
+    public func signIn(_ request: PassportSignInRequest, messages: MessagesService) {
+        let service: any PassportService = self.service ?? MessagesPassportService(messages)
+        let authorizer = PassportAuthorizer(anchor: request.presenter.view.window)
+        let music = request.music.map(IntroPassportMusic.init)
+        Task {
+            // The engine reads its session the first time it is asked: a moment, off the main thread.
+            let deadline = ContinuousClock.now + .seconds(FixedChoices.passportSessionWait)
+            while service.account == .loading, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard request.isCurrent() else { return }
+            switch service.account {
+            case .loading: return request.complete(.offer(line: messagesUnreachableLine))
+            case .banned: return request.complete(.banned)
+            case .ready, .settingUp: return request.complete(.finished)
+            case .signedOut, .signInAgain, .needsHandle, .updateRequired: break
+            }
+            let coordinator = PassportCoordinator(service: service, authorizer: authorizer, music: music)
+            let flow = coordinator.flow
+            if flow.stage == .offer {
+                switch request.method {
+                case .apple: await flow.continueWithApple()
+                case .passkey: await flow.usePasskey()
+                }
+            }
+            // The step was left meanwhile: a session a late answer made is kept, and the chip's
+            // Passport resumes it. Nothing is drawn.
+            guard request.isCurrent() else { return flow.closing() }
+            switch flow.stage {
+            case .offer where !flow.asksAboutPasskey:
+                // Apple's sheet closed, or a failure: back to the step, with the failure's line.
+                flow.closing()
+                request.complete(.offer(line: flow.failure?.line))
+            case .home:
+                // An existing account came back whole.
+                request.complete(.finished)
+            case .stopped(let line):
+                flow.closing()
+                request.complete(service.account == .banned ? .banned : .offer(line: line))
+            case .loading:
+                flow.closing()
+                request.complete(.offer(line: messagesUnreachableLine))
+            case .offer, .invite, .handle, .print:
+                var top = request.presenter
+                while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+                request.music?.setSheetUp(true)
+                show(coordinator, over: top) {
+                    request.music?.setSheetUp(false)
+                    switch service.account {
+                    case .ready, .settingUp: request.complete(.finished)
+                    case .needsHandle: request.complete(.notNow)
+                    case .banned: request.complete(.banned)
+                    case .loading, .signedOut, .signInAgain, .updateRequired: request.complete(.offer(line: nil))
+                    }
+                }
+            }
+        }
     }
 
     public func dismiss(completion: (() -> Void)? = nil) {

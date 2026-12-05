@@ -278,6 +278,45 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     }
 }
 
+/// The notification center's delegate from launch until Messages exists. iOS hands a cold
+/// launch's notification response (a tap, or an inline Reply in a background launch with no
+/// window) only to a delegate set before launch finishes, and the app makes Messages after the
+/// first frame. A response makes Messages now (`start`, which installs `MessagesNotifications`,
+/// the center's delegate from then on) and goes to it. Installing costs nothing at launch: no
+/// disk, Keychain or network.
+@MainActor
+public final class MessagesLaunchReceiver: NSObject, UNUserNotificationCenterDelegate {
+    private static var shared: MessagesLaunchReceiver?
+    private let start: @MainActor () -> Void
+
+    private init(start: @escaping @MainActor () -> Void) {
+        self.start = start
+    }
+
+    /// From `application(_:didFinishLaunchingWithOptions:)`. An isolated test run leaves the
+    /// center alone, as `MessagesNotifications` does.
+    public static func install(start: @escaping @MainActor () -> Void) {
+        guard !TestIsolation.isActive, UNUserNotificationCenter.current().delegate == nil else { return }
+        let receiver = MessagesLaunchReceiver(start: start)
+        shared = receiver
+        UNUserNotificationCenter.current().delegate = receiver
+    }
+
+    public nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        []
+    }
+
+    public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let notifications = await MainActor.run { () -> MessagesNotifications? in
+            MessagesLaunchReceiver.shared?.start()
+            return MessagesNotifications.current
+        }
+        await notifications?.userNotificationCenter(center, didReceive: response)
+    }
+}
+
 /// What other modules call without holding the coordinator.
 public enum MessagesPush {
     /// After the permission prompt was answered (the Passport's, after the first send): gets the

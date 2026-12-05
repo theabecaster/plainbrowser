@@ -3,6 +3,7 @@ import BrowserKit
 import CloudSync
 import FeatureUI
 import Foundation
+import Messages
 import PerfSignposts
 import PlainShared
 import ShellUI
@@ -56,6 +57,10 @@ final class AppServices {
     /// iCloud sync (docs/decisions.md, "iCloud sync"): nil until it starts, and for good in a build
     /// without the iCloud container or in an isolated test run.
     private(set) var cloudSync: CloudKitSync?
+    /// Messages' engine: nil until after the first frame (`startMessages`, AppMessages.swift).
+    var messages: MessagesService?
+    /// The windows Messages has met (`connectMessages`), once each.
+    let messagesWindows = NSHashTable<BrowserViewController>.weakObjects()
     private lazy var syncHost = AppSyncHost(services: self)
 
     /// The database once it is open; every window waits for the same opening. The daily upkeep and
@@ -318,6 +323,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             if !LaunchFirstFrame.launchEnded {
                 LaunchFirstFrame.launchEnded = true
                 Signposts.signposter.endInterval(Signposts.launch, launchInterval, "\(launch.opening.name)")
+            }
+            // Messages comes into being here, after the first frame, and meets this window:
+            // before the launch's links, so a comment's link (`/c#`) finds Site Comments.
+            if let self, let browser = self.browser {
+                self.services.startMessages()
+                self.services.connectMessages(to: browser)
             }
             // Links that launched the app open once the launch focus is done, so the search
             // field never comes up over their page. A new window's page opens the same way.

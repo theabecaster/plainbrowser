@@ -8358,3 +8358,40 @@ page. What was decided where the spec is silent:
 - **Not recorded in History.** The frame is not a visit to the platform's site; the full site is.
 - **Dependencies:** none added.
 
+
+## Messages in the app: the wiring (2026-12-05, msg-integrate lane)
+
+- **One `MessagesService` per process, made after the first frame** (`AppServices.startMessages`,
+  `Plain/AppMessages.swift`), or earlier by the intro's Messages step, which comes before any
+  browser. Making it touches no disk, Keychain or network. It sets `MessagesEntry.service`,
+  `MessagesUpdateEligibility.probe`, push (`MessagesPushWiring.install`), the notification ask
+  (`PassportNotifications.onAuthorized`), and the Passport's sign-in and sign-up endings, which
+  mark the Messages update intro seen and open Messages. The stream is held only while Plain is
+  active. Each window then gets the Passport, Site Comments' hooks and `/c#` link routing.
+- **The Passport's environment follows the engine's server**
+  (`PassportEnvironment.current` uses `FixedChoices.MessagesServer.resolve`), not the URL scheme:
+  a Debug build of the release bundle id talks to dev, so its relying party, links and test
+  sign-in must too. Before, such a build hid the test sign-in and named prod's host.
+- **`-PlainDevAccount <name>`** (Debug, dev server only) names the test sign-in's account; a
+  fresh name is a new account, for a sign-up walk. Without it the account is "Tester".
+- **A Passport button in the Messages list's header**, after New Message
+  (`person.crop.circle`, "Passport"). Signed in, the chip opens Messages, and the empty list's
+  Add a Friend goes away with the first conversation, so nothing else reached Sign Out and
+  Delete Account (Apple 5.1.1(v)). The spec named no place; this is the smallest one, next to
+  the list's other account-wide control. The lead or owner may move it.
+- **Delete Account cannot finish for a test sign-in account.** The server asks for a fresh
+  sign-in (auth §5.5) and the dev route grants one only on a new session; the app's
+  `.development` method has no reauth, so it says "Couldn't delete the account." Test accounts
+  are deleted over the API (`POST /v1/auth/dev`, then `POST /v1/account/delete` with that
+  session). Apple and passkey accounts are not affected.
+- **Clear History and Data erases the liked hearts once**, in `FeatureSheets` (the app's hook
+  had added a second call).
+- **A notification that launches Plain reaches Messages.** iOS gives a cold launch's response
+  only to a delegate set before launch ends, so `MessagesLaunchReceiver` (Messages) is the
+  center's delegate from `didFinishLaunching` until a response comes; it then makes Messages
+  (`AppServices.startMessages`) and hands the response to `MessagesNotifications`. An inline
+  Reply in a background launch, with no window, now sends.
+- **Messages meets the first window before the launch's links open**, so a cold-start comment
+  link (`/c#`) opens its thread instead of a page. Each window meets Messages once.
+- **The Passport shows over the front window** and opens a conversation there, whichever window
+  installed it.

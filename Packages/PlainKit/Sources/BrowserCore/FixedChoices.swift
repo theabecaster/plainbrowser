@@ -124,8 +124,8 @@ public enum FixedChoices {
     /// paper on the first frame and turns over to the icon's fold before the dive (the owner's
     /// ask, 2026-12-05). Every other launch is unchanged: no fold, no extra pictures, no delay.
     public static let splashFoldsOnFirstRun = true
-    /// The corner's half turn about the crease: on the intro mark's own fold curve, a little
-    /// quicker than its 0.46 s (the splash is the way in, and the intro's mark folds again
+    /// The corner's roll over the crease (`SplashFold.curve`): a little quicker than the intro
+    /// mark's 0.46 s fold (the splash is the way in, and the intro's mark folds again
     /// soon after). Long enough to read the paper turning over, coral side up.
     public static let splashFoldDuration: TimeInterval = 0.36
     /// The beat between the fold landing and the dive's first movement, so the landing reads as

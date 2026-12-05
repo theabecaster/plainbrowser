@@ -439,16 +439,20 @@ public final class LaunchSplash {
             DispatchQueue.global(qos: .userInteractive).async {
                 let made: SplashRenderer?
                 let why: String
+                // Made for the fold (while that is still open) or for the dive alone.
+                let forFold = foldWanted.isSet
                 do {
                     made = try SplashRenderer.make(kit: kit, layout: layout, t0: start, slow: slow, wanted: wanted,
-                                                   folds: foldWanted.isSet, onLanded: landed, onFinish: finished)
+                                                   folds: forFold, onLanded: landed, onFinish: finished)
                     why = ""
                 } catch {
                     made = nil
                     why = String(describing: error)
                 }
                 Task { @MainActor in
-                    if made?.folds == true { self?.chooseFold(made, why: why) } else { self?.choose(made, why: why) }
+                    // A failed fold attempt goes to `chooseFold` too: Core Animation turns the corner
+                    // and the dive can still have a renderer.
+                    if forFold { self?.chooseFold(made, why: why) } else { self?.choose(made, why: why) }
                 }
             }
         }
@@ -464,7 +468,7 @@ public final class LaunchSplash {
         }
         foldChoosing = false
         foldInterval = Signposts.signposter.beginInterval(Signposts.launchSplashFold)
-        if let made, CACurrentMediaTime() < foldStart - FixedChoices.splashRendererLead / 2 {
+        if let made, made.folds, CACurrentMediaTime() < foldStart - FixedChoices.splashRendererLead / 2 {
             Self.log.debug("splash: the fold on the GPU")
             return choose(made, why: why)
         }
@@ -476,8 +480,10 @@ public final class LaunchSplash {
         // The fold in Core Animation (the fallback, as Pteron keeps one): the same turn about the
         // crease, as flat layers.
         view.playFold(at: foldStart, slow: k) { [weak self] in self?.foldLanded() }
-        // A renderer for the dive alone, if the kit is (or will be) there.
-        if let t0 { buildRenderer(layout: layout, start: t0) }
+        // A renderer for the dive alone. A kit still being built makes it when it is done (the
+        // pending builder reads the cleared flag); a built kit's fold attempt is spent, so one
+        // more is made now.
+        if let t0, kit.isDone { buildRenderer(layout: layout, start: t0) }
     }
 
     /// The fold has landed (the renderer's report, or Core Animation's completion).

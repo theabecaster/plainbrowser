@@ -391,10 +391,13 @@ nonisolated struct SplashFoldArt: Sendable {
     let front: SplashBitmap
     let back: SplashBitmap
 
+    /// The cap's box in the canvas, worked out once (the render thread asks for it every frame).
+    private static let capBox = StemGeometry().cap.boundingBoxOfPath
+
     /// The corner's picture, from the mark's corner (points): the cap's box and a point's margin,
     /// on whole pixels.
     static func capFrame(scale: CGFloat) -> CGRect {
-        let cap = StemGeometry().cap.boundingBoxOfPath
+        let cap = capBox
         let a = SplashLayout.point(CGPoint(x: cap.minX, y: cap.minY)), b = SplashLayout.point(CGPoint(x: cap.maxX, y: cap.maxY))
         let minX = ((a.x - 1) * scale).rounded(.down) / scale, minY = ((a.y - 1) * scale).rounded(.down) / scale
         let maxX = ((b.x + 1) * scale).rounded(.up) / scale, maxY = ((b.y + 1) * scale).rounded(.up) / scale
@@ -418,7 +421,13 @@ nonisolated struct SplashFoldArt: Sendable {
         guard let base = picture(tile, { SplashArt.drawMark($0, theme: theme, pixelsPerUnit: k, parts: [.fieldShadow, .paper]) }),
               let shadow = picture(tile, { SplashArt.drawMark($0, theme: theme, pixelsPerUnit: k, parts: .flapShadow) }),
               let front = picture(cap, { ctx in
-                  ctx.addPath(g.cap)
+                  // A physical pixel past the crease, under the ring's own edge there: the two
+                  // part-covered edges would otherwise leave a faint seam on the flat corner
+                  // (design review). That strip is inside the fold line, so it never lifts.
+                  let overlap = 1 / (s * SplashLayout.unit)
+                  let through = CGPoint(x: g.creasePoint.x - g.normal.x * overlap, y: g.creasePoint.y - g.normal.y * overlap)
+                  ctx.addPath(StemGeometry.polygon(StemGeometry.clip(StemGeometry.circle(StemGeometry.center, StemGeometry.outer),
+                                                                     through: through, normal: g.normal, keepPositive: true)))
                   ctx.clip()
                   SplashArt.drawPaper(ctx, theme: theme)
               }),

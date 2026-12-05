@@ -161,6 +161,8 @@ nonisolated final class SplashFoldKit: @unchecked Sendable {
     /// The corner over the ring it lies on (equal depth while flat), its shadow just above.
     let cornerDepth: MTLDepthStencilState
     let shadowDepth: MTLDepthStencilState
+    /// Linear between mip levels: the shadow blurs by reading smaller ones.
+    let blur: MTLSamplerState
     let base: MTLTexture
     let contact: MTLTexture
     let front: MTLTexture
@@ -197,6 +199,14 @@ nonisolated final class SplashFoldKit: @unchecked Sendable {
         }
         cornerDepth = try depthState(.lessEqual, write: true)
         shadowDepth = try depthState(.less, write: false)
+        let sampler = MTLSamplerDescriptor()
+        sampler.minFilter = .linear
+        sampler.magFilter = .linear
+        sampler.mipFilter = .linear
+        sampler.sAddressMode = .clampToZero
+        sampler.tAddressMode = .clampToZero
+        guard let blur = device.makeSamplerState(descriptor: sampler) else { throw SplashError(description: "no sampler") }
+        self.blur = blur
         guard let art = draw() else { throw SplashError(description: "no fold pictures") }
         base = try SplashKit.texture(art.base, device: device, queue: queue)
         contact = try SplashKit.texture(art.shadow, device: device, queue: queue)
@@ -567,6 +577,7 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
                                   indexBuffer: fold.indices, indexBufferOffset: 0)
         enc.setRenderPipelineState(fold.shadow)
         enc.setDepthStencilState(fold.shadowDepth)
+        enc.setFragmentSamplerState(fold.blur, index: 0)
         enc.setFragmentTexture(fold.front, index: 0)
         enc.drawIndexedPrimitives(type: .triangle, indexCount: fold.indexCount, indexType: .uint16,
                                   indexBuffer: fold.indices, indexBufferOffset: 0)

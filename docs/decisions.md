@@ -2737,10 +2737,12 @@ Leave the start-up animation playing as it does now; don't force it anywhere." N
   path as before: no fold pictures drawn, no layers, no delay, no haptic engine.
 - **The motion.** The first frame shows the mark with its corner flat (the ring whole, the cut
   corner cream paper past the crease). Where the dive would have started, the corner turns half
-  over about the crease, coral underside up, and lands as the icon's fold: 0.36 s on the intro
-  mark's own fold curve (0.5, 0, 0.2, 1) and perspective (eye 1500 canvas units), so the splash's
-  fold and the intro mark's fold move alike. The fold's contact shadow comes in over the turn's
-  last part. 0.1 s later the dive starts exactly as before. Added: 0.46 s.
+  over about the crease, coral underside up, and lands as the icon's fold: 0.36 s on an even
+  ease in and out (0.33, 0, 0.67, 1), the roll round (5 pt) for three quarters of its travel and
+  then tightening to the crease, with the intro mark's perspective (eye 1500 canvas units). The
+  design review found the intro mark's own curve (0.5, 0, 0.2, 1) put the shape change in a few
+  frames, so the roll read as a flap appearing. The fold's contact shadow comes in over the
+  turn's last part. 0.1 s later the dive starts exactly as before. Added: 0.46 s.
 - **Drawn with Pteron's sticker peel, in the splash's own renderer** (owner, 2026-12-05: "for the
   logo fold, use the same method Pteron uses; it's light, smooth and performant"). Pteron is the
   owner's app (~/pteron, AGPL-3.0, compatible with Plain's AGPL-3.0-only); its

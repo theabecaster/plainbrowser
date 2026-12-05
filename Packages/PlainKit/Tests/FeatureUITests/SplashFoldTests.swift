@@ -18,7 +18,7 @@ import simd
         #expect(SplashFold.settle >= FixedChoices.splashRendererLead)
     }
 
-    @Test func theTurnFollowsTheIntroMarksCurve() {
+    @Test func theTurnFollowsItsCurve() {
         #expect(SplashFold.progress(at: 0) == 0)
         #expect(abs(SplashFold.progress(at: SplashFold.duration) - 1) < 1e-6)
         var last = 0.0
@@ -27,9 +27,12 @@ import simd
             #expect(p >= last - 1e-9)
             last = p
         }
-        // Slow out of the start (ease in), most of the turn in the middle.
-        #expect(SplashFold.progress(at: SplashFold.duration * 0.2) < 0.1)
-        #expect(SplashFold.progress(at: SplashFold.duration * 0.6) > 0.7)
+        // Eased at both ends and even through the middle, so the roll is seen travelling.
+        #expect(SplashFold.progress(at: SplashFold.duration * 0.2) < 0.15)
+        #expect(abs(SplashFold.progress(at: SplashFold.duration * 0.5) - 0.5) < 0.01)
+        // The roll stays round for most of the travel, then tightens to the crease.
+        #expect(SplashFold.radius(0) == SplashFold.roll.from && SplashFold.radius(SplashFold.rollHolds) == SplashFold.roll.from)
+        #expect(abs(SplashFold.radius(1) - SplashFold.roll.to) < 1e-4)
         // It lands late in the turn, as the intro's mark does (0.40 of 0.46 s).
         #expect(SplashFold.landTime / SplashFold.duration > 0.8 && SplashFold.landTime / SplashFold.duration < 0.95)
         #expect(abs(SplashFold.progress(at: SplashFold.landTime) - SplashFold.landedProgress) < 1e-4)

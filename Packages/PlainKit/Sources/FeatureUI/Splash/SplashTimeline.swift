@@ -212,8 +212,12 @@ nonisolated enum SplashFold {
     static let settle = FixedChoices.splashFoldSettle
     /// How much later the dive starts on a launch with the fold.
     static var added: Double { duration + settle }
-    /// The intro mark's fold curve (`StemMarkView.assemble`): both folds move alike.
-    static let curve: (x1: Double, y1: Double, x2: Double, y2: Double) = (0.5, 0, 0.2, 1)
+    /// The turn's curve: symmetric, so the roll travels evenly and is seen rolling, not a flap
+    /// that appears and then creeps to rest (design review; the intro mark's (0.5, 0, 0.2, 1) put
+    /// most of the shape change in a few frames).
+    static let curve: (x1: Double, y1: Double, x2: Double, y2: Double) = (0.33, 0, 0.67, 1)
+    /// The roll keeps its full radius over this much of the travel, then tightens to the crease.
+    static let rollHolds: Float = 0.75
     /// The turn counts as landed this close to flat: the paper is within 2 degrees of the ring,
     /// which no eye separates from lying on it. The tap plays here.
     static let landedProgress = 0.99
@@ -313,6 +317,13 @@ nonisolated extension SplashFold {
     static let cornerShadow: Float = 0.3
     static let shadowReach: Float = 0.5
 
+    /// The roll's radius at `progress` of the travel: round until `rollHolds`, then tightening to
+    /// nothing as the fold line reaches the crease.
+    static func radius(_ progress: Float) -> Float {
+        let k = Float(SplashTimeline.smooth(Double((progress - rollHolds) / (1 - rollHolds))))
+        return roll.from + (roll.to - roll.from) * k
+    }
+
     /// The fold's uniforms `f` seconds into the turn (clamped to the turn).
     static func uniforms(at f: Double, layout: SplashLayout) -> SplashFoldUniforms {
         let u = Float(layout.unit)
@@ -327,7 +338,7 @@ nonisolated extension SplashFold {
             view: SIMD4(Float(layout.size.width / 2), Float(layout.size.height / 2), Float(layout.size.width), Float(layout.size.height)),
             rect: SIMD4(Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height)),
             peel: SIMD4(tip.x, tip.y, -Float(n.x), -Float(n.y)),
-            curl: SIMD4(reach * progress, roll.from + (roll.to - roll.from) * progress, .pi, Float(eye)),
+            curl: SIMD4(reach * progress, radius(progress), .pi, Float(eye)),
             shade: SIMD4(cornerShadow, shadowReach, baked, 0),
             tile: SIMD4(Float(layout.tileRect.minX), Float(layout.tileRect.minY), Float(layout.tileRect.width), Float(layout.tileRect.height)),
             hole: SIMD4(Float(layout.center.x), Float(layout.center.y), Float(layout.holeRadius), 0)

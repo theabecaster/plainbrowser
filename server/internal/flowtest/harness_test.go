@@ -1,10 +1,11 @@
-package auth_test
+package flowtest_test
 
 import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -117,7 +118,12 @@ type env struct {
 	addrN   int
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvWith(t, false) }
+
+// newDeviceEnv runs the real devices layer as auth's hooks.
+func newDeviceEnv(t *testing.T) *env { return newEnvWith(t, true) }
+
+func newEnvWith(t *testing.T, realDevices bool) *env {
 	t.Helper()
 	e := &env{t: t, clock: clock.NewFake(t0), signer: appletest.NewSigner("kid1"), hooks: &hooks{}, logs: &syncBuffer{}}
 	e.apple = appletest.NewAPI(e.signer)
@@ -125,9 +131,12 @@ func newEnv(t *testing.T) *env {
 	cfg := config.Config{Env: "prod", Addr: "127.0.0.1:0", DatabaseURL: testpg.URL(t), DBMaxConns: 16,
 		RateKey: bytes.Repeat([]byte{1}, 32), TombstoneKey: tombstoneKey, AppleAudiences: []string{prodAud},
 		TrustProxyHeader: true, PasskeyRPID: prodRP, PasskeyOrigin: prodOrigin, LogLevel: "info", ShutdownGrace: 5 * time.Second}
-	a, err := app.Start(context.Background(), cfg, app.Deps{
-		Log: slog.New(slog.NewJSONHandler(e.logs, nil)), Clock: e.clock,
-		AppleKeys: e.signer, Apple: e.apple, Bucket: e.bucket, Hooks: e.hooks, ManualJobs: true})
+	deps := app.Deps{Log: slog.New(slog.NewJSONHandler(e.logs, nil)), Clock: e.clock,
+		AppleKeys: e.signer, Apple: e.apple, Bucket: e.bucket, ManualJobs: true}
+	if !realDevices {
+		deps.Hooks = e.hooks
+	}
+	a, err := app.Start(context.Background(), cfg, deps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -512,4 +521,12 @@ func (e *env) request(token string) *http.Request {
 	req, _ := http.NewRequest("GET", e.base+"/v1/x", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	return req
+}
+
+// tagFor computes a tombstone tag with the exact bytes of auth §6.3.
+func tagFor(key []byte, kind string, value []byte) []byte {
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte("plain-tombstone-v1\x00" + kind + "\x00"))
+	m.Write(value)
+	return m.Sum(nil)
 }

@@ -466,3 +466,26 @@ func TestRouteNames(t *testing.T) {
 	}
 	_ = io.Discard
 }
+
+// Auth §3: the association file.
+func TestAASA(t *testing.T) {
+	s, _ := site(t, func(c *Config) {
+		c.AASAApps = []string{"TEAM123456.dev.abrahamgonzalez.plainbrowser", "TEAM123456.dev.abrahamgonzalez.plainbrowser.share"}
+	})
+	rec := do(s, "GET", "/.well-known/apple-app-site-association")
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/json" || rec.Header().Get("Location") != "" {
+		t.Fatalf("%d %v", rec.Code, rec.Header())
+	}
+	want := `{"webcredentials":{"apps":["TEAM123456.dev.abrahamgonzalez.plainbrowser","TEAM123456.dev.abrahamgonzalez.plainbrowser.share"]}}`
+	if rec.Body.String() != want {
+		t.Fatalf("%s", rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), "applinks") {
+		t.Fatal("applinks present")
+	}
+	// Not configured: 404.
+	plain, _ := site(t, nil)
+	if rec := do(plain, "GET", "/.well-known/apple-app-site-association"); rec.Code != 404 {
+		t.Fatalf("unconfigured: %d", rec.Code)
+	}
+}

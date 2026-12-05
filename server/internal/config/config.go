@@ -63,6 +63,10 @@ type Config struct {
 	GetPlainAuto bool
 	// AppScheme is the environment's app URL scheme.
 	AppScheme string
+	// AASAApps are the "<TEAM_ID>.<bundle id>" identifiers the web host
+	// lists under webcredentials (auth §3): the app and its Share
+	// extension. PLAIN_AASA_APPS, or derived from the team id.
+	AASAApps []string
 	// DBVolumeBytes is PLAIN_DB_VOLUME_BYTES for the disk check (operations 9.2).
 	DBVolumeBytes int64
 }
@@ -95,6 +99,11 @@ func Load(get Getenv) (Config, error) {
 	}
 	if c.DatabaseURL == "" {
 		errs = append(errs, "DATABASE_URL is required")
+	}
+	for _, a := range strings.Split(get("PLAIN_AASA_APPS"), ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			c.AASAApps = append(c.AASAApps, a)
+		}
 	}
 	if v := get("PLAIN_DB_MAX_CONNS"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -154,6 +163,9 @@ func Load(get Getenv) (Config, error) {
 	c.HostRouting = get("PLAIN_HOST_ROUTING") != "0"
 	if c.APIHost == c.WebHost {
 		errs = append(errs, "PLAIN_API_HOST and PLAIN_WEB_HOST must differ")
+	}
+	if len(c.AASAApps) == 0 && c.AppleTeamID != "" && len(c.AppleAudiences) > 0 {
+		c.AASAApps = []string{c.AppleTeamID + "." + c.AppleAudiences[0], c.AppleTeamID + "." + c.AppleAudiences[0] + ".share"}
 	}
 	c.GetPlainURL = get("GET_PLAIN_URL")
 	c.GetPlainAuto = get("GET_PLAIN_AUTO") != "0"

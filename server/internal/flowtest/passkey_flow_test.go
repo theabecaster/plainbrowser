@@ -1,4 +1,4 @@
-package auth_test
+package flowtest_test
 
 import (
 	"context"
@@ -69,10 +69,10 @@ func TestV5RegistersV6SignsInEndToEnd(t *testing.T) {
 		t.Fatalf("%v", r.Body)
 	}
 	// V10: the passkey tombstone tag of V5's credential id.
-	if got := hex.EncodeToString(auth.TagForTest(tombstoneKey, "passkey", unhex(t, v5CredID))); got != "759441cfc4b67322d1c6c8170a6918889683c4e85cea9196d2fe4a9668e44dfb" {
+	if got := hex.EncodeToString(tagFor(tombstoneKey, "passkey", unhex(t, v5CredID))); got != "759441cfc4b67322d1c6c8170a6918889683c4e85cea9196d2fe4a9668e44dfb" {
 		t.Fatalf("V10 passkey tag %s", got)
 	}
-	if got := hex.EncodeToString(auth.TagForTest(tombstoneKey, "apple", []byte("001234.0a1b2c3d4e5f.0123"))); got != "34784f67172eb228dd976e34efcb3421f0460ebb9d129a86451e786204800d61" {
+	if got := hex.EncodeToString(tagFor(tombstoneKey, "apple", []byte("001234.0a1b2c3d4e5f.0123"))); got != "34784f67172eb228dd976e34efcb3421f0460ebb9d129a86451e786204800d61" {
 		t.Fatalf("V10 apple tag %s", got)
 	}
 }
@@ -363,7 +363,7 @@ func TestTombstones(t *testing.T) {
 	e.want(e.call("POST", "/v1/auth/apple", "", e.appleBody("sign_in", subA, "", nil)), 403, "account_banned")
 	// A banned credential id cannot register.
 	p := newPasskey()
-	e.exec(`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, gen_random_uuid(), now())`, auth.TagForTest(tombstoneKey, "passkey", p.id))
+	e.exec(`INSERT INTO tombstones (tag, account_id, created_at) VALUES ($1, gen_random_uuid(), now())`, tagFor(tombstoneKey, "passkey", p.id))
 	begin := e.want(e.passkeyRegisterBegin("sign_up", "", ""), 200, "")
 	e.want(e.passkeyRegisterFinish(p, begin, ""), 403, "account_banned")
 	if e.count(`SELECT count(*) FROM accounts`) != 0 || e.count(`SELECT count(*) FROM passkeys`) != 0 {

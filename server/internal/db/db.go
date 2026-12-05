@@ -126,8 +126,10 @@ func runTx(ctx context.Context, pool Beginner, opts pgx.TxOptions, fn func(pgx.T
 
 // Retryable reports a deadlock (40P01) or serialization failure (40001).
 func Retryable(err error) bool {
-	var pg *pgconn.PgError
-	return errors.As(err, &pg) && (pg.Code == "40P01" || pg.Code == "40001")
+	// Anything that carries one of the two SQLSTATEs: a Postgres error, or
+	// a caller's own "start over" error.
+	var pg interface{ SQLState() string }
+	return errors.As(err, &pg) && (pg.SQLState() == "40P01" || pg.SQLState() == "40001")
 }
 
 // IsUnique reports a unique violation, optionally of the named constraint.

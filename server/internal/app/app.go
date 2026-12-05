@@ -22,6 +22,7 @@ import (
 	"plainbrowser.com/server/internal/clock"
 	"plainbrowser.com/server/internal/config"
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/health"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/jobs"
@@ -58,6 +59,7 @@ type App struct {
 	Stats  *httpx.Stats
 	Web    *web.Site
 	Auth   *auth.Service
+	Devs   *devices.Service
 	Jobs   *jobs.Runner
 
 	apiLn    net.Listener
@@ -333,9 +335,20 @@ func (a *App) buildAuth() error {
 		WakeRevocations: func() { a.Jobs.Wake("apple_revocations") },
 		WakeDeletes:     func() { a.Jobs.Wake("finish_deletes") },
 	}
+	a.Devs = &devices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth}
+	if _, none := deps.Hooks.(auth.NoHooks); none {
+		// The devices layer is auth's hooks unless a test replaced them.
+		a.Auth.Hooks = a.Devs
+	}
 	for _, j := range a.Auth.Jobs() {
 		a.Jobs.Add(j)
 	}
+	a.Jobs.Add(jobs.Job{Name: "retire_prekeys", Interval: time.Minute, Run: a.Devs.RetirePrekeys})
+	a.Jobs.Add(jobs.Job{Name: "expire_queue", Interval: 10 * time.Minute, Run: a.Devs.ExpireQueue})
+	a.Jobs.Add(jobs.Job{Name: "expire_keys", Interval: 24 * time.Hour, Run: func(ctx context.Context) error {
+		_, err := a.Pool.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < $1`, deps.Clock.Now().Add(-24*time.Hour))
+		return err
+	}})
 	a.Jobs.Add(jobs.Job{Name: "expire_limits", Interval: time.Hour, Run: func(ctx context.Context) error {
 		return ratelimit.Sweep(ctx, a.Pool, deps.Clock.Now())
 	}})

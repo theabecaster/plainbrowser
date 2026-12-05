@@ -34,10 +34,24 @@ func (a *App) routes() http.Handler {
 	app("PUT /v1/account/handle", au.HandleHandleSet)
 	app("POST /v1/account/delete", au.HandleDelete)
 	app("POST /v1/invites/preview", au.HandleInvitePreview)
+	dv := a.Devs
+	app("POST /v1/account/identity", dv.HandleIdentity)
+	app("POST /v1/account/identity/replace", dv.HandleReplace)
+	app("POST /v1/devices", dv.HandleEnroll)
+	app("PUT /v1/account/devices", dv.HandlePutDevices)
+	app("GET /v1/accounts/{account_id}/devices", dv.HandleGetDevices)
+	app("GET /v1/accounts/{account_id}/devices/history", dv.HandleListHistory)
+	app("POST /v1/devices/me/prekeys", dv.HandlePrekeys)
+	app("PUT /v1/devices/me/push", dv.HandlePutPush)
+	app("DELETE /v1/devices/me/push", dv.HandleDeletePush)
+	app("GET /v1/handles/{handle}", dv.HandleHandleLookup)
+	app("GET /v1/queue", dv.HandleQueue)
+	app("GET /v1/queue/rows/{q}", dv.HandleQueueRow)
+	app("POST /v1/queue/ack", dv.HandleAck)
 	// Apple calls this one: no Plain-Client header.
 	mux.Handle("POST /v1/auth/apple/notifications", httpx.Handler(au.HandleAppleNotice))
 	a.Web = web.New(web.Config{Host: a.cfg.WebHost, Target: a.cfg.GetPlainURL, Auto: a.cfg.GetPlainAuto,
-		Scheme: a.cfg.AppScheme, RateKey: a.cfg.RateKey, Now: a.deps.Clock.Now, Log: a.deps.Log})
+		Scheme: a.cfg.AppScheme, AASAApps: a.cfg.AASAApps, RateKey: a.cfg.RateKey, Now: a.deps.Clock.Now, Log: a.deps.Log})
 	return a.byHost(mux, a.Web)
 }
 

@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
+	"encoding/json"
 	"html/template"
 	"log/slog"
 	"net/http"
@@ -39,6 +40,10 @@ type Config struct {
 	// Plain Dev's own scheme in dev, so a dev link never opens the
 	// TestFlight app.
 	Scheme string
+	// AASAApps are the app identifiers ("<TEAM_ID>.<bundle id>") of the
+	// app and its Share extension, for
+	// /.well-known/apple-app-site-association (auth §3). Empty: 404.
+	AASAApps []string
 	// RateKey keys the HMAC of source addresses (auth §11).
 	RateKey []byte
 	Now     func() time.Time
@@ -146,6 +151,7 @@ type Site struct {
 	get       []byte
 	goPage    []byte // /get/go's answer without a target
 	join      []byte
+	aasa      []byte
 	cspPlain  string
 	cspScript string
 	limiter   *limiter
@@ -170,6 +176,10 @@ func New(cfg Config) *Site {
 	tail := "; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 	s.cspPlain = base + tail
 	s.cspScript = base + "; script-src " + hashSource(pageScript) + tail
+	if len(cfg.AASAApps) > 0 {
+		// Only webcredentials: no applinks section (auth §3).
+		s.aasa, _ = json.Marshal(map[string]any{"webcredentials": map[string]any{"apps": cfg.AASAApps}})
+	}
 	s.get = s.render(pageData{Description: "A web browser for iPhone.", Path: "/get", Heading: "Plain",
 		Refresh: cfg.Auto && s.target != "", Link: s.target != "", Unavailable: s.target == ""})
 	s.goPage = s.get
@@ -205,6 +215,7 @@ const (
 	routeImage  = "/get.png"
 	routeJoin   = "/join"
 	routeHandle = "/@{handle}"
+	routeAASA   = "/.well-known/apple-app-site-association"
 	routeOther  = "web"
 )
 
@@ -223,6 +234,8 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		route = routeJoin
 	case strings.HasPrefix(path, "/@"):
 		route = routeHandle
+	case path == routeAASA && s.aasa != nil:
+		route = routeAASA
 	}
 	r.Pattern = route // the request log's route
 	h := w.Header()
@@ -264,6 +277,11 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.write(w, r, getPNG)
 	case routeJoin:
 		s.page(w, r, s.join, s.cspScript, "public, max-age=300")
+	case routeAASA:
+		// Status 200, application/json, no redirect (auth §3).
+		h.Set("Content-Type", "application/json")
+		h.Set("Cache-Control", "public, max-age=300")
+		s.write(w, r, s.aasa)
 	case routeHandle:
 		// Rules 1 to 3 only; the server never looks the handle up, so the
 		// page is the same for taken and free handles.

@@ -1,4 +1,4 @@
-package auth_test
+package flowtest_test
 
 import (
 	"context"
@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"plainbrowser.com/server/internal/apple"
-	"plainbrowser.com/server/internal/auth"
 )
 
 const subA, subB = "001234.aaaa1111bbbb.0001", "001234.cccc2222dddd.0002"
@@ -398,7 +397,7 @@ func TestAppleNotices(t *testing.T) {
 }
 
 func appleTag(sub string) []byte {
-	return auth.TagForTest(tombstoneKey, "apple", []byte(sub))
+	return tagFor(tombstoneKey, "apple", []byte(sub))
 }
 
 // A12, A13: the revocation outbox.

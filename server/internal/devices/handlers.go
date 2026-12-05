@@ -1,0 +1,615 @@
+package devices
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"plainbrowser.com/server/internal/auth"
+	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/handles"
+	"plainbrowser.com/server/internal/httpx"
+	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/protocol"
+	"plainbrowser.com/server/internal/ratelimit"
+)
+
+const (
+	idemLife          = 24 * time.Hour
+	handleLookupLimit = 60
+)
+
+// idempotent runs op under an Idempotency-Key (wire §3). The key's row is
+// written in the same transaction as the effect, with the answer, so a
+// key's effect and its answer commit together. A repeat with the same key
+// and request hash returns the stored answer; another hash is 409
+// idempotency_conflict; a request that finds the key running is 409
+// idempotency_in_progress. Only 2xx answers and final refusals (400, 404,
+// 410, 422) are stored.
+func (s *Service) idempotent(w http.ResponseWriter, r *http.Request, account ids.ID, body []byte,
+	op func(ctx context.Context, tx pgx.Tx) (any, error)) error {
+	ctx := r.Context()
+	key, err := ids.Parse(r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		return httpx.ErrMalformed
+	}
+	if _, ok := key.V7Time(); !ok {
+		return httpx.ErrMalformed
+	}
+	h := sha256.New()
+	h.Write([]byte(r.Method + "\x00" + r.URL.Path + "\x00"))
+	h.Write(body)
+	hash := h.Sum(nil)
+	lockSum := sha256.Sum256(append(append([]byte("idem\x00"), account[:]...), key[:]...))
+	lock := int64(binary.BigEndian.Uint64(lockSum[:8]))
+
+	var status int
+	var stored []byte
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		status, stored = 0, nil
+		var got bool
+		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, lock).Scan(&got); err != nil {
+			return err
+		}
+		if !got {
+			return &httpx.Error{Status: http.StatusConflict, Code: "idempotency_in_progress",
+				Message: "a request with this key is running", RetryAfter: 1}
+		}
+		var prevHash []byte
+		err := tx.QueryRow(ctx, `SELECT request_hash, status, response FROM idempotency_keys
+			WHERE account_id = $1 AND key = $2 AND created_at > $3`, account, key, s.now().Add(-idemLife)).Scan(&prevHash, &status, &stored)
+		if err == nil {
+			if string(prevHash) != string(hash) {
+				return httpx.E(http.StatusConflict, "idempotency_conflict", "this key was used for another request")
+			}
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		out, err := op(ctx, tx)
+		if err != nil {
+			return err
+		}
+		status = http.StatusOK
+		if stored, err = json.Marshal(out); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO idempotency_keys (account_id, key, request_hash, status, response, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			ON CONFLICT (account_id, key) DO UPDATE SET request_hash = $3, status = $4, response = $5, created_at = $6`,
+			account, key, hash, status, stored, s.now())
+		return err
+	})
+	if err != nil {
+		// A final refusal is stored too, on its own (the effect rolled
+		// back): a retry with the same key gets the same refusal.
+		var he *httpx.Error
+		if errors.As(err, &he) && (he.Status == 400 || he.Status == 404 || he.Status == 410 || he.Status == 422) {
+			if raw, mErr := json.Marshal(errorBody(he)); mErr == nil {
+				_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `INSERT INTO idempotency_keys (account_id, key, request_hash, status, response, created_at)
+					VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (account_id, key) DO NOTHING`, account, key, hash, he.Status, raw, s.now())
+			}
+		}
+		return err
+	}
+	if status >= 400 {
+		// A stored refusal: the log's error code comes from the body.
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(stored, &e)
+		httpx.SetErrorCode(r, e.Error)
+	}
+	h2 := w.Header()
+	h2.Set("Content-Type", "application/json")
+	h2.Set("Cache-Control", "no-store")
+	h2.Set("Content-Length", strconv.Itoa(len(stored)))
+	w.WriteHeader(status)
+	_, _ = w.Write(stored)
+	return nil
+}
+
+func errorBody(e *httpx.Error) map[string]any {
+	out := map[string]any{}
+	for k, v := range e.Details {
+		out[k] = v
+	}
+	out["error"], out["message"] = e.Code, e.Message
+	return out
+}
+
+type enrollRequest struct {
+	DeviceID   ids.ID         `json:"device_id"`
+	AccountKey B64            `json:"account_key"`
+	List       SignedList     `json:"list"`
+	Prekeys    []SignedPrekey `json:"prekeys"`
+}
+
+// enroll serves the three enrollment endpoints.
+func (s *Service) enroll(w http.ResponseWriter, r *http.Request, kind publishKind) error {
+	ctx := r.Context()
+	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedEnroll)
+	if err != nil {
+		return err
+	}
+	raw, err := httpx.ReadBody(w, r, httpx.DefaultBodyLimit)
+	if err != nil {
+		return err
+	}
+	var req enrollRequest
+	if err := httpx.DecodeJSON(raw, &req); err != nil {
+		return err
+	}
+	if req.DeviceID == ids.Nil || (kind != publishEnroll && len(req.AccountKey) != 32) {
+		return httpx.ErrMalformed
+	}
+	// A session already bound to the request's device id gets 200 with the
+	// current version, however old the first answer is.
+	if sess.Bound() && *sess.Device == req.DeviceID {
+		var version int64
+		if err := s.Pool.QueryRow(ctx, `SELECT list_version FROM account_identity WHERE account_id = $1`, sess.Account).Scan(&version); err != nil {
+			return err
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"version": version})
+		return nil
+	}
+	if sess.Bound() && kind == publishIdentity {
+		return httpx.ErrForbidden
+	}
+	return s.idempotent(w, r, sess.Account, raw, func(ctx context.Context, tx pgx.Tx) (any, error) {
+		now := s.now()
+		// Account-level order first: replacement spends a grant under
+		// auth's account lock.
+		if kind == publishReplace {
+			if ok, err := auth.LockAccount(ctx, tx, sess.Account); err != nil {
+				return nil, err
+			} else if !ok {
+				return nil, httpx.ErrSessionInvalid
+			}
+		}
+		// Lock 2: the account's conversations, sorted; read again after
+		// lock 3, and start over if the set changed (wire §4).
+		before, err := lockConversationsOf(ctx, tx, sess.Account)
+		if err != nil {
+			return nil, err
+		}
+		version, err := s.publish(ctx, tx, publication{kind: kind, sess: sess, deviceID: req.DeviceID,
+			accountKey: req.AccountKey, list: req.List, prekeys: req.Prekeys}, now)
+		if err != nil {
+			return nil, err
+		}
+		after, err := conversationsOf(ctx, tx, sess.Account)
+		if err != nil {
+			return nil, err
+		}
+		if !sameIDs(before, after) {
+			return nil, errRestart
+		}
+		return map[string]any{"version": version}, nil
+	})
+}
+
+// errRestart makes db.Tx run the transaction again: it carries the
+// serialization-failure class.
+var errRestart error = restart{}
+
+type restart struct{}
+
+func (restart) Error() string    { return "devices: the account's conversations changed; start over" }
+func (restart) SQLState() string { return "40001" }
+
+func conversationsOf(ctx context.Context, tx pgx.Tx, account ids.ID) ([]ids.ID, error) {
+	rows, err := tx.Query(ctx, `SELECT conversation_id FROM conversation_members WHERE account_id = $1 ORDER BY conversation_id`, account)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[ids.ID])
+}
+
+func lockConversationsOf(ctx context.Context, tx pgx.Tx, account ids.ID) ([]ids.ID, error) {
+	list, err := conversationsOf(ctx, tx, account)
+	if err != nil || len(list) == 0 {
+		return list, err
+	}
+	_, err = tx.Exec(ctx, `SELECT 1 FROM conversations WHERE id = ANY($1) ORDER BY id FOR UPDATE`, list)
+	return list, err
+}
+
+func sameIDs(a, b []ids.ID) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// HandleIdentity is POST /v1/account/identity.
+func (s *Service) HandleIdentity(w http.ResponseWriter, r *http.Request) error {
+	return s.enroll(w, r, publishIdentity)
+}
+
+// HandleEnroll is POST /v1/devices.
+func (s *Service) HandleEnroll(w http.ResponseWriter, r *http.Request) error {
+	return s.enroll(w, r, publishEnroll)
+}
+
+// HandleReplace is POST /v1/account/identity/replace.
+func (s *Service) HandleReplace(w http.ResponseWriter, r *http.Request) error {
+	return s.enroll(w, r, publishReplace)
+}
+
+// HandlePutDevices is PUT /v1/account/devices.
+func (s *Service) HandlePutDevices(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
+	if err != nil {
+		return err
+	}
+	var req struct {
+		List SignedList `json:"list"`
+	}
+	if err := httpx.Body(w, r, httpx.DefaultBodyLimit, &req); err != nil {
+		return err
+	}
+	var version uint64
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		var err error
+		version, err = s.publish(ctx, tx, publication{kind: publishUpdate, sess: sess, list: req.List}, s.now())
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"version": version})
+	return nil
+}
+
+// DeviceEntry is one device of the §4 answer and of the devices_changed
+// and prekey_stale bodies.
+type DeviceEntry struct {
+	DeviceID ids.ID         `json:"device_id"`
+	Dormant  bool           `json:"dormant"`
+	Prekeys  []SignedPrekey `json:"prekeys"`
+}
+
+// DevicesOf returns the account's listed devices with dormancy and, for
+// each, the active prekey whose window contains now and the next one
+// (protocol §7 rule 2; windows are half-open: not_before ≤ t < not_after).
+func DevicesOf(ctx context.Context, q db.Querier, account ids.ID, now time.Time) ([]DeviceEntry, error) {
+	rows, err := q.Query(ctx, `SELECT device_id, signed_out_at IS NOT NULL FROM devices
+		WHERE account_id = $1 AND in_list ORDER BY device_id`, account)
+	if err != nil {
+		return nil, err
+	}
+	type dev struct {
+		id        ids.ID
+		signedOut bool
+	}
+	devs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (dev, error) {
+		var d dev
+		return d, r.Scan(&d.id, &d.signedOut)
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]DeviceEntry, 0, len(devs))
+	ms := now.UnixMilli()
+	for _, d := range devs {
+		e := DeviceEntry{DeviceID: d.id, Prekeys: []SignedPrekey{}}
+		rows, err := q.Query(ctx, `SELECT pk, sig, not_before FROM prekeys
+			WHERE device_id = $1 AND retired_at IS NULL AND not_after > $2 ORDER BY not_before LIMIT 2`, d.id, ms)
+		if err != nil {
+			return nil, err
+		}
+		current := false
+		var pk, sig []byte
+		var notBefore int64
+		_, err = pgx.ForEachRow(rows, []any{&pk, &sig, &notBefore}, func() error {
+			if len(e.Prekeys) == 0 {
+				current = notBefore <= ms
+			}
+			e.Prekeys = append(e.Prekeys, SignedPrekey{PK: append([]byte(nil), pk...), Sig: append([]byte(nil), sig...)})
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		// Dormant: signed out, or no active prekey whose window contains
+		// server time.
+		e.Dormant = d.signedOut || !current
+		if e.Dormant && d.signedOut {
+			e.Prekeys = []SignedPrekey{}
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+// HandleGetDevices is GET /v1/accounts/{account_id}/devices.
+func (s *Service) HandleGetDevices(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedEnroll)
+	if err != nil {
+		return err
+	}
+	account, err := ids.Parse(r.PathValue("account_id"))
+	if err != nil {
+		return httpx.ErrNotFound
+	}
+	// An unbound session may read only its own account's list.
+	if !sess.Bound() && account != sess.Account {
+		return httpx.E(http.StatusForbidden, "device_required", "device_required")
+	}
+	now := s.now()
+	out := map[string]any{"account_id": account}
+	// One snapshot for the list and its devices.
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var handle *string
+		var exists bool
+		err := tx.QueryRow(ctx, `SELECT handle FROM accounts WHERE id = $1`, account).Scan(&handle)
+		if err == nil {
+			exists = true
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		var version *int64
+		var deleted bool
+		err = tx.QueryRow(ctx, `SELECT list_version, deleted_at IS NOT NULL FROM account_identity WHERE account_id = $1`, account).Scan(&version, &deleted)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if !exists && version == nil {
+			return httpx.ErrNotFound
+		}
+		out["deleted"] = !exists
+		if exists {
+			out["handle"] = handle
+		}
+		if version == nil {
+			// Sign-up finished, enrollment did not.
+			out["list"] = nil
+			return nil
+		}
+		dl, sig, err := currentList(ctx, tx, account, uint64(*version))
+		if err != nil {
+			return err
+		}
+		out["list"] = SignedList{DL: dl, Sig: sig}
+		if exists {
+			devs, err := DevicesOf(ctx, tx, account, now)
+			if err != nil {
+				return err
+			}
+			out["devices"] = devs
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+// HandleListHistory is GET /v1/accounts/{account_id}/devices/history.
+func (s *Service) HandleListHistory(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedEnroll)
+	if err != nil {
+		return err
+	}
+	account, err := ids.Parse(r.PathValue("account_id"))
+	if err != nil {
+		return httpx.ErrNotFound
+	}
+	if !sess.Bound() && account != sess.Account {
+		return httpx.E(http.StatusForbidden, "device_required", "device_required")
+	}
+	after, ok1 := queryInt(r, "after", 0, 0, httpx.MaxSafeInt)
+	limit, ok2 := queryInt(r, "limit", 100, 1, 100)
+	if !ok1 || !ok2 {
+		return httpx.ErrMalformed
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT dl, sig FROM device_lists WHERE account_id = $1 AND version > $2 ORDER BY version LIMIT $3`, account, after, limit)
+	if err != nil {
+		return err
+	}
+	lists, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (SignedList, error) {
+		var l SignedList
+		var dl, sig []byte
+		err := r.Scan(&dl, &sig)
+		l.DL, l.Sig = dl, sig
+		return l, err
+	})
+	if err != nil {
+		return err
+	}
+	if len(lists) == 0 {
+		var known bool
+		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM account_identity WHERE account_id = $1)
+			OR EXISTS (SELECT 1 FROM accounts WHERE id = $1)`, account).Scan(&known); err != nil {
+			return err
+		}
+		if !known {
+			return httpx.ErrNotFound
+		}
+		lists = []SignedList{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"lists": lists})
+	return nil
+}
+
+// queryInt reads an optional integer query parameter.
+func queryInt(r *http.Request, name string, def, min, max int64) (int64, bool) {
+	v := r.URL.Query().Get(name)
+	if v == "" {
+		return def, true
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n < min || n > max || strconv.FormatInt(n, 10) != v {
+		return 0, false
+	}
+	return n, true
+}
+
+// HandlePrekeys is POST /v1/devices/me/prekeys.
+func (s *Service) HandlePrekeys(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
+	if err != nil {
+		return err
+	}
+	var req struct {
+		Prekeys []SignedPrekey `json:"prekeys"`
+	}
+	if err := httpx.Body(w, r, httpx.DefaultBodyLimit, &req); err != nil {
+		return err
+	}
+	var ahead int
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		now := s.now()
+		// Lock 3 FOR UPDATE, then the caller again under it.
+		id, err := lockIdentity(ctx, tx, sess.Account, true)
+		if err != nil {
+			return err
+		}
+		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
+			return err
+		}
+		if id == nil || id.Deleted {
+			return httpx.ErrSessionInvalid
+		}
+		var dev protocol.Device
+		var key []byte
+		var live bool
+		err = tx.QueryRow(ctx, `SELECT device_key, in_list AND signed_out_at IS NULL FROM devices WHERE device_id = $1 AND account_id = $2`,
+			*sess.Device, sess.Account).Scan(&key, &live)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !live) {
+			return httpx.ErrSessionInvalid // no prekey is accepted for a device that ended
+		}
+		if err != nil {
+			return err
+		}
+		dev.ID = *sess.Device
+		copy(dev.Key[:], key)
+		ahead, err = s.storePrekeys(ctx, tx, sess.Account, dev, id.Version, req.Prekeys, now)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"windows_ahead": ahead})
+	return nil
+}
+
+// HandlePutPush is PUT /v1/devices/me/push.
+func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
+	if err != nil {
+		return err
+	}
+	var req struct {
+		Token       string `json:"token"`
+		Environment string `json:"environment"`
+		PushSecret  B64    `json:"push_secret"`
+		Filtering   bool   `json:"filtering"`
+	}
+	if err := httpx.Body(w, r, httpx.DefaultBodyLimit, &req); err != nil {
+		return err
+	}
+	raw, err := hex.DecodeString(req.Token)
+	if err != nil || len(raw) < 16 || len(raw) > 128 || (req.Environment != "sandbox" && req.Environment != "production") || len(req.PushSecret) != 32 {
+		return httpx.ErrMalformed
+	}
+	tag, err := s.Pool.Exec(ctx, `UPDATE devices SET push_token = $2, push_environment = $3, push_secret = $4, push_filtering = $5
+		WHERE device_id = $1 AND in_list AND signed_out_at IS NULL
+		  AND EXISTS (SELECT 1 FROM sessions WHERE id = $6 AND device_id = $1 AND expires_at > $7)`,
+		*sess.Device, hex.EncodeToString(raw), req.Environment, []byte(req.PushSecret), req.Filtering, sess.ID, s.now())
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return httpx.ErrSessionInvalid
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// HandleDeletePush is DELETE /v1/devices/me/push.
+func (s *Service) HandleDeletePush(w http.ResponseWriter, r *http.Request) error {
+	sess, err := s.Auth.Authenticate(r.Context(), r, auth.NeedBound)
+	if err != nil {
+		return err
+	}
+	if _, err := s.Pool.Exec(r.Context(), `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false
+		WHERE device_id = $1`, *sess.Device); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// guard takes lock 1: the account's account_guard row FOR UPDATE.
+func guard(ctx context.Context, tx pgx.Tx, account ids.ID) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO account_guard (account_id) VALUES ($1) ON CONFLICT DO NOTHING`, account); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `SELECT 1 FROM account_guard WHERE account_id = $1 FOR UPDATE`, account)
+	return err
+}
+
+// HandleHandleLookup is GET /v1/handles/{handle}: exact match only, 60
+// lookups an hour per account.
+func (s *Service) HandleHandleLookup(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
+	if err != nil {
+		return err
+	}
+	handle, ok := handles.Shape(r.PathValue("handle"))
+	var account ids.ID
+	found := false
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		found = false
+		if err := guard(ctx, tx, sess.Account); err != nil {
+			return err
+		}
+		if err := ratelimit.Count(ctx, tx, s.now(), sess.Account, "handle_lookup", handleLookupLimit, 1, ratelimit.Hour); err != nil {
+			return err
+		}
+		if !ok {
+			return nil
+		}
+		err := tx.QueryRow(ctx, `SELECT account_id FROM handles WHERE handle = $1 AND active`, handle).Scan(&account)
+		if err == nil {
+			found = true
+			return nil
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if !found {
+		return httpx.ErrNotFound
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"account_id": account, "handle": handle})
+	return nil
+}

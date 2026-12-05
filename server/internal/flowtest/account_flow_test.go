@@ -1,4 +1,4 @@
-package auth_test
+package flowtest_test
 
 import (
 	"context"

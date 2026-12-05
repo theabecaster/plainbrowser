@@ -1,4 +1,5 @@
 import CoreGraphics
+import DesignSystem
 import Foundation
 
 /// A picture drawn once with Core Graphics: premultiplied BGRA in sRGB, top row first. The same
@@ -218,13 +219,8 @@ nonisolated struct SplashArt: Sendable {
         ctx.clip()
 
         linear(ctx, theme.sky, [0, 0.6, 1], from: CGPoint(x: c.x, y: top), to: CGPoint(x: c.x, y: horizon))
-        radial(ctx, [theme.sun[0].alpha(theme.glow), theme.sun[0].alpha(0)], [0, 1], center: sun, radius: 200)
-
-        ctx.saveGState()
-        ctx.addEllipse(in: CGRect(x: sun.x - sunRadius, y: sun.y - sunRadius, width: 2 * sunRadius, height: 2 * sunRadius))
-        ctx.clip()
-        radial(ctx, theme.sun, [0, 0.42, 1], center: CGPoint(x: sun.x, y: sun.y - sunRadius * 0.25), radius: sunRadius * 1.25, extend: true)
-        ctx.restoreGState()
+        // The sun, its corona and its haze along the horizon: the icon's sun (`SunArt`).
+        SunArt.draw(in: ctx, center: sun, radius: sunRadius, colors: theme.sunColors)
 
         // The planet's thin mint atmosphere: a soft line just outside its edge.
         let planet = CGPoint(x: sun.x, y: horizon + planetRadius)

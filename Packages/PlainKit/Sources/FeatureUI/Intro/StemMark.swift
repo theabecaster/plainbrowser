@@ -407,11 +407,4 @@ final class StemMarkView: UIView {
         layer.add(animation, forKey: (animation as? CAPropertyAnimation)?.keyPath)
     }
 }
-
-extension SplashTheme {
-    /// This icon's sun as `SunArt` draws it (the mark here, the splash's dawn).
-    nonisolated var sunColors: SunArt.Colors {
-        SunArt.Colors(sun.map(\.cgColor), glow: CGFloat(glow))
-    }
-}
 #endif

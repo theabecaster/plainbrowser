@@ -9,6 +9,7 @@ import UserNotifications
 /// Passport > Blocked: the people this account blocked, each with Unblock.
 public struct BlockedPeopleView: View {
     let model: BlockedPeopleModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(model: BlockedPeopleModel) {
         self.model = model
@@ -39,7 +40,7 @@ public struct BlockedPeopleView: View {
                     }
                     .paperRows()
                 }
-                .animation(.snappy(duration: 0.3), value: model.people)
+                .animation(reduceMotion ? .easeInOut(duration: 0.2) : .snappy(duration: 0.3), value: model.people)
             }
         }
         .paperSheet()
@@ -189,6 +190,9 @@ public struct BannedNoticeView: View {
                 Link(destination: FixedChoices.messagesSupportURL) {
                     Text(String(localized: "Questions and appeals: \(FixedChoices.messagesSupportURL.host() ?? "")/support"))
                         .font(.subheadline)
+                        .foregroundStyle(Style.accent)
+                        .padding(.vertical, Spacing.s)
+                        .contentShape(Rectangle())
                 }
                 .tint(Style.accent)
                 .accessibilityIdentifier("banned.support")

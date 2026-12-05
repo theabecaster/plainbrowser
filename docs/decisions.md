@@ -7514,7 +7514,7 @@ Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §1
   latest). Context is the 10 received messages each side of every reported one, nearest kept
   when more than 40 qualify (`ReportSelection`). Only received messages with text are listed:
   own messages could never verify (protocol §12), and the sheet shows exactly what goes, so the
-  preview is the confirmation. The sheet opens on the reported message; "10 Messages Around It"
+  preview is the confirmation. The sheet opens on the reported message; "Includes 10 Messages Around
   lists the context in place, so nothing goes unseen and the long list never hides what was
   long-pressed. A tap on a context message reports it too. Limits count items as the server
   does: an edited message is one item plus one per edit (10 reported items from 5 people, 40

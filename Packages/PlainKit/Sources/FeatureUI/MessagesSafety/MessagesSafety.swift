@@ -77,7 +77,7 @@ public final class MessagesSafety {
         let alert = UIAlertController(
             title: String(localized: "Block \(person.atHandle)?"),
             message: String(localized: "Their messages and invites stop. They aren't told."),
-            preferredStyle: .actionSheet
+            preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: String(localized: "Block"), style: .destructive) { [weak self, weak presenter] _ in
             guard let self else { return }
@@ -87,11 +87,6 @@ public final class MessagesSafety {
             }
         })
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in completion?(false) })
-        if let popover = alert.popoverPresentationController {
-            popover.sourceView = presenter.view
-            popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
-            popover.permittedArrowDirections = []
-        }
         alert.view.accessibilityIdentifier = "blockConfirm"
         presenter.present(alert, animated: true)
     }
@@ -111,7 +106,12 @@ public final class MessagesSafety {
             return false
         } catch {
             Haptic.failed.play()
-            guard let presenter else { return false }
+            // The confirmation may still be leaving: wait for it, then say so from what is on top.
+            for _ in 0..<40 where presenter?.presentedViewController?.isBeingDismissed == true {
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            guard var presenter else { return false }
+            while let next = presenter.presentedViewController, !next.isBeingDismissed { presenter = next }
             let alert = UIAlertController(
                 title: blocked ? String(localized: "Couldn't block \(person.atHandle).") : String(localized: "Couldn't unblock \(person.atHandle)."),
                 message: nil, preferredStyle: .alert

@@ -15,6 +15,7 @@ struct ReportView: View {
     /// opens on what was long-pressed.
     @State private var showsContext = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     var body: some View {
         NavigationStack {
@@ -51,8 +52,11 @@ struct ReportView: View {
         .interactiveDismissDisabled(model.phase == .sending)
         .task { await model.load() }
         .task(id: model.phase) {
-            // A block that failed with the report keeps the sheet up, with Block again.
-            guard isDone, !model.blockFailed else { return }
+            guard isDone else { return }
+            AccessibilityNotification.Announcement(doneMessage).post()
+            // A block that failed with the report keeps the sheet up, with Block again; under
+            // VoiceOver the answer stays until Done, so it is heard in full.
+            guard !model.blockFailed, !voiceOver else { return }
             try? await Task.sleep(for: FixedChoices.messagesReportDoneHold)
             onClose()
         }
@@ -60,6 +64,13 @@ struct ReportView: View {
     }
 
     private var isDone: Bool { if case .done = model.phase { true } else { false } }
+
+    private var doneMessage: String {
+        if case .done(let queued) = model.phase, queued { return String(localized: "Report will send when you're online.") }
+        return String(localized: "Sent to Plain.")
+    }
+
+    private var motion: Animation { reduceMotion ? .easeInOut(duration: 0.2) : .snappy(duration: 0.3) }
 
     private var form: some View {
         List {
@@ -91,13 +102,13 @@ struct ReportView: View {
                     let context = model.selection.context.count
                     if context > 0 {
                         Button {
-                            withAnimation(.snappy(duration: 0.3)) { showsContext.toggle() }
+                            withAnimation(motion) { showsContext.toggle() }
                         } label: {
                             HStack {
                                 let several = model.selection.chosen.count > 1
                                 Text(showsContext
                                     ? (several ? String(localized: "Hide Messages Around Them") : String(localized: "Hide Messages Around It"))
-                                    : (several ? String(localized: "\(context) Messages Around Them") : String(localized: "\(context) Messages Around It")))
+                                    : (several ? String(localized: "Includes \(context) Messages Around Them") : String(localized: "Includes \(context) Messages Around It")))
                                     .foregroundStyle(Style.accent)
                                 Spacer(minLength: Spacing.s)
                                 Image(systemName: "chevron.down")
@@ -116,7 +127,9 @@ struct ReportView: View {
                 }
 
                 Section {
-                    TextField(String(localized: "Add a note (optional)"), text: $model.note, axis: .vertical)
+                    TextField(text: $model.note, prompt: Text(String(localized: "Add a note (optional)")).foregroundStyle(Style.inkSecondary), axis: .vertical) {
+                        Text(String(localized: "Note"))
+                    }
                         .lineLimit(2...4)
                         .focused($noteFocused)
                         .onChange(of: model.note) { _, text in
@@ -154,39 +167,55 @@ struct ReportView: View {
             Text(MessagesLimit.reports.message(retryAfter: 0)).foregroundStyle(Style.ink)
         case .failed:
             Text(String(localized: "Couldn't send the report.")).foregroundStyle(Style.ink)
+        case _ where model.blockFailed:
+            Text(blockFailedText).foregroundStyle(Style.ink)
         default:
             Text(String(localized: "Plain reads every report within 24 hours.")).foregroundStyle(Style.inkSecondary)
         }
     }
 
     private func blockButton(_ person: Friend) -> some View {
-        Button(role: .destructive) {
-            Task { if await model.block() { onClose() } }
-        } label: {
+        Button(role: .destructive, action: blockFromSheet) {
             Text(String(localized: "Block \(person.atHandle)")).foregroundStyle(Style.destructive)
         }
-        .disabled(model.blocked)
+        .disabled(model.blocked || isBlocking)
         .accessibilityIdentifier("report.block")
+    }
+
+    @State private var isBlocking = false
+
+    private var blockFailedText: String {
+        String(localized: "Couldn't block \(model.person?.atHandle ?? "").")
+    }
+
+    private func blockFromSheet() {
+        guard !isBlocking else { return }
+        isBlocking = true
+        Task {
+            if await model.block() { onClose() }
+            isBlocking = false
+        }
     }
 
     /// No message from them can go: say so, and offer Block.
     private var empty: some View {
         VStack(spacing: Spacing.l) {
-            PaperEmptyState(
-                message: String(localized: "No messages to report."), systemImage: "flag",
-                footer: String(localized: "Messages older than 30 days can't be reported.")
-            )
-            .frame(maxHeight: 220)
+            Spacer()
+            PaperEmptyState(message: String(localized: "No messages to report."), systemImage: "flag")
+                .fixedSize(horizontal: false, vertical: true)
             if let person = model.person, !person.isBlocked {
-                Button(role: .destructive) {
-                    Task { if await model.block() { onClose() } }
-                } label: {
+                Button(role: .destructive, action: blockFromSheet) {
                     Text(String(localized: "Block \(person.atHandle)")).font(.headline).foregroundStyle(Style.destructive)
                 }
                 .buttonStyle(.bordered)
                 .tint(Style.destructive)
+                .disabled(model.blocked || isBlocking)
                 .accessibilityIdentifier("report.block")
+                if model.blockFailed {
+                    Text(blockFailedText).font(.footnote).foregroundStyle(Style.ink)
+                }
             }
+            Spacer()
             Spacer()
         }
         .frame(maxWidth: .infinity)
@@ -204,6 +233,12 @@ struct ReportView: View {
             Text(queued ? String(localized: "Report will send when you're online.") : String(localized: "Sent to Plain."))
                 .font(.headline)
                 .foregroundStyle(Style.ink)
+            if voiceOver, !model.blockFailed {
+                Button(String(localized: "Done")) { onClose() }
+                    .buttonStyle(.bordered)
+                    .tint(Style.ink)
+                    .padding(.top, Spacing.xs)
+            }
             if model.blocked, let person = model.person {
                 Text(String(localized: "\(person.atHandle) is blocked.")).font(.subheadline).foregroundStyle(Style.inkSecondary)
             } else if model.blockFailed, let person = model.person {
@@ -212,9 +247,10 @@ struct ReportView: View {
                     Button(String(localized: "Done")) { onClose() }
                         .buttonStyle(.bordered)
                         .tint(Style.ink)
-                    Button(String(localized: "Block")) { Task { if await model.block() { onClose() } } }
+                    Button(String(localized: "Block"), action: blockFromSheet)
                         .buttonStyle(.bordered)
                         .tint(Style.destructive)
+                        .disabled(isBlocking)
                         .accessibilityIdentifier("report.blockAgain")
                 }
                 .padding(.top, Spacing.xs)
@@ -239,8 +275,9 @@ private struct ReportMessageRow: View {
     var body: some View {
         Button(action: toggle) {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
-                Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(isChosen ? Style.accent : Style.inkSecondary.opacity(0.5))
+                // Both go; the plus reports a context message too.
+                Image(systemName: isChosen ? "checkmark.circle.fill" : "plus.circle")
+                    .foregroundStyle(isChosen ? Style.accent : Style.inkSecondary)
                     .font(.body)
                     .contentTransition(.symbolEffect(.replace))
                 VStack(alignment: .leading, spacing: Spacing.xxs) {
@@ -268,7 +305,7 @@ private struct ReportMessageRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(isChosen ? String(localized: "Reported") : String(localized: "Sent as context"))
+        .accessibilityValue(isChosen ? String(localized: "Reported") : String(localized: "Included as context"))
         .accessibilityHint(isChosen ? "" : String(localized: "Reports this message too."))
         .accessibilityAddTraits(isChosen ? .isSelected : [])
         .accessibilityIdentifier("report.message")

@@ -53,12 +53,12 @@ extension MessageItem {
         }
     }
 
-    /// Every text field a report of it sends: the text, and a card's title, caption, author and
-    /// address (moderation §6.3 prints them all).
+    /// Every text field a report of it sends: the text, and a card's title, caption, author,
+    /// handle and address (moderation §6.3 prints them all).
     var reportFullText: String {
         switch content {
         case .card(let card, let text):
-            [text, card.title, card.caption, card.authorName, card.url.absoluteString]
+            [text, card.title, card.caption, card.authorName, card.handle.map { "@\($0)" }, card.url.absoluteString]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
         default: reportText ?? ""
         }

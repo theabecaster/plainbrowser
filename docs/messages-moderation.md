@@ -412,6 +412,11 @@ banned account and every tombstone whose account id has no `banned/` object.
 
 ## 8. The private-alpha invite gate
 
+**Off (owner, 2026-12-05).** Anyone can sign up: migration `0012` sets `invite_gate = off` in
+every environment, and the app has no invite step or code minting; Invite a Friend shares the
+`/get` link. The rules below apply only if the owner turns the gate back on. `max_accounts`
+still caps accounts, and the away switch (7.4) is dormant while the gate is off.
+
 Plan: creating an account needs an invite code from an existing member; the owner seeds the
 first. Auth §6.3 and §6.6 own redemption, reservations, locks and the attempt counters; these
 are the numbers and the policy they use.
@@ -426,7 +431,7 @@ are the numbers and the policy they use.
 | Linkage | Each account records its inviter (`invited_by`) |
 | Cap | `max_accounts`, default 200. Auth's one-row counter enforces it under lock |
 | Away | 7.4 |
-| Lifting | Only `plain-server gate off`, which sets `invite_gate = off`, and only after every item of section 14 and the plan's public-build gates. The server never lifts it by itself; it is on by default in `prod` |
+| Lifting | Lifted 2026-12-05 by the owner (migration `0012`, every environment). Turning it back on: `UPDATE settings SET invite_gate = true` |
 
 ## 9. Retention
 

@@ -34,7 +34,7 @@ extension AppServices {
             UpdateIntroGate.markSeen(.messages)
             self?.frontBrowser?.openMessages()
         }
-        PassportHost.shared.onSignedUp = { [weak self] _ in
+        PassportHost.shared.onSignedUp = { [weak self] in
             UpdateIntroGate.markSeen(.messages)
             self?.frontBrowser?.openMessages()
         }

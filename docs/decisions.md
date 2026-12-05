@@ -8433,3 +8433,31 @@ page. What was decided where the spec is silent:
 - **The page sheet's row and zoom glyphs keep the grid's size** (Large) while the row's words
   keep growing, as Settings' row icons do (ui-reference, the grids' rule).
 
+
+## Messages: Apple only, open sign-up (2026-12-05, msg-signup-simple lane)
+
+The owner, after testing sign-up on the Duo: "log in confusing, why do we need passkey if we have
+the Apple login already, and what's the code I need to enter afterwards?"
+
+- **Continue with Apple is the one way in**, for sign-up and sign-in alike: the server makes the
+  account when the Apple ID has none. Use a Passkey left the Passport's offer, the onboarding and
+  update intro's Messages step, and reauthentication (Delete Account reauthenticates with Apple).
+  The engine (`Sources/Messages`) and the server keep their passkey calls as a seam for phase 2;
+  no screen uses them, and `FeatureUI`'s passkey code (the sheets, the "No passkey was used."
+  dialog, the passkey reauth) went. The Debug-only Test Sign-In stays, for the simulator.
+- **The invite gate is off in every environment** (server migration `0012_open_signup.sql`: the
+  column's default and the existing row). A data switch, not a code removal: the gate's
+  machinery and its tests stay (`gateOn()` in the flow tests), so the owner can turn it back on
+  with `UPDATE settings SET invite_gate = true`. The account cap (`max_accounts`, 200) still
+  applies: past it, `invite_required` comes with no ticket, and the app says "Messages isn't
+  taking new accounts right now." (`PassportFailure.signUpsClosed`). The moderation "away" switch
+  only acts while the gate is on, so it is dormant too.
+- **No invite step and no codes in the app.** Passport's invite stage, field, preview line
+  ("@ana invited you.") and the inviter's first composer went. Invite a Friend shares the same
+  `plainbrowser.com/get` link as Share Plain, with no mint, count or footer. An invite link
+  shared before (`/join#code`) still opens the Passport; its code is ignored.
+- **`plain-server testers` and `POST /v1/dev/testers` mint no codes by default** (`invites` 0);
+  the friends and the plain-friends bot sign in through the dev route, which never needed one.
+- Open for the owner: `FixedChoices.updateIntroMessagesShips` kept Messages' intro steps to Plain
+  Dev "until the invite gate lifts". The gate is off now; whether TestFlight gets them is a release
+  call, so the value is unchanged.

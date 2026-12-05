@@ -76,7 +76,16 @@ struct PassportCardFront: View {
         let unit = width / 354
         ZStack(alignment: .topLeading) {
             CardGround()
-            if showsSheen { sheen(size).allowsHitTesting(false) }
+                // Over the paper and under the ink; an overlay, so its size never moves the card's
+                // own layout.
+                .overlay {
+                    if showsSheen {
+                        sheen(size)
+                            .frame(width: size.width, height: size.height)
+                            .clipShape(.rect(cornerRadius: PassportCardMetrics.radius, style: .continuous))
+                            .allowsHitTesting(false)
+                    }
+                }
             StemMark(shadowed: false, icon: AppIcons.current)
                 .frame(width: 34 * unit * MarkGeometry.aspect, height: 34 * unit)
                 .padding(18 * unit)
@@ -102,7 +111,6 @@ struct PassportCardFront: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         }
         .frame(width: size.width, height: size.height)
-        .clipShape(.rect(cornerRadius: PassportCardMetrics.radius, style: .continuous))
         .contentShape(.rect(cornerRadius: PassportCardMetrics.radius, style: .continuous))
     }
 
@@ -155,6 +163,7 @@ struct PassportCardFront: View {
             startPoint: .leading, endPoint: .trailing
         )
         .frame(width: size.width * 0.9, height: size.height * 2.4)
+        .fixedSize()
         .rotationEffect(.degrees(24))
         .offset(x: size.width * (0.05 + 0.55 * tilt.width), y: -size.height * 0.7 + size.height * 0.25 * tilt.height)
         .blendMode(colorScheme == .dark ? .plusLighter : .multiply)

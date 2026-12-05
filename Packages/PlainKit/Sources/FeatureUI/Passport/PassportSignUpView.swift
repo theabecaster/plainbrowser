@@ -114,7 +114,7 @@ struct PassportSignUpView: View {
                         .passportColumn()
                     if flow.stage == .print { Spacer(minLength: 0) }
                 }
-                .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .top)
                 .animation(reduceMotion ? IntroMotion.crossfade : .spring(duration: FixedChoices.passportPrintRise, bounce: 0.1), value: flow.stage)
             }
             .scrollBounceBehavior(.basedOnSize)

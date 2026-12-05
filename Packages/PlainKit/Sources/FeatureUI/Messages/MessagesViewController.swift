@@ -67,6 +67,59 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         navigation.view.backgroundColor = .clear
         view.addSubview(navigation.view)
         navigation.didMove(toParent: self)
+
+        notice.font = MessagesDesign.font(.footnote, weight: .medium)
+        notice.adjustsFontForContentSizeCategory = true
+        notice.textColor = Palette.messageOwnText
+        notice.backgroundColor = Palette.messageOwnBubble
+        notice.textAlignment = .center
+        notice.numberOfLines = 0
+        notice.layer.cornerRadius = 14
+        notice.layer.cornerCurve = .continuous
+        notice.clipsToBounds = true
+        notice.alpha = 0
+        notice.accessibilityIdentifier = "messages.notice"
+        notice.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(notice)
+        NSLayoutConstraint.activate([
+            notice.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            notice.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: Spacing.xl),
+            notice.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -76),
+        ])
+        // An action that did not happen is said once, on whichever screen shows.
+        MessagesObservation.track(self) { [weak self] in
+            guard let self, let failure = self.model.failure, self.isShown else { return }
+            self.model.clearFailure()
+            self.say(failure == .tooLate ? MessagesWording.tooLate : (failure == .offline ? MessagesWording.offline : MessagesWording.couldNot))
+            Haptic.failed.play(in: self.view)
+        }
+    }
+
+    private let notice = NoticeLabel()
+    private var noticeToken = 0
+
+    /// One quiet line near the bottom for a moment.
+    func say(_ text: String) {
+        noticeToken += 1
+        let token = noticeToken
+        notice.text = text
+        view.bringSubviewToFront(notice)
+        UIAccessibility.post(notification: .announcement, argument: text)
+        Motion.animate(Motion.quick) { self.notice.alpha = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, token == self.noticeToken else { return }
+            Motion.animate(Motion.quick) { self.notice.alpha = 0 }
+        }
+    }
+
+    /// Whether Messages is on screen. The shell sets it when it hides Messages under a page or a
+    /// post's tab without removing it: a hidden conversation must not read what arrives.
+    public var isShown = true {
+        didSet {
+            for case let controller as ConversationViewController in navigation.viewControllers {
+                controller.isSurfaceShown = isShown
+            }
+        }
     }
 
     public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -92,6 +145,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         guard model.summary(id) != nil else { return }
         if conversation?.conversationID == id { return }
         let controller = ConversationViewController(conversation: id, model: model, host: self)
+        controller.isSurfaceShown = isShown
         navigation.setViewControllers([list, controller], animated: animated && !Motion.prefersCrossfade)
     }
 
@@ -168,6 +222,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     func conversationShowInfo(_ conversation: ConversationViewController) { showInfo() }
 
+    func conversation(_ conversation: ConversationViewController, say text: String) { say(text) }
+
     func conversationDidDeliverSend(_ conversation: ConversationViewController) { onSendDelivered?() }
 
     func conversationGoBack(_ conversation: ConversationViewController) {
@@ -187,6 +243,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         }
         if conversation?.conversationID != id {
             let controller = ConversationViewController(conversation: id, model: model, host: self)
+            controller.isSurfaceShown = isShown
             navigation.setViewControllers([list, controller], animated: false)
         }
         guard let conversation else { return false }
@@ -224,5 +281,12 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     public var postHost: UIView { conversation?.collectionView ?? view }
     public var postCardWidth: CGFloat { conversation?.postCardWidth ?? view.bounds.width }
+}
+/// The notice's capsule: text with room around it.
+private final class NoticeLabel: UILabel {
+    override var intrinsicContentSize: CGSize {
+        let size = super.intrinsicContentSize
+        return CGSize(width: size.width + 28, height: size.height + 14)
+    }
 }
 #endif

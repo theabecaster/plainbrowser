@@ -56,6 +56,10 @@ public enum MessagesEntry {
         return arguments[index + 1]
     }
 
+    /// The post tabs' ways back, by tab: one store for every window (a tab's id is its own).
+    static var openers: [UUID: MessagesOpener] = [:]
+    static var hasLoadedOpeners = false
+
     /// One model per process, shared by every window.
     static let model: (any MessagesUIModel)? = {
         if let scenario = designScenario { return MessagesFixtureModel(scenario) }
@@ -69,9 +73,6 @@ final class MessagesShellState {
     /// The full-screen surface (phones), made the first time Messages opens.
     var surface: MessagesViewController?
     var isSurfaceShown = false
-    /// The post tabs' way back, by tab.
-    var openers: [UUID: MessagesOpener] = [:]
-    var hasLoadedOpeners = false
     /// The card-to-tab zoom running now.
     var zoom: TabGalleryTransition?
     var zoomSource: MessagesZoomSource?
@@ -171,6 +172,7 @@ extension BrowserViewController {
             return Signposts.signposter.endInterval(Signposts.messagesOpen, interval)
         }
         state.isSurfaceShown = true
+        surface.isShown = true
         view.bringSubviewToFront(surface.view)
         surface.view.isHidden = false
         surface.view.frame = view.bounds
@@ -198,6 +200,7 @@ extension BrowserViewController {
         guard let surface = state.surface, state.isSurfaceShown, state.zoom == nil else { return }
         Signposts.signposter.emitEvent(Signposts.messagesClose)
         state.isSurfaceShown = false
+        surface.isShown = false
         surface.view.endEditing(true)
         let finish = { [weak self] in
             guard let self, !self.messagesUI.isSurfaceShown else { return }
@@ -304,7 +307,7 @@ extension BrowserViewController {
         let tab = session.tabs.newTab(url: url)
         show(tab)
         if tab.url == nil { tab.load(url) }
-        state.openers[tab.id] = MessagesOpener(conversation: post.conversation, message: post.message)
+        MessagesEntry.openers[tab.id] = MessagesOpener(conversation: post.conversation, message: post.message)
         saveMessagesOpeners()
         // `show` put the page on top: the conversation is still the screen until the zoom covers it.
         view.bringSubviewToFront(controller.view)
@@ -344,6 +347,7 @@ extension BrowserViewController {
         case .page:
             // The tab is the screen; Messages waits under it, at the card.
             state.isSurfaceShown = false
+            surface.isShown = false
             surface.view.isHidden = true
             if let tab, tab === currentTab {
                 holdMessagesPostPicture(
@@ -354,13 +358,14 @@ extension BrowserViewController {
             // Turned back to the card mid-way: the tab goes.
             if isShowingGallery {
                 state.isSurfaceShown = false
+                surface.isShown = false
                 surface.view.isHidden = true
             } else {
                 view.bringSubviewToFront(surface.view)
             }
             setChromeHiddenForGallery(false, animated: false)
             if let tab {
-                state.openers[tab.id] = nil
+                MessagesEntry.openers[tab.id] = nil
                 saveMessagesOpeners()
                 if session.tabs.existingTab(tab.id) != nil { closeTab(tab, offer: .undoOnly) }
             }
@@ -413,7 +418,7 @@ extension BrowserViewController {
 
     /// A post tab on its first page goes back to its conversation.
     func messagesReturnsToConversation(_ tab: Tab) -> Bool {
-        messagesUI.openers[tab.id] != nil
+        MessagesEntry.openers[tab.id] != nil
     }
 
     /// Back on a post tab's first page: the page zooms back into its card, or fades when the
@@ -422,10 +427,15 @@ extension BrowserViewController {
         let state = messagesUI
         guard state.zoom == nil, !isShowingGallery, presentedViewController == nil, tab === currentTab else { return }
         guard let transition = messagesBeginBack(tab) else {
-            // No zoom (the pane shows Messages, or the page could not be pictured): Back still goes.
-            state.openers[tab.id] = nil
+            // No zoom (Messages is beside the page now, or the page could not be pictured): Back
+            // still goes, to the conversation the post came from.
+            let opener = MessagesEntry.openers[tab.id]
+            MessagesEntry.openers[tab.id] = nil
             saveMessagesOpeners()
             closeTab(tab, offer: .undoOnly)
+            if let opener {
+                showMessages(opening: messagesModel?.summary(opener.conversation) == nil ? nil : opener.conversation)
+            }
             return
         }
         transition.run()
@@ -436,7 +446,7 @@ extension BrowserViewController {
     /// the button runs it, the edge swipe drives it). Nil when it cannot run now.
     func messagesBeginBack(_ tab: Tab) -> TabGalleryTransition? {
         let state = messagesUI
-        guard let opener = state.openers[tab.id], state.zoom == nil, !isShowingGallery, presentedViewController == nil,
+        guard let opener = MessagesEntry.openers[tab.id], state.zoom == nil, !isShowingGallery, presentedViewController == nil,
               tab === currentTab, view.window != nil, !currentRules().messagesInSidePane,
               let snapshot = webContainer.snapshotView(afterScreenUpdates: false) else { return nil }
         let interval = Signposts.signposter.beginInterval(Signposts.messagesBackToConversation)
@@ -456,6 +466,8 @@ extension BrowserViewController {
         surface.view.isHidden = false
         surface.view.alpha = 1
         surface.view.transform = .identity
+        // Under the page until the zoom lands: not on screen yet for what it reads.
+        surface.isShown = false
         view.insertSubview(surface.view, belowSubview: chromeGlass)
         surface.view.frame = view.bounds
         // The card on screen (the conversation reopens at it): zoom. Gone: the page fades.
@@ -498,16 +510,18 @@ extension BrowserViewController {
             guard !isShowingGallery else {
                 surface.view.isHidden = true
                 state.isSurfaceShown = false
+                surface.isShown = false
                 setChromeHiddenForGallery(false, animated: false)
                 return
             }
             // In the card: Messages is the screen now, and the tab goes, unless it changed
             // meanwhile (navigated, Reader, another tab on screen): then it stays, under it.
             state.isSurfaceShown = true
+            surface.isShown = true
             view.bringSubviewToFront(surface.view)
             setChromeHiddenForGallery(false, animated: false)
             if let tab, session.tabs.existingTab(tab.id) != nil, messagesMayCloseForBack(tab) {
-                state.openers[tab.id] = nil
+                MessagesEntry.openers[tab.id] = nil
                 saveMessagesOpeners()
                 dropLaunchCover(animated: false)
                 closeTab(tab, offer: .undoOnly)
@@ -516,6 +530,7 @@ extension BrowserViewController {
             // Back on the page (the swipe let go short): Messages leaves and the bar returns.
             surface.view.isHidden = true
             state.isSurfaceShown = false
+            surface.isShown = false
             setChromeHiddenForGallery(false, animated: true)
         }
     }
@@ -551,27 +566,38 @@ extension BrowserViewController {
 
     private static let openersKey = "messages.postOpeners"
 
+    /// Written off the main thread: the encoding is not the main thread's work.
     private func saveMessagesOpeners() {
-        let openers = messagesUI.openers
-        let pairs = Dictionary(uniqueKeysWithValues: openers.map { ($0.key.uuidString, $0.value) })
-        guard let data = try? JSONEncoder().encode(pairs) else { return }
-        TestIsolation.defaults.set(data, forKey: Self.openersKey)
+        let openers = MessagesEntry.openers
+        let key = Self.openersKey
+        Task.detached(priority: .utility) {
+            let pairs = Dictionary(uniqueKeysWithValues: openers.map { ($0.key.uuidString, $0.value) })
+            guard let data = try? JSONEncoder().encode(pairs) else { return }
+            TestIsolation.defaults.set(data, forKey: key)
+        }
     }
 
+    /// Read once per launch, off the main thread, for every window.
     private func loadMessagesOpeners() {
-        let state = messagesUI
-        guard !state.hasLoadedOpeners else { return }
-        state.hasLoadedOpeners = true
-        guard let data = TestIsolation.defaults.data(forKey: Self.openersKey),
-              let pairs = try? JSONDecoder().decode([String: MessagesOpener].self, from: data) else { return }
-        for (key, opener) in pairs {
-            // Openers of tabs that are gone are dropped.
-            guard let id = UUID(uuidString: key), session.tabs.existingTab(id) != nil else { continue }
-            state.openers[id] = opener
+        guard !MessagesEntry.hasLoadedOpeners else { return }
+        MessagesEntry.hasLoadedOpeners = true
+        let key = Self.openersKey
+        Task { [weak self] in
+            let stored = await Task.detached(priority: .userInitiated) { () -> [UUID: MessagesOpener] in
+                guard let data = TestIsolation.defaults.data(forKey: key),
+                      let pairs = try? JSONDecoder().decode([String: MessagesOpener].self, from: data) else { return [:] }
+                var openers: [UUID: MessagesOpener] = [:]
+                // A long-lived store never grows without bound: closed tabs' entries are few and
+                // small, and past this many the store starts over.
+                guard pairs.count <= 200 else { return [:] }
+                for (key, opener) in pairs { if let id = UUID(uuidString: key) { openers[id] = opener } }
+                return openers
+            }.value
+            // What this launch already recorded wins.
+            MessagesEntry.openers.merge(stored) { current, _ in current }
+            // A restored post tab's Back now goes to its conversation.
+            self?.updateButtons()
         }
-        if state.openers.count != pairs.count { saveMessagesOpeners() }
-        // A restored post tab's Back now goes to its conversation.
-        updateButtons()
     }
 
     // MARK: The page sheet
@@ -698,12 +724,14 @@ final class SidePaneMessages: UIViewController, SidePaneContent {
 
     func sectionDidShow() {
         Signposts.signposter.emitEvent(Signposts.messagesOpen, "pane")
+        messages?.isShown = true
     }
 
     func pageDidChange() {}
 
     func paneWillHide() {
         view.endEditing(true)
+        messages?.isShown = false
     }
 
     func focus() {

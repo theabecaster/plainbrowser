@@ -14,6 +14,8 @@ protocol ConversationHost: AnyObject {
     func conversation(_ conversation: ConversationViewController, openLink url: URL)
     func conversationShowInfo(_ conversation: ConversationViewController)
     func conversationGoBack(_ conversation: ConversationViewController)
+    /// One quiet line for a moment (a quote whose original is gone).
+    func conversation(_ conversation: ConversationViewController, say text: String)
     /// A message the user sent from this screen has left, with the conversation still on screen.
     func conversationDidDeliverSend(_ conversation: ConversationViewController)
 }
@@ -35,7 +37,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private(set) lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
     let composer = ChatComposerView()
     private let jumpButton = JumpToLatestButton()
-    private let notice = UILabel()
     private let pictures = ChatPictures()
 
     private var rows: [ChatRowLayout] = []
@@ -57,7 +58,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var isVisible = false
     /// The card picture the zoom has taken the place of.
     private var hiddenPicture: UUID?
-    private var noticeToken = 0
     /// Messages sent from this screen that have not left yet.
     private var sendsInFlight: Set<UUID> = []
 
@@ -124,15 +124,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         jumpButton.addAction(UIAction { [weak self] _ in self?.jumpToLatest() }, for: .touchUpInside)
         jumpButton.alpha = 0
 
-        notice.font = MessagesDesign.font(.footnote)
-        notice.adjustsFontForContentSizeCategory = true
-        notice.textColor = Palette.inkSecondary
-        notice.textAlignment = .center
-        notice.numberOfLines = 0
-        notice.alpha = 0
-        notice.accessibilityIdentifier = "chat.notice"
-
-        for subview in [collectionView, composer, header, jumpButton, notice] {
+        for subview in [collectionView, composer, header, jumpButton] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
@@ -149,9 +141,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             composer.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             jumpButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -Spacing.m),
             jumpButton.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -Spacing.m),
-            notice.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: Spacing.xl),
-            notice.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -Spacing.xl),
-            notice.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -Spacing.s),
         ])
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
@@ -171,15 +160,35 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        isVisible = true
-        model.setVisible(true, conversation: conversationID)
+        isInNavigation = true
+        updateVisibility()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        isVisible = false
-        model.setVisible(false, conversation: conversationID)
+        isInNavigation = false
+        updateVisibility()
         saveDraftNow()
+    }
+
+    /// Whether Messages itself is on screen: the shell hides it under a post's tab or a page
+    /// without taking it out of the view tree.
+    var isSurfaceShown = true {
+        didSet {
+            guard isSurfaceShown != oldValue else { return }
+            updateVisibility()
+            if !isSurfaceShown { saveDraftNow() }
+        }
+    }
+
+    private var isInNavigation = false
+
+    /// The model reads what arrives at once only while the conversation really shows.
+    private func updateVisibility() {
+        let visible = isInNavigation && isSurfaceShown
+        guard visible != isVisible else { return }
+        isVisible = visible
+        model.setVisible(visible, conversation: conversationID)
     }
 
     override func viewDidLayoutSubviews() {
@@ -211,11 +220,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         titleButton.show(summary)
         let messages = model.messages(in: conversationID)
-        if let failure = model.failure {
-            model.clearFailure()
-            say(failure == .tooLate ? MessagesWording.tooLate : (failure == .offline ? MessagesWording.offline : MessagesWording.couldNot))
-            Haptic.failed.play(in: view)
-        }
         if !sendsInFlight.isEmpty {
             let left = messages.filter { sendsInFlight.contains($0.id) && [.sent, .delivered, .read].contains($0.delivery) }
             if !left.isEmpty {
@@ -265,8 +269,21 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let oldIDs = old.map(\.id)
         let newIDs = new.map(\.id)
         let wasAtEnd = isNearEnd
-        let oldHeight = layout.contentHeight
-        let oldOffset = collectionView.contentOffset.y
+        // The first row on screen and how far its top is above the view's: what the eye is on
+        // stays put whatever changes above it.
+        var anchor: (id: ChatTimeline.RowID, offset: CGFloat)?
+        if hasShownFirstRows, !wasAtEnd {
+            let top = collectionView.contentOffset.y
+            if let index = old.indices.first(where: { (layout.frame(at: $0)?.maxY ?? 0) > top }), let frame = layout.frame(at: index) {
+                anchor = (old[index].id, top - frame.minY)
+            }
+        }
+        /// Puts the anchored row back where it was.
+        func restoreAnchor() {
+            guard let anchor, let index = new.firstIndex(where: { $0.id == anchor.id }), let frame = layout.frame(at: index) else { return }
+            let limit = max(0, layout.contentHeight - collectionView.bounds.height)
+            collectionView.contentOffset.y = min(limit, max(0, frame.minY + anchor.offset))
+        }
         rows = new
         indexByMessage = [:]
         for (index, row) in new.enumerated() where row.id.part == .message { indexByMessage[row.id.message] = index }
@@ -285,8 +302,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
         } else if newIDs == oldIDs {
             layout.setHeights(heights, width: width)
+            collectionView.layoutIfNeeded()
+            if wasAtEnd { scrollToEnd(animated: false) } else { restoreAnchor() }
             reconfigureVisible()
-            if wasAtEnd { scrollToEnd(animated: false) }
         } else if newIDs.count > oldIDs.count, Array(newIDs.prefix(oldIDs.count)) == oldIDs {
             // Appended: new messages at the end.
             let added = (oldIDs.count..<newIDs.count).map { IndexPath(item: $0, section: 0) }
@@ -312,13 +330,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             layout.setHeights(heights, width: width)
             collectionView.reloadData()
             collectionView.layoutIfNeeded()
-            if wasAtEnd {
-                scrollToEnd(animated: false)
-            } else if newIDs.count > oldIDs.count, Array(newIDs.suffix(oldIDs.count)) == oldIDs
-                        || (oldIDs.last == newIDs.last && layout.contentHeight > oldHeight) {
-                // Older messages came in above: the same message stays under the finger.
-                collectionView.contentOffset.y = oldOffset + (layout.contentHeight - oldHeight)
-            }
+            // Older messages came in above, or one went away: the same message stays under the eye.
+            if wasAtEnd { scrollToEnd(animated: false) } else { restoreAnchor() }
         }
         if let hiddenPicture { setPostPictureHidden(hiddenPicture) }
         updateEdges()
@@ -425,10 +438,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let editingMessage {
             Signposts.signposter.emitEvent(Signposts.messagesEdit)
             if text != editingMessage.text { model.edit(editingMessage.id, text: text, in: conversationID) }
-            cancelContext()
+            // The field empties, then the draft that waited behind the edit comes back.
             composer.reset()
+            cancelContext()
             return
         }
+        // A draft save still waiting would write the sent text back.
+        draftTask?.cancel()
+        draftTask = nil
         sendInterval = Signposts.signposter.beginInterval(Signposts.messagesSend)
         // A link that became a card goes as the card alone when the text is only the link.
         var body = text
@@ -474,8 +491,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func startEdit(_ message: ChatMessage) {
         replyingTo = nil
-        editingMessage = message
+        // The draft is kept before the edit takes the field.
         saveDraftNow()
+        editingMessage = message
         composer.showEditing(message.text)
         composer.text = message.text
         composer.textView.becomeFirstResponder()
@@ -507,19 +525,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func retry(_ message: ChatMessage) {
         Signposts.signposter.emitEvent(Signposts.messagesRetry)
         model.retry(message.id, in: conversationID)
-    }
-
-    /// One quiet line over the composer for a moment (an action that did not happen).
-    private func say(_ text: String) {
-        noticeToken += 1
-        let token = noticeToken
-        notice.text = text
-        UIAccessibility.post(notification: .announcement, argument: text)
-        Motion.animate(Motion.quick) { self.notice.alpha = 1 }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-            guard let self, token == self.noticeToken else { return }
-            Motion.animate(Motion.quick) { self.notice.alpha = 0 }
-        }
     }
 
     private func menu(for message: ChatMessage) -> UIMenu {
@@ -655,7 +660,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if indexByMessage[quote.messageID] != nil {
                 scroll(to: quote.messageID, flash: true)
             } else {
-                say(MessagesWording.originalGone)
+                host?.conversation(self, say: MessagesWording.originalGone)
             }
         case .footer:
             if message.delivery == .failed { retry(message) }

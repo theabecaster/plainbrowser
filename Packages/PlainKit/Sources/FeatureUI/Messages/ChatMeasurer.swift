@@ -241,7 +241,7 @@ nonisolated enum ChatMeasurer {
 
         let isWaiting = message.kind == .waiting
         let text = isWaiting ? MessagesWording.waitingForMessage : message.text
-        if !text.isEmpty {
+        if !text.isEmpty || message.quote != nil {
             if layout.card != nil { y += 3 }
             let emojiOnly = !isWaiting && message.quote == nil && ChatMetrics.isEmojiOnly(text)
             layout.isEmojiOnly = emojiOnly
@@ -256,9 +256,10 @@ nonisolated enum ChatMeasurer {
                     attributed.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: link.range)
                 }
             }
-            layout.attributedText = attributed
+            if !text.isEmpty { layout.attributedText = attributed }
             let maxText = maxBubble - insets.left - insets.right
-            var textSize = size(of: attributed, width: maxText)
+            // A reply that is only a card: the bubble holds the quote alone.
+            var textSize = text.isEmpty ? .zero : size(of: attributed, width: maxText)
             if emojiOnly {
                 layout.text = place(textSize, at: y)
                 y += textSize.height
@@ -281,7 +282,7 @@ nonisolated enum ChatMeasurer {
                     layout.quoteAuthor = CGRect(x: 10, y: 0, width: quoteWidth - 10, height: authorHeight)
                     layout.quoteText = CGRect(x: 10, y: authorHeight + 1, width: quoteWidth - 10, height: bodyHeight)
                     layout.quote = CGRect(x: insets.left, y: top, width: quoteWidth, height: authorHeight + 1 + bodyHeight)
-                    top += authorHeight + 1 + bodyHeight + 6
+                    top += authorHeight + 1 + bodyHeight + (text.isEmpty ? 0 : 6)
                 }
                 // A bubble is never narrower than it is tall at one line: a pill, not a dot.
                 let minWidth = ceil(fonts.body.lineHeight) + insets.top + insets.bottom - insets.left - insets.right
@@ -290,7 +291,9 @@ nonisolated enum ChatMeasurer {
                 let bubbleSize = CGSize(width: contentWidth + insets.left + insets.right, height: top + textSize.height + insets.bottom)
                 let frame = place(bubbleSize, at: y)
                 layout.bubble = frame
-                layout.text = CGRect(x: frame.minX + insets.left, y: frame.minY + top, width: contentWidth, height: textSize.height)
+                if !text.isEmpty {
+                    layout.text = CGRect(x: frame.minX + insets.left, y: frame.minY + top, width: contentWidth, height: textSize.height)
+                }
                 if var quote = layout.quote {
                     quote.origin.x += frame.minX
                     quote.origin.y += frame.minY

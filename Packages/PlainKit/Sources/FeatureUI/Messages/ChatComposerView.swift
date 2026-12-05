@@ -234,10 +234,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         guard !isEditingMessage, cardProvider != nil else { return }
         let url = ChatMeasurer.links(in: text).first?.url
         guard url != cardURL else { return }
-        guard let url, !dismissed.contains(url) else {
-            if cardURL != nil, url == nil { clearCard() }
-            return
-        }
+        // The link changed or went: the old card goes now, so a quick Send never carries it.
+        if cardURL != nil { clearCard() }
+        guard let url, !dismissed.contains(url) else { return }
         settleTask = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.messagesLinkSettle)
             guard !Task.isCancelled, let self else { return }

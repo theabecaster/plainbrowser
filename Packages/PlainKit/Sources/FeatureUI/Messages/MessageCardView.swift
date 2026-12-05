@@ -35,6 +35,20 @@ final class ChatPictures {
 
     func cached(_ id: UUID) -> UIImage? { cache.object(forKey: id as NSUUID) }
 
+    private let thumbs = NSCache<NSUUID, UIImage>()
+
+    /// The blurred stand-in, decoded off the main thread too (a few KB, once per message).
+    func loadThumb(_ message: ChatMessage, then done: @escaping (UIImage?) -> Void) {
+        let id = message.id
+        if let image = thumbs.object(forKey: id as NSUUID) { return done(image) }
+        guard let data = message.cardThumb else { return done(nil) }
+        Task { [weak self] in
+            let image = await Task.detached(priority: .userInitiated) { Self.decodeSmall(data) }.value
+            if let image { self?.thumbs.setObject(image, forKey: id as NSUUID) }
+            done(image)
+        }
+    }
+
     /// Decodes `message`'s picture (once, however many cells ask) and hands it over on the main
     /// thread. Nil when there is none or it is no image.
     func load(_ message: ChatMessage, then done: @escaping (UIImage?) -> Void) {

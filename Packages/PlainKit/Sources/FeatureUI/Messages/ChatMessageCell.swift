@@ -299,7 +299,12 @@ final class ChatMessageCell: UICollectionViewCell {
         }
         // The same message again (a reconfigure): what shows stays until the decode answers.
         if picturedMessage != id {
-            cardView.setPicture(message.cardThumb.flatMap { ChatPictures.decodeSmall($0) }, fades: false)
+            cardView.setPicture(nil, fades: false)
+            pictures.loadThumb(message) { [weak self] thumb in
+                // Only while the picture itself has not landed.
+                guard let self, self.picturedMessage == id, let thumb, pictures.cached(id) == nil else { return }
+                self.cardView.setPicture(thumb, fades: false)
+            }
         }
         picturedMessage = id
         guard ChatPictures.Source(message) != nil else { return }

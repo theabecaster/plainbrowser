@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"plainbrowser.com/server/internal/apns"
 	"plainbrowser.com/server/internal/apple"
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/bucket"
@@ -44,6 +45,9 @@ type Deps struct {
 	// Bucket is the object store. Nil: an in-memory one, for local runs
 	// only; Start refuses that in prod.
 	Bucket bucket.Store
+	// Push sends notifications. Nil: the real APNs client when the key is
+	// configured, else none (the jobs wait). Tests pass a fake.
+	Push apns.Sender
 	// ManualJobs stops the scheduler from running jobs on its own; tests
 	// run them by name.
 	ManualJobs bool
@@ -127,6 +131,7 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	a.Health.Register(a.Jobs.HealthCheck(deps.Clock.Now()))
 	a.Health.Register(health.ErrorsCheck(a.Stats, deps.Clock.Now))
 	a.Health.Register(a.Devs.ObjectsCheck())
+	a.Health.Register(a.Devs.PushCheck())
 	if !deps.ManualJobs {
 		// Not in tests: they set the fake bucket's failure hooks while the
 		// health loop would be reading them.
@@ -157,6 +162,14 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	a.api.Store(&h)
 	a.Health.APIOpen()
 
+	if !deps.ManualJobs {
+		// The push worker; tests send by hand.
+		a.bg.Add(1)
+		go func() {
+			defer a.bg.Done()
+			a.Devs.RunPush(bgCtx)
+		}()
+	}
 	go func() {
 		defer a.bg.Done()
 		a.Health.Run(bgCtx)
@@ -358,7 +371,19 @@ func (a *App) buildAuth() error {
 		WakeRevocations: func() { a.Jobs.Wake("apple_revocations") },
 		WakeDeletes:     func() { a.Jobs.Wake("finish_deletes") },
 	}
-	a.Devs = &devices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, Shutdown: a.streamCtx, Bucket: deps.Bucket}
+	if deps.Push == nil && cfg.APNs.KeyPEM != "" {
+		key, err := apple.ParseP8([]byte(cfg.APNs.KeyPEM))
+		if err != nil {
+			return err
+		}
+		client, err := apns.New(apns.Config{TeamID: cfg.APNs.TeamID, KeyID: cfg.APNs.KeyID, Key: key, Now: deps.Clock.Now})
+		if err != nil {
+			return err
+		}
+		deps.Push = client
+	}
+	a.Devs = &devices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, Shutdown: a.streamCtx,
+		Bucket: deps.Bucket, Push: deps.Push, PushTopic: cfg.APNs.Topic}
 	// The hub's listening connection is its own, never one of the pool's.
 	a.Devs.Hub = devices.NewHub(func(ctx context.Context) (*pgx.Conn, error) {
 		return pgx.ConnectConfig(ctx, a.Pool.Config().ConnConfig.Copy())
@@ -386,7 +411,12 @@ func (a *App) buildAuth() error {
 		}
 		return a.Devs.ExpireDedup(ctx)
 	}})
-	a.Jobs.Add(jobs.Job{Name: "expire_push", Interval: time.Hour, Run: a.Devs.ExpireVisible})
+	a.Jobs.Add(jobs.Job{Name: "expire_push", Interval: time.Hour, Run: func(ctx context.Context) error {
+		if err := a.Devs.ExpirePush(ctx); err != nil {
+			return err
+		}
+		return a.Devs.ExpireVisible(ctx)
+	}})
 	a.Jobs.Add(jobs.Job{Name: "expire_limits", Interval: time.Hour, Run: func(ctx context.Context) error {
 		if err := a.Devs.ExpireTyping(ctx); err != nil {
 			return err

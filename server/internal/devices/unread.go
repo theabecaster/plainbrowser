@@ -235,9 +235,3 @@ func (s *Service) ExpireVisible(ctx context.Context) error {
 	_, err := s.Pool.Exec(ctx, `DELETE FROM visible WHERE expires_at < $1`, s.now())
 	return err
 }
-
-// pushRead tells the account's other devices' push rows that the read
-// position moved. The push milestone fills it in.
-func (s *Service) pushRead(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *conversation, read int64, now time.Time) error {
-	return nil
-}

@@ -442,7 +442,3 @@ func (s *Service) HandleBlocks(w http.ResponseWriter, r *http.Request) error {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"accounts": list})
 	return nil
 }
-
-// dropPushBetween deletes pending pushes between two accounts. The push
-// milestone fills it in.
-func (s *Service) dropPushBetween(ctx context.Context, tx pgx.Tx, a, b ids.ID) error { return nil }

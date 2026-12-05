@@ -21,6 +21,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"plainbrowser.com/server/internal/apns/apnstest"
 	"plainbrowser.com/server/internal/app"
 	"plainbrowser.com/server/internal/apple"
 	"plainbrowser.com/server/internal/apple/appletest"
@@ -107,6 +108,8 @@ type env struct {
 	signer *appletest.Signer
 	apple  *appletest.API
 	bucket *bucket.Memory
+	push   *apnstest.Fake
+	pushN  int // pushes a test has already looked at
 	hooks  *hooks
 	logs   *syncBuffer
 	base   string
@@ -128,11 +131,13 @@ func newEnvWith(t *testing.T, realDevices bool) *env {
 	e := &env{t: t, clock: clock.NewFake(t0), signer: appletest.NewSigner("kid1"), hooks: &hooks{}, logs: &syncBuffer{}}
 	e.apple = appletest.NewAPI(e.signer)
 	e.bucket = bucket.NewMemory(e.clock.Now)
+	e.push = apnstest.New(e.clock.Now)
 	cfg := config.Config{Env: "prod", Addr: "127.0.0.1:0", DatabaseURL: testpg.URL(t), DBMaxConns: 16,
 		RateKey: bytes.Repeat([]byte{1}, 32), TombstoneKey: tombstoneKey, AppleAudiences: []string{prodAud},
-		TrustProxyHeader: true, PasskeyRPID: prodRP, PasskeyOrigin: prodOrigin, LogLevel: "info", ShutdownGrace: 5 * time.Second}
+		TrustProxyHeader: true, PasskeyRPID: prodRP, PasskeyOrigin: prodOrigin, LogLevel: "info", ShutdownGrace: 5 * time.Second,
+		APNs: config.APNs{Topic: prodAud}}
 	deps := app.Deps{Log: slog.New(slog.NewJSONHandler(e.logs, nil)), Clock: e.clock,
-		AppleKeys: e.signer, Apple: e.apple, Bucket: e.bucket, ManualJobs: true}
+		AppleKeys: e.signer, Apple: e.apple, Bucket: e.bucket, Push: e.push, ManualJobs: true}
 	if !realDevices {
 		deps.Hooks = e.hooks
 	}

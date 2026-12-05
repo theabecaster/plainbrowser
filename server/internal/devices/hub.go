@@ -26,6 +26,8 @@ const (
 	chanStream    = "stream"
 	chanRevoked   = "session_revoked"
 	chanEphemeral = "ephemeral"
+	// chanPush wakes the push worker: a job is due.
+	chanPush = "push"
 	// notifyMax is Postgres's payload limit, with room to spare.
 	notifyMax = 7900
 	// streamBuffer is each stream's event buffer (wire §6 server rule 2).
@@ -76,12 +78,14 @@ type Hub struct {
 	// ready is closed once the first LISTEN has succeeded (tests wait on it).
 	ready     chan struct{}
 	readyOnce sync.Once
+	// pushWake wakes the push worker; one slot, never blocking.
+	pushWake chan struct{}
 }
 
 // NewHub returns a hub that is not listening yet; Run starts it.
 func NewHub(connect func(ctx context.Context) (*pgx.Conn, error), log *slog.Logger) *Hub {
 	return &Hub{Connect: connect, Log: log, byDevice: map[ids.ID]map[*stream]struct{}{},
-		bySession: map[ids.ID]map[*stream]struct{}{}, ready: make(chan struct{})}
+		bySession: map[ids.ID]map[*stream]struct{}{}, ready: make(chan struct{}), pushWake: make(chan struct{}, 1)}
 }
 
 // Ready is closed after the first successful LISTEN.
@@ -150,6 +154,13 @@ func (h *Hub) wakeAll() {
 
 // dispatch handles one notification. It never blocks.
 func (h *Hub) dispatch(channel, payload string) {
+	if channel == chanPush {
+		select {
+		case h.pushWake <- struct{}{}:
+		default:
+		}
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	switch channel {
@@ -233,7 +244,7 @@ func (h *Hub) listen(ctx context.Context) {
 		_ = conn.Close(cctx)
 		cancel()
 	}()
-	for _, c := range []string{chanQueue, chanStream, chanRevoked, chanEphemeral} {
+	for _, c := range []string{chanQueue, chanStream, chanRevoked, chanEphemeral, chanPush} {
 		if _, err := conn.Exec(ctx, "LISTEN "+c); err != nil {
 			return
 		}

@@ -483,6 +483,7 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 		return fail(err)
 	}
 	classNames, notifyNames := names(protocol.ClassNames), names(protocol.NotifyNames)
+	var pushes []pushTarget
 	for _, e := range b.Envelopes {
 		if plan.blocked[owner[e.Device]] {
 			continue // content stops both ways between blocked accounts
@@ -495,9 +496,17 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 		row := Row{Kind: "envelope", At: now, Conversation: &conv, Seq: &seq, Sender: &sender, Body: map[string]any{
 			"sender_device": device, "client_id": b.ClientID, "class": classNames[e.Class], "notify": notifyNames[notify],
 			"retract_seq": b.retract, "prekey_id": B64(e.Prekey[:]), "enc": B64(e.Enc[:]), "ct": B64(e.CT)}}
-		if err := s.Enqueue(ctx, tx, []ids.ID{e.Device}, row); err != nil {
+		numbers, err := s.enqueue(ctx, tx, []ids.ID{e.Device}, row)
+		if err != nil {
 			return fail(err)
 		}
+		if q, queued := numbers[e.Device]; queued && owner[e.Device] != sender {
+			pushes = append(pushes, pushTarget{device: e.Device, account: owner[e.Device], notify: notify, q: q})
+		}
+	}
+	// One notification job per recipient row whose precedence allows a push.
+	if err := s.pushForBundle(ctx, tx, c, b, plan, sender, seq, pushes, now); err != nil {
+		return fail(err)
 	}
 	return seq, now, false, nil
 }

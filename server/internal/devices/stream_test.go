@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -205,4 +206,57 @@ func FuzzParseBundle(f *testing.F) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// Wire §13: the ref of protocol vector push_ref, and the push fixtures
+// decode into the server's payload and encode again to the same members.
+func TestPushRefAndFixtures(t *testing.T) {
+	raw, err := os.ReadFile("../../../docs/messages-fixtures/protocol-vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		PushRef struct {
+			Conversation string `json:"conversation_id"`
+			Secret       string `json:"push_secret"`
+			Ref          string `json:"ref_base64url"`
+		} `json:"push_ref"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	secret, _ := hex.DecodeString(v.PushRef.Secret)
+	convBytes, _ := hex.DecodeString(v.PushRef.Conversation)
+	var conv ids.ID
+	copy(conv[:], convBytes)
+	if got := PushRef(secret, conv); got != v.PushRef.Ref || len(secret) != 32 || len(convBytes) != 16 {
+		t.Fatalf("push ref %s, want %s", got, v.PushRef.Ref)
+	}
+	for _, name := range []string{"push-message", "push-fetch-hint", "push-mention", "push-clear", "push-unsend"} {
+		raw, err := os.ReadFile("../../../docs/messages-fixtures/" + name + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fixture map[string]any
+		if err := httpx.DecodeJSON(raw, &fixture, "relevance-score"); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for k := range fixture {
+			if k[0] == '_' {
+				delete(fixture, k)
+			}
+		}
+		want, _ := json.Marshal(fixture)
+		var p pushPayload
+		if err := json.Unmarshal(want, &p); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got, _ := json.Marshal(p)
+		var again any
+		_ = json.Unmarshal(got, &again)
+		got, _ = json.Marshal(again)
+		if string(got) != string(want) {
+			t.Fatalf("%s:\n%s\n%s", name, got, want)
+		}
+	}
 }

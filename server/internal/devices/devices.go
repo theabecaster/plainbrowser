@@ -15,11 +15,13 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"plainbrowser.com/server/internal/apns"
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/bucket"
 	"plainbrowser.com/server/internal/clock"
@@ -38,6 +40,11 @@ type Service struct {
 
 	// Hub fans notifications out to the open event streams; Shutdown ends
 	// when the server begins to stop. Stream holds the stream's timings.
+	// Push sends notifications; nil: none are sent and the jobs wait.
+	// PushTopic is the environment's bundle id.
+	Push           apns.Sender
+	PushTopic      string
+	pushAuthFailed atomic.Bool
 	// Bucket is the object store for attachments.
 	Bucket   bucket.Store
 	Hub      *Hub
@@ -501,6 +508,17 @@ func (s *Service) endDevices(ctx context.Context, tx pgx.Tx, devices []ids.ID, c
 	if _, err := tx.Exec(ctx, `DELETE FROM device_queues WHERE device_id = ANY($1)`, sorted); err != nil {
 		return err
 	}
+	// Its pushes, its sound reservations and its read positions go with it.
+	for _, q := range []string{
+		`DELETE FROM push_jobs WHERE device_id = ANY($1)`,
+		`DELETE FROM push_rows WHERE device_id = ANY($1)`,
+		`DELETE FROM device_reads WHERE device_id = ANY($1)`,
+		`DELETE FROM visible WHERE device_id = ANY($1)`,
+	} {
+		if _, err := tx.Exec(ctx, q, sorted); err != nil {
+			return err
+		}
+	}
 	set := `signed_out_at = coalesce(signed_out_at, $2)`
 	if column == "removed_at" {
 		set = `removed_at = $2, in_list = false`
@@ -639,36 +657,47 @@ type Row struct {
 // a queue's numbers become visible in increasing order with no gaps. A
 // device without a queue (signed out or removed) gets nothing.
 func (s *Service) Enqueue(ctx context.Context, tx pgx.Tx, devices []ids.ID, row Row) error {
+	_, err := s.enqueue(ctx, tx, devices, row)
+	return err
+}
+
+// enqueue is Enqueue, returning each device's queue number of the row.
+func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, devices []ids.ID, row Row) (map[ids.ID]int64, error) {
+	numbers := map[ids.ID]int64{}
 	if len(devices) == 0 {
-		return nil
+		return numbers, nil
 	}
 	sorted := append([]ids.ID(nil), devices...)
 	sortIDs(sorted)
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, sorted); err != nil {
-		return err
+		return nil, err
 	}
 	body, err := json.Marshal(row.Body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	rows, err := tx.Query(ctx, `WITH n AS (
 			UPDATE device_queues SET last_q = last_q + 1 WHERE device_id = ANY($1) RETURNING device_id, last_q)
 		INSERT INTO queue_rows (device_id, q, kind, at, conversation_id, seq, sender_account, body)
-		SELECT device_id, last_q, $2, $3, $4, $5, $6, $7::jsonb FROM n RETURNING device_id`,
+		SELECT device_id, last_q, $2, $3, $4, $5, $6, $7::jsonb FROM n RETURNING device_id, q`,
 		sorted, row.Kind, row.At, row.Conversation, row.Seq, row.Sender, string(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	got, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
-	if err != nil {
-		return err
+	var d ids.ID
+	var q int64
+	if _, err := pgx.ForEachRow(rows, []any{&d, &q}, func() error {
+		numbers[d] = q
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	for _, d := range got {
+	for d := range numbers {
 		if _, err := tx.Exec(ctx, `SELECT pg_notify('queue', $1)`, d.String()); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return numbers, nil
 }
 
 // DevicesSignedOut implements auth.Hooks: the wire's "device signed out"
@@ -746,6 +775,7 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		`DELETE FROM account_reads WHERE account_id = $1`,
 		`DELETE FROM unread_items WHERE account_id = $1 OR sender = $1`,
 		`DELETE FROM visible WHERE account_id = $1`,
+		`DELETE FROM push_jobs WHERE account_id = $1 OR sender = $1`,
 		`DELETE FROM blocks WHERE blocker = $1 OR blocked = $1`,
 		`DELETE FROM accepted WHERE a = $1 OR b = $1`,
 		`DELETE FROM request_messages WHERE sender = $1 OR conversation_id IN (

@@ -144,7 +144,15 @@ func (f *Friend) learnHistory(ctx context.Context, account proto.ID) error {
 	if walk.Parsed.Version != 1 || walk.Parsed.AccountID != account {
 		return errors.New("unverified: history does not start at version 1")
 	}
-	f.remember(account, walk.Parsed)
+	seen := []*proto.DeviceList{walk.Parsed}
+	pin := f.st.Pins[account]
+	anchored := pin == nil // first contact: the history is the TOFU
+	match := func() {
+		if pin != nil && bytes.Equal(walk.List.DL, pin.List.DL) && bytes.Equal(walk.List.Sig, pin.List.Sig) {
+			anchored = true
+		}
+	}
+	match()
 	for _, l := range lists[1:] {
 		err := walk.Accept(l)
 		if errors.Is(err, proto.ErrKey) {
@@ -158,7 +166,16 @@ func (f *Friend) learnHistory(ctx context.Context, account proto.ID) error {
 		if err != nil {
 			return err
 		}
-		f.remember(account, walk.Parsed)
+		seen = append(seen, walk.Parsed)
+		match()
+	}
+	// Only a chain that reaches the pinned list may vouch for old devices;
+	// anything else is another chain the server made up.
+	if !anchored {
+		return errors.New("unverified: history does not reach the pinned list")
+	}
+	for _, l := range seen {
+		f.remember(account, l)
 	}
 	return nil
 }

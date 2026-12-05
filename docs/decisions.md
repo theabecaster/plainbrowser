@@ -8379,11 +8379,8 @@ page. What was decided where the spec is silent:
   Add a Friend goes away with the first conversation, so nothing else reached Sign Out and
   Delete Account (Apple 5.1.1(v)). The spec named no place; this is the smallest one, next to
   the list's other account-wide control. The lead or owner may move it.
-- **Delete Account cannot finish for a test sign-in account.** The server asks for a fresh
-  sign-in (auth §5.5) and the dev route grants one only on a new session; the app's
-  `.development` method has no reauth, so it says "Couldn't delete the account." Test accounts
-  are deleted over the API (`POST /v1/auth/dev`, then `POST /v1/account/delete` with that
-  session). Apple and passkey accounts are not affected.
+- **Delete Account for a test sign-in account:** fixed on the server (see "Messages polish
+  after the live walk").
 - **Clear History and Data erases the liked hearts once**, in `FeatureSheets` (the app's hook
   had added a second call).
 - **A notification that launches Plain reaches Messages.** iOS gives a cold launch's response
@@ -8395,3 +8392,44 @@ page. What was decided where the spec is silent:
   link (`/c#`) opens its thread instead of a page. Each window meets Messages once.
 - **The Passport shows over the front window** and opens a conversation there, whichever window
   installed it.
+
+## Messages polish after the live walk (2026-12-05, msg-polish lane)
+
+- **One rule for a person's shown name** (`MessagesCore/ShownName.swift`): the name from their
+  profile, else their handle without Plain's `plain.` namespace (handles starting with `plain` are
+  reserved for Plain's own accounts, auth §6.4 rule 6). Titles, list rows, group labels, avatar
+  initials, notifications and share targets all use it; the group title made from members uses the
+  same rule in SQL (`ShownName.sql`, tested to agree). Explicit handles (`@plain.ana`) still show
+  whole. Rejected: stripping in the views (each would differ).
+- **Delete Account for a test sign-in account works**: on the dev server, an account whose only
+  methods are dev sign-ins deletes without a fresh sign-in (`auth/delete.go`, `devOnly`). The
+  dev route's secret is the proof, and the app has no other method to reauthenticate such an
+  account with. Simpler than the app's dev flow signing in again before deleting (a second
+  session to juggle, and the secret is only in Debug builds). An account with Apple or a passkey,
+  or any account on a server without the dev route, still needs the fresh sign-in.
+- **The test friends' cards are built as the app builds them** (`tools/plain-friends/card.go`):
+  at send time, YouTube and X from their keyless oEmbed, Instagram from its Open Graph read as a
+  logged-out phone; the picture as a JPEG of at most 1,080 px, uploaded as an encrypted
+  `card_image` attachment with its 32 px stand-in, exactly as the engine's `uploadCardImage`.
+  Pinned values (author, title, YouTube's length) fill what the read does not give. TikTok left
+  the set: logged out it gives neither caption nor picture ("TikTok - Make Your Day"). The bot
+  now depends on `golang.org/x/crypto` (BSD-3-Clause, for ChaCha20-Poly1305; Go's standard
+  library has no public ChaCha20-Poly1305), checked against the protocol's attachment vector,
+  and `golang.org/x/text` (BSD-3-Clause, the server's own, for NFC: protocol §9 strings).
+- **Each friend sends its name before its first message in any conversation**, so a group shows
+  Robin and Kai, not their handles. The host's group opener counts as its line in the group, so
+  the others' answers are not answered with the opener again; the host makes one group per person
+  who talks to it, so each fresh test account gets its group.
+- **The card-to-frame zoom lands on the frame itself** (`PostFrameView.standIn`): the same header,
+  ground (paper, black for a video) and the card's picture where the post goes, held until the
+  embed is in. Before, it landed on a white page with the picture under the status bar, then
+  jumped to the frame.
+- **The post frame's fallback reads clearly:** Try Again in the header's action blue
+  (`accentTextOnGlass`), and the filled button on `Palette.accentFill` (`#2366F0`, 5.0:1 with
+  white; Lagoon gave 4.2:1).
+- **Send in Plain at the accessibility text sizes** opens at the large detent, with a one-line
+  card and a message field of at most three lines; every size has 16 pt between sections. The
+  people to send to are on screen from the start on an SE.
+- **The page sheet's row and zoom glyphs keep the grid's size** (Large) while the row's words
+  keep growing, as Settings' row icons do (ui-reference, the grids' rule).
+

@@ -56,10 +56,14 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 		} else if !live {
 			return errSessionInvalid
 		}
-		// Guarded while the account has a method to re-authenticate with.
+		// Guarded while the account has a method to re-authenticate with. A
+		// dev account's only method is its dev sign-in, whose secret is the
+		// proof: on the dev server it deletes without a second step.
 		if n, err := methodCount(ctx, tx, a.ID); err != nil {
 			return err
-		} else if n > 0 {
+		} else if dev, err := s.devOnly(ctx, tx, a.ID); err != nil {
+			return err
+		} else if n > 0 && !dev {
 			if err := consumeReauth(ctx, tx, sess.ID, a.ID, now); err != nil {
 				return err
 			}

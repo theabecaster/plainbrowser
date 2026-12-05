@@ -93,8 +93,10 @@ type State struct {
 	Keys           map[string][]byte // account/device -> device key, every accepted list
 	Convs          map[proto.ID]*ConvState
 	Replay         map[string]int64 // sender|device|client -> ms seen
-	Owner          proto.ID         // the first person (not a friend) who wrote to us
-	GroupMade      bool
+	GroupWith      map[string]bool  // the people the host made a group with (account id)
+	// Before GroupWith: the one person the host made its one group with.
+	Owner     proto.ID `json:",omitempty"`
+	GroupMade bool     `json:",omitempty"`
 
 	path string
 }
@@ -126,6 +128,10 @@ func loadState(dir, name string) (*State, error) {
 	}
 	s.path = p
 	s.init()
+	if s.GroupMade && !s.Owner.IsZero() {
+		s.GroupWith[s.Owner.String()] = true
+	}
+	s.Owner, s.GroupMade = proto.ID{}, false
 	for _, c := range s.Convs {
 		for len(c.Seqs) < len(c.Chain) {
 			c.Seqs = append(c.Seqs, 0) // state from before seqs were kept
@@ -153,6 +159,9 @@ func (s *State) init() {
 	}
 	if s.Replay == nil {
 		s.Replay = map[string]int64{}
+	}
+	if s.GroupWith == nil {
+		s.GroupWith = map[string]bool{}
 	}
 }
 

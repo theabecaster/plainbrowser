@@ -139,7 +139,7 @@ public enum NotificationComposer {
     }
 
     static func person(_ c: TrustSnapshot.Contact) -> NotificationPlan.Person {
-        .init(accountID: c.accountID, handle: c.handle, name: c.name.isEmpty ? c.handle : c.name, avatar: c.avatar)
+        .init(accountID: c.accountID, handle: c.handle, name: ShownName.of(name: c.name, handle: c.handle), avatar: c.avatar)
     }
 
     /// §8 Wording. Nil: a kind that is never shown.

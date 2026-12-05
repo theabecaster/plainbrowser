@@ -129,3 +129,18 @@ func (s *Service) devAdoptTx(ctx context.Context, tx pgx.Tx, sub string, now tim
 		},
 	}, now)
 }
+
+// devOnly reports whether the account's only sign-in methods are dev
+// sign-ins, on a server that serves the dev route. An account with Apple
+// or a passkey too is not: those still re-authenticate.
+func (s *Service) devOnly(ctx context.Context, tx pgx.Tx, account ids.ID) (bool, error) {
+	if !s.DevAuthEnabled() {
+		return false, nil
+	}
+	var dev, other int
+	err := tx.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM apple_identities WHERE account_id = $1 AND client_id = 'dev' AND sub LIKE 'dev:%'),
+		(SELECT count(*) FROM apple_identities WHERE account_id = $1 AND NOT (client_id = 'dev' AND sub LIKE 'dev:%')) +
+		(SELECT count(*) FROM passkeys WHERE account_id = $1)`, account).Scan(&dev, &other)
+	return dev > 0 && other == 0, err
+}

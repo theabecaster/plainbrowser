@@ -48,7 +48,7 @@ extension MessagesEngine {
                       b.account_id AS adder_account, b.handle AS adder_handle, b.display_name AS adder_name,
                       (SELECT m.role FROM member m JOIN contact s ON s.id = m.contact_id
                         WHERE m.conversation_id = c.id AND m.left_version IS NULL AND s.account_id = ?) AS my_role,
-                      (SELECT group_concat(coalesce(n.display_name, n.handle), ', ') FROM member m JOIN contact n ON n.id = m.contact_id
+                      (SELECT group_concat(\(ShownName.sql(name: "n.display_name", handle: "n.handle")), ', ') FROM member m JOIN contact n ON n.id = m.contact_id
                         WHERE m.conversation_id = c.id AND m.left_version IS NULL AND n.account_id != ?) AS member_names,
                       d.body AS draft,
                       (SELECT count(*) FROM member m WHERE m.conversation_id = c.id AND m.left_version IS NULL) AS members,
@@ -103,7 +103,7 @@ extension MessagesEngine {
                     // A group without a name shows its members.
                     title = (r["title"] as String?) ?? (r["member_names"] as String?) ?? "Group"
                 } else {
-                    title = peer?.name ?? peer.map { $0.handle.isEmpty ? "" : $0.handle } ?? ""
+                    title = peer?.shownName ?? ""
                 }
                 let muted: Int64? = r["muted_until"]
                 var summary = ConversationSummary(

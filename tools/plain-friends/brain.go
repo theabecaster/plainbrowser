@@ -108,15 +108,13 @@ func (f *Friend) onEnvelope(ctx context.Context, in *Incoming) {
 	f.logf("got %s in %s", b.T, h.ConversationID)
 	if f.isFriend(from) {
 		if cs.Kind == proto.KindGroup && cs.Seen == 1 && cs.Replies == 0 {
+			cs.Replies++ // counted now: a second friend's line arriving meanwhile is not answered too
 			line := pick(persona(f.st.Name).Group)
 			f.later(jitter(4*time.Second, 9*time.Second), "answer the group", func(ctx context.Context) error {
 				return f.say(ctx, h.ConversationID, line, nil)
 			})
 		}
 		return
-	}
-	if f.st.Owner.IsZero() {
-		f.st.Owner = from
 	}
 	target := struct {
 		conv, client, author proto.ID
@@ -164,22 +162,14 @@ func (f *Friend) onEnvelope(ctx context.Context, in *Incoming) {
 		if rand.IntN(100) < 20 {
 			quote = &proto.Reply{ClientID: target.client, SenderAccount: target.author}
 		}
-		return f.reply(ctx, target.conv, text, link, quote)
+		return f.reply(ctx, target.conv, target.author, text, link, quote)
 	})
 }
 
 // reply answers in a conversation, with the one edit, the cards, the one
 // unsend and the group as the conversation goes on.
-func (f *Friend) reply(ctx context.Context, conv proto.ID, text string, link bool, quote *proto.Reply) error {
+func (f *Friend) reply(ctx context.Context, conv, person proto.ID, text string, link bool, quote *proto.Reply) error {
 	cs := f.conv(conv)
-	if !cs.Profiled {
-		body := mustJSON(map[string]any{"t": "profile", "name": title(f.st.Name)})
-		if _, _, err := f.send(ctx, Send{Conv: conv, Body: body, Class: proto.ClassControl, SelfCopy: true}); err != nil {
-			f.logf("profile: %v", err)
-		} else {
-			cs.Profiled = true
-		}
-	}
 	answer := replyTo(f.st.Name, text, link)
 	switch {
 	case !cs.Edited && cs.Replies >= 1:
@@ -195,12 +185,7 @@ func (f *Friend) reply(ctx context.Context, conv proto.ID, text string, link boo
 		})
 		_ = seq
 	case cs.Replies >= 2 && (cs.Replies%3 == 2 || rand.IntN(100) < 25):
-		p := posts[rand.IntN(len(posts))]
-		body := map[string]any{"t": "card", "url": p.URL, "title": p.Title, "author": p.Author, "handle": p.Handle, "text": p.Say}
-		if p.Video {
-			body["video"] = true
-		}
-		if _, _, err := f.sendMessage(ctx, conv, mustJSON(body), nil); err != nil {
+		if err := f.sendCard(ctx, conv, posts[rand.IntN(len(posts))]); err != nil {
 			return err
 		}
 	default:
@@ -229,10 +214,10 @@ func (f *Friend) reply(ctx context.Context, conv proto.ID, text string, link boo
 			return nil
 		})
 	}
-	if f.st.Name == f.cfg.Host && !f.st.GroupMade && cs.Kind == proto.KindDM && cs.Replies >= 2 {
-		f.st.GroupMade = true
-		owner := f.st.Owner
-		f.later(jitter(12*time.Second, 20*time.Second), "group", func(ctx context.Context) error { return f.startGroup(ctx, owner) })
+	// One group per person who talks to the host (each test account gets its own).
+	if f.st.Name == f.cfg.Host && !f.st.GroupWith[person.String()] && cs.Kind == proto.KindDM && cs.Replies >= 2 {
+		f.st.GroupWith[person.String()] = true
+		f.later(jitter(12*time.Second, 20*time.Second), "group", func(ctx context.Context) error { return f.startGroup(ctx, person) })
 	}
 	return nil
 }
@@ -253,10 +238,13 @@ func (f *Friend) startGroup(ctx context.Context, owner proto.ID) error {
 	}
 	id, err := f.createGroup(ctx, "Saturday ☀️", others)
 	if err != nil {
-		f.st.GroupMade = false
+		delete(f.st.GroupWith, owner.String())
 		return err
 	}
 	f.logf("made group %s with %d others", id, len(others))
+	// The opener is the host's one line to the group: it counts as a reply,
+	// so the others' answers to it are not answered with it again.
+	f.conv(id).Replies++
 	f.later(3*time.Second, "group opener", func(ctx context.Context) error {
 		return f.say(ctx, id, pick(persona(f.st.Name).Group), nil)
 	})
@@ -272,9 +260,44 @@ func (f *Friend) sayText(ctx context.Context, conv proto.ID, text string, quote 
 	return f.sendMessage(ctx, conv, mustJSON(map[string]any{"t": "text", "text": text}), quote)
 }
 
+// sendCard reads p's card now, as the app's CardBuilder would, uploads its
+// picture, and sends it with p's line.
+func (f *Friend) sendCard(ctx context.Context, conv proto.ID, p Post) error {
+	c := buildCard(ctx, p, f.logf)
+	body := map[string]any{"t": "card", "text": p.Say}
+	for k, v := range c.Members {
+		body[k] = v
+	}
+	if c.JPEG != nil {
+		if ref, err := f.uploadCardImage(ctx, conv, c); err != nil {
+			f.logf("card picture: %v (sent without)", err)
+		} else {
+			body["image"] = ref
+		}
+	}
+	_, _, err := f.sendMessage(ctx, conv, mustJSON(body), nil)
+	return err
+}
+
+// profile sends this friend's name to a conversation once, before its
+// first message there, so every member shows the name and not the handle.
+func (f *Friend) profile(ctx context.Context, conv proto.ID) {
+	cs := f.conv(conv)
+	if cs.Profiled {
+		return
+	}
+	body := mustJSON(map[string]any{"t": "profile", "name": title(f.st.Name)})
+	if _, _, err := f.send(ctx, Send{Conv: conv, Body: body, Class: proto.ClassControl, SelfCopy: true}); err != nil {
+		f.logf("profile: %v", err)
+		return
+	}
+	cs.Profiled = true
+}
+
 // sendMessage sends a text or card: notify normal, ping to the quoted
-// message's author (protocol §8).
+// message's author (protocol §8). The friend's profile goes first, once.
 func (f *Friend) sendMessage(ctx context.Context, conv proto.ID, body []byte, quote *proto.Reply) (proto.ID, int64, error) {
+	f.profile(ctx, conv)
 	client, seq, err := f.send(ctx, Send{Conv: conv, Body: body, Class: proto.ClassMessage, Reply: quote,
 		Notify: func(a proto.ID) uint8 {
 			if quote != nil && a == quote.SenderAccount {

@@ -1,4 +1,5 @@
 import Foundation
+import MessagesCore
 
 // The value types Messages' UI reads (docs/research/messages.md §8, "The app"). Plain values:
 // Sendable, Hashable, built off the main thread and handed over whole. Ids are lowercase UUID
@@ -69,6 +70,9 @@ public struct Friend: Identifiable, Hashable, Sendable {
         self.conversationID = conversationID
         self.isBlocked = isBlocked
     }
+
+    /// What Messages calls this person (`ShownName`): the name they set, else the bare handle.
+    public var shownName: String { ShownName.of(name: name, handle: handle) }
 }
 
 /// A first message or group add from someone this account has not accepted (plan §5, "Message
@@ -227,6 +231,9 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
             self.name = name
             self.isMe = isMe
         }
+
+        /// What Messages calls this sender (`ShownName`).
+        public var shownName: String { ShownName.of(name: name, handle: handle ?? "") }
     }
 
     public struct Reaction: Hashable, Sendable {

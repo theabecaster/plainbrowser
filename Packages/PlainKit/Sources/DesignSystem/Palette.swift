@@ -167,6 +167,10 @@ public enum Palette {
     /// glass over a white page lifts toward the blue).
     public static let accentTextOnGlass = UIColor(light: UIColor(rgb: 0x1A52D0), dark: UIColor(rgb: 0xB3CEFF))
 
+    /// Lagoon Blue as a filled button's ground under white words: one step deeper (`#2366F0`),
+    /// 5.0:1 with white in both modes, where Lagoon itself gives 4.2:1.
+    public static let accentFill = UIColor(rgb: 0x2366F0)
+
     /// The soft shadow under tab cards, so they lift off the Paper background.
     public static let floatingShadow = UIColor(light: UIColor(rgb: 0x0A2133), dark: .black)
 

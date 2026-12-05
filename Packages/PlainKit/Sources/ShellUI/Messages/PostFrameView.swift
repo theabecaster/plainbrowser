@@ -39,9 +39,14 @@ final class PostFrameView: UIView, PostFrameSurface {
     /// The embed plays on black; a post, the fallback and the wait sit on Plain's ground.
     private var showsBlackStage: Bool { post.isVideo && postFrame?.phase != .unavailable }
 
-    init(_ postFrame: PostFrame) {
+    convenience init(_ postFrame: PostFrame) {
+        self.init(post: postFrame.post, postFrame: postFrame)
+    }
+
+    /// `postFrame` nil: a stand-in (`standIn(for:picture:size:top:)`), never live.
+    private init(post: FramedPost, postFrame: PostFrame?) {
         self.postFrame = postFrame
-        post = postFrame.post
+        self.post = post
         super.init(frame: .zero)
         backgroundColor = Palette.background
         accessibilityIdentifier = "postFrame"
@@ -103,11 +108,13 @@ final class PostFrameView: UIView, PostFrameSurface {
         fallbackLabel.text = String(localized: "\(platform) can't show this post here.")
         fallbackOpen.configuration?.title = openTitle
         fallbackOpen.configuration?.cornerStyle = .capsule
-        fallbackOpen.tintColor = Palette.accent
+        // White words on a filled button: the deeper step of Lagoon keeps them 4.5:1 or more.
+        fallbackOpen.tintColor = Palette.accentFill
         fallbackOpen.accessibilityIdentifier = "postFrame.fallback.open"
         fallbackOpen.addAction(UIAction { [weak self] _ in self?.openOnPlatform() }, for: .primaryActionTriggered)
         fallbackRetry.configuration?.title = String(localized: "Try Again")
-        fallbackRetry.tintColor = Palette.accent
+        // The header's action color: readable on paper, as strong as Open in <platform>.
+        fallbackRetry.tintColor = Palette.accentTextOnGlass
         fallbackRetry.accessibilityIdentifier = "postFrame.fallback.retry"
         fallbackRetry.addAction(UIAction { [weak self] _ in self?.postFrame?.reload("retry") }, for: .primaryActionTriggered)
         for view in [fallbackLabel, fallbackOpen, fallbackRetry] { fallback.addArrangedSubview(view) }
@@ -141,9 +148,9 @@ final class PostFrameView: UIView, PostFrameSurface {
     // MARK: State
 
     private func update(animated: Bool) {
-        guard let postFrame else { return }
-        let phase = postFrame.phase
-        let webView = postFrame.webView
+        // A stand-in is the frame before its embed: no wait, no way to reload.
+        let phase = postFrame?.phase ?? .loading
+        let webView = postFrame?.webView
         if placedWebView !== webView {
             placedWebView?.removeFromSuperview()
             placedWebView = webView
@@ -166,13 +173,39 @@ final class PostFrameView: UIView, PostFrameSurface {
         stage.backgroundColor = showsBlackStage ? .black : .clear
         let onBlack: UIColor = showsBlackStage ? .white : Palette.ink
         spinner.color = showsBlackStage ? .white : Palette.inkSecondary
-        if phase == .loading { spinner.startAnimating() } else { spinner.stopAnimating() }
+        if phase == .loading, postFrame != nil { spinner.startAnimating() } else { spinner.stopAnimating() }
         reloadButton.tintColor = onBlack
         reloadButton.isHidden = phase != .stopped
         fallback.isHidden = phase != .unavailable
         // The fallback has the button itself: one way out on screen, not two.
         openButton.isHidden = phase == .unavailable
         setNeedsLayout()
+    }
+
+    // MARK: Stand-in
+
+    /// The frame as it will show, for the card-to-tab zoom to land on and to hold until the embed
+    /// is in: the same header and ground, and the card's picture where the post will be (at the
+    /// top of a post's stage; centered on a video's black). The zoom then lands on the frame's own
+    /// layout and colors, not on a page that changes as the frame replaces it.
+    static func standIn(for post: FramedPost, picture: UIImage?, size: CGSize, top: CGFloat) -> UIView {
+        let view = PostFrameView(post: post, postFrame: nil)
+        view.frame = CGRect(origin: .zero, size: size)
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        view.obscured = UIEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
+        view.layoutIfNeeded()
+        if let picture, picture.size.width > 0, picture.size.height > 0 {
+            let stage = view.stage.bounds
+            let height = stage.width * picture.size.height / picture.size.width
+            let imageView = UIImageView(image: picture)
+            imageView.contentMode = .scaleAspectFill
+            imageView.clipsToBounds = true
+            let y = view.showsBlackStage ? max(0, (stage.height - height) / 2) : 0
+            imageView.frame = CGRect(x: 0, y: y, width: stage.width, height: min(height, stage.height))
+            view.stage.addSubview(imageView)
+        }
+        return view
     }
 
     // MARK: Layout

@@ -299,7 +299,7 @@ actor PreviewBackend: MessagesBackend {
         let id = UUID().uuidString.lowercased()
         friend.conversationID = id
         byID[id] = Conversation(
-            summary: ConversationSummary(id: id, kind: .dm, title: friend.name ?? friend.handle, peer: friend, lastActivity: Date()),
+            summary: ConversationSummary(id: id, kind: .dm, title: friend.shownName, peer: friend, lastActivity: Date()),
             messages: []
         )
         order.append(id)

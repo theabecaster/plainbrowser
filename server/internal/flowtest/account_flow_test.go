@@ -532,9 +532,16 @@ func TestDevAuth(t *testing.T) {
 	// session that made the account does not.
 	again := e.secret(r.str("session_token"))
 	e.want(e.call("POST", "/v1/auth/apple/nonce", token, map[string]any{"purpose": "link"}), 403, "reauth_required")
-	e.want(e.call("POST", "/v1/account/delete", token, map[string]any{}), 403, "reauth_required")
 	if r := e.call("POST", "/v1/account/delete", again, map[string]any{}); r.Status == 403 {
 		t.Fatalf("delete after a dev sign-in: %d %v", r.Status, r.Body)
+	}
+	// A dev-only account deletes from any of its sessions, the one that made
+	// it included, long after the sign-in: the secret was the proof.
+	r = e.call("POST", "/v1/auth/dev", "", map[string]any{"secret": secret, "name": "cai_1"})
+	made := e.secret(r.str("session_token"))
+	e.setHandle(made, "caitester")
+	if r := e.call("POST", "/v1/account/delete", made, map[string]any{}); r.Status != 200 {
+		t.Fatalf("delete from the creating session: %d %v", r.Status, r.Body)
 	}
 	// Another name is another account.
 	r = e.call("POST", "/v1/auth/dev", "", map[string]any{"secret": secret, "name": "ben_1"})

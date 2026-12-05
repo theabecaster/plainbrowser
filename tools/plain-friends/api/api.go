@@ -5,6 +5,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"plainbrowser.com/plain-friends/proto"
@@ -332,4 +334,70 @@ func (c *Client) SetHandle(ctx context.Context, handle string) error {
 // SignOut is POST /v1/auth/sign-out.
 func (c *Client) SignOut(ctx context.Context) error {
 	return c.do(ctx, "POST", "/v1/auth/sign-out", map[string]any{}, nil, false)
+}
+
+// Reserved is the 200 answer of POST /v1/attachments (messages-api §9).
+type Reserved struct {
+	AttachmentID proto.ID `json:"attachment_id"`
+	Upload       struct {
+		URL     string            `json:"url"`
+		Method  string            `json:"method"`
+		Headers map[string]string `json:"headers"`
+	} `json:"upload"`
+}
+
+// ReserveAttachment is POST /v1/attachments. sha256 travels as standard
+// base64, as the app's wire model sends it.
+func (c *Client) ReserveAttachment(ctx context.Context, conv proto.ID, size int, sha256 []byte, kind string) (*Reserved, error) {
+	var out Reserved
+	err := c.do(ctx, "POST", "/v1/attachments", map[string]any{
+		"conversation_id": conv, "size": size, "sha256": base64.StdEncoding.EncodeToString(sha256), "kind": kind,
+	}, &out, true)
+	return &out, err
+}
+
+// Upload PUTs the sealed object to the reserved URL with exactly the signed
+// headers.
+func (c *Client) Upload(ctx context.Context, r *Reserved, sealed []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	method := r.Upload.Method
+	if method == "" {
+		method = "PUT"
+	}
+	req, err := http.NewRequestWithContext(ctx, method, r.Upload.URL, bytes.NewReader(sealed))
+	if err != nil {
+		return err
+	}
+	for k, v := range r.Upload.Headers {
+		if strings.EqualFold(k, "Content-Length") {
+			continue // set from the body
+		}
+		req.Header.Set(k, v)
+	}
+	req.ContentLength = int64(len(sealed))
+	hc := c.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	res, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
+	if res.StatusCode/100 != 2 {
+		return fmt.Errorf("upload: HTTP %d", res.StatusCode)
+	}
+	return nil
+}
+
+// FinalizeAttachment is POST /v1/attachments/{id}/finalize; it answers the
+// object's deletion time (ms).
+func (c *Client) FinalizeAttachment(ctx context.Context, id proto.ID) (int64, error) {
+	var out struct {
+		ExpiresAt int64 `json:"expires_at"`
+	}
+	err := c.do(ctx, "POST", "/v1/attachments/"+id.String()+"/finalize", nil, &out, false)
+	return out.ExpiresAt, err
 }

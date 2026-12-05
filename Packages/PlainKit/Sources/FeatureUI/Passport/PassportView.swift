@@ -310,7 +310,7 @@ private struct ScanRow: View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.s)) : AnyLayout(HStackLayout(spacing: Spacing.m))
         layout {
             HStack(spacing: Spacing.m) {
-                PassportAvatar(photo: nil, name: scan.from.name ?? scan.from.handle, size: 44)
+                PassportAvatar(photo: nil, name: scan.from.shownName, size: 44)
                 Text("@\(scan.from.handle) scanned your code.")
                     .font(.body)
                     .foregroundStyle(Style.ink)
@@ -628,7 +628,7 @@ struct RequestsView: View {
                     ForEach(coordinator.home.incomingRequests) { request in
                         VStack(alignment: .leading, spacing: Spacing.s) {
                             HStack(spacing: Spacing.m) {
-                                PassportAvatar(photo: nil, name: request.from.name ?? request.from.handle, size: 40)
+                                PassportAvatar(photo: nil, name: request.from.shownName, size: 40)
                                 VStack(alignment: .leading, spacing: Spacing.xs) {
                                     Text(request.from.name ?? "@" + request.from.handle).font(.body.weight(.semibold))
                                     if request.from.name != nil { Text("@" + request.from.handle).font(.footnote).foregroundStyle(Style.inkSecondary) }

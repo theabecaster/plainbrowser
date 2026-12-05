@@ -7,10 +7,16 @@ import (
 
 // Post is a link a friend shares as a card. The links are the proofs'
 // working sets (BrowserCore/Proofs/ProofCorpus.swift, research/messages-proofs.md):
-// public posts that load, never the deleted, private or age-gated ones.
+// public posts that load, never the deleted, private or age-gated ones. The
+// card is read at send time (card.go); the values here fill what the read
+// does not give. Vetted 2026-12-05: every Instagram and YouTube post below
+// brings its picture; X's oEmbed has none, as in the app. TikTok is left
+// out: logged out, its page and its oEmbed give neither a caption nor a
+// picture, so its card would read "TikTok - Make Your Day".
 type Post struct {
 	URL, Author, Handle, Title, Say string
 	Video                           bool
+	Seconds                         int // the video's length, pinned when known (YouTube's lengthSeconds)
 }
 
 var posts = []Post{
@@ -18,18 +24,14 @@ var posts = []Post{
 	{URL: "https://www.instagram.com/p/CUyGAcRJBLx/", Author: "NASA", Handle: "nasa", Title: "It takes two to tango", Say: "hubble never misses"},
 	{URL: "https://www.instagram.com/p/BJBGjUSDf2T/", Author: "National Geographic", Handle: "natgeo", Title: "Photo by Randy Olson", Say: "this photo though"},
 	{URL: "https://www.instagram.com/p/B4A3Fsup8q0/", Author: "NASA", Handle: "nasa", Title: "That's here. That's home.", Say: "made me feel tiny"},
-	{URL: "https://www.instagram.com/reel/DDmBy_zRria/", Author: "sunshinenateastro", Handle: "sunshinenateastro", Title: "Jupiter and the Moon", Say: "jupiter!! with a phone telescope", Video: true},
-	{URL: "https://www.instagram.com/reel/C_qU9qyo9_M/", Author: "emilio.piano", Handle: "emilio.piano", Title: "Piano", Say: "how is he this good", Video: true},
-	{URL: "https://www.youtube.com/watch?v=9bZkp7q19f0", Author: "officialpsy", Handle: "officialpsy", Title: "PSY - GANGNAM STYLE M/V", Say: "throwback 😂", Video: true},
-	{URL: "https://www.youtube.com/watch?v=kJQP7kiw5Fk", Author: "Luis Fonsi", Handle: "LuisFonsiVEVO", Title: "Despacito ft. Daddy Yankee", Say: "this was on all night", Video: true},
-	{URL: "https://youtu.be/dQw4w9WgXcQ", Author: "Rick Astley", Handle: "RickAstleyYT", Title: "Never Gonna Give You Up", Say: "trust me, watch this", Video: true},
-	{URL: "https://www.youtube.com/shorts/YlvcFJOE-OE", Author: "MrBeast", Handle: "MrBeast", Title: "Giving iPhones Instead Of Candy", Say: "lol imagine", Video: true},
-	{URL: "https://www.tiktok.com/@zachking/video/6768504823336815877", Author: "Zach King", Handle: "zachking", Title: "Hogwarts broom", Say: "how does he do this", Video: true},
-	{URL: "https://www.tiktok.com/@nba/video/7255379108241198378", Author: "NBA", Handle: "nba", Title: "Summer League", Say: "that pass 🔥", Video: true},
-	{URL: "https://www.tiktok.com/@khaby.lame/video/6948740634060639493", Author: "Khaby Lame", Handle: "khaby.lame", Title: "Khaby", Say: "khaby is undefeated", Video: true},
+	{URL: "https://www.instagram.com/reel/DDmBy_zRria/", Author: "SunshineNate", Handle: "sunshinenateastro", Title: "Jupiter and the Moon", Say: "jupiter!! with a phone telescope", Video: true},
+	{URL: "https://www.instagram.com/reel/C_qU9qyo9_M/", Author: "Emilio Piano", Handle: "emilio.piano", Title: "Piano", Say: "how is he this good", Video: true},
+	{URL: "https://www.youtube.com/watch?v=9bZkp7q19f0", Author: "officialpsy", Handle: "officialpsy", Title: "PSY - GANGNAM STYLE M/V", Say: "throwback 😂", Video: true, Seconds: 252},
+	{URL: "https://www.youtube.com/watch?v=kJQP7kiw5Fk", Author: "Luis Fonsi", Handle: "LuisFonsiVEVO", Title: "Despacito ft. Daddy Yankee", Say: "this was on all night", Video: true, Seconds: 282},
+	{URL: "https://youtu.be/dQw4w9WgXcQ", Author: "Rick Astley", Handle: "RickAstleyYT", Title: "Never Gonna Give You Up", Say: "trust me, watch this", Video: true, Seconds: 213},
+	{URL: "https://www.youtube.com/shorts/YlvcFJOE-OE", Author: "MrBeast", Handle: "MrBeast", Title: "Giving iPhones Instead Of Candy", Say: "lol imagine", Video: true, Seconds: 40},
 	{URL: "https://x.com/NASA/status/1383221042504638464", Author: "NASA", Handle: "NASA", Title: "Mars Helicopter spin test", Say: "a helicopter. on mars."},
 	{URL: "https://x.com/NASAWebb/status/1489319970324496386", Author: "NASA Webb Telescope", Handle: "NASAWebb", Title: "First photons", Say: "webb's first light ✨"},
-	{URL: "https://x.com/NASA/status/1970856953640530375", Author: "NASA", Handle: "NASA", Title: "Artemis II names Orion 'Integrity'", Say: "artemis crew named the capsule"},
 }
 
 // Persona is how one friend writes.

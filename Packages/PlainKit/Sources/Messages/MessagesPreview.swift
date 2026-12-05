@@ -30,6 +30,9 @@ actor PreviewBackend: MessagesBackend {
     private var blocked: Set<String> = []
     private var drafts: [String: String] = [:]
     private var receipts = true
+    private var method: SignInMethod?
+    private var profile = MessagesProfile()
+    private var minted: [Invite] = []
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
     private let directory: [String: Friend]
     private let start = Date()
@@ -167,6 +170,9 @@ actor PreviewBackend: MessagesBackend {
         continuations[key] = continuation
         continuation.yield(.account(account))
         continuation.yield(.connection(account.isReady ? .connected : .offline))
+        continuation.yield(.signInMethod(account.account == nil ? nil : method ?? .development))
+        continuation.yield(.profile(profile))
+        continuation.yield(.codeFingerprint(account.isReady ? "cHJldmlld19maW5nZXJwcg" : nil))
         publishLists()
     }
 
@@ -230,17 +236,22 @@ actor PreviewBackend: MessagesBackend {
 
     func setActive(_ active: Bool) {}
 
-    func appleNonce() throws -> String { Base64URL.encode(Crypto.random32()) }
+    func appleNonce(purpose: AuthPurpose) throws -> String { Base64URL.encode(Crypto.random32()) }
 
     func signInWithApple(identityToken: String, authorizationCode: String, nonce: String, inviteCode: String?) throws {
+        method = .apple
         signIn()
     }
 
-    func signInForDevelopment(name: String) throws { signIn() }
+    func signInForDevelopment(name: String) throws {
+        method = .development
+        signIn()
+    }
 
     private func signIn() {
-        account = .needsHandle(MessagesAccount(id: Self.me.id, handle: nil, memberNumber: Self.me.memberNumber))
+        account = .needsHandle(MessagesAccount(id: Self.me.id, handle: nil, memberNumber: Self.me.memberNumber, createdAt: start))
         emit(.account(account))
+        emit(.signInMethod(method))
     }
 
     func checkHandle(_ handle: String) throws -> HandleAvailability {
@@ -253,8 +264,9 @@ actor PreviewBackend: MessagesBackend {
     func setHandle(_ handle: String) throws {
         guard let current = account.account else { throw MessagesError.notSignedIn }
         if case .unavailable(let reason) = try checkHandle(handle) { throw MessagesError.handleUnavailable(reason) }
-        account = .ready(MessagesAccount(id: current.id, handle: handle.lowercased(), memberNumber: current.memberNumber))
+        account = .ready(MessagesAccount(id: current.id, handle: handle.lowercased(), memberNumber: current.memberNumber, createdAt: current.createdAt))
         emit(.account(account))
+        emit(.codeFingerprint("cHJldmlld19maW5nZXJwcg"))
         emit(.connection(.connected))
     }
 
@@ -263,7 +275,10 @@ actor PreviewBackend: MessagesBackend {
         byID = [:]
         order = []
         drafts = [:]
+        method = nil
         emit(.account(account))
+        emit(.signInMethod(nil))
+        emit(.codeFingerprint(nil))
         emit(.connection(.offline))
         publishLists()
     }
@@ -313,6 +328,77 @@ actor PreviewBackend: MessagesBackend {
             order.removeAll { $0 == request.summary.id }
         }
         publishLists()
+    }
+
+    // MARK: Passkeys, Delete Account, profile, share profile, invites
+
+    func passkeySignInBegin(purpose: AuthPurpose) -> PasskeyChallenge {
+        PasskeyChallenge(challengeID: "preview", challenge: Crypto.random32(), rpID: "dev.plainbrowser.com")
+    }
+
+    func passkeySignInFinish(
+        challengeID: String, credentialID: Data, clientDataJSON: Data, authenticatorData: Data, signature: Data,
+        userHandle: Data?
+    ) {
+        method = .passkey
+        if !account.isReady { signIn() }
+    }
+
+    func passkeyRegisterBegin(inviteCode: String?) throws -> PasskeyRegistrationChallenge {
+        guard let inviteCode, !inviteCode.isEmpty else { throw MessagesError.inviteRequired }
+        return PasskeyRegistrationChallenge(
+            challengeID: "preview", challenge: Crypto.random32(), rpID: "dev.plainbrowser.com",
+            userID: Crypto.random32().prefix(16), userName: "Plain"
+        )
+    }
+
+    func passkeyRegisterFinish(challengeID: String, credentialID: Data, clientDataJSON: Data, attestationObject: Data) {
+        method = .passkey
+        signIn()
+    }
+
+    func deleteAccount() { signOut() }
+    func reauthenticateWithApple(identityToken: String, authorizationCode: String, nonce: String) {}
+
+    func setProfile(_ value: MessagesProfile) {
+        profile = value
+        emit(.profile(value))
+    }
+
+    func check(handle: String, k: String?, scanned: Bool) throws -> PersonCheck {
+        let friend = try lookUp(handle: handle)
+        let state: PersonCheck.State = friend.isBlocked ? .blocked : friend.conversationID == nil ? .new : .contact
+        return PersonCheck(friend: friend, verified: scanned && k != nil, state: state, token: friend.id)
+    }
+
+    func add(_ check: PersonCheck, n: String?) throws -> String {
+        guard check.state == .new || check.state == .contact else { throw MessagesError.notAllowed }
+        return try openConversation(withAccount: check.friend.id)
+    }
+
+    func makeCodeNonce() -> String { Base64URL.encode(Crypto.random32().prefix(16)) }
+
+    nonisolated func scans() -> AsyncStream<CodeScan> { AsyncStream { _ in } }
+
+    func previewInvite(code: String) throws -> InvitePreview {
+        let digits = code.filter { $0.isLetter || $0.isNumber }
+        guard digits.count == 12 else { throw MessagesError.notFound }
+        return .valid(inviterHandle: "ana")
+    }
+
+    func invites() -> InviteAllowance {
+        InviteAllowance(validCount: minted.count, canMint: minted.count < 3, reason: minted.count < 3 ? nil : .limit)
+    }
+
+    func mintInvite() throws -> Invite {
+        guard minted.count < 3 else { throw MessagesError.server(code: "invite_limit") }
+        let code = String((0..<12).map { _ in "0123456789ABCDEFGHJKMNPQRSTVWXYZ".randomElement()! })
+        let invite = Invite(
+            id: UUID().uuidString, code: code, url: URL(string: "https://dev.plainbrowser.com/join/\(code)"),
+            expiresAt: Date().addingTimeInterval(7 * 86400)
+        )
+        minted.append(invite)
+        return invite
     }
 
     func blockedPeople() -> [Friend] {

@@ -36,7 +36,16 @@ public final class MessagesService {
     /// and the server said which.
     public private(set) var bannedRule: Int?
 
-    @ObservationIgnored private let backend: any MessagesBackend
+    /// How this device signed in; nil signed out.
+    public private(set) var signInMethod: SignInMethod?
+    public private(set) var profile = MessagesProfile()
+    /// Own messages not delivered to the server yet: Sign Out says they will be lost.
+    public private(set) var unsentCount = 0
+    /// 22 base64url characters of this account's key fingerprint (protocol §13), for the code's
+    /// `k`. Nil until the device has its keys.
+    public private(set) var codeFingerprint: String?
+
+    @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
     @ObservationIgnored private var pump: Task<Void, Never>?
 
@@ -71,6 +80,14 @@ public final class MessagesService {
             if blockedAccountIDs != ids { blockedAccountIDs = ids }
         case .bannedRule(let rule):
             if bannedRule != rule { bannedRule = rule }
+        case .signInMethod(let method):
+            if signInMethod != method { signInMethod = method }
+        case .profile(let value):
+            if profile != value { profile = value }
+        case .unsentCount(let count):
+            if unsentCount != count { unsentCount = count }
+        case .codeFingerprint(let value):
+            if codeFingerprint != value { codeFingerprint = value }
         case .messagesChanged(let id):
             threads[id]?.thread?.reload()
         }
@@ -110,7 +127,7 @@ public final class MessagesService {
 
     /// The nonce for `ASAuthorizationAppleIDRequest.nonce` (docs/messages-auth.md §4.2). Hash it
     /// with SHA-256 for the request as Apple requires; pass this raw value back to `signInWithApple`.
-    public func appleNonce() async throws -> String { try await backend.appleNonce() }
+    public func appleNonce() async throws -> String { try await backend.appleNonce(purpose: .signIn) }
 
     /// Finishes Sign in with Apple. Throws `.inviteRequired` for a new account behind the invite
     /// gate: show the code field and call again with `inviteCode` (the same token and nonce).
@@ -291,7 +308,16 @@ public final class MessagesThread {
     /// and the server said which.
     public private(set) var bannedRule: Int?
 
-    @ObservationIgnored private let backend: any MessagesBackend
+    /// How this device signed in; nil signed out.
+    public private(set) var signInMethod: SignInMethod?
+    public private(set) var profile = MessagesProfile()
+    /// Own messages not delivered to the server yet: Sign Out says they will be lost.
+    public private(set) var unsentCount = 0
+    /// 22 base64url characters of this account's key fingerprint (protocol §13), for the code's
+    /// `k`. Nil until the device has its keys.
+    public private(set) var codeFingerprint: String?
+
+    @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var limit = MessagesThread.pageSize
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var optimistic: [MessageItem] = []

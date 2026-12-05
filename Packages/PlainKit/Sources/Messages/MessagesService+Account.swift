@@ -1,0 +1,180 @@
+import Foundation
+
+// Sign-in methods, Delete Account, the profile and the share-profile checks
+// (docs/messages-auth.md §5, §8; docs/research/messages-share-profile.md §3 to §5).
+
+/// What a sign-in ceremony is for (docs/messages-auth.md §4.2, §5.2).
+public enum AuthPurpose: String, Hashable, Sendable {
+    case signIn = "sign_in"
+    case reauth
+}
+
+/// How this device signed in.
+public enum SignInMethod: String, Hashable, Sendable {
+    case apple, passkey, development
+}
+
+/// `POST /v1/auth/passkey/sign-in/begin`'s answer.
+public struct PasskeyChallenge: Hashable, Sendable {
+    public let challengeID: String
+    public let challenge: Data
+    public let rpID: String
+    /// Empty for a sign-in (a discoverable credential); the account's passkeys for a reauth.
+    public let allowCredentials: [Data]
+
+    public init(challengeID: String, challenge: Data, rpID: String, allowCredentials: [Data] = []) {
+        self.challengeID = challengeID
+        self.challenge = challenge
+        self.rpID = rpID
+        self.allowCredentials = allowCredentials
+    }
+}
+
+/// `POST /v1/auth/passkey/register/begin`'s answer.
+public struct PasskeyRegistrationChallenge: Hashable, Sendable {
+    public let challengeID: String
+    public let challenge: Data
+    public let rpID: String
+    public let userID: Data
+    public let userName: String
+    public let excludeCredentials: [Data]
+
+    public init(challengeID: String, challenge: Data, rpID: String, userID: Data, userName: String, excludeCredentials: [Data] = []) {
+        self.challengeID = challengeID
+        self.challenge = challenge
+        self.rpID = rpID
+        self.userID = userID
+        self.userName = userName
+        self.excludeCredentials = excludeCredentials
+    }
+}
+
+/// The name and photo this account shows the people it talks to (protocol §9 `profile`).
+public struct MessagesProfile: Hashable, Sendable {
+    public var name: String
+    public var photoJPEG: Data?
+
+    public init(name: String = "", photoJPEG: Data? = nil) {
+        self.name = name
+        self.photoJPEG = photoJPEG
+    }
+}
+
+/// A scanned or linked code, checked against the server's list and this device's pins
+/// (share-profile §3's table). `add` acts on exactly this check.
+public struct PersonCheck: Hashable, Sendable {
+    public enum State: Hashable, Sendable {
+        /// Not a contact yet: Add.
+        case new
+        /// Already a contact: Message.
+        case contact
+        /// The same key with another device list: the choice stays with the conversation's Accept row.
+        case devicesChanged
+        /// A new account key waits for Accept, and the code matches it.
+        case identityChanged
+        /// "This code doesn't match @ben."
+        case mismatch
+        /// The account has not published keys yet: "@ben can't get messages yet."
+        case notReady
+        case blocked
+    }
+
+    public let friend: Friend
+    /// The seal: the pin is, or this action will make it, `verified`.
+    public let verified: Bool
+    public let state: State
+    /// The fence of share-profile §5.2 step 6: `add` refuses a check that is no longer current.
+    let token: String
+
+    init(friend: Friend, verified: Bool, state: State, token: String) {
+        self.friend = friend
+        self.verified = verified
+        self.state = state
+        self.token = token
+    }
+}
+
+/// "@ana scanned your code." (share-profile §5.4).
+public struct CodeScan: Hashable, Sendable {
+    public let n: String
+    public let from: Friend
+    /// The request to accept, when the scanner is not accepted yet.
+    public let requestID: String?
+}
+
+extension MessagesService {
+    // MARK: Passkeys (docs/messages-auth.md §5)
+
+    public func passkeySignInBegin(purpose: AuthPurpose = .signIn) async throws -> PasskeyChallenge {
+        try await backend.passkeySignInBegin(purpose: purpose)
+    }
+
+    /// Finishes a passkey sign-in, or a reauth when the challenge was begun for one. Throws
+    /// `.server(code:)` with auth §10's code, for example "passkey_unknown".
+    public func passkeySignInFinish(
+        challengeID: String, credentialID: Data, clientDataJSON: Data, authenticatorData: Data, signature: Data,
+        userHandle: Data?
+    ) async throws {
+        try await backend.passkeySignInFinish(
+            challengeID: challengeID, credentialID: credentialID, clientDataJSON: clientDataJSON,
+            authenticatorData: authenticatorData, signature: signature, userHandle: userHandle
+        )
+    }
+
+    /// Begins creating an account with a passkey. Throws `.inviteRequired` or `.inviteInvalid`.
+    public func passkeyRegisterBegin(inviteCode: String?) async throws -> PasskeyRegistrationChallenge {
+        try await backend.passkeyRegisterBegin(inviteCode: inviteCode)
+    }
+
+    public func passkeyRegisterFinish(
+        challengeID: String, credentialID: Data, clientDataJSON: Data, attestationObject: Data
+    ) async throws {
+        try await backend.passkeyRegisterFinish(
+            challengeID: challengeID, credentialID: credentialID, clientDataJSON: clientDataJSON,
+            attestationObject: attestationObject
+        )
+    }
+
+    // MARK: Delete Account (docs/messages-auth.md §8)
+
+    /// Deletes the account on the server, then Messages' data and keys on this device. Throws
+    /// `.reauthRequired` when the last sign-in is older than 5 minutes: reauthenticate, then call again.
+    public func deleteAccount() async throws { try await backend.deleteAccount() }
+
+    /// The Apple nonce for a purpose; `appleNonce()` is `.signIn`.
+    public func appleNonce(purpose: AuthPurpose) async throws -> String { try await backend.appleNonce(purpose: purpose) }
+
+    public func reauthenticateWithApple(identityToken: String, authorizationCode: String, nonce: String) async throws {
+        try await backend.reauthenticateWithApple(identityToken: identityToken, authorizationCode: authorizationCode, nonce: nonce)
+    }
+
+    // MARK: Profile
+
+    /// Sets the name and photo and sends them to accepted conversations. The empty name clears it.
+    public func setProfile(name: String, photoJPEG: Data?) async throws {
+        try await backend.setProfile(MessagesProfile(name: name, photoJPEG: photoJPEG))
+    }
+
+    // MARK: Share profile (docs/research/messages-share-profile.md)
+
+    /// Looks a code's handle up and applies share-profile §3's trust table. `k` is the code's 22
+    /// characters, or nil; `scanned` is true only for Plain's own scanner. Nothing is pinned
+    /// here. Throws `.notFound` (no such handle, or a deleted account), `.offline`, `.rateLimited`.
+    public func check(handle: String, k: String?, scanned: Bool) async throws -> PersonCheck {
+        try await backend.check(handle: handle, k: k, scanned: scanned)
+    }
+
+    /// Acts on a check: pins per the trust table, opens the DM (creating it when new) and, for a
+    /// scan that carried `n`, queues `met`. Returns the conversation id. Throws `.notAllowed` for
+    /// a check that is refused or no longer current.
+    public func add(_ check: PersonCheck, n: String?) async throws -> String {
+        try await backend.add(check, n: n)
+    }
+
+    /// Makes a live `n` for a code this device is about to draw (share-profile §5.1): 22
+    /// characters, live 10 minutes, at most 4 at once, memory only.
+    public func makeCodeNonce() async -> String { await backend.makeCodeNonce() }
+
+    /// Someone scanned a code this device showed while its `n` was live. One stream per call.
+    public var scans: AsyncStream<CodeScan> { backend.scans() }
+}

@@ -27,6 +27,10 @@ type creation struct {
 	// method inserts the sign-in method row and returns the session's
 	// auth_method.
 	method func(ctx context.Context, tx pgx.Tx, account ids.ID) (string, error)
+	// dev marks a dev sign-in's creation (dev.go): the caller proved the
+	// environment's secret, so the invite gate and the "accounts created"
+	// limits do not apply. The account cap and the tombstones still do.
+	dev bool
 }
 
 // createAccount runs auth §6.2 inside tx: the gate and cap under the
@@ -37,12 +41,12 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, c creation, now 
 	if err != nil {
 		return nil, err
 	}
-	if g.closed() {
+	if g.closed() && !c.dev {
 		return nil, errInviteRequired
 	}
 	id := ids.NewV4()
 	var inviter *ids.ID
-	if g.on {
+	if g.on && !c.dev {
 		if c.inviteHash == nil {
 			return nil, errInviteRequired
 		}
@@ -54,11 +58,13 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, c creation, now 
 	// creating transaction: two creations cannot both pass a limit (the
 	// counter row serializes them), and a creation that rolls back counts
 	// nothing.
-	if err := ratelimit.HitAll(ctx, tx, now, c.addrKey, limCreatedAddr); err != nil {
-		return nil, err
-	}
-	if err := ratelimit.HitAll(ctx, tx, now, serviceKey, limCreatedAll); err != nil {
-		return nil, err
+	if !c.dev {
+		if err := ratelimit.HitAll(ctx, tx, now, c.addrKey, limCreatedAddr); err != nil {
+			return nil, err
+		}
+		if err := ratelimit.HitAll(ctx, tx, now, serviceKey, limCreatedAll); err != nil {
+			return nil, err
+		}
 	}
 	if banned, err := tombstoned(ctx, tx, c.tag); err != nil {
 		return nil, err

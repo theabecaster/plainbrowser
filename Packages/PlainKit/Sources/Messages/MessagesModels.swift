@@ -10,11 +10,13 @@ public struct MessagesAccount: Hashable, Sendable {
     /// Lowercase, without `@`. Nil until the handle step is done.
     public var handle: String?
     public var memberNumber: Int
+    public var createdAt: Date
 
-    public init(id: String, handle: String?, memberNumber: Int) {
+    public init(id: String, handle: String?, memberNumber: Int, createdAt: Date = Date(timeIntervalSince1970: 0)) {
         self.id = id
         self.handle = handle
         self.memberNumber = memberNumber
+        self.createdAt = createdAt
     }
 }
 
@@ -343,5 +345,7 @@ public enum MessagesError: Error, Hashable, Sendable {
     /// The edit or unsend window closed, or the edit limit was reached.
     case tooLate
     case tooLong
+    /// The action needs a sign-in from the last 5 minutes (Delete Account): reauthenticate first.
+    case reauthRequired
     case server(code: String)
 }

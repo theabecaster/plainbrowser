@@ -7744,3 +7744,116 @@ prototype became the feature: `FeatureUI/SiteComments/` is out of `DEBUG`, `Shel
 - **No dependency added.**
 - **Left for later:** the long press on a link (Plain's link menu); VoiceOver focus after a
   delete; the `commentsSheetMs` budget's perf test; the haptics inventory's rows.
+
+## Messages: push environments (2026-12-05, msg-push lane)
+
+Which APNs host a device token belongs to follows how the build was **signed**, not its
+configuration. So the app reads it from the profile it was signed with (`aps-environment` in
+`embedded.mobileprovision`, `PushEnvironment`) and sends it with the token
+(`PUT /v1/devices/me/push`, `environment`); the server stores it per device and sends each push
+to that host. No profile in the bundle means Apple re-signed the build: production.
+
+| Build | Server | Signed with | Token | APNs host |
+|---|---|---|---|---|
+| Simulator | dev | nothing | sandbox | sandbox (delivery needs a Mac with Apple silicon signed in; not relied on) |
+| Plain Dev, Debug or Release, installed by `scripts/install-duo.sh` or Xcode | dev | development profile | sandbox | `api.sandbox.push.apple.com` |
+| Plain Dev, ad hoc export | dev | distribution profile | production | `api.push.apple.com` |
+| Plain from TestFlight or the App Store | production | Apple | production | `api.push.apple.com` |
+
+- **The entitlement files keep `aps-environment` = `development`.** A development profile grants
+  only that value, so a Release Plain Dev signed for the Duo with `production` in the file fails
+  to sign. Xcode's export for TestFlight and the App Store rewrites it to `production`. So a
+  Release build installed on the Duo gets a **sandbox** token; "Release means production" holds
+  only for builds Apple or a distribution profile signs.
+- **Keys.** The dev server holds the dev APNs key and gets sandbox tokens from every
+  development-signed Plain Dev; the production server holds the production key. An APNs key
+  scoped to one environment refuses the other: an ad hoc Plain Dev (production token, dev
+  server) needs a key that covers both, or stays without push. Not needed today.
+- **One token, one device.** A token names one install. When a device registers it, any other
+  device row holding it loses it (another account signed in on this phone before, and its sign-out
+  never reached the server), so that account's messages stop alerting this phone.
+- Rejected: choosing by `#if DEBUG` (a Release build signed for development would register a
+  sandbox token as production, and APNs answers `BadDeviceToken`); a build setting per
+  configuration (the same mistake, earlier).
+
+## Messages: extensions (2026-12-05, msg-push lane)
+
+`PlainNotifications` (Notification Service Extension) and `PlainShare` (Share extension), thin
+wrappers over `Packages/PlainKit/Sources/Messages/Notifications/`. Specs:
+`docs/research/messages-notifications.md`, `docs/messages-protocol.md` §8 and §14,
+`docs/messages-storage.md` S6.20 to S6.22, `docs/research/messages-placement.md` §4.
+
+- **What they share with the app:** the App Group (`PLAIN_APP_GROUP`: the trust snapshot, its
+  avatars, the `session` file, handoff records) and one Keychain group (`PLAIN_KEYCHAIN_GROUP`:
+  device keys, prekeys, the session token, the push secret, the snapshot key; never the account
+  key). `MessagesSharedEnvironment` reads the names from each process's Info.plist. The
+  extensions also carry the app's bundle id and the server (`PlainAppBundleID`,
+  `PlainMessagesAPI`: dev for Plain Dev, production otherwise, picked by the bundle suffix).
+- **`Messages/session`** (storage S11.6 left its bytes open): UTF-8 JSON `{"v": 1, "signed_in",
+  "generation", "account_id", "device_id"}`, published by durable rename (`MessagesSessionFile`).
+  It carries the two ids auth §7.6 puts in the token item's attributes, so an extension checks
+  the snapshot against them without a Keychain attribute query.
+- **The extension only displays.** `NotificationProcessor` runs protocol §8 "Opening in the
+  NSE" and `NotificationComposer` the wording of the notifications spec §8. It may lower a push
+  (passive, silent) and never raises one: an unverifiable ping, a reaction, and a conversation
+  the snapshot says is muted (except a standing mention or reply in a muted group) are shown
+  quietly. Anything it cannot verify is "New message", passive and silent, in the server's row.
+  The generic row has no title, so iOS shows the app's name ("Plain", "Plain Dev").
+- **Mute is enforced twice:** by the server (no job, and a job dropped at send time) and again by
+  the extension from the snapshot, which covers a push already on its way when the mute was set.
+- **Communication notifications:** the extension donates an incoming `INSendMessageIntent`
+  (sender `plain:@handle`, name, avatar from the snapshot's files; a group's name and picture)
+  and updates the content from it. Needs `com.apple.developer.usernotifications.communication`
+  on the app and `INSendMessageIntent` in its `NSUserActivityTypes`; without the entitlement the
+  row shows the same title and text without the avatar.
+- **No filtering entitlement yet** (Apple grants it by request): the app registers `filtering:
+  false`, so the server sends no clear or unsend pushes. The code for both is in place and
+  tested (`NotificationDecision.clear`, `.unsend`).
+- **This lane never prompts.** The one permission prompt is the Passport's, after the first
+  send (`PassportNotifications.askAfterFirstSend()`), which then calls
+  `MessagesPush.registerIfAuthorized()`. The same check runs when Messages becomes ready and each
+  time Plain becomes active, so a grant made in the Settings app gets its token without a prompt.
+  Without permission no token is registered, and the server sends this device nothing. Nothing
+  shows while Plain is active.
+- **Clearing on this device:** when a conversation's unread count goes from above zero to zero
+  while Plain runs, its delivered rows are removed (the thread is the conversation's push ref).
+  A count that was never above zero clears nothing: after a push, the app may not have fetched
+  the message yet. The badge is the service's unread count, set only while the engine is
+  connected (before that the last push's badge is the better number). Simpler than the spec's
+  "rows with `s` ≤ the read seq", which needs the read seq from the engine; the two differ only
+  while part of a conversation is read, where the rows stay.
+- **Inline reply** is one action, Reply. It sends through `MessagesService.send`, the composer's
+  path (store and outbox), and holds the app up to 15 s until the message has left `sending`.
+  It does not mark the conversation read: only showing a message does.
+- **The Share extension writes records and never sends** (phase 1). One handoff record per
+  picked conversation, durable before the sheet closes, then a Darwin notification; the app
+  imports them into its outbox when it becomes ready, at each foreground and on that
+  notification. Why not seal and send in the extension, as the spec allows: it needs the sender
+  pipeline (device lists, sealing, the outbox's retry rules) a second time in a process iOS may
+  kill at any moment, and exactly-once then rests on `bundle.bin`. With one sender the record's
+  client id is enough. Cost: a share goes out when Plain next runs, so the sheet says "Sends
+  when you open Plain" (the spec's "Queued" said less).
+- **It lists every accepted conversation, groups too.** The spec limited the extension to
+  one-to-one because it would have had to handle commits; the app sends, so a group is an
+  ordinary send. Several picks are separate sends, never a new group. A DM whose contact is
+  blocked or whose key changed is left out (fail closed).
+- **Links and text only** (`NSExtensionActivationRule`: one web URL or page, or text). Photos and
+  video come with media messages. A link is sent as a card of only its address (and the title
+  the sharing app gave), which the app completes; the extension loads nothing.
+- **Signed out:** "Sign in to Messages in Plain first." with Save for Later (S6.22, 7 days).
+- **Import goes through `HandoffOutbox`**, one call that takes the record's own client id and
+  answers once the outbox row is durable (or the id is already known). The engine is to
+  implement it (asked of msg-core); until then `ServiceHandoffOutbox` stands in through
+  `MessagesService.send`, which makes its own id and returns before the row is durable. With
+  the stand-in a crash in the instant between the send and the record's deletion can send a
+  share twice, and one before the outbox commit can lose it. A record whose conversation this
+  device does not list is kept for the next pass and dropped at 30 days (protocol §14 rule 6).
+- **Picks belong to a session:** each listed conversation carries the session it was read under
+  (generation, account, device), and Send refuses a pick of another one, so a sign-out and
+  another sign-in while the sheet is open sends nothing.
+- **The trust state is read after the extension's fetch,** so a block, a revocation or a mute
+  published while the network was slow decides what shows.
+- Fixed values: `NotificationChoices`, `ShareChoices`, `ShareTargets.recentsLimit`,
+  `HandoffStore`'s lifetimes, each with its reason in place.
+
+||||||| a61c69fd

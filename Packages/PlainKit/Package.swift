@@ -30,6 +30,10 @@ let package = Package(
         .library(name: "SystemSync", targets: ["SystemSync"]),
         .library(name: "CloudSync", targets: ["CloudSync"]),
         .library(name: "WidgetUI", targets: ["WidgetUI"]),
+        // Messages' engine, for the app target (push registration) and the Messages extensions
+        // (PlainNotifications, PlainShare); DesignSystem for the Share extension's views.
+        .library(name: "Messages", targets: ["Messages"]),
+        .library(name: "DesignSystem", targets: ["DesignSystem"]),
     ],
     targets: [
         // Layer 0: pure models and rules. Foundation only, nonisolated.

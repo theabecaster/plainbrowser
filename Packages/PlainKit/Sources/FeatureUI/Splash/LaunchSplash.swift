@@ -433,7 +433,7 @@ public final class LaunchSplash {
             self.foldInterval = nil
         }
         haptics = HapticCuePlayer.make()
-        haptics?.play(SplashHaptics.fold(slow: k), atHost: start)
+        haptics?.play(SplashHaptics.fold(slow: k), atHost: start, last: false)
     }
 
     /// Chooses who draws the dive, once: the GPU renderer if it arrived in time, else Core Animation.

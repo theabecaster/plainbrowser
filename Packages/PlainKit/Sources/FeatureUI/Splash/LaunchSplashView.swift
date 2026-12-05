@@ -138,7 +138,7 @@ final class LaunchSplashView: UIView {
             layer.contentsGravity = .resize
             cover.addSublayer(layer)
         }
-        if let fold {
+        if let fold = self.fold {
             cover.addSublayer(fold.group)
             // Hidden until the corner has landed.
             mark.opacity = 0

@@ -71,6 +71,8 @@ public final class HapticCuePlayer: @unchecked Sendable {
     private var stopped = false
     /// The last tap's time on the host clock, for the release.
     private var lastTap = 0.0
+    /// The owner has sent its last cue: the engine goes once that has played.
+    private var finished = false
 
     /// Whether cues may play, from what the main actor knows. The device's own answers (a Taptic
     /// Engine, another app's audio) are asked off the main thread when the engine starts.
@@ -99,8 +101,13 @@ public final class HapticCuePlayer: @unchecked Sendable {
 
     /// Plays `cue` with its time 0 at `host` (seconds on `CACurrentMediaTime()`'s clock, which is
     /// the host clock). Taps whose moment has passed are dropped, never played late.
-    public func play(_ cue: HapticCue, atHost host: Double) {
-        queue.async { [self] in schedule(cue, at: host) }
+    /// - Parameter last: the owner's last cue: the engine is released once it has played. Until
+    ///   then it is kept however long the next cue takes (or until `stop`).
+    public func play(_ cue: HapticCue, atHost host: Double, last: Bool = true) {
+        queue.async { [self] in
+            if last { finished = true }
+            schedule(cue, at: host)
+        }
     }
 
     /// Stops what is scheduled and releases the engine, at once. Any thread.
@@ -134,6 +141,8 @@ public final class HapticCuePlayer: @unchecked Sendable {
 
     private func schedule(_ cue: HapticCue, at host: Double) {
         guard !stopped, let engine else { return }
+        // Released once the last cue has played, whether or not this one had taps left to play.
+        defer { if finished { releaseWhenDone() } }
         // Engine time minus host time: three samples, the tightest kept (as the companion does).
         var samples: [HapticClock.Sample] = []
         for _ in 0..<3 {
@@ -155,12 +164,11 @@ public final class HapticCuePlayer: @unchecked Sendable {
             return
         }
         lastTap = max(lastTap, host + (cue.taps.last?.time ?? 0))
-        // Released once nothing more is due; a later cue moves the release along.
+    }
+
+    private func releaseWhenDone() {
         let due = lastTap + Self.releaseAfter - HostClock.seconds(forTicks: HostClock.now)
-        queue.asyncAfter(deadline: .now() + max(due, 0)) { [self] in
-            guard HostClock.seconds(forTicks: HostClock.now) >= lastTap + Self.releaseAfter - 0.01 else { return }
-            release()
-        }
+        queue.asyncAfter(deadline: .now() + max(due, 0)) { [self] in release() }
     }
 
     private func release() {

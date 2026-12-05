@@ -153,6 +153,8 @@ protocol ConversationListHost: AnyObject {
     func listDone()
     func listAddFriend()
     func listShowRequests()
+    /// More items for a conversation's menu (Report, Block).
+    func listMenuItems(for conversation: UUID) -> [UIMenuElement]
     var listShowsDone: Bool { get }
     var listCanAddFriend: Bool { get }
 }
@@ -492,7 +494,10 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let delete = UIAction(title: MessagesWording.delete, image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
             self?.confirmDelete(id)
         }
-        return UIMenu(children: [UIMenu(options: .displayInline, children: top), delete])
+        let more = host?.listMenuItems(for: id) ?? []
+        return UIMenu(children: [
+            UIMenu(options: .displayInline, children: top), UIMenu(options: .displayInline, children: more), delete,
+        ])
     }
 
     func collectionView(

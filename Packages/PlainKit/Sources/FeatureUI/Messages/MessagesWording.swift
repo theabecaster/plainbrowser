@@ -69,6 +69,7 @@ nonisolated enum MessagesWording {
     static let addMessage = String(localized: "Add a message")
     static let sendTo = String(localized: "Send to")
     static let webPost = String(localized: "Link")
+    static let readOnly = String(localized: "You can't send messages here.")
 
     static func you(_ text: String) -> String { String(localized: "You: \(text)") }
     static func openOn(_ platform: String) -> String { String(localized: "Open on \(platform)") }

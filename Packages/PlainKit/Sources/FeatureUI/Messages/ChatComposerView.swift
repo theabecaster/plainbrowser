@@ -174,6 +174,18 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         if animated, window != nil { Motion.animate(Motion.quick, changes: changes) } else { changes() }
     }
 
+    /// Nothing can be sent here: the field says so and takes no text.
+    func setReadOnly(_ readOnly: Bool) {
+        guard textView.isEditable == readOnly else { return }
+        textView.isEditable = !readOnly
+        textView.isSelectable = !readOnly
+        if readOnly { textView.resignFirstResponder() }
+        placeholder.text = readOnly ? MessagesWording.readOnly : MessagesWording.messagePlaceholder
+        textView.accessibilityLabel = placeholder.text
+        if readOnly, !text.isEmpty { text = "" }
+        field.alpha = readOnly ? 0.6 : 1
+    }
+
     /// A hairline above the composer while messages are under it.
     func setSeparated(_ separated: Bool) {
         hairline.alpha = separated ? 1 : 0

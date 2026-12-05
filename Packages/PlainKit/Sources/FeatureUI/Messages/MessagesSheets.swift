@@ -351,14 +351,21 @@ public struct SendPageView: View {
     @State private var text = ""
     @State private var query = ""
 
-    public init(model: any MessagesUIModel, url: URL, title: String?, onCancel: @escaping () -> Void, onSent: @escaping ([String]) -> Void) {
+    /// The card is ready and stays as it is (a Site Comment's): nothing is fetched for it.
+    private let isCardFixed: Bool
+
+    public init(
+        model: any MessagesUIModel, url: URL, title: String?, card: PostCard? = nil, onCancel: @escaping () -> Void,
+        onSent: @escaping ([String]) -> Void
+    ) {
         self.model = model
         self.url = url
         self.title = title
         self.onCancel = onCancel
         self.onSent = onSent
+        isCardFixed = card != nil
         let link = SocialLink(url)
-        _card = State(initialValue: PostCard(
+        _card = State(initialValue: card ?? PostCard(
             url: link?.canonicalURL ?? url, platform: link?.platform, handle: link?.handle,
             title: title?.isEmpty == false ? title : nil, isVideo: link?.isVideoByAddress ?? false
         ))
@@ -366,10 +373,11 @@ public struct SendPageView: View {
 
     /// The sheet, ready to present: paper, a medium and a large detent.
     public static func makeController(
-        model: any MessagesUIModel, url: URL, title: String?, onCancel: @escaping () -> Void, onSent: @escaping ([String]) -> Void
+        model: any MessagesUIModel, url: URL, title: String?, card: PostCard? = nil, onCancel: @escaping () -> Void,
+        onSent: @escaping ([String]) -> Void
     ) -> UIViewController {
         let host = UIHostingController(rootView: NavigationStack {
-            SendPageView(model: model, url: url, title: title, onCancel: onCancel, onSent: onSent)
+            SendPageView(model: model, url: url, title: title, card: card, onCancel: onCancel, onSent: onSent)
         })
         host.view.backgroundColor = .clear
         host.modalPresentationStyle = .pageSheet
@@ -453,6 +461,7 @@ public struct SendPageView: View {
         }
         .task {
             // The card's text, then its picture, as they are read. The basic card stands meanwhile.
+            guard !isCardFixed else { return }
             if let built = await model.card(for: url, textReady: { card = $0 }) { card = built }
         }
     }

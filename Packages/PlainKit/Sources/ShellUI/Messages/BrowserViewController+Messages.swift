@@ -139,6 +139,23 @@ extension BrowserViewController {
         if let addFriend = MessagesEntry.addFriend {
             controller.onAddFriend = { [weak controller] in controller.map(addFriend) }
         }
+        // Safety's menu items (Report, Block), where the engine is the real one.
+        if let adapter = model as? MessagesServiceModel {
+            let safety = MessagesSafety(engine: adapter.service)
+            controller.messageMenuItems = { [weak controller, weak adapter] conversation, message in
+                guard let item = adapter?.engineMessage(message, in: conversation) else { return [] }
+                return [safety.reportAction(for: .message(item), presenter: { controller })]
+            }
+            controller.conversationMenuItems = { [weak controller, weak adapter] conversation in
+                var items: [UIMenuElement] = [
+                    safety.reportAction(for: .conversation(id: MessagesServiceModel.string(conversation)), presenter: { controller }),
+                ]
+                if let peer = adapter?.enginePeer(of: conversation) {
+                    items.append(safety.blockAction(for: peer, presenter: { controller }))
+                }
+                return items
+            }
+        }
         controller.onShowRequests = { [weak controller] in
             guard let controller else { return }
             MessagesEntry.showRequests?(controller)
@@ -629,6 +646,26 @@ extension BrowserViewController {
         }
         action.accessibilityIdentifier = "menu.sendInPlain"
         return action
+    }
+
+    /// Send in Messages for a card made elsewhere (a Site Comment): the same sheet, with that
+    /// card, over `presenter`. Site Comments' `sendInMessages` hook.
+    public func sendInMessages(card: MessageCard, from presenter: UIViewController) {
+        guard let model = messagesModel else { return }
+        Signposts.signposter.emitEvent(Signposts.messagesSendPage, "card")
+        let post = PostCard(
+            url: card.url, platform: SocialLink(card.url)?.platform, authorName: card.authorName, handle: card.handle,
+            caption: card.caption, title: card.title, imageAspect: nil, isVideo: card.isVideo, durationSeconds: card.durationSeconds
+        )
+        let host = SendPageView.makeController(
+            model: model, url: card.url, title: card.title, card: post,
+            onCancel: { [weak presenter] in presenter?.dismiss(animated: true) },
+            onSent: { [weak presenter] _ in
+                Haptic.success.play()
+                presenter?.dismiss(animated: true)
+            }
+        )
+        presenter.present(host, animated: true)
     }
 
     /// The Send in Plain sheet for the page on screen.

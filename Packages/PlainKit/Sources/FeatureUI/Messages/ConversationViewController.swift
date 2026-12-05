@@ -18,6 +18,8 @@ protocol ConversationHost: AnyObject {
     func conversation(_ conversation: ConversationViewController, say text: String)
     /// A message the user sent from this screen has left, with the conversation still on screen.
     func conversationDidDeliverSend(_ conversation: ConversationViewController)
+    /// More items for a message's menu (Report, Block), from whoever shows Messages.
+    func conversation(_ conversation: ConversationViewController, menuItemsFor message: ChatMessage) -> [UIMenuElement]
 }
 
 /// One conversation: the history as bubbles and cards, the composer riding the keyboard, and the
@@ -219,6 +221,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             return
         }
         titleButton.show(summary)
+        composer.setReadOnly(summary.isReadOnly)
         let messages = model.messages(in: conversationID)
         if !sendsInFlight.isEmpty {
             let left = messages.filter { sendsInFlight.contains($0.id) && [.sent, .delivered, .read].contains($0.delivery) }
@@ -624,6 +627,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
             unsend.accessibilityIdentifier = "chat.menu.unsend"
             sections.append(UIMenu(options: .displayInline, children: [unsend]))
+        }
+        if !message.isOwn, let more = host?.conversation(self, menuItemsFor: message), !more.isEmpty {
+            sections.append(UIMenu(options: .displayInline, children: more))
         }
         return UIMenu(children: sections)
     }

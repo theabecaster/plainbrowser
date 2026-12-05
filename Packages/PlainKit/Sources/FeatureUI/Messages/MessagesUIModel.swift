@@ -51,6 +51,9 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     public var hasFailed: Bool
     /// The draft kept for the conversation, shown in the row in place of the preview.
     public var draft: String?
+    /// Nothing can be sent here (removed from the group, or it cannot be verified): the history
+    /// stays and the composer says so.
+    public var isReadOnly = false
 
     public init(
         id: UUID, title: String, isGroup: Bool, people: [ChatPerson], memberCount: Int? = nil, preview: String, date: Date,

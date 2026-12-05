@@ -11,7 +11,8 @@ import Observation
 /// device, or left out through `capabilities`:
 ///
 /// - pins and "marked unread" live on this device (`UserDefaults`, memory);
-/// - groups can be read and written to, not made or managed (no `.groups` capability).
+/// - a group's members are read from the engine when its conversation or info shows, and kept
+///   here for the screens' synchronous reads.
 @Observable
 final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored let service: MessagesService
@@ -22,6 +23,9 @@ final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored private let defaults: UserDefaults
     private var pinned: Set<UUID>
     private var markedUnread: Set<UUID> = []
+    /// Members by group, as last read from the engine.
+    private var memberLists: [UUID: [ChatMember]] = [:]
+    @ObservationIgnored private var memberLoads: Set<UUID> = []
     private(set) var failure: ChatFailure?
 
     private static let pinnedKey = "messages.pinned"
@@ -45,7 +49,7 @@ final class MessagesServiceModel: MessagesUIModel {
             guard let id = UUID(uuidString: summary.id) else { return nil }
             let delivery = summary.previewIsOwn ? summary.previewDelivery : nil
             let preview = summary.preview ?? ""
-            return ChatSummary(
+            var row = ChatSummary(
                 id: id, title: summary.title, isGroup: summary.kind == .group, people: summary.peer.map { [Self.person($0)] } ?? [],
                 memberCount: summary.memberCount,
                 preview: summary.previewIsOwn && !preview.isEmpty ? String(localized: "You: \(preview)") : preview,
@@ -53,6 +57,8 @@ final class MessagesServiceModel: MessagesUIModel {
                 isMarkedUnread: markedUnread.contains(id), mutedUntil: summary.mutedUntil, isPinned: pinned.contains(id),
                 isWaitingToSend: delivery == .sending, hasFailed: delivery == .failed, draft: summary.draft
             )
+            row.isReadOnly = summary.isReadOnly
+            return row
         }
     }
 
@@ -68,7 +74,7 @@ final class MessagesServiceModel: MessagesUIModel {
     /// off by design, and that is no reason to say "You're offline."
     var isActive = false
 
-    let capabilities: ChatCapabilities = [.pin, .markUnread]
+    let capabilities: ChatCapabilities = .all
 
     func clearFailure() { failure = nil }
 
@@ -77,6 +83,7 @@ final class MessagesServiceModel: MessagesUIModel {
         if visible {
             markedUnread.remove(conversation)
             service.markRead(Self.string(conversation))
+            loadMembers(of: conversation)
         }
     }
 
@@ -96,8 +103,24 @@ final class MessagesServiceModel: MessagesUIModel {
     func hasEarlier(in conversation: UUID) -> Bool { thread(conversation).hasEarlier }
     func loadEarlier(in conversation: UUID) async { await thread(conversation).loadEarlier() }
 
-    /// The engine has no member list yet: a group's size shows from its summary.
-    func members(of conversation: UUID) -> [ChatMember] { [] }
+    /// What was last read; asking also reads it again, so the info sheet fills in a moment.
+    func members(of conversation: UUID) -> [ChatMember] {
+        if memberLists[conversation] == nil { loadMembers(of: conversation) }
+        return memberLists[conversation] ?? []
+    }
+
+    private func loadMembers(of conversation: UUID) {
+        guard service.conversations.first(where: { $0.id == Self.string(conversation) })?.kind == .group,
+              memberLoads.insert(conversation).inserted else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let members = await self.service.members(of: Self.string(conversation)).map {
+                ChatMember(person: Self.person($0.friend), isAdmin: $0.isAdmin, isMe: $0.isMe)
+            }
+            self.memberLoads.remove(conversation)
+            if self.memberLists[conversation] != members { self.memberLists[conversation] = members }
+        }
+    }
 
     func draft(in conversation: UUID) -> String {
         service.conversations.first { $0.id == Self.string(conversation) }?.draft ?? ""
@@ -196,11 +219,15 @@ final class MessagesServiceModel: MessagesUIModel {
         run { try await self.service.deleteConversation(Self.string(conversation)) }
     }
 
-    /// The DM with one person: the one this device has, or a new one made by the engine.
+    /// The DM with one person (the one this device has, or a new one), or a new group.
     func startConversation(with people: [UUID], name: String?) async -> UUID? {
-        guard let first = people.first, let friend = service.friends.first(where: { UUID(uuidString: $0.id) == first }) else { return nil }
-        if let existing = friend.conversationID.flatMap(UUID.init(uuidString:)) { return existing }
         do {
+            if people.count > 1 {
+                let id = try await service.createGroup(name: name ?? "", memberAccountIDs: people.map(Self.string))
+                return UUID(uuidString: id)
+            }
+            guard let first = people.first, let friend = service.friends.first(where: { UUID(uuidString: $0.id) == first }) else { return nil }
+            if let existing = friend.conversationID.flatMap(UUID.init(uuidString:)) { return existing }
             return UUID(uuidString: try await service.openConversation(with: friend))
         } catch {
             failure = (error as? MessagesError) == .offline ? .offline : .other
@@ -208,10 +235,36 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
-    func rename(_ conversation: UUID, to name: String) {}
-    func add(_ people: [UUID], to conversation: UUID) {}
-    func remove(_ person: UUID, from conversation: UUID) {}
-    func leave(_ conversation: UUID) {}
+    func rename(_ conversation: UUID, to name: String) {
+        run { try await self.service.renameGroup(Self.string(conversation), name: name) }
+    }
+
+    func add(_ people: [UUID], to conversation: UUID) {
+        run {
+            try await self.service.addMembers(people.map(Self.string), to: Self.string(conversation))
+            self.loadMembers(of: conversation)
+        }
+    }
+
+    func remove(_ person: UUID, from conversation: UUID) {
+        run {
+            try await self.service.removeMember(Self.string(person), from: Self.string(conversation))
+            self.loadMembers(of: conversation)
+        }
+    }
+
+    func leave(_ conversation: UUID) {
+        threads[conversation] = nil
+        setPinned(false, for: conversation)
+        run { try await self.service.leaveGroup(Self.string(conversation)) }
+    }
+
+    /// The engine's own message and person, for safety's sheets (Report, Block).
+    func engineMessage(_ message: UUID, in conversation: UUID) -> MessageItem? { item(message, in: conversation) }
+
+    func enginePeer(of conversation: UUID) -> Friend? {
+        service.conversations.first { $0.id == Self.string(conversation) }?.peer
+    }
 
     func card(for url: URL, textReady: @escaping @MainActor (PostCard) -> Void) async -> PostCard? {
         guard LinkFetchRules.isAllowed(url) else { return nil }

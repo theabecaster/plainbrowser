@@ -35,6 +35,10 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     /// A message sent from the conversation on screen has left (the moment for the one
     /// notification ask, `messages-placement.md` §8).
     public var onSendDelivered: (() -> Void)?
+    /// More items for a message's menu and a conversation's (Report, Block): safety's, added by
+    /// the shell. The presenter for their sheets is this controller.
+    public var messageMenuItems: ((_ conversation: UUID, _ message: UUID) -> [UIMenuElement])?
+    public var conversationMenuItems: ((_ conversation: UUID) -> [UIMenuElement])?
     /// The requests row (the Passport's requests screen).
     public var onShowRequests: (() -> Void)?
 
@@ -204,6 +208,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     func listOpen(_ conversation: UUID) { open(conversation, animated: true) }
     func listNewMessage() { showNewMessage() }
     func listDone() { onDone?() }
+    func listMenuItems(for conversation: UUID) -> [UIMenuElement] { conversationMenuItems?(conversation) ?? [] }
     func listAddFriend() { onAddFriend?() }
     func listShowRequests() { onShowRequests?() }
     var listShowsDone: Bool { style == .fullScreen }
@@ -221,6 +226,10 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     }
 
     func conversationShowInfo(_ conversation: ConversationViewController) { showInfo() }
+
+    func conversation(_ conversation: ConversationViewController, menuItemsFor message: ChatMessage) -> [UIMenuElement] {
+        messageMenuItems?(conversation.conversationID, message.id) ?? []
+    }
 
     func conversation(_ conversation: ConversationViewController, say text: String) { say(text) }
 

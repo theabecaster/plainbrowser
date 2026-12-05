@@ -119,6 +119,11 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public var mutedUntil: Date?
     /// This account sent a request the other side has not accepted: "Waiting for Ana to accept."
     public var isWaitingForAccept: Bool
+    /// Nothing can be sent here: this account was removed from the group, or the conversation
+    /// cannot be verified ("Can't verify this group."). The history stays readable.
+    public var isReadOnly = false
+    /// This account is an admin of the group.
+    public var isAdmin = false
 
     public init(
         id: String, kind: Kind, title: String, peer: Friend? = nil, memberCount: Int = 2, preview: String? = nil,

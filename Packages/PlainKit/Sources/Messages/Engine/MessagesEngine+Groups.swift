@@ -1,0 +1,193 @@
+import Foundation
+import MessagesCore
+import PlainSQLite
+
+// Groups: creation and membership changes as signed commits (docs/messages-protocol.md §10),
+// the name as a `group_meta` control message (§9).
+extension MessagesEngine {
+    func createGroup(name: String, memberAccountIDs: [String]) async throws -> String {
+        guard let own, let deviceKey, let store else { throw MessagesError.notSignedIn }
+        let cleaned = BodyEncoder.clean(name)
+        let others = Set(memberAccountIDs.compactMap(ID16.init(uuidString:))).subtracting([own.account])
+        guard others.count == Set(memberAccountIDs).subtracting([own.account.uuidString]).count else { throw MessagesError.notFound }
+        guard others.count + 1 <= MessagesRules.maxGroupMembers, cleaned.unicodeScalars.count <= 64 else { throw MessagesError.tooLong }
+        // Every member needs keys before anything can be sealed to them.
+        await loadPins(others)
+        guard others.allSatisfy({ trust[$0] != nil }) else { throw MessagesError.notFound }
+        let now = nowMs
+        let conversation = ID16.random()
+        let signed: SignedCommit
+        do {
+            let commit = try Commit(
+                conversationID: conversation, kind: .group, predVersion: 0, predHash: .zero, op: .create, actorAccount: own.account,
+                actorDevice: own.device, issuedAt: now, targets: [],
+                members: [Member(account: own.account, role: .admin)] + others.map { Member(account: $0, role: .member) }
+            )
+            signed = try SignedCommit(signing: commit, with: deviceKey)
+        } catch { throw MessagesError.notAllowed }
+        do {
+            try await authed { token throws(APIError) in
+                try await self.api.run("POST", "/v1/conversations/\(conversation.uuidString)/commits", token: token, body: Wire.CommitRequest(signed))
+            }
+        } catch { throw surfaced(error) }
+        guard let chain = MembershipChain(created: signed, actorKey: deviceKey.publicKey) else { throw MessagesError.notAllowed }
+        chains[conversation] = chain
+        let account = own.account
+        try await store.write { db in
+            try self.insertConversation(chain, state: .active, mutedUntil: nil, generation: nil, in: db, nowMs: now, own: account)
+            guard let row = try db.conversationRowID(conversation) else { return }
+            if !cleaned.isEmpty {
+                try db.execute(sql: "UPDATE conversation SET title = ? WHERE id = ?", arguments: [cleaned, row])
+                // The name travels sealed, tied to the commit it describes.
+                let content = OutboxContent(
+                    body: BodyEncoder.groupMeta(commit: signed.commitHash, name: cleaned), envelopeClass: EnvelopeClass.control.rawValue,
+                    audience: .members
+                )
+                try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)
+            }
+        }
+        await sendProfileIfNeeded(conversation)
+        await publishAll()
+        wakeOutbox()
+        return conversation.uuidString
+    }
+
+    func members(conversationID: String) async -> [GroupMember] {
+        guard let store, let own else { return [] }
+        let me = own.account.uuidString
+        let rows = (try? await store.read { db -> [GroupMember] in
+            let blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
+            return try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT c.account_id, c.handle, c.display_name, m.role FROM member m
+                    JOIN contact c ON c.id = m.contact_id JOIN conversation v ON v.id = m.conversation_id
+                    WHERE v.server_id = ? AND m.left_version IS NULL
+                    """,
+                arguments: [conversationID]
+            ).map { r in
+                let account: String = r["account_id"]
+                return GroupMember(
+                    friend: Friend(id: account, handle: r["handle"] ?? "", name: r["display_name"], isBlocked: blocked.contains(account)),
+                    isAdmin: (r["role"] as Int64) == 1, isMe: account == me
+                )
+            }
+        }) ?? []
+        return rows.sorted { a, b in
+            a.isAdmin != b.isAdmin ? a.isAdmin : a.friend.handle < b.friend.handle
+        }
+    }
+
+    func changeGroup(conversationID: String, change: GroupChange) async throws {
+        guard let own, let deviceKey, let store, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
+        func ids(_ list: [String]) throws -> [ID16] {
+            let parsed = list.compactMap(ID16.init(uuidString:))
+            guard parsed.count == list.count, !parsed.isEmpty else { throw MessagesError.notFound }
+            return parsed
+        }
+        // A commit that lost a race is built again on the new state, once (protocol §10 "Ordering").
+        for attempt in 0..<2 {
+            guard var chain = await chain(of: conversation), chain.kind == .group else { throw MessagesError.notFound }
+            if chain.sendRefusal(for: own.account) != nil { throw MessagesError.notAllowed }
+            let prev = chain.sendState
+            let current = Set(prev.members.map(\.account))
+            let op: CommitOp
+            var targets: [ID16]
+            var members = prev.members
+            switch change {
+            case .add(let list):
+                targets = try ids(list).filter { !current.contains($0) }
+                guard !targets.isEmpty else { return }
+                guard prev.isAdmin(own.account) else { throw MessagesError.notAllowed }
+                guard current.count + targets.count <= MessagesRules.maxGroupMembers else { throw MessagesError.tooLong }
+                await loadPins(targets)
+                guard targets.allSatisfy({ trust[$0] != nil }) else { throw MessagesError.notFound }
+                op = .add
+                members += targets.map { Member(account: $0, role: .member) }
+            case .remove(let list):
+                targets = try ids(list).filter { current.contains($0) }
+                guard !targets.isEmpty else { return }
+                guard prev.isAdmin(own.account), !targets.contains(own.account) else { throw MessagesError.notAllowed }
+                op = .remove
+                members.removeAll { targets.contains($0.account) }
+            case .promote(let list), .demote(let list):
+                let promote = if case .promote = change { true } else { false }
+                targets = try ids(list).filter { current.contains($0) && prev.isAdmin($0) != promote }
+                guard !targets.isEmpty else { return }
+                guard prev.isAdmin(own.account) else { throw MessagesError.notAllowed }
+                op = promote ? .promote : .demote
+                members = members.map { targets.contains($0.account) ? Member(account: $0.account, role: promote ? .admin : .member) : $0 }
+                // One admin always remains.
+                guard members.contains(where: { $0.role == .admin }) else { throw MessagesError.notAllowed }
+            case .leave:
+                targets = [own.account]
+                op = .leave
+                members.removeAll { $0.account == own.account }
+                // The only admin leaves: the member with the lowest account id becomes admin.
+                if !members.isEmpty, !members.contains(where: { $0.role == .admin }) {
+                    let sorted = members.sorted { $0.account < $1.account }
+                    members = [Member(account: sorted[0].account, role: .admin)] + sorted.dropFirst()
+                }
+            }
+            let now = nowMs
+            let signed: SignedCommit
+            do {
+                let commit = try Commit(
+                    conversationID: conversation, kind: .group, predVersion: prev.version, predHash: prev.hash, op: op,
+                    actorAccount: own.account, actorDevice: own.device, issuedAt: now, targets: targets, members: members
+                )
+                signed = try SignedCommit(signing: commit, with: deviceKey)
+            } catch { throw MessagesError.notAllowed }
+            do {
+                try await authed { token throws(APIError) in
+                    try await self.api.run("POST", "/v1/conversations/\(conversation.uuidString)/commits", token: token, body: Wire.CommitRequest(signed))
+                }
+            } catch let error as APIError {
+                guard error.code == "membership_stale", attempt == 0 else { throw surfaced(error) }
+                // Someone else changed the group first: take their commits, then decide again.
+                _ = await drainQueue()
+                continue
+            }
+            // The send state moves at once; the commit's own row moves the receive chain.
+            await loadPins([own.account])
+            let decision = chain.handleStale(
+                headVersion: signed.commit.newVersion, commits: [signed], actorKey: { [trust] a, d in trust[a]?.historicalDeviceKey(d) }
+            )
+            let account = own.account
+            if decision == .reseal { chains[conversation] = chain }
+            let moved = chain
+            let left = op == .leave
+            try await store.write { db in
+                if decision == .reseal { try self.saveChain(moved, in: db, nowMs: now, own: account) }
+                guard left, let row = try db.conversationRowID(conversation) else { return }
+                try Self.clearConversation(row, in: db)
+                try db.execute(sql: "UPDATE conversation SET state = 3 WHERE id = ?", arguments: [row])
+            }
+            await publishAll()
+            emit(.messagesChanged(conversationID: conversationID))
+            wakeOutbox()
+            return
+        }
+    }
+
+    func renameGroup(conversationID: String, name: String) async throws {
+        guard let own, let store, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
+        let cleaned = BodyEncoder.clean(name)
+        guard cleaned.unicodeScalars.count <= 64 else { throw MessagesError.tooLong }
+        guard let chain = await chain(of: conversation), chain.kind == .group else { throw MessagesError.notFound }
+        // Only an admin names the group; anyone else's `group_meta` is refused by every device.
+        guard chain.sendRefusal(for: own.account) == nil, chain.sendState.isAdmin(own.account) else { throw MessagesError.notAllowed }
+        let now = nowMs
+        let hash = chain.sendState.hash
+        try await store.write { db in
+            guard let row = try db.conversationRowID(conversation) else { return }
+            try db.execute(sql: "UPDATE conversation SET title = ? WHERE id = ?", arguments: [cleaned.isEmpty ? nil : cleaned, row])
+            let content = OutboxContent(
+                body: BodyEncoder.groupMeta(commit: hash, name: cleaned), envelopeClass: EnvelopeClass.control.rawValue, audience: .members
+            )
+            try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)
+        }
+        await publishAll()
+        wakeOutbox()
+    }
+}

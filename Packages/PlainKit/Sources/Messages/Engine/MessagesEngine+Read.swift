@@ -45,6 +45,11 @@ extension MessagesEngine {
                 sql: """
                     SELECT c.id, c.server_id, c.kind, c.state, c.title, c.unread_count, c.muted_until, c.last_activity_at, c.outgoing_request,
                       p.account_id AS peer_account, p.handle AS peer_handle, p.display_name AS peer_name, p.key_state AS peer_key_state,
+                      b.account_id AS adder_account, b.handle AS adder_handle, b.display_name AS adder_name,
+                      (SELECT m.role FROM member m JOIN contact s ON s.id = m.contact_id
+                        WHERE m.conversation_id = c.id AND m.left_version IS NULL AND s.account_id = ?) AS my_role,
+                      (SELECT group_concat(coalesce(n.display_name, n.handle), ', ') FROM member m JOIN contact n ON n.id = m.contact_id
+                        WHERE m.conversation_id = c.id AND m.left_version IS NULL AND n.account_id != ?) AS member_names,
                       d.body AS draft,
                       (SELECT count(*) FROM member m WHERE m.conversation_id = c.id AND m.left_version IS NULL) AS members,
                       (SELECT count(*) FROM outbox o WHERE o.conversation_id = c.id AND o.kind = 0 AND o.state = 0) AS waiting,
@@ -52,12 +57,14 @@ extension MessagesEngine {
                       a.account_id AS m_author
                     FROM conversation c
                     LEFT JOIN contact p ON p.id = c.peer_contact_id
+                    LEFT JOIN contact b ON b.id = c.added_by_contact_id
                     LEFT JOIN draft d ON d.conversation_id = c.id
                     LEFT JOIN message m ON m.id = (SELECT id FROM message WHERE conversation_id = c.id ORDER BY sort_key DESC LIMIT 1)
                     LEFT JOIN contact a ON a.id = m.author_id
                     WHERE c.state IN (0, 1, 2, 4)
                     ORDER BY c.last_activity_at DESC
-                    """
+                    """,
+                arguments: [me, me]
             )
             var seenFriends = Set<String>()
             for r in rows {
@@ -79,21 +86,27 @@ extension MessagesEngine {
                 let waiting = (r["waiting"] as Int64) > 0 || (r["outgoing_request"] as Int64) == 1
                 let isGroup = (r["kind"] as Int64) == 1
                 if state == .request {
+                    // A group request is from the person who added this account.
+                    var from = peer
+                    if isGroup, let adder: String = r["adder_account"] {
+                        from = Friend(id: adder, handle: r["adder_handle"] ?? "", name: r["adder_name"], isBlocked: out.blocked.contains(adder))
+                    }
                     // A request from a blocked account is not shown (the server holds its rows too).
-                    guard let peer, !peer.isBlocked else { continue }
+                    guard let from, !from.isBlocked else { continue }
                     out.requests.append(FriendRequest(
-                        id: id, direction: .incoming, from: peer, preview: preview, receivedAt: Self.date(r["last_activity_at"]), isGroup: isGroup
+                        id: id, direction: .incoming, from: from, preview: preview ?? (isGroup ? (r["title"] as String?) : nil), receivedAt: Self.date(r["last_activity_at"]), isGroup: isGroup
                     ))
                     continue
                 }
                 let title: String
                 if isGroup {
-                    title = (r["title"] as String?) ?? "Group"
+                    // A group without a name shows its members.
+                    title = (r["title"] as String?) ?? (r["member_names"] as String?) ?? "Group"
                 } else {
                     title = peer?.name ?? peer.map { $0.handle.isEmpty ? "" : $0.handle } ?? ""
                 }
                 let muted: Int64? = r["muted_until"]
-                out.conversations.append(ConversationSummary(
+                var summary = ConversationSummary(
                     id: id, kind: isGroup ? .group : .dm, title: title, peer: peer, memberCount: Int(r["members"] as Int64), preview: preview,
                     previewIsOwn: own,
                     previewDelivery: own && hasMessage
@@ -102,7 +115,10 @@ extension MessagesEngine {
                     lastActivity: Self.date(r["last_activity_at"]), unreadCount: Int(r["unread_count"] as Int64),
                     draft: (r["draft"] as String?).flatMap { $0.isEmpty ? nil : $0 },
                     mutedUntil: muted.map { $0 == Int64.max ? Date.distantFuture : Self.date($0) }, isWaitingForAccept: waiting
-                ))
+                )
+                summary.isReadOnly = state == .left || state == .unverifiable
+                summary.isAdmin = isGroup && (r["my_role"] as Int64?) == 1
+                out.conversations.append(summary)
                 if waiting, let peer, !isGroup {
                     out.requests.append(FriendRequest(
                         id: id, direction: .outgoing, from: peer, preview: own ? preview : nil, receivedAt: Self.date(r["last_activity_at"])

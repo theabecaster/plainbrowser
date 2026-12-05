@@ -56,20 +56,21 @@ func eventually(_ what: String, seconds: Double = 10, _ condition: @Sendable () 
 }
 
 /// One person on one device: an engine with its own Keychain, store and probe.
-struct TestDevice {
+struct TestDevice: Sendable {
     let engine: MessagesEngine
     let probe: Probe
     let secrets: InMemorySecretStore
 
     static func make(
         transport: any MessagesTransport, baseURL: URL, secret: String?, secrets: InMemorySecretStore = InMemorySecretStore(),
-        directory: URL? = nil, sleep: (@Sendable (TimeInterval) async -> Void)? = nil
+        directory: URL? = nil, sleep: (@Sendable (TimeInterval) async -> Void)? = nil, now: (@Sendable () -> UInt64)? = nil
     ) async -> TestDevice {
         var config = MessagesEngineConfiguration(
             server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: secrets, transport: transport, devAuthSecret: secret
         )
         config.baseURL = baseURL
         if let sleep { config.sleep = sleep }
+        if let now { config.now = now }
         let engine = MessagesEngine(config)
         let probe = Probe()
         await probe.attach(engine)
@@ -105,8 +106,54 @@ struct TestDevice {
     }
 
     func send(_ text: String, in conversation: String, replyTo: String? = nil) async -> String {
-        let id = Identifiers.makeClientID(nowMs: UInt64(Date().timeIntervalSince1970 * 1000)).uuidString
+        let id = Identifiers.makeClientID(nowMs: await engine.nowMs).uuidString
         await engine.send(OutgoingMessage(text: text, replyTo: replyTo), id: id, sentAt: Date(), conversationID: conversation)
         return id
+    }
+}
+
+/// Two people on the scripted server, signed up, with an accepted DM between them.
+struct Pair {
+    let server: FakeServer
+    let ana: TestDevice
+    let ben: TestDevice
+    let conversation: String
+    let sleeps: Sleeps
+    let clock: TestClock
+
+    static let base = URL(string: "https://fake.invalid")!
+
+    static func make(activate: Bool = true) async throws -> Pair {
+        let server = FakeServer()
+        let sleeps = Sleeps()
+        let clock = TestClock()
+        // Waits are recorded and pass on the test clock, so a retry ladder runs in milliseconds.
+        let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            sleeps.record(seconds)
+            clock.advance(seconds)
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let ana = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: { clock.now })
+        let ben = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: { clock.now })
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        if activate {
+            await ana.engine.setActive(true)
+            await ben.engine.setActive(true)
+            try await eventually("streams") {
+                let a = await ana.probe.connection, b = await ben.probe.connection
+                return a == .connected && b == .connected
+            }
+        }
+        let friend = try await ana.engine.lookUp(handle: "ben")
+        let conversation = try await ana.engine.openConversation(withAccount: friend.id)
+        return Pair(server: server, ana: ana, ben: ben, conversation: conversation, sleeps: sleeps, clock: clock)
+    }
+
+    func stop() async {
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+        await ana.probe.stop()
+        await ben.probe.stop()
     }
 }

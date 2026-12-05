@@ -30,6 +30,10 @@ final class MessagesStore: Sendable {
                 ALTER TABLE message ADD COLUMN read INTEGER NOT NULL DEFAULT 0;
                 """)
         }
+        m.registerMigration("m3.groups") { db in
+            // Who added this account to a group: the person a group request is from.
+            try db.execute(sql: "ALTER TABLE conversation ADD COLUMN added_by_contact_id INTEGER")
+        }
         return m
     }
 

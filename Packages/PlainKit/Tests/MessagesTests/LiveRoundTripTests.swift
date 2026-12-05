@@ -76,4 +76,92 @@ struct LiveRoundTripTests {
         await ana.engine.setActive(false)
         await ben.engine.setActive(false)
     }
+
+    /// A group on the real server: created with a name, received as a request, accepted, read
+    /// and answered; then add, promote, rename, remove and leave.
+    @Test(.enabled(if: url != nil && secret != nil))
+    func groupLifecycle() async throws {
+        let url = try #require(Self.url), secret = try #require(Self.secret)
+        let run = String(UInt64(Date().timeIntervalSince1970 * 1000) % 100_000_000, radix: 36)
+        var people = [TestDevice]()
+        for name in ["ana", "ben", "cara", "dan"] {
+            let device = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
+            try await device.signUp(name: "mg_\(name)_\(run)", handle: "mg\(name)\(run)")
+            await device.engine.setActive(true)
+            people.append(device)
+        }
+        let all = people
+        let ana = all[0], ben = all[1], cara = all[2], dan = all[3]
+        defer { Task { for p in all { await p.engine.signOut() } } }
+        let benID = await ben.accountID, caraID = await cara.accountID, danID = await dan.accountID, anaID = await ana.accountID
+
+        let group = try await ana.engine.createGroup(name: "Saturday", memberAccountIDs: [benID, caraID])
+        try await eventually("Ana's list", seconds: 20) { await ana.probe.conversations.first { $0.id == group }?.title == "Saturday" }
+        #expect(await ana.probe.conversations.first { $0.id == group }?.isAdmin == true)
+        _ = await ana.send("Who is in?", in: group)
+
+        // Ben has not accepted Ana: the group is a request from her, with its name.
+        try await eventually("Ben's group request", seconds: 20) {
+            await ben.probe.requests.contains { $0.id == group && $0.isGroup && $0.from.id == anaID && $0.direction == .incoming }
+        }
+        try await ben.engine.accept(requestID: group)
+        try await eventually("Ben's group", seconds: 20) {
+            let c = await ben.probe.conversations.first { $0.id == group }
+            return c?.kind == .group && c?.title == "Saturday" && c?.memberCount == 3
+        }
+        try await eventually("Ben reads it", seconds: 20) { await ben.texts(in: group) == ["Who is in?"] }
+        #expect(await ben.item("Who is in?", in: group)?.sender.handle == "mgana\(run)")
+        _ = await ben.send("Me", in: group)
+        try await eventually("Ana gets Ben's answer", seconds: 20) { await ana.texts(in: group) == ["Who is in?", "Me"] }
+
+        // Cara accepts too and sees both messages, each from its sender.
+        try await eventually("Cara's request", seconds: 20) { await cara.probe.requests.contains { $0.id == group } }
+        try await cara.engine.accept(requestID: group)
+        try await eventually("Cara reads both", seconds: 20) { await cara.texts(in: group) == ["Who is in?", "Me"] }
+        #expect(await cara.item("Me", in: group)?.sender.handle == "mgben\(run)")
+        #expect(Set(await cara.engine.members(conversationID: group).map(\.id)) == [anaID, benID, caraID])
+
+        // Only an admin changes the group.
+        await #expect(throws: MessagesError.notAllowed) { try await ben.engine.changeGroup(conversationID: group, change: .add([danID])) }
+        await #expect(throws: MessagesError.notAllowed) { try await ben.engine.renameGroup(conversationID: group, name: "Mine") }
+
+        // Add Dan, make Ben an admin, rename.
+        try await ana.engine.changeGroup(conversationID: group, change: .add([danID]))
+        try await eventually("Dan is added", seconds: 20) { await dan.probe.requests.contains { $0.id == group } }
+        try await dan.engine.accept(requestID: group)
+        try await ana.engine.changeGroup(conversationID: group, change: .promote([benID]))
+        try await eventually("Ben is admin", seconds: 20) { await ben.probe.conversations.first { $0.id == group }?.isAdmin == true }
+        try await ben.engine.renameGroup(conversationID: group, name: "Sunday")
+        try await eventually("everyone sees the name", seconds: 20) {
+            let a = await ana.probe.conversations.first { $0.id == group }?.title, c = await cara.probe.conversations.first { $0.id == group }?.title
+            return a == "Sunday" && c == "Sunday"
+        }
+        _ = await dan.send("Hello all", in: group)
+        try await eventually("everyone hears Dan", seconds: 20) {
+            let a = await ana.texts(in: group).last, b = await ben.texts(in: group).last, c = await cara.texts(in: group).last
+            return a == "Hello all" && b == "Hello all" && c == "Hello all"
+        }
+        #expect(await ana.probe.conversations.first { $0.id == group }?.memberCount == 4)
+
+        // Ben removes Cara: she keeps the history, read-only, and gets nothing new.
+        try await ben.engine.changeGroup(conversationID: group, change: .remove([caraID]))
+        try await eventually("Cara is out", seconds: 20) { await cara.probe.conversations.first { $0.id == group }?.isReadOnly == true }
+        _ = await ana.send("After Cara", in: group)
+        try await eventually("the rest get it", seconds: 20) {
+            let b = await ben.texts(in: group).last, d = await dan.texts(in: group).last
+            return b == "After Cara" && d == "After Cara"
+        }
+        #expect(await cara.texts(in: group).last == "Hello all")
+
+        // Ana leaves: the group goes from her device, and the others see three become two.
+        try await ana.engine.changeGroup(conversationID: group, change: .leave)
+        try await eventually("gone for Ana", seconds: 20) { await ana.probe.conversations.first { $0.id == group } == nil }
+        try await eventually("two remain", seconds: 20) {
+            let members = await dan.engine.members(conversationID: group)
+            return Set(members.map(\.id)) == [benID, danID]
+        }
+        _ = await dan.send("Just us", in: group)
+        try await eventually("Ben still gets messages", seconds: 20) { await ben.texts(in: group).last == "Just us" }
+        for p in all { await p.engine.setActive(false) }
+    }
 }

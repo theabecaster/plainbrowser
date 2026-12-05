@@ -7496,3 +7496,71 @@ hear the music, and someone with sound to tap to mute it. Details: `docs/researc
   clock either way. On is heard under VoiceOver (the user's explicit choice); Automatic is not.
 - **The tap plays the selection tick**, unlike the haptics glyph: on Silent the first tap changes
   nothing heard.
+
+## Messages engine: what phase 1 builds, and what it leaves (2026-12-05, msg-core lane)
+
+The engine below the UI: `Packages/PlainKit/Sources/Messages/` (`MessagesService` is the seam,
+`Engine/` the store, the wire client and the sync loops). The specs are the contract; these are
+the choices where they were silent, or where phase 1 does less than they describe.
+
+- **The seam.** `MessagesService` (`@Observable @MainActor`) publishes plain values
+  (`ConversationSummary`, `MessageItem`, `Friend`, `FriendRequest`) and takes actions; a
+  `MessagesBackend` protocol sits under it with two implementations, the live `MessagesEngine`
+  and the in-memory fixtures (`MessagesService.preview()`, `-PlainMessagesFixtures`). Ids on the
+  seam are lowercase UUID strings, as on the wire. Send is synchronous and optimistic (the
+  bubble's id is its client id from the tap on); everything else is `async`.
+- **The store lives in the `Messages` target, not `Storage`** (storage S4.1 says `Storage`).
+  The engine owns the single instance and nothing else reads it, and `Storage` was closed to
+  other lanes while it moved off GRDB. The schema is the spec's block byte for byte (`m1.initial`,
+  generated from `docs/messages-storage.md`; a test compares them). `m2.engine` and `m3.groups`
+  add the engine's own columns: delivered and read marks on a message, the DM's other member,
+  who added this account to a group, a sent-profile mark, the pin's verification date.
+- **Own edits and reactions are applied when they are sent**, not when their own envelope comes
+  back (storage S6.13, S6.18 draw them from the outbox until then). The own copy only gives them
+  their `seq`. Simpler to read, and the bubble never changes twice; the cost is that an edit the
+  server refuses for good stays on the sender's screen as edited.
+- **Pins are stored as the accepted chain of lists and rebuilt from it.** A rebuilt pin knows
+  which devices left but not at which queue number, so after a relaunch an envelope from a
+  removed device that was queued before its removal is held as unverified instead of accepted.
+  Phase 1 has one device per person, so this only meets a reinstall.
+- **A phone without the account key replaces the identity** (protocol §6): a reinstall on a
+  simulator, or a phone with iCloud Keychain off. Contacts see the identity change and must
+  accept it. At the 5-device cap, enrollment replaces the oldest entry without asking: in phase 1
+  every entry is a dead install of the same phone.
+- **A DM is created when the conversation is opened**, online, not as a queued outbox operation
+  (share-profile §5.2 step 5 queues it). Offline, opening a new conversation fails with
+  `.offline` and nothing is pinned.
+- **Receipts.** `delivered` goes out once per sender per queue batch; `read` on `markRead`, only
+  with the switch on and only in accepted conversations. A request tells its sender nothing.
+- **Reports** send what the reporter saw: evidence rows up to `seenThroughSeq`, counted as built
+  (10 chosen, 40 context, 50 in all; context farthest from a chosen message goes first).
+- **The server by build** (owner, 2026-12-05): `FixedChoices.MessagesServer.resolve`. Plain Dev
+  and Debug builds use `api.dev.plainbrowser.com`; the TestFlight and App Store app uses
+  `api.plainbrowser.com`. Each server has its own store folder and Keychain service. An
+  unreachable server leaves Messages signed out or offline; nothing else in Plain depends on it.
+- **Not in phase 1's engine:** photos and videos (a `media` message shows "Update Plain to see
+  this message."), the profile photo (the name is sent; the photo is kept nowhere), resend
+  requests for messages that could not be opened (they show as such), the trust snapshot and
+  handoff records for the extensions (the push and share lanes), typing, search on the seam (the
+  FTS index is kept up to date), pins, mark unread, and retrying a card picture whose download
+  failed for lack of network.
+
+## Messages: dev sign-in (2026-12-05, msg-core lane)
+
+The spec has no way to make an account without Apple or a passkey, and the simulator and the
+engine's tests need two accounts that talk. `POST /v1/auth/dev` (`server/internal/auth/dev.go`)
+takes `{"secret", "name"}` and answers `SignedIn`; the same name is the same account.
+
+- **Dev only, twice over:** the route is registered only when `PLAIN_ENV=dev` and
+  `PLAIN_DEV_AUTH_SECRET` (at least 32 characters) is set; config refuses the variable in prod.
+  A wrong secret answers 404, like a server without the route.
+- **The secret is the gate:** the invite gate and the accounts-created limits are skipped; the
+  account cap and tombstones still apply. The account's method row is an `apple_identities` row
+  with sub `dev:<name>` and no refresh token, so every later path treats it as an ordinary account.
+- **In the app:** `MessagesService.signInForDevelopment(name:)` works only against the dev
+  server and only when the build carries the secret: the Info.plist key `PlainDevAuthSecret`,
+  filled from the gitignored `Config/Signing.local.xcconfig` in Debug builds only, or the
+  `PLAIN_DEV_AUTH_SECRET` environment variable in tests. A Release build, Plain Dev on a phone
+  included, never carries it and signs in with Apple.
+- `server/scripts/with-local-server.sh` runs a command against a throwaway Postgres and the Go
+  server in this mode; the engine's live tests use it (`PLAIN_MESSAGES_TEST_URL`).

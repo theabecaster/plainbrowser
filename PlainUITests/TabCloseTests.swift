@@ -9,13 +9,13 @@ import XCTest
 final class TabCloseTests: XCTestCase {
     private var server: TestServer!
 
-    private func launch() throws -> XCUIApplication {
+    private func launch(_ extra: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         server = try TestServer()
         try server.start()
         addTeardownBlock { [server] in server?.stop() }
         let app = XCUIApplication.isolated()
-        app.launchArguments += ["-PlainInMemoryStore"]
+        app.launchArguments += ["-PlainInMemoryStore"] + extra
         app.launch()
         XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
         return app
@@ -562,7 +562,9 @@ final class TabCloseTests: XCTestCase {
     /// A card's menu in the switcher: the card kept takes the screen when the tab on screen
     /// closed, and the switcher's own Reopen names the count.
     func testCloseOtherTabsFromASwitcherCard() throws {
-        let app = try launch()
+        // Only the card's menu, no drag: without the lift under it, which stays paused while the
+        // menu shows and keeps XCUITest from ever seeing the app idle (`TestIsolation.disablesMenuDrag`).
+        let app = try launch(["-PlainUITestNoMenuDrag"])
         go(app, to: "/a")
         waitForPage(app, "Page A")
         tabsMenu(app, pick: "New Tab")

@@ -74,6 +74,8 @@ import Testing
         #expect(records.withLock { $0 }.isEmpty)
     }
 
+    // An exit test: macOS only, Swift Testing has none on iOS.
+    #if os(macOS)
     /// With no listener, a statement records nothing: `record` returns before it reads the SQL or
     /// builds a record. In a child process, where no other suite's listener is active; a listener
     /// that ran there would end it with a failure.
@@ -93,6 +95,7 @@ import Testing
             BindingTap.record(sql: unread(), values: [], statement: OpaquePointer(bitPattern: 1)!)
         }
     }
+    #endif
 
     /// A tap that stays set for a whole run: each record must not wrap the closure again (it
     /// once did, through `Mutex`'s `inout`, and overflowed the stack after a few thousand).

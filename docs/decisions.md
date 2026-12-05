@@ -7514,8 +7514,11 @@ Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §1
   latest). Context is the 10 received messages each side of every reported one, nearest kept
   when more than 40 qualify (`ReportSelection`). Only received messages with text are listed:
   own messages could never verify (protocol §12), and the sheet shows exactly what goes, so the
-  preview is the confirmation. A tap on a context message reports it too (up to 10, from up to
-  5 people).
+  preview is the confirmation. The sheet opens on the reported message; "10 Messages Around It"
+  lists the context in place, so nothing goes unseen and the long list never hides what was
+  long-pressed. A tap on a context message reports it too. Limits count items as the server
+  does: an edited message is one item plus one per edit (10 reported items from 5 people, 40
+  context items).
 - **Report and Block in one sheet.** A "Block @ana" switch while one person is reported; the
   block runs after the report is stored, so the evidence is never lost to it. Over the daily
   limit the switch becomes a Block button, as the spec's words promise ("You can still block.").

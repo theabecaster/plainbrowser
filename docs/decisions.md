@@ -7243,7 +7243,8 @@ holding musically while a slide stays up. Research and plan: `docs/research/intr
   audio is already playing, under VoiceOver, during a call, when Plain is not in front, after
   headphones are pulled and while a page plays sound. Plain never deactivates the session or puts
   a category back, so it can never undo a session WebKit took. A setting would be one more
-  control on every slide for a quiet sound that ends with its screen.
+  control on every slide for a quiet sound that ends with its screen. (The owner overrode "no mute
+  control" on 2026-12-05: see "Intro music: a glyph to mute it or hear it on Silent".)
 - **Off the main thread, nothing at launch.** A new leaf module `Soundtrack` (AVFAudio only, no
   dependency): pure rules (`SoundtrackRules`), the graph, and a player actor on its own serial
   queue. The files open after the first frame; the engine is released when the music ends. A
@@ -7443,3 +7444,55 @@ the app, with no question and no page first. Research, sources and measurements:
   written (found with `-PlainIdleProbe`: `_UIDragSourceLiftEffect`). Not an app regression: it
   fails the same at the commit after it landed and before the PlainSQLite merge. Same rule as the
   other menu-only tests ("UI test idle stalls"); users keep the drag.
+
+## Intro haptics: stronger, defined, and on for the whole slide (2026-12-05, intro-sound-glyph lane)
+
+The owner, on the Duo, in three passes: "stronger to accentuate the music more"; then "more
+strong, better felt and defined"; then "push the limits of the haptics for this feature, but keep
+it high quality and good haptics that match the music; keep them going the whole time, it feels
+like it goes away". Replaces the strengths, the bass's shape and the held-slide rule of
+"Intro haptics: the music, felt" (2026-12-04). Details: `docs/research/intro-haptics.md` §2.
+
+- **Strength:** bass 0.75 + 0.25 × velocity, cross-stick 0.60 + 0.20 × velocity, figures 0.90,
+  the ending 1.0; the loop's cap 0.95, the peak 1.0. Was 0.30 to 0.45: lighter than the UI's
+  `tap`. UI haptics still win through the 180 ms quiet after each one, not by being stronger.
+- **Definition:** sharper everywhere (bass 0.25 to 0.55 by pitch, cross-stick 0.80, figures 0.60
+  rising 0.10). A bass note is a transient on its onset with a 0.06 s tail (0.04 s for pickups)
+  at 0.6 of it, not a 0.12 s swell, so every hit is crisp and lands on the note heard.
+- **More of the music, every hit on a note:** the bass note on each bar's beat 1 (the chord
+  change) is struck at 1.0 and a little crisper; where the brushes rest (`promise`, `update-1`),
+  the guitar's strums the bass does not double are the rhythm's taps. The splash joins the
+  quiet scenes (the guitar alone there; the mark's `tap` is its haptic). Still generated from
+  `score.json`, so the feel follows the music when it is reworked.
+- **A held slide plays on:** no more 20 s full, 20 s thin, then nothing. One pattern covers 40 s
+  and a fresh one replaces it after 30 s, carrying what was handed over, so the spacing and duty
+  hold across swaps. The glyph is the way to stop it.
+- **Limits kept:** 60 ms spacing, the motor on at most 20 % of any 20 s, quiet under the
+  keyboard and a sheet, off with other audio, Low Power, a hot phone or no Taptic Engine. The
+  owner allowed 35 % and 40 ms; the music does not need them (measured about 10 % duty, 2.2
+  touches a second, never closer than 0.30 s). Energy: an estimate of about 0.1 W while a slide
+  is up, under 1 % of the battery an hour; to be measured on the Duo.
+
+## Intro music: a glyph to mute it or hear it on Silent (2026-12-05, intro-sound-glyph lane)
+
+The owner, on the Duo, overrode "no mute control": someone on Silent should be able to tap to
+hear the music, and someone with sound to tap to mute it. Details: `docs/research/intro-sound.md`,
+"The music glyph"; rules: `docs/state-rules.md`, "Screens with music: the music glyph".
+
+- **Three choices, one remembered:** Automatic (the default, the Silent switch decides:
+  `.ambient`), Off (never heard; the clock and the haptic music run on), On (heard even on
+  Silent: `.playback` with `.mixWithOthers`, still silent under the user's own audio or a page's
+  sound). One key, `PlainIntroMusic`, for onboarding, the update intros and Passport.
+- **Two looks and the cycle Automatic, Off, On, Off:** iOS gives apps no Silent switch API, so
+  Automatic shows as sound (`speaker.wave.2`), Off as `speaker.slash`, On as sound again. Every
+  tap changes the glyph: one tap mutes for whoever hears it; on Silent a tap shows Off and the
+  next plays it. Rejected: Automatic to On first, which gives the person hearing the music a tap
+  that changes nothing they can see or hear; a menu, two taps for everyone.
+- **Placement through one view:** `IntroMusicGlyphs` (sound, haptics), immediately before Skip,
+  so the update intros and Passport place both alike. Same size, color and hiding rules as the
+  haptics glyph; hidden while the run is silent whatever it says.
+- **Mid-intro:** Off fades out over the duck's 0.4 s and On back in over 0.6 s on the same
+  engine and clock; a run that began Off starts its sound from bar 1. The haptic music follows the
+  clock either way. On is heard under VoiceOver (the user's explicit choice); Automatic is not.
+- **The tap plays the selection tick**, unlike the haptics glyph: on Silent the first tap changes
+  nothing heard.

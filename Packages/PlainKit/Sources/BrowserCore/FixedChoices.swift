@@ -140,9 +140,13 @@ public enum FixedChoices {
     // MARK: Intro soundtrack (docs/research/intro-sound.md)
 
     /// The first-run intro (and later the update intros and Passport's sign-up) play a quiet
-    /// bossa under their slides (the owner's ask, 2026-12-04). No switch of Plain's: the Silent
-    /// switch silences it and the volume buttons set its level.
+    /// bossa under their slides (the owner's ask, 2026-12-04). By default the Silent switch
+    /// silences it and the volume buttons set its level; a glyph beside the haptics glyph turns it
+    /// on (heard even on Silent) or off (owner, on the Duo, 2026-12-05).
     public static let soundtrackEnabled = true
+    /// The user-defaults key of the music glyph's one remembered choice (onboarding, update
+    /// intros, Passport): absent for Automatic, "on" or "off".
+    public static let soundtrackMusicKey = "PlainIntroMusic"
     /// The music never starts at full level: it comes in over this long, which is also time to
     /// reach the volume buttons.
     public static let soundtrackFadeIn: Double = 1.2
@@ -173,7 +177,8 @@ public enum FixedChoices {
     /// A slide change's figure is skipped when the last one began under this many beats before:
     /// tapping Next quickly gives a moving mix, not a pile of figures.
     public static let soundtrackStingerGapBeats: Double = 2
-    /// VoiceOver speaks every step: no music under it (there is no mute to find first).
+    /// VoiceOver speaks every step: no music under it unless the user turned it on with the
+    /// glyph (then it is their choice, and the glyph turns it off again).
     public static let soundtrackSilentUnderVoiceOver = true
 
     // MARK: Intro haptic music (docs/research/intro-haptics.md)
@@ -186,32 +191,39 @@ public enum FixedChoices {
     public static let introHapticsDefaultOn = true
     /// The user-defaults key of the one remembered choice (onboarding, update intros, Passport).
     public static let introHapticsOffKey = "PlainIntroHapticsOff"
-    /// A bass note is a short round pluck, never a buzz. A note held a beat or more gets the long
-    /// pluck; the short pickup notes between get the short one, which keeps the motor on under
-    /// `introHapticsMaxDuty`.
-    public static let introHapticsBassDuration: Double = 0.12
-    public static let introHapticsBassPickupDuration: Double = 0.08
+    /// The haptic music's strength and definition: owner, on the Duo, 2026-12-05: stronger,
+    /// better felt and defined. Every hit is crisp, not mushy; the limits below (spacing, motor
+    /// duty, UI haptics first, nothing under the keyboard) are unchanged.
+    ///
+    /// A bass note is a sharp tap on its onset (a transient) with a brief tail under it, so the
+    /// beat is clearly defined and never a swell. A note held a beat or more gets the longer
+    /// tail; the short pickup notes between get the shorter one.
+    public static let introHapticsBassDuration: Double = 0.06
+    public static let introHapticsBassPickupDuration: Double = 0.04
+    /// The tail's strength against its onset's: body under the tap, never louder than it.
+    public static let introHapticsBassTailLevel: Double = 0.6
     /// Louder notes are felt a little more: intensity = base + span x velocity (0 to 1).
-    public static let introHapticsBassIntensity: (base: Double, span: Double) = (0.30, 0.12)
+    public static let introHapticsBassIntensity: (base: Double, span: Double) = (0.75, 0.25)
     /// The bass line's contour, not its pitch: sharpness from `low` at D2 (MIDI 38) to `high` an
     /// octave up.
-    public static let introHapticsBassSharpness: (low: Double, high: Double, lowPitch: Int, octave: Int) = (0.05, 0.30, 38, 12)
-    /// How fast a pluck dies away (Core Haptics' decay time, 0 to 1).
-    public static let introHapticsBassDecay: Double = 0.5
-    /// The brushes' cross-stick: light and crisp, clearly not the bass.
-    public static let introHapticsRhythmIntensity: (base: Double, span: Double) = (0.22, 0.10)
-    public static let introHapticsRhythmSharpness: Double = 0.60
+    public static let introHapticsBassSharpness: (low: Double, high: Double, lowPitch: Int, octave: Int) = (0.25, 0.55, 38, 12)
+    /// How fast the tail dies away (Core Haptics' decay time, seconds): over its own length.
+    public static let introHapticsBassDecay: Double = 0.06
+    /// The brushes' cross-stick: crisp, clearly not the bass.
+    public static let introHapticsRhythmIntensity: (base: Double, span: Double) = (0.60, 0.20)
+    public static let introHapticsRhythmSharpness: Double = 0.80
     /// The drum in score.json that is felt (not the shaker or the swirl: constant eighths buzz).
     public static let introHapticsRhythmDrum = "sideStick"
-    /// A slide change's figure: four small taps rising in sharpness.
-    public static let introHapticsStingerIntensity: Double = 0.38
-    public static let introHapticsStingerSharpness: (first: Double, step: Double) = (0.35, 0.10)
+    /// A slide change's figure: four taps rising in sharpness.
+    public static let introHapticsStingerIntensity: Double = 0.90
+    public static let introHapticsStingerSharpness: (first: Double, step: Double) = (0.60, 0.10)
     public static let introHapticsStingerNotes = 4
-    /// One warm close on the ending's chord.
-    public static let introHapticsEnding: (duration: Double, intensity: Double, sharpness: Double, decay: Double) = (0.20, 0.38, 0.10, 0.8)
-    /// Lighter than the UI's light `tap` on the device (tuned by the owner's demo).
-    public static let introHapticsLoopIntensityCap: Double = 0.42
-    public static let introHapticsPeakIntensity: Double = 0.45
+    /// One warm, full close on the ending's chord.
+    public static let introHapticsEnding: (duration: Double, intensity: Double, sharpness: Double, decay: Double) = (0.20, 1.0, 0.10, 0.8)
+    /// The loop's notes stay just under the downbeats, the figures and the ending, which may use
+    /// the full motor.
+    public static let introHapticsLoopIntensityCap: Double = 0.95
+    public static let introHapticsPeakIntensity: Double = 1.0
     /// A pluck, never a buzz.
     public static let introHapticsMaxContinuous: Double = 0.20
     /// The motor is on for at most this share of any 20 s: felt as music, not as a phone that
@@ -222,10 +234,21 @@ public enum FixedChoices {
     /// Two touches this close read as one, as in the UI. A touch also never starts while a pluck
     /// still sounds, so two never stack into something stronger than either.
     public static let introHapticsMinimumGap: TimeInterval = hapticMinimumGap
-    /// A held slide is felt in full this long, then thinned to one pluck a bar this long, then
-    /// not at all (HIG: a haptic that repeats becomes tiresome).
-    public static let introHapticsFullTime: Double = 20
-    public static let introHapticsThinTime: Double = 20
+    /// The companion plays as long as the music plays on a slide (owner, on the Duo,
+    /// 2026-12-05: "keep them going the whole time, it feels like it goes away"). One pattern
+    /// covers this far ahead; a fresh one replaces it after `introHapticsRefresh`, long before it
+    /// runs out, so the engine never holds an endless pattern and the duty and spacing hold
+    /// across the swap.
+    public static let introHapticsPatternLength: Double = 40
+    public static let introHapticsRefresh: Double = 30
+    /// The bass note on each bar's first beat is the chord change (one chord a bar, the Rhodes
+    /// lands there too): it is struck at the full motor and a little crisper, so the bar is felt.
+    /// Owner, on the Duo, 2026-12-05: more of the music, every hit matching a note.
+    public static let introHapticsDownbeat: (intensity: Double, sharpness: Double) = (1.0, 0.15)
+    /// Where the brushes rest, the guitar's comping is the rhythm that is heard: its strums are
+    /// felt as the rhythm's taps (one tap a strum, its first string). Not where the bass doubles
+    /// it: the bass's pluck is that note.
+    public static let introHapticsGuitarStrumBeats: Double = 0.1
     /// After a UI haptic the music is quiet this long: the UI haptic is felt alone, and the
     /// music is back on its next note.
     public static let introHapticsDuckHold: Double = 0.18
@@ -246,7 +269,8 @@ public enum FixedChoices {
     public static let introHapticsFollowSilentSwitch = false
     /// Scenes with no companion though their bass plays: typing a handle (the keyboard has its
     /// own key haptics, which Plain cannot observe).
-    public static let introHapticsQuietScenes: Set<String> = ["passportHandle"]
+    /// The splash is the guitar alone, and the mark's landing `tap` is its haptic.
+    public static let introHapticsQuietScenes: Set<String> = ["passportHandle", "splash"]
 
     /// The intro's default-browser step and the empty-tab "Set as Default Browser" card. On since
     /// Apple granted Plain the default-browser entitlement (`com.apple.developer.web-browser`,

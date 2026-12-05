@@ -54,6 +54,7 @@ public enum SoundtrackLog {
                 case let .oneShot(_, _, clip, _, _): record("clip:\(clip)")
                 case let .ending(_, ending): record("ending:\(ending)")
                 case let .stopped(_, reason): record("stopped:\(reason.rawValue)")
+                case let .muted(_, muted): record(muted ? "music:muted" : "music:unmuted")
                 case .cancelled, .ducked, .latency: break
                 }
             }

@@ -22,6 +22,8 @@ public enum SoundtrackEvent: Sendable, Equatable {
     case cancelled(generation: Int, ids: [Int])
     /// The sound is faded down while Plain is not in front (the clock keeps running).
     case ducked(generation: Int, Bool)
+    /// The music glyph faded the sound out (true) or back in. The clock keeps running.
+    case muted(generation: Int, Bool)
     /// The route's output latency changed without a restart.
     case latency(generation: Int, seconds: TimeInterval)
     /// An ending was accepted.
@@ -115,7 +117,10 @@ actor SoundtrackPlayer {
     private var isTicking = false
     private var nextOneShot = 0
     private var audibility = SoundtrackAudibility.off
-    private var setCategory = false
+    #if os(iOS)
+    /// The category and options Plain last set, if it set them.
+    private var ours: (category: AVAudioSession.Category, options: AVAudioSession.CategoryOptions)?
+    #endif
     private var observers: [any NSObjectProtocol] = []
 
     init(
@@ -208,7 +213,8 @@ actor SoundtrackPlayer {
 
     private func perform(_ command: SoundtrackRules.Command) {
         switch command {
-        case let .start(generation, audio, cue, ducked): start(generation: generation, audio: audio, cue: cue, ducked: ducked)
+        case let .start(generation, audio, cue, ducked, music): start(generation: generation, audio: audio, cue: cue, ducked: ducked, music: music)
+        case let .music(music): setMusic(music)
         case let .scene(cue): scene(cue)
         case .accent(.stamp): stamp()
         case let .duck(ducked): duck(ducked)
@@ -219,7 +225,7 @@ actor SoundtrackPlayer {
 
     private func frames(_ seconds: Double) -> Int64 { Int64((seconds * SoundtrackGraph.sampleRate).rounded()) }
 
-    private func start(generation: Int, audio: Bool, cue: SoundtrackCue, ducked: Bool) {
+    private func start(generation: Int, audio: Bool, cue: SoundtrackCue, ducked: Bool, music: SoundtrackMusic) {
         let interval = Signposts.signposter.beginInterval(Signposts.soundtrackStart, "\(audio ? "audio" : "clock", privacy: .public)")
         defer { Signposts.signposter.endInterval(Signposts.soundtrackStart, interval) }
         prepare()
@@ -233,7 +239,7 @@ actor SoundtrackPlayer {
         if audio {
             do {
                 guard assetsReady else { throw CocoaError(.fileReadUnknown) }
-                try takeSession()
+                try takeSession(for: music)
                 let made = try SoundtrackGraph(
                     sources: sources, clips: clips, silent: silent,
                     onPassConsumed: { [inbox] stem in inbox.yield(.refill(stem: stem, generation: generation)) },
@@ -242,6 +248,7 @@ actor SoundtrackPlayer {
                 made.setScene(score.gains(for: cue), at: 0, over: 0)
                 made.setStemLevel(1, at: 0, over: frames(FixedChoices.soundtrackFadeIn))
                 made.setDuck(ducked ? 0 : 1, at: 0, over: 0)
+                made.setMute(music == .off ? 0 : 1, at: 0, over: 0)
                 // Beat 0 is set once the engine runs, a little ahead of that moment.
                 startHost = try made.start(lead: FixedChoices.soundtrackStartLead)
                 graph = made
@@ -311,6 +318,24 @@ actor SoundtrackPlayer {
         let seconds = ducked ? FixedChoices.soundtrackDuckFade : FixedChoices.soundtrackReturnFade
         transport.graph?.setDuck(ducked ? 0 : 1, at: transport.frame, over: frames(seconds))
         hub.send(.ducked(generation: transport.generation, ducked))
+        tick()
+    }
+
+    /// The music glyph changed while the sound runs: the session follows the choice, and the
+    /// sound fades out or back in with the duck's fades while the clock runs on.
+    private func setMusic(_ music: SoundtrackMusic) {
+        guard let transport, let graph = transport.graph else { return }
+        do {
+            try takeSession(for: music)
+        } catch is HandedOver {
+            handle(.pageAudioBegan)
+            return
+        } catch {
+            // The category could not change: the level still does.
+        }
+        let off = music == .off
+        graph.setMute(off ? 0 : 1, at: transport.frame, over: frames(off ? FixedChoices.soundtrackDuckFade : FixedChoices.soundtrackReturnFade))
+        hub.send(.muted(generation: transport.generation, off))
         tick()
     }
 
@@ -442,17 +467,23 @@ actor SoundtrackPlayer {
         #endif
     }
 
-    /// Ambient: the Silent switch mutes it, it mixes with the user's audio and never interrupts
-    /// or ducks it. Starting the engine activates the session. Plain never deactivates it and
-    /// never puts a category back. If someone else has changed the category since (a page
-    /// playing, dictation), the session is theirs.
-    private func takeSession() throws {
+    /// Automatic (and off): ambient, so the Silent switch mutes it. On: playback mixed with
+    /// others, so the Silent switch does not. Either way it mixes with the user's audio and never
+    /// interrupts or ducks it. Starting the engine activates the session. Plain never deactivates
+    /// it and never puts a category back. If someone else has changed the category since Plain
+    /// set it (a page playing, dictation), the session is theirs.
+    private func takeSession(for music: SoundtrackMusic) throws {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        if setCategory, session.category != .ambient { throw HandedOver() }
+        let category: AVAudioSession.Category = music == .on ? .playback : .ambient
+        let options: AVAudioSession.CategoryOptions = music == .on ? [.mixWithOthers] : []
+        // Category and options together: a page's `.playback` is not Plain's mixed one.
+        if let ours, session.category != ours.category || session.categoryOptions != ours.options { throw HandedOver() }
         if session.category == .playAndRecord || session.category == .record { throw HandedOver() }
-        if session.category != .ambient { try session.setCategory(.ambient, mode: .default, options: []) }
-        setCategory = true
+        if session.category != category || session.categoryOptions != options {
+            try session.setCategory(category, mode: .default, options: options)
+        }
+        ours = (category, options)
         #endif
     }
 

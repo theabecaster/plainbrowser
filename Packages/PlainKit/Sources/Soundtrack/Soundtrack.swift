@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import Observation
+import PerfSignposts
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -26,8 +27,22 @@ public final class Soundtrack {
     }
     /// Runs on every change of `audibility` (the UI tests' log).
     @ObservationIgnored public var onAudibilityChange: ((SoundtrackAudibility) -> Void)?
+    /// The music glyph's choice: one for onboarding, every update intro and Passport, remembered.
+    public private(set) var music: SoundtrackMusic
+
+    /// Whether the music glyph shows: a run is on screen and the glyph can change what is heard.
+    /// Not while the user's own audio or a page's sound has the run (it stays silent whatever
+    /// the glyph says), nor once the sound is gone for the run (a failed engine, headphones
+    /// pulled). Hidden then, never dimmed.
+    public var canChooseMusic: Bool {
+        switch audibility {
+        case .off, .silent(.otherAudio), .silent(.pageAudio), .silent(.failed), .silent(.routeLost): false
+        case .playing, .silent(_): true
+        }
+    }
 
     @ObservationIgnored private let mode: Mode
+    @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let hub = SoundtrackEventHub()
     @ObservationIgnored private var messages: AsyncStream<SoundtrackPlayer.Message>.Continuation?
     @ObservationIgnored private var nextRun = 0
@@ -36,8 +51,32 @@ public final class Soundtrack {
     /// - Parameter mode: nil reads it from the launch: off when `FixedChoices.soundtrackEnabled`
     ///   is false and in isolated test runs, unless `-PlainSoundtrack silent` asks for the whole
     ///   engine with its output at zero (the test Macs stay quiet).
-    public init(mode: Mode? = nil) {
+    public init(mode: Mode? = nil, defaults: UserDefaults = TestIsolation.defaults) {
         self.mode = mode ?? Self.launchMode(arguments: ProcessInfo.processInfo.arguments)
+        self.defaults = defaults
+        music = defaults.string(forKey: FixedChoices.soundtrackMusicKey).flatMap(SoundtrackMusic.init(rawValue:)) ?? .automatic
+    }
+
+    // MARK: The glyph
+
+    /// The glyph's tap: Automatic or On to Off, Off to On (`SoundtrackMusic.next`).
+    public func cycleMusic() {
+        setMusic(music.next)
+    }
+
+    /// Sets and remembers the choice. A run on screen follows at once: Off fades the sound out
+    /// and On fades it in (or starts it from bar 1 when the run had no sound), the clock and the
+    /// haptic music running on.
+    public func setMusic(_ music: SoundtrackMusic) {
+        guard music != self.music else { return }
+        self.music = music
+        if music == .automatic {
+            defaults.removeObject(forKey: FixedChoices.soundtrackMusicKey)
+        } else {
+            defaults.set(music.rawValue, forKey: FixedChoices.soundtrackMusicKey)
+        }
+        Signposts.signposter.emitEvent(Signposts.introMusicToggle, "\(music.rawValue, privacy: .public)")
+        sendIfRunning(.event(.music(music)))
     }
 
     public nonisolated static func launchMode(arguments: [String]) -> Mode {
@@ -118,6 +157,7 @@ public final class Soundtrack {
     // MARK: What the app is doing
 
     private func sendConditions() {
+        send(.event(.music(music)))
         #if canImport(UIKit)
         let state = UIApplication.shared.applicationState
         send(.event(.foreground(state != .background)))

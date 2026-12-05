@@ -360,7 +360,7 @@ flavor is a switch read in five places, each listed so onboarding's paths are un
 |---|---|---|
 | Steps | As today | `intro.slides`, fixed |
 | Start | Splash mark assembles, the AI check, icon previews, the default-browser refresh | None of these. The dawn is at the first slide's scene from the first frame. A slide that needs a check of its own (as Browse for Me needs the AI check) runs it in the instance's `check()`, before the slide is shown |
-| Top row | Rings, Skip | "New in Plain" in the rings' place. One slide: nothing else (the slide's own exit is the way out; two exits would repeat each other, state-rules principle 1). Two or more slides: the rings after the words, and Skip on every slide but the last, where the slide's own exit is the way out. The haptics glyph trailing, or leading Skip (`intro-haptics.md` §6) |
+| Top row | Rings, Skip | "New in Plain" in the rings' place. One slide: nothing else (the slide's own exit is the way out; two exits would repeat each other, state-rules principle 1). Two or more slides: the rings after the words, and Skip on every slide but the last, where the slide's own exit is the way out. The music glyphs (`IntroMusicGlyphs`: sound, then haptics) trailing, or leading Skip (`intro-haptics.md` §6, `intro-sound.md` "The music glyph") |
 | Last button | Per the step list | "Done", replacing the last slide's forward button (or added, for a step with none) |
 | End | `IntroGate.markSeen()` and the update intro's mark (§2.3), then `onFinish`; the browser is built under it | No `IntroGate.markSeen()` (the id was marked when the window showed). `onFinish(outcome)`; the browser already exists under it |
 
@@ -412,7 +412,7 @@ It caps at `.xxxLarge` (the row is 44 pt, as Skip's); at the accessibility sizes
 line above the slide's headline and scrolls with it. With two or more slides at the
 accessibility sizes, the rings stay in the row and the words move.
 
-**Rings that do not fit.** The row's controls keep their 44 pt targets first (the haptics glyph,
+**Rings that do not fit.** The row's controls keep their 44 pt targets first (the music glyphs,
 Skip). The rings take what is left. When the rings at the intro's size do not fit beside "New in
 Plain", the words move to the line above the headline (as at the accessibility sizes). When they
 still do not fit, the rings become one thin progress line in the rings' ink, filled to the

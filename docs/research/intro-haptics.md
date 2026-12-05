@@ -34,7 +34,7 @@ a glyph is good enough."
   and Passport. VoiceOver:
   "Haptic Music", On or Off. Hidden where the companion cannot play.
 - **Cost:** nothing before the first frame. One `CHHapticEngine` started when the music begins,
-  released when it ends. One pattern per scene (its whole felt life, at most 40 s), scheduled
+  released when it ends. One pattern at a time (40 s ahead, refreshed every 30 s while a scene plays), scheduled
   once on the scene's beat. No dependency, no
   asset: the notes come from the soundtrack's `score.json`.
 - **Needs from the sound lane:** six items, §4.4. Most are already in its revision 5.
@@ -83,28 +83,42 @@ What the actuator does well is the felt, low part of music. That is the design.
 
 The soundtrack (intro-sound §2): 96 BPM bossa in D, a beat 625 ms, a bar 2.5 s, one 8-bar loop of
 20.000 s, five stems (guitar, bass, brushes, rhodes, vibes) mixed per scene. The companion takes
-**two voices and one accent** from the same notes, nothing else:
+**two voices and their accents** from the same notes, nothing else:
 
 | Voice | From `score.json` | Felt as | Intensity | Sharpness | Length |
 |---|---|---|---|---|---|
-| **Bass** | `bass` stem notes | A short, round pluck: `HapticContinuous`, `Sustained` 0, `AttackTime` 0, `DecayTime` from the length | 0.30 to 0.42 by velocity | 0.05 to 0.30 by pitch (D2 low, D3 higher): the line's contour, not its pitch | 0.12 s |
-| **Rhythm** | `brushes` stem, cross-stick hits only (the drum name in `score.json`; not the shaker, not the ride) | A light, crisp tap: `HapticTransient` | 0.22 to 0.32 by velocity | 0.60 | — |
-| **Stinger** | `step-1/2/3` one-shots, their four notes | Four small taps rising in sharpness, on the notes' onsets | 0.38 | 0.35, 0.45, 0.55, 0.65 | — |
-| **Ending** | `ending` one-shot: the onset of its chord (one beat after the clip starts) | One pluck, longer decay | 0.38 | 0.10 | 0.20 s |
+| **Bass** | `bass` stem notes, every one | A struck pluck: a `HapticTransient` on the onset, with a brief `HapticContinuous` tail under it (`Sustained` 0, `AttackTime` 0, `DecayTime` 0.06) at 0.6 of the tap | 0.75 to 0.95 by velocity | 0.25 to 0.55 by pitch (D2 low, D3 higher): the line's contour, not its pitch | tail 0.06 s (held notes), 0.04 s (pickups) |
+| **Downbeat** | the bass note on each bar's beat 1: the chord change (one chord a bar; the Rhodes lands there too) | The same struck pluck, harder and crisper | 1.0 | +0.15 | as the bass |
+| **Rhythm** | `brushes` stem, cross-stick hits only (the drum name in `score.json`; not the shaker, not the ride). Where the brushes rest (`promise`, `update-1`): the guitar's strums the bass does not double, one tap a strum | A crisp tap: `HapticTransient` | 0.60 to 0.80 by velocity | 0.80 | — |
+| **Stinger** | `step-1/2/3` one-shots, their four notes | Four taps rising in sharpness, on the notes' onsets | 0.90 | 0.60, 0.70, 0.80, 0.90 | — |
+| **Ending** | `ending` one-shot: the onset of its chord (one beat after the clip starts) | One pluck, longer decay | 1.0 | 0.10 | 0.20 s |
+
+Strength and definition (owner, on the Duo, 2026-12-05: "more strong, better felt and defined";
+"push the limits of the haptics for this feature, but keep it high quality and good haptics that
+match the music"). Every hit is a transient on an audible note's onset, so it is crisp and lines
+up with the sound; the bass's tail adds body without turning into a swell.
 
 Not felt: the guitar (its thumb doubles the bass, its fingers would double the rhythm into a
 blur), the shaker and ride (constant eighths are the buzz), the Rhodes (held chords), the tune
 (above the actuator's band, §1.2), the ending's pickup (it lands too close to Let's Go's
 `success`). The Passport `stamp` is felt through the UI's own `tap`, not the companion.
 
-**Density and duty.** Per 8-bar pass: about 24 bass plucks and about 20 rhythm taps, roughly 2.2
-onsets a second. Estimated actuator-on time: 24 × 0.12 s + 20 × 0.03 s (a transient, estimated)
-≈ 3.5 s of 20 s, **under 18 %**. The generator checks the union of event intervals against a 20 %
-limit (§5). That is a design estimate; energy is measured on the Duo (§9, P4).
+**Density and duty.** Per 8-bar pass (20 s): 32 bass notes (8 of them downbeats) and 20
+cross-stick taps (or the guitar's strums), merged to 44 touches: 2.2 a second, never more than
+0.95 s apart, never closer than 0.30 s. Measured from the goldens: the motor is on **about 10 %**
+of any 20 s (16 × 0.06 s + 16 × 0.04 s of tail, transients counted as 30 ms). The limits stay:
+20 % of any 20 s and 60 ms spacing. The owner allowed up to about 35 % and 40 ms; the score does
+not need them, and every extra touch would have no note under it.
 
-The intensities are relative design targets, tuned on the device by the owner's demo: Core Haptics
-intensity and UIKit's impact intensity are not one calibrated scale. The aim is that the
-companion always feels lighter than the UI's light `tap`.
+**Energy (an estimate, not measured).** The companion now plays as long as a slide is up, at up
+to the full motor. With the motor on about 10 % of the time and a Taptic Engine drawing on the
+order of 1 W while driven hard, that is about 0.1 W while the intro is open: under 1 % of an
+iPhone battery for an hour on one slide, and nothing once the intro ends. P4 (§9) measures it on
+the Duo.
+
+The intensities are relative design targets, tuned on the device by the owner: Core Haptics
+intensity and UIKit's impact intensity are not one calibrated scale. UI haptics still win: the
+music is quiet for 180 ms after each one (§4.11), so they are felt alone however strong it is.
 
 ### 2.2 Scenes
 
@@ -114,30 +128,26 @@ count (the `update-1` to `update-5` rungs) need nothing new.
 
 | Cue | Sound | Felt |
 |---|---|---|
-| `splash` | Guitar fades in | Nothing of the companion's. The mark's landing `tap` is the splash's haptic (haptics.md §4.11) |
-| `promise`, `update-1` | Guitar, bass | Bass |
+| `splash` | Guitar fades in | Nothing of the companion's (a quiet scene). The mark's landing `tap` is the splash's haptic (haptics.md §4.11) |
+| `promise`, `update-1` | Guitar, bass | Bass + the guitar's strums |
 | `inside`, `icon`, `blocking`, `browseForMe`, `messages`, `defaultBrowser`, `passportPrint`, `update-2` to `update-5` | Brushes and more | Bass + rhythm |
 | `passportHandle` (typing a handle) | Thinner | **Nothing.** The keyboard plays its own key haptics, which Plain cannot observe; ours would muddy them |
 | A slide change with a stinger (`oneShot(step-n)`) | Stinger on the next eighth | The stinger's four taps |
 | A slide change whose stinger was skipped (the 2-beat gap) | `scene` only | The new scene's voices, no accent |
 
-### 2.3 Holding a slide (fatigue)
+### 2.3 Holding a slide
 
-The music holds forever; the companion does not. A scene's **age** is music time since the beat
-the scene began (a `scene` event, a `started` timeline, or the glyph turned on). It runs on while
-Plain is inactive (the music does too); a new `started` (a restart from bar 1) or `scene` resets
-it. Each event is chosen by the age **at its own onset**, not by loop passes, so a scene entered
-mid-loop changes at exactly 20 s and stops at exactly 40 s.
+The companion plays as long as the music plays on a slide (owner, on the Duo, 2026-12-05: "keep
+them going the whole time, it feels like it goes away"). The earlier rule (20 s full, 20 s of
+one pluck a bar, then nothing, after the HIG's "a haptic ... can become tiresome") is gone: the
+owner judged the fading feel as the music leaving, and the glyph turns it off for anyone who
+tires of it.
 
-| Music time on the scene | Felt |
-|---|---|
-| 0 to 20 s | The scene's companion |
-| 20 to 40 s | Thin: the bass note nearest each bar's beat 1 only (8 plucks) |
-| After 40 s | Nothing, until the next `scene`, a new `started`, or the glyph turned off and on |
-
-The HIG:
-"Sometimes a haptic can feel just right when it happens occasionally, but become tiresome when it
-plays frequently."
+One pattern covers 40 s (`introHapticsPatternLength`). Thirty seconds in
+(`introHapticsRefresh`), a fresh pattern from now replaces it, as any other decision does (§4.3):
+it starts a lead from now, carries the touches already handed over, and so keeps the spacing and
+the duty across the swap. A newer decision (a slide change, a figure) makes its own refresh; an
+older one's does nothing.
 
 ### 2.4 Endings
 
@@ -162,7 +172,7 @@ stopped (§4.3). In resolving, the pluck's beat comes from the `oneShot` for the
 - A continuous event longer than 0.20 s, or anything sustained across beats (the buzz).
 - Two companion onsets within 60 ms of each other, across every source (loop wrap, scene swap,
   stinger, ending). One pattern sounds at a time, so this is checked on its merged events (§4.3).
-- Intensity above 0.42 in a loop or 0.45 anywhere.
+- Intensity above 0.95 in a loop (the downbeat's accent excepted) or 1.0 anywhere.
 - Anything during the splash, while `passportHandle` is the scene, while Plain is inactive, during
   the soundtrack's `ducked(true)`, or after the ending's pluck.
 - Parameter curves. Curves apply to the whole pattern
@@ -211,10 +221,9 @@ So the companion plays whenever the music's clock runs and the glyph is on:
 
 `Soundtrack.silentSwitchOn` stays nil (§4.4, item 6).
 
-The glyph drives the companion only, not `Soundtrack.muted`. The owner asked to turn the haptic
-music off; the sound's own controls are the Silent switch and the volume buttons (intro-sound,
-"No mute control"). If the owner later wants one glyph for both, setting `muted` from it is a
-one-line change, decided then.
+The glyph drives the companion only. The sound has its own glyph beside it since 2026-12-05
+(intro-sound, "The music glyph"): the two are separate choices, so the music can be felt and not
+heard, or heard and not felt.
 
 Per the soundtrack's `Audibility`:
 
@@ -227,7 +236,7 @@ Per the soundtrack's `Audibility`:
 | `.silent(.inactive)` / `ducked(true)` | Muted, keeping its place; back with `ducked(false)` | A system sheet, Control Center |
 | `.silent(.interrupted)` | Off; back with the next `started` | A call; the soundtrack restarts from bar 1 |
 | `.silent(.routeLost)` | Plays | Headphones pulled: the sound is gone for the run, the engine still runs, the feel carries it (as on Silent) |
-| `.silent(.muted)` | Plays | Only if the owner later links them (above) |
+| `.silent(.muted)` | Plays, on the same clock (a mute mid-run only fades the sound) | The music glyph Off: the user turned the sound off, not the feel |
 | `.silent(.failed)` | Plays if a timeline exists (§4.4, item 2), else off | The music broke; the feel need not |
 | `.off` | Off | No soundtrack, no clock |
 
@@ -268,7 +277,7 @@ or WebKit. FeatureUI wires it to the screens, the glyph and `Haptic.observe`.
 
 | Piece | What | Tested where |
 |---|---|---|
-| `HapticScore` | Pure: notes → AHAP values (Codable, Sendable): a scene's life pattern from any start beat and age, stingers merged in, the ending (§5) | `swift test` |
+| `HapticScore` | Pure: notes → AHAP values (Codable, Sendable): a scene's pattern from any start beat, stingers merged in, the ending (§5) | `swift test` |
 | `HapticCompanionRules` | Pure state machine. Inputs: toggle, hardware, Low Power, thermal, audibility, soundtrack events (with generation), app active, Plain sheet, engine stops, terminal ends. Outputs: commands (schedule segment, set level, duck until, stop at, teardown) and `isAvailable` | `swift test` |
 | `HapticCompanionPlayer` | An actor whose executor is its own `DispatchSerialQueue`. Owns the `CHHapticEngine` and the one current player; runs commands | Duo proofs (no engine in the simulator) |
 | `HapticCompanion` | `@MainActor` facade: `isAvailable` and `isOn` (observable, for the glyph), `setOn(_:)`. Subscribes to `Soundtrack.events()` and `audibility`; installs the Haptic observer | `swift test` with the recording player |
@@ -310,10 +319,9 @@ generation: `started(Timeline)`, `scene(cue, atBeat)`, `oneShot(id, clip, atBeat
   With AirPods the latency is 100+ ms; the pluck lands with the note heard, not the note rendered.
   The soundtrack's sentence "adds the timeline's output latency so taps land with the sound heard"
   is the same rule.
-- **One pattern per scene.** A scene's whole felt life is at most 40 s (§2.3), so it is one
-  pattern: from the scene's start beat to age 40 s, each event taken from the full or thin variant
-  by its age at its onset, the loop unrolled across its boundary, the stinger merged in. 40 s of
-  events is under 100 events, and every continuous event is 0.20 s at most (far under Apple's 30 s
+- **One pattern at a time.** A pattern covers 40 s from its start (§2.3), the loop unrolled
+  across its boundary, the stinger merged in; a fresh one replaces it after 30 s while the scene
+  plays. 40 s of events is under 120 events, and every continuous event is 0.20 s at most (far under Apple's 30 s
   limit for one event). Started with `player.start(atTime: target(startBeat))`. Clock drift over
   40 s is far under a millisecond, so nothing re-anchors mid-scene.
 - **Suffix.** A late start, the glyph turned on, or a rebuild (below) uses the same function from
@@ -402,14 +410,16 @@ Each output is an AHAP value (Codable), turned into `CHHapticPattern(dictionary:
 1. **Select.** For scene c: bass notes if `bass` has a gain above 0 in c; cross-stick hits if
    `brushes` does. Stingers and the ending from their clips.
 2. **Time.** onset s = onset beats × 60 / tempo (from the score, never a constant).
-3. **Map.** Bass: `HapticContinuous`, `Duration` 0.12, `HapticIntensity`
-   0.30 + 0.12 × (velocity / 127), `HapticSharpness` 0.05 + 0.25 × clamp((pitch − 38) / 12, 0, 1),
-   `Sustained` 0, `AttackTime` 0, `DecayTime` 0.5. Rhythm: `HapticTransient`, intensity
-   0.22 + 0.10 × (velocity / 127), sharpness 0.60. Stinger note k (0 to 3): transient, 0.38,
-   sharpness 0.35 + 0.10 × k. Ending: continuous 0.20 s, 0.38, sharpness 0.10, decay 0.8.
-4. **Age.** For a scene life from start beat b0: unroll the loop from b0 to age 40 s; an event at
-   age < 20 s comes from the full variant, 20 to 40 s from the thin variant (only the bass note
-   nearest each bar's beat 1), none after.
+3. **Map.** Bass: a `HapticTransient` at `HapticIntensity` min(0.95, 0.75 + 0.25 × (velocity /
+   127)) and `HapticSharpness` 0.25 + 0.30 × clamp((pitch − 38) / 12, 0, 1), plus a
+   `HapticContinuous` tail at the same time and sharpness, 0.6 of the intensity, `Duration` 0.06
+   (held notes) or 0.04 (pickups), `Sustained` 0, `AttackTime` 0, `DecayTime` 0.06. The bass note
+   on each bar's beat 1: intensity 1.0, sharpness +0.15. Rhythm: `HapticTransient`, intensity
+   0.60 + 0.20 × (velocity / 127), sharpness 0.80; from the guitar's strums (first onset of each
+   0.1-beat cluster, not within 0.1 beat of a bass note) where the brushes rest. Stinger note k
+   (0 to 3): transient, 0.90, sharpness 0.60 + 0.10 × k. Ending: continuous 0.20 s, 1.0,
+   sharpness 0.10, decay 0.8.
+4. **Unroll.** For a scene from beat b0 (or from now, if later): unroll the loop for 40 s.
 5. **Merge and space.** §4.3's merge (60 ms, stinger > bass > rhythm), including the wrap from the
    loop's end to its start.
 6. **Check.** Every intensity ≤ cap; every continuous ≤ 0.20 s; the union of event intervals
@@ -480,7 +490,7 @@ the UI haptic's kind, actor latency in ms), `introHaptics.drop` (event), `introH
 | What | How |
 |---|---|
 | Generator | For every scene: only bass/rhythm, as the scene's stems say; intensities ≤ caps; continuous ≤ 0.20 s; onsets ≥ 60 ms apart including the loop wrap; duty ≤ 20 %; thin ≤ 8 events; onset s = beats × 60 / tempo; golden AHAP files match; `CHHapticPattern(dictionary:)` accepts each (no engine needed) |
-| Patterns | Scene entry at every eighth of the loop: full until age 20 s, thin to 40 s, nothing after, exactly; suffix at every eighth with ages kept; stinger merge at every eighth, including across the loop boundary; the 60 ms rule across swaps; cancelled rebuild |
+| Patterns | Scene entry at every eighth of the loop: full for the whole pattern, the same music ten minutes in; refreshed patterns keep the gap and the duty across swaps; suffix at every eighth; stinger merge at every eighth, including across the loop boundary; the 60 ms rule across swaps; cancelled rebuild |
 | Rebuilds | A fake that keeps every submitted command (starts, stops, mutes) in order: every decision at every moment of a lead window gives one stop per old player at the new player's start, never a moved stop; two decisions inside one lead lose only the events inside it, logged; old revisions do nothing |
 | Endings | `end(.fade)` with no one-shot pending stops at once; `end(.resolve)` then the ending's `oneShot` plays one pluck; no `oneShot` in 0.5 s ends; `.cut` during resolving retires the pluck |
 | Rules | Every row of §2.7 and §3, alone and combined, in every phase (before engine, live, resolving, ended); stale generations (old run, old engine) do nothing; engine stop → one restart → second failure off; fatigue counting and its resets |
@@ -525,15 +535,17 @@ soundtrack. The companion's own decisions:
 |---|---|---|
 | `introHapticsEnabled` | true | The owner's ask |
 | `introHapticsDefaultOn` | true | The point of these screens; the glyph to stop it is in view (§6) |
-| `introHapticsBass` | 0.12 s, intensity 0.30 + 0.12 × velocity, sharpness 0.05 to 0.30 over D2 to D3, decay 0.5 | A short round pluck whose contour follows the bass line; keeps the duty under 20 % |
-| `introHapticsRhythm` | intensity 0.22 + 0.10 × velocity, sharpness 0.60 | Light and crisp, clearly not the bass |
-| `introHapticsStinger` | 0.38, sharpness 0.35 rising 0.10 a note | A small rise that marks the change |
-| `introHapticsEnding` | 0.20 s, 0.38, sharpness 0.10, decay 0.8 | One warm close on the chord |
-| `introHapticsLoopIntensityCap` / `introHapticsPeakIntensity` | 0.42 / 0.45 | Lighter than the UI's light `tap` on the device (tuned by the demo) |
+| `introHapticsBass` | tap + tail 0.06 s (pickups 0.04 s) at 0.6 of the tap, intensity 0.75 + 0.25 × velocity, sharpness 0.25 to 0.55 over D2 to D3, decay 0.06 | A defined beat, not a swell; the contour follows the bass line (owner, on the Duo, 2026-12-05) |
+| `introHapticsDownbeat` | intensity 1.0, sharpness +0.15 | The chord change on each bar's beat 1, felt as the bar |
+| `introHapticsRhythm` | intensity 0.60 + 0.20 × velocity, sharpness 0.80 | Crisp, clearly not the bass |
+| `introHapticsGuitarStrumBeats` | 0.1 beat | One tap a strum where the guitar's comping is the rhythm heard |
+| `introHapticsStinger` | 0.90, sharpness 0.60 rising 0.10 a note | A rise that marks the change |
+| `introHapticsEnding` | 0.20 s, 1.0, sharpness 0.10, decay 0.8 | One warm, full close on the chord |
+| `introHapticsLoopIntensityCap` / `introHapticsPeakIntensity` | 0.95 / 1.0 | Strong and defined (owner, on the Duo, 2026-12-05); the downbeats, figures and ending use the full motor |
 | `introHapticsMaxContinuous` | 0.20 s | A pluck, never a buzz |
 | `introHapticsMaxDuty` | 20 % | Felt as music, not as a phone that keeps vibrating |
 | `introHapticsMinimumGap` | = `hapticMinimumGap` (0.06 s) | Two touches this close read as one, as in the UI |
-| `introHapticsFullTime` / `introHapticsThinTime` | 20 s / 20 s | A held scene is felt for 40 s at most (HIG: overuse becomes tiresome) |
+| `introHapticsPatternLength` / `introHapticsRefresh` | 40 s / 30 s | A held scene is felt as long as it plays (owner, 2026-12-05); a fresh pattern before each runs out |
 | `introHapticsDuckHold` | 0.18 s | The UI haptic is felt alone; the music is back on its next note |
 | `introHapticsEndingWait` | 0.5 s | How long resolving waits for the ending's `oneShot` before it ends |
 | `introHapticsSyncTarget` | 0.02 s | The design target for felt vs heard (judged by the demo) |
@@ -601,9 +613,9 @@ itself.
    (`iphone.radiowaves.left.and.right` / `iphone.slash`) is restricted as well ("may only be used
    to refer to Apple's iPhone") and fits less exactly. An owner pick.
 2. **Bass pickups are shorter.** The bass line has 32 notes a loop, not the 24 estimated in §2.1.
-   With every pluck at 0.12 s the fullest scene measured 21 % duty. Notes held a beat or more keep
-   0.12 s; the pickups between get 0.08 s. Measured: 44 touches per 20 s (2.2 a second), under
-   18 % duty.
+   Notes held a beat or more get the longer tail (0.06 s); the pickups between get 0.04 s.
+   Measured: 44 touches per 20 s (2.2 a second), about 10 % duty (it was under 18 % with the
+   earlier 0.12 s swells).
 3. **No touch while a pluck still sounds.** The merge keeps the 60 ms rule and also drops a touch
    that would start inside the pluck before it, so two never stack into something stronger than
    either (the "softer than UI haptics" rule would otherwise depend on luck).
@@ -667,8 +679,8 @@ to tune, if something is off, are all `introHaptics…` in `FixedChoices`.
 - [ ] Tap Next: four small rising taps, once, just after the tap.
 - [ ] Let's Go: the success haptic, then one warm pluck about a second later, then nothing.
       Skip: it just stops.
-- [ ] Hold one step: after 20 s it thins to one pluck every 2.5 s; after 40 s it rests. The next
-      step brings it back.
+- [ ] Hold one step for two minutes: it plays on with the music, with no gap or doubled hit at
+      the 30 s pattern swaps.
 
 **Timing against the music**
 

@@ -63,6 +63,8 @@ struct HapticCompanionRules: Sendable {
         case duck
         case endingWait(Int)
         case endingDone(Int)
+        /// The pattern of this revision is running out: a fresh one from now.
+        case refresh(Int)
     }
 
     enum Event: Sendable, Equatable {
@@ -117,8 +119,6 @@ struct HapticCompanionRules: Sendable {
     private var inactive = false
     private var duckUntil = -Double.infinity
     private var rebuildPending = false
-    /// The glyph was turned on: the scene's age counts from the next pattern's start.
-    private var resetsAge = false
     /// The touches handed to the engine in the last `introHapticsDutyWindow`: when each is felt
     /// (host seconds, so a change of the route's latency cannot move them) and how long a pluck
     /// sounds (0: a tap). Those still ahead are replaced by the next pattern.
@@ -189,7 +189,6 @@ struct HapticCompanionRules: Sendable {
             let turnedOn = new.on && !conditions.on
             let turnedOff = !new.on && conditions.on
             conditions = new
-            if turnedOn { resetsAge = true }
             // An ending's pluck does not outlive the glyph turned off, Low Power or heat.
             if phase == .resolving, !allowed { return finish() }
             var commands = reconcile()
@@ -252,6 +251,10 @@ struct HapticCompanionRules: Sendable {
             case let .endingDone(token):
                 guard phase == .resolving, token == endingToken else { return [] }
                 return finish()
+            case let .refresh(token):
+                // A newer pattern has its own refresh.
+                guard token == revision else { return [] }
+                return rebuild(now: now)
             }
         }
     }
@@ -265,7 +268,6 @@ struct HapticCompanionRules: Sendable {
         arrangement = HapticArrangement()
         inactive = false
         duckUntil = -.infinity
-        resetsAge = false
         endingClip = nil
         endingToken += 1
         return commands
@@ -291,8 +293,7 @@ struct HapticCompanionRules: Sendable {
             if let current = arrangement.current, current.startBeat <= nowBeat || arrangement.outgoing == nil {
                 arrangement.outgoing = current
             }
-            arrangement.current = HapticSpan(scene: scene, startBeat: atBeat, ageOrigin: atBeat)
-            resetsAge = false
+            arrangement.current = HapticSpan(scene: scene, startBeat: atBeat)
             // Figures that have rung out are forgotten.
             arrangement.stingers.removeAll { $0.atBeat + 2 < nowBeat }
             return askRebuild()
@@ -315,6 +316,10 @@ struct HapticCompanionRules: Sendable {
             let before = arrangement.stingers.count
             arrangement.stingers.removeAll { ids.contains($0.id) }
             return arrangement.stingers.count == before ? [] : askRebuild()
+
+        case .muted:
+            // The sound's level is not the feel's: the music's clock runs on, and so does it.
+            return []
 
         case let .ducked(generation, value):
             guard let timeline, timeline.generation == generation else { return [] }
@@ -434,14 +439,6 @@ struct HapticCompanionRules: Sendable {
         guard phase == .live, allowed, case let .ready(generation) = engine, let score, let timeline, arrangement.current != nil else { return [] }
         let start = now + FixedChoices.introHapticsLead
         let from = Self.beat(heardAt: start, in: timeline)
-        if resetsAge {
-            resetsAge = false
-            arrangement.outgoing = nil
-            if var current = arrangement.current {
-                current.ageOrigin = max(current.ageOrigin, from)
-                arrangement.current = current
-            }
-        }
         // The outgoing scene is over once the new one has begun.
         if let current = arrangement.current, current.startBeat <= from { arrangement.outgoing = nil }
         // What was felt (or is about to be, before this pattern starts) stays as it was handed
@@ -456,6 +453,8 @@ struct HapticCompanionRules: Sendable {
         handedOver = history + notes.map { (Self.heardSeconds(ofBeat: $0.beat, in: timeline), $0.duration) }
         // An empty pattern only stops the one before it, at the same instant.
         let pattern = HapticPattern(notes, startBeat: from, secondsPerBeat: score.secondsPerBeat)
-        return [.play(HapticSegment(kind: .scene, scene: arrangement.current?.scene ?? "", pattern: pattern, startHost: start, engineGeneration: generation, revision: revision))]
+        let play = Command.play(HapticSegment(kind: .scene, scene: arrangement.current?.scene ?? "", pattern: pattern, startHost: start, engineGeneration: generation, revision: revision))
+        // The scene plays on: a fresh pattern before this one runs out.
+        return notes.isEmpty ? [play] : [play, .wake(.refresh(revision), after: FixedChoices.introHapticsRefresh)]
     }
 }

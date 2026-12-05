@@ -214,6 +214,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         super.init(nibName: nil, bundle: nil)
         launchUI.plan = launch
         session.pool.host = self
+        startPostFrames()
         (session.translator as? AppleTranslator)?.presenter = self
     }
 

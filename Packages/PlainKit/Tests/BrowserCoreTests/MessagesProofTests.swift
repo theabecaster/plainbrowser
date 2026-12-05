@@ -39,7 +39,7 @@ import Testing
 
     @Test func hostPageUsesThePlatformsEmbedAndEscapes() throws {
         let link = try #require(SocialLink(URL(string: "https://www.instagram.com/reel/DDmBy_zRria/")!))
-        let page = try #require(EmbedHostPage(link))
+        let page = EmbedHostPage(link)
         #expect(page.embedURL.absoluteString == "https://www.instagram.com/reel/DDmBy_zRria/embed/captioned/")
         #expect(page.embedOrigin == "https://www.instagram.com")
         let html = page.html(dark: false)
@@ -52,12 +52,10 @@ import Testing
 
     @Test func youTubeHostPageAsksForThePlayerAPIFromPlainsOrigin() throws {
         let link = try #require(SocialLink(URL(string: "https://youtu.be/dQw4w9WgXcQ")!))
-        let page = try #require(EmbedHostPage(link))
+        let page = EmbedHostPage(link)
         #expect(page.embedURL.absoluteString.contains("playsinline=1"))
         #expect(page.embedURL.absoluteString.contains("origin=https%3A%2F%2Fplainbrowser.com"))
         #expect(EmbedHostPage.baseURL.absoluteString == "https://plainbrowser.com/")
-        let post = try #require(SocialLink(URL(string: "https://x.com/NASA/status/1")!))
-        #expect(EmbedHostPage(post) == nil)
     }
 
     @Test func messagesAreCheckedAndClamped() {

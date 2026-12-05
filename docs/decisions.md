@@ -8299,3 +8299,62 @@ silent:
   the comment's ready card. The shell connects the Passport once per window
   (`connectPassport()`): the chip while signed out, Add a Friend, the requests row, the one
   notification ask after the first send, and the conversation the Passport opens.
+
+## The post frame (2026-12-05, msg-post-frame lane)
+
+Instagram, TikTok and X cards open in Plain's post frame inside the child tab
+(`docs/research/messages.md` §4 and §6, owner's decision of 2026-12-05); YouTube keeps its own
+page. What was decided where the spec is silent:
+
+- **A tab presentation, not a page.** The frame is state on the tab (`Tab.postFrame`,
+  `Tab.showsPostFrame`). The tab's own web view stays empty under it, so nothing of the user's
+  (cookies, content rules, page scripts) meets the embed, and the embed's web view is the pool's
+  (`WebViewPool+Embeds`, the proofs' configuration, now in every build). The pool places the
+  frame's view wherever it places the tab's web view (a pane, a swipe's preview), so every place
+  a tab shows gets the frame without a special case.
+- **Nothing loads before the post is on screen.** The embed is asked for when the tab is
+  attached and released when it is detached or closed, so a background post tab holds no web
+  content process and plays nothing. Coming back to the tab loads the embed again. With the cap
+  of two this also bounds memory: a third embed (two panes and a swipe's preview) takes the
+  oldest one's place, which then shows "Tap to reload".
+- **X's embed** is the frame `widgets.js` itself makes (`platform.twitter.com/embed/Tweet.html`),
+  loaded directly, with `dnt=true`: no script of X's runs in Plain's host page, and the height
+  comes from the frame's own resize message. It was not in the Debug proofs' walk, which is
+  unchanged (X stays out of it).
+- **Fallback signs** are the embed proof's: a post that sizes itself (Instagram, X) says its
+  height within 3 s of its frame's load, or it is not shown; TikTok's player says its own error
+  (invalid, embedding off, server, too many requests); a sign-in or consent page inside the
+  frame; nothing in 15 s. The fallback releases the embed and offers the full site and Try
+  Again. The embed is never read or scripted to learn more.
+- **Header, not a bottom row.** The frame's header has the platform's symbol (a generic SF
+  Symbol, as the card's; Plain ships no logos), the author and handle as plain text from the
+  card, and "Open in <platform>". Reply and Send from the frame (§4's bottom row) are not built:
+  Back is one tap from the conversation, and Send in Plain is in the page sheet.
+- **Open in <platform>** follows the app-links rule (`AppLinkCenter.check`: iOS is asked, only
+  a universal link opens the app). With no app, the full site loads in the tab through normal
+  navigation. Any navigation in the tab (a typed address, a link out of the embed, a favorite)
+  leaves the frame the same way.
+- **Back from the full site's first page returns to the frame**, then to the conversation. The
+  site's page stays in the tab's web view under the frame, paused; Forward is not offered from
+  the frame.
+- **Relaunch.** Each tab's frame (the post, and whether the frame or the site was its page) is
+  kept in the app's defaults (`PostFrames`, as the post tabs' ways back), read off the main
+  thread as the window is made and adopted when the tab first gets a web view. A tab whose web
+  view came first has its restore stopped. Private tabs keep nothing; cards never open in one.
+  The store keeps the 200 frames noted last, oldest dropped first (closed tabs' entries are not
+  removed one by one, since the store spans every window), and its writes run in order, so an
+  older snapshot never lands after a newer one (Codex review, 2026-12-05).
+- **Launch picture.** A tab showing the frame leaves a picture of the frame's view (Plain's
+  header over the embed, `postFrameSnapshot`) for the next launch, so a relaunch returns to the
+  frame like any last tab instead of opening search (no picture means search). The picture
+  fades once the frame has settled (shown, fallback or stopped), not on the empty site view's
+  load. The bar swipe's preview of the tab uses the same picture.
+- **Page tools.** Reader, Find, Translate, Zoom, Hide Items, Page Appearance, Desktop Site,
+  Cookie Banners, Print and Summarize are absent in the frame (`ChromeState.isPostFrame`).
+  Share, Copy Link, Favorite and Read Later use the post's real address.
+- **The switcher's card** for a tab showing the frame has no picture (it draws the site, as a
+  tab never shown): the tab's own web view is empty. Only the launch picture and the swipe
+  preview draw the frame.
+- **Not recorded in History.** The frame is not a visit to the platform's site; the full site is.
+- **Dependencies:** none added.
+

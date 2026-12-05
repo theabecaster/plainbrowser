@@ -344,12 +344,12 @@ extension BrowserViewController {
 
     // MARK: Card to tab
 
-    /// The address a card's post opens at. A platform whose own mobile page plays signed out with
-    /// no wall opens that page (YouTube; owner, 2026-12-05). The others are meant to open in the
-    /// post frame (docs/research/messages.md §4): until the frame is a tab presentation in
-    /// `WebEngine`, they open the post's own address, which is the frame's "Open on <platform>".
+    /// The address a card's post opens at, and its tab shows. A platform whose own mobile page
+    /// plays signed out with no wall opens that page (YouTube; owner, 2026-12-05). Instagram,
+    /// TikTok and X open in the post frame (docs/research/messages.md §4; `openPost(_:in:)`),
+    /// whose address is the post's own, without tracking parameters.
     static func postAddress(for card: PostCard) -> URL {
-        card.url
+        FramedPost(card)?.url ?? card.url
     }
 
     /// A card was tapped: its post opens in a new tab. From the full-screen surface the tab grows
@@ -365,6 +365,7 @@ extension BrowserViewController {
             // Beside the page: the conversation stays where it is.
             Signposts.signposter.emitEvent(Signposts.messagesOpenPost, "pane")
             let tab = session.tabs.newTab(url: url)
+            openPost(post.card, in: tab)
             show(tab)
             if tab.url == nil { tab.load(url) }
             return
@@ -374,6 +375,8 @@ extension BrowserViewController {
         controller.view.endEditing(true)
         // A tab with its address from the start: an empty one would open the search field.
         let tab = session.tabs.newTab(url: url)
+        // Before it shows: a framed post's tab loads nothing but the embed.
+        openPost(post.card, in: tab)
         show(tab)
         if tab.url == nil { tab.load(url) }
         MessagesEntry.openers[tab.id] = MessagesOpener(conversation: post.conversation, message: post.message)
@@ -453,6 +456,9 @@ extension BrowserViewController {
             while ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(50))
                 guard let self, let tab, self.currentTab === tab, cover?.superview != nil else { break }
+                // A post frame says itself when its embed is in (or will not come), also when
+                // that was before the zoom landed.
+                if tab.showsPostFrame, let phase = tab.postFrame?.phase, phase != .loading, phase != .idle { break }
                 if tab.isLoading {
                     sawLoading = true
                     continue
@@ -610,6 +616,8 @@ extension BrowserViewController {
     // MARK: Back's one door (Messages' post tabs, and the Debug proofs')
 
     func postReturnsToConversation(_ tab: Tab) -> Bool {
+        // The full site's first page goes back to the post frame it was opened from.
+        if tab.returnsToPostFrame { return true }
         if messagesReturnsToConversation(tab) { return true }
         #if DEBUG
         return proofReturnsToConversation(tab)
@@ -619,6 +627,7 @@ extension BrowserViewController {
     }
 
     func postBackToConversation(_ tab: Tab) {
+        if tab.returnToPostFrame() { return }
         if messagesReturnsToConversation(tab) { return messagesBackToConversation(tab) }
         #if DEBUG
         proofBackToConversation(tab)
@@ -626,6 +635,8 @@ extension BrowserViewController {
     }
 
     func postBeginBack(_ tab: Tab) -> TabGalleryTransition? {
+        // No zoom from the full site: Back shows the frame first (`postBackToConversation`).
+        if tab.returnsToPostFrame { return nil }
         if messagesReturnsToConversation(tab) { return messagesBeginBack(tab) }
         #if DEBUG
         return proofBeginBack(tab)

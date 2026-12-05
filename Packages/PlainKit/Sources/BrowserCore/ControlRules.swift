@@ -148,6 +148,9 @@ public struct ChromeState: Sendable, Equatable {
     public var usesTopBar = false
     // Facts about the page, for the page menu.
     public var isWebPage = false
+    /// The tab shows a shared post in Plain's post frame (docs/research/messages.md §4): never a
+    /// web page (`isWebPage` is false), and the page's own tools have nothing to act on.
+    public var isPostFrame = false
     public var isReaderAvailable = false
     public var isPDF = false
     /// What page appearance is doing on the page.
@@ -400,7 +403,7 @@ public struct ControlRules: Sendable, Equatable {
     }
 
     /// Nothing to find on an error; in the reader it finds in the article.
-    public var findOnPage: Bool { isPageShowing || (state.hasPage && state.isReaderOpen) }
+    public var findOnPage: Bool { (isPageShowing && !state.isPostFrame) || (state.hasPage && state.isReaderOpen) }
 
     public var reader: ReaderItem {
         if state.isReaderOpen { return .hide }
@@ -415,7 +418,7 @@ public struct ControlRules: Sendable, Equatable {
     public var shareAndCopy: Bool { state.hasPage }
 
     /// Zoom acts on the page, which is hidden under the reader.
-    public var zoom: Bool { isPageShowing && !state.isReaderOpen }
+    public var zoom: Bool { isPageShowing && !state.isReaderOpen && !state.isPostFrame }
 
     /// Stays on a failed page: a remembered Desktop Site choice can be why it failed.
     public var desktopSite: Bool {

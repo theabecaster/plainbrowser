@@ -217,6 +217,12 @@ extension BrowserViewController {
                     reason = "dropped"
                     break
                 }
+                if tab.showsPostFrame, let phase = tab.postFrame?.phase {
+                    // The frame is the page: it has settled once the embed shows or stands aside.
+                    guard phase != .idle, phase != .loading else { continue }
+                    reason = "postFrame"
+                    break
+                }
                 if tab.isLoading {
                     sawLoading = true
                     continue

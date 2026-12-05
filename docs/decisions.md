@@ -7241,3 +7241,19 @@ the app, with no question and no page first. Research, sources and measurements:
 - **Values** (`EngineChoices`): `appLinkArrivalWait`, `appLinkRedirectChecks`,
   `appLinkReturnWindow`, `tapWindow`, `directSchemes`, `alwaysAskSchemes`, `heldLoadProgress`,
   `plainHost`. **Signposts:** `appLink.check` (interval), `appLink.return`, `appLink.tabClosed`.
+
+## Package tests build for iOS; the switcher-card test runs idle (2026-12-04, dev-test-fixes lane)
+
+- **Exit tests are macOS only.** `#expect(processExitsWith:)` does not exist on iOS, so the
+  iOS package build (`xcodebuild test -scheme PlainKit-Package`) failed on `StorageTests` and
+  `PlainSQLiteTests`. The six exit tests sit in `#if os(macOS)`, the same per-platform guard the
+  WebKit and widget tests use; `swift test` on macOS still runs every one.
+- **`FakeHistory` conforms in an extension.** Declared on the actor, Xcode's iOS build inferred
+  `nonisolated` onto it from the `nonisolated` protocol `HistoryStoring` and refused it
+  ("'nonisolated' on an actor's synchronous initializer is invalid"); `swift test` on macOS did not.
+- **`testCloseOtherTabsFromASwitcherCard` passes `-PlainUITestNoMenuDrag`.** It long-pressed a
+  card with the card's drag lift on; the lift's property animator stays paused under the menu, so
+  XCUITest waited 60 s for idle and the test ran past its 2 minutes on every run since it was
+  written (found with `-PlainIdleProbe`: `_UIDragSourceLiftEffect`). Not an app regression: it
+  fails the same at the commit after it landed and before the PlainSQLite merge. Same rule as the
+  other menu-only tests ("UI test idle stalls"); users keep the drag.

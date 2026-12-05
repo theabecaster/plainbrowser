@@ -319,7 +319,7 @@ u64   not_after              = not_before + 604_800_000 (7 days)
 ### Rules
 
 1. A device keeps prekeys for 5 consecutive windows (35 days) ahead: each window's `not_before`
-   equals the previous `not_after`; the first starts at registration. Whenever the app runs
+   equals the previous `not_after` (a window holds `not_before` ≤ t < `not_after`); the first starts at registration. Whenever the app runs
    (launch, background refresh), it signs and uploads windows until 5 lie ahead. Pre-made future
    prekeys weaken nothing: a thief who reads them has the device key too. **[app]**
 2. The server stores signed prekeys, refuses any whose signature, owner or window length is wrong
@@ -466,7 +466,10 @@ In this order; the first failure decides (§11 says what each failure does):
    `duplicate`.
 9. The body parses under §9's JSON rules; kind, class and `notify` are in the matrix above;
    `self` only when `sender_account` = own account; kind-specific checks (§9: edit and unsend
-   windows, the author of the target). Failure: `malformed`.
+   windows, the author of the target). Failure: `malformed`. The checks that need the stored
+   target (windows, counts, the target's author and kind) run where the effect is applied
+   (storage S6.6): there the envelope is consumed, its replay record is written, and an effect
+   that fails them is dropped.
 10. Membership (§10): `membership_version` and `membership_hash` equal the version of this
     device's receive chain that covers the row's `seq`, and the sender is a member there. Failure: `not_member` or
     `membership_fork`.
@@ -564,13 +567,13 @@ so two clients never read one signed body two ways:
 | `group_meta` | `commit` (`commit_hash` of the commit it describes, base64url), `name` ≤ 64, `photo` (attachment ref, optional) | `commit` MUST equal the envelope's own `membership_hash`, and the sender MUST be an admin at that version (a demoted admin cannot name an older commit). Else `malformed` |
 | `profile` | `name` ≤ 64, `avatar` (attachment ref, optional) | Names and avatars are never sent to the server in the clear |
 | `resend_request` | `targets` (1 to 20 client ids) | §11 |
-| `resend` | `original` (`client_id`, `sender_ts`, `membership_version`, `class`, `notify`, `reply` optional, `body_b64` = the original body bytes, base64url) | §11. The only kind allowed above 15,000 bytes: up to 21,000, in bucket 32,768 (below) |
+| `resend` | `original` (`client_id`, `sender_ts`, `membership_version`, `class` and `notify` as the wire's names, e.g. `"message"`, `"normal"`; `reply` optional: `client_id`, `sender_account`; `body_b64` = the original body bytes, base64url) | §11. The only kind allowed above 15,000 bytes: up to 21,000, in bucket 32,768 (below) |
 | `sync` | `op`: `delete_conversation` (`conversation_id`, `through_seq`: the receiving device deletes messages up to that `seq` and keeps newer ones), `mark_unread` (`conversation_id`, `unread` bool), `prefs` (`read_receipts` bool) | Class `self` only. Keeps the account's own devices in step for actions with no server state |
 | `typing` | `on` (bool) | Class `ephemeral` only; it has no `seq`, so membership is checked against the current receive state and a mismatch is dropped silently; dropped if `sender_ts` is more than 30 s old; never recorded against replay |
 
 **Attachment ref:** `id` (server attachment id), `key` (32 bytes, base64url), `sha256` (of the
 whole encrypted object, base64url), `size` (encrypted bytes), `type` (`image/heic`,
-`image/jpeg`, `image/png`, `video/mp4`), `w`, `h`, `duration_ms` (video), `expires_at` (ms, the
+`image/jpeg`, `image/png`, `video/mp4`), `w`, `h`, `duration_ms` (required for `video/mp4`, optional otherwise), `expires_at` (ms, the
 server's deletion time from finalize, `messages-api.md` §9), `thumb` (optional, ≤ 2,048 bytes
 JPEG, base64, for the bubble's first frame). Several messages of the same conversation may carry the same ref (a resend); a ref is
 never reused in another conversation, whose members could not download it (`messages-api.md`
@@ -686,7 +689,7 @@ Rules:
 3. An envelope is accepted only if its `membership_version` and `membership_hash` equal the
    chain's version that covers the row's `seq`, and the sender is a member at that version. Row
    `seq` values of one conversation MUST strictly increase in queue order; a lower or repeated one
-   is refused, except a `commit` row equal to a commit already in the receive chain, which is
+   is refused (recorded as `malformed`), except a `commit` row equal to a commit already in the receive chain, which is
    skipped (a returning device gets the head commit again at enrollment). The server orders every commit and envelope of a conversation by `seq` into each
    device's queue, so an honest server never delivers anything else; any other version is refused
    (`not_member`, or `membership_fork` for the same version with another hash). Pending and held
@@ -884,7 +887,9 @@ UTF-8 JSON:
 | `self_list` | This account's accepted list |
 
 - Encoding: the rules of §9 (I-JSON, lowercase UUID ids, base64url binary, integer times in ms,
-  required members as listed, unknown members ignored). A reader that finds a required member
+  required members as listed, unknown members ignored). `list` and `self_list` are `{"dl",
+  "sig"}`; `kind` is `dm` or `group`; a member is `{"account_id", "role"}` with `role` `member`
+  or `admin`; `avatar`, a conversation's `name` and `muted_until` are optional. A reader that finds a required member
   missing or of the wrong type treats the whole file as unreadable.
 - MAC = `HMAC-SHA256(snapshot key, label("plain.snapshot.v1") || json bytes)`.
 - Published by durable rename (storage S3.7). File protection

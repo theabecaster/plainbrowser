@@ -26,11 +26,13 @@ used in section 1.
 - **Where you share it.** In two places, each on the thing it acts on:
   1. **Settings → About → Share Plain**, which shares the app from the app's own page. It uses
      no account and makes no network request.
-  2. **Messages → Invite a Friend**, during the alpha only, which brings a friend into Messages:
-     in the Add a Friend sheet, and in the new-message picker after an exact handle search finds
-     no one. It shares a single-use invite link, `https://plainbrowser.com/join#<code>`. The
-     code is in the fragment, which never reaches any server or log. After the invite gate
-     lifts, this row goes away and the Passport's Share My Link (`/@handle`) does the job.
+  2. **Messages → Invite a Friend**, always (alpha and after), which brings a friend into
+     Messages: in the Add a Friend sheet, and in the new-message picker after an exact handle
+     search finds no one. During the alpha it shares a single-use invite link,
+     `https://plainbrowser.com/join#<code>`; the code is in the fragment, which never reaches any
+     server or log. After the invite gate lifts, the same row shares the person's own link
+     (`/@handle`), so it stays one row with one meaning (owner, 2026-12-04: keep the invite in the
+     public app too).
 
   Nothing else: no prompt, badge, tip, toast, "thanks for sharing", or reminder anywhere.
 - **What is shared.** The link alone. The user writes their own words, and the card comes from
@@ -82,14 +84,16 @@ the current state (`state-rules.md`); nothing outside Messages mentions an accou
 | Place | Control | Shows when | Why it earns the place |
 |---|---|---|---|
 | Settings → About | Row **Share Plain**, `square.and.arrow.up`, first in the section above Source Code | Always | About is the app's own page, and sharing acts on the app. Nobody meets it unless they went there |
-| Messages → Add a Friend sheet (from the list's empty state and the Passport) | Row **Invite a Friend**, `person.badge.plus`, after Share My Link | While the invite gate is on (moderation §8) | In the alpha, a friend without Plain can't sign up without a code. This row is the only way in |
-| Messages → new-message picker | One quiet button, **Invite a Friend**, under the system no-results view, with the same states as the row | Only after an exact handle search **succeeded** with no match, while the gate is on. After the gate lifts, **Share My Link** in the same slot. Not after a failed search (that shows its failure line) | The user just looked for someone who is not here, so the action is needed now, on the thing they were doing. The search field stays editable |
+| Messages → Add a Friend sheet (from the list's empty state and the Passport) | Row **Invite a Friend**, `person.badge.plus`, after Share My Link | Always: a single-use code while the invite gate is on (moderation §8), the person's own link after | In the alpha, a friend without Plain can't sign up without a code. This row is the only way in |
+| Messages → new-message picker | One quiet button, **Invite a Friend**, under the system no-results view, with the same states as the row | Only after an exact handle search **succeeded** with no match, always; after the gate lifts it shares the person's own link instead of a code. Not after a failed search (that shows its failure line) | The user just looked for someone who is not here, so the action is needed now, on the thing they were doing. The search field stays editable |
 | Page sheet, start screen, tab switcher, intro, update intro, notifications, Plain's page share sheet | — | Never | Browser surfaces are for pages (placement §10's intrusion check). The page share sheet shares the page, not the app |
 
-**After the gate lifts** (`plain-server gate off`), Invite a Friend leaves both places. The
-Passport's Share My Link (`https://plainbrowser.com/@handle#k=…`, plan §7) becomes the Messages
-way, and its page gains the same Get Plain button (section 4.4). One concept per state, never two
-rows that do almost the same thing.
+**After the gate lifts** (`plain-server gate off`), Invite a Friend stays in both places (owner,
+2026-12-04). Its action changes, not its name: it shares the person's own link
+(`https://plainbrowser.com/@handle#k=…`, plan §7), whose page gains the same Get Plain button
+(section 4.4). In the Add a Friend sheet, Invite a Friend then replaces Share My Link, so the sheet
+never shows two rows that do the same thing; the Passport keeps Share My Link for the person's
+own card.
 
 ### Invite a Friend, states (alpha)
 

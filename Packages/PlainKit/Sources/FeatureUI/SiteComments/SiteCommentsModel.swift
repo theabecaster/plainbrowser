@@ -110,6 +110,8 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     public private(set) var replyTarget: (thread: UUID, handle: String, account: String?)?
     public private(set) var isPosting = false
     public private(set) var postFailure: SiteCommentsPostFailure?
+    /// When a limit's wait ends: the line under the field counts down to it.
+    public private(set) var limitEnds: Date?
     /// Bumped to put the caret in the field (Reply, a failed post's text coming back).
     public private(set) var focusRequests = 0
 
@@ -574,7 +576,8 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
         guard isSignedIn else { return onNeedsPassport(.reply(comment.id)) }
         withAnimation(SiteCommentsMotion.quick) {
             replyTarget = (threads[thread].id, handle, comment.authorID)
-            postFailure = nil
+            // A limit stays: it is about the account, not the comment answered.
+            if !isLimited { postFailure = nil }
         }
         focusRequests += 1
     }
@@ -670,16 +673,22 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
                     return
                 }
                 self.focusRequests += 1
-                if case .limited(let seconds) = failure { self.endLimit(after: seconds) }
+                if case .limited(let seconds) = failure {
+                    let end = self.now().addingTimeInterval(TimeInterval(seconds))
+                    self.limitEnds = end
+                    self.endLimit(at: end)
+                }
             }
         }
     }
 
     /// The limit's wait has passed: its line goes and Post is back.
-    private func endLimit(after seconds: Int) {
+    private func endLimit(at end: Date) {
         run { [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
-            guard let self, !self.isClosed, !Task.isCancelled, self.isLimited else { return }
+            let wait = end.timeIntervalSince(self?.now() ?? Date())
+            try? await Task.sleep(for: .seconds(max(0, wait)))
+            // A later limit has its own end: only the latest one lifts the line.
+            guard let self, !self.isClosed, !Task.isCancelled, self.isLimited, self.limitEnds == end else { return }
             withAnimation(SiteCommentsMotion.quick) { self.postFailure = nil }
         }
     }

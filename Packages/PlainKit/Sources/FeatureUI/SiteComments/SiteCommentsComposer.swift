@@ -140,7 +140,7 @@ struct SiteCommentsComposer: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.xs))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Spacing.s))
         return layout {
-            Text(SiteCommentsWording.message(failure))
+            failureText(failure)
                 .font(.footnote)
                 .foregroundStyle(Style.ink)
                 .fixedSize(horizontal: false, vertical: true)
@@ -157,6 +157,17 @@ struct SiteCommentsComposer: View {
             }
         }
         .padding(.horizontal, Spacing.m)
+    }
+
+    /// The failure's sentence. A limit's wait counts down, once a second, until Post is back.
+    @ViewBuilder private func failureText(_ failure: SiteCommentsPostFailure) -> some View {
+        if case .limited = failure, let end = model.limitEnds {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                Text(SiteCommentsWording.limitLine(until: end, now: context.date))
+            }
+        } else {
+            Text(SiteCommentsWording.message(failure))
+        }
     }
 
     // MARK: No field

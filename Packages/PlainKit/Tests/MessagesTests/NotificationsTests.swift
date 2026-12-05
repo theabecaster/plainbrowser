@@ -62,7 +62,21 @@ import Testing
             try MessagesSessionFile(signedIn: true, generation: 3, accountID: me.id, deviceID: me.device).write(to: files.session)
         }
 
-        deinit { try? FileManager.default.removeItem(at: folder) }
+        deinit {
+            // A test may have left the handoff folder read-only.
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: files.handoff.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        /// The app writes the snapshot again without `conversation` (left, deleted).
+        func drop(_ conversation: ID16) throws {
+            let session = try #require(MessagesSessionFile.read(files.session))
+            var snapshot = try #require(files.snapshot(secrets: secrets, session: session))
+            snapshot.conversations.removeAll { $0.id == conversation }
+            snapshot.generation += 1
+            let key = try #require(try secrets.read(.snapshotKey))
+            try DurableFile.publish(try #require(snapshot.file(key: key)), at: files.trustSnapshot)
+        }
 
         func seal(
             _ json: String, from sender: Account, in conversation: ID16, notify: Notify = .normal, class c: EnvelopeClass = .message,
@@ -356,19 +370,91 @@ import Testing
             Issue.record("expected targets")
             return
         }
-        try session.send(.init(url: URL(string: "https://example.com"), text: nil), to: targets)
+        let all = session.send(.init(url: URL(string: "https://example.com"), text: nil), to: targets)
+        #expect(all == ShareResult(sent: targets, failed: []))
         #expect(HandoffStore(files: w.files).waitingCount == 2)
 
         // Another sign-in while the sheet is open: picks made under the old session are refused.
         try MessagesSessionFile(signedIn: true, generation: 5, accountID: w.ana.id, deviceID: w.ana.device).write(to: w.files.session)
-        #expect(throws: (any Error).self) { try session.send(.init(url: nil, text: "x"), to: targets) }
+        #expect(session.send(.init(url: nil, text: "x"), to: targets).isSignedOut)
         #expect(HandoffStore(files: w.files).waitingCount == 2)
 
         try MessagesSessionFile(signedIn: false, generation: 6, accountID: nil, deviceID: nil).write(to: w.files.session)
         #expect(session.state() == .signedOut)
-        #expect(throws: (any Error).self) { try session.send(.init(url: nil, text: "x"), to: targets) }
+        #expect(session.send(.init(url: nil, text: "x"), to: targets).isSignedOut)
         try session.saveForLater(.init(url: nil, text: "x"))
         #expect(HandoffStore(files: w.files).saved(nowMs: UInt64(Date().timeIntervalSince1970 * 1000)).count == 1)
+    }
+}
+
+extension NotificationsTests {
+    private func shareSession(_ w: World) -> ShareSession {
+        let environment = MessagesSharedEnvironment(
+            keychain: KeychainConfiguration(bundlePrefix: "com.example.plain", appGroup: "T.app", sharedGroup: "T.shared"),
+            files: w.files, api: URL(string: "https://example.com")!, bundlePrefix: "com.example.plain"
+        )
+        return ShareSession(environment: environment, secrets: w.secrets.view(as: .appExtension))
+    }
+
+    private func targets(_ session: ShareSession) throws -> [ShareTarget] {
+        guard case .ready(let targets) = session.state() else { throw CancellationError() }
+        return targets
+    }
+
+    @Test func aChatThatLeftTheSnapshotIsGoneAndTheOthersStillSend() throws {
+        let w = try World()
+        let session = shareSession(w)
+        let targets = try targets(session)
+        try w.drop(w.dm)
+        let result = session.send(.init(url: URL(string: "https://example.com"), text: nil), to: targets)
+        #expect(result.sent.map(\.id) == [w.group])
+        #expect(result.failed == [.init(target: targets[0], reason: .conversationGone)])
+        #expect(!result.isSignedOut)
+        #expect(HandoffStore(files: w.files).waitingCount == 1)
+        #expect(ShareTargets.outcome(result) == "Couldn't send to Ana: that chat is gone.\nIt sends to Trip the next time you open Plain.")
+    }
+
+    @Test func aSignOutBetweenTwoWritesStopsThePicksNotYetWritten() throws {
+        let w = try World()
+        let session = shareSession(w)
+        let targets = try targets(session)
+        let store = HandoffStore(files: w.files)
+        let result = session.send(.init(url: nil, text: "x"), to: targets) { record in
+            try store.publish(record)
+            try MessagesSessionFile(signedIn: false, generation: 4, accountID: nil, deviceID: nil).write(to: w.files.session)
+        }
+        #expect(result.sent == [targets[0]] && result.failed == [.init(target: targets[1], reason: .signedOut)])
+        #expect(!result.isSignedOut && store.waitingCount == 1)
+        #expect(ShareTargets.outcome(result)
+            == "Couldn't send to Trip: Messages signed out. Open Plain to sign in.\nIt sends to Ana the next time you open Plain.")
+    }
+
+    @Test func aPickThatCannotBeWrittenFailsAloneAndWhole() throws {
+        let w = try World()
+        let session = shareSession(w)
+        let targets = try targets(session)
+        let store = HandoffStore(files: w.files)
+        // The second write fails: the first pick is kept, the second is named.
+        var writes = 0
+        let result = session.send(.init(url: nil, text: "x"), to: targets) { record in
+            writes += 1
+            if writes == 2 { throw HandoffStore.Failure.io(ENOSPC) }
+            try store.publish(record)
+        }
+        #expect(result.sent == [targets[0]] && result.failed == [.init(target: targets[1], reason: .notSaved)])
+        #expect(store.waitingCount == 1)
+        #expect(ShareTargets.outcome(result)
+            == "Couldn't save it for Trip. Free up space on your iPhone, then tap Send again.\nIt sends to Ana the next time you open Plain.")
+
+        // A folder that takes no writes: every pick fails whole, nothing half-written is left.
+        let fm = FileManager.default
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: store.directory.path)
+        let none = session.send(.init(url: nil, text: "y"), to: targets)
+        #expect(none.sent.isEmpty && none.failed.map(\.reason) == [.notSaved, .notSaved])
+        #expect(try fm.contentsOfDirectory(atPath: store.directory.path).count == 1)
+        #expect(ShareTargets.outcome(none) == "Couldn't save it for Ana and Trip. Free up space on your iPhone, then tap Send again.")
+        #expect(throws: (any Error).self) { try session.saveForLater(.init(url: nil, text: "z")) }
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: store.directory.path)
     }
 }
 

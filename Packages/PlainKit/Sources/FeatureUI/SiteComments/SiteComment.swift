@@ -227,6 +227,12 @@ enum SiteCommentsWording {
         }
     }
 
+    /// A limit's line at `now`, counting down to `end`: "You can post again in 4 min.", then
+    /// "3 min", down to the last seconds.
+    static func limitLine(until end: Date, now: Date) -> String {
+        message(SiteCommentsPostFailure.limited(seconds: max(1, Int(end.timeIntervalSince(now).rounded(.up)))))
+    }
+
     /// The real wait: seconds under a minute, minutes under an hour, then hours.
     static func wait(_ seconds: Int) -> String {
         if seconds < 60 { return String(localized: "\(max(1, seconds)) s") }

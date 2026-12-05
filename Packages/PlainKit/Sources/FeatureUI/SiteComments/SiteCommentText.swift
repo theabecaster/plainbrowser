@@ -33,13 +33,40 @@ nonisolated enum SiteCommentText {
     static func spoken(_ body: String, prefix: String? = nil) -> String {
         var result = prefix.map { "@\($0) " } ?? ""
         var index = body.startIndex
-        for link in CommentLinks.links(in: body) {
+        let links = CommentLinks.links(in: body)
+        for (link, name) in zip(links, spokenNames(links)) {
             result += body[index..<link.range.lowerBound]
-            result += String(localized: "Link, \(link.host)")
+            result += String(localized: "Link, \(name)")
             index = link.range.upperBound
         }
         result += body[index...]
         return result
+    }
+
+    /// Each link as VoiceOver names it: its host, "nytimes.com". Two links to one site differ:
+    /// each adds its path's last part as words ("nytimes.com, gift cookies"), or, where that does
+    /// not tell them apart, its place among them ("nytimes.com 2").
+    static func spokenNames(_ links: [CommentLinks.Link]) -> [String] {
+        let hosts = links.map(\.host)
+        return links.enumerated().map { index, link in
+            let same = links.indices.filter { hosts[$0] == link.host }
+            guard same.count > 1 else { return link.host }
+            let words = same.map { pathWords(links[$0].url) }
+            let mine = pathWords(link.url)
+            if let mine, words.filter({ $0 == mine }).count == 1 { return link.host + ", " + mine }
+            return link.host + " \((same.firstIndex(of: index) ?? 0) + 1)"
+        }
+    }
+
+    /// A path's last part as words: "gift-cookies.html" reads "gift cookies". Nil when it has no
+    /// letters (an id or a date reads as noise).
+    private static func pathWords(_ url: URL) -> String? {
+        guard let last = url.pathComponents.last(where: { $0 != "/" }) else { return nil }
+        let stem = last.split(separator: ".").first.map(String.init) ?? last
+        let words = stem.split(whereSeparator: { $0 == "-" || $0 == "_" || $0 == "+" || $0 == " " })
+            .prefix(FixedChoices.commentLinkSpokenWords)
+        let text = words.joined(separator: " ")
+        return text.contains(where: \.isLetter) ? text : nil
     }
 }
 #endif

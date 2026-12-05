@@ -235,6 +235,19 @@ func TestImage(t *testing.T) {
 	}
 }
 
+// The sign-in email's mark: a 112 px PNG, cached a week.
+func TestMark(t *testing.T) {
+	s, _ := site(t, nil)
+	rec := do(s, "GET", "/brand/mark@2x.png")
+	b := rec.Body.Bytes()
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/png" || !bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")) {
+		t.Fatalf("%d %v", rec.Code, rec.Header())
+	}
+	if w := int(b[16])<<24 | int(b[17])<<16 | int(b[18])<<8 | int(b[19]); w != 112 {
+		t.Fatalf("width %d", w)
+	}
+}
+
 // G6 (the page).
 func TestJoin(t *testing.T) {
 	s, _ := site(t, func(c *Config) { c.Scheme = "plainbrowser.dev" })

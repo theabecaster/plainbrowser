@@ -1,4 +1,5 @@
 #if os(iOS)
+import AuthenticationServices
 import DesignSystem
 import PerfSignposts
 import SwiftUI
@@ -66,9 +67,11 @@ struct MessagesStep: View {
         }
     }
 
+    /// A fixed gap under the window, the room left over below: the words and the picture stay
+    /// put when a failure's line appears over the buttons.
     private func column(picture: Bool) -> some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 16)
+            Color.clear.frame(height: 24)
             MessagesHeading()
             if picture {
                 MessagesConversation()
@@ -87,7 +90,8 @@ struct MessagesHeading: View {
         VStack(spacing: 0) {
             DisplayText(lead: "", emphasis: "Messages", trail: "")
                 .entrance(1)
-            Text("For friends who use Plain. End-to-end encrypted.")
+            // One sentence a line: "End-to-end" never breaks at its hyphen.
+            Text("For friends who use Plain.\nEnd-to-end encrypted.")
                 .font(.title3)
                 .opacity(0.75)
                 .multilineTextAlignment(.center)
@@ -132,16 +136,16 @@ struct MessagesConversation: View {
     }
 }
 
-/// Continue with Apple, Use a Passkey and Not Now, all full width; the failure's line above them.
+/// Continue with Apple, Use a Passkey and Not Now, all full width and the same height; the
+/// failure's line above them.
 /// While a trip into Passport is out, its button shows it is busy and neither starts another;
 /// Not Now always works.
 struct MessagesButtons: View {
     @Bindable var model: IntroModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Apple's button: black on light, white on dark.
-    private static let appleFill = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .white : .black })
-    private static let appleText = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .black : .white })
+    /// The buttons' one height: the large glass button's.
+    static let height: CGFloat = 50
 
     var body: some View {
         VStack(spacing: 8) {
@@ -151,25 +155,26 @@ struct MessagesButtons: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .transition(.opacity)
+                    .padding(.bottom, 4)
                     .accessibilityIdentifier("introMessagesLine")
             }
-            Button { model.startPassport(.apple) } label: {
-                label("Continue with Apple", symbol: "apple.logo", method: .apple, color: Self.appleText)
-            }
-            .buttonStyle(.glassProminent)
-            .tint(Self.appleFill)
-            .controlSize(.large)
-            .accessibilityIdentifier("introMessagesApple")
+            // Apple's own control (black on light, white on dark), as its guidelines ask.
+            AppleContinueButton(busy: model.messagesPending == .apple) { model.startPassport(.apple) }
+                .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height)
             Button { model.startPassport(.passkey) } label: {
                 label("Use a Passkey", symbol: "person.badge.key.fill", method: .passkey, color: .white)
             }
             .introPrimaryButton()
             .accessibilityIdentifier("introMessagesPasskey")
-            Button("Not Now") { model.messagesNotNow() }
-                .font(.body.weight(.semibold))
-                .foregroundStyle(IntroStyle.text.opacity(0.7))
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .accessibilityIdentifier("introNotNow")
+            // The intro's quiet Not Now, as wide and tall as the buttons above it.
+            Button { model.messagesNotNow() } label: {
+                Text("Not Now")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(IntroStyle.text.opacity(0.7))
+                    .frame(maxWidth: .infinity, minHeight: Self.height)
+                    .contentShape(.rect)
+            }
+            .accessibilityIdentifier("introNotNow")
         }
         .animation(reduceMotion ? IntroMotion.crossfade : Motion.quick, value: model.messagesLine)
         .animation(reduceMotion ? IntroMotion.crossfade : Motion.quick, value: model.messagesPending)
@@ -185,8 +190,78 @@ struct MessagesButtons: View {
             }
         }
         .foregroundStyle(color)
-        .frame(maxWidth: .infinity, minHeight: 36)
+        .frame(maxWidth: .infinity, minHeight: Self.height - 14)
         .accessibilityValue(model.messagesPending == method ? "In progress" : "")
+    }
+}
+#endif
+
+#if os(iOS)
+/// Apple's "Continue with Apple" button (`ASAuthorizationAppleIDButton`), as a plain control: the
+/// tap goes to the step, and Passport makes the request. Its style follows light and dark; a
+/// spinner covers it while the trip is out.
+private struct AppleContinueButton: UIViewRepresentable {
+    let busy: Bool
+    let action: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let host = UIView()
+        host.backgroundColor = .clear
+        let spinner = UIActivityIndicatorView(style: .medium)
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        spinner.hidesWhenStopped = true
+        host.addSubview(spinner)
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: host.centerYAnchor),
+        ])
+        context.coordinator.spinner = spinner
+        install(in: host, context: context)
+        return host
+    }
+
+    func updateUIView(_ host: UIView, context: Context) {
+        context.coordinator.action = action
+        if context.coordinator.scheme != colorScheme { install(in: host, context: context) }
+        guard let button = context.coordinator.button, let spinner = context.coordinator.spinner else { return }
+        button.isEnabled = !busy
+        button.alpha = busy ? 0.35 : 1
+        spinner.color = colorScheme == .dark ? .white : .black
+        if busy { spinner.startAnimating() } else { spinner.stopAnimating() }
+        button.accessibilityValue = busy ? "In progress" : nil
+    }
+
+    /// The style is fixed when the button is made: a new one for a change of light and dark.
+    private func install(in host: UIView, context: Context) {
+        context.coordinator.button?.removeFromSuperview()
+        let button = ASAuthorizationAppleIDButton(
+            authorizationButtonType: .continue, authorizationButtonStyle: colorScheme == .dark ? .white : .black)
+        button.cornerRadius = MessagesButtons.height / 2
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.addTarget(context.coordinator, action: #selector(Coordinator.tapped), for: .touchUpInside)
+        button.accessibilityIdentifier = "introMessagesApple"
+        host.insertSubview(button, at: 0)
+        NSLayoutConstraint.activate([
+            button.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            button.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            button.topAnchor.constraint(equalTo: host.topAnchor),
+            button.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
+        context.coordinator.button = button
+        context.coordinator.scheme = colorScheme
+        context.coordinator.action = action
+    }
+
+    final class Coordinator: NSObject {
+        var button: ASAuthorizationAppleIDButton?
+        var spinner: UIActivityIndicatorView?
+        var scheme: ColorScheme?
+        var action: () -> Void = {}
+
+        @objc func tapped() { action() }
     }
 }
 #endif

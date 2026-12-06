@@ -79,18 +79,17 @@ public final class CloudKitSync: Sendable {
     private func checkAccount() async {
         let status = (try? await container.accountStatus()) ?? .couldNotDetermine
         let signposter = Signposts.signposter
-        guard status == .available else {
-            // Only a confirmed sign-out (or iCloud off for Plain, or restricted) stops sync and
-            // lets go of what it kept: also on a launch after the user signed out while Plain was
-            // not running. A status iCloud could not tell (offline, a moment's outage) changes
-            // nothing.
-            guard status == .noAccount || status == .restricted else { return }
+        switch AccountCheck.after(status, engineMade: state.withLock { $0 } != nil) {
+        case .keep:
+            return
+        case .stop:
             signposter.emitEvent(Signposts.syncAccount, "unavailable")
             state.withLock { $0 = nil }
             if main.isSyncTracking { await coordinator.stop() }
             return
+        case .start:
+            break
         }
-        guard state.withLock({ $0 }) == nil else { return }
         let saved = try? await main.syncState(Self.engineStateKey)
         let serialization = saved.flatMap { try? JSONDecoder().decode(CKSyncEngine.State.Serialization.self, from: $0) }
         let engine = Engine(
@@ -109,9 +108,35 @@ public final class CloudKitSync: Sendable {
     /// Starts the coordinator for the account signed in now.
     private func startCoordinator() async {
         guard let account = try? await container.userRecordID() else { return }
-        // A fingerprint, not the id itself: only "same account or not" is ever asked.
-        let fingerprint = SHA256.hash(data: Data(account.recordName.utf8)).map { String(format: "%02x", $0) }.joined()
-        await coordinator.start(account: fingerprint)
+        await coordinator.start(account: Self.fingerprint(ofAccount: account.recordName))
+    }
+
+    /// A fingerprint, not the id itself: only "same account or not" is ever asked. Every database
+    /// keeps the one it started with, so it must never change between releases: a new one would
+    /// read as another account, whose data stays out of iCloud.
+    static func fingerprint(ofAccount recordName: String) -> String {
+        SHA256.hash(data: Data(recordName.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// What a look at the iCloud account leads to (`CloudKitSync.checkAccount`): at launch, on every
+/// account change and on a return to the app after an outage.
+enum AccountCheck: Equatable {
+    /// Signed in and no engine yet: make it and start the coordinator.
+    case start
+    /// A confirmed sign-out (or iCloud off for Plain, or restricted): sync stops and lets go of
+    /// what it kept, also on a launch after the user signed out while Plain was not running.
+    case stop
+    /// Nothing changes: the engine is made already, or iCloud could not tell (offline, a
+    /// moment's outage).
+    case keep
+
+    static func after(_ status: CKAccountStatus, engineMade: Bool) -> AccountCheck {
+        switch status {
+        case .available: engineMade ? .keep : .start
+        case .noAccount, .restricted: .stop
+        default: .keep
+        }
     }
 }
 

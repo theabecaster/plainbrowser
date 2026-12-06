@@ -117,6 +117,9 @@ extension MessagesEngine {
         do {
             for try await chunk in chunks {
                 for event in parser.feed(chunk) {
+                    // Stopped (Plain went to the background): what came meanwhile waits for the
+                    // queue, even a row that reached the stream while it was busy with another.
+                    if Task.isCancelled { return .dropped }
                     switch event {
                     case .row(let row):
                         guard await process([row]) else { return .dropped }

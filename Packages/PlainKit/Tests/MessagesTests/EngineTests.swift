@@ -370,6 +370,28 @@ import Testing
         await pair.stop()
     }
 
+    /// Unsent while it was being sealed, then another message: the first is never sent, and the
+    /// second, whose outbox row and message row take the numbers the first left free, goes as
+    /// itself. (The seal used to write the first one's bundle into the second one's row.)
+    @Test func unsendWhileSealingSendsNeither() async throws {
+        let pair = try await Pair.make()
+        let ben = try #require(ID16(uuidString: await pair.ben.accountID))
+        // Ben's keys are over an hour old: the seal asks the server again, and waits there.
+        pair.clock.advance(2 * 3600)
+        let devices = "/v1/accounts/\(ben.uuidString)/devices"
+        await pair.server.hold(devices)
+        let id = await pair.ana.send("never mind", in: pair.conversation)
+        try await eventually("sealing") { await pair.server.waitingCount(devices) > 0 }
+        try await pair.ana.engine.unsend(messageID: id, conversationID: pair.conversation)
+        _ = await pair.ana.send("this one", in: pair.conversation)
+        await pair.server.release(devices)
+        try await eventually("the second arrives") { await pair.ben.texts(in: pair.conversation) == ["this one"] }
+        try await eventually("sent") { await pair.ana.item("this one", in: pair.conversation)?.delivery ?? .sending >= .sent }
+        #expect(await pair.ana.texts(in: pair.conversation) == ["this one"])
+        #expect(await pair.ben.texts(in: pair.conversation) == ["this one"])
+        await pair.stop()
+    }
+
     /// Reactions: one per person, replaced and removed; drafts stay on the device.
     @Test func reactionsAndDrafts() async throws {
         let pair = try await Pair.make()

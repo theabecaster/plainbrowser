@@ -371,12 +371,22 @@ import Testing
         await ben.engine.markRead(conversationID: chat)
 
         let phones = [("ana1b", ana1b), ("ana2", ana2), ("ana3", ana3)]
+        // The end state, not the first moment they agree: Ben's read receipts may still be on
+        // their way while every phone shows Delivered alike.
+        @Sendable func allRead(_ d: TestDevice) async -> Bool {
+            await d.engine.messages(conversationID: chat, limit: 500).items.allSatisfy { item in
+                if case .unsent = item.content { return true }
+                return !item.sender.isMe || item.delivery == .read
+            }
+        }
         do {
             try await eventually("Ana's phones agree", seconds: 45) {
+                // Read never goes back: once ana1b shows it, equal transcripts read after show it too.
+                let read = await allRead(ana1b)
                 let a = await transcript(ana1b, chat, delivery: true)
                 let b = await transcript(ana2, chat, delivery: true)
                 let c = await transcript(ana3, chat, delivery: true)
-                return a.count == 12 && a == b && b == c
+                return read && a.count == 12 && a == b && b == c
             }
         } catch {
             var dump = ""

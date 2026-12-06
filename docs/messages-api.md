@@ -592,7 +592,7 @@ An answer without `restores` (an older server) is also taken as a restore: the u
 
 ## 8A. People Nearby
 
-A phone with the Passport's People Nearby open advertises a random 16-byte token over Bluetooth
+A phone with the Passport's People Nearby open advertises a random 16-byte token over Wi-Fi (Bonjour)
 (docs/research/nearby.md) and publishes `id` = SHA-256(`"plain.nearby.id.v1\0"` ‖ token) with
 `card`: ChaCha20-Poly1305 under SHA-256(`"plain.nearby.card.v1\0"` ‖ token), the id as associated
 data, over `{"name", "handle", "k"}`. The server never sees the token or the card's contents.

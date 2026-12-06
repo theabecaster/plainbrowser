@@ -6,7 +6,7 @@ import SwiftUI
 
 /// People Nearby on the Passport's home (docs/research/nearby.md): one row, "People Nearby",
 /// that opens in place into the people around you who have it open too. Never a prompt: the
-/// row waits to be tapped, and iOS is asked for Bluetooth only after its one-line explanation.
+/// row waits to be tapped, and iOS is asked for Local Network only after its one-line explanation.
 struct NearbySection: View {
     var nearby: PassportNearby
     var coordinator: PassportCoordinator
@@ -62,7 +62,7 @@ struct NearbySection: View {
             LookingRow()
         case .explaining:
             VStack(alignment: .leading, spacing: Spacing.s) {
-                Text("Find each other over Bluetooth while you both have People Nearby open.")
+                Text("Find each other over Wi-Fi while you both have People Nearby open.")
                     .font(.subheadline)
                     .foregroundStyle(Style.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -79,15 +79,13 @@ struct NearbySection: View {
                 .transition(.opacity)
             }
             LookingRow(hasPeople: !session.people.isEmpty)
-        case .bluetoothOff:
-            NearbyLine(text: "Turn on Bluetooth in Settings to find people nearby.")
+        case .wifiOff:
+            NearbyLine(text: "Turn on Wi-Fi to find people nearby.")
         case .denied:
-            NearbyLine(text: "Bluetooth is off for Plain.", button: "Open Settings") {
+            NearbyLine(text: "Local Network is off for Plain.", button: "Open Settings") {
                 guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
                 UIApplication.shared.open(url)
             }
-        case .restricted:
-            NearbyLine(text: "Bluetooth isn't allowed on this \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone").")
         case .unsupported:
             NearbyLine(text: "This \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone") can't look for people nearby.")
         case .failed(let failure):

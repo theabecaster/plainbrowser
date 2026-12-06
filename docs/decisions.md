@@ -7715,7 +7715,7 @@ Phase 1 of the Plain Passport (`docs/research/messages.md` §7, `docs/messages-a
   scheme; everything else is prod), so Passport adds no Info.plist host key.
 - **No radio methods.** QR and link only, as the research decided (no Bluetooth, local network
   or Nearby Interaction). The lead confirmed. **Reversed by the owner 2026-12-06:** People
-  Nearby adds Bluetooth LE (section "People Nearby", below).
+  Nearby adds Bluetooth LE (section "People Nearby", below), since moved to Wi-Fi (Bonjour).
 - **Links.** `https://<web host>/@handle#k=…`, `/join#code` and the own-scheme forms are taken
   where links arrive (`PassportLinkCenter`): an open command from another app, the pages' Open
   in Plain button, and a cold launch (the link waits for the browser). The AASA has no
@@ -9785,6 +9785,9 @@ minors). B1 closes when the lead promotes `server-prod` (`docs/messages-prod-dep
 
 ## People Nearby: add people around you over Bluetooth (2026-12-06, nearby-add lane)
 
+**Transport superseded the same day:** Bonjour over Wi-Fi, not CoreBluetooth ("People Nearby:
+Wi-Fi with Bonjour, not Bluetooth", below). The token, card, server and row stand.
+
 The owner asked for Bluetooth adding at close range, seamless and on the Passport, never pushy.
 This reverses "No radio methods" (2026-12-02, Passport). Research and design:
 `docs/research/nearby.md`; wire §8A.
@@ -10033,3 +10036,37 @@ over `messages` landed on the nearby-add merge, and the key alone causes it. The
 People Nearby is wired only when the key is present, so the row stays hidden and nothing calls
 CoreBluetooth without its usage string. The code, server routes and tests stay. Next step is the
 owner's call: move the transport to one with no prohibited string, or leave People Nearby out.
+
+## People Nearby: Wi-Fi with Bonjour, not Bluetooth (2026-12-06, nearby-mpc lane)
+
+The owner chose to rebuild the transport without Bluetooth rather than leave People Nearby out
+(entry above). Research: `docs/research/nearby.md`.
+
+- **Network.framework Bonjour, not Multipeer Connectivity.** The iOS 27 SDK deprecates every
+  Multipeer class ("Use Network Framework instead"), and TN3151 says to avoid it in new code.
+  `NWListener` advertises `_plain-nearby._tcp` under the token, and `NWBrowser` finds it. Both use
+  `includePeerToPeer`, so two phones meet on a shared Wi-Fi network or on Apple's peer-to-peer
+  Wi-Fi. Wi-Fi Aware needs pairing first; Nearby Interaction needs a token exchanged first.
+- **Info.plist:** `NSBonjourServices` lists `_plain-nearby._tcp`. The Local Network string now
+  names People Nearby, since its prompt shows that string. Neither is on WebKit's prohibited
+  list (`DefaultWebBrowserChecks.mm`, main c489f044eb). The Bluetooth key stays out for good.
+- **Wired on the transport, not a key:** the row shows when `BonjourNearbyTransport.isAvailable`
+  (the Local Network string and the service listed). CoreBluetooth and its transport are deleted.
+- **Permission:** iOS can't say whether Local Network is allowed (TN3179). The explanation shows
+  until the person has continued once (a UserDefaults mark). A refusal comes from the browser
+  (`kDNSServiceErr_PolicyDenied`) as "Local Network is off for Plain." with Open Settings. The
+  Bluetooth-only "restricted" state is gone.
+- **Presence by answer, not signal.** Bonjour has no RSSI and keeps a phone that walked off for
+  minutes, so a found phone counts as heard only when it answers a bare TCP handshake, every
+  10 s, at most 4 at once, 5 s timeout, at most 64 phones followed. Its listener closes every
+  connection unread. The −82 dBm floor, the scan duty cycle and the GATT read are gone. Advertising
+  keeps peer-to-peer Wi-Fi up anyway, so pausing the browser would save little.
+- **"Nearby" widens to one network.** On a shared Wi-Fi network anyone with the view open shows,
+  even across a big office. Mutual presence, sign-in, blocks and rate limits still hold. The
+  device test plan checks range.
+- **Privacy on the air:** the instance name is the token; no TXT record and no Multipeer display
+  name. The phone's Bonjour host record comes with any Bonjour service; iOS already publishes it.
+  The device plan records what it shows.
+- **Own names are never heard:** the browser also finds this phone's service, and a rotated name
+  can linger, so the transport skips its last 8 names. Without that, a phone could resolve its
+  own old token and list itself.

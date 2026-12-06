@@ -1,39 +1,39 @@
 import Foundation
 
-/// What iOS lets People Nearby do with Bluetooth.
+/// Whether People Nearby may turn its radio on without its explanation first.
 public enum NearbyAuthorization: Equatable, Sendable {
     /// Never asked: the explanation comes first, and iOS asks on Continue.
     case notDetermined
     case allowed
     case denied
-    /// Parental controls or a profile: nothing the person can change in Plain's settings.
-    case restricted
 }
 
 /// The radio's state, as the transport reports it after `start`.
 public enum NearbyRadio: Equatable, Sendable {
     case ready
+    /// Wi-Fi is off, so no phone can be found.
     case off
+    /// Local Network is off for Plain in Settings.
     case unauthorized
     case unsupported
 }
 
 public enum NearbyTransportEvent: Equatable, Sendable {
     case radio(NearbyRadio)
-    /// A phone on the nearby view was heard: its broadcast (a token's 22 characters, unchecked)
-    /// and the signal strength in dBm. `peer` is the radio's own id for it, which rotates.
-    case heard(peer: UUID, broadcast: String, rssi: Int)
+    /// A phone on the nearby view answered just now: its broadcast (a token's 22 characters,
+    /// unchecked). It comes again every few seconds while the phone stays in reach.
+    case heard(broadcast: String)
 }
 
-/// The radio under People Nearby: Bluetooth on a phone, a script in tests and captures. Every
-/// call may come from any thread; events arrive on the main actor, in order.
+/// The radio under People Nearby: Wi-Fi with Bonjour on a phone, a script in tests and captures.
+/// Every call may come from any thread; events arrive on the main actor, in order.
 public protocol NearbyTransport: AnyObject, Sendable {
     var authorization: NearbyAuthorization { get }
-    /// Turns the radio on: on a phone this is when iOS asks for Bluetooth the first time.
+    /// Turns the radio on and starts looking: on a phone this is when iOS asks for Local Network
+    /// the first time.
     func start(_ events: @escaping @MainActor @Sendable (NearbyTransportEvent) -> Void)
     /// What to advertise; nil advertises nothing (the token is not published yet).
     func advertise(_ broadcast: String?)
-    func scan(_ on: Bool)
-    /// Everything off: no scan, no advertisement, no connection. `start` may follow.
+    /// Everything off: no browsing, no advertisement, no connection. `start` may follow.
     func stop()
 }

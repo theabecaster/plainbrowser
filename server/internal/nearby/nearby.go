@@ -1,6 +1,6 @@
 // Package nearby is People Nearby (docs/research/nearby.md, wire §8A): a
 // phone with the Passport's nearby view open broadcasts a random token over
-// Bluetooth and publishes SHA-256 of it here with a sealed card. A phone that
+// Wi-Fi (Bonjour) and publishes SHA-256 of it here with a sealed card. A phone that
 // hears the token and is itself on the view asks for its owner.
 //
 // What the server learns is kept small: a token's hash, which account holds

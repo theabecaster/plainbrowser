@@ -3,15 +3,15 @@ import Foundation
 
 /// People Nearby's token and card (docs/research/nearby.md, wire §8A).
 ///
-/// A phone on the Passport's nearby view broadcasts a random 16-byte token over Bluetooth, never
+/// A phone on the Passport's nearby view broadcasts a random 16-byte token over Wi-Fi (Bonjour), never
 /// a handle or an account id. From the token come two values: the id the server knows it by
 /// (SHA-256 under a domain prefix) and the key of the card (another SHA-256), which holds the
 /// shown name, the handle and the account key's fingerprint. The server keeps the id and the
 /// sealed card; only a phone that heard the token can ask for it and open the card.
 public enum NearbyCard {
     public static let tokenBytes = 16
-    /// The broadcast form: base64url without padding, 22 characters, which fits a Bluetooth
-    /// advertisement's local name next to the 128-bit service id.
+    /// The broadcast form: base64url without padding, 22 characters: the Bonjour service's
+    /// instance name (at most 63 bytes).
     public static let tokenCharacters = 22
     /// The card's longest name, in Unicode scalars, as the profile's.
     public static let maxNameScalars = 64

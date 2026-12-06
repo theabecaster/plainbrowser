@@ -135,8 +135,8 @@ let package = Package(
         // plug in later through protocols.
         .target(name: "MessagesCore", dependencies: ["BrowserCore"]),
         // People Nearby (docs/research/nearby.md): the Passport's drop-down of people around you
-        // with it open too. CoreBluetooth behind a transport protocol (tests and captures script
-        // it), the server's token directory over Messages' session, and the session's rules.
+        // with it open too. Bonjour over Wi-Fi behind a transport protocol (tests and captures
+        // script it), the server's token directory over Messages' session, and the session's rules.
         // Engine layer: no UIKit.
         .target(name: "Nearby", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PerfSignposts"]),
 

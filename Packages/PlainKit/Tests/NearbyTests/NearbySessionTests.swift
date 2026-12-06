@@ -40,7 +40,6 @@ import Testing
         radio.emit(.radio(.ready))
         #expect(s.phase == .looking)
         #expect(radio.calls.first == .start)
-        #expect(radio.calls.contains(.scan(true)))
         // Advertised only once the server holds the id, and never a handle.
         let published = await server.published
         #expect(published.count == 1)
@@ -81,18 +80,14 @@ import Testing
         await settle()
         #expect(s.phase == .denied)
         #expect(radio.calls.isEmpty)
-        s.close()
-        radio.authorization = .restricted
-        s.open()
-        #expect(s.phase == .restricted)
     }
 
-    @Test func bluetoothOffAndBack() async {
+    @Test func wifiOffAndBackAndARefusalSeenWhileLooking() async {
         let s = session()
         s.open()
         await settle()
         radio.emit(.radio(.off))
-        #expect(s.phase == .bluetoothOff)
+        #expect(s.phase == .wifiOff)
         radio.emit(.radio(.ready))
         #expect(s.phase == .looking)
         radio.emit(.radio(.unauthorized))
@@ -106,33 +101,34 @@ import Testing
         s.open()
         await settle()
         radio.emit(.radio(.ready))
-        radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
-        radio.emit(.heard(peer: UUID(), broadcast: ben, rssi: -60))
+        radio.emit(.heard(broadcast: ana))
+        radio.emit(.heard(broadcast: ben))
         await settle()
         await step(1, s)
         #expect(s.people.map(\.handle) == ["ana", "ben"])
         #expect(s.people.first { $0.handle == "ana" }?.name == "Ana Ruiz")
         // The same tokens are not asked again.
         let asks = await server.resolved.count
-        radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
+        radio.emit(.heard(broadcast: ana))
         await step(1, s)
         #expect(await server.resolved.count == asks)
         // The order stays as first heard while they keep being heard.
         let order = s.people.map(\.handle)
-        radio.emit(.heard(peer: UUID(), broadcast: ben, rssi: -40))
+        radio.emit(.heard(broadcast: ben))
         await step(1, s)
         #expect(s.people.map(\.handle) == order)
     }
 
-    @Test func farAwayAndForeignBroadcastsAreIgnored() async {
-        let ana = await server.add(name: "Ana", handle: "ana")
+    @Test func foreignBroadcastsAndOurOwnAreIgnored() async {
         let s = session()
         s.open()
         await settle()
         radio.emit(.radio(.ready))
-        radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: FixedChoices.nearbySignalFloor - 1))
-        radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: 127))
-        radio.emit(.heard(peer: UUID(), broadcast: "Ana's AirPods", rssi: -40))
+        radio.emit(.heard(broadcast: "Ana's iPhone"))
+        radio.emit(.heard(broadcast: String(repeating: "A", count: 21)))
+        if case .advertise(let own?)? = radio.calls.last(where: { if case .advertise = $0 { true } else { false } }) {
+            radio.emit(.heard(broadcast: own))
+        }
         await step(1, s)
         #expect(s.people.isEmpty)
         #expect(await server.resolved.isEmpty)
@@ -144,7 +140,7 @@ import Testing
         s.open()
         await settle()
         radio.emit(.radio(.ready))
-        radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
+        radio.emit(.heard(broadcast: ana))
         await step(1, s)
         #expect(s.people.count == 1)
         await step(FixedChoices.nearbyForget - 2, s)
@@ -160,7 +156,7 @@ import Testing
         s.open()
         await settle()
         radio.emit(.radio(.ready))
-        radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
+        radio.emit(.heard(broadcast: ana))
         await step(1, s)
         #expect(s.people.isEmpty)
     }
@@ -173,13 +169,13 @@ import Testing
         await settle()
         radio.emit(.radio(.ready))
         for _ in 0..<10 {
-            radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
+            radio.emit(.heard(broadcast: ana))
             await step(1, s)
         }
         #expect(s.people.isEmpty)
         #expect(await server.resolved.count == 1)
         for _ in 0..<FixedChoices.nearbyUnknownRetry.toInt {
-            radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
+            radio.emit(.heard(broadcast: ana))
             await step(1, s)
         }
         #expect(await server.resolved.count == 2)
@@ -200,19 +196,6 @@ import Testing
         let advertised = radio.calls.compactMap { if case .advertise(let n?) = $0 { n } else { nil } }
         #expect(advertised.count == 2)
         #expect(Set(advertised).count == 2)
-    }
-
-    @Test func theScanPausesAfterTheFirstSeconds() async {
-        let s = session()
-        s.open()
-        await settle()
-        radio.emit(.radio(.ready))
-        for _ in 0..<Int(FixedChoices.nearbyContinuousScan) - 1 { await step(1, s) }
-        #expect(radio.calls.filter { $0 == .scan(false) }.isEmpty)
-        for _ in 0..<12 { await step(1, s) }
-        let offs = radio.calls.filter { $0 == .scan(false) }.count
-        let ons = radio.calls.filter { $0 == .scan(true) }.count
-        #expect(offs >= 1 && ons >= 2)
     }
 
     @Test func offlineShowsALineThenRecoversByItself() async {
@@ -236,11 +219,11 @@ import Testing
         await settle()
         radio.emit(.radio(.ready))
         await server.setResolveFailure(.notOnView)
-        radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
+        radio.emit(.heard(broadcast: ana))
         await step(1, s)
         #expect(await server.published.count == 2)
         await server.setResolveFailure(nil)
-        radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
+        radio.emit(.heard(broadcast: ana))
         await step(1, s)
         #expect(s.people.map(\.handle) == ["ana"])
     }
@@ -251,13 +234,13 @@ import Testing
         s.open()
         await settle()
         radio.emit(.radio(.ready))
-        radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
+        radio.emit(.heard(broadcast: ana))
         await step(1, s)
         #expect(s.people.map(\.handle) == ["ana"])
         // Her token no longer names her at the server (a block, or a recording replayed later).
         await server.hide("ana-id")
         for _ in 0..<Int((FixedChoices.nearbyNamingLife + FixedChoices.nearbyForget) / 5) + 2 {
-            radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
+            radio.emit(.heard(broadcast: ana))
             await step(5, s)
         }
         #expect(s.people.isEmpty)
@@ -294,13 +277,13 @@ import Testing
         s.open()
         await settle()
         radio.emit(.radio(.ready))
-        radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
+        radio.emit(.heard(broadcast: ana))
         await step(1, s)
         #expect(s.people.count == 1)
         radio.emit(.radio(.off))
         #expect(s.people.isEmpty)
         radio.emit(.radio(.ready))
-        radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
+        radio.emit(.heard(broadcast: ana))
         await step(1, s)
         #expect(s.people.map(\.handle) == ["ana"])
     }

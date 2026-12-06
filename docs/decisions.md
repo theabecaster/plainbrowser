@@ -9320,3 +9320,10 @@ user." Research: `docs/research/messages-key-change.md`.
   accepted later), found by the list read and written only then. Accepted limit: a second new key
   that replaces the first before Accept is accepted by the same tap, as protocol §6's Accept
   always did (same words, unverified either way; Check Code is the verified path).
+- **Codex design round, taken:** the composer's line never ends in an ellipsis: where "Waiting for
+  you to accept Ana's new key" does not fit (the Duo's side pane, accessibility text sizes) it
+  reads "Accept to send" (placement §5's words), and VoiceOver reads the whole line. **Not
+  taken:** "security code" for "identity" and "key" (placement and protocol name it "identity
+  changed", and the lead's brief fixed the three lines); a quieter "Not delivered to Ana" (fix-
+  delivery's line, used for every left-out send); preview text in the list row (the owner asked
+  for a symbol, not words); renaming Check Code (the brief's name).

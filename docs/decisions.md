@@ -8879,3 +8879,67 @@ design is this, user data isn't per device." The name lived only in the device's
 - **The photo is kept now**, in the blob and in a file beside the session, at most 160 KiB
   sealed (a 320-pixel JPEG is far under). It is not yet sent to friends: `profile.avatar` needs
   an attachment upload per conversation, left for the avatar lane.
+
+## Messages trust and delivery: what a key change leaves behind (2026-12-05, fix-trust lane)
+
+Review package 3 (docs/research/messages-review-2026-12-05.md): B4, M1, M2, M3, M6 and the six
+trust and groups minors.
+
+- **The pin is stored whole and read back as it was** (`contact.trust_record`, migration
+  `m4.trust`). A relaunch used to rebuild a pin by replaying its stored chain through the list
+  rules from the first list, so an accepted key replacement became a candidate again: the friend
+  was `changed` once more, with no banner, and messages both ways stopped (B4). The record keeps
+  the accepted chain, the history, every removal with its queue place or time, the retired keys,
+  the candidate with its positions, and the deleted mark. Reading it checks each list's signature
+  and the chain's links and that the pinned key is the head's; a record that fails falls back to
+  the stored chain, now taken as accepted as it stands (never replayed). `contact_device` also
+  gets `removed_at_q` and `removal_learned_at`, the spec's columns, which were never written. Any
+  change to a pin is saved, also an `unchanged` outcome: a `device_list` row that settles a
+  removal first learned out of band (minor). Rejected: filling the spec's columns alone (the
+  candidate chain, its per-version positions and the retired keys have no columns).
+- **Accept releases what waited** (M1). `acceptCandidate` applies waiting commits, then checks
+  held envelopes again, each at its own place: its queue number for the sender's device and its
+  `seq` for the membership version (`Opening.Place`), as protocol §10 rule 3 says. Before, a
+  re-check ran against the current list and the current receive state, so in a group that had
+  moved on every held message failed `not_member` and was deleted. A held envelope is deleted only
+  when a check at its own place fails; one whose conversation cannot be read now stays.
+- **A commit row's actor key is only the queue-relative one** (M2). The fallback to "any device
+  this account ever had" let a removed (or stolen) device's key move a group, add a reader
+  included. When no trusted key is found after a list fetch, the row is not applied and not
+  dropped either (it used to be consumed and skipped, losing the group's later messages): it is
+  stored in `held_commit` at its place in the queue and acknowledged, so the rest of the queue goes
+  on. Later commits of that conversation wait behind it, and envelopes that name a later version
+  wait in `held_envelope` (reason 2) instead of fetching the commits around the wait. A
+  `device_list` row or an Accept applies them in order (`MembershipChain.applyCommitRow(admitted:)`
+  takes the row's own `seq`). Rejected: leaving the row unacknowledged, which would stop every
+  conversation's queue behind one friend's unaccepted key change. Gap fills (rule 4) keep the
+  chain rule, as the protocol says.
+- **"Not delivered to Ana"** (M3, and the restore minor). The accounts a send leaves out are saved
+  with the message (`message_exclusion`) and shown under the bubble, in the failed color, on every
+  such message, with no action: it goes by itself. A DM whose other side waits for Accept keeps the
+  message whole in the outbox (nothing goes to only this account's own devices); Accept sends it
+  under its own id. A message that reached everyone else (a group, or a DM sent while the server
+  showed an older list) gets a copy for that account alone after Accept, or when the account
+  publishes a list again, inside the 7-day resend window; an unsend or edit of the original
+  follows to its copies. Known limit: a reaction or reply to a copy does not link back to the
+  original on the sender's side. A 409 `devices_changed` that carries a list this device refuses
+  (a server restored to an older list), or a key change, leaves that account out of the send
+  instead of resealing to it four times and then failing for everyone (api §14).
+- **A new chat survives a network blip** (M6). The first row of a conversation needs every
+  member's pin and their list history; a fetch that fails for want of the network (no answer,
+  5xx, 401, 429) makes the row wait and come again. Before, the failure was swallowed, the chain
+  could not verify, and the row was dropped for good.
+- **A group name names the state it is sealed at** (minor). A `group_meta` queued before a
+  membership change, or resealed after a 409, named the old commit, so every device refused it.
+  The outbox rebinds it at seal time (`MessagesEngine.sealedContent`).
+- **The server's unsigned `conversation_state: deleted` clears only a request** (minor). Api §8:
+  the server deletes nothing but a request still pending. On an accepted conversation it changes
+  nothing here; deleting a whole conversation travels signed, as a `sync` self copy.
+- **"Verified" is the key that was scanned** (minor). A Passport check stages the pinned key (or
+  the candidate's exact head list) it matched; Add acts only while it is still that one and ends
+  the attempt otherwise. `verified_at` is cleared whenever a pin leaves `verified`.
+- **The notification extension's copy follows device lists** (minor): a queue batch that changed
+  trust without touching a conversation writes the trust snapshot at once.
+- **Not built here**: the conversation row "Ana's identity changed." with Accept and the composer's
+  "Accept to send" (placement §5). Today a key change is accepted only from a scanned or linked
+  code (the Passport check). The engine's `acceptCandidate` is ready for that row.

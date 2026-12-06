@@ -65,6 +65,12 @@ final class NotificationsAskCaptureTests: XCTestCase {
         let field = app.textViews["chat.composer.field"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 30), "the conversation opens")
         field.tap()
+        pause(1)
+        // The Duo's inner screen shows the conversation in the side pane: a second tap focuses it.
+        if !(field.value(forKey: "hasKeyboardFocus") as? Bool ?? false) {
+            field.tap()
+            pause(1)
+        }
         field.typeText("See you at 8")
         app.buttons["chat.composer.send"].firstMatch.tap()
         let line = app.descendants(matching: .any)["chat.notifications"].firstMatch

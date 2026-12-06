@@ -8885,6 +8885,16 @@ four minors.
   Info has Report… and Block (or Unblock) rows, which show their sheet or confirmation over it.
   Site Comments hides a person's comments only once the block went through; a failed block says
   so and hides nothing.
+- **Codex code round (same night), all taken:** the request cap drops the sender's bundles of
+  every class, not only messages (a control bundle could reopen the deleted request on the
+  phone); a ban while a Passport screen is pushed clears the stack so the notice shows; a report
+  is posted by one sender at a time and a flush re-reads the row first (no double send, no send
+  after the sheet dropped it); over the limit with a failed Block, the footer says both.
+- **Codex design round (same night).** Taken: Block's glyph in the menu is red like its label.
+  Not taken: "invited you to" for group invites (the brief's words, and the person is already a
+  member until they decline); "Decline" for Delete (the placement spec's word, kept across Plain);
+  the privacy rows' look (a design-scene wrapper, not a screen people see); the ban link's
+  wording (unchanged existing copy).
 ## The profile belongs to the account, not the device (2026-12-05, account-profile lane)
 
 The owner, after a reinstall lost the name: "we should have saved it for them. what kind of

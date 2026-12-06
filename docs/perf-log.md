@@ -53,6 +53,18 @@ Note, perf program row (2026-11-27 14:11): the first with every new column, at l
 since, and it passes alone). Gallery tab reads ~1.5 s against ~0.6 s for the gallery's open:
 `gallery.openTab` seems to end at Core Animation's completion rather than the visual settle.
 
+Note, top-frame perf follow-up (2026-12-06, perf-top-frame; docs/decisions.md, "The costs of
+that change"): measured outside the gate, on one iPhone Duo simulator (iOS 27.2) of m6desk, by a
+scratch harness. Format-1 to format-2 launch with a restored tab (5 rounds after a warm-up, load
+under 8): every list in at 4285 ms after `main` against 4829 on dev (6 compiles, not 7); the
+restored tab attaches when the priority list has compiled, the same on both (1041 and 1031 ms;
+the wait is the priority compile, about 0.72 s). Warm launch into the restored tab (signposts,
+medians): first frame 312 ms before the top-frame change (45ca907e), 252 on dev, 242 with the
+fixes; restored page committed 952, 894, 822 ms. Six local pages in six tabs (UI test, load
+25–60): `nav.commit` medians 7.9, 10.4, 6.8 ms and `nav.finish` 24.6, 37.4, 30.3 ms (n = 21
+each); app plus WebKit memory 837.4, 830.6, 837.5 MB. Main-thread parse per list
+(`compileTimePerList`): 7.5–37.6 ms on an idle host, 13–52 ms on a loaded one.
+
 | Date | SHA | Target | Launch ms | Field ms | Hitch ms/s | Gallery ms | Swipe ms | Last tab ms | Focus ms | Suggest ms | Link paint ms | Gallery tab ms | New tab ms | Memory MB | Heavy hitch ms/s | OS | Result |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 2026-11-26 05:23 | 9b9ba4e | sim | 3353.9 | 2064.4 | n/a | pass |

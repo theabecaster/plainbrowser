@@ -560,7 +560,7 @@ END;
 | `conversation.kind` | 0 direct, 1 group |
 | `conversation.state` | 0 active, 1 request, 2 left, 3 deleted (a tombstone: `cleared_seq` and replay keys keep old messages from returning, R4), 4 unverifiable ("Can't verify this group.", protocol §10: nothing more is accepted or sent) |
 | `member.role` | 0 member, 1 admin |
-| `message.kind` | 0 text, 1 media, 2 card, 3 system (membership and identity changes), 4 undecryptable (a placeholder for a queue row that could not be opened; the sender is the row's unverified claim) |
+| `message.kind` | 0 text, 1 media, 2 card, 3 system (a group's new name, written when its `group_meta` applies, the name in `card_data` as `{"renamed": …}`; joins and leaves are read from `membership_change` and not stored as rows; system rows are never counted, never the list's preview, never given receipts), 4 undecryptable (a placeholder for a queue row that could not be opened; the sender is the row's unverified claim) |
 | `message.state` | 0 queued, 1 sent, 2 failed, 3 received, 4 unsent |
 | `attachment.kind` | 0 photo, 1 video, 2 card image, 3 avatar |
 | `attachment.direction` | 0 incoming, 1 outgoing |
@@ -937,6 +937,12 @@ Accepted limits:
   older summary never restores counts the user already read. `read_seq` only grows: a local
   read or a summary's `read_seq` sets `read_seq = max(read_seq, value)` and recounts in the same
   transaction.
+  - **Built (2026-12-05, fix-delivery):** the summary is fetched on each stream connect (which
+    includes each foreground), after the device resends read positions the server has not
+    confirmed. Since positions only grow, no request counter is kept. A conversation the summary
+    leaves out, unmuted, is read through the `last_seq` this device held before it asked. The
+    caption's `summary_unread` (S6.11) is not built: the list's own counts are shown
+    (docs/decisions.md, "Messages delivery").
 
 ### Sending (the outbox)
 

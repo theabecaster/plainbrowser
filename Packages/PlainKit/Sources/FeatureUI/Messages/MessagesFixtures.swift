@@ -19,6 +19,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
         case empty
         /// The standard world, offline.
         case offline
+        /// The standard world with the delivery states: a group the user was removed from, the
+        /// server out of reach, and drafts at and past the text limit.
+        case delivery
     }
 
     public private(set) var me: ChatPerson
@@ -45,8 +48,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
         self.sendDelay = sendDelay
         me = ChatPerson(id: Self.id(0), name: "Abe", handle: "abe")
         guard scenario != .empty else { return }
-        connection = scenario == .offline ? .offline : .online
+        connection = scenario == .offline ? .offline : scenario == .delivery ? .unreachable : .online
         build()
+        if scenario == .delivery { buildDelivery() }
         loadPictures()
     }
 
@@ -334,6 +338,8 @@ extension MessagesFixtureModel {
         /// 1,000 messages with a card every few, for the scroll test.
         public static let long = MessagesFixtureModel.id(106)
         public static let studio = MessagesFixtureModel.id(107)
+        /// The delivery scenario's group the user was removed from.
+        public static let bookClub = MessagesFixtureModel.id(108)
     }
 
     private func build() {
@@ -394,7 +400,8 @@ extension MessagesFixtureModel {
         add(
             Conversation.runClub, title: "Run club", people: [sam, ivy, noor, leo], group: true, admin: true,
             messages: [
-                ChatMessage(id: next(), kind: .notice, sender: me, isOwn: true, text: "You named the group Run club.", date: at(6, 7, 30)),
+                ChatMessage(id: next(), kind: .notice, sender: me, isOwn: true, text: "You named the group “Run club”.", date: at(6, 7, 30)),
+                ChatMessage(id: next(), kind: .notice, sender: sam, isOwn: false, text: "Sam Okafor added Noor Haddad.", date: at(2, 19, 4)),
                 theirs(ivy, "Who's in for Sunday?", at(1, 7, 41)),
                 theirs(noor, "Me, if it isn't raining", at(1, 7, 44)),
                 theirs(noor, "Okay even if it is", at(1, 7, 44), reactions: [ChatReaction(emoji: "👍", count: 3, isMine: true)]),
@@ -456,6 +463,33 @@ extension MessagesFixtureModel {
         conversations.sort { $0.date > $1.date }
         drafts[Conversation.leo] = "Did you get home ok"
         update(Conversation.leo) { $0.draft = "Did you get home ok" }
+    }
+
+    /// The delivery scenario's extras, over the standard world.
+    private func buildDelivery() {
+        let ivy = ChatPerson(id: Self.id(6), name: "Ivy Tran", handle: "ivy")
+        let noor = ChatPerson(id: Self.id(7), name: "Noor Haddad", handle: "noor")
+        let day = Calendar.current.date(byAdding: .minute, value: -12, to: now) ?? now
+        // A group an admin removed the user from: the history stays, the composer says why.
+        add(Conversation.bookClub, title: "Book club", people: [ivy, noor], group: true, messages: [
+            ChatMessage(id: Self.id(9001), kind: .notice, sender: ivy, isOwn: false, text: "Ivy Tran created the group.", date: day.addingTimeInterval(-3600)),
+            ChatMessage(id: Self.id(9002), sender: noor, isOwn: false, text: "Next one is the lighthouse book", date: day.addingTimeInterval(-1800)),
+            ChatMessage(id: Self.id(9003), kind: .notice, sender: noor, isOwn: false, text: "Noor Haddad left the group.", date: day.addingTimeInterval(-600)),
+            ChatMessage(id: Self.id(9004), kind: .notice, sender: ivy, isOwn: false, text: "Ivy Tran removed you.", date: day),
+        ])
+        update(Conversation.bookClub) {
+            $0.isReadOnly = true
+            $0.readOnlyReason = .removed
+        }
+        conversations.sort { $0.date > $1.date }
+        // Drafts at the limit's edge: one with a little room left, one past it.
+        let sentence = "The light in the afternoon is unreal and I keep thinking about it. "
+        let near = String(String(repeating: sentence, count: 60).prefix(MessagesTextLimit.scalars - 120))
+        let over = String(String(repeating: sentence, count: 61).prefix(MessagesTextLimit.scalars + 24))
+        drafts[Conversation.leo] = near
+        update(Conversation.leo) { $0.draft = near }
+        drafts[Conversation.dad] = over
+        update(Conversation.dad) { $0.draft = over }
     }
 
     private func add(

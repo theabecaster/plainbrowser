@@ -108,6 +108,45 @@ final class KeyboardFittingSheet<Content: View>: UIViewController {
     }
 }
 
+/// A page sheet with a medium detent that opens to its large one when a field in it takes the
+/// keyboard: at an accessibility text size the group's name sat under the keyboard in the half
+/// sheet (Info, the Duo's outer screen, 2026-12-05).
+final class KeyboardExpandingSheet<Content: View>: UIHostingController<Content> {
+    private var observer: NSObjectProtocol?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        observer = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.expand() }
+        }
+    }
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    private func expand() {
+        // Only for this sheet's own field, and only while it is the top sheet.
+        guard presentedViewController == nil, let responder = view.window?.firstResponderView, responder.isDescendant(of: view),
+              let sheet = sheetPresentationController, sheet.detents.contains(where: { $0.identifier == .large }),
+              sheet.selectedDetentIdentifier != .large else { return }
+        sheet.animateChanges { sheet.selectedDetentIdentifier = .large }
+    }
+}
+
+private extension UIView {
+    /// The view that holds the keyboard focus in this view's hierarchy.
+    var firstResponderView: UIView? {
+        if isFirstResponder { return self }
+        for subview in subviews {
+            if let found = subview.firstResponderView { return found }
+        }
+        return nil
+    }
+}
+
 /// Whether the field with the keyboard holds text still being composed (marked text, as in
 /// Japanese or Chinese input): its Return confirms the text, so a hardware Return that would
 /// post or send leaves it to the text system. SwiftUI's fields don't say; the first responder does.

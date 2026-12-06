@@ -227,7 +227,8 @@ final class MessagesCaptureTests: XCTestCase {
         // The sheet opens at its medium height: drag it up by its title to see every row.
         let title = app.staticTexts["Info"].firstMatch
         if title.waitForExistence(timeout: 5) {
-            title.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
+            let from = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
             pause(1)
         }
         XCTAssertTrue(app.buttons["chat.info.menu.block"].firstMatch.waitForExistence(timeout: 8), "Info has Block")

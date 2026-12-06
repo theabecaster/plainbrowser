@@ -8955,6 +8955,15 @@ trust and groups minors.
 - **Not built here**: the conversation row "Ana's identity changed." with Accept and the composer's
   "Accept to send" (placement §5). Today a key change is accepted only from a scanned or linked
   code (the Passport check). The engine's `acceptCandidate` is ready for that row.
+- **Codex rounds 2 and 3** (security): an envelope's bindings to its row are checked before it
+  waits; held envelopes are deduplicated and capped at 1000 per conversation
+  (`messagesHeldEnvelopesPerConversation`; past it, "couldn't be opened"); a conversation stored
+  unverifiable is never rebuilt by a later row; what waited goes with its conversation; recovery
+  fills a membership gap and runs again on each connect while commits wait; an existing replay
+  record stops every effect (storage R1), and every re-check runs in line with the queue. Known
+  limit: a copy's self copy shows a second bubble on this account's other devices (phase 1 has
+  one device per person).
+
 ## Messages: production server (2026-12-05, fix-prod-server lane)
 
 Package 1 of `docs/research/messages-review-2026-12-05.md`, server code only. The lead makes the

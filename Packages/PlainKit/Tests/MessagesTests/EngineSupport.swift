@@ -89,6 +89,7 @@ struct TestDevice: Sendable {
         )
         config.accountKeyWait = keyWait
         config.accountKeyPoll = 0.05
+        config.historyUploadDelay = 0.02
         config.baseURL = baseURL
         config.shared = shared
         if let sleep { config.sleep = sleep }

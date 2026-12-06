@@ -221,18 +221,22 @@ account's devices accepted, kept once per record id, numbered per account by `po
 
 | Method and path | Body | Answer |
 |---|---|---|
-| `POST /v1/history/records` | `{"records": [{"id": "<16 bytes, base64url>", "blob": "<base64url>"}]}`, 1 to 100 | 200 `{"head", "floor", "stored"}`. An id already stored or forgotten is skipped; new ones take the next `pos`. 400 `malformed` for an id not 16 bytes or a blob under 45 or over 32,829 bytes or not version 1. 507 `history_full` when the server's total would pass its cap |
+| `POST /v1/history/records` | `{"records": [{"id": "<16 bytes, base64url>", "blob": "<base64url>"}]}`, 1 to 100 | 200 `{"head", "floor", "stored"}`. An id already stored or forgotten is skipped; new ones take the next `pos`. 400 `malformed` for an id not 16 bytes or a blob under 45 or over 32,829 bytes or not version 1. 507 `history_full` when what the write adds (after skipping ids already stored, and after the account's own trim) would take the server's total past its cap; a retry of records already stored is never 507 |
 | `GET /v1/history/records?after=pos&limit=n` | — | 200 `{"records": [{"pos", "id", "blob"}], "head", "floor"}`: records above `after`, ascending, `limit` 1 to 500 (default 200), from one snapshot. 429 `quota` past the day's read budget (below), with `retry_after_s` to the end of the UTC day |
-| `POST /v1/history/forget` | `{"ids": [...]}`, 1 to 200 | 204. The records go and their ids are never stored again. 507 `history_full` past 200,000 forgotten ids per account |
+| `POST /v1/history/forget` | `{"ids": [...]}`, 1 to 200 | 204. The records go and their ids are never stored again. 507 `history_full` past 200,000 forgotten ids per account, counting only ids not forgotten before |
 
 - **Caller:** a bound session (`NeedBound`); 403 `device_required` otherwise. Each account sees
   only its own log.
 - **Writes:** under the caller's lock 3 (shared), the live session check, then a leaf advisory
   lock on the account's log. A write that stored anything sends `history` `{"head"}` to the
   account's other open streams.
-- **Caps:** 64 MiB of blobs per account: above it the oldest records go, just enough of them, and
-  `floor` becomes the highest `pos` cut. 8 GiB for the whole server, checked under one global
-  advisory lock: above it uploads answer 507 and are logged; sending messages is not affected.
+- **Caps:** each record counts its blob plus 256 bytes for its row (the tuple and its two index
+  entries), so the caps hold real disk space. 64 MiB per account: above it the oldest records go,
+  just enough of them, and `floor` becomes the highest `pos` cut. 8 GiB for the whole server: a
+  running total in 16 shards (`history_space`, kept by a trigger on `history_logs`), read without a
+  global lock, so uploads of different accounts never wait on each other; concurrent uploads can
+  pass the cap together by at most their own batches. Above it uploads answer 507 and are logged;
+  sending messages is not affected.
 - **Limits:** body 4 MiB; uploads and forgets 1,200 an hour, reads 600 an hour per account.
 - **Read budgets (review N17, 2026-12-06):** history bytes sent per UTC day, about what the pages
   cost on the wire: 256 MiB per account (`PLAIN_HISTORY_READ_ACCOUNT_BYTES`, four full restores of

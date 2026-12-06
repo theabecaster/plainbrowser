@@ -480,6 +480,7 @@ extension MessagesEngine {
         let memberNumber = session.memberNumber
         let head = signed
         let ownPrekeys = prekeys
+        let reseedFrom = Int64(now) - Int64(FixedChoices.messagesHistoryReseedWindow * 1000)
         try await store.write { db in
             let contact = try db.contactID(account, nowMs: now)
             try db.execute(
@@ -502,6 +503,19 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE outbox SET bundle = NULL WHERE bundle IS NOT NULL")
             try db.execute(sql: "DELETE FROM held_envelope")
             try db.execute(sql: "DELETE FROM held_commit")
+            // A returning device (a server restore signs every phone out, operations 7.4): its
+            // history cursor may sit past a restored log's head, and the records of its recent
+            // messages may be gone from the log. It reads the log again from the start (records
+            // it has are skipped by id) and sends its recent messages up again as snapshots, and
+            // the places of the unsent ones.
+            try db.execute(sql: "DELETE FROM engine_value WHERE key = 'history.cursor'")
+            try db.execute(
+                sql: """
+                    INSERT OR IGNORE INTO history_seed (message_id)
+                    SELECT id FROM message WHERE seq IS NOT NULL AND kind IN (0, 2, 5) AND server_at >= ?
+                    """,
+                arguments: [reseedFrom]
+            )
             for p in ownPrekeys {
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO own_prekey (prekey_id, public_key, not_before, not_after, state, delete_by) VALUES (?, ?, ?, ?, 0, ?)",

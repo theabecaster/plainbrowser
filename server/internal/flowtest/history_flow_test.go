@@ -142,22 +142,34 @@ func TestHistoryLog(t *testing.T) {
 	}
 	e.want(e.call("GET", "/v1/history/records?limit=501", a1.token, nil), 400, "malformed")
 
+	// The caps charge each record its blob plus 256 bytes for its row (review round 2): the
+	// stored bytes and the server's running total say the same.
+	e.spaceAgrees(ana.account, 300+45+2*256)
+
 	// The account's cap: just enough of the oldest records go (here "one", at pos 1), and floor
-	// says where the log starts.
-	e.app.Devs.History = devices.HistoryCaps{Account: 2000}
+	// says where the log starts. 2768 = the three records left after it, with their rows.
+	e.app.Devs.History = devices.HistoryCaps{Account: 2768}
 	big := []histRec{{recordID(), historyBlob(900, 1)}, {recordID(), historyBlob(900, 2)}}
 	r = e.want(e.call("POST", "/v1/history/records", a1.token, histBody(big...)), 200, "")
 	got, head, floor = e.histPage(a1.token, 0, 0)
 	if head != 5 || floor != 1 || len(got) != 3 || got[0] != b(three.id) || got[2] != b(big[1].id) {
 		t.Fatalf("cap: %v head %v floor %v", got, head, floor)
 	}
-	if n := e.count(`SELECT coalesce(sum(octet_length(blob)), 0) FROM history_records WHERE account_id = $1`, ana.account); n > 2000 {
+	if n := e.count(`SELECT coalesce(sum(octet_length(blob) + 256), 0) FROM history_records WHERE account_id = $1`, ana.account); n > 2768 {
 		t.Fatalf("over the cap: %d", n)
 	}
+	e.spaceAgrees(ana.account, 45+900+900+3*256)
 	// The whole server's cap: 507 history_full, nothing stored.
 	e.app.Devs.History = devices.HistoryCaps{Total: 1}
 	e.want(e.call("POST", "/v1/history/records", a1.token, histBody(histRec{recordID(), historyBlob(45, 9)})), 507, "history_full")
+	// At the cap, records already stored cost nothing: a retry is taken (it was 507 before the
+	// caps counted after removing duplicates).
+	r = e.want(e.call("POST", "/v1/history/records", a2.token, histBody(big...)), 200, "")
+	if r.Body["stored"] != float64(0) {
+		t.Fatalf("retry at the cap: %v", r.Body)
+	}
 	e.app.Devs.History = devices.HistoryCaps{}
+	e.spaceAgrees(ana.account, 45+900+900+3*256)
 
 	// Deleting the account takes its log.
 	e.passkeyReauth(pk, tok)
@@ -166,6 +178,22 @@ func TestHistoryLog(t *testing.T) {
 		if n := e.count(`SELECT count(*) FROM `+table+` WHERE account_id = $1`, ana.account); n != 0 {
 			t.Errorf("%s kept %d rows", table, n)
 		}
+	}
+	// The running total follows the deletion.
+	if n := e.count(`SELECT coalesce(sum(bytes), 0) FROM history_space`); n != 0 {
+		t.Errorf("history_space after the deletion: %d", n)
+	}
+}
+
+// spaceAgrees checks an account's charged bytes and that the server's running total (migration
+// 0020's trigger) equals the sum of every account's.
+func (e *env) spaceAgrees(account any, want int) {
+	e.t.Helper()
+	if n := e.count(`SELECT bytes FROM history_logs WHERE account_id = $1`, account); n != want {
+		e.t.Fatalf("history_logs.bytes = %d, want %d", n, want)
+	}
+	if total, sum := e.count(`SELECT coalesce(sum(bytes), 0) FROM history_space`), e.count(`SELECT coalesce(sum(bytes), 0) FROM history_logs`); total != sum {
+		e.t.Fatalf("history_space %d, history_logs %d", total, sum)
 	}
 }
 
@@ -218,7 +246,10 @@ func TestHistoryForgetCap(t *testing.T) {
 	ana, _, tok := e.signUp("ana")
 	a1 := ana.first(tok)
 	e.exec(`INSERT INTO history_logs (account_id, forgotten) VALUES ($1, 199999)`, ana.account)
-	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{b(recordID())}}), 204, "")
+	last := b(recordID())
+	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{last}}), 204, "")
+	// A retry of ids already forgotten adds nothing and is taken at the cap.
+	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{last}}), 204, "")
 	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{b(recordID())}}), 507, "history_full")
 	if n := e.count(`SELECT count(*) FROM history_forgotten WHERE account_id = $1`, ana.account); n != 1 {
 		t.Fatalf("forgotten rows: %d", n)

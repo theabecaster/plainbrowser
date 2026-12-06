@@ -130,3 +130,21 @@ extension FixedChoices {
     /// filling the device, and the rest show as messages that couldn't be opened.
     public static let messagesHeldEnvelopesPerConversation = 1000
 }
+
+extension FixedChoices {
+    /// How long an accepted batch waits before it goes up to the history log, so a burst of
+    /// stream rows (each its own batch) is one upload. The log only matters to the account's
+    /// other devices when their queue missed a row, and to a new phone, so seconds cost nothing;
+    /// what waits is in the store and goes at the next start if the app is closed first.
+    public static let messagesHistoryUploadDelay: TimeInterval = 3
+    /// A parked effect (an edit, reaction or receipt whose message is not here) is dropped this
+    /// long after it was parked: past it its target can no longer arrive from the queue (30 days
+    /// of accepted age, 30 in the queue, 1 of margin; storage S13.3), and a log read would have
+    /// brought it long before.
+    public static let messagesParkedEffectLife: TimeInterval = 61 * 86_400
+    /// A phone that signs in again under a new device id (after a server restore, operations
+    /// 7.4, or a removal) sends its messages from this long back to the history log once more as
+    /// snapshots: a restore goes back at most 34 days (`restore_too_old`), so these cover every
+    /// record the restore can have lost. Older ones are in the restored log already.
+    public static let messagesHistoryReseedWindow: TimeInterval = 35 * 86_400
+}

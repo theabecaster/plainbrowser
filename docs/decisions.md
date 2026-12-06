@@ -9689,7 +9689,53 @@ This reverses "No radio methods" (2026-12-02, Passport). Research and design:
   implementation, the server directory over Messages' session, and the session's rules, tested on
   macOS against a scripted radio and server. FeatureUI's `PassportNearby` and `NearbySection` are
   the Passport's part. The crypto (`NearbyCard`) is in MessagesCore.
-- **Migration 0020** adds `nearby_presence` without foreign keys (as `group_declines`): Delete
+- **Migration 0021** adds `nearby_presence` without foreign keys (as `group_declines`): Delete
   Account ends and anonymizes the account's rows, and `expire_nearby` sweeps every 10 minutes.
-  r2-history also numbers its migration 0020: the one that lands second renumbers.
 
+## Messages history: complete, whatever happens to a phone or the server (2026-12-06, r2-history lane)
+
+Review round 2, package 3 (`docs/research/messages-review-2026-12-06.md` N7, N8 and the history
+minors). Owner's rule: chat history syncs across all of an account's devices and never breaks
+apart. Design detail in `docs/messages-account-data.md` §4.4, wire in protocol §9C and api §4C.
+
+- **Unknown sender device (N7):** a history record from a device this phone never learned is no
+  longer marked seen and dropped. Once per pass per sender the phone fetches the sender's current
+  list, then every earlier list page by page (was: the first 100 only, and only lists older than
+  the pin). A record whose sender's new key or list waits for Accept is parked in `history_wait`
+  and tried again when that sender's pin changes (`saveTrust` marks it ready: a list, Accept).
+- **Final refusals (N8):** 404 (an account deleted more than 90 days ago, keys removed) or a device
+  no list of the chain names skips the record and the log reads on. Only an unknown outcome (no
+  answer, 5xx, 401, 429) stops the pass. Before, the first record of a purged account stopped the
+  restore for good, in every chat.
+- **`ingest_seq`:** a record from the log no longer moves it (a chain read back from the store
+  admits rows up to it, so later queue rows looked old). The list's `latestSeq` and the key-change
+  row's place use `max(ingest_seq, last_seq)`, as before for what the screen shows.
+- **Restored unread (rule):** others' messages from the log count as unread past the account's
+  read position, the same on every device. The pass reads `GET /v1/unread` `reads` before it
+  recounts, so old history never flashes a badge. Rejected: "never unread before enrollment" (a
+  chat unread on the old phone looked read on the new one: the account's state split by device).
+  Snapshots follow the same rule. The fake server now keeps `account_read` and answers `reads`.
+- **Snapshots on a message that is here** add what is newer (receipts, an edit past the last
+  applied `seq`, newer reactions): after a restore the edit's own record may be gone. A receipt
+  from an account gone with its keys still applies from the log (no words; the record is the
+  account's own).
+- **Server restore:** a `head` below the cursor resets it to 0. A device that signs in again under
+  a new device id (every phone after a restore) also reads from 0 and sends its last 35 days
+  (`FixedChoices.messagesHistoryReseedWindow`, over the 34-day `restore_too_old`) as snapshots.
+  Unsent messages go as a new record kind 3, an **unsent place** (no words, its own id label
+  `plain.historyunsent.v1`): the unsend forgot the snapshot id, which the server never stores
+  again. Older readers skip kind 3.
+- **Parked effects** expire 61 days after they were parked (storage S13.3), via a new
+  `pending_effect.parked_at` (store migration `m6.history-wait`).
+- **Upload debounce:** 3 s (`FixedChoices.messagesHistoryUploadDelay`), so a burst of stream rows
+  is one request. Start and forget still flush at once.
+- **Server caps (migration 0020):** each record is charged blob + 256 bytes for its row; caps count
+  only what a write adds after duplicates (a retry at the cap is never 507); the forget cap counts
+  only new ids. The whole-server total is a running sum in 16 shards (`history_space`, kept by a
+  trigger on `history_logs`), so uploads take no global lock and scan nothing. The migration locks
+  `history_logs` against writes while it backfills; the previous build's uploads during the deploy
+  overlap count blob bytes only (256 bytes a record of drift for minutes: accepted). Concurrent uploads
+  can pass the 8 GiB cap together by their own batches: accepted for a safety cap. The read byte
+  budget in the same file is the prod-promote lane's.
+- **Not changed:** `MessagesEngine+Receive.swift`'s commit path still reads only the first page of
+  an actor's list history (package 6 owns group trust).

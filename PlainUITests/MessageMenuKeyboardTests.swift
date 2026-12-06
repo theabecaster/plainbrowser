@@ -14,7 +14,7 @@ final class MessageMenuKeyboardTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
         app.launch()
-        XCTAssertTrue(openAna(in: app), "Ana's conversation opens")
+        XCTAssertTrue(openRunClub(in: app), "Run club opens")
         let field = app.textViews["chat.composer.field"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
@@ -33,8 +33,9 @@ final class MessageMenuKeyboardTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["chat.menu.reply"].firstMatch.exists, "the menu closed")
     }
 
-    /// Opens Ana's conversation from the list (a pinned tile, or a row at the largest sizes).
-    private func openAna(in app: XCUIApplication) -> Bool {
+    /// Opens Run club from the list (a pinned tile, or a row at the largest sizes): its last
+    /// message is the user's and short, so it is in view over the keyboard on every screen.
+    private func openRunClub(in app: XCUIApplication) -> Bool {
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         guard list.waitForExistence(timeout: 30) else { return false }
         pause(1)
@@ -43,7 +44,7 @@ final class MessageMenuKeyboardTests: XCTestCase {
             app.closeSearchSheet()
             pause(1)
         }
-        let match = NSPredicate(format: "label BEGINSWITH %@", "Ana Reyes")
+        let match = NSPredicate(format: "label BEGINSWITH %@", "Run club")
         let pinned = app.descendants(matching: .any).matching(identifier: "messages.pinned").matching(match).firstMatch
         let row = app.descendants(matching: .any).matching(identifier: "messages.row").matching(match).firstMatch
         for _ in 0..<4 where !(pinned.exists && pinned.isHittable) && !(row.exists && row.isHittable) {

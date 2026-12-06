@@ -174,7 +174,13 @@ extension MessagesEngine {
             Self.log.error("device list refused: \(String(describing: refusal), privacy: .public)")
         }
         if t != before { await saveTrust(t) }
-        if case .changed = outcome { await publishAll() }
+        switch outcome {
+        case .changed: await publishAll()
+        case .accepted:
+            // An account left out of sends while the server showed an older list published again.
+            if t.state != .changed { await resendExcluded(to: account) }
+        default: break
+        }
         return outcome
     }
 

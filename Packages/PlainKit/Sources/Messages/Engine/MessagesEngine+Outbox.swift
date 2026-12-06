@@ -325,13 +325,7 @@ extension MessagesEngine {
             throw SealRefusal.cannotSend(refusal == .notMember ? "not_member" : "cannot_verify")
         }
         let state = chain.sendState
-        var content = item.content
-        // A name describes the commit its envelope is sealed at (protocol §9 `group_meta`): one
-        // queued before a membership change, or resealed after a 409, names the state it is sealed
-        // at now, or every recipient refuses it.
-        if item.kind == .control, case .groupMeta(let commit, let name, nil)? = try? Body.parse(content.body), commit != state.hash {
-            content.body = BodyEncoder.groupMeta(commit: state.hash, name: name)
-        }
+        let content = Self.sealedContent(item.content, kind: item.kind, at: state.hash)
         let members: [ID16] = switch content.audience {
         case .everyone, .members: state.members.map(\.account)
         case .account: [content.toAccount.flatMap(ID16.init(uuidString:))].compactMap { $0 }
@@ -368,8 +362,8 @@ extension MessagesEngine {
         )
         // A DM's message to someone whose identity change waits for Accept waits whole: nothing
         // is sent to only this account's own devices, and Accept sends it as it is.
-        if chain.kind == .dm, content.audience == .everyone, !audience.excluded.isEmpty {
-            throw SealRefusal.waitForKey(audience.excluded)
+        if chain.kind == .dm, content.audience == .everyone, !planned.excluded.isEmpty {
+            throw SealRefusal.waitForKey(planned.excluded)
         }
         guard !audience.targets.isEmpty else { throw SealRefusal.cannotSend("no_devices") }
 
@@ -420,6 +414,16 @@ extension MessagesEngine {
         do { return try Wire.BundleRequest(input) } catch { throw SealRefusal.cannotSend("bundle") }
     }
 
+    /// What an item seals at a membership state. A group name describes the commit its envelope
+    /// is sealed at (protocol §9 `group_meta`): one queued before a membership change, or resealed
+    /// after a 409, names the state it is sealed at now, or every recipient refuses it.
+    nonisolated static func sealedContent(_ content: OutboxContent, kind: StoredOutboxKind, at hash: Bytes32) -> OutboxContent {
+        guard kind == .control, case .groupMeta(let commit, let name, nil)? = try? Body.parse(content.body), commit != hash else { return content }
+        var rebound = content
+        rebound.body = BodyEncoder.groupMeta(commit: hash, name: name)
+        return rebound
+    }
+
     // MARK: Enqueue
 
     /// Adds an item in the caller's transaction.
@@ -463,9 +467,9 @@ extension MessagesEngine {
         }
     }
 
-    /// After Accept: what this account was left out of goes to it. A DM's waiting message is sent
-    /// as it is. A group's message went to everyone else: a copy goes to this account alone, for
-    /// messages inside the resend window that are still there.
+    /// After Accept, or when a left-out account publishes a list again: what it was left out of
+    /// goes to it. A DM's waiting message is sent as it is. A message that went to everyone else
+    /// gets a copy to this account alone, for messages inside the resend window still there.
     func resendExcluded(to account: ID16) async {
         guard let store else { return }
         let now = nowMs
@@ -482,8 +486,8 @@ extension MessagesEngine {
                 db,
                 sql: """
                     SELECT x.message_id, x.content, m.conversation_id, m.state, m.kind, m.body, m.edit_count, m.sent_at FROM message_exclusion x
-                    JOIN message m ON m.id = x.message_id JOIN conversation c ON c.id = m.conversation_id
-                    WHERE x.contact_id = ? AND x.delivered = 0 AND x.copy_client_id IS NULL AND c.kind = 1 AND m.seq IS NOT NULL
+                    JOIN message m ON m.id = x.message_id
+                    WHERE x.contact_id = ? AND x.delivered = 0 AND x.copy_client_id IS NULL AND m.seq IS NOT NULL
                     ORDER BY m.sort_key
                     """,
                 arguments: [contact]
@@ -509,6 +513,7 @@ extension MessagesEngine {
                 )
             }
         }
+        wakeOutbox()
     }
 
     /// An unsend or an edit of a message also reaches the copies made for accounts it left out:

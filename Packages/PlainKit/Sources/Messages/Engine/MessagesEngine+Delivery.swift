@@ -19,6 +19,8 @@ extension MessagesEngine {
         await refreshUnread()
         // Reports that waited for the network go now (review package 4).
         await flushReports()
+        // Notification replies that waited for their conversation become its draft (review N3).
+        await adoptWaitingReplies()
     }
 
     /// What `pushSentKey` holds for a token: the device, the token and its environment.

@@ -281,7 +281,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     }
 
     /// A reply that did not reach the outbox says so, in one row (never silent): kept as the
-    /// chat's draft (a tap opens the chat), or, with nowhere to keep it, the words themselves.
+    /// chat's draft (a tap opens the chat, when it is known), or, with nowhere to keep it, the
+    /// words themselves.
     private func tellNotSent(_ outcome: MessagesService.NotificationReply, text: String) async {
         let content = UNMutableNotificationContent()
         content.title = NotificationChoices.replyNotSentTitle
@@ -290,8 +291,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             return
         case .keptAsDraft(let conversation):
             content.body = NotificationChoices.replyKeptAsDraft
-            content.categoryIdentifier = NotificationChoices.category
-            content.userInfo = [NotificationChoices.conversationKey: conversation]
+            if let conversation {
+                content.categoryIdentifier = NotificationChoices.category
+                content.userInfo = [NotificationChoices.conversationKey: conversation]
+            }
         case .notKept:
             content.body = text
         }

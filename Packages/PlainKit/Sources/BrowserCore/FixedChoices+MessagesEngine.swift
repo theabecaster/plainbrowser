@@ -83,6 +83,10 @@ extension FixedChoices {
     /// back, for messages sent within this long: a message from this morning still goes once the
     /// phone is online; one from last week waits for the person's Retry (it may no longer fit).
     public static let messagesOutboxAutoRetryWithin: TimeInterval = 24 * 60 * 60
+    /// A reply typed on a notification whose conversation this device could not find yet waits
+    /// this long to become that conversation's draft: the queue row that would bring the
+    /// conversation is gone after 30 days too (api §6 rule 4).
+    public static let messagesWaitingReplyKeep: TimeInterval = 30 * 24 * 60 * 60
     /// Queue rows asked for per page (api §6: at most 500; 200 is the server's default and keeps
     /// one page's decrypt-and-store transaction short).
     public static let messagesQueuePage = 200

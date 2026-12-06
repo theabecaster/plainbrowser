@@ -524,4 +524,81 @@ extension MessagesEngine {
         _ = await drainQueue()
         return await find()
     }
+
+    /// A notification reply waiting for its conversation (kept in the store, like everything
+    /// this device holds, and erased with it).
+    struct WaitingReply: Codable, Sendable {
+        var thread: String
+        var text: String
+        var at: UInt64
+    }
+
+    static let waitingRepliesKey = "notification.replies"
+
+    /// Keeps an inline reply that could not be stored as a message, so it is never lost: the
+    /// conversation's draft, after any draft there, in one transaction. A reply whose conversation
+    /// is not known yet (offline at a cold launch) waits in the store and becomes the draft once
+    /// a connection finds it (`adoptWaitingReplies`). False when there is no store to keep it in.
+    func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool {
+        await boot()
+        guard let store else { return false }
+        let now = nowMs
+        let kept = try? await store.write { db -> Bool in
+            if let conversation = conversationID.flatMap(ID16.init(uuidString:)), let id = try db.conversationRowID(conversation) {
+                try Self.appendDraft(text, conversationRow: id, nowMs: now, in: db)
+                return true
+            }
+            guard !pushThread.isEmpty else { return false }
+            var waiting = try db.engineValue(Self.waitingRepliesKey).flatMap { try? JSONDecoder().decode([WaitingReply].self, from: $0) } ?? []
+            waiting.append(WaitingReply(thread: pushThread, text: text, at: now))
+            try db.setEngineValue(Self.waitingRepliesKey, try JSONEncoder().encode(waiting))
+            return true
+        }
+        if kept == true { await publishAll() }
+        return kept == true
+    }
+
+    /// Replies kept for a conversation not known yet become its draft once it is here (after a
+    /// connection has read the queue). One whose conversation never comes goes after
+    /// `FixedChoices.messagesWaitingReplyKeep`, as the queue row that named it does.
+    func adoptWaitingReplies() async {
+        guard let store, let secret = (try? config.secrets.read(.pushSecret)) ?? nil else { return }
+        let now = nowMs
+        let changed = try? await store.write { db -> Bool in
+            guard let data = try db.engineValue(Self.waitingRepliesKey),
+                  let waiting = try? JSONDecoder().decode([WaitingReply].self, from: data), !waiting.isEmpty
+            else { return false }
+            let rows = try Row.fetchAll(db, sql: "SELECT id, server_id FROM conversation WHERE state != ?", arguments: [StoredConversationState.deleted.rawValue])
+            var byThread = [String: Int64]()
+            for r in rows {
+                if let id = ID16(uuidString: r["server_id"]) { byThread[PushRef.ref(pushSecret: secret, conversation: id)] = r["id"] }
+            }
+            var left = [WaitingReply]()
+            var adopted = false
+            for reply in waiting {
+                if let row = byThread[reply.thread] {
+                    try Self.appendDraft(reply.text, conversationRow: row, nowMs: now, in: db)
+                    adopted = true
+                } else if Double(now - min(now, reply.at)) / 1000 < FixedChoices.messagesWaitingReplyKeep {
+                    left.append(reply)
+                }
+            }
+            try db.setEngineValue(Self.waitingRepliesKey, left.isEmpty ? nil : try JSONEncoder().encode(left))
+            return adopted
+        }
+        if changed == true { await publishAll() }
+    }
+
+    /// Adds `text` after the conversation's draft (a line apart), or makes it the draft.
+    nonisolated static func appendDraft(_ text: String, conversationRow: Int64, nowMs: UInt64, in db: Database) throws {
+        try db.execute(
+            sql: """
+                INSERT INTO draft (conversation_id, body, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(conversation_id) DO UPDATE SET
+                  body = CASE WHEN draft.body = '' THEN excluded.body ELSE draft.body || char(10) || excluded.body END,
+                  updated_at = excluded.updated_at
+                """,
+            arguments: [conversationRow, text, Int64(nowMs)]
+        )
+    }
 }

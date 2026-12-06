@@ -228,14 +228,14 @@ extension MessagesEngine {
                 }
                 // A new message brings a deleted conversation back, without what was cleared.
                 try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 3", arguments: [conversationID])
-                // A message the conversation shows on screen is read as it lands. One from the log
-                // counts by the read position, which may already be past it.
-                try Self.bumpConversation(conversationID, seq: fields.seq, at: fields.at, unread: counts && !visible && history == nil, in: db)
+                // A message the conversation shows on screen is read as it lands: its read position
+                // moves with its `read` receipt at the end of the batch (`flushReceipts`), in one
+                // transaction, so a quit in between leaves it unread, never read without a receipt
+                // (review N2). One from the log counts by the read position, which may already be
+                // past it.
+                try Self.bumpConversation(conversationID, seq: fields.seq, at: fields.at, unread: counts && history == nil, in: db)
                 if history != nil, counts { try Self.recountUnread(conversationID, in: db) }
-                if !fromMe, visible, history == nil {
-                    try db.execute(sql: "UPDATE conversation SET read_seq = max(read_seq, ?) WHERE id = ?", arguments: [Int64(fields.seq), conversationID])
-                    result.readNow = true
-                }
+                if !fromMe, visible, history == nil { result.readNow = true }
                 // Replies that arrived before their target now point at it.
                 try db.execute(
                     sql: "UPDATE message SET reply_to_id = ? WHERE conversation_id = ? AND reply_to_author_id = ? AND reply_to_client_id = ? AND reply_to_id IS NULL",
@@ -465,11 +465,14 @@ extension MessagesEngine {
             pendingDelivered[fields.conversationID, default: [:]][sender, default: []].append(fields.clientID)
             // Read as it landed in the conversation on screen: `read` goes with the batch's
             // receipts, one per sender (review N2).
-            if result.readNow { pendingRead[fields.conversationID, default: [:]][sender, default: []].append(fields.clientID) }
+            if result.readNow {
+                pendingRead[fields.conversationID, default: [:]][sender, default: []].append(ReadTarget(client: fields.clientID, seq: fields.seq))
+            }
         }
         if let metFrom = result.metFrom, let n = metN { await noteScan(n: n, from: metFrom, conversation: fields.conversationID) }
         if let (messageID, ref) = result.image { fetchCardImage(messageID: messageID, ref: ref, conversation: fields.conversationID) }
-        if result.readNow, history == nil { await sendReadPosition(fields.conversationID) }
+        // A held message released outside a queue batch (an Accept) is read now.
+        if result.readNow, heldID != nil { await flushReceipts() }
         if result.wake { wakeOutbox() }
         if result.erased { await sweepAttachmentFiles() }
         await applyParked(result.parked, conversation: fields.conversationID)

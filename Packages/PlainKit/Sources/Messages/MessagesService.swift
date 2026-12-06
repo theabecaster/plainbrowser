@@ -276,9 +276,10 @@ public final class MessagesService {
         case sent
         /// Stored; the outbox sends it on its next run.
         case queued
-        /// It could not be stored as a message: it is the conversation's draft now.
-        case keptAsDraft(conversationID: String)
-        /// No conversation or store took it: the text exists only in this answer.
+        /// It could not be stored as a message: it is the conversation's draft, or (nil) becomes
+        /// the draft once a connection finds the conversation.
+        case keptAsDraft(conversationID: String?)
+        /// Nothing could keep it: the text exists only in this answer.
         case notKept
     }
 
@@ -286,25 +287,21 @@ public final class MessagesService {
     /// not running at all. The row's conversation id, or the conversation its push ref names,
     /// found once the engine is up (a generic "New message" row carries no id; review N3). The
     /// message is stored, then the outbox runs until it has left or `seconds` pass. A reply that
-    /// cannot be stored is kept as the conversation's draft, after any draft already there, so
-    /// nothing typed is lost without notice.
+    /// cannot be stored is kept as a draft, so nothing typed is lost without notice.
     public func replyFromNotification(
         _ text: String, conversationID direct: String?, pushThread: String, within seconds: TimeInterval
     ) async -> NotificationReply {
         let found: String? = if let direct { direct } else { await backend.conversationID(forPushThread: pushThread) }
-        guard let conversationID = found else { return .notKept }
-        let message = OutgoingMessage(text: text)
-        // The store's own change reloads an open thread: no optimistic bubble that could be left
-        // on "Sending" with nothing behind it.
-        let now = Date()
-        let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString
-        guard await backend.send(message, id: id, sentAt: now, conversationID: conversationID) else {
-            let saved = await backend.draft(conversationID: conversationID)
-            let draft = saved.isEmpty ? text : saved + "\n" + text
-            await backend.setDraft(draft, conversationID: conversationID)
-            return await backend.draft(conversationID: conversationID) == draft ? .keptAsDraft(conversationID: conversationID) : .notKept
+        if let found {
+            // The store's own change reloads an open thread: no optimistic bubble that could be
+            // left on "Sending" with nothing behind it.
+            let now = Date()
+            let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString
+            if await backend.send(OutgoingMessage(text: text), id: id, sentAt: now, conversationID: found) {
+                return await backend.sendDueNow(within: seconds) ? .sent : .queued
+            }
         }
-        return await backend.sendDueNow(within: seconds) ? .sent : .queued
+        return await backend.keepNotificationReply(text, conversationID: found, pushThread: pushThread) ? .keptAsDraft(conversationID: found) : .notKept
     }
 
     private func showOptimistic(_ message: OutgoingMessage, in conversationID: String) -> (id: String, at: Date) {

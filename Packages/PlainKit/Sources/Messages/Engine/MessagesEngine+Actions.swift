@@ -470,9 +470,16 @@ extension MessagesEngine {
 
     // MARK: Receipts and read state
 
-    /// One `delivered` receipt per sender for what a queue batch stored, and one `read` per
-    /// sender for what landed in the conversation on screen (protocol §9 `receipt`; review N2).
-    /// `read` goes only with the switch On, and stands for `delivered` too.
+    /// A message read as it landed in the conversation on screen.
+    struct ReadTarget: Sendable {
+        let client: ID16
+        let seq: UInt64
+    }
+
+    /// One `delivered` receipt per sender for what a queue batch stored, and, for what landed in
+    /// the conversation on screen, the read position and one `read` per sender, in the same
+    /// transaction (protocol §9 `receipt`; review N2). `read` goes only with the switch On and
+    /// only in an active conversation, and stands for `delivered` too.
     func flushReceipts() async {
         guard let store, !pendingDelivered.isEmpty || !pendingRead.isEmpty else { return }
         let delivered = pendingDelivered, read = pendingRead
@@ -482,11 +489,16 @@ extension MessagesEngine {
         _ = try? await store.write { db in
             let receiptsOn = try Self.readReceiptsOn(db)
             for conversation in Set(delivered.keys).union(read.keys) {
-                // A request tells its sender nothing until it is accepted.
-                guard let row = try Row.fetchOne(db, sql: "SELECT id, state FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
-                      (row["state"] as Int64) == StoredConversationState.active.rawValue
+                guard let row = try Row.fetchOne(db, sql: "SELECT id, state FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
                 else { continue }
-                let readNow = receiptsOn ? read[conversation] ?? [:] : [:]
+                let id: Int64 = row["id"]
+                if let targets = read[conversation]?.values.joined(), let seq = targets.map(\.seq).max() {
+                    try db.execute(sql: "UPDATE conversation SET read_seq = max(read_seq, ?) WHERE id = ?", arguments: [Int64(seq), id])
+                    try Self.recountUnread(id, in: db)
+                }
+                // A request tells its sender nothing until it is accepted.
+                guard (row["state"] as Int64) == StoredConversationState.active.rawValue else { continue }
+                let readNow = receiptsOn ? (read[conversation] ?? [:]).mapValues { $0.map(\.client) } : [:]
                 var receipts: [(Body.ReceiptState, ID16, [ID16])] = []
                 for (sender, clients) in delivered[conversation] ?? [:] {
                     let alsoRead = Set(readNow[sender] ?? [])
@@ -500,13 +512,15 @@ extension MessagesEngine {
                             audience: .account, toAccount: sender.uuidString
                         )
                         try Self.enqueue(
-                            content, kind: .receipt, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row["id"], messageID: nil,
+                            content, kind: .receipt, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: id, messageID: nil,
                             nowMs: now, in: db
                         )
                     }
                 }
             }
         }
+        // The batch publishes the list after this; a held message's release publishes its own.
+        for conversation in read.keys { await sendReadPosition(conversation) }
         wakeOutbox()
     }
 

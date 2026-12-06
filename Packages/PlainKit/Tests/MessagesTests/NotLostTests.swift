@@ -114,7 +114,17 @@ import Testing
         #expect(outcome == .sent)
         try await eventually("Ana gets the reply") { await ana.texts(in: group).last == "yes!" }
         #expect(await service.conversationID(forPushThread: dmThread) == dm)
-        #expect(await service.replyFromNotification("lost?", conversationID: nil, pushThread: "unknown", within: 1) == .notKept)
+
+        // Offline, a reply on a row whose chat this phone has not read yet is kept, never lost:
+        // it becomes that chat's draft once a connection brings the chat.
+        let later = try await ana.engine.createGroup(name: "", memberAccountIDs: [benID])
+        _ = await ana.send("movie?", in: later)
+        let laterThread = PushRef.ref(pushSecret: secret, conversation: try #require(ID16(uuidString: later)))
+        await server.fail("/v1/queue", times: 1_000)
+        #expect(await service.replyFromNotification("count me in", conversationID: nil, pushThread: laterThread, within: 1) == .keptAsDraft(conversationID: nil))
+        await server.fail("/v1/queue", times: 0)
+        await back.engine.setActive(true)
+        try await eventually("the reply is the chat's draft") { await back.engine.draft(conversationID: later) == "count me in" }
 
         await ana.engine.setActive(false)
         await back.engine.setActive(false)
@@ -131,7 +141,8 @@ import Testing
         try await eventually("the run waits on the queue") { await pair.server.waitingCount("/v1/queue") > 0 }
         await pair.ana.engine.setActive(false)
         await pair.ana.engine.setActive(true)
-        try await eventually("the new run waits too") { await pair.server.waitingCount("/v1/queue") > 1 }
+        // The new run's handle exists before the old run is let go.
+        #expect(await pair.ana.engine.streamTask != nil)
         await pair.server.release("/v1/queue")
         try await eventually("connected") { await pair.ana.probe.connection == .connected }
         try await Task.sleep(for: .milliseconds(150))

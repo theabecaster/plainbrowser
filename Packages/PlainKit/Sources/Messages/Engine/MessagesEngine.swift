@@ -132,7 +132,7 @@ actor MessagesEngine: MessagesBackend {
     var pendingDelivered: [ID16: [ID16: [ID16]]] = [:]
     /// Read receipts for messages that landed in the conversation on screen, flushed with the
     /// delivered ones: (conversation, sender) to client ids (review N2).
-    var pendingRead: [ID16: [ID16: [ID16]]] = [:]
+    var pendingRead: [ID16: [ID16: [ReadTarget]]] = [:]
     /// One outbox drain at a time: the active loop's and a background send's never interleave.
     var draining = false
     var drainAgain = false

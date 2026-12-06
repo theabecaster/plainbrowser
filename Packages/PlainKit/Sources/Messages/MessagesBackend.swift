@@ -138,6 +138,9 @@ protocol MessagesBackend: Sendable {
     /// engine at a cold launch, and reads the queue for a conversation not stored yet. Nil when
     /// this account holds no such conversation.
     func conversationID(forPushThread thread: String) async -> String?
+    /// Keeps an inline reply that could not be stored as a message: the conversation's draft, or,
+    /// for a conversation not found yet, kept until a connection finds it. False: nothing kept it.
+    func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool
     func retry(messageID: String, conversationID: String) async
     func edit(messageID: String, conversationID: String, text: String) async throws
     func unsend(messageID: String, conversationID: String) async throws

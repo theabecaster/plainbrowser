@@ -1999,7 +1999,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         controller.onDismissed = { [weak self] in self?.sheetDidClose() }
         pageSheet = controller
         #if DEBUG
-        // Frame strips of the motion (PageSheetMotionCaptureTests): the window's animations run
+        // Frame strips of the motion (`-PlainAnimationSpeed`; its capture walk was removed 2026-12-06): the window's animations run
         // at this share of their speed, so screenshots can sample every frame's worth.
         if let speed = Self.debugAnimationSpeed, view.window?.layer.speed != speed { view.window?.layer.speed = speed }
         #endif

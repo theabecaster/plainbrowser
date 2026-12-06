@@ -1,0 +1,186 @@
+import XCTest
+
+// The UI tests' shared helpers: waits, pauses, screenshots, the test server and loading a page.
+// One copy here instead of one per file. The app-side helpers (isolation, the window, keys,
+// haptics) are in IsolatedApplication.swift beside this file.
+
+// MARK: - Waits
+
+/// How often the fast waits look again. XCTest's own waits (`waitForExistence`,
+/// `XCTNSPredicateExpectation`) look about once a second, so they cost about 1 s even when the
+/// element is already there (measured 2026-12-06: 31% of TabsTests' time).
+let waitPollInterval: TimeInterval = 0.1
+
+/// Waits until `condition` is true, looking at once and then every `waitPollInterval`, for at most
+/// `timeout` seconds. Returns whether it became true (it is checked one last time at the deadline).
+@MainActor
+@discardableResult
+func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+    if condition() { return true }
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        Thread.sleep(forTimeInterval: waitPollInterval)
+        if condition() { return true }
+    }
+    return condition()
+}
+
+/// `XCTWaiter().wait(for:timeout:)` for predicate expectations, fast: each expectation's predicate
+/// is evaluated on its object at once and then every `waitPollInterval` (XCTest looks about once a
+/// second). `.completed` when all of them hold, `.timedOut` otherwise.
+@MainActor
+func fastWait(for expectations: [XCTNSPredicateExpectation], timeout: TimeInterval) -> XCTWaiter.Result {
+    let met = waitUntil(timeout: timeout) {
+        expectations.allSatisfy { $0.predicate.evaluate(with: $0.object) }
+    }
+    return met ? .completed : .timedOut
+}
+
+@MainActor
+extension XCUIElement {
+    /// `waitForExistence(timeout:)`, fast: true at once when the element is already there, else
+    /// it looks every 0.1 s until `timeout`. Same result and the same longest wait.
+    @discardableResult
+    func waitFor(timeout: TimeInterval) -> Bool {
+        waitUntil(timeout: timeout) { exists }
+    }
+
+    /// The other way: true at once when the element is not there, else true as soon as it has
+    /// gone, false if it is still there after `timeout`.
+    @discardableResult
+    func waitForAbsence(timeout: TimeInterval) -> Bool {
+        waitUntil(timeout: timeout) { !exists }
+    }
+
+    /// Waits until the element exists and its frame stays the same over two looks `interval`
+    /// apart (an animation that moves it has ended). Returns whether it settled within `timeout`.
+    /// For checks that read a frame after a spring or a sheet's slide.
+    @discardableResult
+    func waitForStableFrame(timeout: TimeInterval = 3, interval: TimeInterval = 0.15) -> Bool {
+        var last: CGRect?
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if exists {
+                let frame = self.frame
+                if let last, last == frame { return true }
+                last = frame
+            } else {
+                last = nil
+            }
+            Thread.sleep(forTimeInterval: interval)
+        }
+        return false
+    }
+
+    /// Deletes the text in a field (it taps the field first).
+    func clearText() {
+        guard let value = value as? String, !value.isEmpty else { return }
+        tap()
+        typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
+    }
+}
+
+/// A fixed wait, for where no state shows the thing waited for (proving that something does NOT
+/// happen, a hold a gesture needs, a capture's pacing). Each call says why; anywhere a state can
+/// be read, wait for that state instead (`waitFor`, `waitUntil`, `waitForStableFrame`).
+func pause(_ seconds: TimeInterval) {
+    Thread.sleep(forTimeInterval: seconds)
+}
+
+// MARK: - Screenshots
+
+extension XCTestCase {
+    /// Attaches every screen that is on, named `name` (with the screen's size where there are two:
+    /// on the Duo `XCUIApplication.screenshot()` is the outer screen, dark while the phone is open).
+    @MainActor
+    func attachEveryScreen(_ name: String) {
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = XCUIScreen.screens.count > 1 ? "\(name)-\(Int(size.width))x\(Int(size.height))" : name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    /// Attaches the main screen (`XCUIScreen.main`), named `name`.
+    @MainActor
+    func attachMainScreen(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    // MARK: - Wide windows
+
+    /// Skips, before the app launches, a test that needs a wide window (the top bar, the strip,
+    /// the sidebar, a split, the side pane), where this run can never have one: a phone with one
+    /// screen (every iPhone but the Duo). The Duo (two screens) and an iPad launch, and the test's
+    /// own width check after launch decides, as before (the Duo open is wide, closed is not).
+    /// `PLAIN_WIDE` overrides: `1` never skips here, `0` skips on every phone (a runner that knows
+    /// the Duo is closed, e.g. `TEST_RUNNER_PLAIN_WIDE=0`, saves the launch there too).
+    /// Checking here instead of after `launch()` saves a launch (5-7 s) per test on an iPhone.
+    @MainActor
+    func skipUnlessAWideWindowIsPossible() throws {
+        let override = ProcessInfo.processInfo.environment["PLAIN_WIDE"]
+        if override == "1" { return }
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        try XCTSkipIf(override == "0" || XCUIScreen.screens.count < 2,
+                      "needs a wide window: an iPad or the Duo open (Wide test plan)")
+    }
+
+    /// Skips, before the app launches, a test that runs only on an iPad.
+    @MainActor
+    func skipUnlessIPad(_ why: String = "iPad only") throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, why)
+    }
+
+    // MARK: - Test server
+
+    /// A started local test server that stops when the test ends.
+    func startTestServer() throws -> TestServer {
+        let server = try TestServer()
+        try server.start()
+        addTeardownBlock { server.stop() }
+        return server
+    }
+}
+
+// MARK: - Loading a page
+
+@MainActor
+extension XCUIApplication {
+    /// Waits until the app has left the foreground (after `leaveForAnotherApp()`): it has resigned
+    /// active and its scene is in the background. Returns whether it did within `timeout`.
+    @discardableResult
+    func waitForBackground(timeout: TimeInterval = 5) -> Bool {
+        waitUntil(timeout: timeout) { state == .runningBackground || state == .runningBackgroundSuspended }
+    }
+
+    /// Opens the address field (a tap on the pill, unless the field is already focused) and submits
+    /// `address`.
+    func submit(_ address: String, file: StaticString = #filePath, line: UInt = #line) {
+        let field = textFields["searchField"]
+        if !(field.exists && field.hasKeyboardFocus) {
+            buttons["addressPill"].firstMatch.tap()
+            XCTAssertTrue(field.waitFor(timeout: 2), file: file, line: line)
+        }
+        field.typeText(address + "\n")
+    }
+
+    /// Submits `address` (`submit`) and waits for the page's `heading` to show.
+    func go(to address: String, heading: String, timeout: TimeInterval = 10,
+            file: StaticString = #filePath, line: UInt = #line) {
+        submit(address, file: file, line: line)
+        waitForPage(heading, timeout: timeout, file: file, line: line)
+    }
+
+    /// Fails unless a page whose text has `heading` shows within `timeout`.
+    func waitForPage(_ heading: String, timeout: TimeInterval = 10,
+                     file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(webViews.staticTexts[heading].firstMatch.waitFor(timeout: timeout),
+                      "page \"\(heading)\" did not show", file: file, line: line)
+    }
+}

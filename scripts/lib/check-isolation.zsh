@@ -26,7 +26,7 @@ set -euo pipefail
 cd "${0:A:h:h:h}"
 
 problems=()
-tests=(PlainUITests/*.swift)
+tests=(PlainUITests/**/*.swift)
 # Swift source with its comments left out and its line numbers kept: `//` lines, and `/* ... */`
 # blocks that start a line (a block opened mid-line, like the "*/*" in a string, is left alone).
 # code_grep PATTERN FILE...  prints file:line:code for each code line matching the (Perl) pattern.
@@ -54,14 +54,14 @@ while IFS= read -r line; do
 done < <(code_matching 'launchArguments *(=[^=]|\.remove|\.insert|\[)' \
   | grep -v 'app.launchArguments = \[IsolatedApplication.inMemoryArgument\]' || true)
 
-grep -q 'override func launch()' PlainUITests/SmokeTests.swift \
+grep -q 'override func launch()' PlainUITests/Support/IsolatedApplication.swift \
   || problems+="IsolatedApplication.launch() (the launch-time isolation check) is missing"
 # A Plain link spelled out in a test reaches the TestFlight app from a Plain Dev run, unisolated:
 # tests take the scheme of the app under test (PlainLinkScheme in PlainUITests/Info.plist).
 while IFS= read -r line; do
   [[ -n $line ]] && problems+="literal plainbrowser: link in a UI test (use the PlainLinkScheme of the app under test): $line"
 done < <(code_matching '"plainbrowser(\.[a-z]+)?:' || true)
-grep -q 'override func open(_ url: URL)' PlainUITests/SmokeTests.swift \
+grep -q 'override func open(_ url: URL)' PlainUITests/Support/IsolatedApplication.swift \
   || problems+="IsolatedApplication.open(_:) (the isolation check for a launch from a link) is missing"
 
 isolation=Packages/PlainKit/Sources/BrowserCore/TestIsolation.swift

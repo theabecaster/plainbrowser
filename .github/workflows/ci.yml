@@ -3,11 +3,19 @@
 # Free: the repository is public, and standard hosted runners (xcode-27: 3-core M1, 7 GB) cost
 # nothing there. Never add a larger runner label (`-xlarge`, `-large`): those are billed.
 #
-# Triggered only by a push to a ci/** branch (scripts/ci.sh pushes one for a lane, then deletes
-# it and the run), never by pull requests, so a fork can't start it. No secrets: nothing here
-# signs, uploads to TestFlight or reaches the device. Logs and artifacts are public: print and
-# upload only what the repository itself already shows (test names, results, screenshots of the
-# test pages).
+# Three triggers, never pull requests, so a fork can't start it (docs/testing.md, "CI"):
+#   - a push to dev: tier 2 on hosted runners: swift test, the package's tests on an iOS
+#     simulator, and the Check plan on the iPhone 17. scripts/testflight.sh looks for this run.
+#   - the nightly schedule (and a manual run): tier 3 on dev: slow package tests too, the full UI
+#     suite (Smoke) sharded on the iPhone Duo and iPhone 17, and the Wide plan on an iPad. GitHub
+#     runs a schedule only from the default branch (main), so the nightly starts once this file
+#     is on main; it always tests dev.
+#   - a push to a ci/** branch (scripts/ci.sh pushes one for a lane, then deletes it and the run).
+# A hosted failure is a filter, not a verdict (docs/research/build-test-speed.md 2.2): the 3-core
+# runners time out tests that pass on a test Mac, so each UI job prints the tests to rerun there.
+# No secrets: nothing here signs, uploads to TestFlight or reaches the device. Logs and artifacts
+# are public: print and upload only what the repository itself already shows (test names,
+# results, screenshots of the test pages).
 #
 # A ci/** branch may carry .github/ci-request.json (scripts/ci.sh writes it on a commit of its
 # own, never on the lane's branch):
@@ -21,12 +29,16 @@
 name: CI
 on:
   push:
-    branches: ["ci/**"]
+    branches: ["ci/**", "dev"]
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  # A lane's newer ci/** push replaces its older one; every push to dev keeps its own run.
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/ci/') }}
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
   XCODEGEN_URL: https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
@@ -37,7 +49,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      ref: ${{ steps.plan.outputs.ref }}
       unit: ${{ steps.plan.outputs.unit }}
+      slow: ${{ steps.plan.outputs.slow }}
+      package_ios: ${{ steps.plan.outputs.package_ios }}
       smoke: ${{ steps.plan.outputs.smoke }}
       tests: ${{ steps.plan.outputs.tests }}
       shards: ${{ steps.plan.outputs.shards }}
@@ -48,11 +63,29 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'dev' || '' }}
+      - name: Feature map and test plans
+        run: python3 scripts/lib/check_select.py --lint
       - id: plan
         name: Read and check the request
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           req=.github/ci-request.json
+          slow=false package_ios=false ref=""
+          if [[ $EVENT == push && $REF == refs/heads/dev ]]; then
+            # Tier 2 (docs/testing.md): the Check plan on the iPhone 17, plus the package tests.
+            echo '{"plan": "Check", "devices": ["17"], "shards": 1}' > "$req"
+            package_ios=true
+          elif [[ $EVENT == schedule || $EVENT == workflow_dispatch ]]; then
+            # Tier 3, nightly, on dev: the full UI suite sharded, the Wide plan, slow tests too.
+            echo '{"plan": "Smoke", "devices": ["duo", "17"], "shards": 3, "wide": 2}' > "$req"
+            package_ios=true slow=true
+          fi
+          # Every job tests the commit this job checked out (dev can move while they start).
+          ref=$(git rev-parse HEAD)
           [ -f "$req" ] || echo '{}' > "$req"
           jq -e 'type == "object"' "$req" >/dev/null
           test_re='^Plain(UI)?Tests(/[A-Za-z0-9_]+){0,2}$'
@@ -62,11 +95,15 @@ jobs:
             done
           done
           shards=$(jq -r '.shards // 3' "$req"); [[ $shards =~ ^[1-4]$ ]] || { echo "shards must be 1-4"; exit 1; }
+          plan=$(jq -r '.plan // "Smoke"' "$req"); [[ $plan =~ ^(Smoke|Check|Wide)$ ]] || { echo "plan: Smoke, Check or Wide"; exit 1; }
+          wide=$(jq -r '.wide // 0' "$req"); [[ $wide =~ ^[0-4]$ ]] || { echo "wide must be 0-4 shards"; exit 1; }
           devices=$(jq -c '.devices // ["duo", "17"]' "$req")
           jq -e 'all(.[]; . == "duo" or . == "17")' <<<"$devices" >/dev/null || { echo "devices: duo, 17 (or none)"; exit 1; }
           tests=$(jq -c '.tests // []' "$req")
           if [ "$(jq length <<<"$tests")" -gt 0 ]; then shards=1; fi
-          smoke=$(jq -c --argjson n "$shards" '[.[] as $d | range(1; $n + 1) | {device: $d, shard: ., of: $n}]' <<<"$devices")
+          smoke=$(jq -c --argjson n "$shards" --arg p "$plan" --argjson w "$wide" \
+            '[.[] as $d | range(1; $n + 1) | {device: $d, shard: ., of: $n, plan: $p}]
+             + [range(1; $w + 1) | {device: "ipad", shard: ., of: $w, plan: "Wide"}]' <<<"$devices")
           matrix=$(jq -r '.matrix // "none"' "$req")
           # The row ids of scripts/matrix.sh, in its order; quick is its default set.
           full="$(sed -nE 's/^  "([a-z0-9-]+)\|.*/\1/p' scripts/matrix.sh | tr '\n' ' ')"
@@ -92,6 +129,9 @@ jobs:
             for r in $all; do rows+=("$r"); done
           fi
           {
+            echo "ref=$ref"
+            echo "slow=$slow"
+            echo "package_ios=$package_ios"
             echo "unit=$(jq -r 'if .unit == false then "false" else "true" end' "$req")"
             echo "smoke=$smoke"
             echo "tests=$(jq -r '.tests // [] | map("-only-testing:" + .) | join(" ")' "$req")"
@@ -111,9 +151,60 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ needs.plan.outputs.ref }}
       - name: swift test (PlainKit)
         working-directory: Packages/PlainKit
-        run: swift test
+        env:
+          SLOW: ${{ needs.plan.outputs.slow }}
+        # PLAIN_SLOW_TESTS=1 adds the long sweeps (docs/testing.md); set only when asked.
+        run: |
+          if [[ $SLOW == true ]]; then export PLAIN_SLOW_TESTS=1; fi
+          swift test
+
+  package-ios:
+    needs: plan
+    if: needs.plan.outputs.package_ios == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.ref }}
+      - name: PlainKit tests on an iOS simulator
+        shell: zsh {0}
+        env:
+          SLOW: ${{ needs.plan.outputs.slow }}
+        # The tests behind #if canImport(UIKit) / os(iOS) run only here (WebKit, the gallery's
+        # views, the reader, widgets). Same command as scripts/test.sh --package-ios.
+        run: |
+          set -euo pipefail
+          [[ $SLOW == true ]] && export TEST_RUNNER_PLAIN_SLOW_TESTS=1
+          source scripts/lib/sim.zsh
+          udid=$(PLAIN_SIM_TEMPLATES=0 sim_new plain-ci-pkg com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+          mkdir -p build/test
+          rc=0
+          (cd Packages/PlainKit && xcodebuild test -scheme PlainKit-Package -destination "id=$udid" \
+            -derivedDataPath ../../build/pkg -resultBundlePath ../../build/test/package-ios.xcresult \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
+            -maximum-test-execution-time-allowance 600) > build/test/package-ios.log 2>&1 || rc=$?
+          python3 scripts/lib/test_results.py xcresult-count build/test/package-ios.xcresult \
+            | awk '{ print "passed " $1 ", failed " $2 ", skipped " $3 ", " $4 " s" }' || true
+          if (( rc )); then
+            grep -E 'error:|failed' build/test/package-ios.log | sort -u | head -40 || true
+            python3 scripts/lib/test_results.py xcresult-failed build/test/package-ios.xcresult 2>/dev/null \
+              | sed 's/^/rerun: -only-testing:/' || true
+          fi
+          exit $rc
+      - name: Keep the failure's results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: package-ios
+          path: |
+            build/test/package-ios.log
+            build/test/package-ios.xcresult
+          retention-days: 3
 
   smoke:
     needs: plan
@@ -124,9 +215,12 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.smoke) }}
-    name: smoke ${{ matrix.device }} ${{ matrix.shard }}/${{ matrix.of }}
+    # "smoke <device> ..." whatever the plan: scripts/ci.sh reads the job names.
+    name: smoke ${{ matrix.device }} ${{ matrix.shard }}/${{ matrix.of }} ${{ matrix.plan }}
     env:
       TESTS: ${{ needs.plan.outputs.tests }}
+      PLAN: ${{ matrix.plan }}
+      SLOW: ${{ needs.plan.outputs.slow }}
       DEVICE: ${{ matrix.device }}
       SHARD: ${{ matrix.shard }}
       OF: ${{ matrix.of }}
@@ -134,6 +228,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ needs.plan.outputs.ref }}
       - name: XcodeGen
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "$XCODEGEN_URL"
@@ -148,25 +243,35 @@ jobs:
         shell: zsh {0}
         run: |
           set -euo pipefail
+          [[ $SLOW == true ]] && export TEST_RUNNER_PLAIN_SLOW_TESTS=1
           source scripts/lib/sim.zsh
           if [[ $DEVICE == duo ]]; then
             type=com.apple.CoreSimulator.SimDeviceType.iPhone-Duo runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
+          elif [[ $DEVICE == ipad ]]; then
+            type=com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2
           else
             type=com.apple.CoreSimulator.SimDeviceType.iPhone-17 runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2
           fi
           # A throwaway runner: no template to keep.
           udid=$(PLAIN_SIM_TEMPLATES=0 sim_new plain-ci-$DEVICE $type $runtime)
+          # What Xcode runs for the plan: the shards (and the rerun list) come from it.
+          xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $PLAN -destination "id=$udid" \
+            -derivedDataPath build/sim test-without-building -enumerate-tests -test-enumeration-style flat \
+            -test-enumeration-format json -test-enumeration-output-path build/enumerated.json > build/enumerate.log 2>&1 \
+            || { tail -30 build/enumerate.log; exit 1; }
+          jq -r '[.. | objects | select(has("enabledTests")) | .enabledTests[] | .identifier] | .[]' build/enumerated.json > build/enumerated.txt
           if [[ -n $TESTS ]]; then
             only=(${=TESTS})
-          else
+          elif [[ $PLAN == Smoke ]]; then
             # The shards together must be exactly what Xcode runs for the Smoke plan.
-            xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan Smoke -destination "id=$udid" \
-              -derivedDataPath build/sim test-without-building -enumerate-tests -test-enumeration-style flat \
-              -test-enumeration-format json -test-enumeration-output-path build/enumerated.json > build/enumerate.log 2>&1 \
-              || { tail -30 build/enumerate.log; exit 1; }
-            jq -r '[.. | objects | select(has("enabledTests")) | .enabledTests[] | .identifier] | .[]' build/enumerated.json > build/enumerated.txt
             scripts/lib/smoke-shards.zsh $OF --verify build/enumerated.txt
             only=(${(f)"$(scripts/lib/smoke-shards.zsh $OF $SHARD)"})
+          elif (( OF > 1 )); then
+            # Another plan: its selected entries dealt round-robin over the shards.
+            only=(${(f)"$(jq -r '.testTargets[] | select(.target.name == "PlainUITests") | .selectedTests[]' PlainUITests/$PLAN.xctestplan \
+              | sed 's/()$//' | awk -v n=$OF -v i=$SHARD '(NR - 1) % n == i - 1 { print "-only-testing:PlainUITests/" $0 }')"})
+          else
+            only=()
           fi
           print -l -- $only
           mkdir -p build/test
@@ -174,7 +279,7 @@ jobs:
           # A hosted runner's 3 cores run a UI test about twice as slowly as a test Mac: 120 s
           # timed nine Smoke tests out here that pass on a test Mac (c3d4a513), so this allowance
           # is the runner's own (scripts/test.sh keeps the test Macs' 120 s).
-          xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan Smoke -destination "id=$udid" \
+          xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $PLAN -destination "id=$udid" \
             -derivedDataPath build/sim -resultBundlePath build/test/smoke.xcresult \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
             -maximum-test-execution-time-allowance 600 $only \
@@ -192,16 +297,15 @@ jobs:
               | jq -r '.. | objects | select(.nodeType == "UI test bundle" or .nodeType == "Unit test bundle") | .name as $t
                   | .. | objects | select(.nodeType == "Test Case" and (.result == "Passed" or .result == "Skipped"))
                   | "\($t)/\(.nodeIdentifier // .name)"' | sed 's/()$//' | sort -u > build/test/ok.txt || : > build/test/ok.txt
-            if [[ -n $TESTS ]]; then
-              # Named tests: rerun all of them (they may be whole classes).
-              print -l -- ${only#-only-testing:} > build/test/rerun.txt
-            else
-              classes=(${${only#-only-testing:}})
-              sed 's/()$//' build/enumerated.txt | while IFS= read -r id; do
-                if (( ${classes[(Ie)${id%/*}]} || ${classes[(Ie)${id%%/*}]} )); then print -r -- $id; fi
-              done | sort -u > build/test/expected.txt
-              comm -23 build/test/expected.txt build/test/ok.txt > build/test/rerun.txt
-            fi
+            # The tests this job was given (all of the plan, or its -only-testing ids), minus
+            # those that passed or skipped.
+            sel=(${only#-only-testing:})
+            sed 's/()$//' build/enumerated.txt | while IFS= read -r id; do
+              if (( ! ${#sel} )); then print -r -- $id; continue; fi
+              for o in $sel; do [[ $id == $o || $id == $o/* ]] && { print -r -- $id; break; }; done
+              true
+            done | sort -u > build/test/expected.txt
+            comm -23 build/test/expected.txt build/test/ok.txt > build/test/rerun.txt
             sed 's/^/rerun: -only-testing:/' build/test/rerun.txt
           fi
           exit $rc
@@ -209,7 +313,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: smoke-${{ matrix.device }}-${{ matrix.shard }}
+          name: ${{ matrix.plan }}-${{ matrix.device }}-${{ matrix.shard }}
           path: |
             build/test/smoke.log
             build/test/smoke.xcresult
@@ -233,6 +337,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ needs.plan.outputs.ref }}
       - name: XcodeGen
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "$XCODEGEN_URL"

@@ -3,7 +3,7 @@
 Plain is designed for the iPhone Duo first and must work on every iPhone and iPad that runs it. Every UI
 change runs `scripts/matrix.sh --quick` for the screens it touches, and the lead reads the contact
 sheets before the change lands. The full matrix runs before each TestFlight release when the
-machine allows. See "Device matrix" in `docs/workflow.md`.
+machine allows. See steps 2, 3 and 6 of "The loop" in `docs/workflow.md`; the wide-screen behavior tests are the Wide plan (`docs/testing.md`).
 
 ## What Plain supports
 

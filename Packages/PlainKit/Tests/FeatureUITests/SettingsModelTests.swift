@@ -165,9 +165,13 @@ import Testing
         #expect(model.isClearing == false)
     }
 
+    /// docs/ui-reference.md: option titles are Title Case, footers one sentence. The rule, not
+    /// the strings, so a rewording doesn't fail it.
     @Test func wordingIsTitleCaseAndFootersAreSentences() {
-        #expect(TabLayout.allCases.map(\.title) == ["Above", "Left", "Right"])
-        #expect(ArchiveAfter.allCases.map(\.title) == ["After 12 Hours", "After 1 Day", "After 1 Week", "Never"])
+        for title in TabLayout.allCases.map(\.title) + ArchiveAfter.allCases.map(\.title) {
+            let words = title.split(separator: " ")
+            #expect(!words.isEmpty && words.allSatisfy { $0.first!.isUppercase || $0.first!.isNumber }, "\(title)")
+        }
         for archive in ArchiveAfter.allCases {
             #expect(archive.footer.hasSuffix("."))
             #expect(archive.footer.filter { $0 == "." }.count == 1)

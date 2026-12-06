@@ -160,7 +160,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   - Edge to edge with square corners (the top band, the side pane, the sidebar, the Duo outer
     screen's side bar, the search sheet's bottom): the screen's own corner rounds it.
   Checked with the display's mask on: `xcrun simctl io <udid> screenshot --mask=black`
-  (`CornerCaptureTests`; docs/research/notes.md, "Concentric corners").
+  (docs/research/notes.md, "Concentric corners").
 - **Compact height (an iPhone on its side) is one bottom row,** as Safari keeps one row there:
   Back and Forward in a capsule at the leading end (both slots kept; Forward hides in place), the
   pill in a fixed place, Tabs, New Tab and More in a capsule at the trailing end. About 17% of the height at rest, nothing while reading.

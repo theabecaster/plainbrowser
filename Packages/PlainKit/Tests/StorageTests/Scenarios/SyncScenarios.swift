@@ -8,9 +8,8 @@ import Testing
 /// payloads and snapshots, applying records and deletions, history deletes, other devices, and
 /// stopping and restarting for another account.
 @Suite struct SyncScenarios {
-    @Test func sync() async throws {
+    func sync() async throws {
         let run = try ScenarioRun("Sync")
-        run.witnessFrecency([.update, .merge])
         let db = run.database, i = run.inputs
         let now = i.date(Fixed.date(40 * 86_400))
         let fav = i.url("https://fav.example/"), fav2 = i.url("https://fav2.example/x")

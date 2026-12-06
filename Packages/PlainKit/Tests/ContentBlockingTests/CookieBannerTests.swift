@@ -2,6 +2,7 @@
 // WebKit with a window, so they run on an iOS simulator only; the rule split runs everywhere.
 @testable import ContentBlocking
 import Foundation
+import PlainTestSupport
 import Testing
 import WebKit
 #if os(iOS)
@@ -80,14 +81,17 @@ import UIKit
     }
 
     /// The host index finds exactly what checking every pattern finds, for main frames and
-    /// subframes, on addresses around every rule.
+    /// subframes, on addresses around every rule. The full sweep (~190k checks, ~50 s in Debug)
+    /// runs with PLAIN_SLOW_TESTS=1; by default a fixed 1-in-47 sample of the same addresses (47 is
+    /// coprime with the 10 forms each host gets, so the sample cycles through every form).
     @Test func hostIndexMatchesTheFullCheck() throws {
         let rules = try Self.rules()
         // The index reads almost every pattern; the rest are checked for every address.
         #expect(rules.indexedCount > 830)
+        let every = SlowTests.enabled ? 1 : 47
         var checked = 0
         var matched = 0
-        for address in Self.probeAddresses(rules) {
+        for address in SlowTests.sample(Self.probeAddresses(rules), every: every) {
             for main in [true, false] {
                 let indexed = rules.specificRules(for: address, mainFrame: main)
                 #expect(indexed == rules.scannedRules(for: address, mainFrame: main), "\(address) main \(main)")
@@ -96,7 +100,7 @@ import UIKit
             }
         }
         print("[plain-measure] cookie banner index: \(rules.indexedCount)/\(rules.specific.count) patterns indexed, \(checked) checks, \(matched) with rules")
-        #expect(matched > 1_000)
+        #expect(matched > 1_000 / every)
     }
 
     @Test func hostKeysReadOnlyTheProvableShape() {
@@ -136,7 +140,9 @@ import UIKit
         let urls = (0..<40).map { "https://news\($0).example/article/\($0)?ref=home" }
             + ["https://www.deezer.com/en/", "https://www.acetool.com/products", "https://a.b.bcferries.com/x"]
         var lines: [String] = []
-        for copies in [1, 4, 16] {
+        // The bundled rules alone by default (index equals the full check on them); the curve, up
+        // to 16 copies (~14k rules), with PLAIN_SLOW_TESTS=1.
+        for copies in SlowTests.enabled ? [1, 4, 16] : [1] {
             var entries: [[String: Any]] = []
             for copy in 0..<copies {
                 for (index, entry) in specific.enumerated() {
@@ -406,7 +412,8 @@ final class CookiePage: NSObject, WKNavigationDelegate {
     ///   reader goes from page to page; work the engine leaves running delays the next load;
     /// - fresh: a new web view each time, as a new tab or a new site's process, where scripts are
     ///   parsed cold: when the page's own first script runs, in the page's clock (median of 9).
-    @Test func costPerPage() async throws {
+    /// A measurement with no bound (14 page loads), so it runs only with PLAIN_SLOW_TESTS=1.
+    @Test(.enabled(if: SlowTests.enabled, "slow; runs with PLAIN_SLOW_TESTS=1")) func costPerPage() async throws {
         let banners = CookieBanners()
         await banners.prepare()
         func median(_ samples: [Duration]) -> Duration { samples.sorted()[samples.count / 2] }

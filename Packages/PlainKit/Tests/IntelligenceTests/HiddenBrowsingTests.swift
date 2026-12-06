@@ -123,7 +123,8 @@ import WebKit
         let url = server.url("/slow")
         let answersBefore = Self.slowPage.answers
         let read = Task { try await browsing.text(of: url) }
-        try await Task.sleep(for: .milliseconds(300))
+        // Wait for the read to make its hidden view (polled, up to 5 s), not a fixed time.
+        for _ in 0..<500 where pool.hiddenWebViewCount == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(pool.hiddenWebViewCount == 1)
         read.cancel()
         _ = try? await read.value

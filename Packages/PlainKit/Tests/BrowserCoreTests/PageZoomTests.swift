@@ -12,7 +12,9 @@ import Testing
     @Test func offStepValuesMoveToTheNextStep() {
         #expect(PageZoom.zoomedIn(from: 1.1) == 1.15)
         #expect(PageZoom.zoomedOut(from: 1.1) == 1.0)
-        #expect(PageZoom.nearestStep(to: 1.2) == 1.15 || PageZoom.nearestStep(to: 1.2) == 1.25)
+        // Off a step, the closer one wins (1.2 sits halfway, where either is right).
+        #expect(PageZoom.nearestStep(to: 1.18) == 1.15)
+        #expect(PageZoom.nearestStep(to: 1.22) == 1.25)
         #expect(PageZoom.nearestStep(to: 9) == 3)
     }
 

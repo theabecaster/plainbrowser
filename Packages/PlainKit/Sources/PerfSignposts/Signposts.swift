@@ -289,6 +289,10 @@ public enum Signposts {
     /// Open Anyway on a page Plain blocked, or forgetting it in Site Settings: the pages list
     /// leaves (or rejoins) every page of the site.
     public static let openPageAnyway: StaticString = "contentBlocking.openPageAnyway"
+    /// Interval: the tab restored at launch waiting for its rule lists before it loads
+    /// (`ContentBlocker.firstRulesAttached`): about 1 ms on a normal launch; after a format change,
+    /// until the priority list has compiled.
+    public static let contentBlockingFirstRules: StaticString = "contentBlocking.firstRules"
 
     // MARK: Session restore
 

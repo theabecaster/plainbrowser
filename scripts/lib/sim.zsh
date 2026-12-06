@@ -8,11 +8,36 @@
 # still gets its own, unshared device; only the post-setup starting point is shared, and nothing
 # ever boots or changes the template after it is made.
 #
-# Templates are named plain-template-v1-<device type>-<runtime>, stay on the Mac on purpose, and
+# Templates are named plain-template-v3-<device type>-<runtime>, stay on the Mac on purpose, and
 # are made or rebuilt under /tmp/plain-sim-template.lock, so two jobs never make the same one.
 # A template whose runtime is gone (an Xcode update) is deleted and made again. With under 25 GB
 # free on the disk no new template is made (about 2 GB each). PLAIN_SIM_TEMPLATES=0
 # skips templates and creates every simulator from scratch, as before.
+#
+# v2 and v3 (2026-12-06; v3 adds the wallpaper extensions, so a v2 made before them is never
+# reused): before it is shut down, the template disables the background daemons below in
+# its launchd (`launchctl disable`, kept across boots and copied into every clone). A booted
+# simulator otherwise runs Apple Intelligence, Siri, Fitness and photo analysis work at 40-75%
+# CPU each, which loads a shared test Mac and every other lane's job on it. Plain and its tests use
+# none of them. It also turns off the wallpaper (poster) extensions, which the 27.2 runtime keeps
+# relaunching (about 3 cores per booted simulator, measured 2026-12-06: 178 CPU-seconds per
+# minute of an idle booted simulator before, 8 after). Apple Intelligence is fixed by
+# -PlainAIAvailability in isolated runs and the summaries are scripted; Spotlight, App Intents
+# (siriactionsd), translation, the keyboard, the model catalog and PosterBoard itself stay on.
+# Where a v3 template can't be made (under 25 GB free), an existing v1 template is still cloned. docs/development.md, "Simulators".
+SIM_TEMPLATE_VERSION=v3
+SIM_QUIET_LABELS=(
+  com.apple.intelligenceflowd com.apple.intelligenceplatformd com.apple.intelligencecontextd
+  com.apple.intelligencetasksd com.apple.generativeexperiencesd com.apple.GenerativeFunctions.agentstored
+  com.apple.knowledgeconstructiond com.apple.proactiveeventtrackerd
+  com.apple.assistantd com.apple.assistant_service com.apple.assistant_cdmd com.apple.siriinferenced
+  com.apple.siriknowledged com.apple.sirittsd com.apple.siri.context.service com.apple.siri.acousticsignature
+  com.apple.corespeechd com.apple.speechmaintenanced com.apple.voicebankingd com.apple.callintelligenced
+  com.apple.fitnessintelligenced com.apple.fitnesscoachingd com.apple.healthappd
+  com.apple.photoanalysisd com.apple.mediaanalysisd com.apple.mediaanalysisd.service
+  com.apple.spotlightknowledged com.apple.spotlightknowledged.updater
+  com.apple.triald com.apple.amsengagementd
+)
 
 zmodload zsh/datetime 2>/dev/null
 
@@ -30,11 +55,20 @@ with_timeout() {
 # The template for <device type id> <runtime id>, made when missing or broken. Prints its udid,
 # or nothing when it can't be made (the caller then creates the simulator from scratch).
 sim_template() {
-  local type=$1 runtime=$2 name
-  name=plain-template-v1-${type##*.}-${runtime##*.}
+  local type=$1 runtime=$2 u
+  u=$(sim_template_of $SIM_TEMPLATE_VERSION 1 $type $runtime)
+  # No v3 (low disk): a v1 template that is already there, never a new one.
+  [[ -z $u && $SIM_TEMPLATE_VERSION != v1 ]] && u=$(sim_template_of v1 0 $type $runtime)
+  print -r -- $u
+}
+
+# $1 version, $2 make (1: make it when missing, 0: only use one that is there), $3 type, $4 runtime.
+sim_template_of() {
+  local version=$1 make=$2 type=$3 runtime=$4 name
+  name=plain-template-$version-${type##*.}-${runtime##*.}
   /usr/bin/lockf -k -t 900 /tmp/plain-sim-template.lock zsh -c '
     set -u
-    name=$1 type=$2 runtime=$3
+    name=$1 type=$2 runtime=$3 make=$4; shift 4; quiet=($@)
     devices=~/Library/Developer/CoreSimulator/Devices
     # Every simulator with this name: "<udid> <usable>", usable = available, shut down, marked ready.
     good="" bad=()
@@ -47,6 +81,7 @@ sim_template() {
     # it first, whatever happens next.
     for u in $bad; do xcrun simctl shutdown $u 2>/dev/null; xcrun simctl delete $u 2>/dev/null; done
     [[ -n $good ]] && { print -r -- $good; exit 0; }
+    (( make )) || exit 1
     # A template takes about 2 GB. Below 25 GB free, make none (the caller creates the simulator
     # from scratch): a full disk would break every job on the Mac.
     free_kb=$(df -k $devices | awk "NR == 2 { print \$4 }")
@@ -57,10 +92,25 @@ sim_template() {
     fi
     # The first boot keeps setting up for a while after bootstatus returns.
     sleep 60
+    # Background daemons no job needs (SIM_QUIET_LABELS): off in the template and so in every clone.
+    for l in $quiet; do xcrun simctl spawn $udid launchctl disable system/$l >/dev/null 2>&1; done
+    # The wallpaper ("poster") extensions: in the 27.2 runtime PosterBoard keeps relaunching them
+    # (MercuryPoster, GradientPoster, CollectionsPoster, AegirPoster...), about 3 cores in all on
+    # a booted simulator. pluginkit -e ignore turns them off; the choice survives reboots and
+    # clones. PosterBoard itself, SpringBoard and the Home Screen stay.
+    for id in ${(f)"$(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -i poster | sed -E "s/^[^A-Za-z]*//; s/\(.*//")"}; do
+      xcrun simctl spawn $udid pluginkit -e ignore -i $id >/dev/null 2>&1
+    done
+    # What took, kept beside the template for a reader (a label a later runtime renamed is skipped).
+    xcrun simctl spawn $udid launchctl print-disabled system 2>/dev/null | grep -F "=> disabled" \
+      >$devices/$udid/plain-template-disabled.txt
     xcrun simctl shutdown $udid || { xcrun simctl delete $udid 2>/dev/null; exit 1; }
+    # Xcode 27.2 release notes: cloning a 27.2 device can fail on the permissions of these files; the
+    # documented workaround removes them from the source device.
+    find $devices/$udid/data -name "*.sb-????????-??????" -delete 2>/dev/null
     touch ~/Library/Developer/CoreSimulator/Devices/$udid/plain-template-ready
     print -r -- $udid
-  ' sim-template $name $type $runtime 2>/dev/null
+  ' sim-template $name $type $runtime $make $SIM_QUIET_LABELS 2>/dev/null
 }
 
 # Makes simulator <name> (<device type id> <runtime id>), a clone of its template when it can be,

@@ -562,8 +562,14 @@ func TestPendingCase(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM pending_cases WHERE account_id = $1 AND handle IS NULL AND handle_tag = $2 AND cardinality(tags) = 1`, ana.account, handleTag); n != 1 {
 		t.Fatal("no pending case, or its handle is kept as text")
 	}
+	// A case an older build wrote with the handle's text (the deploy
+	// overlap): the daily job hashes it.
+	e.exec(`UPDATE pending_cases SET handle = 'ana', handle_tag = NULL WHERE account_id = $1`, ana.account)
 	// The daily job keeps it while an open report names the account.
 	e.run("expire_reports")
+	if n := e.count(`SELECT count(*) FROM pending_cases WHERE handle IS NULL AND handle_tag = $1`, handleTag); n != 1 {
+		t.Fatal("the job left a case's handle as text")
+	}
 	if e.count(`SELECT count(*) FROM pending_cases`) != 1 {
 		t.Fatal("the job removed a case an open report names")
 	}

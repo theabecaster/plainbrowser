@@ -2,6 +2,7 @@ package flowtest_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -372,6 +373,20 @@ func TestEmailSourceCap(t *testing.T) {
 	e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "z@example.com"}), 204, "")
 	if n := e.count(`SELECT n FROM rate_limits WHERE bucket = 'email_send_all'`); n != 11 {
 		t.Fatalf("the service's count is %d, want 11", n)
+	}
+	// Through a provider outage, a source's failed sends still count: it
+	// cannot drain the service's budget by retrying (Codex round).
+	e.resetLimits()
+	e.mail.SetFail(errors.New("provider down"))
+	failed := 0
+	for i := 0; i < 8; i++ {
+		if start(fmt.Sprintf("f%d@example.com", i)).Status == 502 {
+			failed++
+		}
+	}
+	e.mail.SetFail(nil)
+	if failed != 5 {
+		t.Fatalf("%d failed sends from one source in an hour, want the hour's 5", failed)
 	}
 }
 

@@ -1057,8 +1057,8 @@ with `PLAIN_TRUST_CLOUDFLARE=1`, and only when that address is in Cloudflare's p
 - Limits are checked before any expensive work (signature checks, Apple calls).
 - An email send reserves each of its allowances in one statement (`ON CONFLICT ... DO UPDATE ...
   WHERE n < limit`), so concurrent starts never pass a limit, and gives them back when no code
-  goes out (the 30-second wait, a later limit). A failed send gives back the source's and the
-  address's, not the service's: the provider may have counted it (review N18).
+  goes out (the 30-second wait, a later limit). A failed send gives nothing back: the provider may
+  have counted it, and a source retrying through an outage still stops at its limits (review N18).
 - A request over a limit answers `rate_limited` with `retry_after_s` = seconds to the window's
   end, and counts nothing else.
 - Sign-out and the other `GET` endpoints have no auth limit (the wire spec may set general ones).

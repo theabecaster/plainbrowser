@@ -359,12 +359,10 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	defer cancel()
 	if err := s.mailer().Send(sendCtx, EmailCodeMessage(email, code, s.Cfg.MailDomain)); err != nil {
 		s.Log.Error("email code not sent", "err", err)
-		// The code cannot arrive: it goes, so a resend is not held back, and
-		// the source's and address's allowances come back. The service's
-		// send stays counted: the provider may have counted it.
+		// The code cannot arrive: it goes, so a resend is not held back. Every
+		// allowance stays counted: the provider may have counted the send, and
+		// a source retrying through an outage must still stop at its limits.
 		_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `DELETE FROM email_purpose_codes WHERE email = $1 AND purpose = $2 AND created_at = $3`, email, purpose, now)
-		taken = taken[:len(taken)-1]
-		release()
 		if errors.Is(err, mail.ErrUnavailable) {
 			return errEmailUnavailable
 		}

@@ -9517,8 +9517,9 @@ user." Research: `docs/research/messages-key-change.md`.
   to 90. Accepted: once the new-address part is used up, whether an address has an account shows
   in the answer (204 or 503). That window is the alert's case, and each source still has only 10
   sends a day. `email_budget` now alerts at 80 % of the new-address part, which fills first.
-- **A failed send gives back the source's and the address's allowances**, not the service's: the
-  provider may have counted it.
+- **A failed send keeps every allowance counted** (Codex round): the provider may have counted it,
+  and a source retrying through an outage must still stop at its 5 an hour. Only the code row goes,
+  so the 30-second wait does not hold the retry back.
 - **The 50 a day counts accounts that get a handle (N19).** The limit is checked when an account
   is made and counted at its first handle, in the handle's transaction; it never refuses there, so
   an account made just before the limit still finishes (the overshoot is bounded by the source's
@@ -9535,7 +9536,11 @@ user." Research: `docs/research/messages-key-change.md`.
   create or add naming the account answers `not_allowed`, the same "Couldn't add @ana." as a
   block. Refusing, rather than adding silently as the DM rule does, because a group's member list
   is signed and shown to everyone: there is no hidden way to add someone. Accepting the requester
-  ends it, as for DMs.
+  ends it, as for DMs. The table has no foreign keys, like `accepted` (Codex round): a key check
+  would lock an `accounts` row after the commit's identity locks, the reverse of Delete Account's
+  order, and a requester deleted since would make the leave fail. A requester that is gone is not
+  counted; Delete Account removes an account's rows both ways, and the daily `expire_reports` job
+  sweeps rows an older build left during a deploy and hashes any case handle such a build wrote.
 - **A pending case keeps the handle only as a keyed hash.** `pending_cases.handle_tag` =
   HMAC-SHA256(`TOMBSTONE_KEY`, "plain-case-handle-v1\0" || handle); `handle` stays only for a row
   the previous build writes during a deploy, and a ban hashes that one. A ban after deletion puts

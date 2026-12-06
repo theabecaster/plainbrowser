@@ -329,6 +329,21 @@ func TestDeletedGroupRequestsStop(t *testing.T) {
 	cd := cat.first(ctok)
 	_, r = e.group(cd, cat, ben)
 	e.want(r, 200, "")
+	// A request from an account deleted since is left without counting it
+	// (Codex round: nothing links to the deleted account).
+	dan, dpk, dtok := e.signUp("dan")
+	dd := dan.first(dtok)
+	gd, r := e.group(dd, dan, ben)
+	e.want(r, 200, "")
+	e.passkeyReauth(dpk, dtok)
+	e.want(e.call("POST", "/v1/account/delete", dtok, map[string]any{}), 200, "")
+	leave, _ := e.signCommit(bd, &protocol.Commit{Conversation: gd.id, Kind: protocol.KindGroup, Op: protocol.OpLeave,
+		PredVersion: 1, PredHash: gd.hash, ActorAccount: ben.account, Targets: []ids.ID{ben.account},
+		Members: members(admin(dan.account))})
+	e.want(e.call("POST", "/v1/conversations/"+gd.id.String()+"/commits", btok, leave), 200, "")
+	if n := e.count(`SELECT count(*) FROM group_declines WHERE requester = $1`, dan.account); n != 0 {
+		t.Fatalf("%d rows name a deleted account", n)
+	}
 	// Once Ben accepts Ana (he writes to her first), she can add him again.
 	c := e.dmChat(ben, bd, ana)
 	c.say(ben, btok, protocol.NotifyNormal)

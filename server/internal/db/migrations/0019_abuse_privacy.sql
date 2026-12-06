@@ -7,10 +7,13 @@ SET LOCAL lock_timeout = '5s';
 
 -- Group requests an account deleted (a leave while still a request), per account that asked.
 -- After 3, that account cannot add it to a group again, as M17 stopped DM requests (moderation
--- 4.1). Both rows go with either account.
+-- 4.1). No foreign keys, like accepted: a key check would lock an accounts row after the
+-- commit's identity locks, the reverse of Delete Account's order. A row goes with either
+-- account (devices.DeleteAccountData), and the daily expire_reports job sweeps a row whose
+-- account went in a build that did not know the table.
 CREATE TABLE group_declines (
-    account_id uuid NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
-    requester  uuid NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+    account_id uuid NOT NULL,
+    requester  uuid NOT NULL,
     n          integer NOT NULL CHECK (n > 0),
     PRIMARY KEY (account_id, requester)
 );

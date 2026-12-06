@@ -131,7 +131,9 @@ func countDecline(ctx context.Context, tx pgx.Tx, conv, account ids.ID) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO group_declines (account_id, requester, n) VALUES ($1, $2, 1)
+	// A requester whose account is gone is not counted: nothing links to it.
+	_, err = tx.Exec(ctx, `INSERT INTO group_declines (account_id, requester, n)
+		SELECT $1, $2, 1 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = $2)
 		ON CONFLICT (account_id, requester) DO UPDATE SET n = group_declines.n + 1`, account, *by)
 	return err
 }

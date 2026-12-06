@@ -620,9 +620,21 @@ extension ContactTrust {
         retiredKeys = retired
         self.candidate = candidate
         deleted = r.deleted
-        // Every device of every held list is known, whatever the record says.
+        // What the signed lists say, the record must agree with: a device's key is the one its
+        // lists give it; a device the head holds is not removed; every earlier key of the
+        // accepted chain is retired. (The rest, such as a removal's place, is this device's own
+        // record; the database is not a party a pin defends against.)
+        let signedLists = history + chain + (candidate?.chain ?? [])
+        for list in signedLists {
+            for d in list.list.devices {
+                if let key = knownDevices[d.deviceID] ?? historyDevices[d.deviceID], key != d.deviceKey { throw TrustRecordError.malformed }
+            }
+        }
         for list in chain { for d in list.list.devices where knownDevices[d.deviceID] == nil { knownDevices[d.deviceID] = d.deviceKey } }
-        guard !retiredKeys.contains(pinnedKey) else { throw TrustRecordError.malformed }
+        let live = Set(head.list.devices.map(\.deviceID))
+        for d in live where removed[d] != nil { throw TrustRecordError.malformed }
+        let earlier = Set(chain.map(\.list.accountKey)).subtracting([pinnedKey])
+        guard !retiredKeys.contains(pinnedKey), earlier.isSubset(of: retiredKeys) else { throw TrustRecordError.malformed }
     }
 
     /// A pin stored before `trust_record` existed: the stored chain is the accepted one as it

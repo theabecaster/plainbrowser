@@ -221,11 +221,26 @@ extension MessagesEngine {
                         let reached = !excluded.contains(to)
                         try db.execute(
                             sql: """
-                                UPDATE message_exclusion SET delivered = ?, copy_seq = CASE WHEN ? THEN ? END
+                                UPDATE message_exclusion SET delivered = ?, copy_seq = CASE WHEN ? THEN ? END,
+                                  content = CASE WHEN ? THEN NULL ELSE content END
                                 WHERE message_id = ? AND copy_client_id = ? AND contact_id = (SELECT id FROM contact WHERE account_id = ?)
                                 """,
-                            arguments: [reached, reached, Int64(seq), message, item.clientID.bytes, to.uuidString]
+                            arguments: [reached, reached, Int64(seq), reached, message, item.clientID.bytes, to.uuidString]
                         )
+                        // Edited while the copy was on its way: the copy gets the edit too.
+                        if reached, seq > 0, let edited = try Row.fetchOne(
+                            db, sql: "SELECT body FROM message WHERE id = ? AND kind = ? AND state != ? AND edited_at > ?",
+                            arguments: [message, StoredMessageKind.text.rawValue, StoredMessageState.unsent.rawValue, Int64(item.createdAt)]
+                        ), let body: String = edited["body"] {
+                            let content = OutboxContent(
+                                body: BodyEncoder.editText(target: item.clientID, text: body), envelopeClass: EnvelopeClass.control.rawValue,
+                                audience: .account, toAccount: to.uuidString
+                            )
+                            try Self.enqueue(
+                                content, kind: .edit, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: item.conversationRow,
+                                messageID: message, nowMs: now, in: db
+                            )
+                        }
                     } else {
                         try Self.noteExclusions(message: message, excluded: excluded, content: item.content, nowMs: now, in: db)
                     }
@@ -465,7 +480,7 @@ extension MessagesEngine {
         let contacts = try excluded.map { try db.contactID($0, nowMs: nowMs) }
         let marks = contacts.map { _ in "?" }.joined(separator: ",")
         try db.execute(
-            sql: "UPDATE message_exclusion SET delivered = 1 WHERE message_id = ? AND copy_client_id IS NULL"
+            sql: "UPDATE message_exclusion SET delivered = 1, content = NULL WHERE message_id = ? AND copy_client_id IS NULL"
                 + (contacts.isEmpty ? "" : " AND contact_id NOT IN (\(marks))"),
             arguments: StatementArguments([message] + contacts)
         )
@@ -485,6 +500,11 @@ extension MessagesEngine {
         guard let store else { return }
         let now = nowMs
         _ = try? await store.write { db in
+            // Past the resend window nothing more is copied: what was kept to copy goes.
+            try db.execute(
+                sql: "UPDATE message_exclusion SET content = NULL WHERE content IS NOT NULL AND message_id IN (SELECT id FROM message WHERE sent_at < ?)",
+                arguments: [Int64(now - min(now, MessagesRules.resendRequestWindowMs))]
+            )
             guard let contact = try db.int("SELECT id FROM contact WHERE account_id = ?", [account.uuidString]) else { return }
             try db.execute(
                 sql: """

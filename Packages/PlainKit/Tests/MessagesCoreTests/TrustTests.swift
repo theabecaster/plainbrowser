@@ -254,6 +254,13 @@ struct TestAccount {
         #expect(throws: TrustRecordError.malformed) {
             _ = try ContactTrust(record: try JSONSerialization.data(withJSONObject: tampered))
         }
+        // So is one whose device key or retired keys disagree with the signed lists.
+        var swapped = try #require(try JSONSerialization.jsonObject(with: back.record()) as? [String: Any])
+        swapped["known"] = [id(0x77).uuidString: DeviceKey().publicKey.raw.base64EncodedString()]
+        #expect(throws: TrustRecordError.malformed) { _ = try ContactTrust(record: try JSONSerialization.data(withJSONObject: swapped)) }
+        var unretired = try #require(try JSONSerialization.jsonObject(with: back.record()) as? [String: Any])
+        unretired["retired"] = [String]()
+        #expect(throws: TrustRecordError.malformed) { _ = try ContactTrust(record: try JSONSerialization.data(withJSONObject: unretired)) }
     }
 
     /// Minor: a removal first learned out of band, then from its `device_list` row, takes the

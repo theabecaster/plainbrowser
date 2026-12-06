@@ -440,6 +440,8 @@ extension MessagesEngine {
         try db.execute(sql: "DELETE FROM message_edit WHERE message_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM message_evidence WHERE message_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM attachment WHERE message_id = ?", arguments: [id])
+        // What was kept to copy to someone the message left out goes with it.
+        try db.execute(sql: "UPDATE message_exclusion SET content = NULL, delivered = 1 WHERE message_id = ?", arguments: [id])
     }
 
     /// Delete on this account: every message goes; replay keys and `cleared_seq` keep them gone.

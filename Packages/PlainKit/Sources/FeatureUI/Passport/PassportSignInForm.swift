@@ -675,7 +675,7 @@ struct PassportSignInForm: View {
                 // The field at the top of the room, everything under it whole (or at least its
                 // line and controls), and what is over it wholly out of view: never half under the
                 // header or the dawn window.
-                slack = fit.tailFits(from: field) ? fit.slack(under: field) : 0
+                slack = fit.slack(under: field)
                 try? await Task.sleep(for: .milliseconds(30))
                 guard !Task.isCancelled else { return }
                 withAnimation(reveal) { scroll.scrollTo(FieldTop(field: field), anchor: .top) }

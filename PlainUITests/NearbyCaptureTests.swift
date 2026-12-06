@@ -41,7 +41,12 @@ final class NearbyCaptureTests: XCTestCase {
         let surface = passport.exists ? passport : app
         // On screen: hittable and inside the sheet (a row under the inner sheet's foot can still
         // read as hittable).
-        func onScreen() -> Bool { row.isHittable && (!passport.exists || passport.frame.contains(row.frame)) }
+        // The frame first: mid-update the row can have no frame yet, and asking whether it is
+        // hittable then fails the test ("Activation point invalid", the Duo's inner sheet).
+        func onScreen() -> Bool {
+            guard row.exists, !row.frame.isEmpty, !passport.exists || passport.frame.contains(row.frame) else { return false }
+            return row.isHittable
+        }
         var swipes = 0
         while !onScreen(), swipes < 10 {
             surface.swipeUp()
@@ -56,14 +61,14 @@ final class NearbyCaptureTests: XCTestCase {
             // past it to the Passport's top on the Duo's inner sheet, and the tap never came.
             let top = { max(passport.exists ? passport.frame.minY : 0, app.buttons["Done"].firstMatch.frame.maxY) + 8 }
             let bottom = { (passport.exists ? passport.frame : app.windows.firstMatch.frame).maxY - 8 }
-            for _ in 0..<8 where !(row.isHittable && row.frame.minY >= top() && row.frame.maxY <= bottom()) {
+            for _ in 0..<8 where !(onScreen() && row.frame.minY >= top() && row.frame.maxY <= bottom()) {
                 let start = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 let down = row.frame.minY < top()
                 start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: down ? 120 : -120)),
                             withVelocity: .slow, thenHoldForDuration: 0.3)
                 pause(0.5)
             }
-            XCTAssertTrue(row.isHittable && row.frame.minY >= top() && row.frame.maxY <= bottom(),
+            XCTAssertTrue(onScreen() && row.frame.minY >= top() && row.frame.maxY <= bottom(),
                           "\(name): People Nearby back in view to close it: \(row.frame)")
             row.tap()
             pause(1.5)

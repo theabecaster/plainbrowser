@@ -66,18 +66,11 @@ extension XCUIApplication {
         let frame = list.frame
         let x = leading ? frame.maxX - 40 : frame.minX + 40
         coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: row.frame.midY)).tap()
-    }
-
-    /// Swipes a list row sideways from inside the list (`leading`: toward the trailing edge, for
-    /// its leading actions). The row's own frame can still read as moved by actions just put
-    /// away, and a swipe placed from it started on the side pane's seam, the divider's strip,
-    /// and closed the pane (the Duo's inner screen, 2026-12-06).
-    func swipeRow(_ row: XCUIElement, in list: XCUIElement, leading: Bool) {
-        let frame = list.frame
-        let startX = leading ? frame.minX + 60 : frame.maxX - 40
-        let start = coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: startX, dy: row.frame.midY))
-        let travel = min(200, frame.width * 0.6)
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: leading ? travel : -travel, dy: 0)),
-                    withVelocity: .fast, thenHoldForDuration: 0)
+        // Back in place before the next swipe: XCUITest places a swipe from the row's frame, and
+        // one still read as moved started on the side pane's seam (the divider's strip).
+        let back = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            abs(row.frame.minX - list.frame.minX) < 2
+        }, object: nil)
+        _ = XCTWaiter().wait(for: [back], timeout: 3)
     }
 }

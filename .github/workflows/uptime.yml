@@ -1,0 +1,28 @@
+# Uptime for Plain's production server and site (docs/messages-prod-deploy.md, section 1).
+#
+# Every 10 minutes it asks the public addresses only: no secrets, nothing private in the log.
+# A failed run is GitHub's alert: it emails whoever last changed this schedule. Scheduled
+# workflows run only from the default branch (main); the same file is on dev.
+name: uptime
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check the production addresses
+        run: |
+          fail=0
+          check() {
+            code=$(curl -s -o /dev/null -m 20 --retry 2 --retry-delay 15 --retry-all-errors -w '%{http_code}' "$1")
+            echo "$1 -> $code (want $2)"
+            [ "$code" = "$2" ] || fail=1
+          }
+          check https://api.plainbrowser.com/readyz 200
+          check https://plainbrowser.com/ 200
+          check https://plainbrowser.com/get 200
+          exit $fail

@@ -135,7 +135,7 @@ struct MessagesHeading: View {
     /// The phone's page, where the keyboard leaves little room.
     var compact = false
 
-    private var isProfile: Bool { model.messagesFlow?.stage == .handle }
+    private var isProfile: Bool { model.messagesFlow?.stage == .handle || model.messagesFlow?.stage == .name }
 
     var body: some View {
         VStack(spacing: 0) {

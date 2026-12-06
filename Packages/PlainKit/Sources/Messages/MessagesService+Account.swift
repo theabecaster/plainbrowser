@@ -49,14 +49,19 @@ public struct PasskeyRegistrationChallenge: Hashable, Sendable {
     }
 }
 
-/// The name and photo this account shows the people it talks to (protocol §9 `profile`).
+/// The name and photo this account shows the people it talks to (protocol §9 `profile`). They
+/// belong to the account: the engine restores them on every device that signs in (§9A).
 public struct MessagesProfile: Hashable, Sendable {
     public var name: String
     public var photoJPEG: Data?
+    /// The account has no profile this device can read (a replaced account key, or none ever
+    /// saved) and nothing here to save: ask for the name once. Saving or declining clears it.
+    public var needsName: Bool
 
-    public init(name: String = "", photoJPEG: Data? = nil) {
+    public init(name: String = "", photoJPEG: Data? = nil, needsName: Bool = false) {
         self.name = name
         self.photoJPEG = photoJPEG
+        self.needsName = needsName
     }
 }
 
@@ -172,10 +177,15 @@ extension MessagesService {
 
     // MARK: Profile
 
-    /// Sets the name and photo and sends them to accepted conversations. The empty name clears it.
+    /// Sets the name and photo, saves them to the account (protocol §9A) and sends the name to
+    /// accepted conversations. The empty name clears it. Works from the sign-in on: before the
+    /// account's keys exist, the engine keeps it and saves it once they do.
     public func setProfile(name: String, photoJPEG: Data?) async throws {
         try await backend.setProfile(MessagesProfile(name: name, photoJPEG: photoJPEG))
     }
+
+    /// Not Now on the name step (`profile.needsName`): it is not asked again on this device.
+    public func declineProfileName() async { await backend.declineProfileName() }
 
     // MARK: Share profile (docs/research/messages-share-profile.md)
 

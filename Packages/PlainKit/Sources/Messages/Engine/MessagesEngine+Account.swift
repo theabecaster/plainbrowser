@@ -18,7 +18,7 @@ extension MessagesEngine {
         } catch { throw surfaced(error) }
     }
 
-    func signInWithApple(identityToken: String, authorizationCode: String, nonce: String, inviteCode: String?) async throws {
+    func signInWithApple(identityToken: String, authorizationCode: String, nonce: String, inviteCode: String?, name: String?) async throws {
         await boot()
         do {
             // A sign-up that already has its ticket only needs the code (auth §6.3).
@@ -27,7 +27,7 @@ extension MessagesEngine {
                     "POST", "/v1/auth/signup", token: nil, body: AuthWire.Signup(signup_ticket: ticket, invite_code: inviteCode)
                 )
                 signupTicket = nil
-                try await adopt(signedIn, method: .apple)
+                try await adopt(signedIn, method: .apple, suggestedName: name)
                 return
             }
             let signedIn: AuthWire.SignedIn = try await api.call(
@@ -37,7 +37,7 @@ extension MessagesEngine {
                     allow_create: true
                 )
             )
-            try await adopt(signedIn, method: .apple)
+            try await adopt(signedIn, method: .apple, suggestedName: name)
         } catch let error as APIError {
             if error.code == "invite_required", case .http(_, _, let body, _) = error,
                let ticket = (try? JSONDecoder().decode(AuthWire.Ticket.self, from: body))?.signup_ticket
@@ -45,7 +45,7 @@ extension MessagesEngine {
                 signupTicket = ticket
                 if let inviteCode {
                     // The code came with the first call: redeem at once.
-                    try await signInWithApple(identityToken: identityToken, authorizationCode: authorizationCode, nonce: nonce, inviteCode: inviteCode)
+                    try await signInWithApple(identityToken: identityToken, authorizationCode: authorizationCode, nonce: nonce, inviteCode: inviteCode, name: name)
                     return
                 }
             }
@@ -188,8 +188,10 @@ extension MessagesEngine {
     }
 
     /// A sign-in's answer becomes this device's session (auth §9.1). A different account than
-    /// the one whose data is on the device first removes that data.
-    private func adopt(_ signedIn: AuthWire.SignedIn, method: SignInMethod) async throws {
+    /// the one whose data is on the device first removes that data. `suggestedName` (Apple's)
+    /// becomes a new account's profile name, kept with the session so nothing can lose it; it
+    /// never replaces a profile the account has (protocol §9A, `kept`).
+    private func adopt(_ signedIn: AuthWire.SignedIn, method: SignInMethod, suggestedName: String? = nil) async throws {
         guard let raw = Base64URL.decode(signedIn.session_token), raw.count == 32 else {
             throw MessagesError.server(code: "bad_token")
         }
@@ -212,8 +214,15 @@ extension MessagesEngine {
         // (the phone returns as a new device, protocol §5 "Returning").
         next.enrolled = false
         next.enrollmentKey = nil
+        let suggested = Self.cleanName(suggestedName ?? "")
+        if (signedIn.created || signedIn.account.handle == nil), next.profileName.isEmpty, next.profilePending == nil, !suggested.isEmpty {
+            next.profileName = suggested
+            next.profilePending = .kept
+        }
         session = next
         saveSession()
+        // The profile first: a screen that follows the account finds the name already there.
+        emitProfile()
         emitAccount()
         if next.handle != nil {
             active = true
@@ -239,6 +248,9 @@ extension MessagesEngine {
             let answer: AuthWire.AccountResponse = try await authed { token throws(APIError) in
                 try await self.api.call("PUT", "/v1/account/handle", token: token, body: AuthWire.Handle(handle: handle))
             }
+            // The sign-up's profile step was this one (name and username): whatever name it
+            // has, empty included, is the new account's profile (protocol §9A).
+            if session?.handle == nil, session?.profilePending == nil { session?.profilePending = .kept }
             session?.handle = answer.account.handle
             saveSession()
             if let own { self.own = OwnIdentity(account: own.account, device: own.device, handle: answer.account.handle) }
@@ -427,6 +439,12 @@ extension MessagesEngine {
             trust[account] = pin
             await saveTrust(pin)
         }
+        // The account's profile before the account shows as ready (protocol §9A): the name and
+        // photo are there before anything asks for them.
+        self.session = session
+        await syncProfile()
+        guard let latest = self.session, latest.accountID == session.accountID else { throw MessagesError.notSignedIn }
+        session = latest
         session.enrolled = true
         session.enrollmentKey = nil
         self.session = session
@@ -570,6 +588,7 @@ extension MessagesEngine {
             try? config.secrets.deleteDeviceItems()
         }
         session = nil
+        storePhoto(nil)
         token = nil
         deviceKey = nil
         own = nil

@@ -40,7 +40,7 @@ public final class MessagesPassportService: PassportService {
     public func signInWithApple(_ credential: AppleCredential) async throws {
         try await messages.signInWithApple(
             identityToken: credential.identityToken, authorizationCode: credential.authorizationCode, nonce: credential.nonce,
-            inviteCode: nil
+            inviteCode: nil, name: credential.fullName
         )
     }
 
@@ -66,6 +66,8 @@ public final class MessagesPassportService: PassportService {
     public func setProfile(_ profile: MessagesProfile) async throws {
         try await messages.setProfile(name: profile.name, photoJPEG: profile.photoJPEG)
     }
+
+    public func declineProfileName() async { await messages.declineProfileName() }
 
     public func check(_ code: PassportCode, scanned: Bool) async throws -> PassportCheck {
         let check = try await messages.check(handle: code.handle, k: code.k, scanned: scanned)

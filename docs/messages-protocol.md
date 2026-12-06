@@ -653,7 +653,9 @@ before this rule) never does.
 - Readable: it is the profile, unless this device holds a save made on top of that same
   revision, which is then written.
 - None, or none this device can read (rules 2 and 3): a name or photo this device holds (one
-  set during sign-up, or kept from before this rule) is written. With nothing to write, the
+  set during sign-up, or kept from before this rule) is written. A new account's sign-up asked
+  for the name already, so the device that set its username writes its profile, empty name
+  included. With nothing to write, the
   person is asked for the name once (the Passport); their answer, an empty name included,
   becomes the new blob under this device's key. Not Now asks nothing more on this device.
 - A save is kept on the device until the server has it, and written again at each start.

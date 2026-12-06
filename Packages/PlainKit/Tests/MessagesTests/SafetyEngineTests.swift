@@ -8,17 +8,17 @@ import Testing
 /// Reports on the scripted server (moderation §5.2, §12; review package 4): when a report goes,
 /// when it waits, and when it is dropped.
 @Suite struct SafetyEngineTests {
-    /// Ben writes to Ana; Ana's copy of it, ready to report.
-    private func received(_ pair: Pair) async throws -> (message: MessageItem, ben: String) {
-        _ = await pair.ben.send("spam", in: pair.conversation)
-        try await eventually("Ana has it") { await pair.ana.texts(in: pair.conversation) == ["spam"] }
-        let message = try #require(await pair.ana.item("spam", in: pair.conversation))
-        return (message, await pair.ben.accountID)
+    /// Ana writes to Ben; Ben's copy of it, ready to report.
+    private func received(_ pair: Pair) async throws -> (message: MessageItem, ana: String) {
+        _ = await pair.ana.send("spam", in: pair.conversation)
+        try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["spam"] }
+        let message = try #require(await pair.ben.item("spam", in: pair.conversation))
+        return (message, await pair.ana.accountID)
     }
 
-    private func report(_ pair: Pair, _ message: MessageItem, _ ben: String) async throws -> Bool {
-        try await pair.ana.engine.report(
-            conversationID: pair.conversation, category: 1, note: "", reportedAccountIDs: [ben], chosenMessageIDs: [message.id],
+    private func report(_ pair: Pair, _ message: MessageItem, _ ana: String) async throws -> Bool {
+        try await pair.ben.engine.report(
+            conversationID: pair.conversation, category: 1, note: "", reportedAccountIDs: [ana], chosenMessageIDs: [message.id],
             contextMessageIDs: [], seenThroughSeq: nil
         )
     }
@@ -32,13 +32,13 @@ import Testing
     /// launch.
     @Test func aQueuedReportGoesWhenTheStreamComesBack() async throws {
         let pair = try await Pair.make()
-        let (message, ben) = try await received(pair)
+        let (message, ana) = try await received(pair)
         await pair.server.fail("/v1/reports", times: 1)
-        #expect(try await report(pair, message, ben) == false)
-        #expect(try await queuedReports(pair.ana) == 1)
+        #expect(try await report(pair, message, ana) == false)
+        #expect(try await queuedReports(pair.ben) == 1)
         await pair.server.dropStreams()
         try await eventually("sent on reconnect") { await pair.server.count("POST /v1/reports") == 2 }
-        try await eventually("gone from the outbox") { (try? await queuedReports(pair.ana)) == 0 }
+        try await eventually("gone from the outbox") { (try? await queuedReports(pair.ben)) == 0 }
         await pair.stop()
     }
 
@@ -46,17 +46,17 @@ import Testing
     /// later.
     @Test func aRateLimitedReportFromTheSheetIsNotKept() async throws {
         let pair = try await Pair.make()
-        let (message, ben) = try await received(pair)
+        let (message, ana) = try await received(pair)
         await pair.server.refuse("/v1/reports", times: 1, status: 429, code: "rate_limited")
         await #expect {
-            _ = try await report(pair, message, ben)
+            _ = try await report(pair, message, ana)
         } throws: { error in
             guard let error = error as? MessagesError, case .rateLimited = error else { return false }
             return true
         }
-        #expect(try await queuedReports(pair.ana) == 0)
+        #expect(try await queuedReports(pair.ben) == 0)
         await pair.server.dropStreams()
-        try await eventually("reconnected") { await pair.ana.probe.connection == .connected }
+        try await eventually("reconnected") { await pair.ben.probe.connection == .connected }
         try await Task.sleep(for: .milliseconds(200))
         #expect(await pair.server.count("POST /v1/reports") == 1)
         await pair.stop()

@@ -103,6 +103,9 @@
 	<string>The microphone in the search field turns what you say into text. It happens on your phone; nothing you say is sent anywhere.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Websites you allow can see your location, for maps and places nearby.</string>
+	<!-- People Nearby in the Passport, only while its drop-down is open (docs/research/nearby.md). -->
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Plain uses Bluetooth only while People Nearby is open in your Passport, to find people around you who have it open too.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Pages on your network, such as a router or a printer, open when you go to them.</string>
 	<!-- Private tabs lock when you leave; Face ID opens them again (docs/decisions.md). -->

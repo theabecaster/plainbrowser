@@ -171,6 +171,9 @@ public final class PassportCoordinator {
     var entry: PassportEntry?
     var toast: PassportToast?
     var notifications = PassportNotifications.State.on
+    /// People Nearby's drop-down on the home (docs/research/nearby.md); nil where the host has no
+    /// radio for it.
+    public var nearby: PassportNearby?
 
     /// A conversation to open: the host closes the Passport and shows it.
     @ObservationIgnored public var onOpenConversation: ((String) -> Void)?

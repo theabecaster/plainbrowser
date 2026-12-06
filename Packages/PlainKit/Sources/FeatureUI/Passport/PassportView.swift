@@ -217,6 +217,11 @@ struct PassportHomeView: View {
             }
             .paperRows() }
 
+            // People Nearby: one quiet row that opens in place (docs/research/nearby.md).
+            if home.setupStep == nil, let nearby = coordinator.nearby {
+                NearbySection(nearby: nearby, coordinator: coordinator)
+            }
+
             if !coordinator.entries.isEmpty || notificationsValue != nil {
                 Section {
                     ForEach(coordinator.entries) { entry in
@@ -308,6 +313,7 @@ struct PassportHomeView: View {
         .onChange(of: home.scan) { _, scan in
             if let scan { UIAccessibility.post(notification: .announcement, argument: "@\(scan.from.handle) scanned your code.") }
         }
+        .nearbyLifecycle(coordinator.nearby)
         .onAppear { tilt.start() }
         .onDisappear {
             tilt.stop()

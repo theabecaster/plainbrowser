@@ -423,6 +423,7 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE outbox SET bundle = NULL, state = 1 WHERE state = 2")
             try db.execute(sql: "UPDATE outbox SET bundle = NULL WHERE bundle IS NOT NULL")
             try db.execute(sql: "DELETE FROM held_envelope")
+            try db.execute(sql: "DELETE FROM held_commit")
             for p in prekeys {
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO own_prekey (prekey_id, public_key, not_before, not_after, state, delete_by) VALUES (?, ?, ?, ?, 0, ?)",

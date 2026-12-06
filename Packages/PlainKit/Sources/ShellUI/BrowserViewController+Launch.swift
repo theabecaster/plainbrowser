@@ -102,6 +102,9 @@ extension BrowserViewController {
         webContainer.addSubview(cover)
         launchUI.cover = cover
         launchUI.coverShownAt = .now
+        // Background work that holds the main thread waits until the picture has faded to its
+        // page (`MainThreadQuiet`; released in `dropLaunchCover`).
+        MainThreadQuiet.hold()
         // The hold holds even if the saved session is slow to come back: past it, the frozen
         // picture goes whatever the restore is doing.
         Task { [weak self, weak cover] in
@@ -208,8 +211,14 @@ extension BrowserViewController {
         // The decoded picture (about 5 MB) goes with it.
         let plan = launchUI.plan
         launchUI.plan = LaunchPlan(opening: plan.opening, hint: plan.hint)
-        guard animated, view.window != nil else { return cover.removeFromSuperview() }
-        Motion.animate(Motion.quick, changes: { cover.alpha = 0 }) { cover.removeFromSuperview() }
+        guard animated, view.window != nil else {
+            MainThreadQuiet.release()
+            return cover.removeFromSuperview()
+        }
+        Motion.animate(Motion.quick, changes: { cover.alpha = 0 }) {
+            cover.removeFromSuperview()
+            MainThreadQuiet.release()
+        }
     }
 
     /// Keeps the picture over a page the pool attached under it.

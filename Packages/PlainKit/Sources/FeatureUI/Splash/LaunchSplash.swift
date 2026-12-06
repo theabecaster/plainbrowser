@@ -270,6 +270,8 @@ public final class LaunchSplash {
         window.isHidden = false
         controller.splash.onResize = { [weak self] in self?.end() }
         self.window = window
+        // Background work that holds the main thread waits for the splash (`MainThreadQuiet`).
+        MainThreadQuiet.hold()
         view = controller.splash
         splashInterval = signposter.beginInterval(Signposts.launchSplash)
         // Typing on a hardware keyboard goes to the search field under the splash: show it.
@@ -493,6 +495,7 @@ public final class LaunchSplash {
         if let typing { NotificationCenter.default.removeObserver(typing) }
         typing = nil
         let host = content()?.window
+        if window != nil { MainThreadQuiet.release() }
         window?.isHidden = true
         window?.rootViewController = nil
         window = nil

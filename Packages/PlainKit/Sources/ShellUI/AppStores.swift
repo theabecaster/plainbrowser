@@ -1,5 +1,7 @@
 #if canImport(UIKit)
+import BrowserCore
 import ContentBlocking
+import DesignSystem
 import Foundation
 import Storage
 import UIKit
@@ -88,6 +90,12 @@ public final class AppStores {
     /// first launch compiles them for several seconds while pages load without them.
     func prepareBlocker() {
         guard preparingBlocker == nil else { return }
+        // After the priority list, each compile waits for a quiet main thread: WebKit parses the
+        // list there for a few frames.
+        blocker.compileGate = {
+            await MainThreadQuiet.wait(
+                afterTouch: FixedChoices.mainThreadQuietAfterTouch, longest: FixedChoices.mainThreadQuietLongestWait)
+        }
         preparingBlocker = Task { [blocker] in _ = await blocker.prepare() }
     }
 

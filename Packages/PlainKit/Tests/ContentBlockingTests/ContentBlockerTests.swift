@@ -324,6 +324,133 @@ import WebKit
         #expect(!remaining.contains(where: legacy.contains))
     }
 
+    /// A format change keeps the list it left byte for byte (`RuleListManifest.keptIdentifiers`):
+    /// the update looks the cosmetic list up under its format-1 identifier and compiles only the
+    /// others. It is attached at once, but a restored page still waits for the priority list.
+    @Test func formatChangeLooksUpTheUnchangedCosmeticList() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let tiny = #"[{"trigger":{"url-filter":"x"},"action":{"type":"css-display-none","selector":".ad"}}]"#
+        let kept = "blocklist-02-01780d703678a0d0"
+        let legacy = "blocklist-01-0000000000000000"
+        for identifier in [kept, legacy] {
+            _ = try await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: tiny)
+        }
+        let blocker = ContentBlocker(allowListStore: MemoryAllowListStore(), store: store)
+        let waiting = Task { await blocker.firstRulesAttached(); return blocker.ruleLists.compactMap(\.identifier) }
+        let preparing = Task { await blocker.prepare() }
+        while !blocker.ruleLists.contains(where: { $0.identifier == kept }) && !blocker.isReady { await Task.yield() }
+        #expect(!blocker.isReady, "every list compiled before the kept one could be seen")
+
+        let report = await preparing.value
+        #expect(report.failures.isEmpty, "\(report.failures)")
+        let compiled = report.lists.filter(\.compiled).map(\.identifier)
+        let lookedUp = report.lists.filter { !$0.compiled }.map(\.identifier)
+        print("[ContentBlocking] format change: looked up \(lookedUp); compiled \(compiled)")
+        #expect(lookedUp == [kept])
+        #expect(!compiled.isEmpty && !compiled.contains(kept))
+        #expect(report.removedStale == [legacy])
+        #expect(await store.availableIdentifiers()?.contains(kept) == true)
+        let atRelease = await waiting.value
+        #expect(atRelease.contains { $0.hasPrefix(FixedChoices.priorityBlocklist + "-") }, "released with \(atRelease)")
+    }
+
+    /// After the first compile, each compile waits for the shell's gate (a quiet main thread:
+    /// WebKit parses the list there), and the first never does: a restored page waits for it.
+    @Test func compilesAfterTheFirstWaitForTheGate() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let rule = { (filter: String) in #"[{"trigger":{"url-filter":"\#(filter)"},"action":{"type":"block"}}]"# }
+        let directory = try TopFrameTests.writeLists([
+            ("blocklist-01", rule("one"), nil), ("blocklist-03", rule("three"), nil), ("blocklist-pages", rule("page"), "pages"),
+        ])
+        defer { removeStore(at: directory) }
+        let blocker = ContentBlocker(allowListStore: MemoryAllowListStore(), store: store, resourceDirectory: directory)
+        let attachedAtGate = GateLog()
+        blocker.compileGate = { attachedAtGate.counts.append(blocker.ruleLists.count) }
+        let report = await blocker.prepare()
+        #expect(report.failures.isEmpty, "\(report.failures)")
+        #expect(attachedAtGate.counts == [1, 2])
+        #expect(blocker.ruleLists.count == 3)
+    }
+
+    /// An update that changed one list while the priority list is still compiled: the page has
+    /// its protection at once, so that one compile waits for the gate too.
+    @Test func aCompileAfterProtectionIsInWaitsForTheGate() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let one = #"[{"trigger":{"url-filter":"one"},"action":{"type":"block"}}]"#
+        let directory = try TopFrameTests.writeLists([
+            ("blocklist-01", one, nil), ("blocklist-03", #"[{"trigger":{"url-filter":"three"},"action":{"type":"block"}}]"#, nil),
+        ])
+        defer { removeStore(at: directory) }
+        let hash = SHA256.hash(data: Data(one.utf8)).map { String(format: "%02x", $0) }.joined()
+        _ = try await store.compileContentRuleList(forIdentifier: "blocklist-01-f2-\(hash.prefix(16))", encodedContentRuleList: one)
+        let blocker = ContentBlocker(allowListStore: MemoryAllowListStore(), store: store, resourceDirectory: directory)
+        let attachedAtGate = GateLog()
+        blocker.compileGate = { attachedAtGate.counts.append(blocker.ruleLists.count) }
+        let report = await blocker.prepare()
+        #expect(report.failures.isEmpty, "\(report.failures)")
+        #expect(report.lists.filter(\.compiled).count == 1)
+        #expect(attachedAtGate.counts == [1])
+    }
+
+    /// The priority list fails to compile after a format change that kept the cosmetic list: a
+    /// restored page still waits for a network list, and the next one compiles at once for it.
+    @Test func aFailedPriorityListKeepsTheRestoredPageWaitingForANetworkList() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let cosmetic = #"[{"trigger":{"url-filter":".*"},"action":{"type":"css-display-none","selector":".ad"}}]"#
+        let directory = try TopFrameTests.writeLists([
+            ("blocklist-01", "not json", nil), ("blocklist-02", cosmetic, nil),
+            ("blocklist-03", #"[{"trigger":{"url-filter":"three"},"action":{"type":"block"}}]"#, nil),
+        ])
+        defer { removeStore(at: directory) }
+        let hash = SHA256.hash(data: Data(cosmetic.utf8)).map { String(format: "%02x", $0) }.joined()
+        _ = try await store.compileContentRuleList(forIdentifier: "blocklist-02-f2-\(hash.prefix(16))", encodedContentRuleList: cosmetic)
+        let blocker = ContentBlocker(allowListStore: MemoryAllowListStore(), store: store, resourceDirectory: directory)
+        let attachedAtGate = GateLog()
+        blocker.compileGate = { attachedAtGate.counts.append(blocker.ruleLists.count) }
+        let waiting = Task { await blocker.firstRulesAttached(); return blocker.ruleLists.compactMap(\.identifier) }
+        let report = await blocker.prepare()
+        #expect(report.failures.count == 1)
+        let atRelease = await waiting.value
+        #expect(atRelease.contains { $0.hasPrefix("blocklist-03-") }, "released with \(atRelease)")
+        #expect(attachedAtGate.counts.isEmpty, "the page needed both compiles at once")
+    }
+
+    /// A private session's choices hold over regular choices made after them, and a site it left
+    /// alone follows the regular choice, also when that changes later.
+    @Test func privateChoicesFollowLaterRegularOnes() throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let blocker = ContentBlocker(allowListStore: MemoryAllowListStore(), store: store)
+        let a = URL(string: "https://a.example/")!
+        let b = URL(string: "https://m.b.example/")!
+        let c = URL(string: "https://c.example/")!
+
+        blocker.openPageAnyway(host: "a.example")
+        blocker.forgetOpenedPage(host: "a.example", isPrivate: true)
+        blocker.openPageAnyway(host: "b.example")
+        blocker.openPageAnyway(host: "c.example", isPrivate: true)
+        blocker.forgetOpenedPage(host: "c.example")
+        #expect(blocker.isPageOpenedAnyway(a) && !blocker.isPageOpenedAnyway(a, isPrivate: true))
+        #expect(blocker.isPageOpenedAnyway(b, isPrivate: true), "a later regular choice reaches the private session")
+        #expect(!blocker.isPageOpenedAnyway(c) && blocker.isPageOpenedAnyway(c, isPrivate: true))
+        blocker.forgetOpenedPage(host: "m.b.example", isPrivate: true)
+        #expect(!blocker.isPageOpenedAnyway(b, isPrivate: true) && blocker.isPageOpenedAnyway(b))
+
+        blocker.setBlockingEnabled(false, forHost: "a.example")
+        blocker.setBlockingEnabled(true, forHost: "a.example", isPrivate: true)
+        blocker.setBlockingEnabled(false, forHost: "b.example")
+        #expect(!blocker.isBlockingEnabled(for: a) && blocker.isBlockingEnabled(for: a, isPrivate: true))
+        #expect(!blocker.isBlockingEnabled(for: b, isPrivate: true))
+
+        blocker.endPrivateSession()
+        #expect(blocker.isPageOpenedAnyway(b, isPrivate: true) && !blocker.isPageOpenedAnyway(c, isPrivate: true))
+        #expect(!blocker.isBlockingEnabled(for: a, isPrivate: true))
+    }
+
     /// A private tab's choice holds for the private session only: it never reaches the store, it
     /// leaves regular tabs alone, a site it has not decided follows the regular choice, and it
     /// goes with the session.
@@ -446,24 +573,65 @@ import WebKit
         #expect(blocker.isBlockingEnabled(for: URL(string: "https://private.example/"), isPrivate: true))
     }
 
-    /// Cold compile time of each bundled list on its own, priority list first. A measurement for
-    /// docs/decisions.md; the bound only catches a list that stopped compiling sensibly.
+    /// Cold compile time of each bundled list on its own, priority list first, and how much of it
+    /// holds the main thread: WebKit parses the JSON on the calling (main) thread before it
+    /// compiles on its own queue, so the call itself returns only after the parse. A measurement
+    /// for docs/decisions.md; the bound only catches a list that stopped compiling sensibly.
     @Test func compileTimePerList() async throws {
         let directory = try #require(RuleListManifest.bundledDirectory)
         let manifest = try await RuleListManifest.load(from: directory)
         var lines: [String] = []
         for list in ContentBlocker.compileOrder(manifest.lists) {
-            let (store, url) = try makeTemporaryStore()
-            defer { removeStore(at: url) }
-            let json = try String(contentsOf: directory.appendingPathComponent(list.file), encoding: .utf8)
-            let start = ContinuousClock.now
-            let compiled = try await store.compileContentRuleList(forIdentifier: list.identifier, encodedContentRuleList: json)
-            let time = ContinuousClock.now - start
-            #expect(compiled != nil)
-            #expect(time < .seconds(20), "\(list.name)")
-            lines.append("\(list.name) \(list.ruleCount) rules \(milliseconds(time))")
+            // Read as the app reads it: an NSString made off the main thread.
+            let json = try await RuleListManifest.readJSON(of: list, in: directory).value as String
+            let time = try await timedCompile(json, identifier: list.identifier)
+            #expect(time.total < .seconds(20), "\(list.name)")
+            lines.append("\(list.name) \(list.ruleCount) rules \(milliseconds(time.total)) (main \(milliseconds(time.main)))")
         }
         print("[ContentBlocking] compile per list: " + lines.joined(separator: "; "))
+    }
+
+    /// How the main thread's share scales with a list's size: the priority list cut into chunks
+    /// of its block rules, each with every exception (as the generator writes each list). Only
+    /// with `PLAIN_COMPILE_CHUNKS=1` (`TEST_RUNNER_PLAIN_COMPILE_CHUNKS=1` through xcodebuild).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["PLAIN_COMPILE_CHUNKS"] == "1"))
+    func compileTimeByChunkSize() async throws {
+        let directory = try #require(RuleListManifest.bundledDirectory)
+        let manifest = try await RuleListManifest.load(from: directory)
+        let list = try #require(manifest.lists.first { $0.name == FixedChoices.priorityBlocklist })
+        let data = try Data(contentsOf: directory.appendingPathComponent(list.file))
+        let rules = try #require(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        let isException = { (rule: [String: Any]) in (rule["action"] as? [String: Any])?["type"] as? String == "ignore-previous-rules" }
+        let blocks = rules.filter { !isException($0) }
+        let exceptions = rules.filter(isException)
+        for size in [blocks.count, 16_000, 8_000, 4_000] {
+            var lines: [String] = []
+            for (index, chunkStart) in stride(from: 0, to: blocks.count, by: size).enumerated() {
+                let chunk = Array(blocks[chunkStart..<min(chunkStart + size, blocks.count)]) + exceptions
+                let json = try #require(String(data: try JSONSerialization.data(withJSONObject: chunk), encoding: .utf8))
+                let time = try await timedCompile(json as NSString as String, identifier: "chunk-\(size)-\(index)")
+                lines.append("\(chunk.count) rules \(milliseconds(time.total)) (main \(milliseconds(time.main)))")
+            }
+            print("[ContentBlocking] priority list in chunks of \(size) blocks: " + lines.joined(separator: "; "))
+        }
+    }
+
+    /// Compiles `json` into a fresh store: the whole time, and the time the call held the main
+    /// thread (from the call until it returned, before WebKit's queue took over).
+    private func timedCompile(_ json: String, identifier: String) async throws -> (total: Duration, main: Duration) {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let clock = ContinuousClock()
+        let start = clock.now
+        let held = HeldTime()
+        let compiled: WKContentRuleList? = try await withCheckedThrowingContinuation { continuation in
+            store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) { list, error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume(returning: list) }
+            }
+            held.value = clock.now - start
+        }
+        #expect(compiled != nil, "\(identifier)")
+        return (clock.now - start, held.value)
     }
 
     private func log(_ label: String, _ report: ContentBlocker.PrepareReport) {
@@ -472,5 +640,15 @@ import WebKit
             .joined(separator: ", ")
         print("[ContentBlocking] \(label): total \(milliseconds(report.duration)); \(lists)")
     }
+}
+
+/// What the compile gate saw, each time it was called.
+@MainActor private final class GateLog {
+    var counts: [Int] = []
+}
+
+/// A duration written inside a synchronous closure and read after it.
+private final class HeldTime: @unchecked Sendable {
+    var value: Duration = .zero
 }
 #endif

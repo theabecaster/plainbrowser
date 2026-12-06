@@ -21,8 +21,15 @@ import Testing
 
     private func stored(_ name: String, key: AccountKey, account: String) async throws -> ProfileSeal.Profile? {
         let blob = try #require(await server.profiles[name]?.blob)
-        guard case .profile(let p) = ProfileSeal.open(blob, accountKey: key, account: try #require(ID16(uuidString: account))) else { return nil }
+        let id = try #require(ID16(uuidString: account))
+        guard case .profile(let p) = ProfileSeal.open(blob, accountKey: key, account: id) else { return nil }
         return p
+    }
+
+    /// The account key a device holds for an account.
+    private func accountKey(_ secrets: InMemorySecretStore, _ account: String) throws -> AccountKey {
+        let id = try #require(ID16(uuidString: account))
+        return try #require(try secrets.accountKey(id))
     }
 
     /// A new account's name, saved at the handle step before its keys exist, reaches the account.
@@ -34,7 +41,7 @@ import Testing
         try await ana.engine.setHandle("ana")
         try await eventually("ready") { await ana.probe.account.isReady }
         let account = await ana.accountID
-        let key = try #require(try ana.secrets.accountKey(try #require(ID16(uuidString: account))))
+        let key = try accountKey(ana.secrets, account)
         #expect(await server.profiles["ana"]?.revision == 1)
         let saved = try #require(try await stored("ana", key: key, account: account))
         #expect(saved.name == "Ana")
@@ -90,7 +97,7 @@ import Testing
         #expect(await phone.probe.profile == MessagesProfile(name: "Ana B"))
         #expect(await server.profiles["ana"]?.revision == 2)
         let account = await phone.accountID
-        let key = try #require(try keys.accountKey(try #require(ID16(uuidString: account))))
+        let key = try accountKey(keys, account)
         #expect(try await stored("ana", key: key, account: account)?.name == "Ana B")
 
         // That key's next install restores the new name and asks nothing.
@@ -133,7 +140,7 @@ import Testing
         try await ana.engine.setProfile(MessagesProfile(name: "Ana Again", photoJPEG: nil))
         #expect(await server.profiles["ana"]?.revision == 3)
         let account = await ana.accountID
-        let key = try #require(try ana.secrets.accountKey(try #require(ID16(uuidString: account))))
+        let key = try accountKey(ana.secrets, account)
         #expect(try await stored("ana", key: key, account: account)?.name == "Ana Again")
     }
 

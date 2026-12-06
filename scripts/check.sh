@@ -119,6 +119,11 @@ fi
 
 queue=~/.claude/scripts/plain-remote.zsh
 [[ -x $queue ]] || { print -u2 "check.sh: the job queue $queue is missing (docs/testing.md)"; exit 2; }
+# What is tested: HEAD and its tree, if the checkout is clean now and still is when the job ends
+# (plain-remote copies the working tree when a slot frees, which can be later).
+clean_at_start=0
+[[ -z $(git status --porcelain) ]] && clean_at_start=1
+tested_sha=$(git rev-parse HEAD) tested_tree=$(git rev-parse 'HEAD^{tree}')
 start=$SECONDS
 rc=0
 $queue $host $lane "$cmd" || rc=$?
@@ -138,10 +143,12 @@ fi
 result=pass
 (( rc )) && result=fail
 [[ $result == pass && -s $out/flaky.txt ]] && result=flaky
-# Recorded for --status only when the tree that ran is exactly HEAD's (plain-remote copies the
-# working tree, uncommitted changes included).
-if (( tier >= 2 )) && [[ -z $(git status --porcelain) ]]; then
-  print -r -- "$(date +%Y-%m-%dT%H:%M) $lane $tier $(git rev-parse 'HEAD^{tree}') $(git rev-parse HEAD) $result" >> $log_file
+# Recorded for --status only when the tree that ran is exactly that commit's: clean before and
+# after, and HEAD unchanged while the job waited and ran.
+if (( tier >= 2 && clean_at_start )) && [[ -z $(git status --porcelain) && $(git rev-parse HEAD) == $tested_sha ]]; then
+  print -r -- "$(date +%Y-%m-%dT%H:%M) $lane $tier $tested_tree $tested_sha $result" >> $log_file
+elif (( tier >= 2 )); then
+  print "  not recorded for --status: the checkout had changes, or HEAD moved during the run"
 fi
 
 print

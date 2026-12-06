@@ -109,11 +109,13 @@ if [[ $swift != none ]]; then
       grep -E 'error:' build/test/swift.log | sort -u | head -15 || true
     elif (( retry )); then
       rm -rf build/test/swift-rerun && mkdir -p build/test/swift-rerun
+      rerun_rc=0
       (cd Packages/PlainKit && swift test --skip-build --filter "^(${(j:|:)fails})\$" \
-        --xunit-output $ROOT/build/test/swift-rerun/swift.xml) > build/test/swift-rerun.log 2>&1 || true
+        --xunit-output $ROOT/build/test/swift-rerun/swift.xml) > build/test/swift-rerun.log 2>&1 || rerun_rc=$?
       again=(${(f)"$(python3 $results swift-failed build/test/swift-rerun/swift*.xml(N) | sort -u)"})
       read rerun_run _ <<<"$(python3 $results swift-count build/test/swift-rerun/swift*.xml(N))"
-      if (( ${#again} || rerun_run < ${#fails} )); then
+      # FLAKY only when the second run ended cleanly and ran every failed test.
+      if (( rerun_rc || ${#again} || ${rerun_run:-0} < ${#fails} )); then
         failed=1
         note "FAIL $label: ${#fails} failed, ${#again} again on a second try (build/test/swift.log)"
         print -l -- ${${again:-$fails}/#/  } | sed 's/\\//g' | tee -a $summary
@@ -165,13 +167,15 @@ run_tests() {
   local args=() a
   for a in "$@"; do [[ $a == -only-testing:* || $a == -skip-testing:* ]] || args+=$a; done
   args=(${args:/test/test-without-building})
-  "${args[@]}" ${^fails/#/-only-testing:} -resultBundlePath ${bundle:r}-rerun.xcresult > ${log:r}-rerun.log 2>&1 || true
+  local rerun_rc=0
+  "${args[@]}" ${^fails/#/-only-testing:} -resultBundlePath ${bundle:r}-rerun.xcresult > ${log:r}-rerun.log 2>&1 || rerun_rc=$?
   again=(); local rp=0
   if [[ -d ${bundle:r}-rerun.xcresult ]]; then
     again=(${(f)"$(python3 $results xcresult-failed ${bundle:r}-rerun.xcresult)"})
     read rp _ _ _ <<<"$(python3 $results xcresult-count ${bundle:r}-rerun.xcresult)"
   fi
-  if (( ${#again} || rp < ${#fails} )); then
+  # FLAKY only when the second run ended cleanly and ran every failed test.
+  if (( rerun_rc || ${#again} || ${rp:-0} < ${#fails} )); then
     failed=1
     note "FAIL $label: $f failed, ${#again} again on a second try ($bundle)"
     print -l -- ${${again:-$fails}/#/  } | tee -a $summary

@@ -21,7 +21,13 @@
   "testTargets": [
     {
       "selectedTests": [
-        "DuoTests",
+        "DuoTests/testSplitOpensFromThePageMenuFocusesByTouchAndCloses()",
+        "DuoTests/testSplitPanesShareInsetsAndHideEdgeEffects()",
+        "DuoTests/testOpenInOtherPaneFromTheLinkMenu()",
+        "DuoTests/testTabLayoutAboveByDefaultThenLeftThenRightAndItSurvivesRelaunch()",
+        "DuoTests/testSidebarWidensToTitlesAndStaysInPortrait()",
+        "DuoTests/testSidebarShowsFromTheFirstTab()",
+        "DuoTests/testSidebarAndStripListTheTabsAndSwitchThem()",
         "IPadSplitTests",
         "PrivateWideTests",
         "SidebarBarTests",

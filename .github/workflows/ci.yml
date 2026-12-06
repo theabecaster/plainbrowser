@@ -82,8 +82,10 @@ jobs:
           elif [[ $EVENT == schedule || $EVENT == workflow_dispatch ]]; then
             # Tier 3, nightly, on dev: the full UI suite sharded, the Wide plan, slow tests too.
             echo '{"plan": "Smoke", "devices": ["duo", "17"], "shards": 3, "wide": 2}' > "$req"
-            package_ios=true slow=true ref=dev
+            package_ios=true slow=true
           fi
+          # Every job tests the commit this job checked out (dev can move while they start).
+          ref=$(git rev-parse HEAD)
           [ -f "$req" ] || echo '{}' > "$req"
           jq -e 'type == "object"' "$req" >/dev/null
           test_re='^Plain(UI)?Tests(/[A-Za-z0-9_]+){0,2}$'
@@ -301,6 +303,7 @@ jobs:
             sed 's/()$//' build/enumerated.txt | while IFS= read -r id; do
               if (( ! ${#sel} )); then print -r -- $id; continue; fi
               for o in $sel; do [[ $id == $o || $id == $o/* ]] && { print -r -- $id; break; }; done
+              true
             done | sort -u > build/test/expected.txt
             comm -23 build/test/expected.txt build/test/ok.txt > build/test/rerun.txt
             sed 's/^/rerun: -only-testing:/' build/test/rerun.txt

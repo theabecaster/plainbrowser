@@ -231,10 +231,13 @@ def select(tier, files, want_wide):
             ui.update(features[n]["classes"])
         if hits:
             why.append("features " + ", ".join(hits))
-        elif f.startswith(UI_DIR + "/") and f.endswith(".swift"):
+        if f.startswith(UI_DIR + "/") and f.endswith(".swift"):
+            # A changed UI test file always runs its own classes, whatever else it selects.
             own = [c for c, (file, _) in classes.items() if file == os.path.basename(f)]
             ui.update(own)
             why.append("its classes " + ", ".join(own) if own else "no test class")
+        elif hits:
+            pass
         elif f == f"{UI_DIR}/Wide.xctestplan":
             ui.update(e[len(UI_DIR) + 1:] for e in wide_ids())
             why.append("the Wide plan")

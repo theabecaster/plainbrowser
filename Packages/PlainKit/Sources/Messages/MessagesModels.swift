@@ -166,6 +166,9 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public var isMarkedUnread = false
     /// Why nothing can be sent here, when `isReadOnly`.
     public var readOnlyReason: ReadOnlyReason?
+    /// Members whose key change waits for this account's Accept. In a DM, what is sent waits for
+    /// it too; in a group it goes to everyone else.
+    public var keyChanged: [Friend] = []
 
     public enum ReadOnlyReason: Hashable, Sendable {
         /// This account left the group from another of its devices.
@@ -262,6 +265,24 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         case left
         /// Nil: the name was cleared (the group shows its members).
         case renamed(String?)
+        /// The sender's key changed (a new phone without the account key, a reset, a
+        /// reinstall): "Ana's identity changed." with Accept while it waits, "You accepted Ana's
+        /// new key." once accepted on any of the account's devices. This device's own line.
+        case keyChanged(KeyChange)
+    }
+
+    /// Where a key change stands, for its row.
+    public struct KeyChange: Hashable, Sendable {
+        /// Waiting for Accept: the row offers it, and the sender's messages are held.
+        public var isPending: Bool
+        /// The same key with another device list (protocol §5 "Forks"): "Ana's devices changed."
+        /// A code can't settle it; only Accept does.
+        public var isDevicesOnly: Bool
+
+        public init(isPending: Bool, isDevicesOnly: Bool = false) {
+            self.isPending = isPending
+            self.isDevicesOnly = isDevicesOnly
+        }
     }
 
     /// The states under the last own message (plan §5, row 1). Ordered: a later one never moves back.

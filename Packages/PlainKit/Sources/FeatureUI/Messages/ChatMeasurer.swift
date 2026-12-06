@@ -157,6 +157,8 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var footerWarns = false
     /// The time at the row's trailing edge, pulled into view with the timestamps.
     var time: String?
+    /// A key change row's parts (`ChatKeyChangeCell`).
+    var keyChange: ChatKeyChangeLayout?
 
     var id: ChatTimeline.RowID { row.id }
 
@@ -218,6 +220,11 @@ nonisolated enum ChatMeasurer {
             case .bubble(_, let bubble):
                 measure(bubble, into: &layout, width: width, isGroup: isGroup, fonts: fonts, afterBubble: previousWasBubble)
                 previousWasBubble = true
+            case .keyChange(_, let message):
+                let change = ChatKeyChangeLayout(message: message, width: width, isFirst: index == 0, fonts: fonts)
+                layout.keyChange = change
+                layout.height = change.height
+                previousWasBubble = false
             }
             return layout
         }

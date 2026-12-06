@@ -80,6 +80,54 @@ import Testing
         #expect(Self.bubbles(timeline).map(\.endsRun) == [true, true])
     }
 
+    /// A key change is a row of its own (Accept while it waits), breaks a run, and is never the
+    /// line under the user's last message.
+    @Test func aKeyChangeIsARowOfItsOwn() {
+        var change = Self.message(2, own: false, at: 20, kind: .keyChange)
+        change.keyChange = ChatKeyChange(isPending: true)
+        let messages = [Self.message(1, own: false, at: 0), change, Self.message(3, own: false, at: 40)]
+        let timeline = ChatTimeline(messages: messages, isGroup: true, now: Self.noon, calendar: Self.calendar)
+        guard case .keyChange(_, let row) = timeline.rows[2] else {
+            Issue.record("the change is a row of its own")
+            return
+        }
+        #expect(row.keyChange?.isPending == true)
+        #expect(Self.bubbles(timeline).map(\.startsRun) == [true, true])
+        #if os(iOS)
+        // Measured: the waiting card is taller than its settled line, and holds both buttons.
+        let fonts = ChatFonts(category: .large)
+        let pending = ChatKeyChangeLayout(message: change, width: 402, isFirst: false, fonts: fonts)
+        var accepted = change
+        accepted.keyChange = ChatKeyChange(isPending: false)
+        let settled = ChatKeyChangeLayout(message: accepted, width: 402, isFirst: false, fonts: fonts)
+        #expect(pending.height > settled.height && pending.check != nil && pending.accept.width >= 44)
+        #expect(pending.card.maxX <= 402 && pending.accept.maxX <= pending.card.width)
+        var devices = change
+        devices.keyChange = ChatKeyChange(isPending: true, isDevicesOnly: true)
+        #expect(ChatKeyChangeLayout(message: devices, width: 402, isFirst: false, fonts: fonts).check == nil)
+        #endif
+    }
+
+    /// The key change world: Leo's change waits in his DM and in Run club; Accept settles both
+    /// rows, shows what he sent meanwhile and sends what waited.
+    @Test func acceptSettlesEveryRowOfThePerson() {
+        let model = MessagesFixtureModel(.keychange)
+        let leo = MessagesFixtureModel.id(2)
+        let dm = MessagesFixtureModel.Conversation.leo, group = MessagesFixtureModel.Conversation.runClub
+        for id in [dm, group] {
+            #expect(model.summary(id)?.keyChanged.map(\.id) == [leo])
+            #expect(model.messages(in: id).filter { $0.kind == .keyChange }.map { $0.keyChange?.isPending } == [true])
+        }
+        #expect(model.messages(in: dm).last?.notDeliveredTo == ["Leo Park"])
+        model.acceptKeyChange(of: leo, change: ChatKeyChange(isPending: true), in: dm)
+        for id in [dm, group] {
+            #expect(model.summary(id)?.keyChanged.isEmpty == true)
+            #expect(model.messages(in: id).filter { $0.kind == .keyChange }.map { $0.keyChange?.isPending } == [false])
+            #expect(model.messages(in: id).allSatisfy { $0.notDeliveredTo.isEmpty })
+        }
+        #expect(model.messages(in: dm).contains { $0.text == "New phone! Same me." })
+    }
+
     @Test func rowIDsAreStableAndUnique() {
         let messages = (0..<50).map { Self.message($0, own: $0 % 2 == 0, at: TimeInterval($0) * 4000) }
         let timeline = ChatTimeline(messages: messages, isGroup: false, now: Self.noon, calendar: Self.calendar)

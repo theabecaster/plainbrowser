@@ -658,6 +658,10 @@ final class ConversationRowCell: UICollectionViewListCell {
         if summary.hasFailed {
             symbol = "exclamationmark.circle.fill"
             tint = MessagesDesign.failed
+        } else if !summary.keyChanged.isEmpty {
+            // A key change waits for the user's Accept, in the conversation: a mark, no words.
+            symbol = "person.badge.key.fill"
+            tint = Palette.accentOnPaper
         } else if summary.isWaitingToSend {
             symbol = "clock"
         } else if muted {
@@ -674,6 +678,7 @@ final class ConversationRowCell: UICollectionViewListCell {
         isAccessibilityElement = true
         accessibilityLabel = [
             summary.title, unread ? MessagesWording.unread : nil, preview.attributedText?.string ?? preview.text, time.text,
+            summary.keyChanged.isEmpty ? nil : MessagesWording.keyChangedMark(summary.keyChanged),
             muted ? MessagesWording.muted : nil,
         ].compactMap { $0 }.joined(separator: ", ")
         accessibilityTraits = .button
@@ -911,8 +916,10 @@ final class PinnedTile: UIControl {
         name.font = summary.isUnread ? MessagesDesign.font(.caption1, weight: .semibold) : .preferredFont(forTextStyle: .caption1)
         dot.isHidden = !summary.isUnread
         ringDot()
-        accessibilityLabel = [summary.title, summary.isUnread ? MessagesWording.unread : nil, summary.preview]
-            .compactMap { $0 }.joined(separator: ", ")
+        accessibilityLabel = [
+            summary.title, summary.isUnread ? MessagesWording.unread : nil,
+            summary.keyChanged.isEmpty ? nil : MessagesWording.keyChangedMark(summary.keyChanged), summary.preview,
+        ].compactMap { $0 }.joined(separator: ", ")
         largeContentTitle = summary.title
     }
 

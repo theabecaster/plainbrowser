@@ -25,14 +25,7 @@ then. Read this before every Messages release; remove an entry only when its fix
      push; reading on one device clears the other.
   5. Delete this entry.
 
-## 2. Accept a friend's new key from the chat
-
-A friend's key change can only be accepted by scanning or opening their code: there is no
-"Ana's identity changed. Accept" row in the conversation. The engine call is ready
-(`acceptCandidate`); the row is missing. No review package covered it (fix-trust report,
-2026-12-06).
-
-## 3. Smaller known limits
+## 2. Smaller known limits
 
 - **Email code wrong guesses:** five wrong guesses from anyone end the code the owner holds; they
   must ask for a new one. Closing it needs a per-start secret sent back by the app (fix-prod-server

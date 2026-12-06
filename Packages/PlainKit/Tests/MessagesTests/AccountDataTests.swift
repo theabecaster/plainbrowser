@@ -56,7 +56,7 @@ import Testing
     /// What a conversation shows, line by line: id, author, words, edits, reactions; with
     /// `delivery`, the own messages' Sent, Delivered or Read too.
     private func transcript(_ d: TestDevice, _ conversation: String, delivery: Bool = false) async -> [String] {
-        await d.engine.messages(conversationID: conversation, limit: 500).items.map { item in
+        await d.engine.messages(conversationID: conversation, limit: 500).items.filter { !$0.isKeyChangeRow }.map { item in
             let words = switch item.content {
             case .text(let t): t
             case .card(let c, let t): "card:\(c.url.absoluteString):\(t ?? "")"

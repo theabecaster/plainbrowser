@@ -644,7 +644,7 @@ func run() async throws {
 
     let converter = "SafariConverterLib \(ContentBlockerConverterVersion.library)"
     let manifest = Manifest(
-        formatVersion: 1,
+        formatVersion: manifestFormat,
         converter: converter,
         maxRulesPerList: options.maxRules,
         sources: fetched.map {
@@ -661,6 +661,11 @@ func run() async throws {
         .write(to: output.appendingPathComponent("NOTICE.txt"))
     print("Wrote \(lists.count) lists, \(lists.map(\.ruleCount).reduce(0, +)) rules, to \(output.path)")
 }
+
+/// manifest.json's format. 2 (2026-12-05): lists never block the page the user opened unless a
+/// rule says `$document`, which moved into the pages list. The app compiles lists under
+/// identifiers with this number and never lets a list of an older format stand in.
+let manifestFormat = 2
 
 /// The kind (manifest.json) of the list of block rules for pages only.
 let pagesKind = "pages"
@@ -728,7 +733,7 @@ func reprocess(_ options: Options) throws {
         print("\(list.name): \(old.map { "\($0.ruleCount)" } ?? "new") -> \(list.ruleCount) rules\(old?.sha256 == list.sha256 ? " (unchanged)" : "")")
     }
     let updated = Manifest(
-        formatVersion: manifest.formatVersion, converter: manifest.converter,
+        formatVersion: manifestFormat, converter: manifest.converter,
         maxRulesPerList: manifest.maxRulesPerList, sources: manifest.sources, lists: lists)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

@@ -171,6 +171,11 @@ Each entry: what was chosen, and why. Newest last.
   - **Stand-ins only while compiling (code review round 1).** Old compiled lists stand in while
     new ones compile, then go, after a failed compile too: that list is off until the next
     launch retries, rather than an old copy that may still block the page the user opened.
+    Manifest format 2 goes into every compiled identifier (`blocklist-01-f2-<hash>`), and a list
+    compiled from an older format never stands in at all (code review round 2): it could block
+    the page the user opened, and its kind is unknown (the old cookie list was `blocklist-06`).
+    It is removed once the new lists are in. So the first launch after this update blocks
+    nothing until `blocklist-01` compiles (about 0.7 s on the simulator); accepted by the lead.
   - **Applied without new downloads:** the cached sources were gone, and fetching would have
     changed every list, so `plain-blocklists --reprocess` ran both steps on the bundled lists
     (01 35,000 to 34,832 rules, 03–05 about 167 fewer each, the cookie list 06, now

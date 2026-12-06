@@ -22,6 +22,7 @@ public struct RuleListManifest: Codable, Sendable {
         /// manifest no longer names (a stand-in during an update): the pages list and the cookie
         /// lists have names of their own (`blocklist-pages`, `blocklist-cookies-01`, ...).
         /// Before 2026-12-05 the cookie list was numbered like the others and counts as blocking.
+        /// Only for identifiers of the current format (`isCurrentFormat`).
         public init(inferredFrom identifier: String) {
             if identifier.hasPrefix(RuleListManifest.namePrefix + "pages-") {
                 self = .pages
@@ -65,10 +66,11 @@ public struct RuleListManifest: Codable, Sendable {
             kind = try container.decodeIfPresent(Kind.self, forKey: .kind) ?? .blocking
         }
 
-        /// `<name>-<hash>`: the name plus the first 16 hex digits of the file's SHA-256. A changed
-        /// list gets a new identifier, so it compiles once; an unchanged one is looked up.
+        /// `<name>-f<format>-<hash>`: the name, the manifest format (`formatVersion`) and the first
+        /// 16 hex digits of the file's SHA-256. A changed list gets a new identifier, so it
+        /// compiles once; an unchanged one is looked up.
         public var identifier: String {
-            "\(name)-\(sha256.prefix(16))"
+            "\(name)-f\(RuleListManifest.formatVersion)-\(sha256.prefix(16))"
         }
     }
 
@@ -76,10 +78,43 @@ public struct RuleListManifest: Codable, Sendable {
     /// manifest does not name are old versions and get removed.
     public static let namePrefix = "blocklist-"
 
+    /// The manifest format this app reads, and the `f<format>` in every compiled identifier. 2
+    /// (2026-12-05): the lists never block the page the user opened unless a rule says
+    /// `$document`, and those rules are in the pages list. A list compiled from an older format
+    /// never stands in during an update (`isCurrentFormat`): it could block what the fix opened,
+    /// and its kind is unknown (the cookie list was `blocklist-06`).
+    public static let formatVersion = 2
+
+    /// Whether a compiled list's identifier is of the current format.
+    public static func isCurrentFormat(_ identifier: String) -> Bool {
+        let parts = identifier.split(separator: "-")
+        return parts.count >= 3 && parts[parts.count - 2] == "f\(formatVersion)"
+    }
+
     public let lists: [List]
 
     public init(lists: [List]) {
         self.lists = lists
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case formatVersion, lists
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let format = try container.decodeIfPresent(Int.self, forKey: .formatVersion) ?? 1
+        guard format == Self.formatVersion else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .formatVersion, in: container, debugDescription: "manifest format \(format), not \(Self.formatVersion)")
+        }
+        lists = try container.decode([List].self, forKey: .lists)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Self.formatVersion, forKey: .formatVersion)
+        try container.encode(lists, forKey: .lists)
     }
 
     /// The directory that holds the bundled lists, the manifest and NOTICE.txt.

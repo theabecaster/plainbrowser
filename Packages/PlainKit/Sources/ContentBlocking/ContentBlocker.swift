@@ -17,18 +17,20 @@ import WebKit
 /// Lifecycle:
 /// 1. Create one `ContentBlocker` at launch. `init` does no work.
 /// 2. After the first frame, call `prepare()`. It looks each bundled list up in the
-///    `WKContentRuleListStore` by `<name>-<hash>` and compiles only the ones that are missing
-///    (first launch, or after an app update that changed a list), then removes old versions.
-///    Disk reads and hashing run off the main thread; WebKit compiles on its own queue.
+///    `WKContentRuleListStore` by `<name>-f<format>-<hash>` and compiles only the ones that are
+///    missing (first launch, or after an app update that changed a list), then removes old
+///    versions. Disk reads and hashing run off the main thread; WebKit compiles on its own queue.
 ///    - **No gap on update:** while new lists compile, the previously compiled `blocklist-*`
-///      lists stay attached as stand-ins, each as the kind its name says
-///      (`RuleListManifest.Kind(inferredFrom:)`), so an old pages list leaves an Open Anyway site
-///      too. When the compiles end, the stand-ins are detached in one step. Swapping all at once,
-///      not list by list, matters because an update can move rules between lists. After every
-///      compile succeeded they are deleted from the store; if one failed, that list stays off
-///      until the next launch tries again (the stand-ins wait in the store for it), rather than
-///      an old copy staying on: an old list can carry rules a fix took out (2026-12-05, the
-///      page the user opened).
+///      lists of the same format (`RuleListManifest.formatVersion`) stay attached as stand-ins,
+///      each as the kind its name says (`RuleListManifest.Kind(inferredFrom:)`), so an old pages
+///      list leaves an Open Anyway site too. A list of an older format never stands in (it could
+///      block what a fix opened, and its kind is unknown); after a format change the first
+///      launch blocks nothing until the priority list compiles (about 0.7 s). When the compiles
+///      end, the stand-ins are detached in one step. Swapping all at once, not list by list,
+///      matters because an update can move rules between lists. After every compile succeeded,
+///      every old list is deleted from the store; if one failed, that list stays off until the
+///      next launch tries again (the old lists wait in the store for it), rather than an old copy
+///      staying on.
 ///    - **Most valuable first:** `FixedChoices.priorityBlocklist` compiles first, then
 ///      `FixedChoices.cosmeticBlocklist`, then the rest in manifest order. Each list is attached
 ///      as soon as it is ready.
@@ -191,7 +193,9 @@ public final class ContentBlocker {
         //    unblocked during an update.
         var standIns: [WKContentRuleList] = []
         if !missing.isEmpty {
-            for identifier in await staleIdentifiers(keeping: currentIdentifiers) {
+            // Only lists of the current format: an older one could block what a fix opened.
+            for identifier in await staleIdentifiers(keeping: currentIdentifiers)
+            where RuleListManifest.isCurrentFormat(identifier) {
                 if let old = try? await store.contentRuleList(forIdentifier: identifier) {
                     standIns.append(old)
                     listKinds[identifier] = RuleListManifest.Kind(inferredFrom: identifier)

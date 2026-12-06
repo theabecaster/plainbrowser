@@ -624,19 +624,26 @@ extension MessagesEngine {
                 }
                 if t.addHistory(lists), t != before { await saveTrust(t) }
                 if let key = trust[account]?.historicalDeviceKey(device) { return .key(key) }
-                // The server's chain names the device above what the pin took: the list's offer
-                // failed on the way (a page that did not come). Offer the head again; until the pin
-                // takes it, the record waits instead of being lost.
-                let head = trust[account]?.head.list.version ?? 0
-                if let newer = lists.last(where: { $0.list.version > head }),
-                   lists.contains(where: { $0.list.version > head && $0.list.device(device) != nil }) {
-                    await offerList(newer, of: account, source: .outOfBand(nowMs: nowMs))
-                    if let key = trust[account]?.historicalDeviceKey(device) { return .key(key) }
-                    return .later
+                // Lists above what the pin took (its own fetch of the missing versions failed on
+                // the way): the chain just fetched goes through the pin's rules here, whole.
+                if var pinned = trust[account] {
+                    let head = pinned.candidate?.head.list.version ?? pinned.head.list.version
+                    let newer = lists.filter { $0.list.version > head }
+                    if !newer.isEmpty {
+                        let held = pinned
+                        var outcome = pinned.offer(newer, source: .outOfBand(nowMs: nowMs))
+                        if case .refused(.fork) = outcome { outcome = pinned.offerServerChain(lists, source: .outOfBand(nowMs: nowMs)) }
+                        if pinned != held {
+                            await saveTrust(pinned)
+                            if case .changed = outcome { await publishAll() }
+                        }
+                        if let key = trust[account]?.historicalDeviceKey(device) { return .key(key) }
+                    }
                 }
             }
         }
-        guard let t = trust[account] else { return .never }
+        // No pin after this pass's fetch: the server refused it (an unknown outcome throws).
+        guard let t = trust[account] else { return .gone }
         // A new key or list that waits for the person's Accept: so do its records.
         return t.state == .changed ? .later : .never
     }
@@ -666,18 +673,36 @@ extension MessagesEngine {
                     arguments: [value.delivered, value.read, existing, StoredMessageState.unsent.rawValue, value.delivered, value.read]
                 )
                 changed = db.changesCount > 0
+                // A text edit: never over one of this device's own edits still on its way (its
+                // echo has not moved `last_effect_seq` yet).
                 try db.execute(
                     sql: """
-                        UPDATE message SET body = ?, card_url = ?, card_title = ?, card_caption = ?, card_author = ?, card_data = ?,
-                          edit_count = max(edit_count, ?), edited_at = ?, last_effect_seq = ?, snapshot_seq = max(snapshot_seq, ?)
-                        WHERE id = ? AND state != ? AND last_effect_seq < ?
+                        UPDATE message SET body = ?, edit_count = max(edit_count, ?), edited_at = ?, last_effect_seq = ?,
+                          snapshot_seq = max(snapshot_seq, ?)
+                        WHERE id = ? AND kind = ? AND state != ? AND last_effect_seq < ?
+                          AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.message_id = message.id AND o.kind = ?)
                         """,
                     arguments: [
-                        value.body, value.cardURL, value.cardTitle, value.cardCaption, value.cardAuthor, value.cardData, value.editCount,
-                        value.editedAt, value.lastEffectSeq, value.lastEffectSeq, existing, StoredMessageState.unsent.rawValue, value.lastEffectSeq,
+                        value.body, value.editCount, value.editedAt, value.lastEffectSeq, value.lastEffectSeq, existing,
+                        StoredMessageKind.text.rawValue, StoredMessageState.unsent.rawValue, value.lastEffectSeq, StoredOutboxKind.edit.rawValue,
                     ]
                 )
                 changed = db.changesCount > 0 || changed
+                // A card's details, filled once (the card edit rule): only into a card that has none.
+                if value.cardTitle != nil || value.cardCaption != nil || value.cardAuthor != nil {
+                    try db.execute(
+                        sql: """
+                            UPDATE message SET card_title = ?, card_caption = ?, card_author = ?, card_data = coalesce(?, card_data)
+                            WHERE id = ? AND kind = ? AND state != ? AND card_url IS ? AND card_title IS NULL AND card_caption IS NULL
+                              AND card_author IS NULL
+                            """,
+                        arguments: [
+                            value.cardTitle, value.cardCaption, value.cardAuthor, value.cardData, existing, StoredMessageKind.card.rawValue,
+                            StoredMessageState.unsent.rawValue, value.cardURL,
+                        ]
+                    )
+                    changed = db.changesCount > 0 || changed
+                }
                 if try db.int("SELECT 1 FROM message WHERE id = ? AND state != ?", [existing, StoredMessageState.unsent.rawValue]) != nil {
                     changed = try Self.mergeReactions(value.reactions, into: existing, nowMs: now, in: db) || changed
                 }

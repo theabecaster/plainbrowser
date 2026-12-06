@@ -265,7 +265,11 @@ Measured on the test Macs on 2026-12-06 (audit: build/ empty at every job start,
 - **Perf A/B:** builds in one slot, then measures holding both (never one idle while waiting for
   the other); the base build is cached per commit per host; it measures only the metrics the diff
   can move and nothing for a diff without app code. Of the last 60 merges into `dev`, 5 changed
-  no app code. Measured: RESULT_AB.
+  no app code. Measured end to end on macdesk (testLaunch, 2 rounds, `--force`): the build job
+  took 220 s (both Release builds, cold); the base cache entry is 246 MB, and the same key hits on
+  the next run; the rounds job then waited 40 min for both slots while holding neither (other
+  lanes' jobs, one of 1.5 h, kept one slot busy), refused with exit 3 and removed its folder.
+  A complete A/B under the new flow is still to be timed on a quieter host.
 - **Simulator template v2** (`scripts/lib/sim.zsh`): 30 Apple Intelligence, Siri, speech,
   Fitness, photo analysis and similar daemons disabled with `launchctl disable`, and the wallpaper
   (poster) extensions turned off with `pluginkit -e ignore`; both survive reboots and clones.

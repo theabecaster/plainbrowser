@@ -183,6 +183,26 @@ import Testing
         await c.ben.probe.stop()
     }
 
+    /// The same, with a server that will not show Ana's earlier lists: the new phone still never
+    /// trusts the key Ben did not verify (fail closed).
+    @Test func aNewPhoneHoldsWhenTheServerHidesTheChain() async throws {
+        let c = try await chat()
+        let anaAccount = try await account(c.ana)
+        try await verify(c.ben, c.ana, handle: "ana")
+        try await eventually("the mark reached the server") { await c.server.settings["ben"] != nil }
+        await c.ben.engine.setActive(false)
+        let ana2 = try await newKey(c.ana, server: c.server, ben: c.ben)
+        await c.server.refuse("/devices/history", times: 1000, status: 404, code: "not_found")
+
+        let ben2 = try await phone(of: c.ben, name: "ben", server: c.server)
+        _ = await ana2.send("new phone", in: c.conversation)
+        try await eventually("held on the new phone", seconds: 20) { await ben2.engine.pin(of: anaAccount)?.state == .changed }
+        try await eventually("the message waits") { await count(ben2, "SELECT count(*) FROM held_envelope") == 1 }
+        #expect(!(await ben2.texts(in: c.conversation).contains("new phone")))
+        await stop(ben2, ana2)
+        await c.ben.probe.stop()
+    }
+
     /// The account took Ana's earlier key without verifying it; her key changed since. Ben's new
     /// phone goes on with the new key, says so quietly, and the account records it.
     @Test func aNewPhoneGoesOnForAnUnverifiedFriend() async throws {

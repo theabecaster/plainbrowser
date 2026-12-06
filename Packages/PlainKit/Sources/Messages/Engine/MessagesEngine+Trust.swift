@@ -487,21 +487,22 @@ extension MessagesEngine {
         if local.dropLast().contains(where: { $0.list.accountKey == keyBytes }) {
             // This device took a later key by itself while someone on the account verified this
             // one (the mark had not reached it yet): the later key waits here too.
-            guard verified, var held = ContactTrust.held(at: keyBytes, chain: local, source: source) else { return }
-            if t.deleted { held.markDeleted() }
-            await saveTrust(held)
-            await publishAll()
+            guard verified else { return }
+            await holdVerified(ContactTrust.held(at: keyBytes, chain: local, source: source), else: t, source: source)
             return
         }
         // Not in this device's lists (a new phone, a reinstall): the server's chain shows where
         // the account's key stands against the one pinned here.
-        guard let full = await listHistory(account, after: 0), let here = full.firstIndex(where: { $0.listHash == t.head.listHash }) else { return }
+        guard let full = await listHistory(account, after: 0), let here = full.firstIndex(where: { $0.listHash == t.head.listHash }) else {
+            // No chain to compare with (refused, unreachable, or one without this pin): a
+            // verified friend's key is never taken on the server's silence. It waits for the
+            // person; anyone else's is looked at again with the next record.
+            if verified { await holdVerified(nil, else: t, source: source) } else { trustReconciled.remove(pair) }
+            return
+        }
         if full[..<here].contains(where: { $0.list.accountKey == keyBytes }) {
             if verified {
-                guard var held = ContactTrust.held(at: keyBytes, chain: Array(full[...here]), source: source) else { return }
-                if t.deleted { held.markDeleted() }
-                await saveTrust(held)
-                await publishAll()
+                await holdVerified(ContactTrust.held(at: keyBytes, chain: Array(full[...here]), source: source), else: t, source: source)
             } else {
                 // Changed since the account last took their key, and nobody verified it: it goes
                 // on, and the conversations say so quietly. On a new phone the conversation may
@@ -520,10 +521,23 @@ extension MessagesEngine {
         } else if verified {
             // The person verified a key that none of their lists holds: nothing from them is
             // trusted until the person accepts or checks again.
-            t.holdForReview(source: source)
-            await saveTrust(t)
-            await publishAll()
+            await holdVerified(nil, else: t, source: source)
         }
+    }
+
+    /// A verified friend's later key waits: from the last list of the verified key when `held`
+    /// could be built, else the whole pin as it stands. Never left trusted for want of a chain.
+    private func holdVerified(_ held: ContactTrust?, else pin: ContactTrust, source: ListSource) async {
+        var out: ContactTrust
+        if let held {
+            out = held
+        } else {
+            out = pin
+            out.holdForReview(source: source)
+        }
+        if pin.deleted { out.markDeleted() }
+        await saveTrust(out)
+        await publishAll()
     }
 
     /// The row's Accept (`MessagesBackend`): the plain Accept of protocol §6, unverified. A

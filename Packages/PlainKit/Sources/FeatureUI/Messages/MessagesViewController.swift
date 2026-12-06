@@ -250,7 +250,16 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     func conversation(_ conversation: ConversationViewController, checkCodeOf person: ChatPerson) { onCheckCode?(person) }
 
-    func conversationDidDeliverSend(_ conversation: ConversationViewController) { onSendDelivered?() }
+    func conversationDidDeliverSend(_ conversation: ConversationViewController) {
+        onSendDelivered?()
+        // The notifications' second chance: once per device, while iOS has never asked.
+        let ask = PassportNotificationsAsk.shared
+        guard ask.takeLine() else { return }
+        conversation.showNotificationsLine(
+            onTurnOn: { Task { await ask.turnOnFromLine() } },
+            onClose: { Signposts.signposter.emitEvent(Signposts.passportNotifications, "lineClose") }
+        )
+    }
 
     func conversationGoBack(_ conversation: ConversationViewController) {
         showList(animated: true)

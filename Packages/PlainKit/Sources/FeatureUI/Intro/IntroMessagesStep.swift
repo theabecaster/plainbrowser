@@ -55,7 +55,11 @@ struct MessagesPage: View {
                                     .hidden()
                                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pictureHeight = $0 }
                             }
-                        if showsPicture(in: proxy.size.height) {
+                        if model.messagesFlow?.stage == .notifications {
+                            // The Turn On card: what a friend's message will look like.
+                            NotificationPreviewBanner()
+                                .padding(.top, 32)
+                        } else if showsPicture(in: proxy.size.height) {
                             MessagesConversation()
                                 .padding(.top, 24)
                                 .entrance(3)
@@ -70,6 +74,7 @@ struct MessagesPage: View {
                     }
                     .frame(minHeight: proxy.size.height)
                     .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: model.messagesEngaged)
+                    .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: model.messagesFlow?.stage == .notifications)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
@@ -136,15 +141,18 @@ struct MessagesHeading: View {
     var compact = false
 
     private var isProfile: Bool { model.messagesFlow?.stage == .handle || model.messagesFlow?.stage == .name }
+    private var isNotifications: Bool { model.messagesFlow?.stage == .notifications }
 
     var body: some View {
         VStack(spacing: 0) {
-            DisplayText(lead: "", emphasis: isProfile ? "Your Profile" : "Messages", trail: "")
+            DisplayText(
+                lead: "", emphasis: isProfile ? "Your Profile" : isNotifications ? PassportNotificationsWords.title : "Messages", trail: ""
+            )
                 .contentTransition(.opacity)
                 .entrance(1)
             if !isProfile, !(compact && model.messagesEngaged) {
-                // The same words as the sign-in sheet's heading.
-                Text("Message friends who use Plain.")
+                // The same words as the sign-in sheet's heading (the Turn On card's own line).
+                Text(isNotifications ? PassportNotificationsWords.benefit : "Message friends who use Plain.")
                     .font(.title3)
                     .opacity(0.75)
                     .multilineTextAlignment(.center)

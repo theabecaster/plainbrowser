@@ -31,10 +31,14 @@ public struct PassportView: View {
                     Color.clear.paperSheet().sheetTitle("Passport", onDone: onDone)
                 case .stopped where coordinator.flow.isBanned:
                     PassportBannedView(coordinator: coordinator, onDone: onDone)
+                case .notifications:
+                    PassportNotificationsPage(flow: coordinator.flow, onDone: onDone)
                 default:
                     PassportSignUpView(flow: coordinator.flow, onDone: onDone)
                 }
             }
+            // The print hands over to the Turn On card, and the card to the Passport, in a crossfade.
+            .animation(Motion.reveal, value: coordinator.flow.stage == .notifications)
             .navigationDestination(for: PassportCoordinator.Route.self) { route in
                 switch route {
                 case .addFriend: AddFriendView(coordinator: coordinator)
@@ -227,13 +231,13 @@ struct PassportHomeView: View {
                         .accessibilityIdentifier("passportEntry." + entry.id)
                     }
                     // Only when notifications can't arrive as asked: the row is the way back. Not
-                    // asked yet, it asks.
+                    // asked yet, it asks; after a no, Plain's notification settings.
                     if let value = notificationsValue {
                         Button {
                             if coordinator.notifications == .notAsked {
                                 Task { await coordinator.turnOnNotifications() }
                             } else {
-                                coordinator.openSettings()
+                                PassportNotifications.openSettings()
                             }
                         } label: {
                             LabeledContent { Text(value) } label: { row("Notifications", "bell") }

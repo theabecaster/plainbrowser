@@ -158,6 +158,13 @@ public struct MessagesPrivacyRows: View {
 extension MessagesPrivacyModel {
     /// The system's notification answer for Plain, in the row's terms.
     public static func systemNotifications() async -> Notifications {
+        switch PassportNotifications.debugState {
+        case .notAsked?: return .notAsked
+        case .on?: return .on
+        case .quiet?: return .quiet
+        case .off?: return .off
+        case nil: break
+        }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         switch settings.authorizationStatus {
         case .notDetermined: return .notAsked

@@ -32,8 +32,8 @@ public enum MessagesEntry {
     /// The requests screen, from the list's requests row.
     public static var showRequests: ((UIViewController) -> Void)?
 
-    /// The user's first send that left, with its conversation on screen: the Passport's one
-    /// notification ask (`PassportNotifications.askAfterFirstSend()`). Called once per launch.
+    /// The user's first send that left, with its conversation on screen. Called once per launch.
+    /// (The notifications' second chance is the conversation's own line, `PassportNotificationsAsk`.)
     public static var afterFirstSend: (() -> Void)?
     static var hasToldFirstSend = false
 
@@ -797,8 +797,7 @@ extension BrowserViewController {
 
     /// The Passport and Site Comments meet Messages here, once per window, when the app gave a
     /// service: the Passport behind the chip while signed out, its friends and requests screens
-    /// behind the list's rows, its one notification ask after the first send, a conversation it
-    /// opens, and Site Comments' Send in Messages. A hook the app already set is left alone.
+    /// behind the list's rows, a conversation it opens, and Site Comments' Send in Messages. A hook the app already set is left alone.
     private func connectPassport() {
         guard MessagesEntry.designScenario == nil, let service = MessagesEntry.service else { return }
         if !PassportHost.shared.isInstalled { installPassport(messages: service) }
@@ -807,9 +806,6 @@ extension BrowserViewController {
         // Each row opens the screen it names, not the Passport's home (review M27).
         if MessagesEntry.addFriend == nil { MessagesEntry.addFriend = { _ in _ = PassportHost.shared.present(route: .addFriend) } }
         if MessagesEntry.showRequests == nil { MessagesEntry.showRequests = { _ in _ = PassportHost.shared.present(route: .requests) } }
-        if MessagesEntry.afterFirstSend == nil {
-            MessagesEntry.afterFirstSend = { Task { await PassportNotifications.askAfterFirstSend() } }
-        }
         if PassportHost.shared.onOpenConversation == nil {
             PassportHost.shared.onOpenConversation = { [weak self] id in self?.openMessages(conversationID: id) }
         }

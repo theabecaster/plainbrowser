@@ -74,6 +74,9 @@ struct PassportSignInForm: View {
                         .padding(.vertical, Spacing.m)
                         .transition(arrival)
                 }
+            case .notifications:
+                // Its banner and words are the step's picture and heading.
+                PassportNotificationsButtons(flow: flow, place: place).transition(arrival)
             case .home:
                 if case .intro(_, let finished) = place {
                     Button(action: finished) { PassportButtonLabel(title: "Continue") }
@@ -90,7 +93,7 @@ struct PassportSignInForm: View {
             case .loading, .offer, .email:
                 start
             }
-            if case .intro(let notNow, _) = place, flow.stage != .print {
+            if case .intro(let notNow, _) = place, flow.stage != .print, flow.stage != .notifications {
                 Button(action: notNow) {
                     Text("Not Now")
                         .font(.body.weight(.semibold))
@@ -104,6 +107,7 @@ struct PassportSignInForm: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .animation(reveal, value: phase)
         .animation(reveal, value: flow.stage == .print)
+        .animation(reveal, value: flow.stage == .notifications)
         .onChange(of: phase, initial: true) { _, phase in focusFor(phase) }
         .onChange(of: focus) { _, field in fieldFocused(field) }
         .onChange(of: flow.emailStep) { _, step in

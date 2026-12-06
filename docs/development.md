@@ -7,14 +7,17 @@ Xcode 27.2+, XcodeGen (`brew install xcodegen`) and `jq`. Every script runs from
 | Command | What it does |
 |---|---|
 | `scripts/build.sh` | `xcodegen generate`, then a Debug simulator build of the app and UI tests (no simulator needed), for this Mac's architecture only (arm64). Log: `build/build.log`. |
-| `scripts/test.sh` | `swift test` for PlainKit on macOS, then the Smoke test plan on the `plain-duo` (iPhone Duo) and `plain-17` (iPhone 17) simulators. It makes them when missing (clones of the Mac's simulator templates, see "Simulators") and deletes them afterwards; `KEEP_SIMS=1` keeps them. `PLAIN_SIM_PREFIX=plain-x` renames them (`plain-x-duo`, `plain-x-17`) so parallel runs don't share simulators. |
-| `scripts/perf-gate.sh` | The perf tests (Perf test plan, Release). Simulator by default; `--device` for the phone. Appends a row to `docs/perf-log.md`. See below. |
+| `scripts/check.sh [--merge\|--all] [--dry-run] [--wide] [--host <name>]` | The way to test a change: picks the tests it needs and runs them on a test Mac through the job queue. Tier 1 by default, `--merge` before `dev`, `--all` nightly and before TestFlight. See `docs/testing.md`. |
+| `scripts/test.sh` | What `check.sh` runs on the test Mac: `swift test`, PlainKit's tests on an iOS simulator (`--package-ios`), and a test plan (`--plan`, `--only`) on `plain-duo`, `plain-17` or `plain-ipad` (`--devices`). Failed tests run once more; a pass then is reported FLAKY. With no options: all of `swift test`, then the Smoke plan on the Duo and iPhone 17. Simulators are clones of the Mac's templates (see "Simulators"), deleted afterwards; `KEEP_SIMS=1` keeps them; `PLAIN_SIM_PREFIX=plain-x` renames them. |
+| `scripts/perf-ab.sh <base> [<candidate>]` | The perf gate before `dev` while the Duo is away: both builds measured in turns on one simulator of a test Mac. See "Perf A/B". |
+| `scripts/perf-gate.sh` | The perf tests (Perf test plan, Release). `--device` for the phone: the device gate, once in the device pass. The simulator mode (the default) is trend only since 2026-12-04. Appends a row to `docs/perf-log.md`. See below. |
 | `scripts/install-duo.sh [--no-launch] [build]` | Release build for the device as "Plain Dev" (`dev.abrahamgonzalez.plainbrowser.dev`), installed beside the TestFlight app, never over it, then launch. `perf-gate.sh --device` uses the same id. Best effort: an install that fails (phone locked or unreachable) prints a note and exits 0; launch is skipped on a locked phone. `--no-launch` installs only. |
 | `scripts/matrix.sh [--quick\|--full] [--rows <ids>] [--out <dir>] [--host <name>\|--local] [-only-testing:<test>]` | The device matrix (`docs/device-matrix.md`): the capture tests, and the UI tests you name, on one `plain-matrix-<row>` simulator per screen class and setting, one at a time; a contact sheet per screen in `<out>/sheets/`. Runs on the test Mac (`PLAIN_TEST_HOST`) when one is set; see "Test Macs". |
 | `scripts/ci.sh [--tests '<test> ...'] [--matrix quick\|full] [--rows <ids>] [--no-smoke] [--no-unit]` | The same checks on GitHub's free hosted runners instead of a test Mac: `swift test`, the Smoke plan sharded over several runners on the Duo and iPhone 17 simulators, and, when asked, matrix rows (one runner each; sheets made here in `build/ci-matrix`). Pushes HEAD's tree as one parentless commit to `ci/<lane>`, waits, then deletes the branch and the run. See "GitHub Actions". |
 | `scripts/shot.sh <name>` | Screenshots every active display of the device into `build/shots/<name>-<display>.png`. |
 
-Package tests alone: `cd Packages/PlainKit && swift test`.
+Package tests: `scripts/check.sh` picks and runs them. A bare `swift test` runs on macOS only and
+misses the tests behind `#if canImport(UIKit)` (see below).
 
 PlainSQLite's concurrency stress suite scales with `PLAIN_STRESS_SCALE` (default 1), and runs under
 the sanitizers: `PLAIN_STRESS_SCALE=20 swift test --filter FuzzStressTests`,
@@ -30,12 +33,13 @@ The system hooks are isolated too: an isolated run's App Group is a folder of it
 Handoff or updates the App Shortcuts' parameters (`SystemSync.live` gives it stand-ins, and
 `CoreSpotlightIndex`, `WidgetCenterReloader` and Handoff check `TestIsolation.isActive` again).
 The hosted unit tests (`PlainTests`) get `-PlainInMemoryStore` for their host app from
-`Smoke.xctestplan`, and stop if the host is not isolated. `SystemCaptureTests` runs on simulators
+`Smoke.xctestplan` and `Check.xctestplan`, and stop if the host is not isolated. `SystemCaptureTests` runs on simulators
 only: it adds widgets to the Home Screen.
 `scripts/test.sh` and `scripts/perf-gate.sh` run `scripts/lib/check-isolation.zsh` first and stop when any test could launch Plain another way, or when app code reaches owner state (standard defaults, general pasteboard, default website data, icon, Documents, scene state, Photos, Spotlight, widgets, App Group container and defaults, Handoff, App Shortcuts and donations) outside the files that route it through `TestIsolation`, or when a plan runs `PlainTests` without isolating the host.
 
 WebKit tests (`WebEngineTests`, `ContentBlockingTests`) need an iOS simulator; on macOS only their
-pure parts run. Run them on one of your own `plain-*` simulators:
+pure parts run. `scripts/check.sh` runs them on an iPhone 17 simulator (`scripts/test.sh
+--package-ios`); by hand, on one of your own `plain-*` simulators:
 
 ```sh
 cd Packages/PlainKit
@@ -47,8 +51,10 @@ lines.
 
 ## Test Macs
 
-Simulator builds and tests can run on a test Mac instead of this one, so the owner can keep working
-here. Set `PLAIN_TEST_HOST` to its ssh host name in `scripts/local.env` (gitignored; never commit a
+Every build and test job runs on a test Mac (m6desk or macdesk), never on this one, so the owner
+can keep working here. Every job goes through the shared queue, `~/.claude/scripts/plain-remote.zsh
+<host> <lane> '<command>'`: two job slots per test Mac, one job per lane at a time, build and tests
+batched into one job. `scripts/check.sh` uses it for you. Set `PLAIN_TEST_HOST` to its ssh host name in `scripts/local.env` (gitignored; never commit a
 machine name) or the environment. `scripts/matrix.sh` then runs there and brings the results back:
 
 ```sh
@@ -95,8 +101,10 @@ the iOS 27.2 and iPhone Duo runtimes, 3-core M1, 7 GB). They are free for a publ
 never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and the numbers:
 `docs/research/build-test-speed.md`.
 
-- It runs only on a push to a `ci/**` branch, never on pull requests, so a fork can't start it,
-  and it has no secrets: nothing there signs, uploads or reaches the device.
+- It runs on a push to `dev` (tier 2: `swift test`, the package tests on iOS, the Check plan),
+  nightly on `dev` (tier 3; GitHub starts schedules only from `main`), and on a push to a `ci/**`
+  branch. See `docs/testing.md`, "CI". Never on pull requests, so a fork can't start it, and it
+  has no secrets: nothing there signs, uploads or reaches the device.
 - `scripts/ci.sh` is the way in. It pushes one commit with no parents (HEAD's tree, plus
   `.github/ci-request.json` with the options) by "Plain CI" to `ci/<lane>`, so no history and no
   author email goes up; uncommitted changes are not included. It waits for the run, prints each
@@ -105,9 +113,11 @@ never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and 
   made here), and deletes the branch and the run (`--keep` keeps them).
 - The default run: `swift test`, then the Smoke plan on the Duo and the iPhone 17, three runners
   each (`scripts/lib/smoke-shards.zsh` splits it by test class and checks that every class is in
-  exactly one shard). Same tests and time limits as `scripts/test.sh`. `--tests` runs only the
+  exactly one shard). The same tests as `scripts/test.sh` with no options, with the runners' own
+  time limits (300 s a test, 600 s at most, against 120 s and 300 s on a test Mac: the 3-core
+  runners are about twice as slow). `--tests` runs only the
   tests you name; `--matrix quick|full` (with `--rows`, `--matrix-tests`) adds matrix rows.
-- A hosted pass counts (nothing is retried; the limits are `test.sh`'s). A hosted failure does
+- A hosted pass counts (nothing is retried). A hosted failure does
   not yet: the 3-core runners fail about 20 Smoke tests a run on timeouts and launches that pass
   on a test Mac. Rerun the listed ones there (`-only-testing:`) before calling them failures.
 - Logs and artifacts are public while the run exists. Print and upload only what the repository
@@ -166,7 +176,7 @@ Xcode Cloud's managed signing uses the registered IDs.
 
 Simulator builds sign without a team, and the group works there too. Tests:
 
-- `PlainTests` (hosted in the app, in the Smoke plan): performs every App Intent and checks the
+- `PlainTests` (hosted in the app, in the Check and Smoke plans): performs every App Intent and checks the
   command it sends.
 - `PlainUITests/SystemTests` (Smoke): the `plainbrowser:` links end to end, with the scheme of the
   app under test (`PlainLinkScheme` in `PlainUITests/Info.plist`), so a Plain Dev run never sends a
@@ -315,9 +325,10 @@ for it. `scripts/duo-fold.sh <simulator name> Open` presses Device Hub's buttons
 (`Closed`, `"Partially Open"`, `Open`, `"Rotate Right"`; it needs Accessibility access for the
 terminal). Screenshots per screen: `xcrun simctl io <udid> enumerate`, then
 `screenshot --display=<id>` (the inner screen is the 2007x2853 one). The Duo layout UI tests
-(`DuoTests`) skip unless the simulator is unfolded, so run them after `duo-fold.sh ... Open`.
-Their iPad counterpart, `IPadSplitTests`, skips on iPhone and rotates the iPad itself: run it on
-an iPad Pro 13" and an iPad mini (a split in landscape and in portrait).
+(`DuoTests`) skip unless the window is wide; they run in the Wide plan on an iPad simulator
+(`docs/testing.md`), and on the Duo after `duo-fold.sh ... Open`. Their iPad counterpart,
+`IPadSplitTests`, skips on iPhone and rotates the iPad itself: the Wide plan runs it on an iPad
+Pro 13"; run it by hand on an iPad mini too (a split in landscape and in portrait).
 The launch splash: an isolated run plays it only with `-PlainSplash` (any build; the perf launch
 tests pass it). Debug builds also take `-PlainSplashIcon Dawn|Night|Coral|Paper` (that icon's
 world, without changing the Home Screen icon), `-PlainSplashSlow <factor>` (the dive that many

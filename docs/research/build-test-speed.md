@@ -5,6 +5,9 @@ each). Jobs queued for an hour or more. Goal: a much faster loop without checkin
 budgets, `scripts/perf-gate.sh`, release builds and the shipped app are unchanged by everything
 below. Each number says which Mac it came from.
 
+The test counts below date from 2026-11-28, when the UI suite had 197 test functions (550 on
+2026-12-06). Today's test rules and tiers are in `docs/testing.md`.
+
 ## Recommendation
 
 Ranked by slot-minutes saved per lane (a typical lane uses about 220 slot-minutes; see 1.3).

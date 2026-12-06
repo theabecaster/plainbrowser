@@ -43,6 +43,7 @@ type Env struct {
 
 // Usage is the command list.
 const Usage = `plain-server [serve]
+plain-server check-config
 plain-server status [--database <url>]
 plain-server reports list|show <id> [--database <url>]
 plain-server reports close <id> --outcome no_action|banned [--note <text>]

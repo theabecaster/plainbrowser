@@ -511,6 +511,8 @@ data and nothing about reports.
 | `apns_off` | Prod runs with no push provider. Config refuses to start prod without the key, so this is the second line | `PLAIN_APNS_*` |
 | `storage` | The attachment bytes the bucket holds reach 90 % of `PLAIN_STORAGE_BUDGET_BYTES` (default 50 GiB). Past 100 %, reserve answers `429 quota` | Raise the budget, or find the heavy sender |
 | `accounts_cap` | Accounts with a handle reach 90 % of `max_accounts` | Raise `max_accounts`, or turn the invite gate on |
+| `history_reads` | Today's history downloads reach 80 % of `PLAIN_HISTORY_READ_TOTAL_BYTES` (default 4 GiB). Past 100 %, history reads answer `429 quota` until the UTC day ends; new phones get their history the next day (review N17) | Look for one account reading over and over in the log; raise the budget if the egress bill allows |
+| `history_space` | The stored history logs reach 90 % of the server's 8 GiB cap. Past it, history uploads answer `507 history_full`; messages still send | Raise the cap in code with the disk; find the heavy account |
 | `email_budget` | Today's sign-in emails reach 80 % of `PLAIN_MAIL_DAILY_BUDGET` (default 90). Past 100 %, email sign-in answers `email_unavailable` until the UTC day ends | Look for abuse in the log; raise the budget and the Resend plan together |
 | `archive` | `pg_stat_archiver.last_failed_time` is later than `last_archived_time`, for the last 60 evaluations | The Backups tab; restores are at risk |
 | `disk` | `pg_database_size` is over 85 % of the setting `PLAIN_DB_VOLUME_BYTES` | Grow the volume; find the growth |
@@ -553,6 +555,10 @@ never undone: a binary older than the database's newest migration refuses to sta
 
 - **A bad deploy:** `/startz` never answers 200, Railway marks the deploy failed and the last
   good deployment keeps serving. Read the log, fix forward on the branch, push.
+- **A deploy that migrated, then failed to start:** the previous build keeps serving, but it
+  cannot start again on the newer schema. Never restart or redeploy it; fix forward at once
+  (review N1). Config errors (the `.p8` keys, the Apple ids, every required variable) stop the
+  start before the database is touched, so this needs a failure past `config.Load`.
 - **A bad build that started:** fix forward. Never use Railway's rollback past a deploy that
   added a migration: the older build cannot start on the newer schema. (Its `/startz` stays
   503, so Railway refuses it and keeps the current one serving; nothing breaks, but nothing is

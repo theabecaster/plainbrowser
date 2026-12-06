@@ -148,6 +148,30 @@ public enum Opening {
         }
     }
 
+    /// Step 4: the sealed header names this device and its prekey, the body is the one it
+    /// hashes, and it repeats the queue row's cleartext fields. Checked when the row comes, before
+    /// anything is stored to be checked later (a later check has no row to compare with).
+    public static func bindingsHold(_ p: EnvelopePlaintext, row: QueueRowFields?, own: OwnIdentity, prekeyID: ID16) -> Bool {
+        let h = p.header
+        guard h.recipientAccount == own.account, h.recipientDevice == own.device, h.prekeyID == prekeyID,
+              Crypto.sha256(p.body) == h.bodyHash
+        else { return false }
+        if let row {
+            guard h.conversationID == row.conversationID, h.senderAccount == row.senderAccount,
+                  h.senderDevice == row.senderDevice, h.clientID == row.clientID, h.envelopeClass == row.envelopeClass
+            else { return false }
+            // A row may carry `normal` where the header says `ping` (the server's ping cap lowers,
+            // never raises); no other difference.
+            guard h.notify == row.notify || (h.notify == .ping && row.notify == .normal) else { return false }
+            // Read on its own, so an unsend with a wrong `target_seq` is `malformed` here even when
+            // another member of its body is invalid.
+            if let json = try? StrictJSON.parse(p.body), json.member("t") == .string("unsend") {
+                guard case .int(let targetSeq)? = json.member("target_seq"), row.retractSeq == targetSeq else { return false }
+            }
+        }
+        return true
+    }
+
     /// `row` is the queue row on first processing. A re-check passes `row` nil and `heldAt`, the
     /// row's stored place; both nil is an envelope that never came from the queue.
     public static func check(
@@ -159,26 +183,7 @@ public enum Opening {
         let parsed = try? Body.parse(p.body)
 
         // 4. Bindings.
-        guard h.recipientAccount == own.account, h.recipientDevice == own.device, h.prekeyID == prekeyID,
-              Crypto.sha256(p.body) == h.bodyHash
-        else { return .failed(.malformed) }
-        if let row {
-            guard h.conversationID == row.conversationID, h.senderAccount == row.senderAccount,
-                  h.senderDevice == row.senderDevice, h.clientID == row.clientID, h.envelopeClass == row.envelopeClass
-            else { return .failed(.malformed) }
-            // A row may carry `normal` where the header says `ping` (the server's ping cap lowers,
-            // never raises); no other difference.
-            guard h.notify == row.notify || (h.notify == .ping && row.notify == .normal) else {
-                return .failed(.malformed)
-            }
-            // Read on its own, so an unsend with a wrong `target_seq` is `malformed` here even when
-            // another member of its body is invalid.
-            if let json = try? StrictJSON.parse(p.body), json.member("t") == .string("unsend") {
-                guard case .int(let targetSeq)? = json.member("target_seq"), row.retractSeq == targetSeq else {
-                    return .failed(.malformed)
-                }
-            }
-        }
+        guard bindingsHold(p, row: row, own: own, prekeyID: prekeyID) else { return .failed(.malformed) }
 
         // 5. Sender device. 6. Signature.
         switch context.senderDevice(account: h.senderAccount, device: h.senderDevice, queue: place?.q) {

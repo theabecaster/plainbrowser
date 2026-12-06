@@ -263,6 +263,19 @@ struct TestAccount {
         #expect(throws: TrustRecordError.malformed) { _ = try ContactTrust(record: try JSONSerialization.data(withJSONObject: unretired)) }
     }
 
+    /// A fork the server shows may give a device id another key; the stored candidate keeps it
+    /// until Accept (Codex round 2).
+    @Test func aForkCandidateWithAReusedDeviceIdIsStored() throws {
+        let ana = TestAccount(1)
+        var trust = try ContactTrust(firstContact: ana.head)
+        let other = try SignedDeviceList(
+            signing: try DeviceListBuilder.first(account: ana.id, accountKey: ana.key.publicKey, device: (ana.firstDevice, DeviceKey().publicKey), nowMs: 9),
+            with: ana.key
+        )
+        #expect({ trust.offerServerChain([other], source: .outOfBand(nowMs: now)) == .changed(.devicesChanged) }())
+        #expect(try ContactTrust(record: trust.record()) == trust)
+    }
+
     /// Minor: a removal first learned out of band, then from its `device_list` row, takes the
     /// row's place, and the stored pin keeps it.
     @Test func aRemovalLearnedTwiceSettlesAtItsRow() throws {

@@ -99,3 +99,10 @@ extension FixedChoices {
     /// band takes to become final (protocol §5). Past it the conversation can't be verified.
     public static let messagesHeldCommitMaxAge: TimeInterval = 30 * 86_400
 }
+
+extension FixedChoices {
+    /// Envelopes one conversation may hold behind a commit that waits for its actor's key. A busy
+    /// group writes a few hundred messages in the days an Accept may take; past this the server is
+    /// filling the device, and the rest show as messages that couldn't be opened.
+    public static let messagesHeldEnvelopesPerConversation = 1000
+}

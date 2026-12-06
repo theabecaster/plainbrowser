@@ -624,8 +624,8 @@ extension ContactTrust {
         // lists give it; a device the head holds is not removed; every earlier key of the
         // accepted chain is retired. (The rest, such as a removal's place, is this device's own
         // record; the database is not a party a pin defends against.)
-        let signedLists = history + chain + (candidate?.chain ?? [])
-        for list in signedLists {
+        // The candidate is checked on its own: a fork may give a device id another key.
+        for list in history + chain {
             for d in list.list.devices {
                 if let key = knownDevices[d.deviceID] ?? historyDevices[d.deviceID], key != d.deviceKey { throw TrustRecordError.malformed }
             }

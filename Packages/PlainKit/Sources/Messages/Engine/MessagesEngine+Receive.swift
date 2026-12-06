@@ -51,6 +51,8 @@ extension MessagesEngine {
                 await config.sleep(Self.reconnectDelay(failures: failures, random: config.random()))
                 continue
             }
+            // Work that waited on a fetch that failed is tried again with the connection.
+            if await hasAnyHeldCommits() { await resumeHeld(from: nil) }
             let cursor = await committedQueue()
             var request = api.request("GET", "/v1/events?after=\(cursor)", token: token)
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -397,6 +399,18 @@ extension MessagesEngine {
         return outcome
     }
 
+    /// A conversation that can't be verified (or is gone) applies nothing more: what waited
+    /// behind its commits goes.
+    nonisolated static func dropHeld(_ conversation: String, in db: Database) throws {
+        try db.execute(sql: "DELETE FROM held_commit WHERE conversation_server_id = ?", arguments: [conversation])
+        try db.execute(sql: "DELETE FROM held_envelope WHERE conversation_server_id = ? AND reason = 2", arguments: [conversation])
+    }
+
+    func hasAnyHeldCommits() async -> Bool {
+        guard let store else { return false }
+        return ((try? await store.read { db in try db.int("SELECT 1 FROM held_commit LIMIT 1") }) ?? nil) != nil
+    }
+
     private func hasHeldCommits(_ conversation: ID16) async -> Bool {
         guard let store else { return false }
         return ((try? await store.read { db in
@@ -426,7 +440,7 @@ extension MessagesEngine {
             // A server that keeps sending rows that cannot be applied fills nothing: past the
             // limit the conversation can't be verified, and what waited goes.
             if try db.int("SELECT count(*) FROM held_commit WHERE conversation_server_id = ?", [conversation]) ?? 0 >= Int64(limit) {
-                try db.execute(sql: "DELETE FROM held_commit WHERE conversation_server_id = ?", arguments: [conversation])
+                try Self.dropHeld(conversation, in: db)
                 try db.execute(
                     sql: "UPDATE conversation SET state = ? WHERE server_id = ?", arguments: [StoredConversationState.unverifiable.rawValue, conversation]
                 )
@@ -444,6 +458,7 @@ extension MessagesEngine {
             try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
             try self.commitQueue(row.q, in: db)
         }
+        // Read again from the store: its `seq` is taken, or it can't be verified now.
         chains[row.conversationID] = nil
         Self.log.info("commit row \(row.q) waits for its actor's key")
     }
@@ -483,6 +498,14 @@ extension MessagesEngine {
                 try self.commitQueue(row.q, in: db)
             }
             return conversation
+        }
+
+        // A conversation that can't be verified stays so: a later row never builds it again.
+        if try await store.read({ db in
+            try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND state = ?", [conversation.uuidString, StoredConversationState.unverifiable.rawValue])
+        }) != nil {
+            try await store.write { db in try self.commitQueue(row.q, in: db) }
+            return nil
         }
 
         // The first row of a conversation this device does not hold: bootstrap (rule 1). Every
@@ -602,6 +625,18 @@ extension MessagesEngine {
             // A commit of this conversation waits for its actor's key: whatever came after it
             // waits behind it at its own place, whatever version it names, and is checked once
             // the commit is applied (never against the chain as it stood before the commit).
+            // Its bindings to the row are checked now: the later check has no row.
+            guard Opening.bindingsHold(plaintext, row: row.fields, own: own, prekeyID: prekeyID) else {
+                try await recordFailure(row, result: 1, placeholder: false)
+                return nil
+            }
+            let held = (try? await store.read { db in
+                try db.int("SELECT count(*) FROM held_envelope WHERE conversation_server_id = ? AND reason = 2", [conversation.uuidString])
+            } ?? 0) ?? 0
+            guard held < Int64(FixedChoices.messagesHeldEnvelopesPerConversation) else {
+                try await recordFailure(row, result: 0, placeholder: row.envelopeClass == .message && sender != own.account)
+                return conversation
+            }
             try await holdEnvelope(row, plaintext, reason: 2)
             return nil
         }
@@ -673,7 +708,12 @@ extension MessagesEngine {
         let now = nowMs
         let bytes = SignedBlob.encode(plaintext.headerBytes, SignedBlob.encode(plaintext.body, plaintext.sig))
         try await store.write { db in
-            try db.execute(
+            // The same envelope again (a repeat at another place) waits once.
+            let repeated = try db.int(
+                "SELECT 1 FROM held_envelope WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
+                [row.senderAccount.uuidString, row.senderDevice.uuidString, row.clientID.bytes]
+            ) != nil
+            if !repeated { try db.execute(
                 sql: """
                     INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -682,7 +722,7 @@ extension MessagesEngine {
                     Int64(row.q), Int64(row.seq), row.conversationID.uuidString, row.senderAccount.uuidString, row.senderDevice.uuidString,
                     row.clientID.bytes, reason, bytes, Int64(now),
                 ]
-            )
+            ) }
             try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
             try self.commitQueue(row.q, in: db)
         }
@@ -783,15 +823,17 @@ extension MessagesEngine {
         // A commit that waited past the limit will not be applied: its conversation can't be
         // verified (and says so) rather than waiting without end.
         let oldest = nowMs - min(nowMs, UInt64(FixedChoices.messagesHeldCommitMaxAge * 1000))
-        _ = try? await store.write { db in
+        let stale = (try? await store.write { db in
             let stale = try String.fetchAll(db, sql: "SELECT DISTINCT conversation_server_id FROM held_commit WHERE received_at < ?", arguments: [Int64(oldest)])
             for conversation in stale {
-                try db.execute(sql: "DELETE FROM held_commit WHERE conversation_server_id = ?", arguments: [conversation])
+                try Self.dropHeld(conversation, in: db)
                 try db.execute(
                     sql: "UPDATE conversation SET state = ? WHERE server_id = ?", arguments: [StoredConversationState.unverifiable.rawValue, conversation]
                 )
             }
-        }
+            return stale
+        }) ?? []
+        for c in stale.compactMap(ID16.init(uuidString:)) { chains[c] = nil }
         let rows = (try? await store.read { db in
             try Row.fetchAll(
                 db, sql: "SELECT id, queue_number, seq, conversation_server_id, change FROM held_commit ORDER BY conversation_server_id, queue_number"
@@ -808,7 +850,7 @@ extension MessagesEngine {
                         "SELECT 1 FROM conversation WHERE server_id = ? AND state NOT IN (?, ?)",
                         [held.conversation, StoredConversationState.unverifiable.rawValue, StoredConversationState.deleted.rawValue]
                     ) == nil else { return }
-                    try db.execute(sql: "DELETE FROM held_commit WHERE conversation_server_id = ?", arguments: [held.conversation])
+                    try Self.dropHeld(held.conversation, in: db)
                 }
                 continue
             }
@@ -836,7 +878,7 @@ extension MessagesEngine {
                 if unverifiable {
                     // "Can't verify this group.": nothing more is applied; what waited goes.
                     try db.execute(sql: "UPDATE conversation SET state = ? WHERE id = ?", arguments: [StoredConversationState.unverifiable.rawValue, id])
-                    try db.execute(sql: "DELETE FROM held_commit WHERE conversation_server_id = ?", arguments: [held.conversation])
+                    try Self.dropHeld(held.conversation, in: db)
                 } else {
                     try self.saveChain(applied, in: db, nowMs: now, own: account)
                 }
@@ -900,10 +942,24 @@ extension MessagesEngine {
             } ?? nil) != nil
             let pin = await pin(of: account)
             // Bindings were checked when the row came; the re-check starts at step 5.
-            let outcome = Opening.check(
-                p, row: nil, heldAt: Opening.Place(q: held.q, seq: held.seq), own: own, prekeyID: h.prekeyID, nowMs: now,
-                context: Context(pin: pin, replayed: replayed, chain: chain, nowMs: now)
-            )
+            func check(_ chain: MembershipChain) -> OpenOutcome {
+                Opening.check(
+                    p, row: nil, heldAt: Opening.Place(q: held.q, seq: held.seq), own: own, prekeyID: h.prekeyID, nowMs: now,
+                    context: Context(pin: pin, replayed: replayed, chain: chain, nowMs: now)
+                )
+            }
+            var outcome = check(chain)
+            if outcome == .needCommits, var c = Optional(chain),
+               let missing = try? await fetchCommits(conversation, after: c.receiveState.version, through: h.membershipVersion) {
+                // Its commits expired from the queue (rule 4): fetched and checked, then it is.
+                await loadPins(missing.map(\.commit.commit.actorAccount))
+                if c.fillGap(missing, before: held.seq, actorKey: { [trust] a, d in trust[a]?.historicalDeviceKey(d) }) {
+                    chains[conversation] = c
+                    let moved = c, account = own.account
+                    _ = try? await store.write { db in try self.saveChain(moved, in: db, nowMs: now, own: account) }
+                    outcome = check(c)
+                }
+            }
             guard case .accepted(let opened) = outcome else {
                 if case .failed = outcome {
                     _ = try? await store.write { db in try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [held.id]) }

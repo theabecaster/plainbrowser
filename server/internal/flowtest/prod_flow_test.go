@@ -2,8 +2,11 @@ package flowtest_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -237,24 +240,91 @@ func TestEmailAbuseLimits(t *testing.T) {
 	}
 }
 
-// M21: the service's daily send budget. Past it, email sign-in answers
-// email_unavailable and sends nothing; "email_budget" shows at 80 %.
+// M21, N18: the service's daily send budget. New addresses may use it up
+// to the re-check reserve; "email_budget" shows at 80 % of that part.
+// Past it, a new address answers email_unavailable and nothing is sent,
+// while a sign-in to an existing account ("Sign in again") and a Delete
+// Account re-check still get their codes, up to the whole budget.
 func TestEmailSendBudget(t *testing.T) {
 	e := newEnv(t)
-	e.restart(func(c *config.Config) { c.MailDailyBudget = 5 })
+	e.restart(func(c *config.Config) { c.MailDailyBudget = 10 }) // 5 for new addresses, 5 kept for re-checks
 	e.limitsOn()
-	for i := 0; i < 4; i++ {
+	tok := e.emailSignIn("leo@example.com", 201)
+	e.setHandle(tok, "leo")
+	for i := 0; i < 3; i++ {
 		e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": string(rune('a'+i)) + "@example.com"}), 204, "")
 	}
 	e.app.Health.Evaluate(context.Background())
 	if !slices.Contains(e.app.Health.Codes(), "email_budget") {
-		t.Fatalf("no email_budget at 80 %%: %v", e.app.Health.Codes())
+		t.Fatalf("no email_budget at 80 %% of the new-address part: %v", e.app.Health.Codes())
 	}
-	e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "e@example.com"}), 204, "")
+	e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "d@example.com"}), 204, "")
 	sent := len(e.mail.Sent())
 	e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "f@example.com"}), 503, "email_unavailable")
 	if len(e.mail.Sent()) != sent || e.count(`SELECT count(*) FROM email_purpose_codes WHERE email = 'f@example.com'`) != 0 {
 		t.Fatal("a send past the budget went out or left a code")
+	}
+	// The reserve: Sign in again and the Delete Account re-check.
+	e.clock.Advance(31 * time.Second)
+	e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "leo@example.com"}), 204, "")
+	e.want(e.call("POST", "/v1/auth/email/start", tok, map[string]any{"purpose": "reauth"}), 204, "")
+	for i := 0; i < 3; i++ {
+		e.clock.Advance(31 * time.Second)
+		e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "leo@example.com"}), 204, "")
+	}
+	// The whole budget is used: re-checks stop too.
+	e.clock.Advance(31 * time.Second)
+	e.want(e.call("POST", "/v1/auth/email/start", tok, map[string]any{"purpose": "reauth"}), 503, "email_unavailable")
+	if n := len(e.mail.Sent()); n != 10 {
+		t.Fatalf("%d emails sent, want the budget of 10", n)
+	}
+}
+
+// N18: one source sends at most 5 codes an hour and 10 a day, to any
+// addresses, even all at once; a start refused by a limit or the wait
+// uses nothing up.
+func TestEmailSourceCap(t *testing.T) {
+	e := newEnv(t)
+	e.limitsOn()
+	const src = "198.51.100.20"
+	start := func(email string) resp {
+		return e.callFrom(src, "POST", "/v1/auth/email/start", "", map[string]any{"email": email})
+	}
+	var wg sync.WaitGroup
+	var passed atomic.Int32
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if start(fmt.Sprintf("p%d@example.com", i)).Status == 204 {
+				passed.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if passed.Load() != 5 {
+		t.Fatalf("%d starts passed at once, want the hour's 5", passed.Load())
+	}
+	sent := 5
+	for hour := 1; hour < 4; hour++ {
+		e.clock.Advance(time.Hour)
+		for i := 0; i < 5; i++ {
+			if start(fmt.Sprintf("h%d-%d@example.com", hour, i)).Status == 204 {
+				sent++
+			}
+		}
+	}
+	if sent != 10 {
+		t.Fatalf("one source sent %d codes in a day, want 10", sent)
+	}
+	if n := len(e.mail.Sent()); n != 10 {
+		t.Fatalf("%d emails went out", n)
+	}
+	// Another source is not held back, and the service's count holds only
+	// what was sent.
+	e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "z@example.com"}), 204, "")
+	if n := e.count(`SELECT n FROM rate_limits WHERE bucket = 'email_send_all'`); n != 11 {
+		t.Fatalf("the service's count is %d, want 11", n)
 	}
 }
 

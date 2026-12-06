@@ -9457,6 +9457,55 @@ user." Research: `docs/research/messages-key-change.md`.
   delivery's line, used for every left-out send); preview text in the list row (the owner asked
   for a symbol, not words); renaming Check Code (the brief's name).
 
+## Messages: key changes, hold only verified friends (2026-12-06, r2-trust-policy lane)
+
+- **Owner (2026-12-06):** "Hold only verified friends." A friend's new key (a new phone without
+  the account key, a reset, a reinstall) waits for the user only when someone on the account
+  verified that friend (scanned or matched their code). Everyone else's goes on by itself, as in
+  Signal and WhatsApp (`docs/research/messages-key-change.md`). Protocol §6 "Who waits".
+- **Verified friend:** as before ("Messages: the Accept row"): the card with Accept and Check
+  Code, held messages, "Not delivered to …", the DM composer's waiting line, the list's key mark.
+- **Unverified friend:** the new key is taken at once as an unverified Accept. Held and left-out
+  messages go. Each shared conversation gets one **quiet notice**, no card: a centered line with a
+  key, "Leo's key changed.", under it "Usually a new phone. Check their code if you want to be
+  sure.", and **Check Code** as a plain link (a 44 pt target). VoiceOver reads the two lines as one
+  with Check Code as its action. A device change on the same key reads "Leo's devices changed." /
+  "Usually a restored phone." with no Check Code (no code settles it).
+- **No list mark for the quiet notice (decided):** the list's key mark means "something here
+  waits for you". Nothing waits, and a mark that asks nothing would teach people to ignore the one
+  that does. Signal and WhatsApp show nothing in the list either. The composer stays "Message".
+- **Verified, where:** this device's pin (`verified`), or the account's settings record marking any
+  key of theirs verified. A mark for an earlier key still counts, so a phone that missed a step
+  never lets a later key through.
+- **Verifying later:** Check Code on the quiet notice opens the scanner; a match marks the friend
+  verified on the account, and their next change waits.
+- **Every device the same:** the choice goes in the settings record's `trust` entry. An automatic
+  one is written `{key, verified: false, auto: true}` and never replaces an entry someone verified
+  (`SettingsOp.trustAuto`). A key the record already names is taken with that choice on the other
+  devices (the quiet notice when it was automatic, "You accepted Leo's new key." when a person
+  accepted). A device that took a key while another verified the friend holds it again when it
+  reads the record. At start, a change held before this policy (or held while the record said
+  verified) is looked at again with the record.
+- **Accepted trade-off (owner):** a dishonest server can swap an unverified friend's key and this
+  device follows it without asking; the quiet notice is the only sign. Verified friends are
+  protected as before. Recorded in protocol §6.
+- **N13 (new phone, reinstall):** a first contact compares the key with the record. A verified
+  earlier key: the pin goes back to that key's last list and the new one waits (`changed`); an
+  unverified one: it goes on with the quiet notice (once a shared conversation is on the phone).
+  The server's chain from version 1 decides which key is earlier (`GET .../devices/history`).
+- **N14 (hostile server, 409 and gap):** commits fetched outside the queue that move a chain this
+  device holds are checked against the actor's current list only, never while the actor is
+  `changed`. Historic keys stay for bootstrap. A 409 whose commits fail that waits for the queue,
+  which judges each at its place, then sends again. A gap whose commit comes from a removed device
+  makes the group "Can't verify this group."; one whose actor is `changed` waits for the Accept.
+  Accepted limit: a phone offline past 30 days whose gap holds a commit from a device removed
+  since shows "Can't verify this group.".
+- **N12:** a held group change never ages out while any held change of its conversation waits on
+  a `changed` actor; the Accept restarts its 30 days.
+- **Security minors:** the notification extension removes rows by the unsend's signed
+  `target_seq`, not the push's plain `s`. A card picture is read no further than the sealed size
+  its card states (`MessagesTransport.data(for:limit:)`: the length header, then the byte past it).
+
 ## Messages: when Plain asks for notifications (2026-12-06, notif-permission lane)
 
 - **Owner (2026-12-06):** "the notifications permission is kind of hidden." Research:

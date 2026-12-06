@@ -325,10 +325,7 @@ import Testing
         try await eventually("can't be verified") {
             await count(ben, "SELECT state FROM conversation WHERE server_id = '\(g.group.uuidString)'") == StoredConversationState.unverifiable.rawValue
         }
-        let kept = await ben.engine.store.flatMap { store in
-            try? await store.read { db in try db.int("SELECT max(membership_version) FROM conversation WHERE server_id = ?", [g.group.uuidString]) }
-        }
-        #expect(kept == 1)
+        #expect(await count(ben, "SELECT membership_version FROM conversation WHERE server_id = '\(g.group.uuidString)'") == 1)
         await g.pair.stop()
     }
 

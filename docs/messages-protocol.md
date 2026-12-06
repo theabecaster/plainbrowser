@@ -160,6 +160,16 @@ device id ever removed from that contact's lists its `removed_at_q` (below).
 - **First contact:** fetch the list; check the layout; verify `sig` with the list's own
   `account_key`; pin it as `tofu`. Scanning the Passport code pins as `verified` when the code's
   key fingerprint (§13) matches; a mismatch refuses the add and shows the identity-changed state.
+  **[app]** (review N13, 2026-12-06) A first contact (a new phone, a reinstall) then compares the
+  key with the account's settings record (§9B `trust`). The same key: nothing more (a `verified`
+  mark is applied). Another key that the contact's chain (fetched from version 1) shows **before**
+  the pinned one: when someone on the account verified it, the pin goes back to the last list that
+  key signed and the rest waits as the candidate, `changed`, exactly as if it had just arrived
+  (§6); when nobody verified it, the new key goes on, the conversations get the quiet notice, and
+  the record takes the new key (`auto`). A key **after** the pinned one: the list is fetched and
+  §6's record rule takes it. A verified key no list holds: the whole pin waits as `changed`. The
+  same comparison runs whenever the record is applied, so a device that took a key before the
+  verified mark reached it holds it again.
 - **A newer list** (from a `device_list` row, a 409 from the server, or a fetch) is accepted only
   if it extends the accepted list's chain: every version from the accepted one up to it is present
   (the device fetches missing ones, `messages-api.md` §4), and each has `prev_hash` = the previous
@@ -200,8 +210,12 @@ Removal takes effect at a place in the queue, not at the moment a device hears o
   `q`. The server's ordering (above) puts every envelope `D` legitimately sent before its row.
 - `commit` rows follow the same rule at their own queue number.
 - Envelopes that do not come from the queue (the NSE's pushed envelope, a `resend`) verify only
-  against the current accepted list. Commits fetched outside the queue (bootstrap, a 409) verify
-  against any list in the actor's chain (§10).
+  against the current accepted list. Commits fetched for a **bootstrap** verify against any list
+  in the actor's chain (§10 rule 1): they are the conversation's past. Commits fetched outside the
+  queue that move a chain the device already holds (a 409 `membership_stale`, a gap, §10 rule 4)
+  verify only against the actor's **current** accepted list, and never while the actor is
+  `changed` (review N14, 2026-12-06): with no place in the queue, a removal cannot be judged, so a
+  removed device (revoked, maybe stolen) never signs one.
 - Own account: the app pins its own account key at sign-up or device registration and applies the
   same rules to its own list (`self` envelopes are verified against it), with one difference: a
   server chain that verifies under its own account key but is behind or forked from its own chain
@@ -287,7 +301,7 @@ Replacing is an identity change; revoking a device is not.
 | New list | `version + 1`, without the device | `version + 1`, `prev_hash` = the last old list's `list_hash`, signed by the new key; one device with a **new** device id and device key, `added_in` = version. The replacing phone drops its old device id |
 | Server | Revokes that device | Needs a re-auth under 5 minutes old (auth spec); revokes every device of the old list, the replacing phone's old id included, and moves the calling session to the new device id in the same transaction; marks the old key retired; refuses every later list signed by a retired key |
 | Friends see | "Ana removed a device." | "Ana's identity changed." in every shared conversation |
-| Friends' devices | Accept automatically | State `changed`: no sends to that account and incoming envelopes held, until the user taps Accept or Verify |
+| Friends' devices | Accept automatically | A friend nobody on the account verified: accepted automatically, with a quiet notice ("Leo's key changed." and Check Code). A verified friend: state `changed`, no sends to that account and incoming envelopes held, until the user taps Accept or Verify ("Who waits", below) |
 
 ### Asking first [app] (review B3, 2026-12-05)
 
@@ -316,6 +330,30 @@ one) never replaces the key by itself:
 5. **The other devices are told why.** Their sessions end with the reason `device_replaced`
    (auth §7.7); they show "Messages was set up on another device. Sign in again to use it here."
    instead of a bare sign-in screen.
+
+### Who waits [app] (owner, 2026-12-06: "hold only verified friends")
+
+Rules 1 to 3 below hold the change for Accept. Since 2026-12-06 they apply only to a friend
+someone on the account **verified** (scanned or matched their code: the pin's `verified` state, or
+`verified` on any key of theirs in the account's settings record, §9B `trust`). For every other
+friend, the device takes the candidate at once, as if the user had tapped Accept without a code
+(rule 3, unverified): what came from the new key shows, what was left out of goes (rule 2's
+resend), and every shared conversation gets one quiet notice row, "Leo's key changed." with
+"Usually a new phone. Check their code if you want to be sure." and **Check Code**. No Accept, no
+held composer, no list mark. The same holds for "devices changed" (§5 "Forks"), whose notice has
+no Check Code. A key the account already accepted on another device (the record names the
+candidate's key) is taken here with that choice, verified or not. The record keeps the choice:
+an automatic one is written as `{key, verified: false, auto: true}` and never replaces an entry
+someone verified; a device that took a key automatically while such an entry existed holds it again
+once it reads the record (§5 "First contact"). A friend verified later (Check Code matches) is
+`verified`, so their next change waits.
+
+**Accepted limit (owner, 2026-12-06).** For an unverified friend, a dishonest server (or anyone
+holding the server) can publish a list under a key of its own, chained to the friend's last list,
+and this device takes it without asking: messages then go to that key until the friend or the user
+notices. The quiet notice is the only signal, as in Signal and WhatsApp. A verified friend is
+protected as before: nothing reaches a new key until the user accepts it. The safety number and
+Check Code are the proof.
 
 Rules **[recipient, sender]**:
 
@@ -740,7 +778,7 @@ or that fails to open is no record (written anew); a newer version is left alone
 
 **JSON [app].** `read_receipts` (bool, default true), `pins` (conversation ids, at most
 `FixedChoices.messagesMaxPinned`), `unread_marks` (conversation ids), `cleared` (conversation id →
-`through_seq`), `trust` (account id → `{"key": base64url account key, "verified": bool}`), `gen` (the record's
+`through_seq`), `trust` (account id → `{"key": base64url account key, "verified": bool, "auto": bool}`; `auto`: taken by itself, §6 "Who waits"), `gen` (the record's
 own count of writes, sealed with it). Unknown members are kept and written back.
 
 **Writing [app].** A device keeps its changes as operations (Read Receipts, pin, unpin, mark,
@@ -758,7 +796,9 @@ record (with pending operations on top) is applied whole: pins and marks become 
 each `cleared` entry deletes up to its `seq` and marks the conversation deleted unless a newer
 message exists; a `trust` entry marks a `tofu` contact whose pinned key matches as `verified`, and
 accepts a pending key change (§6) whose candidate key matches. A fork on the same key (§5) is
-never accepted this way.
+never accepted this way. An entry for another key than the pinned one is compared with the
+contact's chain (§5 "First contact", review N13). An automatic entry (`auto`) never replaces one
+whose `verified` is true.
 
 **Read Receipts [app].** `read` receipts go out, and others' Read shows, only while the switch is On
 **and** the device has read the record once. Off deletes the `read` receipts still in the outbox.
@@ -858,7 +898,8 @@ The server applies a commit only if `pred_version` and `pred_hash` equal the con
 current version and hash, in the same transaction that takes the next `seq` (`messages-api.md`
 §5). Commits are kept for the conversation's life. Two admins racing: the
 first to take `seq` wins; the other gets 409 `membership_stale` with the commits it missed, and
-its client re-validates its intent against the new state and re-signs a new commit. The server
+its client re-validates its intent against the new state and re-signs a new commit. Commits a 409
+carries are checked against each actor's current list only (§5 "Verification over time"). The server
 queues each accepted commit as a `commit` row to every device of every account in `M` ∪ new list,
 so a removed member learns of its removal.
 
@@ -867,7 +908,12 @@ so a removed member learns of its removal.
 Every envelope names `membership_version`. The server refuses a bundle whose version is not the
 current one with 409 `membership_stale` and the missing commits; no row and no dedup record are
 written, so the sender re-validates the commits, reseals to the new members with the **same**
-`client_id`, and resends. A bundle and a commit on the same conversation serialize on the
+`client_id`, and resends. **[app]** (review N14) The commits move the send state only when every
+actor device is in its account's current accepted list and no actor is `changed`. Otherwise the
+device processes its queue, where each commit is judged at its own place (a device removed after
+it signed passes there; a revoked key the server shows only in the 409 never does; a pending
+identity change waits for its Accept), and sends again with the usual retry: it never reseals for
+a member such a commit adds. A bundle and a commit on the same conversation serialize on the
 conversation row, so every device sees a conversation's commits and envelopes in `seq` order.
 
 ### Recipient rules
@@ -901,7 +947,10 @@ Rules:
    number, and it is valid by the table. An actor device that fails that check after a list fetch
    (unknown, removed, or of an identity change not yet accepted) is never taken from another list:
    the row waits at its place, acknowledged, with every later row of its conversation behind it,
-   and is applied when the actor's list arrives or the user accepts. A row whose `pred_hash` differs, or a second commit at a version already applied with a
+   and is applied when the actor's list arrives or the user accepts. **[app]** A row that waits
+   past 30 days makes the conversation "Can't verify this group.", except while any waiting row's
+   actor is `changed`: that one waits for the user's choice however long it takes, and its 30 days
+   start again at the Accept (review N12, 2026-12-06). A row whose `pred_hash` differs, or a second commit at a version already applied with a
    different hash, is `membership_fork`: refused and logged; the conversation shows "Can't verify
    this group." and accepts nothing more. Recovery in v1 is leaving and making a new group. A
    `commit` row whose hash equals a commit already in the receive chain is skipped; one that
@@ -918,8 +967,14 @@ Rules:
    device's account rejoins after a removal (it got no commits while removed), a `commit` row can
    arrive whose `pred_version` is above the receive state. The device then fetches the missing
    commits with their `seq` (`GET .../commits?after=<receive version>&through=<pred_version>`),
-   validates them in order (actor devices by §5's chain rule, as in bootstrap), adds them to the
-   chain, and applies the row. The same recovery runs when an **envelope** names a version above
+   validates them in order, adds them to the chain, and applies the row. Unlike bootstrap, each
+   actor device must be in its account's **current** accepted list (review N14, 2026-12-06): the
+   chain is one this device already holds, and a commit with no place in the queue cannot show it
+   was signed before its device was removed. A removed (revoked) device's commit makes the
+   conversation "Can't verify this group."; an actor that is `changed` makes the row (or the
+   envelope that needs the commits) wait for the Accept. Accepted limit: a phone offline past the
+   queue's 30 days whose gap holds a commit from a device removed since then shows "Can't verify
+   this group." for that group. The same recovery runs when an **envelope** names a version above
    the receive state (its commit rows expired and none followed, as in a DM): the device fetches
    and validates commits through that version, with their `seq`, before checking the envelope. This is not a fork: a fork is only a commit whose `pred_hash`
    disagrees with a commit the device already holds at that version. Messages from the gap stay

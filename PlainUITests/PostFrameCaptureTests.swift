@@ -110,7 +110,8 @@ final class PostFrameCaptureTests: XCTestCase {
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
         XCTAssertTrue(conversation.waitForExistence(timeout: 30))
         pause(2)
-        let card = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
+        // The card's own button: the list under the conversation also names Ivy Tran.
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5), "the card is on screen")
         card.tap()
         pause(0.25)

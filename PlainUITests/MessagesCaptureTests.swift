@@ -50,7 +50,8 @@ final class MessagesCaptureTests: XCTestCase {
         pause(2)
         shot("conversation")
 
-        let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own").allElementsBoundByIndex.last
+        // The last own bubble on screen: on a short screen the newest is below the fold.
+        let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own").allElementsBoundByIndex.last { $0.isHittable }
         if let own, own.exists {
             // On the bubble itself, at the row's trailing end: the rest of the row is paper.
             own.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).press(forDuration: 1.0)
@@ -250,7 +251,8 @@ final class MessagesCaptureTests: XCTestCase {
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
         XCTAssertTrue(conversation.waitForExistence(timeout: 30))
         pause(2)
-        let card = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
+        // The card's own button: the list under the conversation also names Ivy Tran.
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5), "the card is on screen")
         card.tap()
         pause(1.5)

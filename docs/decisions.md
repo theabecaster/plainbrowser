@@ -9763,3 +9763,21 @@ apart. Design detail in `docs/messages-account-data.md` §4.4, wire in protocol 
   budget in the same file is the prod-promote lane's.
 - **Not changed:** `MessagesEngine+Receive.swift`'s commit path still reads only the first page of
   an actor's list history (package 6 owns group trust).
+
+## Messages: a pin that lands during a scan (2026-12-06, fix-trust-flake lane)
+
+- **`aChangeHeldForAnAcceptNeverAgesOut` failed about 1 run in 3 on a loaded test Mac:** `add`
+  threw `.notAllowed`. Ben's check of Ana's code ran before her DM's create commit reached his
+  stream, so it was a "not a contact" check. The stream then pinned Ana (`requirePins`, `tofu`)
+  before Add, and Add's first-contact path refused any pin that existed. Not from the r2-history /
+  r2-trust-policy merge; the window was there before.
+- **The same happens to a person:** Ana's message request lands while Ben's found card is up. Add
+  failed with "Couldn't check @ana's code." though nothing about her key had changed.
+- **Decided:** Add on a "not a contact" check goes on when a pin appeared since the check and holds
+  the very key that was checked (not `changed`): the pin becomes `verified` for a scan with a
+  code, as for a contact. A pin of another key, or a `changed` one, still ends the attempt, so the
+  seal is only ever for the scanned key (share-profile §5.2 step 6). The stored pin is read into
+  the cache first, so nothing awaits between that test and the save.
+- **Test:** `aPinThatLandsDuringTheScanKeepsTheAdd` puts the pin between check and Add on every
+  run, with the scanned key (Add goes on, verified on the account) and with another key (refused,
+  nothing verified).

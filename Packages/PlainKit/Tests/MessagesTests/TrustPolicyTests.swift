@@ -454,6 +454,42 @@ import Testing
         await pair.stop()
     }
 
+    /// A pin that lands between the check and Add (the friend's message request arrived while the
+    /// found card was up) keeps the Add when it holds the scanned key: the pin becomes verified.
+    /// A pin of another key still ends the attempt, and nothing is verified.
+    @Test func aPinThatLandsDuringTheScanKeepsTheAdd() async throws {
+        let server = FakeServer()
+        let ana = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+        let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+        let cat = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        try await cat.signUp(name: "cat", handle: "cat")
+        await ben.engine.setActive(true)
+        let anaAccount = try await account(ana)
+        let scan = try await ben.engine.check(handle: "ana", k: SafetyNumber.codeFingerprint(accountKey: try await key(ana)), scanned: true)
+        #expect(scan.state == .new && scan.verified)
+        // Ana's request lands before Ben taps Add: her pin is taken by itself.
+        try await ben.engine.refreshDevices(anaAccount)
+        #expect(await ben.engine.pin(of: anaAccount)?.state == .tofu)
+        _ = try await ben.engine.add(scan, n: nil)
+        #expect(await ben.engine.pin(of: anaAccount)?.state == .verified)
+        try await eventually("verified on the account") { await ben.engine.accountTrust(anaAccount)?.verified == true }
+
+        // Cat sets up again between the check and Add: the key that lands is not the scanned one.
+        let catAccount = try await account(cat)
+        let stale = try await ben.engine.check(handle: "cat", k: SafetyNumber.codeFingerprint(accountKey: try await key(cat)), scanned: true)
+        #expect(stale.state == .new)
+        await stop(cat)
+        let cat2 = try await Pair.replaceKey(of: "cat", on: server)
+        try await ben.engine.refreshDevices(catAccount)
+        await #expect(throws: MessagesError.notAllowed) { _ = try await ben.engine.add(stale, n: nil) }
+        let newKey = try await key(cat2)
+        #expect(await ben.engine.pin(of: catAccount)?.pinnedKey == newKey)
+        #expect(await ben.engine.pin(of: catAccount)?.state == .tofu)
+        await stop(ana, ben, cat2)
+    }
+
     // MARK: Minors
 
     /// A card picture is read no further than its stated size (round 2 security minor).

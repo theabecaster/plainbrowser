@@ -132,10 +132,26 @@ extension MessagesEngine {
         guard !blocked else { throw MessagesError.notAllowed }
         switch stagedCheck.state {
         case .new:
-            guard trust[account] == nil, let list = stagedCheck.list,
-                  let pin = try? ContactTrust(firstContact: list, codeFingerprint: stagedCheck.verified ? stagedCheck.k : nil)
-            else { throw MessagesError.notAllowed }
-            await saveTrust(pin)
+            guard let list = stagedCheck.list else { throw MessagesError.notAllowed }
+            // A stored pin comes into the cache first; from here to the save nothing awaits, so
+            // no other pin can land in between.
+            _ = await pin(of: account)
+            if var t = trust[account] {
+                // A pin arrived since the check (their message request landed, a list refresh):
+                // Add goes on only while it holds the very key that was checked, as for a contact.
+                guard t.state != .changed, t.pinnedKey == list.list.accountKey else {
+                    staged[check.token] = nil
+                    throw MessagesError.notAllowed
+                }
+                if stagedCheck.verified, t.state == .tofu {
+                    t.markVerified()
+                    await saveTrust(t)
+                }
+            } else {
+                guard let pin = try? ContactTrust(firstContact: list, codeFingerprint: stagedCheck.verified ? stagedCheck.k : nil)
+                else { throw MessagesError.notAllowed }
+                await saveTrust(pin)
+            }
         case .contact:
             // The seal is for the key that was scanned: a key or list that changed since the check
             // ends the attempt, and the screen checks again.

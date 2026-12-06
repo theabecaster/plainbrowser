@@ -211,7 +211,11 @@ public final class PassportHomeModel {
 
     private func answer(_ request: FriendRequest, _ action: RequestAction) async -> Bool {
         guard requestWork[request.id] == nil else { return false }
-        Signposts.signposter.emitEvent(Signposts.passportRequest, action == .accept ? "accept" : "delete")
+        if action == .accept {
+            Signposts.signposter.emitEvent(Signposts.passportRequest, "accept")
+        } else {
+            Signposts.signposter.emitEvent(Signposts.passportRequest, "delete")
+        }
         requestWork[request.id] = action
         requestFailures[request.id] = nil
         defer { requestWork[request.id] = nil }

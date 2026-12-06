@@ -53,8 +53,8 @@ B3 feeds B4: every forced key replacement sets up B4 for every friend.
 
 | # | What breaks | Where | Fix |
 |---|---|---|---|
-| M16 | A banned user sees one line, with no Sign Out and no Delete Account. This is an App Store 5.1.1(v) risk. The appeal link is a 404 and always points to the production host. | `PassportFlow.swift:224-225`; `PassportSignInForm.swift:80-86`; `FeatureUI/MessagesSafety/MessagesSafety.swift:18,168`; `BrowserCore/FixedChoices+MessagesSafety.swift:32` | Show the existing ban notice with working Sign Out and Delete Account. Take the support URL from the build's host. |
-| M17 | Requests have no Block or Report. A harasser can resend after Delete without limit, and the only block path is to Accept first. Group invites look like private chats. This is an App Store 1.2 risk. | `FeatureUI/Passport/PassportView.swift:597-640`; `internal/devices/delivery.go:96-111` | Add Block and Report to each request without accepting it. Word group invites as "Ana added you to …". |
+| M16 | A banned user sees one line, with no Sign Out and no Delete Account. This is an App Store 5.1.1(v) risk. The appeal link is a 404 and always points to the production host. | `PassportFlow.swift:224-225`; `PassportSignInForm.swift:80-86`; `FeatureUI/MessagesSafety/MessagesSafety.swift:18,168`; `BrowserCore/FixedChoices+MessagesSafety.swift:32` | Show the existing ban notice with working Sign Out and Delete Account. Take the support URL from the build's host. **Closed (fix-safety).** |
+| M17 | Requests have no Block or Report. A harasser can resend after Delete without limit, and the only block path is to Accept first. Group invites look like private chats. This is an App Store 1.2 risk. | `FeatureUI/Passport/PassportView.swift:597-640`; `internal/devices/delivery.go:96-111` | Add Block and Report to each request without accepting it. Word group invites as "Ana added you to …". **Closed (fix-safety).** |
 | M18 | Turning Read Receipts off does not stick: it is back on after a reinstall or on a new phone. "You won't see theirs" is not enforced either. | `Messages/Engine/MessagesSchema.swift:15`; `MessagesEngine+Actions.swift:670-687`; `MessagesEngine+Apply.swift:276,299-300` | Store the setting with the account, and keep it off until restored. Hide others' Read while it is off. Drop receipts already waiting to send. |
 | M19 | Deleted accounts' metadata (who talked to whom) is kept forever, because the promised clean-up job does not exist. | `docs/messages-operations.md:53,57,168`; `internal/app/app.go:463-503` | Build the daily `expire_history` job and a test for it. |
 | M20 | An attacker can fill the 200-account cap in about 4 days and close sign-up for everyone. | `internal/auth/limits.go:21-22`; `internal/auth/invites.go:104`; `internal/db/migrations/0002_auth.sql:17` | Do not count accounts without a handle, or expire them in hours. Alert near the cap. |
@@ -69,11 +69,11 @@ B3 feeds B4: every forced key replacement sets up B4 for every friend.
 | M24 | Read state differs between devices and the badge stays wrong. The unread summary is never fetched, and a failed read update is never resent. | `internal/devices/unread.go:66-75`; `MessagesEngine+Receive.swift:40-64,117-118`; `MessagesEngine+Actions.swift:473,500-527`; `MessagesEngine+Apply.swift:403-410` | Fetch `/v1/unread` on connect and on foreground. Resend unsent read positions, and guard the unread counter. |
 | M25 | Friends' names and group titles never reach a new phone or a new group member. Everyone shows as @handle. | `MessagesEngine+Actions.swift:649,656-667`; `MessagesEngine+Groups.swift:36-46,80-160,172-189` | Send the group name with every add, and resend profiles when a device is added. |
 | M26 | The profile photo picker shows, but Save throws the photo away. | `MessagesEngine+Actions.swift:642-647`; `PassportView.swift:672,712` | Build the photo feature, or hide the picker. |
-| M27 | Add a Friend and the Requests row open the Passport home, not the screen they name. | `BrowserViewController+Messages.swift:742-745`; `FeatureUI/Passport/PassportHost.swift:255-257` | Add a route to `PassportHost.present` and open the right screen directly. |
-| M28 | Accept and Delete on a request show no progress. A failure is only a vibration, and a second tap can race the first. | `FeatureUI/Passport/PassportHome.swift:194-208`; `PassportView.swift:621-633` | Show a spinner, disable both buttons while one runs, and show one line on failure. |
+| M27 | Add a Friend and the Requests row open the Passport home, not the screen they name. | `BrowserViewController+Messages.swift:742-745`; `FeatureUI/Passport/PassportHost.swift:255-257` | Add a route to `PassportHost.present` and open the right screen directly. **Closed (fix-safety).** |
+| M28 | Accept and Delete on a request show no progress. A failure is only a vibration, and a second tap can race the first. | `FeatureUI/Passport/PassportHome.swift:194-208`; `PassportView.swift:621-633` | Show a spinner, disable both buttons while one runs, and show one line on failure. **Closed (fix-safety).** |
 | M29 | Group joins, leaves and renames never show. A chat you cannot write in gives no reason, including "Can't verify this group." | `ChatComposerView.swift:177-186`; `MessagesEngine+Read.swift:119,254-255` | Add notice rows for these events and a specific read-only reason. |
-| M30 | The Notifications row says "On" before iOS has asked for permission. | `FeatureUI/MessagesSafety/PassportEntries.swift:51-57,74,117-125` | Hide the row until permission is asked, or show "Not set up" with a button that asks. |
-| M31 | VoiceOver users cannot reply, react, unsend, retry, report or open a link on a message. | `FeatureUI/Messages/ChatMessageCell.swift:272-282,328-339`; `ConversationViewController.swift:651-715` | Add an accessibility action for each, and center the tap point on the bubble. |
+| M30 | The Notifications row says "On" before iOS has asked for permission. | `FeatureUI/MessagesSafety/PassportEntries.swift:51-57,74,117-125` | Hide the row until permission is asked, or show "Not set up" with a button that asks. **Closed (fix-safety).** |
+| M31 | VoiceOver users cannot reply, react, unsend, retry, report or open a link on a message. | `FeatureUI/Messages/ChatMessageCell.swift:272-282,328-339`; `ConversationViewController.swift:651-715` | Add an accessibility action for each, and center the tap point on the bubble. **Closed (fix-safety).** |
 
 ### Majors: production operations
 
@@ -114,13 +114,13 @@ B3 feeds B4: every forced key replacement sets up B4 for every friend.
 - A failed save leaves the bubble on "Sending" forever (`MessagesEngine+Actions.swift:184-186`).
 - Unsend does not remove the other person's notification; this needs Apple's filtering entitlement (`MessagesEngine+Account.swift:529`).
 - Send in Plain offers groups you left and says "Sent" before anything leaves (`MessagesSheets.swift:425-427,544-553`).
-- A rate-limited report says it failed but sends later, and "Also block" is dropped (`MessagesEngine+Extras.swift:310-320`; `FeatureUI/MessagesSafety/ReportModel.swift:146-148`).
-- A queued report retries only at app start, not on reconnect (`MessagesEngine+Receive.swift:22-27`).
+- A rate-limited report says it failed but sends later, and "Also block" is dropped (`MessagesEngine+Extras.swift:310-320`; `FeatureUI/MessagesSafety/ReportModel.swift:146-148`). **Closed (fix-safety).**
+- A queued report retries only at app start, not on reconnect (`MessagesEngine+Receive.swift:22-27`). **Closed (fix-safety).**
 
 **Interface**
 - A failed edit loses the new text, and replying during an edit hides the draft (`ConversationViewController.swift:472-479,515-521`).
-- Site Comments hides a person's comments even when the block failed (`FeatureUI/SiteComments/SiteCommentsModel.swift:841-855`).
-- Block is missing from a chat's Info screen (`MessagesSheets.swift:107-120`).
+- Site Comments hides a person's comments even when the block failed (`FeatureUI/SiteComments/SiteCommentsModel.swift:841-855`). **Closed (fix-safety).**
+- Block is missing from a chat's Info screen (`MessagesSheets.swift:107-120`). **Closed (fix-safety).**
 - The connection line never says "unreachable" (`MessagesService+UI.swift:69-72`).
 - Add People ignores the 32-person group limit (`MessagesSheets.swift:93,135-140`).
 - The group member list goes stale (`MessagesService+UI.swift:85-111`).

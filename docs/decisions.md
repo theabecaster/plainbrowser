@@ -8837,3 +8837,51 @@ after each call returns) found these, now fixed:
   the profile fields (the line under them names both, and the placeholders say Name (optional) and
   username); a smaller blank card and a fixed top-aligned form (the card is the sign-up's
   signature, written as the username is typed); darker field prompts (system placeholder color).
+
+## Messages safety and the App Store gates (2026-12-05, fix-safety lane)
+
+Review package 4 (docs/research/messages-review-2026-12-05.md): M16, M17, M27, M28, M30, M31 and
+four minors.
+
+- **The ban notice is the Passport (M16).** A banned account's Passport (what the Messages chip
+  opens) shows the existing notice: the rule by name, "Think it's a mistake? Ask for a Review",
+  Sign Out and Delete Account. Both ask first, as on the signed-in Passport; Delete asks for the
+  same fresh sign-in (auth §7.3 lets both through while banned). While one runs it shows progress
+  and neither can be tapped again; a failed Delete says one line under them. A ban met while
+  reporting or blocking opens the Passport on the notice. The intro's Messages step keeps its one
+  line and ends, as before.
+- **The support link follows the build (M16).** `/support` on the web host of the build's own
+  server (`FixedChoices.messagesSupportURL(webHost:)`, `PassportEnvironment.supportURL`): Plain
+  Dev's goes to `dev.plainbrowser.com`, TestFlight's to `plainbrowser.com`. No host is written
+  into the notice. The server lane makes the route answer.
+- **Report and Block on a request, without accepting (M17).** Each request has a `…` menu with
+  Report… and Block @handle, the same report sheet and Block confirmation as everywhere else, shown
+  over the Passport. A blocked person's request leaves the list. A group invite reads "Sam added
+  you to Climbing Saturdays", or "… to a group" before its name has arrived; the group's name is
+  no longer shown as if it were a message.
+- **A deleted request can't be restarted without end (M17, server).** A DM request its recipient
+  deleted 3 times is not started again: the sender's later messages are accepted (the sender is
+  not told, as with a block) and reach none of the recipient's devices. Why 3: one mistaken
+  Delete, or a second try after a while, still gets through; a fourth is a pattern. The recipient
+  writing first or accepting ends it. Group re-adds are already bounded by 5 pending group
+  requests and the daily add limits.
+- **Rows open what they name (M27).** Add a Friend and the Requests row open those screens in the
+  Passport (`PassportHost.present(route:)`), not its home. Signed out, the sign-up comes first.
+- **Accept and Delete show their work (M28).** The tapped button shows a spinner, both wait while
+  it runs (a second tap can't race the first), and a failure is one line under that request:
+  offline and "too many tries" name themselves, else "Couldn't accept. Try again." / "Couldn't
+  delete. Try again."
+- **Notifications are "Not set up" until iOS asks (M30).** Never "On" before. The row's screen
+  has Turn On Notifications, which shows iOS's question once; after an answer it is Open Settings,
+  as before. Plain still asks by itself after the first send.
+- **VoiceOver acts on messages (M31).** Each message has custom actions built from its long-press
+  menu, in the menu's order (React with each quick reaction or remove yours, Reply, Copy, Edit,
+  Retry, Open, Unsend, Report…), with every link in its text first as "Open <site>". They are
+  built only when VoiceOver asks, so scrolling never pays for them. A double tap lands on the
+  bubble or the card, not on the row's empty half, so it opens what a finger would.
+- **Minors.** A report sent from the sheet and refused for the daily limit is dropped, not sent
+  later unseen; "Also block" still blocks, and the line says the person is blocked. A report
+  queued offline goes each time the event stream connects, not only at launch. A conversation's
+  Info has Report… and Block (or Unblock) rows, which show their sheet or confirmation over it.
+  Site Comments hides a person's comments only once the block went through; a failed block says
+  so and hides nothing.

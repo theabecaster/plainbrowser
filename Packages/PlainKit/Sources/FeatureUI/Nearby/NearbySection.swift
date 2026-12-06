@@ -34,8 +34,8 @@ struct NearbySection: View {
                 // Opened near the bottom of the screen: the list rises so what opened shows.
                 .background { NearbyScrollAnchor(isExpanded: nearby.isExpanded) }
             }
-            .accessibilityValue(nearby.isExpanded ? "Open" : "")
-            .accessibilityHint(nearby.isExpanded ? "Stops looking." : "Shows people near you with this open.")
+            .accessibilityValue(nearby.isExpanded ? "Expanded" : "Collapsed")
+            .accessibilityHint(nearby.isExpanded ? "Closes People Nearby." : "Shows people near you who have it open too.")
             .accessibilityIdentifier("passportNearby")
 
             if nearby.isExpanded {
@@ -47,11 +47,12 @@ struct NearbySection: View {
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.reflow, value: session.people.map(\.id))
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : Motion.reflow, value: session.phase)
         .onChange(of: session.people.map(\.id)) { old, new in
-            // VoiceOver hears who arrived; nobody else is interrupted.
+            // VoiceOver hears who arrived, in one line per change; focus stays where it is.
             guard UIAccessibility.isVoiceOverRunning else { return }
-            for person in session.people where !old.contains(person.id) {
-                UIAccessibility.post(notification: .announcement, argument: "\(Self.shownName(person)) is nearby.")
-            }
+            let arrived = session.people.filter { !old.contains($0.id) }
+            guard !arrived.isEmpty else { return }
+            let line = arrived.count == 1 ? "\(Self.shownName(arrived[0])) is nearby." : "\(arrived.count) people nearby."
+            UIAccessibility.post(notification: .announcement, argument: line)
         }
     }
 
@@ -61,15 +62,12 @@ struct NearbySection: View {
             LookingRow()
         case .explaining:
             VStack(alignment: .leading, spacing: Spacing.s) {
-                Text("Find people near you who have this open too. Plain uses Bluetooth only while it's open.")
+                Text("Find each other over Bluetooth while you both have People Nearby open.")
                     .font(.subheadline)
                     .foregroundStyle(Style.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Continue") { nearby.session.allow() }
-                    .fontWeight(.semibold)
-                    .foregroundStyle(Style.accent)
+                Button { nearby.session.allow() } label: { NearbyLinkLabel(title: "Continue") }
                     .buttonStyle(.plain)
-                    .frame(minHeight: Metrics.tapTarget)
                     .accessibilityIdentifier("passportNearbyContinue")
             }
             .padding(.vertical, Spacing.xs)
@@ -82,7 +80,7 @@ struct NearbySection: View {
             }
             LookingRow(hasPeople: !session.people.isEmpty)
         case .bluetoothOff:
-            NearbyLine(text: "Turn on Bluetooth to see people nearby.")
+            NearbyLine(text: "Turn on Bluetooth in Settings to find people nearby.")
         case .denied:
             NearbyLine(text: "Bluetooth is off for Plain.", button: "Open Settings") {
                 guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
@@ -93,13 +91,14 @@ struct NearbySection: View {
         case .unsupported:
             NearbyLine(text: "This \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone") can't look for people nearby.")
         case .failed(let failure):
-            NearbyLine(text: Self.line(failure), button: failure == .busy ? nil : "Try Again") { session.retry() }
+            // Offline and busy come back by themselves: no button that promises more.
+            NearbyLine(text: Self.line(failure), button: failure == .other ? "Try Again" : nil) { session.retry() }
         }
     }
 
     static func line(_ failure: NearbySession.Failure) -> String {
         switch failure {
-        case .offline: "You're offline. Nearby people show when you're back."
+        case .offline: "You're offline. Looking starts again when you're connected."
         case .busy: "Too many tries. Try again in a few minutes."
         case .other: "Couldn't look for people nearby."
         }
@@ -121,7 +120,8 @@ private struct LookingRow: View {
             Image(systemName: "dot.radiowaves.left.and.right")
                 .foregroundStyle(Style.accent)
                 .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
-                .frame(width: 28)
+                // The avatars' column, so the line sits under the names.
+                .frame(width: 40)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(hasPeople ? "Still looking…" : "Looking for people nearby…")
@@ -175,6 +175,8 @@ private struct NearbyPersonRow: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Style.accent)
+                // Stacked at the accessibility sizes: under the name, not the picture.
+                .padding(.leading, typeSize.isAccessibilitySize ? 40 + Spacing.m : 0)
                 .disabled(state == .adding)
                 .accessibilityLabel(state == .adding ? "Adding \(shown)" : "Add \(shown)")
                 .accessibilityIdentifier("passportNearbyAdd.\(person.handle)")
@@ -184,6 +186,19 @@ private struct NearbyPersonRow: View {
             }
         }
         .accessibilityIdentifier("passportNearbyPerson")
+    }
+}
+
+/// A text button's label with its whole 44-point height tappable.
+private struct NearbyLinkLabel: View {
+    var title: String
+
+    var body: some View {
+        Text(title)
+            .fontWeight(.semibold)
+            .foregroundStyle(Style.accent)
+            .frame(minHeight: Metrics.tapTarget)
+            .contentShape(.rect)
     }
 }
 
@@ -200,11 +215,8 @@ private struct NearbyLine: View {
                 .foregroundStyle(Style.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let button {
-                Button(button, action: action)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(Style.accent)
+                Button(action: action) { NearbyLinkLabel(title: button) }
                     .buttonStyle(.plain)
-                    .frame(minHeight: Metrics.tapTarget)
                     .accessibilityIdentifier("passportNearbyLineButton")
             }
         }

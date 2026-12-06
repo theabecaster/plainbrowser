@@ -1,7 +1,7 @@
 // Package web serves Plain's few web routes on the apex host
 // (docs/research/share-plain.md §4): /get, /get/go, /get.png, /join,
-// /@<handle>, /c (a shared comment, site-comments §9), /support, the
-// email's mark and the association file. They are constants served from memory: no database, no disk,
+// /@<handle>, /c (a shared comment, site-comments §9), /support, /privacy,
+// /terms (legal.go), the email's mark and the association file. They are constants served from memory: no database, no disk,
 // no cookie. Only the route name is ever logged.
 package web
 
@@ -183,9 +183,12 @@ type Site struct {
 	join      []byte
 	comment   []byte
 	support   []byte // nil: no support address is configured
+	privacy   []byte
+	terms     []byte
 	aasa      []byte
 	cspPlain  string
 	cspScript string
+	cspDoc    string
 	limiter   *limiter
 }
 
@@ -208,6 +211,9 @@ func New(cfg Config) *Site {
 	tail := "; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 	s.cspPlain = base + tail
 	s.cspScript = base + "; script-src " + hashSource(pageScript) + tail
+	s.cspDoc = "default-src 'none'; img-src 'self'; style-src " + hashSource(docStyle) + tail
+	s.privacy = renderDocPage("Privacy Policy", privacyText)
+	s.terms = renderDocPage("Terms of Use", termsText)
 	if len(cfg.AASAApps) > 0 {
 		// Only webcredentials: no applinks section (auth §3).
 		s.aasa, _ = json.Marshal(map[string]any{"webcredentials": map[string]any{"apps": cfg.AASAApps}})
@@ -288,6 +294,10 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		route = routeAASA
 	case path == routeSupport && s.support != nil:
 		route = routeSupport
+	case path == routePrivacy:
+		route = routePrivacy
+	case path == routeTerms:
+		route = routeTerms
 	}
 	r.Pattern = route // the request log's route
 	h := w.Header()
@@ -337,6 +347,10 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.page(w, r, s.comment, s.cspScript, "public, max-age=300")
 	case routeSupport:
 		s.page(w, r, s.support, s.cspPlain, "public, max-age=300")
+	case routePrivacy:
+		s.page(w, r, s.privacy, s.cspDoc, "public, max-age=300")
+	case routeTerms:
+		s.page(w, r, s.terms, s.cspDoc, "public, max-age=300")
 	case routeAASA:
 		// Status 200, application/json, no redirect (auth §3).
 		h.Set("Content-Type", "application/json")

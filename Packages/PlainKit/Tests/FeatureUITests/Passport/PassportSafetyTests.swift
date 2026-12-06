@@ -39,6 +39,24 @@ import Testing
         #expect(PassportEnvironment.prod.supportURL.absoluteString == "https://plainbrowser.com/support")
     }
 
+    /// Guidelines 1.2 and 5.1.1(i) (docs/app-store-readiness.md): the line under the sign-in
+    /// buttons agrees to the terms, and both its names open the documents on the build's own host;
+    /// About links the same documents and the support page.
+    @Test func signingUpAgreesToTermsThatAreOneTapAway() throws {
+        for environment in [PassportEnvironment.dev, .prod] {
+            let line = PassportTermsLine.text(environment)
+            #expect(String(line.characters) == "By continuing, you agree to the Terms of Use and Privacy Policy.")
+            let links = line.runs.compactMap(\.link)
+            #expect(links == [environment.termsURL, environment.privacyPolicyURL])
+            let about = AboutInfo(name: "Plain", version: "1", build: "1", environment: environment, documents: [])
+            #expect([about.privacyPolicyURL, about.termsURL, about.supportURL]
+                == [environment.privacyPolicyURL, environment.termsURL, environment.supportURL])
+        }
+        #expect(PassportEnvironment.prod.termsURL.absoluteString == "https://plainbrowser.com/terms")
+        #expect(PassportEnvironment.prod.privacyPolicyURL.absoluteString == "https://plainbrowser.com/privacy")
+        #expect(PassportEnvironment.dev.termsURL.absoluteString == "https://dev.plainbrowser.com/terms")
+    }
+
     // MARK: Requests (M17, M28)
 
     /// While Accept runs, the request shows it and a second tap (Accept or Delete) does nothing.

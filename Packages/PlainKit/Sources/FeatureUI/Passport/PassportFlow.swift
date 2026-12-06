@@ -167,6 +167,8 @@ public final class PassportFlow {
     /// This flow's sign-in worked and its account has not shown up yet: when it does, as an
     /// existing account, `onSignedIn` is called (once), however late the event.
     @ObservationIgnored private var awaitingSignIn = false
+    /// "Sign in again" for an email account opened the email step already.
+    @ObservationIgnored private var openedForAgain = false
 
     public init(
         service: any PassportService, authorizer: any PassportAuthorizing, environment: PassportEnvironment = .current(),
@@ -217,14 +219,21 @@ public final class PassportFlow {
     }
 
     private func sync() {
+        // "Sign in again" offers the way the person signed in before first (review M10): an
+        // email account opens on the email step, once; Back still reaches Apple.
+        if service.account == .signInAgain {
+            if service.signInMethod == .email, !openedForAgain {
+                openedForAgain = true
+                emailOpen = true
+            }
+        } else {
+            openedForAgain = false
+        }
         let next: Stage
         switch service.account {
         // Continue with Email tapped while the session is still read: the field opens at once.
         case .loading: next = emailOpen ? .email : .loading
-        case .signedOut: next = emailOpen ? .email : .offer
-        // "Sign in again" offers the way the person signed in before first (review M10): an
-        // email account opens on the email step.
-        case .signInAgain: next = emailOpen || service.signInMethod == .email ? .email : .offer
+        case .signedOut, .signInAgain: next = emailOpen ? .email : .offer
         case .needsHandle: next = .handle
         case .settingUp(let account), .ready(let account):
             if printingAccount == account.id {

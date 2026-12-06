@@ -91,6 +91,46 @@ func (s *Service) historyReadUsed(ctx context.Context, q db.Querier, account ids
 	return mine, all, err
 }
 
+// chargeHistoryRead takes kib from the account's and the service's day, in that order, in one
+// transaction. Each upsert passes only while its counter is under its budget, and the row lock
+// orders concurrent readers; a refusal rolls both back and answers 429 quota.
+func (s *Service) chargeHistoryRead(ctx context.Context, account ids.ID, now time.Time, kib int) error {
+	mine, all := s.historyReadBudgets()
+	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		for _, c := range []struct {
+			id     ids.ID
+			budget int64
+			msg    string
+		}{
+			{account, mine, "this account's history downloads for today are used up"},
+			{ids.ID{}, all, "the service's history downloads for today are used up"},
+		} {
+			tag, err := tx.Exec(ctx, `INSERT INTO rate_counters AS c (account_id, kind, scope, window_start, n)
+				VALUES ($1, $2, '', $3, $4)
+				ON CONFLICT (account_id, kind, scope, window_start) DO UPDATE SET n = c.n + $4 WHERE c.n < $5`,
+				c.id, historyReadKind, historyDay(now), kib, c.budget/1024)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return historyQuota(now, c.msg)
+			}
+		}
+		return nil
+	})
+}
+
+// refundHistoryRead gives back kib a charged read did not use.
+func (s *Service) refundHistoryRead(ctx context.Context, account ids.ID, now time.Time, kib int) error {
+	if kib <= 0 {
+		return nil
+	}
+	_, err := s.Pool.Exec(ctx, `UPDATE rate_counters SET n = greatest(n - $4, 0)
+		WHERE account_id IN ($1, $5) AND kind = $2 AND scope = '' AND window_start = $3`,
+		account, historyReadKind, historyDay(now), kib, ids.ID{})
+	return err
+}
+
 // historyQuota is 429 quota until the UTC day ends. The app keeps its history cursor and reads
 // on at a later catch-up (api §4C).
 func historyQuota(now time.Time, message string) *httpx.Error {
@@ -292,19 +332,13 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 	if err := ratelimit.HitAll(ctx, s.Pool, s.now(), sess.Account[:], limHistoryRead); err != nil {
 		return err
 	}
-	// The daily byte budgets (N17): checked before the read, counted after it, so a page can
-	// pass the budget by at most its own size (16 MiB at the largest page).
+	// The daily byte budgets (N17): the page's largest possible size is charged to both, atomically,
+	// before the read, and what it did not use is given back after. Concurrent reads cannot pass a
+	// budget by more than one page, and a read the count cannot record is never sent.
 	now := s.now()
-	budgetMine, budgetAll := s.historyReadBudgets()
-	usedMine, usedAll, err := s.historyReadUsed(ctx, s.Pool, sess.Account, now)
-	if err != nil {
+	reserved := int((historyWireBytes(int64(limit)*historyBlobMax, int(limit)) + 1023) / 1024)
+	if err := s.chargeHistoryRead(ctx, sess.Account, now, reserved); err != nil {
 		return err
-	}
-	if usedAll*1024 >= budgetAll {
-		return historyQuota(now, "the service's history downloads for today are used up")
-	}
-	if usedMine*1024 >= budgetMine {
-		return historyQuota(now, "this account's history downloads for today are used up")
 	}
 	type out struct {
 		Pos  int64 `json:"pos"`
@@ -332,22 +366,19 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 		return err
 	})
 	if err != nil {
+		if rerr := s.refundHistoryRead(context.WithoutCancel(ctx), sess.Account, now, reserved); rerr != nil {
+			s.Log.Error("history read refund failed", "error", rerr.Error())
+		}
 		return err
 	}
 	var blobs int64
 	for _, o := range records {
 		blobs += int64(len(o.Blob))
 	}
-	kib := int((historyWireBytes(blobs, len(records)) + 1023) / 1024)
-	// Counted outside the read's transaction, account then service. A failed count is logged
-	// and the page still goes out: the reader did nothing wrong.
-	if err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		if err := ratelimit.AddScoped(ctx, tx, now, sess.Account, historyReadKind, "", kib, ratelimit.Day); err != nil {
-			return err
-		}
-		return ratelimit.AddScoped(ctx, tx, now, ids.ID{}, historyReadKind, "", kib, ratelimit.Day)
-	}); err != nil {
-		s.Log.Error("history read not counted", "error", err.Error())
+	used := int((historyWireBytes(blobs, len(records)) + 1023) / 1024)
+	if err := s.refundHistoryRead(ctx, sess.Account, now, reserved-used); err != nil {
+		// Charged in full: the reader loses a little budget, never gains any.
+		s.Log.Error("history read refund failed", "error", err.Error())
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"records": records, "head": head, "floor": floor})
 	return nil

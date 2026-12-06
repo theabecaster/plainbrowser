@@ -9519,17 +9519,22 @@ minors). B1 closes when the lead promotes `server-prod` (`docs/messages-prod-dep
 - **History read budgets (N17).** Per UTC day, counted in KiB in `rate_counters` (per account,
   and under the nil account id for the service): 256 MiB per account (four full restores of the
   64 MiB log), 4 GiB for the service (about $6 a month of egress at $0.05/GB, inside the $20
-  cap). Checked before a read and counted after it, so a page passes a budget by at most its own
-  size (16 MiB at most): simpler than reserving a page's worst case, and bounded. Past either,
+  cap). A read charges its page's largest size to both counters atomically before it runs (an
+  upsert that passes only while under the budget) and gets the unused part back after (Codex
+  round: checking first and counting after let concurrent reads all pass). Concurrent reads pass
+  a budget by at most one page, and a read whose charge fails is never sent. Past either budget,
   429 `quota` until the UTC day ends. The app needs no change: a failed read keeps its cursor
   and reads on at the next catch-up or `history` event, signed in (engine test
   `historyWaitsOutTheDailyBudget`). Alerts: `history_reads` at 80 % of the service's budget, and
   `history_space` at 90 % of the 8 GiB stored-history cap (round 2's minor "no alert when the
-  8 GiB history total fills"). A failed count is logged and the page still goes out.
+  8 GiB history total fills"). A failed refund is logged; the reader keeps the full charge.
 - **0018 cascades account data (deploy minor).** A new migration, not an edit of 0017: dev has
   applied 0017, and an edited migration fails its checksum. `ON DELETE CASCADE` on the four
   0017 tables lets the old build's Delete Account work during the deploy overlap; the current
-  build still deletes them itself first.
+  build still deletes them itself first. Adding a foreign key locks `accounts` against writes,
+  so 0018 sets `lock_timeout = 3s` and `db.Migrate` retries a migration that hits it (8 tries,
+  under a minute), instead of stalling the old build's sign-ups or failing the deploy half-way.
+  The dry run's 0001-0015 are pinned to production's checksums (`productionSums`).
 - **`server-prod` moves only by fast-forward from `origin/messages`** after the checklist
   (`docs/messages-prod-deploy.md` §9): server first, then the client; fix forward, never restart
   or roll back to a build older than the schema. The dry run is `TestUpgradeFromProduction`:

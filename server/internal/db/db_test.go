@@ -383,3 +383,84 @@ func TestUpgradeFromProduction(t *testing.T) {
 		}
 	}
 }
+
+// productionSums are the checksums of migrations 1 to 15 as production applied them
+// (server-prod = e7990a79). The dry run above builds production's state from this tree's files;
+// this pins those files to what production ran, so an edited applied migration (which
+// production would refuse at start) fails here first.
+var productionSums = map[int]string{
+	1:  "227a3ce536d6241491f8f3a5612c5423157d7992f5107b4b936462e3c7f0786c",
+	2:  "3dacd39a2117c777f6f6e87ee4b4c23e2ef40d176c7ea91a34cb0e9fc7feae39",
+	3:  "d4a97bc78f4a19a96b1b1368f36ee7004ffa66d305f624063863788b04bd94a8",
+	4:  "07d7adc879b9d5b4b635d02c66e5931596c0855d60f0d6d386a6c07287294aec",
+	5:  "6aeb6163d9ce91dbab226f9f0c5727d9255200fbbc3e0fc1f4a039c97042fcd0",
+	6:  "4e33d168d00abf196991751be272539b12a5d2da0f734f8ba878111c62bf1b4d",
+	7:  "164b5138f32473e1714b28f55dd4049900430b8641c62135beee4c027886c08e",
+	8:  "b217de23c905955e36b0c4099d0fe75d89f06ee1bd83d3c750c27994c6a247b0",
+	9:  "d3232c446103d08d39d6f188721a3bff0ad27318cfd41476bb2785873206726e",
+	10: "091da88fe23fed8af695396c6528d2322cfb64a5c9138a07cccd474d171f4538",
+	11: "adfd1de9d3371b4fe35a4b27b6a99546eb9902cffcb0b40b61a456a2f6a6cb9b",
+	12: "915081fd4779e04052839f4f6ddaa00fc2b48ba8cb5832c7ee445b136364671a",
+	13: "a4e39a9790c0ed999afab9127339ebcc72d38d864054c62b1d83cf39b47b2ad6",
+	14: "84c7f0bd14bd59efcd9b7fc35fbed7dae8326d986c12b25015632500b325a1a9",
+	15: "8c48b10ab4a7d0f1911b2934f5e14d06458313d9a714a428bda98f754dbd04ef",
+}
+
+func TestProductionMigrationsUnchanged(t *testing.T) {
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(productionSums) != prodVersion {
+		t.Fatalf("%d pinned sums for production at %04d", len(productionSums), prodVersion)
+	}
+	for _, m := range ms[:prodVersion] {
+		if m.Sum != productionSums[m.Version] {
+			t.Errorf("%04d_%s differs from what production applied", m.Version, m.Name)
+		}
+	}
+}
+
+// 0018 caps its wait for the accounts lock at 3 seconds; while the old build holds a write on
+// accounts (here 4 seconds), the migration times out, rolls back and is tried again, and the
+// deploy goes on instead of failing half-way.
+func TestMigrationWaitsOutAnAccountWrite(t *testing.T) {
+	ctx := context.Background()
+	ms, _ := db.Migrations()
+	pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool, ms[:17]); err != nil {
+		t.Fatal(err)
+	}
+	account := [16]byte{0xAC, 2}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		account, []byte("w")); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE accounts SET auth_version = auth_version + 1 WHERE id = $1`, account); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(4 * time.Second)
+		_ = tx.Commit(ctx)
+	}()
+	start := time.Now()
+	if err := db.Migrate(ctx, pool, ms); err != nil {
+		t.Fatalf("migrate behind an account write: %v", err)
+	}
+	if took := time.Since(start); took < 3*time.Second {
+		t.Fatalf("took %v: the lock was never waited for", took)
+	}
+	var n int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n)
+	if n != len(ms) {
+		t.Fatalf("applied %d of %d", n, len(ms))
+	}
+}

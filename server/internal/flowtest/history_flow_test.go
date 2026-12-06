@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/rand"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -287,6 +289,26 @@ func TestHistoryReadBudget(t *testing.T) {
 	e.histPage(b1.token, 0, 500) // still under: past 100 % after it
 	e.want(e.call("GET", "/v1/history/records?after=0", b1.token, nil), 429, "quota")
 	e.want(e.call("GET", "/v1/history/records?after=0", a1.token, nil), 429, "quota")
+
+	// Concurrent reads cannot pass the budget by more than one page: each charges its page's
+	// largest size before reading. 20 at once against a fresh 2 MiB day, about 1.3 MiB a page.
+	e.clock.Advance(24 * time.Hour)
+	e.app.Devs.History = devices.HistoryCaps{ReadAccount: 2 << 20}
+	var wg sync.WaitGroup
+	var passed atomic.Int32
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if e.call("GET", "/v1/history/records?after=0&limit=33", a1.token, nil).Status == 200 {
+				passed.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := passed.Load(); n < 1 || n > 2 {
+		t.Fatalf("%d concurrent reads passed a 2 MiB budget", n)
+	}
 
 	// The stored history near the server-wide cap: history_space.
 	e.app.Devs.History = devices.HistoryCaps{Total: 2 << 20}

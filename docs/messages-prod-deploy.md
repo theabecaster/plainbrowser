@@ -189,7 +189,9 @@ Production deploys the `server-prod` branch. On 12-06 it stood at `e7990a79`, at
 Railway builds the commit, starts it beside the running build, and sends traffic over only when
 its `/startz` answers 200. At start, in this order: `config.Load` (every variable and both `.p8`
 keys; a failure stops here, with nothing migrated, and the old build keeps serving untouched),
-then the migrations (each in its own transaction, under an advisory lock), then the database
+then the migrations (each in its own transaction, under an advisory lock; 0018 waits at most 3
+seconds at a time for the `accounts` lock and is retried, so it never stalls sign-ups behind
+it), then the database
 check, then the API opens and `/startz` turns 200.
 
 During the overlap the old build still serves on the new schema. 0016 to 0018 are additive: new
@@ -211,21 +213,24 @@ Once a deploy has migrated, the old build cannot start again (`db.ErrSchemaAhead
 
 ```sh
 cd ~/plainbrowser && git fetch origin
+# 0. The candidate: one commit, fixed now. Every step below checks it, and the push sends it.
+sha=$(git rev-parse origin/messages); echo "candidate $sha"
 # 1. A fast-forward, from what production runs. Prints "ff ok".
-git merge-base --is-ancestor origin/server-prod origin/messages && echo "ff ok"
+git merge-base --is-ancestor origin/server-prod $sha && echo "ff ok"
 # 2. The schema production is at, and what this promotion adds. Expect 0015, then 0016-0018.
 git ls-tree --name-only origin/server-prod server/internal/db/migrations/ | tail -1
-git diff --stat origin/server-prod origin/messages -- server/internal/db/migrations/
+git diff --stat origin/server-prod $sha -- server/internal/db/migrations/
 #    Any migration past 0018: read it first. It must be additive and safe for the old build
 #    during the overlap (no dropped or renamed column or table the old build uses, no new
 #    NOT NULL column without a default, no foreign key the old build's deletes would trip).
 # 3. Every server test, on a throwaway Postgres (the script makes and removes it).
-wt switch --create promote-check --base origin/messages --no-cd
+wt switch --create promote-check --base $sha --no-cd
 cd ~/plainbrowser/.claude/worktrees/promote-check/server
 scripts/test.sh -race ./...
-# 4. The dry run: production's state (0001-0015, the same files, checksums enforced), then every
-#    later migration; the old build refused on the new schema; its Delete Account still works.
-scripts/test.sh -v -run TestUpgradeFromProduction ./internal/db/
+# 4. The dry run: production's state (0001-0015, pinned to the checksums production applied),
+#    then every later migration; the old build refused on the new schema; its Delete Account
+#    still works; 0018 waits out a busy accounts table instead of failing.
+scripts/test.sh -v -run 'TestUpgradeFromProduction|TestProductionMigrationsUnchanged|TestMigrationWaitsOutAnAccountWrite' ./internal/db/
 # 5. Optional: production's variables parse (both keys, every required setting). Nothing is
 #    printed but "config ok" or the names of what is wrong; the database is not opened. A bad
 #    key fails the deploy before migrating anyway, so this only saves a failed deploy.
@@ -233,18 +238,20 @@ railway run --environment production --service plain-server -- go run ./cmd/plai
 cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev/null   # nothing left behind
 ```
 
-`TestUpgradeFromProduction` pins production at 0015 (`prodVersion` in
-`server/internal/db/db_test.go`). Move it to the newest migration after each promotion.
+The tests pin production at 0015 (`prodVersion` and `productionSums` in
+`server/internal/db/db_test.go`). After each promotion, move `prodVersion` to the newest
+migration and add its checksums.
 
 ### Promote
 
 ```sh
-cd ~/plainbrowser && git fetch origin
-git push origin origin/messages:refs/heads/server-prod   # fast-forward only; never --force
+cd ~/plainbrowser
+git push origin $sha:refs/heads/server-prod   # the checked commit; fast-forward only; never --force
 ```
 
-The push is the commit the checklist ran on (`origin/messages`). If it is refused as not a
-fast-forward, stop: `server-prod` has a commit `messages` lacks. Then watch the deploy in Railway:
+Push `$sha` from the checklist's shell, not `origin/messages`: another lane may have pushed to
+`messages` since. If the push is refused as not a fast-forward, stop: `server-prod` has a commit
+`messages` lacks. Then watch the deploy in Railway:
 `/startz` 200 within the 300 s healthcheck.
 
 ### Smoke checks after the promotion

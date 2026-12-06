@@ -93,6 +93,12 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
     case codeWrong
     case codeExpired
     case codeNotSent
+    /// "Sign in again" found no account for that sign-in (review M10).
+    case noAccount
+    /// "Sign in again" reached another account; the Passport asks before erasing (review M10).
+    case differentAccount
+    /// Too many devices, all in use (review M12).
+    case tooManyDevices
     /// The user closed the system sheet. Nothing is shown.
     case cancelled
 
@@ -111,6 +117,9 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
         case .banned: "This account can't use Messages."
         case .updateRequired: "Update Plain to use Messages."
         case .handle(let problem): problem.line
+        case .noAccount: "No account uses that. Sign in the way you did before."
+        case .differentAccount: nil
+        case .tooManyDevices: "Messages is on too many devices. Sign out on one you don't use, then try again."
         case .cancelled: nil
         }
     }
@@ -140,7 +149,10 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
         case .server(let code) where code == "email_code_wrong": self = .codeWrong
         case .server(let code) where code == "email_code_expired": self = .codeExpired
         case .server(let code) where code == "email_send_failed" || code == "email_unavailable": self = .codeNotSent
-        case .notSignedIn, .tooLate, .tooLong, .server: self = .signIn
+        case .noAccount: self = .noAccount
+        case .differentAccount: self = .differentAccount
+        case .tooManyDevices: self = .tooManyDevices
+        case .accountKeyMissing, .notSignedIn, .tooLate, .tooLong, .server: self = .signIn
         }
     }
 }

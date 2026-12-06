@@ -45,6 +45,19 @@ extension FixedChoices {
         }
     }
 
+    /// How long a new phone waits for the account key to arrive through iCloud Keychain before
+    /// it asks the person what to do (review B3). iCloud Keychain usually brings it within
+    /// seconds of signing in; a minute covers a slow first sync without leaving a first-time
+    /// user staring at a spinner, and Keep Waiting waits again.
+    public static let messagesAccountKeyWait: TimeInterval = 60
+    /// How often the wait above looks for the key: a Keychain read is cheap and off the main
+    /// thread, and two seconds is quicker than a person notices.
+    public static let messagesAccountKeyPoll: TimeInterval = 2
+    /// The background refresh asks iOS for a wake-up at most this often (review: prekeys only
+    /// refreshed while Plain is open). A prekey window lasts 7 days and 5 are kept ahead, so a
+    /// daily wake keeps a phone reachable through months unopened; iOS decides the real times.
+    public static let messagesBackgroundRefresh: TimeInterval = 24 * 60 * 60
+
     /// One request's time limit. Long enough for a slow cellular link to finish a 4 MiB bundle,
     /// short enough that the outbox's own retry takes over instead of a hung request.
     public static let messagesRequestTimeout: TimeInterval = 20

@@ -66,7 +66,7 @@ extension MessagesEngine {
                     var body = Data()
                     for try await chunk in chunks { body.append(chunk) }
                     let error = MessagesAPI.error(status: response.statusCode, data: body, response: response)
-                    handleSessionError(error)
+                    handleSessionError(error, token: token)
                     if response.statusCode == 401 { end = .revoked }
                     // A cursor above the server's head: the device's queue started again (a
                     // restore). The store's cursor goes back so nothing is skipped.
@@ -87,7 +87,9 @@ extension MessagesEngine {
             case .replaced, .revoked:
                 // Rule 4 and 5: not until the app next becomes active, or never.
                 setConnection(.offline)
-                if end == .revoked { handleSessionError(APIError.http(status: 401, code: "session_invalid", body: Data(), retryAfter: nil)) }
+                // A revocation is a ban, an ended session or a device that left the list: the
+                // status call says which, instead of assuming "Sign in again" (account minors).
+                if end == .revoked { await streamRevoked(token: token) }
                 streamTask = nil
                 return
             case .dropped:
@@ -150,7 +152,7 @@ extension MessagesEngine {
             do {
                 page = try await api.call("GET", "/v1/queue?after=\(cursor)&limit=\(FixedChoices.messagesQueuePage)", token: token)
             } catch {
-                handleSessionError(error)
+                handleSessionError(error, token: token)
                 if error.code == "ack_ahead" { await resetQueueCursor() }
                 return false
             }

@@ -31,7 +31,8 @@ enum APIError: Error, Sendable {
         case .http(let status, let code, _, let retryAfter):
             switch code {
             case "session_invalid": return .notSignedIn
-            case "not_found", "no_account": return .notFound
+            case "no_account": return .noAccount
+            case "not_found": return .notFound
             case "forbidden", "not_allowed", "not_member": return .notAllowed
             case "rate_limited", "quota": return .rateLimited(retryAfter: retryAfter ?? 60)
             case "upgrade_required": return .updateRequired
@@ -164,6 +165,8 @@ enum AuthWire {
         let email: String?
         let code: String
         let purpose: String?
+        /// False: "Sign in again" finds the account or nothing (auth §4A, review M10).
+        var allow_create: Bool? = nil
     }
 
     struct DevEmailCode: Codable, Sendable {

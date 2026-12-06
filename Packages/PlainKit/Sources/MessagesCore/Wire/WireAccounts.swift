@@ -80,10 +80,13 @@ extension Wire {
     public struct DeviceEntry: Wire.Model {
         public let deviceID: ID16
         public let dormant: Bool
+        /// Signed out for good: the account's next enrollment drops it from the list (protocol §5
+        /// "Dormant entries"). Absent from older servers.
+        public let signedOut: Bool?
         /// The active prekey whose window holds server time, and the next one (protocol §7).
         public let prekeys: [SignedPK]
 
-        enum CodingKeys: String, CodingKey { case deviceID = "device_id", dormant, prekeys }
+        enum CodingKeys: String, CodingKey { case deviceID = "device_id", dormant, signedOut = "signed_out", prekeys }
     }
 
     /// `GET /v1/accounts/{account_id}/devices` (wire §4). `list` is null before a first identity;

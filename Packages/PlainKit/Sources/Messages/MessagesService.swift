@@ -44,6 +44,11 @@ public final class MessagesService {
     /// 22 base64url characters of this account's key fingerprint (protocol §13), for the code's
     /// `k`. Nil until the device has its keys.
     public private(set) var codeFingerprint: String?
+    /// How setting up this device stands while `account` is `.settingUp` (review B3).
+    public private(set) var setupStep: MessagesSetupStep = .publishing
+    /// Why the session ended, when the server said: the line on "Sign in again", or on the
+    /// signed-out Passport after the account was deleted elsewhere. Nil once read.
+    public private(set) var sessionEnd: MessagesSessionEnd?
 
     @ObservationIgnored let backend: any MessagesBackend
     @ObservationIgnored private var threads: [String: WeakThread] = [:]
@@ -88,6 +93,10 @@ public final class MessagesService {
             if unsentCount != count { unsentCount = count }
         case .codeFingerprint(let value):
             if codeFingerprint != value { codeFingerprint = value }
+        case .setupStep(let step):
+            if setupStep != step { setupStep = step }
+        case .sessionEnd(let end):
+            if sessionEnd != end { sessionEnd = end }
         case .messagesChanged(let id):
             threads[id]?.thread?.reload()
         }
@@ -148,8 +157,32 @@ public final class MessagesService {
     public func checkHandle(_ handle: String) async throws -> HandleAvailability { try await backend.checkHandle(handle) }
     public func setHandle(_ handle: String) async throws { try await backend.setHandle(handle) }
 
-    /// Signs out and removes Messages' data and keys from this device.
+    /// Signs out and removes Messages' data and keys from this device. Offline, the data goes at
+    /// once and the server is told when Plain next can reach it (review M15).
     public func signOut() async { await backend.signOut() }
+
+    /// Sets Messages up again on this iPhone with a new account key, after the person chose to
+    /// (`setupStep == .keyMissing`). Throws `.reauthRequired` when the sign-in is not fresh:
+    /// reauthenticate, then call again.
+    public func replaceAccountKey() async throws { try await backend.replaceAccountKey() }
+
+    /// Keep Waiting: setup waits for the account key from iCloud Keychain once more.
+    public func retrySetup() { Task { await backend.retrySetup() } }
+
+    /// The session-ended line was read.
+    public func clearSessionEnd() {
+        sessionEnd = nil
+        Task { await backend.clearSessionEnd() }
+    }
+
+    /// After `.differentAccount`: erase this device's Messages data and use the account just
+    /// signed in to, or keep everything as it was.
+    public func confirmAccountSwitch() async throws { try await backend.confirmAccountSwitch() }
+    public func cancelAccountSwitch() async { await backend.cancelAccountSwitch() }
+
+    /// iOS woke Plain in the background (`BGAppRefreshTask`): keeps prekeys fresh so friends can
+    /// still write after weeks without Plain open, and finishes a sign-out that was offline.
+    public func backgroundRefresh() async { await backend.backgroundRefresh() }
 
     // MARK: People and requests
 

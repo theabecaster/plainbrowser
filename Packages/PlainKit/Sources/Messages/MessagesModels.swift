@@ -47,6 +47,32 @@ public enum MessagesAccountState: Hashable, Sendable {
     public var isReady: Bool { if case .ready = self { true } else { false } }
 }
 
+/// Where setting up this device stands while the account is `.settingUp` (review B3,
+/// docs/messages-protocol.md §6 "Asking first").
+public enum MessagesSetupStep: Hashable, Sendable {
+    /// Publishing this device's keys.
+    case publishing
+    /// The account key lives on the person's other iPhone and has not reached this one through
+    /// iCloud Keychain yet: a short, bounded wait.
+    case waitingForKey
+    /// The wait ended without the key. The person chooses: keep waiting, or set Messages up again
+    /// on this iPhone with a new key (the other iPhone is signed out of Messages, friends see a
+    /// key change).
+    case keyMissing
+    /// The account is on as many devices as it can be, and every one is in use.
+    case tooManyDevices
+}
+
+/// Why this device's session ended, when the server said (docs/messages-auth.md §7.6).
+public enum MessagesSessionEnd: String, Hashable, Sendable, Codable {
+    /// Messages was set up again on another iPhone, with a new account key.
+    case replaced = "device_replaced"
+    /// Another device removed this one from the account.
+    case removed = "device_removed"
+    /// The account was deleted from another device. This phone's Messages data is gone too.
+    case accountDeleted = "account_deleted"
+}
+
 /// The event stream's state, for a quiet "Connecting" mark. Never blocks the UI.
 public enum MessagesConnection: Hashable, Sendable {
     case offline, connecting, connected
@@ -359,5 +385,15 @@ public enum MessagesError: Error, Hashable, Sendable {
     case tooLong
     /// The action needs a sign-in from the last 5 minutes (Delete Account): reauthenticate first.
     case reauthRequired
+    /// "Sign in again" reached another account than the one whose messages are on this device;
+    /// nothing was erased. `confirmAccountSwitch()` erases and continues, `cancelAccountSwitch()`
+    /// keeps the device as it was (review M10).
+    case differentAccount
+    /// "Sign in again" found no account for that sign-in: the person used another method before.
+    case noAccount
+    /// Setup stopped without the account key (`setupStep == .keyMissing`).
+    case accountKeyMissing
+    /// The account is on as many devices as it can be, all in use.
+    case tooManyDevices
     case server(code: String)
 }

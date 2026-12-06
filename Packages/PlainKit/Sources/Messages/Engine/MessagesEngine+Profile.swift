@@ -122,7 +122,7 @@ extension MessagesEngine {
             let edits = profileEdits
             let read: ProfileWire.Read
             do { read = try await api.call("GET", "/v1/account/profile", token: token) } catch {
-                handleSessionError(error)
+                handleSessionError(error, token: token)
                 Self.log.error("profile read failed: \(String(describing: error), privacy: .public)")
                 return
             }

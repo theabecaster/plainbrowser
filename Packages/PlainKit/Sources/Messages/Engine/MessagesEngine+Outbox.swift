@@ -164,7 +164,7 @@ extension MessagesEngine {
                 case "clock_ahead": return .retry(after: 60)
                 case "idempotency_in_progress": return .retry(after: 1)
                 case "session_invalid", "account_banned", "upgrade_required", "device_required":
-                    handleSessionError(error)
+                    handleSessionError(error, token: token)
                     return .stop
                 case "not_member":
                     _ = await drainQueue()

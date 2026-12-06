@@ -86,6 +86,21 @@ import Testing
         #expect(flow.nameText == "Abraham Gonzalez")
     }
 
+    /// A returning account whose event lands after the wait: straight in all the same, once.
+    @Test func aReturningAccountPastTheWaitIsSignedInOnce() async {
+        service.script.existingHandle = "abe"
+        service.script.accountDelay = .milliseconds(200)
+        let flow = flow(sessionWait: .milliseconds(40))
+        var signedIn = 0
+        flow.onSignedIn = { signedIn += 1 }
+        await flow.continueWithApple()
+        #expect(signedIn == 0)
+        await settle { service.account.isReady }
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(flow.stage == .home)
+        #expect(signedIn == 1)
+    }
+
     // MARK: The username
 
     /// The username's event lands late too: Continue stays busy until it does, a second tap
@@ -108,7 +123,88 @@ import Testing
         #expect(AppleNameMemory.name(account: accountID, defaults: defaults) == nil)
     }
 
+    /// The username's event later than the wait: Continue stays busy until it lands, and a tap
+    /// meanwhile sends nothing.
+    @Test func aUsernamePastTheWaitIsSentOnce() async {
+        let flow = flow(sessionWait: .milliseconds(40))
+        await flow.continueWithApple()
+        await settle { flow.stage == .handle }
+        flow.setHandleText("zoe")
+        await settle { flow.handleStatus == .available }
+        service.script.accountDelay = .milliseconds(250)
+        await flow.setHandle()
+        #expect(flow.busy == .handle)
+        #expect(!flow.canSetHandle)
+        // The fields stay as they were sent.
+        flow.setHandleText("zed")
+        flow.setNameText("Zed")
+        #expect(flow.handleText == "zoe")
+        #expect(flow.nameText == "Abraham Gonzalez")
+        await flow.setHandle()
+        await settle { flow.stage == .print }
+        #expect(flow.busy == nil)
+        #expect(service.calls.filter { $0.hasPrefix("setHandle") } == ["setHandle:zoe"])
+    }
+
+    /// The code being checked stays as it was sent: a paste meanwhile is not taken for it.
+    @Test func theCodeIsFrozenWhileChecked() async {
+        let flow = flow()
+        flow.startEmail()
+        flow.setEmailText("ana@example.com")
+        await flow.sendCode()
+        service.script.delay = .milliseconds(80)
+        flow.setCodeText("111111")
+        await settle { flow.busy == .code }
+        flow.setCodeText("123456")
+        #expect(flow.codeText == "111111")
+        await settle { flow.busy == nil }
+        #expect(flow.failure == .codeWrong)
+        // Fixed after the answer: the sixth digit sends it.
+        service.script.delay = .zero
+        flow.setCodeText("123456")
+        await settle { flow.stage == .handle }
+        #expect(flow.stage == .handle)
+    }
+
     // MARK: The name, however the profile is left
+
+    /// An Apple sheet whose sign-in failed leaves no name for the email account that follows
+    /// (it may be someone else's).
+    @Test func aFailedAppleSignInLendsNoNameToEmail() async {
+        service.script.signUpsClosed = true
+        let flow = flow()
+        await flow.continueWithApple()
+        #expect(flow.failure == .signUpsClosed)
+        service.script.signUpsClosed = false
+        flow.startEmail()
+        flow.setEmailText("bob@example.com")
+        await flow.sendCode()
+        flow.setCodeText("123456")
+        await settle { flow.stage == .handle }
+        #expect(flow.nameText.isEmpty)
+        #expect(flow.handleText.isEmpty)
+        let other = self.flow()
+        #expect(other.nameText.isEmpty)
+    }
+
+    /// One account's profile, its session ended, another account signs in: its profile starts
+    /// empty.
+    @Test func anotherAccountStartsItsOwnProfile() async {
+        let flow = flow()
+        await flow.continueWithApple()
+        flow.setHandleText("abe2")
+        await service.signOut()
+        await settle { flow.stage == .offer }
+        service.script.accountID = "00000000-0000-7000-8000-000000000002"
+        flow.startEmail()
+        flow.setEmailText("bob@example.com")
+        await flow.sendCode()
+        flow.setCodeText("123456")
+        await settle { flow.stage == .handle }
+        #expect(flow.nameText.isEmpty)
+        #expect(flow.handleText.isEmpty)
+        #expect(flow.handleStatus == .empty)
+    }
 
     /// Not Now on the intro's profile, or the sheet swiped away: the next Passport opens on the
     /// profile with Apple's name, though Apple sends it only once.

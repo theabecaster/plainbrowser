@@ -70,10 +70,16 @@ nonisolated enum AppleNameMemory {
 
     /// The name from Apple's sheet, before the server has said which account it is: a
     /// Passport opened meanwhile (a link cut the intro while the sign-in was out) meets the
-    /// account first and takes the name from here. Good for `pendingLife`; the profile shows
-    /// it in an editable field, never sends it unseen.
+    /// account first and takes the name from here, and so does the first Passport after a
+    /// restart that cut the sign-in before its account was known. A new Apple sheet, a failed
+    /// sign-in or an email sign-in clears it; `pendingLife` at most. The profile
+    /// shows it in an editable field, never sends it unseen.
     static let pendingKey = "PlainProfileName.pending"
-    static let pendingLife: TimeInterval = 600
+    static let pendingLife: TimeInterval = 86_400
+
+    static func clearPending(defaults: UserDefaults = TestIsolation.defaults) {
+        defaults.removeObject(forKey: pendingKey)
+    }
 
     static func rememberPending(_ name: String, now: Date = Date(), defaults: UserDefaults = TestIsolation.defaults) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)

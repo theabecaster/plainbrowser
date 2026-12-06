@@ -133,8 +133,8 @@ struct MessagesHeading: View {
         VStack(spacing: 0) {
             DisplayText(lead: "", emphasis: "Messages", trail: "")
                 .entrance(1)
-            // One sentence a line; the same words as the sign-in sheet.
-            Text("Message friends who use Plain.\nOnly you and your friends can read them.")
+            // The same words as the sign-in sheet's heading.
+            Text("Message friends who use Plain.")
                 .font(.title3)
                 .opacity(0.75)
                 .multilineTextAlignment(.center)

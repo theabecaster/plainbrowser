@@ -30,7 +30,7 @@ slow network, may use VoiceOver or large text, and may be holding the phone in o
 
 Where: the Messages chip's sheet, and the intro's Messages step.
 
-- Title: **Messages**, with a small lock line: **Only you and your friends can read them.**
+- Title: **Messages**, with a small lock line: **Only you and your friends can read them.** (Removed 2026-12-05 night, owner: "I don't like it there, not needed". The heading's line is now "Message friends who use Plain." on the sheet and the intro alike.)
 - **Continue with Apple**: Apple's own button (`ASAuthorizationAppleIDButton`, type `.continue`),
   full width, the one main action. No words around it that make it read as sign-up only: it
   signs in and signs up alike.

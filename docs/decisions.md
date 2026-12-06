@@ -8817,3 +8817,7 @@ after each call returns) found these, now fixed:
   made; the chip then reopened the Passport over the Messages it had just asked for.
 - **Continue with Email works while the session is read.** In the first moments after launch the
   tap did nothing visible; the field now opens at once.
+- **No lock line.** The owner: "Only you and your friends can read them." — "I don't like it there,
+  not needed." Gone from the sheet's heading and the intro's step (phone, wide, update intro). The
+  heading says "Message friends who use Plain." in both places; the line under the buttons speaks
+  only for a failure or "Sign in again to use Messages."

@@ -233,6 +233,8 @@ public final class PassportFixtureService: PassportService {
         /// at a time, as the engine's events reach `MessagesService` (its pump runs after the
         /// call). Zero: at once, inside the call.
         public var accountDelay: Duration = .zero
+        /// The id of the account the next sign-in finds.
+        public var accountID = "00000000-0000-7000-8000-000000000001"
         public init() {}
     }
 
@@ -300,7 +302,7 @@ public final class PassportFixtureService: PassportService {
     private func signIn(_ method: SignInMethod) throws {
         let handle = script.existingHandle
         if handle == nil, script.signUpsClosed { throw MessagesError.inviteRequired }
-        let account = MessagesAccount(id: "00000000-0000-7000-8000-000000000001", handle: handle, memberNumber: 4213, createdAt: Self.created)
+        let account = MessagesAccount(id: script.accountID, handle: handle, memberNumber: 4213, createdAt: Self.created)
         signInMethod = method
         if handle == nil {
             publish([.needsHandle(account)])

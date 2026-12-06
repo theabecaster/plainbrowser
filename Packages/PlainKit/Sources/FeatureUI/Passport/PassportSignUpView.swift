@@ -156,8 +156,8 @@ struct PassportSignUpView: View {
         return flow.formPhase == .start || !isShort
     }
 
-    /// "Messages" and the lock line; "Your Profile" once the account is in. The words change in
-    /// place, as one heading.
+    /// "Messages" and what it is, as the intro's step says it; "Your Profile" once the account
+    /// is in. The words change in place, as one heading.
     private var heading: some View {
         let isProfile = flow.stage == .handle
         return VStack(spacing: Spacing.s) {
@@ -167,7 +167,7 @@ struct PassportSignUpView: View {
                 .contentTransition(.opacity)
                 .accessibilityAddTraits(.isHeader)
             if !isProfile {
-                Label("Only you and your friends can read them.", systemImage: "lock.fill")
+                Text("Message friends who use Plain.")
                     .font(.subheadline)
                     .foregroundStyle(Style.inkSecondary)
                     .transition(.opacity)

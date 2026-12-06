@@ -181,9 +181,9 @@ struct PassportSignInForm: View {
         case .email: return "We'll email you a 6-digit code."
         case .code: return flow.codeResent ? "New code sent. Use the newest email." : "Enter the code we emailed you."
         default:
-            // The sheet says what Messages is; the intro's headline already does, so there it
-            // speaks only after a session ended.
-            if place.isIntro, flow.offerLine == "Message friends who use Plain." { return nil }
+            // The heading over the form says what Messages is, on the sheet and the intro alike:
+            // the line speaks only after a session ended.
+            if flow.offerLine == "Message friends who use Plain." { return nil }
             return flow.offerLine
         }
     }

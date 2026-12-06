@@ -55,7 +55,7 @@ struct AppleNameMemoryTests {
         #expect(AppleNameMemory.name(account: "a1", defaults: defaults) == "Abe")
         #expect(AppleNameMemory.takePending(for: "a2", now: now, defaults: defaults) == nil)
         AppleNameMemory.rememberPending("Abe", now: now, defaults: defaults)
-        #expect(AppleNameMemory.takePending(for: "a3", now: now.addingTimeInterval(601), defaults: defaults) == nil)
+        #expect(AppleNameMemory.takePending(for: "a3", now: now.addingTimeInterval(AppleNameMemory.pendingLife + 1), defaults: defaults) == nil)
         #expect(AppleNameMemory.name(account: "a3", defaults: defaults) == nil)
     }
 }

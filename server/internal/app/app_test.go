@@ -351,7 +351,7 @@ func TestApexPaths(t *testing.T) {
 		return resp.StatusCode
 	}
 	for path, want := range map[string]int{
-		"/get": 200, "/get/go": 302, "/get.png": 200, "/join": 200, "/@ana": 200, "/support": 200, "/c": 200,
+		"/get": 200, "/get/go": 302, "/get.png": 200, "/join": 200, "/@ana": 200, "/support": 200, "/c": 200, "/privacy": 200, "/terms": 200,
 		"/brand/mark@2x.png": 200, "/.well-known/apple-app-site-association": 200, "/startz": 200,
 	} {
 		if got := call("plainbrowser.com", path); got != want {

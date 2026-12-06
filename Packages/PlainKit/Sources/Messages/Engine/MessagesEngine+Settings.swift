@@ -364,6 +364,19 @@ extension MessagesEngine {
         await publishAll()
     }
 
+    /// A chat deleted on another phone leaves the list, unless a message of this phone is still
+    /// on its way there (no `seq` yet): the chat stays so its send can be seen. The settings
+    /// record and the `sync` message both come here, so either order ends the same.
+    nonisolated static func hideCleared(_ id: Int64, in db: Database) throws {
+        try db.execute(
+            sql: """
+                UPDATE conversation SET state = 3, unread_count = 0 WHERE id = ? AND state IN (0, 1)
+                  AND NOT EXISTS (SELECT 1 FROM message WHERE conversation_id = ? AND seq IS NULL)
+                """,
+            arguments: [id, id]
+        )
+    }
+
     /// The record as last applied, again: a conversation that just arrived gets its pin, mark and
     /// deletion.
     func reapplySettings() async {

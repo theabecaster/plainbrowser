@@ -165,6 +165,36 @@ import Testing
         await stop(ana1, ana2, ana3, ana4, ben)
     }
 
+    /// A deleted chat leaves the other phone's list when the deleting phone's `sync` message gets
+    /// there before the settings record does (the record is held back here), and stays gone once
+    /// the record follows.
+    @Test func aDeleteThatArrivesBeforeTheRecordHidesTheChat() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("hello", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hello"] }
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has it") { await ana2.texts(in: chat) == ["hello"] }
+
+        await server.hold("/v1/account/settings")
+        try await ana2.engine.deleteConversation(conversationID: chat)
+        try await eventually("cleared on ana1") { await ana1.texts(in: chat).isEmpty }
+        try await eventually("gone from ana1's list") { await ana1.probe.conversations.contains { $0.id == chat } == false }
+        await server.release("/v1/account/settings")
+        try await eventually("the record went up") {
+            let store = await ana2.engine.store
+            return ((try? await store?.read { db in try db.engineValue("settings.pending") }) ?? nil) == nil
+        }
+        try await eventually("ana1 read it") {
+            let store = await ana1.engine.store
+            let record = (try? await store?.read { db in try db.engineValue("settings.record") }) ?? nil
+            return record.map { String(decoding: $0, as: UTF8.self).contains("\"cleared\":{\"\(chat)\"") } ?? false
+        }
+        #expect(await ana1.probe.conversations.contains { $0.id == chat } == false)
+        await stop(ana1, ana2, ben)
+    }
+
     /// A server that serves an older settings record (rolled back) does not undo a choice a phone
     /// already applied.
     @Test func anOlderSettingsRecordIsIgnored() async throws {
@@ -304,11 +334,13 @@ import Testing
         // As if these came before the log: the log forgets them, and the store marks them for
         // the one-time snapshot.
         try await eventually("uploaded") { await server.historyCount("ana") >= 2 }
+        // The log goes first: a flush already running takes the seeds as soon as they are
+        // written, and a snapshot it sent before the drop would be dropped with the rest.
+        await server.dropHistory("ana")
         let store = try #require(await ana1.engine.store)
         _ = try await store.write { db in
             try db.execute(sql: "INSERT OR IGNORE INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL")
         }
-        await server.dropHistory("ana")
         await ana1.engine.flushHistory()
         try await eventually("snapshot uploaded") { await server.historyCount("ana") >= 1 }
 

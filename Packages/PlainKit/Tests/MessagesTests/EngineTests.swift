@@ -154,7 +154,8 @@ import Testing
         let back = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: benSecrets, directory: directory)
         try await eventually("Ben is back") { await back.probe.account.isReady }
         #expect(await back.texts(in: conversation) == [secret])
-        #expect(await back.probe.conversations.first?.title == "ana")
+        // The list is published after the account state (`addContinuation`), so it is waited for.
+        try await eventually("Ben's list shows Ana") { await back.probe.conversations.first?.title == "ana" }
         await back.engine.setActive(true)
         _ = await ana.send("second", in: conversation)
         try await eventually("Ben still receives") { await back.texts(in: conversation) == [secret, "second"] }

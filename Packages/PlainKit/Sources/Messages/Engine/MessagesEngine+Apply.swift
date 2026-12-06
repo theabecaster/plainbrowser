@@ -655,8 +655,8 @@ extension MessagesEngine {
 
     /// One deletion rule (review N10) for both ways a delete reaches a phone: the settings
     /// record's `cleared` and the deleting phone's `sync` message. The messages through `through`
-    /// go, and the chat leaves the list when nothing past them is left (`last_seq <= cleared_seq`)
-    /// and nothing of this phone's is on its way there. Whichever of the two comes first, the
+    /// go, and the chat leaves the list when nothing past them is left (`last_seq <= cleared_seq`,
+    /// `hideCleared`: unless a message of this phone is still on its way there). Whichever of the two comes first, the
     /// other then changes nothing. The words to forget in the history log come back.
     nonisolated static func applyClear(_ id: Int64, server: ID16, through: UInt64, in db: Database) throws -> [ForgetTarget] {
         guard let row = try Row.fetchOne(db, sql: "SELECT cleared_seq, last_seq FROM conversation WHERE id = ?", arguments: [id]),
@@ -667,9 +667,7 @@ extension MessagesEngine {
         try db.execute(sql: "UPDATE conversation SET cleared_seq = ? WHERE id = ?", arguments: [Int64(through), id])
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
         try clearKeyNotices(id, through: Int64(through), in: db)
-        if UInt64(row["last_seq"] as Int64) <= through, try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND seq IS NULL", [id]) == nil {
-            try db.execute(sql: "UPDATE conversation SET state = 3, unread_count = 0 WHERE id = ? AND state IN (0, 1)", arguments: [id])
-        }
+        if UInt64(row["last_seq"] as Int64) <= through { try hideCleared(id, in: db) }
         try recountUnread(id, in: db)
         return forget
     }

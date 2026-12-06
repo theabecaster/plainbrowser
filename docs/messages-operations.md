@@ -323,8 +323,11 @@ Why these are enough:
 A block made after the restore point is gone from the restored database. The device it was
 made on still holds it (storage: the contact's blocked state). The rule asked of the app in
 section 2 (b) restores it: the app keeps its database through the forced sign-in, and after
-any sign-in, before it registers a push token or reads its queue, it `PUT`s every block it
-holds that the server lacks. A restore signs every device
+any sign-in, before it registers a push token or reads its queue, it reads `GET /v1/blocks`.
+Its `restores` (the restore count `k`) is above the one the device saved at its last read, so
+the device `PUT`s every block it holds that the server lacks. Without a restore since, the
+server's list is the account's and the device takes it, unblocks included (api §8). A restore
+signs every device
 out and removes every push token, so no blocked person's message is shown or pushed to a
 device before that device has re-sent the blocks it holds.
 

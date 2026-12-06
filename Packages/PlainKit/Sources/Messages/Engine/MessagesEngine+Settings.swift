@@ -90,7 +90,7 @@ extension MessagesEngine {
         (try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
     }
 
-    private func pendingSettings() async -> [SettingsOp] {
+    func pendingSettings() async -> [SettingsOp] {
         guard let store else { return [] }
         let data = try? await store.read { db in try db.engineValue("settings.pending") }
         return (data ?? nil).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
@@ -118,6 +118,8 @@ extension MessagesEngine {
                 switch op {
                 case .readReceipts(let on):
                     try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [on])
+                    // Chosen here: in force at once, before the account's record is read.
+                    try db.setEngineValue("settings.receipts-chosen", Data([1]))
                 case .pin(let conversation, let on):
                     if on {
                         let next = (try db.int("SELECT max(pin_order) FROM conversation") ?? -1) + 1
@@ -191,80 +193,105 @@ extension MessagesEngine {
     private func syncSettingsOnce() async {
         for _ in 0..<3 {
             guard let store, let token, let keys = accountDataKeys() else { return }
-            let read: SettingsWire.Read
-            do { read = try await api.call("GET", "/v1/account/settings", token: token) } catch {
-                handleSessionError(error)
-                return
-            }
-            guard self.token == token else { return }
-            var record: [String: Any] = [:]
             let persisted = await pendingSettings()
-            var pending = persisted
-            if let blob = read.blob {
-                switch keys.openSettings(blob.data) {
-                case .plaintext(let json): record = Self.settingsJSON(json)
-                case .newerVersion:
-                    // A newer Plain wrote it: left alone; this device keeps its own choices.
-                    return
-                case .otherKey:
-                    // Sealed under a key the account replaced (§6): no record for this key.
-                    Self.log.error("settings record under another key; written anew")
-                case .unreadable:
-                    // Never taken as "nothing chosen": this device keeps what it has until a
-                    // change of its own writes a readable record.
-                    Self.log.error("settings record unreadable")
-                    guard !pending.isEmpty, let last = await knownSettings() else { return }
-                    record = last
-                }
-            }
-            // A record older than one this device already applied (a server serving an old
-            // copy): ignored, and a change of this device's goes on top of the newer one it knows.
-            let known = await knownGeneration()
-            if Self.generation(record) < known {
-                Self.log.error("settings record older than the one applied here")
-                guard !pending.isEmpty, let last = await knownSettings() else { return }
-                record = last
-            }
             // A device that held its Read Receipts switch Off before the account kept it: Off
             // becomes the account's (On is the default and needs no write).
-            if record["read_receipts"] == nil,
-               (try? await store.read({ db in try db.int("SELECT read_receipts FROM account WHERE id = 1") })) == 0,
-               !pending.contains(where: { if case .readReceipts = $0 { true } else { false } }) {
-                pending.append(.readReceipts(false))
-            }
-            guard !pending.isEmpty else {
-                await adoptSettings(record, revision: read.revision)
+            let receiptsOff = (try? await store.read({ db in try db.int("SELECT read_receipts FROM account WHERE id = 1") })) == 0
+            let outcome = await settingsRound(pending: persisted, known: await knownSettings(), keys: keys, token: token, receiptsOff: receiptsOff)
+            guard self.token == token else { return }
+            switch outcome {
+            case .read(let record, let revision):
+                await adoptSettings(record, revision: revision)
                 return
-            }
-            for op in pending { Self.apply(op, to: &record) }
-            // The record's own count of writes, sealed with it: a device never goes back to a
-            // lower one.
-            record["gen"] = max(Self.generation(record), known) + 1
-            let blob: Data
-            do { blob = try keys.sealSettings(Self.settingsData(record)) } catch {
-                Self.log.error("settings too large to seal")
-                return
-            }
-            do {
-                let written: SettingsWire.Written = try await api.call(
-                    "PUT", "/v1/account/settings", token: token, body: SettingsWire.Write(base: read.revision, blob: Wire.B64(blob))
-                )
+            case .wrote(let record, let revision):
                 // Only operations that were stored count; one added for an older device's switch
-                // was not.
+                // was not. Only what was written leaves the pending list; a change made meanwhile
+                // stays.
                 let count = persisted.count
-                // Only what was written leaves the pending list; a change made meanwhile stays.
                 _ = try? await store.write { db in
                     var now = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
                     now.removeFirst(min(count, now.count))
                     try db.setEngineValue("settings.pending", now.isEmpty ? nil : try JSONEncoder().encode(now))
                 }
-                await adoptSettings(record, revision: written.revision)
+                await adoptSettings(record, revision: revision)
                 return
-            } catch {
-                if error.code == "revision_conflict" { continue }
-                handleSessionError(error)
+            case .conflict: continue
+            case .skipped: return
+            case .failed(let error):
+                handleSessionError(error, token: token)
                 return
             }
+        }
+    }
+
+    enum SettingsRound {
+        /// Nothing to write: the record as read, to apply.
+        case read([String: Any], revision: UInt64)
+        /// The operations went on top: the record as written.
+        case wrote([String: Any], revision: UInt64)
+        /// Another device wrote first: read again.
+        case conflict
+        /// Left alone (a newer Plain's record; one this device cannot read or that is older than
+        /// the one it applied, with nothing to write; too large to seal).
+        case skipped
+        case failed(APIError)
+    }
+
+    /// One read of the account's settings record and, with operations, one write of them on top.
+    /// `known`: the record as this device last applied it. Used by the sync and by a sign-out's
+    /// leftovers, sent after the phone's data is gone (`flushLeftovers`).
+    func settingsRound(
+        pending persisted: [SettingsOp], known last: [String: Any]?, keys: AccountData.Keys, token: String, receiptsOff: Bool
+    ) async -> SettingsRound {
+        let read: SettingsWire.Read
+        do { read = try await api.call("GET", "/v1/account/settings", token: token) } catch { return .failed(error) }
+        var record: [String: Any] = [:]
+        var pending = persisted
+        if let blob = read.blob {
+            switch keys.openSettings(blob.data) {
+            case .plaintext(let json): record = Self.settingsJSON(json)
+            case .newerVersion:
+                // A newer Plain wrote it: left alone; this device keeps its own choices.
+                return .skipped
+            case .otherKey:
+                // Sealed under a key the account replaced (§6): no record for this key.
+                Self.log.error("settings record under another key; written anew")
+            case .unreadable:
+                // Never taken as "nothing chosen": this device keeps what it has until a
+                // change of its own writes a readable record.
+                Self.log.error("settings record unreadable")
+                guard !pending.isEmpty, let last else { return .skipped }
+                record = last
+            }
+        }
+        // A record older than one this device already applied (a server serving an old
+        // copy): ignored, and a change of this device's goes on top of the newer one it knows.
+        let known = last.map(Self.generation) ?? 0
+        if Self.generation(record) < known {
+            Self.log.error("settings record older than the one applied here")
+            guard !pending.isEmpty, let last else { return .skipped }
+            record = last
+        }
+        if record["read_receipts"] == nil, receiptsOff, !pending.contains(where: { if case .readReceipts = $0 { true } else { false } }) {
+            pending.append(.readReceipts(false))
+        }
+        guard !pending.isEmpty else { return .read(record, revision: read.revision) }
+        for op in pending { Self.apply(op, to: &record) }
+        // The record's own count of writes, sealed with it: a device never goes back to a
+        // lower one.
+        record["gen"] = max(Self.generation(record), known) + 1
+        let blob: Data
+        do { blob = try keys.sealSettings(Self.settingsData(record)) } catch {
+            Self.log.error("settings too large to seal")
+            return .skipped
+        }
+        do {
+            let written: SettingsWire.Written = try await api.call(
+                "PUT", "/v1/account/settings", token: token, body: SettingsWire.Write(base: read.revision, blob: Wire.B64(blob))
+            )
+            return .wrote(record, revision: written.revision)
+        } catch {
+            return error.code == "revision_conflict" ? .conflict : .failed(error)
         }
     }
 
@@ -276,7 +303,7 @@ extension MessagesEngine {
     }
 
     /// The record as this device last applied it.
-    private func knownSettings() async -> [String: Any]? {
+    func knownSettings() async -> [String: Any]? {
         if let lastSettings { return lastSettings }
         let data = try? await store?.read { db in try db.engineValue("settings.record") }
         guard let data = data ?? nil else { return nil }
@@ -320,17 +347,8 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE conversation SET marked_unread = 1 WHERE server_id = ?", arguments: [c])
             }
             for (c, through) in cleared {
-                guard let row = try Row.fetchOne(db, sql: "SELECT id, cleared_seq, last_seq FROM conversation WHERE server_id = ?", arguments: [c]),
-                      UInt64(row["cleared_seq"] as Int64) < through
-                else { continue }
-                let id: Int64 = row["id"]
-                // The deleted words leave this device's log uploads and the server's copy too.
-                if let server = ID16(uuidString: c) { forget += try Self.forgetTargets(id, server: server, through: through, in: db) }
-                try db.execute(sql: "UPDATE conversation SET cleared_seq = ? WHERE id = ?", arguments: [Int64(through), id])
-                try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
-                try Self.clearKeyNotices(id, through: Int64(through), in: db)
-                if UInt64(row["last_seq"] as Int64) <= through { try Self.hideCleared(id, in: db) }
-                try Self.recountUnread(id, in: db)
+                guard let server = ID16(uuidString: c), let id = try db.conversationRowID(server) else { continue }
+                forget += try Self.applyClear(id, server: server, through: through, in: db)
             }
             return forget
         }) ?? []
@@ -376,14 +394,16 @@ extension MessagesEngine {
     // MARK: Read Receipts (M18)
 
     /// Read receipts go out, and others' Read shows, only with the switch On, and only once this
-    /// device has read the account's choice (a new phone never sends one before it knows).
+    /// device has read the account's choice or the person chose here (a new phone never sends
+    /// one before it knows). The Read Receipts row shows the same value (sync minors).
     func readReceiptsOn() async -> Bool {
         guard let store else { return false }
         return (try? await store.read { db in try Self.readReceiptsOn(db) }) ?? false
     }
 
     nonisolated static func readReceiptsOn(_ db: Database) throws -> Bool {
-        try db.int("SELECT read_receipts FROM account WHERE id = 1") == 1 && db.engineValue("settings.restored") != nil
+        guard try db.int("SELECT read_receipts FROM account WHERE id = 1") == 1 else { return false }
+        return try db.engineValue("settings.restored") != nil || db.engineValue("settings.receipts-chosen") != nil
     }
 
     /// Turning the switch Off drops the `read` receipts still waiting to go.

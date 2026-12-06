@@ -145,6 +145,11 @@ extension MessagesEngine {
 
     func setBlocked(_ blocked: Bool, accountID: String) async throws {
         guard let account = ID16(uuidString: accountID), let store else { throw MessagesError.notFound }
+        blocksInFlight += 1
+        defer {
+            blocksInFlight -= 1
+            blockChanges += 1
+        }
         do {
             try await authed { token throws(APIError) in
                 try await self.api.run(blocked ? "PUT" : "DELETE", "/v1/blocks/\(account.uuidString)", token: token)
@@ -593,7 +598,7 @@ extension MessagesEngine {
         } catch {
             // No answer: the next connect sends it again (`resendReadPositions`). A refusal is
             // final (the conversation is gone for this account): it is not asked again.
-            handleSessionError(error)
+            handleSessionError(error, token: token)
             if error.isUnknownOutcome || ["session_invalid", "account_banned", "upgrade_required", "device_required", "rate_limited"].contains(error.code ?? "") {
                 return
             }
@@ -752,9 +757,10 @@ extension MessagesEngine {
         wakeOutbox()
     }
 
+    /// The switch as it is in force on this phone: Off on a new phone until it has read the
+    /// account's choice, exactly as `readReceiptsOn` treats it (sync minors).
     func readReceipts() async -> Bool {
-        guard let store else { return true }
-        return ((try? await store.read { db in try db.int("SELECT read_receipts FROM account WHERE id = 1") } ?? 1) ?? 1) == 1
+        await readReceiptsOn()
     }
 
     /// The switch belongs to the account (its settings record, protocol §9B): every device

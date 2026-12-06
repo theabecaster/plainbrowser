@@ -756,6 +756,409 @@ import Testing
         await stop(ana1, ana2, ana3, ana4, benNew)
     }
 
+    // MARK: The same on every device (review round 2, package 5)
+
+    /// A friend's name as a phone shows it.
+    private func name(_ d: TestDevice, of account: String) async -> String? {
+        guard let id = ID16(uuidString: account) else { return nil }
+        return await d.engine.friend(id).name
+    }
+
+    /// A group's name as a phone keeps it.
+    private func title(_ d: TestDevice, _ conversation: String) async -> String? {
+        let store = await d.engine.store
+        return (try? await store?.read { db in try String.fetchOne(db, sql: "SELECT title FROM conversation WHERE server_id = ?", arguments: [conversation]) }) ?? nil
+    }
+
+    /// The "named the group" lines a phone shows, in order.
+    private func renameLines(_ d: TestDevice, _ conversation: String) async -> [String] {
+        await d.engine.messages(conversationID: conversation, limit: 500).items.compactMap { item in
+            if case .notice(.renamed(let name)) = item.content { name ?? "" } else { nil }
+        }
+    }
+
+    private func reaction(_ d: TestDevice, _ message: String, _ conversation: String) async -> String? {
+        await d.engine.messages(conversationID: conversation, limit: 500).items.first { $0.id == message }?.reactions.map(\.emoji).sorted().joined()
+    }
+
+    /// N9: a rename on one phone reaches the account's other phone at once (the server's
+    /// `profile` event), at its next activation when it was away, and, against a server without
+    /// the event, through the rename's own `profile` message. That phone then sends the new
+    /// name to friends, never the old one.
+    @Test func aRenameReachesTheAccountsOtherPhones() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let cy = try await signUp("cy")
+        let anaID = await ana1.accountID
+        try await ana1.engine.setProfile(MessagesProfile(name: "Ana"))
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("hi", in: chat)
+        try await eventually("ben knows Ana") { await name(ben, of: anaID) == "Ana" }
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has the name") { await ana2.probe.profile.name == "Ana" }
+
+        // Online: the event.
+        try await ana1.engine.setProfile(MessagesProfile(name: "Ana Two"))
+        try await eventually("ana2 renamed by the event") { await ana2.probe.profile.name == "Ana Two" }
+
+        // Away: the next activation reads it.
+        await ana2.engine.setActive(false)
+        try await ana1.engine.setProfile(MessagesProfile(name: "Ana Three"))
+        try await online(ana2)
+        try await eventually("ana2 renamed at activation") { await ana2.probe.profile.name == "Ana Three" }
+
+        // No event (an older server), no activation: ana1's `profile` message to the chat
+        // reaches ana2 too, and is its cue to read the profile.
+        await server.sendProfileEvents(false)
+        try await ana1.engine.setProfile(MessagesProfile(name: "Ana Four"))
+        try await eventually("ana2 renamed by the message") { await ana2.probe.profile.name == "Ana Four" }
+
+        // ana2 writes to someone new: they hear the new name, never an old one.
+        let cyChat = try await dm(ana2, with: "cy")
+        _ = await ana2.send("hi Cy", in: cyChat)
+        try await eventually("cy has it") { await cy.texts(in: cyChat) == ["hi Cy"] }
+        try await eventually("cy knows the new name") { await name(cy, of: anaID) == "Ana Four" }
+        try await eventually("ben knows the new name") { await name(ben, of: anaID) == "Ana Four" }
+        await stop(ana1, ana2, ben, cy)
+    }
+
+    /// Friends' names and group names take the newest, not the one applied last: a new phone
+    /// gets the newest from its queue while the history log still brings older ones. Saying the
+    /// group's name again to someone just added is not a new "named the group" line.
+    @Test func namesAndGroupNamesKeepTheNewest() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let cy = try await signUp("cy")
+        let benID = await ben.accountID
+        let cyID = await cy.accountID
+        try await ben.engine.setProfile(MessagesProfile(name: "Ben 1"))
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("hi", in: chat)
+        // Ben answers: the request is accepted, and his name goes with it.
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hi"] }
+        _ = await ben.send("hi Ana", in: chat)
+        try await eventually("ana1 knows Ben 1") { await name(ana1, of: benID) == "Ben 1" }
+        try await ben.engine.setProfile(MessagesProfile(name: "Ben 2"))
+        try await eventually("ana1 knows Ben 2") { await name(ana1, of: benID) == "Ben 2" }
+        let group = try await ana1.engine.createGroup(name: "Trip", memberAccountIDs: [benID])
+        try await eventually("ben has the group") { await title(ben, group) == "Trip" }
+        try await ana1.engine.renameGroup(conversationID: group, name: "Trip 2")
+        try await eventually("ben has the new name") { await title(ben, group) == "Trip 2" }
+        try await eventually("ana1's log has it all") {
+            let left = await unsent(ana1), logged = await server.historyCount("ana")
+            return left == 0 && logged >= 4
+        }
+
+        // A new phone whose history read waits: the newest names come first, from its queue.
+        await server.hold("/v1/history/records", of: "ana")
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await ben.engine.setProfile(MessagesProfile(name: "Ben 3"))
+        try await ana1.engine.renameGroup(conversationID: group, name: "Trip 3")
+        try await eventually("ana2 has the newest from its queue") {
+            let n = await name(ana2, of: benID), t = await title(ana2, group)
+            return n == "Ben 3" && t == "Trip 3"
+        }
+        await server.release("/v1/history/records")
+        try await eventually("ana2 read the log") { await renameLines(ana2, group).count >= 3 }
+        try await eventually("uploads settled") { await unsent(ana2) == 0 }
+        #expect(await name(ana2, of: benID) == "Ben 3")
+        #expect(await title(ana2, group) == "Trip 3")
+        // The same lines on every phone, in the server's order.
+        try await eventually("the same name lines") {
+            let a = await renameLines(ana1, group), b = await renameLines(ana2, group)
+            return a == ["Trip", "Trip 2", "Trip 3"] && a == b
+        }
+
+        // Adding Cy sends her the name: no new line for anyone who had it.
+        try await ana1.engine.changeGroup(conversationID: group, change: .add([cyID]))
+        try await eventually("cy has the group's name") { await title(cy, group) == "Trip 3" }
+        try await eventually("ben's lines settled") { await renameLines(ben, group) == ["Trip", "Trip 2", "Trip 3"] }
+        #expect(await renameLines(ana1, group) == ["Trip", "Trip 2", "Trip 3"])
+        #expect(await renameLines(ana2, group) == ["Trip", "Trip 2", "Trip 3"])
+        await stop(ana1, ana2, ben, cy)
+    }
+
+    /// N10, the reinstall half: a chat deleted on one phone stays gone on a reinstalled phone,
+    /// also when the history log refills it before the settings record is read there.
+    @Test func aDeletedChatStaysGoneAfterAReinstall() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("hi", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hi"] }
+        _ = await ben.send("hello", in: chat)
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has both") { await ana2.texts(in: chat).count == 2 }
+        try await ana1.engine.deleteConversation(conversationID: chat)
+        try await eventually("gone on ana2") { await ana2.probe.conversations.contains { $0.id == chat } == false }
+        try await eventually("the record went up") { await server.settings["ana"] != nil }
+        try await eventually("logs settled") {
+            let a = await unsent(ana1), b = await unsent(ana2)
+            return a == 0 && b == 0
+        }
+
+        // Reinstalled, with the record held back: the log comes first.
+        await server.hold("/v1/account/settings", of: "ana")
+        let again = try await reinstall(ana2, name: "ana")
+        try await Task.sleep(for: .milliseconds(300))
+        await server.release("/v1/account/settings")
+        try await eventually("the record read") { await again.engine.readReceiptsOn() }
+        try await eventually("still gone") {
+            let listed = await again.probe.conversations.contains { $0.id == chat }
+            let words = await again.texts(in: chat)
+            return !listed && words.isEmpty
+        }
+        // A new message brings it back, without what was deleted.
+        _ = await ben.send("still there?", in: chat)
+        try await eventually("back") { await again.texts(in: chat) == ["still there?"] }
+        await stop(ana1, again, ben)
+    }
+
+    /// Two phones of one account react to the same message, and edit the same message, at once:
+    /// every phone ends with the newer one by the server's order (sync minors).
+    @Test func twoPhonesReactingAndEditingAtOnceAgree() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        let mine = await ana1.send("first words", in: chat)
+        let his = try await {
+            try await eventually("ben has it") { await ben.texts(in: chat) == ["first words"] }
+            return await ben.send("hello", in: chat)
+        }()
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has both") { await ana2.texts(in: chat).count == 2 }
+
+        // Two rounds: four edits, inside the five a message allows.
+        for round in 0..<2 {
+            // Both phones act while their sends wait, then the server takes them in some order.
+            await server.holdBundles(of: "ana", true)
+            let one = ["👍", "🎉", "🔥"][round], two = ["❤️", "😂", "👀"][round]
+            try await ana1.engine.react(emoji: one, messageID: his, conversationID: chat)
+            try await ana2.engine.react(emoji: two, messageID: his, conversationID: chat)
+            try await ana1.engine.edit(messageID: mine, conversationID: chat, text: "from one \(round)")
+            try await ana2.engine.edit(messageID: mine, conversationID: chat, text: "from two \(round)")
+            await server.holdBundles(of: "ana", false)
+            do {
+                try await eventually("round \(round): everyone agrees", seconds: 20) {
+                    let a = await transcript(ana1, chat), b = await transcript(ana2, chat), c = await transcript(ben, chat)
+                    let r = await reaction(ana1, his, chat)
+                    return a == b && b == c && (r == one || r == two) && a.contains { $0.contains("|e\(2 * round + 2)|") }
+                }
+            } catch {
+                @Sendable func outbox(_ d: TestDevice) async -> String {
+                    let store = await d.engine.store
+                    return ((try? await store?.read { db in
+                        try Row.fetchAll(db, sql: "SELECT kind, state, attempts, next_attempt_at, last_error FROM outbox").map { "\($0)" }
+                    }) ?? []).joined(separator: "; ")
+                }
+                Issue.record("""
+                    ana1: \(await transcript(ana1, chat)) outbox \(await outbox(ana1))
+                    ana2: \(await transcript(ana2, chat)) outbox \(await outbox(ana2))
+                    ben: \(await transcript(ben, chat)) bundles \(await server.count("POST /v1/bundles")) now \(await ana1.engine.nowMs)
+                    """)
+                throw error
+            }
+        }
+        await stop(ana1, ana2, ben)
+    }
+
+    /// The server's block list is the account's: a phone that returns under a new session takes
+    /// an unblock made elsewhere, and never blocks the person again. After a server restore, a
+    /// block the server lost goes back up from the phone that holds it (operations 7.5).
+    @Test func blocksFollowTheServersList() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let cy = try await signUp("cy")
+        let benID = await ben.accountID
+        let cyID = await cy.accountID
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await ana1.engine.setBlocked(true, accountID: benID)
+        try await eventually("blocked on ana2") { await ana2.probe.blocked.contains(benID) }
+
+        // ana2 is away and its session ends; meanwhile ana1 unblocks Ben.
+        let ana2Device = try #require(await ana2.engine.own?.device)
+        await ana2.engine.setActive(false)
+        try await ana1.engine.setBlocked(false, accountID: benID)
+        await server.endSessions(of: [ana2Device], except: nil, reason: "device_removed")
+        await ana2.engine.setActive(true)
+        try await eventually("ana2 asks to sign in again") { await ana2.probe.account == .signInAgain }
+        try await ana2.engine.signInForDevelopment(name: "ana")
+        try await eventually("ana2 is back") { await ana2.probe.account.isReady }
+        try await online(ana2)
+        try await eventually("the unblock holds on ana2") { await ana2.probe.blocked.isEmpty }
+        let benAccount = try #require(ID16(uuidString: benID))
+        #expect(await server.blocks["ana"]?.contains(benAccount) != true, "ana2 blocked Ben again")
+
+        // A restore loses a block made after its point: the phone holding it puts it back.
+        try await ana1.engine.setBlocked(true, accountID: cyID)
+        try await eventually("cy blocked on ana2") { await ana2.probe.blocked.contains(cyID) }
+        await server.restore("ana", keepHistory: await server.historyCount("ana"), keepBlocks: [])
+        for d in [ana1, ana2] {
+            try await eventually("asks to sign in again") { await d.probe.account == .signInAgain }
+            try await d.engine.signInForDevelopment(name: "ana")
+            try await eventually("back") { await d.probe.account.isReady }
+            try await online(d)
+        }
+        let cyAccount = try #require(ID16(uuidString: cyID))
+        try await eventually("cy blocked on the server again") { await server.blocks["ana"]?.contains(cyAccount) == true }
+        #expect(await ana1.probe.blocked == [cyID])
+        #expect(await ana2.probe.blocked == [cyID])
+        await stop(ana1, ana2, ben, cy)
+    }
+
+    /// A settings write and a history upload that failed go again with the next connection, not
+    /// only with the next change (sync minors).
+    @Test func failedWritesGoAgainOnReconnect() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("hi", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hi"] }
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has it") { await ana2.texts(in: chat) == ["hi"] }
+        try await eventually("ana1 settled") { await unsent(ana1) == 0 }
+        // ana2 is away, so each failure below is ana1's.
+        await ana2.engine.setActive(false)
+
+        await server.fail("/v1/account/settings", times: 1, of: "ana")
+        await ana1.engine.setPinned(true, conversationID: chat)
+        try await eventually("the write failed") { await server.accountFailures["ana"]?["/v1/account/settings"] == 0 }
+        await server.fail("/v1/history/records", times: 1, of: "ana")
+        _ = await ben.send("while it failed", in: chat)
+        try await eventually("ana1 has it") { await ana1.texts(in: chat).contains("while it failed") }
+        try await eventually("the upload failed") { await server.accountFailures["ana"]?["/v1/history/records"] == 0 }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await unsent(ana1) > 0)
+        // ana1's connection drops and comes back: both go.
+        await server.dropStreams()
+        try await eventually("uploaded") { await unsent(ana1) == 0 }
+        try await online(ana2)
+        try await eventually("pinned on ana2") { await ana2.probe.conversations.first { $0.id == chat }?.isPinned == true }
+        await stop(ana1, ana2, ben)
+    }
+
+    /// Sign Out with changes the account has not taken yet (offline): they go up with the
+    /// pending sign-out's session before it ends, so the account's other phones and a new phone
+    /// see them (sync minors).
+    @Test func anOfflineSignOutKeepsWhatWasNotSent() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("hi", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hi"] }
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has it") { await ana2.texts(in: chat) == ["hi"] }
+        try await eventually("ana1 settled") { await unsent(ana1) == 0 }
+        let ana2Device = try #require(await ana2.engine.own?.device)
+
+        // ana2 goes offline, pins the chat and signs out.
+        await server.fail("/v1/account/settings", times: 1000)
+        await server.fail("/v1/history", times: 1000)
+        await server.fail("/v1/devices", times: 1000)
+        await server.fail("/v1/auth", times: 1000)
+        await ana2.engine.setPinned(true, conversationID: chat)
+        await ana2.engine.signOut()
+        try await eventually("signed out") { await ana2.probe.account == .signedOut }
+        #expect(await ana1.probe.conversations.first { $0.id == chat }?.isPinned != true)
+
+        // Back online: the next start sends them, then ends the session.
+        await server.fail("/v1/account/settings", times: 0)
+        await server.fail("/v1/history", times: 0)
+        await server.fail("/v1/devices", times: 0)
+        await server.fail("/v1/auth", times: 0)
+        await ana2.engine.retryPendingSignOut()
+        try await eventually("pinned on ana1") { await ana1.probe.conversations.first { $0.id == chat }?.isPinned == true }
+        #expect(await server.signedOut.contains(ana2Device))
+        #expect(await ana2.engine.pendingSignOutIDs().isEmpty)
+        await stop(ana1, ana2, ben)
+    }
+
+    /// Sign Out on a network that hangs: the flush waits at most `messagesSignOutFlushWait`, the
+    /// phone is signed out, and what did not go up is sent with the pending sign-out's session
+    /// once the network answers.
+    @Test func aSignOutNeverHangsOnItsFlush() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("hi", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hi"] }
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has it") { await ana2.texts(in: chat) == ["hi"] }
+        await server.hold("/v1/account/settings", of: "ana")
+        await ana2.engine.setPinned(true, conversationID: chat)
+        let started = ContinuousClock.now
+        await ana2.engine.signOut()
+        #expect(ContinuousClock.now - started < .seconds(5), "the flush is bounded (3 s)")
+        try await eventually("signed out") { await ana2.probe.account == .signedOut }
+        await server.release("/v1/account/settings")
+        await ana2.engine.retryPendingSignOut()
+        try await eventually("pinned on ana1") { await ana1.probe.conversations.first { $0.id == chat }?.isPinned == true }
+        await stop(ana1, ana2, ben)
+    }
+
+    /// Restored messages count as unread only against the account's read position: while the
+    /// position cannot be read, a new phone shows none of its history as unread, and once it is
+    /// read, the same count as the account's other phones (review round 2, r2-history's rule).
+    @Test func restoredUnreadWaitsForTheReadPosition() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("hi", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hi"] }
+        for i in 0..<3 { _ = await ben.send("old \(i)", in: chat) }
+        try await eventually("ana1 has them") { await ana1.texts(in: chat).count == 4 }
+        await ana1.engine.markRead(conversationID: chat)
+        let chatID = try #require(ID16(uuidString: chat))
+        try await eventually("read on the server") { await server.accountRead("ana", chatID) > 0 }
+        _ = await ben.send("new", in: chat)
+        try await eventually("one unread on ana1") { await unread(ana1, chat) == 1 }
+        try await eventually("ana1's log has it all") { await unsent(ana1) == 0 }
+
+        await server.fail("/v1/unread", times: 1000)
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 restored the chat") { await ana2.texts(in: chat).count == 5 }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await unread(ana2, chat) == 0, "old history shown as unread")
+        await server.fail("/v1/unread", times: 0)
+        await server.dropStreams()
+        try await eventually("the account's count") { await unread(ana2, chat) == 1 }
+        await stop(ana1, ana2, ben)
+    }
+
+    /// The Read Receipts row shows what is in force: Off on a new phone until it has read the
+    /// account's choice, On at once when the person turns it on there (sync minors).
+    @Test func theReadReceiptsRowShowsWhatIsInForce() async throws {
+        let ana1 = try await signUp("ana")
+        await server.hold("/v1/account/settings", of: "ana")
+        let ana2 = try await phone(of: ana1, name: "ana")
+        #expect(await ana2.engine.readReceipts() == false)
+        #expect(await ana2.engine.readReceipts() == (await ana2.engine.readReceiptsOn()))
+        try await ana2.engine.setReadReceipts(true)
+        #expect(await ana2.engine.readReceipts() == true)
+        #expect(await ana2.engine.readReceiptsOn() == true)
+        await server.release("/v1/account/settings")
+        await stop(ana1, ana2)
+    }
+
+    /// A late answer for a session this phone no longer holds never ends the new one (account
+    /// minors: `token:` on every session error).
+    @Test func aLateErrorFromAnOldSessionLeavesTheNewOne() async throws {
+        let ana1 = try await signUp("ana")
+        let device = try #require(await ana1.engine.own?.device)
+        await server.hold("/v1/unread", of: "ana")
+        Task { await ana1.engine.refreshUnread() }
+        try await eventually("the read waits") { await server.waitingCount("/v1/unread") > 0 }
+        await server.endSessions(of: [device], except: nil, reason: "device_removed")
+        try await eventually("asks to sign in again") { await ana1.probe.account == .signInAgain }
+        try await ana1.engine.signInForDevelopment(name: "ana")
+        try await eventually("back") { await ana1.probe.account.isReady }
+        try await online(ana1)
+        await server.release("/v1/unread")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await ana1.probe.account.isReady, "the old session's answer ended the new one")
+        await stop(ana1)
+    }
+
     /// Waits until every phone shows the same `count` lines of `conversation`, receipts included.
     private func agree(_ phones: [(String, TestDevice)], _ conversation: String, count: Int, _ what: String) async throws {
         do {

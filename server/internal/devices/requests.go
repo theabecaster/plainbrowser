@@ -465,6 +465,14 @@ func (s *Service) HandleBlocks(w http.ResponseWriter, r *http.Request) error {
 	if list == nil {
 		list = []ids.ID{}
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"accounts": list})
+	// How many times the database was restored to an earlier point
+	// (operations 7.4): the app takes this list as the account's truth, and
+	// puts back the blocks it holds only when this moved since it last read
+	// it (operations 7.5; review round 2, account minors).
+	var restores int64
+	if err := s.Pool.QueryRow(ctx, `SELECT coalesce(max(k), 0) FROM restores`).Scan(&restores); err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"accounts": list, "restores": restores})
 	return nil
 }

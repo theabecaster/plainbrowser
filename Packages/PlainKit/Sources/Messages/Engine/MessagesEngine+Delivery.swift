@@ -7,8 +7,10 @@ import PlainSQLite
 // gave up for want of an answer, the push token, the read positions this device could not send,
 // and the account's read state from the unread summary.
 extension MessagesEngine {
-    /// The stream is up: everything that waited for the network goes now.
-    func didConnect() async {
+    /// The stream is up: everything that waited for the network goes now. `reconnect`: not the
+    /// run's first connect, whose account data `resume` already started.
+    func didConnect(reconnect: Bool = true) async {
+        if reconnect { syncAccountData() }
         // The last batch's acknowledgement, if its answer was lost: no new row would repeat it.
         await ackCommitted()
         await requeueUnanswered()
@@ -21,6 +23,17 @@ extension MessagesEngine {
         await flushReports()
         // Notification replies that waited for their conversation become its draft (review N3).
         await adoptWaitingReplies()
+    }
+
+    /// The account's data, read again and written where a write failed: the settings record (a
+    /// change made offline, a write that failed, a `settings` event missed while away), the
+    /// profile (a rename on another phone, N9), and the history log's uploads.
+    func syncAccountData() {
+        Task {
+            await self.syncSettings()
+            await self.syncProfile()
+            await self.flushHistory()
+        }
     }
 
     /// What `pushSentKey` holds for a token: the device, the token and its environment.
@@ -44,15 +57,17 @@ extension MessagesEngine {
     /// (storage S6.12): the listed conversations' `read_seq`, and the account's read position in
     /// every conversation (`reads`), so what another device read while this one was away is read
     /// here too. Positions only grow, so an older summary never brings back what was read.
+    /// Conversations the history log filled (`history.recount`) are counted here, once the
+    /// positions are known (docs/messages-account-data.md §4.4 step 6).
     func refreshUnread() async {
         guard let store, let token else { return }
         let summary: Wire.UnreadSummary
         do { summary = try await api.call("GET", "/v1/unread", token: token) } catch {
-            handleSessionError(error)
+            handleSessionError(error, token: token)
             return
         }
+        guard self.token == token else { return }
         let positions = summary.conversations.map { ($0.id, $0.readSeq) } + (summary.reads ?? []).map { ($0.id, $0.seq) }
-        guard !positions.isEmpty else { return }
         let changed = (try? await store.write { db -> Bool in
             var changed = false
             for (conversation, seq) in positions {
@@ -64,9 +79,20 @@ extension MessagesEngine {
                 )
                 changed = try Self.recountIfMoved(id, in: db) || changed
             }
+            for conversation in try Self.restoredToRecount(db) {
+                if let id = try db.conversationRowID(conversation) { changed = try Self.recountIfMoved(id, in: db) || changed }
+            }
+            try db.setEngineValue("history.recount", nil)
             return changed
         }) ?? false
         if changed { await publishAll() }
+    }
+
+    /// Conversations the history log filled whose unread count waits for the account's read
+    /// positions.
+    nonisolated static func restoredToRecount(_ db: Database) throws -> [ID16] {
+        guard let data = try db.engineValue("history.recount"), let ids = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+        return ids.compactMap(ID16.init(uuidString:))
     }
 
     /// Recounts a conversation's unread messages; true when the count changed.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 )
 
 // profileBlob is an opaque blob of n bytes as the app seals it: version 1
@@ -119,4 +120,41 @@ func TestAccountProfileLimits(t *testing.T) {
 		e.want(e.call("GET", "/v1/account/profile", tok, nil), 200, "")
 	}
 	e.want(e.call("GET", "/v1/account/profile", tok, nil), 429, "rate_limited")
+}
+
+// Wire §4A: a profile write tells the account's other devices with a `profile` event (review
+// round 2, N9), never the writer's own stream; a repeated write tells no one.
+func TestAccountProfileEvent(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, pk, tok := e.signUp("ana")
+	a1 := ana.first(tok)
+	a2, r := ana.enroll(pk)
+	e.want(r, 200, "")
+	s1 := e.open(a1.token, 0, false)
+	s1.want("meta")
+	s1.want("row") // a2's device_list
+	s2 := e.open(a2.token, 0, false)
+	s2.want("meta")
+
+	one := profileBlob(256, 0xA1)
+	if r := e.want(e.call("PUT", "/v1/account/profile", a1.token, map[string]any{"base": 0, "blob": b(one)}), 200, ""); r.Body["revision"] != float64(1) {
+		t.Fatalf("first: %v", r.Body)
+	}
+	if ev := s2.want("profile"); ev.json(t)["revision"] != float64(1) {
+		t.Fatalf("event: %v", ev.json(t))
+	}
+	s1.quiet(300 * time.Millisecond)
+	// The same write again (a lost answer): the revision it made, and no second event.
+	e.want(e.call("PUT", "/v1/account/profile", a1.token, map[string]any{"base": 0, "blob": b(one)}), 200, "")
+	s2.quiet(300 * time.Millisecond)
+	// The other phone renames: the first hears it.
+	e.want(e.call("PUT", "/v1/account/profile", a2.token, map[string]any{"base": 1, "blob": b(profileBlob(256, 0xA2))}), 200, "")
+	if ev := s1.want("profile"); ev.json(t)["revision"] != float64(2) {
+		t.Fatalf("event to the first: %v", ev.json(t))
+	}
+	s2.quiet(300 * time.Millisecond)
+	// A conflict tells no one.
+	e.want(e.call("PUT", "/v1/account/profile", a1.token, map[string]any{"base": 1, "blob": b(profileBlob(256, 0xA3))}), 409, "revision_conflict")
+	s2.quiet(300 * time.Millisecond)
 }

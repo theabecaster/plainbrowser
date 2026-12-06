@@ -50,6 +50,12 @@ actor FakeServer: MessagesTransport {
     private var accountReads: [String: [ID16: UInt64]] = [:]
     /// Queue rows a device lost to the 30-day expiry (api §6 `expired_through`).
     private var expired: [ID16: UInt64] = [:]
+    /// Each account's blocks (api §8), by account name, and how many restores the server had.
+    private(set) var blocks: [String: Set<ID16>] = [:]
+    private(set) var restores: UInt64 = 0
+    /// A server before the `profile` event (api §4A): a profile write tells no other device.
+    private(set) var profileEvents = true
+    func sendProfileEvents(_ on: Bool) { profileEvents = on }
 
     /// Serves the account's previous settings blob again under a newer revision (a rollback).
     func rollBackSettings(_ name: String) {
@@ -77,6 +83,9 @@ actor FakeServer: MessagesTransport {
     func setUnread(_ account: String, _ summary: [String: Any]) { unreadSummaries[account] = summary }
 
     func fail(_ path: String, times: Int) { failures[path] = times }
+    /// Requests from one account whose path contains the key fail in transport, this many times.
+    private(set) var accountFailures: [String: [String: Int]] = [:]
+    func fail(_ path: String, times: Int, of name: String) { accountFailures[name, default: [:]][path] = times }
     /// Accounts, by name, whose bundles fail in transport until released: orders deliveries.
     private var heldSenders: Set<String> = []
     func holdBundles(of name: String, _ held: Bool) { if held { heldSenders.insert(name) } else { heldSenders.remove(name) } }
@@ -247,7 +256,9 @@ actor FakeServer: MessagesTransport {
     /// A point-in-time restore of the database (operations 7.4) as an account sees it: its history
     /// log goes back to its first `keep` records (the rest were written after the restore point),
     /// and every session and queue row is gone, so each phone signs in again as a new device.
-    func restore(_ name: String, keepHistory keep: Int) {
+    func restore(_ name: String, keepHistory keep: Int, keepBlocks: Set<ID16>? = nil) {
+        restores += 1
+        if let keepBlocks { blocks[name] = keepBlocks }
         let kept = Array((history[name] ?? []).prefix(keep))
         history[name] = kept
         historyHeads[name] = kept.last?.pos ?? 0
@@ -279,6 +290,12 @@ actor FakeServer: MessagesTransport {
         for (key, left) in failures where left > 0 && path.contains(key) {
             failures[key] = left - 1
             throw URLError(.notConnectedToInternet)
+        }
+        if let name = session(request)?.name {
+            for (key, left) in accountFailures[name] ?? [:] where left > 0 && path.contains(key) {
+                accountFailures[name]?[key] = left - 1
+                throw URLError(.notConnectedToInternet)
+            }
         }
         if path == "/v1/bundles", let name = session(request)?.name, heldSenders.contains(name) { throw URLError(.notConnectedToInternet) }
         // A refusal's key may name the method too ("PUT /v1/…").
@@ -525,6 +542,7 @@ actor FakeServer: MessagesTransport {
                 return (409, ["error": "revision_conflict", "message": "", "revision": current])
             }
             profiles[session.name] = (current + 1, blob)
+            if profileEvents { publish("profile", ["revision": current + 1], to: otherDevices(of: session.name, except: session.device)) }
             return (200, ["revision": current + 1])
         case ("POST", "devices") where path == "/v1/devices/me/prekeys":
             // Protocol §7 rule 2: an identical prekey is a no-op; another one over a held window
@@ -570,7 +588,20 @@ actor FakeServer: MessagesTransport {
         case ("GET", "handles") where parts.count == 3:
             guard let a = accounts.values.first(where: { $0.handle == parts[2] }) else { return error(404, "not_found") }
             return (200, ["account_id": a.id.uuidString, "handle": parts[2]])
-        case ("GET", "blocks"): return (200, ["accounts": []])
+        case ("GET", "blocks"):
+            guard session.device != nil else { return error(403, "device_required") }
+            return (200, ["accounts": (blocks[session.name] ?? []).map(\.uuidString).sorted(), "restores": restores])
+        case ("PUT", "blocks") where parts.count == 3, ("DELETE", "blocks") where parts.count == 3:
+            guard let other = ID16(uuidString: parts[2]), byID[other] != nil else { return error(404, "not_found") }
+            let blocked = method == "PUT"
+            let changed = blocked ? blocks[session.name, default: []].insert(other).inserted : blocks[session.name]?.remove(other) != nil
+            // Mirrored to the account's other devices as a `block` row (api §8).
+            if changed {
+                for d in otherDevices(of: session.name, except: session.device).sorted() {
+                    enqueue(["kind": "block", "at": nowMs(), "account_id": other.uuidString, "blocked": blocked], to: d)
+                }
+            }
+            return (204, nil)
         case ("POST", "reports"): return (202, ["report_id": (body["report_id"] as? String) ?? "", "status": "received"])
         case ("GET", "unread"):
             // Unscripted, the fake keeps no counts: it says nothing rather than "nothing unread".
@@ -641,7 +672,34 @@ actor FakeServer: MessagesTransport {
                 guard let c = (body["commit"] as? String).flatMap(Base64URL.decode), let sig = (body["sig"] as? String).flatMap(Base64URL.decode),
                       let commit = try? SignedCommit(c: c, sig: sig)
                 else { return error(400, "malformed") }
-                if let existing = conversations[id] {
+                if var existing = conversations[id] {
+                    // A later change to a group (protocol §10): taken when it follows the head, at
+                    // the next `seq`, and queued to every member's devices, those it removed too
+                    // (review round 2 §8: the fake answered "exists" to every later change).
+                    let head = extraCommits[id]?.last?.version ?? 1
+                    if commit.commit.op != .create, commit.commit.kind == .group {
+                        guard commit.commit.predVersion == head else {
+                            let after = (extraCommits[id] ?? []).filter { $0.version > commit.commit.predVersion }.map(\.commit)
+                            return (409, ["error": "membership_stale", "message": "", "membership_version": head, "commits": after])
+                        }
+                        let before = existing.members
+                        existing.seq += 1
+                        existing.members = commit.commit.members.map(\.account)
+                        conversations[id] = existing
+                        let row: [String: Any] = ["seq": existing.seq, "commit": body["commit"]!, "sig": body["sig"]!]
+                        extraCommits[id, default: []].append((existing.seq, commit.commit.newVersion, row))
+                        var told = Set<ID16>()
+                        for member in before + existing.members where told.insert(member).inserted {
+                            guard let name = byID[member], let a = accounts[name] else { continue }
+                            for device in a.devices.keys.sorted() {
+                                enqueue([
+                                    "kind": "commit", "seq": existing.seq, "at": nowMs(), "conversation_id": id.uuidString,
+                                    "commit": body["commit"]!, "sig": body["sig"]!,
+                                ], to: device)
+                            }
+                        }
+                        return (200, ["seq": existing.seq, "membership_version": commit.commit.newVersion, "bundle_seq": NSNull(), "duplicate": false])
+                    }
                     return (409, ["error": "exists", "message": "", "commit": existing.commit["commit"]!, "sig": existing.commit["sig"]!])
                 }
                 let members = commit.commit.members.map(\.account)
@@ -665,7 +723,8 @@ actor FakeServer: MessagesTransport {
             }
             if method == "GET", tail.isEmpty {
                 return (200, [
-                    "id": id.uuidString, "kind": "dm", "membership_version": 1, "last_seq": conversation.seq, "muted_until": NSNull(),
+                    "id": id.uuidString, "kind": "dm", "membership_version": extraCommits[id]?.last?.version ?? 1, "last_seq": conversation.seq,
+                    "muted_until": NSNull(),
                     "generation": NSNull(),
                     "members": conversation.members.map { ["account_id": $0.uuidString, "role": "admin", "state": "accepted"] },
                 ])

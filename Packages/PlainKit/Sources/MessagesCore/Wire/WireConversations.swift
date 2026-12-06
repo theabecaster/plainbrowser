@@ -247,5 +247,8 @@ extension Wire {
     /// `GET /v1/blocks` (wire §8).
     public struct BlocksResponse: Wire.Model {
         public let accounts: [ID16]
+        /// How many times the server's database was restored to an earlier point (operations
+        /// 7.4); nil from a server before it was sent.
+        public let restores: UInt64?
     }
 }

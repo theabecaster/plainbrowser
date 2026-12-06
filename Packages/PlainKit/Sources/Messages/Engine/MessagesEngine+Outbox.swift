@@ -118,7 +118,10 @@ extension MessagesEngine {
                         """,
                     arguments: [Int64(now)]
                 )
-                let next = try db.int("SELECT min(next_attempt_at) FROM outbox WHERE state IN (1, 2)")
+                // The next wait to wake for: an item due now but behind an earlier one of its
+                // conversation goes when that one is settled, so it is no wake time (else an
+                // earlier item's retry would never be woken for).
+                let next = try db.int("SELECT min(next_attempt_at) FROM outbox WHERE state IN (1, 2) AND next_attempt_at > ?", [Int64(now)])
                 guard let row, let client = ID16(blob: row["client_id"] as Data), let conversation = ID16(uuidString: row["server_id"]),
                       let content = try? JSONDecoder().decode(OutboxContent.self, from: row["content"] as Data)
                 else { return (nil, next) }
@@ -326,8 +329,21 @@ extension MessagesEngine {
                 }
                 // An own edit the server took has its place: a snapshot from another device that
                 // is older than it can no longer set the words back (the echo only confirms it).
+                // An edit from another phone of the account that came in meanwhile with a lower
+                // place set its words: this one is newer, and its words come back (sync minors).
                 if let message, item.kind == .edit, seq > 0 {
-                    try db.execute(sql: "UPDATE message SET last_effect_seq = max(last_effect_seq, ?) WHERE id = ?", arguments: [Int64(seq), message])
+                    let effect = try db.int("SELECT last_effect_seq FROM message WHERE id = ? AND state != ?", [message, StoredMessageState.unsent.rawValue])
+                    if let effect, item.content.audience != .account, Int64(seq) > effect, try !Self.laterOwnEdit(message: message, after: item.createdAt, in: db),
+                       case .editText(_, let text)? = try? Body.parse(item.content.body) {
+                        try db.execute(sql: "UPDATE message SET body = ?, last_effect_seq = ? WHERE id = ?", arguments: [text, Int64(seq), message])
+                    } else {
+                        try db.execute(sql: "UPDATE message SET last_effect_seq = max(last_effect_seq, ?) WHERE id = ?", arguments: [Int64(seq), message])
+                    }
+                }
+                // An own reaction the server took has its place: one from another phone of the
+                // account below it no longer replaces it (sync minors).
+                if item.kind == .reaction, seq > 0 {
+                    try db.execute(sql: "UPDATE reaction SET seq = max(seq, ?) WHERE client_id = ?", arguments: [Int64(seq), item.clientID.bytes])
                 }
                 if let message, item.kind == .message, seq > 0 {
                     try db.execute(

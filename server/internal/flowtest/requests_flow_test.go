@@ -488,8 +488,14 @@ func TestBlocks(t *testing.T) {
 	e.want(e.call("PUT", blocks, btok, nil), 204, "")
 	e.want(e.call("PUT", blocks, btok, nil), 204, "") // safe to repeat
 	r = e.want(e.call("GET", "/v1/blocks", btok, nil), 200, "")
-	if list := r.Body["accounts"].([]any); len(list) != 1 || list[0] != ana.account.String() {
+	if list := r.Body["accounts"].([]any); len(list) != 1 || list[0] != ana.account.String() || r.Body["restores"] != float64(0) {
 		t.Fatalf("%v", r.Body)
+	}
+	// The list says how many restores the database had (operations 7.5): the app puts its own
+	// blocks back only when that moved since it last read the list.
+	e.exec(`INSERT INTO restores (restore_id, at, tick_before, k) VALUES ($1, now(), now(), 2)`, ids.NewV4())
+	if r := e.want(e.call("GET", "/v1/blocks", btok, nil), 200, ""); r.Body["restores"] != float64(2) {
+		t.Fatalf("restores: %v", r.Body)
 	}
 	if r := e.want(e.call("GET", "/v1/blocks", atok, nil), 200, ""); len(r.Body["accounts"].([]any)) != 0 {
 		t.Fatal("the blocked side sees a block")

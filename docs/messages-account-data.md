@@ -73,13 +73,28 @@ applies its pending operations on top, and writes with `base` = the revision it 
 moment both keep their pin, and no write ever undoes another device's change it did not see.
 
 **Live.** A write makes the server send `settings` (`{"revision"}`) to the account's other open
-streams; they read the record again. Every device also reads it once per start. Reading applies the
-whole record: pins and marks become exactly the record's, `cleared` deletes up to its `seq`, `trust`
-marks contacts whose pinned key matches as verified and accepts a pending key change whose candidate
-key matches.
+streams; they read the record again. Every device also reads it at every connect (an activation,
+a reconnect), which also writes a change whose write failed (review round 2, sync minors).
+Reading applies the whole record: pins and marks become exactly the record's, `cleared` deletes up
+to its `seq`, `trust` marks contacts whose pinned key matches as verified and accepts a pending key
+change whose candidate key matches.
+
+**One deletion rule (review N10).** A delete reaches the account's other devices two ways: the
+record's `cleared` and the deleting phone's `sync` message. Both run the same step: when
+`through_seq` is above the conversation's `cleared_seq`, the messages through it go, and the chat
+leaves the list when nothing past them is left (`last_seq <= cleared_seq`) and no message of this
+device is still on its way there. Whichever comes first, the other then changes nothing; a new
+phone gets the same from the record.
+
+**Sign Out with changes not taken yet.** Sign Out first sends what the account does not have yet:
+pending settings operations, history records and forgets, a saved name. What could not go
+(offline) stays beside the pending sign-out's token (sealed under the account's keys; settings as
+operations), and the sign-out's retry sends it with that session before ending it. The session,
+and the device's entry in the list, stay until then.
 
 **Read Receipts (M18).** A phone that has not read the record yet treats the switch as Off: it
-sends no `read` receipts and shows no one's Read. Turning the switch Off also deletes the `read`
+sends no `read` receipts and shows no one's Read, and the Read Receipts row says Off; a choice
+made on that phone is in force at once. Turning the switch Off also deletes the `read`
 receipts still waiting in the outbox. While it is Off, others' Read shows as Delivered (the rule
 is mutual, plan §5).
 
@@ -175,7 +190,9 @@ reads `GET /v1/history/records?after=<cursor>` page by page to the head. For eac
    `seq` is past the account's read position for the conversation (`GET /v1/unread` `reads`), the
    same rule every device of the account follows. At the end of a pass that applied anything, the
    phone reads the positions, then recounts the touched conversations, so the badge never shows
-   old history first. A chat read on the old phone is read on the new one; one never opened keeps
+   old history first. The touched conversations are kept (`history.recount`) until a read of the
+   positions answers, now or at a later connect: a failed read never counts them against a
+   position the phone does not have yet (review round 2, package 5). A chat read on the old phone is read on the new one; one never opened keeps
    the count it has everywhere else. Snapshots follow the same rule.
 7. **A snapshot of a message that is here** only adds what is newer: receipts go up, an edit past
    the last one applied sets the words, a person's newer reaction replaces theirs.
@@ -217,8 +234,9 @@ does not exist, because both come through the same idempotent apply.
 |---|---|
 | Message order | Server `seq`; unsent-yet messages after every ordered one on the device that sends them |
 | Same message twice | First copy wins; later copies only fill `seq` and time |
-| Reactions | One per person per message; the highest `seq` wins |
-| Text edits | The highest `seq` sets the text; each counts once toward the 5 |
+| Reactions | One per person per message; the highest `seq` wins, the account's own from two phones at once too (a phone's own reaction takes its `seq` when the server answers) |
+| Text edits | The highest `seq` sets the text; each counts once toward the 5. An own edit whose `seq` is above one another phone of the account applied meanwhile sets its words again |
+| Friends' names, group names | The newest: a name by its server time `at`, a group name by `seq` |
 | Unsend | Terminal; a later edit or reaction of the message is dropped |
 | Delete conversation | `max(through_seq)`; newer messages bring the chat back |
 | Read position | Server maximum per account (unchanged) |
@@ -286,7 +304,11 @@ to expire; until then no bucket storage is added. This is the deferred part of t
   contact. The new device learns the name; the others drop the repeat.
 - **Group names (M25).** An admin who adds people sends the group's current name at the new
   version, so the new members see it. When a member adds a device, every admin device resends the
-  name of each named group they share.
+  name of each named group they share. The same name again is no new "named the group" line.
+- **Blocks.** The server's list is the account's: after every enrollment, and when the queue lost
+  rows to its expiry, a device takes it, unblocks included. Only after a server restore (the
+  list's `restores` moved) does a device put back blocks it holds that the server lacks
+  (operations 7.5).
 - **A request you sent (minor).** At bootstrap a DM whose other member is still in `request` state
   on the server is an outgoing request, not a friend.
 - **The profile photo (M26).** Photos are not sent to friends yet (they would need a sealed

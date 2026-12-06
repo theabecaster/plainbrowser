@@ -109,6 +109,11 @@ type Service struct {
 	// before this run. UnbanStep runs in the unban of a banned account.
 	BanStep   func(ctx context.Context, tx pgx.Tx, account ids.ID, already bool) error
 	UnbanStep func(ctx context.Context, tx pgx.Tx, account ids.ID) error
+	// ProfileStep, when set, runs inside a profile write's transaction
+	// after the new revision is stored (wire §4A): the devices layer tells
+	// the account's other devices with a `profile` stream event, so a
+	// rename reaches them at once (review round 2, N9).
+	ProfileStep func(ctx context.Context, tx pgx.Tx, sess *Session, revision int64) error
 }
 
 // Lifetimes and limits of the spec.

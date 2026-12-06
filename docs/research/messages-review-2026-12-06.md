@@ -56,8 +56,8 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 | N6 | A pending key-change card can fall outside the loaded messages. Accept is nowhere on screen, and messages stay held. | Engine`+Read.swift:236-237`; `FeatureUI/Messages/ConversationViewController.swift:250` | Always load unaccepted key notices and pin them in view, or make the "Not delivered to Leo" footer jump to the card. | **Closed (r2-new-phone-ui, 2026-12-06).**
 | N7 | History records from a sender device this phone has not learned yet are marked seen and lost for good. This covers a phone offline past 30 days, a key change, and a friend with more than 101 device lists. | Engine`+History.swift:392-395,409-425`; `MessagesCore/Trust.swift:412-428` | Refresh the sender's device list and page through its history. Park unknown records, do not mark them seen, and retry after a list change or Accept. |
 | N8 | History restore stops for good at the first record from a deleted account whose keys the server purged after 90 days. Nothing after it arrives, in any chat. | Engine`+History.swift:296-303,409-413`; `internal/devices/history.go:95-160` | Treat 404 and "deleted" as final: skip the record and keep reading. Wait only when the outcome is unknown. |
-| N9 | A rename on one phone never reaches the user's other phone, and that phone keeps sending the old name to friends. | Engine`.swift:376`; `+Apply.swift:408-409`; `+Settings.swift:386-403`; `+Actions.swift:696-697` | Read the profile again on every activation. Send a `profile` stream event on PUT. Treat your own profile body as a cue to read again. |
-| N10 | A chat deleted on one phone stays as an empty row on the other phone or after a reinstall. | Engine`+Apply.swift:442-449`; `+Settings.swift:302-305` | Use one deletion rule for both paths: set state 3 whenever `last_seq <= cleared_seq`. |
+| N9 | A rename on one phone never reaches the user's other phone, and that phone keeps sending the old name to friends. | Engine`.swift:376`; `+Apply.swift:408-409`; `+Settings.swift:386-403`; `+Actions.swift:696-697` | Read the profile again on every activation. Send a `profile` stream event on PUT. Treat your own profile body as a cue to read again. | **Closed (r2-account-data, 2026-12-06): every activation and reconnect, the server's `profile` event, and an own `profile` body as the cue.**
+| N10 | A chat deleted on one phone stays as an empty row on the other phone or after a reinstall. | Engine`+Apply.swift:442-449`; `+Settings.swift:302-305` | Use one deletion rule for both paths: set state 3 whenever `last_seq <= cleared_seq`. | **Closed (fix-trust-flake + r2-account-data, 2026-12-06): one clear step (`applyClear`, `hideCleared`) for both; a reinstall keeps it gone.**
 | N11 | A saved draft in a chat that became read-only comes back. It hides the reason and turns Send on. | `FeatureUI/Messages/ConversationViewController.swift:169-177,199-203`; `ChatComposerView.swift:262-273` | Delete the draft when a chat becomes read-only. Guard `send()` on `isReadOnly`. |
 | N12 | A group change held more than 30 days for Accept kills the group, even after the user taps Accept ("Can't verify this group."). | Engine`+Receive.swift:872-881`; `BrowserCore/FixedChoices+MessagesEngine.swift:117` | Never age out a held change whose actor is waiting on an identity change, or fetch the changes again on Accept. **Closed (r2-trust-policy, 2026-12-06): no age-out while the conversation waits on a `changed` actor; the Accept restarts the clock.** |
 | N13 | A new phone or a reinstall silently trusts a contact's changed key. The account's verified or accepted record is ignored. | Engine`+Trust.swift:262-265`; `+Settings.swift:322-336` | On first contact, compare the key with `settings.trust`. On a mismatch, start in the `changed` state and hold until Accept. **Closed (r2-trust-policy, 2026-12-06), with the owner's "hold only verified friends": a verified earlier key holds, an unverified one goes on with the quiet notice; fails closed without the server's chain.** |
@@ -76,22 +76,22 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 ## 4. Minors
 
 **Account and sign-in**
-- Late errors from an old session can sign out or erase a new one. Many calls omit `token:` (Engine`+Settings.swift:176,245`; `+History.swift:114,136,282`; `+Delivery.swift:47`; `+Profile.swift:190`; `+Actions.swift:561`).
+- Late errors from an old session can sign out or erase a new one. Many calls omit `token:` (Engine`+Settings.swift:176,245`; `+History.swift:114,136,282`; `+Delivery.swift:47`; `+Profile.swift:190`; `+Actions.swift:561`). **Closed (r2-account-data).**
 - A reinstall leaves ghost device entries for about 35 days, which can block setup with "too many devices" (`Messages/FreshInstallSecrets.swift:52-55`). **Closed (r2-lifecycle): the old session signs out before the new enrollment.**
 - Sign Out waits for up to 4 network calls before it erases anything. A crash in that window loses the pending sign-out (Engine`+Account.swift:861-880`). **Closed (r2-lifecycle): kept, erased, then the server in the background; boot finishes a cut-short erase.**
 - A 426 answer counts as a confirmed sign-out, so the token is dropped and the phone keeps getting notifications (Engine`+Account.swift:912-926`). **Closed (r2-lifecycle): only 2xx or 401 confirms.**
-- An offline sign-out throws away settings and history changes that have not synced (Engine`+Account.swift:861-869`).
-- A returning phone blocks again someone the user unblocked elsewhere (Engine`+Account.swift:635-643`).
+- An offline sign-out throws away settings and history changes that have not synced (Engine`+Account.swift:861-869`). **Closed (r2-account-data).**
+- A returning phone blocks again someone the user unblocked elsewhere (Engine`+Account.swift:635-643`). **Closed (r2-account-data).**
 - (Fixed, r2-abuse-privacy.) Plain Dev only: dev sign-in without a launch argument fails, because the default name "Tester" fails the server's lowercase pattern (`PassportFlow.swift:718-722`).
 
 **Sync and history**
-- Your own concurrent reactions or edits from two phones can stay different for good (Engine`+Actions.swift:359-362,423-426`).
+- Your own concurrent reactions or edits from two phones can stay different for good (Engine`+Actions.swift:359-362,423-426`). **Closed (r2-account-data).**
 - A history replay moves `ingest_seq` forward, so a later reload can drop real queue rows (Engine`+Apply.swift:42-44`). **Closed (r2-history).**
-- Friends' names and group titles take the record applied last, not the newest (Engine`+Apply.swift:408-414`).
-- Every add, and every member's new device, posts a false "named the group" line (Engine`+Groups.swift:168-170`; `+Settings.swift:404-407`).
+- Friends' names and group titles take the record applied last, not the newest (Engine`+Apply.swift:408-414`). **Closed (r2-account-data).**
+- Every add, and every member's new device, posts a false "named the group" line (Engine`+Groups.swift:168-170`; `+Settings.swift:404-407`). **Closed (r2-account-data).**
 - Restored messages on a new phone never count as unread (Engine`+History.swift:375,399`). **Closed (r2-history: unread past the account's read position, the same on every device).**
 - After a server restore, the history cursor sits ahead of the log head and skips new records (Engine`+History.swift:277-285`). **Closed (r2-history: reset to 0, 35-day reseed on return).**
-- A failed settings write or history upload is not retried on reconnect (Engine`+Delivery.swift:11-20`).
+- A failed settings write or history upload is not retried on reconnect (Engine`+Delivery.swift:11-20`). **Closed (r2-account-data).**
 - Parked receipts whose message never arrives stay forever (Engine`+Apply.swift:393-397`). **Closed (r2-history: 61 days after parking).**
 - History traffic grows with devices times messages and can hit the shared per-account limits (Engine`+Receive.swift:245`; `history_log.go:44-45,186-189`).
 
@@ -108,7 +108,7 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 - A card image is downloaded whole before its size is checked (Engine`+Extras.swift:521-524`). **Closed (r2-trust-policy: read no further than the stated sealed size).**
 - The notification extension removes rows by the push's plain `s`, not the decrypted target. This is inactive until the filtering entitlement is granted (`NotificationProcessor.swift:92-96`). **Closed (r2-trust-policy: rows go by the signed `target_seq`).**
 - (Fixed, r2-abuse-privacy.) Group invites can be resent without limit after Delete (`internal/devices/delivery.go:67-80`).
-- The Read Receipts row shows "On" before the settings restore, while the engine treats it as Off (Engine`+Actions.swift:710-713`).
+- The Read Receipts row shows "On" before the settings restore, while the engine treats it as Off (Engine`+Actions.swift:710-713`). **Closed (r2-account-data).**
 - (Fixed, r2-abuse-privacy.) A reported, deleted account's handle is kept as plain text, not as a keyed hash (`internal/devices/devices.go:749-754`).
 - (Fixed, r2-abuse-privacy.) `privacy.md` does not mention the encrypted history, settings and profile copies on the server (`docs/privacy.md:7-8`).
 - (Fixed, r2-abuse-privacy.) Used invites keep the inviter-invitee link after deletion (`internal/auth/delete.go:188`).

@@ -9,13 +9,13 @@ extension MessagesEngine {
     // MARK: Sign-in
 
     func appleNonce(purpose: AuthPurpose) async throws -> String {
+        let used = purpose == .signIn ? nil : token
         do {
             let answer: AuthWire.Nonce = try await api.call(
-                "POST", "/v1/auth/apple/nonce", token: purpose == .signIn ? nil : token,
-                body: AuthWire.Purpose(purpose: purpose.rawValue)
+                "POST", "/v1/auth/apple/nonce", token: used, body: AuthWire.Purpose(purpose: purpose.rawValue)
             )
             return answer.nonce
-        } catch { throw surfaced(error) }
+        } catch { throw surfaced(error, token: used) }
     }
 
     func signInWithApple(identityToken: String, authorizationCode: String, nonce: String, inviteCode: String?, name: String?) async throws {
@@ -153,14 +153,15 @@ extension MessagesEngine {
             authenticator_data: Wire.B64(authenticatorData), signature: Wire.B64(signature),
             user_handle: userHandle.map { Wire.B64($0) }
         )
+        let used = purpose == .reauth ? token : nil
         do {
             if purpose == .reauth {
-                try await api.run("POST", "/v1/auth/passkey/sign-in/finish", token: token, body: body)
+                try await api.run("POST", "/v1/auth/passkey/sign-in/finish", token: used, body: body)
             } else {
                 let signedIn: AuthWire.SignedIn = try await api.call("POST", "/v1/auth/passkey/sign-in/finish", token: nil, body: body)
                 try await adopt(signedIn, method: .passkey)
             }
-        } catch { throw surfaced(error) }
+        } catch { throw surfaced(error, token: used) }
     }
 
     func passkeyRegisterBegin(inviteCode: String?) async throws -> PasskeyRegistrationChallenge {
@@ -561,7 +562,7 @@ extension MessagesEngine {
         current.deviceID = session.deviceID
         current.enrollmentKey = session.enrollmentKey
         self.session = current
-        await syncProfile()
+        await syncProfile(force: true)
         try stillCurrent(epoch, token)
         guard var latest = self.session, latest.accountID == session.accountID else { throw MessagesError.notSignedIn }
         latest.enrolled = true
@@ -650,26 +651,77 @@ extension MessagesEngine {
     }
 
     /// Api §8 [app]: after every enrollment, before a push token, a stream or the queue, the
-    /// device's own block list is pushed back to a server that lacks entries (a restore).
+    /// device takes the account's block list.
     private func afterEnrollment() async {
-        guard let store, let token else { return }
-        if let answer: Wire.BlocksResponse = try? await api.call("GET", "/v1/blocks", token: token) {
-            let server = Set(answer.accounts.map(\.uuidString))
-            let local = (try? await store.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }) ?? []
-            for account in local where !server.contains(account) {
-                try? await api.run("PUT", "/v1/blocks/\(account)", token: token)
-            }
-            let now = nowMs
-            let missing = server.subtracting(local)
-            if !missing.isEmpty {
-                _ = try? await store.write { db in
-                    for account in missing {
-                        try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [account, Int64(now)])
-                    }
+        guard let token else { return }
+        await syncBlocks(token: token)
+        if let pushToken { await registerPushToken(pushToken.token, sandbox: pushToken.sandbox) }
+    }
+
+    /// The account's block list as the server holds it becomes this device's: a block or an
+    /// unblock made on another phone while this one was away (a sign-in again, a queue past its
+    /// 30 days) holds here too, and a returning phone never blocks again someone the person
+    /// unblocked elsewhere (review round 2, account minors). One exception, operations 7.5: when
+    /// the server was restored since this device last read the list (`restores` moved), a block
+    /// it holds and the server lacks was lost in the restore, and goes back up. Against an older
+    /// server (no `restores`) the union stays, as before.
+    func syncBlocks(token: String) async {
+        // A block or unblock made here, or a `block` row, while the list was on its way would
+        // be undone by that older list: the list is read again (at most three times).
+        for _ in 0..<3 {
+            let changes = blockChanges
+            guard await syncBlocksOnce(token: token, unless: changes) else { return }
+        }
+    }
+
+    /// No Block or Unblock of this phone is under way, and none finished since `changes`.
+    private func blocksSettled(since changes: Int) -> Bool {
+        blocksInFlight == 0 && blockChanges == changes
+    }
+
+    /// False when it is done; true when the blocks changed while the list was read.
+    private func syncBlocksOnce(token: String, unless changes: Int) async -> Bool {
+        guard let store else { return false }
+        let answer: Wire.BlocksResponse
+        do { answer = try await api.call("GET", "/v1/blocks", token: token) } catch {
+            handleSessionError(error, token: token)
+            return false
+        }
+        guard self.token == token else { return false }
+        guard blocksSettled(since: changes) else { return true }
+        let server = Set(answer.accounts.map(\.uuidString))
+        let local = Set((try? await store.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }) ?? [])
+        let seen = ((try? await store.read { db in try db.engineValue("blocks.restores") }) ?? nil)
+            .flatMap { UInt64(String(decoding: $0, as: UTF8.self)) }
+        let restored = answer.restores.map { now in seen.map { now > $0 } ?? (now > 0) } ?? true
+        var pushed = Set<String>()
+        if restored {
+            for account in local.subtracting(server) {
+                // An unblock made meanwhile is never put back from this older snapshot.
+                guard blocksSettled(since: changes) else { return true }
+                do {
+                    try await api.run("PUT", "/v1/blocks/\(account)", token: token)
+                    pushed.insert(account)
+                } catch {
+                    handleSessionError(error, token: token)
+                    // Kept here: the next read of the list tries again.
+                    if error.isUnknownOutcome { return false }
                 }
             }
         }
-        if let pushToken { await registerPushToken(pushToken.token, sandbox: pushToken.sandbox) }
+        let now = nowMs
+        let gone = restored ? [] : local.subtracting(server)
+        let missing = server.subtracting(local)
+        guard blocksSettled(since: changes) else { return true }
+        _ = try? await store.write { db in
+            for account in missing {
+                try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [account, Int64(now)])
+            }
+            for account in gone { try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [account]) }
+            if let restores = answer.restores { try db.setEngineValue("blocks.restores", Data(String(restores).utf8)) }
+        }
+        if !missing.isEmpty || !gone.isEmpty || !pushed.isEmpty { await publishAll() }
+        return false
     }
 
     /// Keeps 5 prekey windows ahead (protocol §7 rule 1) and deletes private prekeys that are
@@ -880,11 +932,25 @@ extension MessagesEngine {
     /// the token stays alone and the same steps run again at each start (M15). A crash at any
     /// point loses nothing: a token kept as pending with its session still on the phone finishes
     /// the erase at the next start (review, account minors).
+    ///
+    /// Before the token is kept, what this phone changed that the account does not have yet goes
+    /// up (settings, history records and forgets, a saved name), for at most
+    /// `messagesSignOutFlushWait`, so the erase never hangs on the network (sync minors). What
+    /// did not go is kept, sealed, beside the pending sign-out and sent with its session first;
+    /// while it waits, the device stays in the list (its removal would end that session).
     func signOut() async {
         await boot()
         let held = token
-        let removal = deviceRemoval()
+        var leftovers: SignOutLeftovers?
+        if held != nil {
+            await flushBeforeSignOut()
+            leftovers = await accountDataLeftovers()
+        }
+        let removal = leftovers == nil ? deviceRemoval() : nil
         let kept = held.map(keepPendingSignOut) ?? true
+        if kept, let leftovers, let raw = held.flatMap(Base64URL.decode), let id = PendingSignOuts.id(of: raw) {
+            saveLeftovers(leftovers, id: id)
+        }
         await eraseLocal(deleteAccountKey: false)
         let unkept = kept ? nil : held
         leavingTask = Task { await self.retryPendingSignOut(removing: removal, alsoSigningOut: unkept) }
@@ -917,6 +983,167 @@ extension MessagesEngine {
             Self.log.error("pending sign-out not kept: \(String(describing: error), privacy: .public)")
             return false
         }
+    }
+
+    /// Sends what the account lacks, for at most `messagesSignOutFlushWait`: the sign-out goes on
+    /// either way, and what is left is kept (`accountDataLeftovers`).
+    private func flushBeforeSignOut() async {
+        let flush = Task {
+            if !(await self.pendingSettings()).isEmpty { await self.syncSettings() }
+            await self.flushHistory()
+            if await self.session?.profilePending == .saved { await self.syncProfile(force: true) }
+        }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await flush.value }
+            group.addTask { try? await Task.sleep(for: .seconds(FixedChoices.messagesSignOutFlushWait)) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
+    // MARK: A sign-out's leftovers (sync minors)
+
+    /// What this phone changed that the account has not taken yet, kept past a sign-out that
+    /// could not reach the server, beside its pending sign-out token: sent with that token before
+    /// the sign-out completes. History records and the profile are sealed under the account's
+    /// keys; settings stay operations, written on top of the account's record when they go.
+    struct SignOutLeftovers: Codable, Sendable, Equatable {
+        var account: String
+        var settings: [SettingsOp] = []
+        /// The settings record as this phone last applied it (JSON): its `gen`, and the record a
+        /// change goes on top of when the server's cannot be read.
+        var settingsKnown: Data?
+        var records: [SealedRecord] = []
+        var forget: [Data] = []
+        /// A saved name and photo, sealed: written on top of the account's (protocol §9A).
+        var profile: Data?
+
+        struct SealedRecord: Codable, Sendable, Equatable {
+            var id: Data
+            var blob: Data
+        }
+
+        var isEmpty: Bool { settings.isEmpty && records.isEmpty && forget.isEmpty && profile == nil }
+    }
+
+    /// The leftovers of this phone's account data, sealed; nil when everything went up.
+    func accountDataLeftovers() async -> SignOutLeftovers? {
+        guard let store, let own, let keys = accountDataKeys() else { return nil }
+        var left = SignOutLeftovers(account: own.account.uuidString)
+        left.settings = await pendingSettings()
+        if !left.settings.isEmpty, let known = await knownSettings() { left.settingsKnown = Self.settingsData(known) }
+        let waiting = (try? await store.read { db in
+            (
+                try Row.fetchAll(db, sql: "SELECT record_id, record FROM history_out ORDER BY created_at, record_id")
+                    .map { (id: $0["record_id"] as Data, plain: $0["record"] as Data) },
+                try Data.fetchAll(db, sql: "SELECT record_id FROM history_forget")
+            )
+        }) ?? ([], [])
+        for row in waiting.0 {
+            guard let record = HistoryRecord.parse(row.plain), let sealed = try? keys.sealRecord(record), sealed.id == row.id else { continue }
+            left.records.append(.init(id: sealed.id, blob: sealed.blob))
+        }
+        left.forget = waiting.1
+        if let session, session.profilePending == .saved, let key = profileKey(own.account) {
+            let profile = ProfileSeal.Profile(name: session.profileName, photo: ownPhoto(), updatedAt: nowMs)
+            left.profile = try? ProfileSeal.seal(profile, accountKey: key, account: own.account)
+        }
+        return left.isEmpty ? nil : left
+    }
+
+    private func leftoversURL(_ id: ID16) -> URL? { config.directory?.appending(path: "signout-\(id.hex).json") }
+
+    func saveLeftovers(_ left: SignOutLeftovers?, id: ID16) {
+        let data = left.flatMap { $0.isEmpty ? nil : try? JSONEncoder().encode($0) }
+        guard let url = leftoversURL(id), let directory = config.directory else {
+            memoryLeftovers[id.hex] = data
+            return
+        }
+        guard let data else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: url, options: [.atomic])
+        #if os(iOS)
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
+        #endif
+    }
+
+    func loadLeftovers(_ id: ID16) -> SignOutLeftovers? {
+        let data = leftoversURL(id).flatMap { try? Data(contentsOf: $0) } ?? memoryLeftovers[id.hex]
+        return data.flatMap { try? JSONDecoder().decode(SignOutLeftovers.self, from: $0) }
+    }
+
+    /// Sends a sign-out's leftovers with its token, forgets first. True when nothing is left to
+    /// try (sent, or refused for good); false when an answer was missing, with what went taken
+    /// off `left`.
+    func flushLeftovers(_ left: inout SignOutLeftovers, token: String) async -> Bool {
+        guard let account = ID16(uuidString: left.account), let key = (try? config.secrets.accountKey(account)).flatMap({ $0 }) else { return true }
+        let keys = AccountData.Keys(key, account: account)
+        func later(_ error: APIError) -> Bool { error.isUnknownOutcome || error.status == 429 }
+        while !left.forget.isEmpty {
+            let chunk = Array(left.forget.prefix(200))
+            do {
+                try await api.run("POST", "/v1/history/forget", token: token, body: HistoryWire.Forget(ids: chunk.map { Wire.B64($0) }))
+                left.forget.removeFirst(chunk.count)
+            } catch {
+                if later(error) { return false }
+                left.forget = []
+            }
+        }
+        while !left.records.isEmpty {
+            let chunk = Array(left.records.prefix(100))
+            do {
+                let _: HistoryWire.Uploaded = try await api.call(
+                    "POST", "/v1/history/records", token: token,
+                    body: HistoryWire.Upload(records: chunk.map { HistoryWire.Record(id: Wire.B64($0.id), blob: Wire.B64($0.blob)) })
+                )
+                left.records.removeFirst(chunk.count)
+            } catch {
+                if later(error) { return false }
+                left.records = []
+            }
+        }
+        // Settings and the profile: three conflicts in a row (other phones writing) keep them for
+        // the next try; only a write, or a refusal that will not change, lets them go.
+        if !left.settings.isEmpty {
+            let known = left.settingsKnown.map { Self.settingsJSON($0) }
+            var settled = false
+            rounds: for _ in 0..<3 {
+                switch await settingsRound(pending: left.settings, known: known, keys: keys, token: token, receiptsOff: false) {
+                case .conflict: continue
+                case .failed(let error) where later(error): return false
+                default:
+                    settled = true
+                    break rounds
+                }
+            }
+            guard settled else { return false }
+            left.settings = []
+            left.settingsKnown = nil
+        }
+        if let blob = left.profile {
+            var settled = false
+            rounds: for _ in 0..<3 {
+                do {
+                    let read: ProfileWire.Read = try await api.call("GET", "/v1/account/profile", token: token)
+                    let _: ProfileWire.Written = try await api.call(
+                        "PUT", "/v1/account/profile", token: token, body: ProfileWire.Write(base: read.revision, blob: Wire.B64(blob))
+                    )
+                    settled = true
+                    break rounds
+                } catch {
+                    if error.code == "revision_conflict" { continue }
+                    if later(error) { return false }
+                    settled = true
+                    break rounds
+                }
+            }
+            guard settled else { return false }
+            left.profile = nil
+        }
+        return true
     }
 
     /// The sign-outs not confirmed yet; their tokens are Keychain items (`PendingSignOuts`).
@@ -974,10 +1201,18 @@ extension MessagesEngine {
     private func signOutPendingTokens() async {
         for id in pendingSignOutIDs() {
             let raw = (try? config.secrets.read(.signOutToken(id))).flatMap { $0 }
+            // What the phone changed and could not send before it signed out goes first, with
+            // the session it was made under (sync minors).
+            if let raw, var left = loadLeftovers(id) {
+                let sent = await flushLeftovers(&left, token: Base64URL.encode(raw))
+                saveLeftovers(sent ? nil : left, id: id)
+                guard sent else { continue }
+            }
             let done: Bool
             if let raw { done = await finishSignOut(token: Base64URL.encode(raw)) } else { done = true }
             guard done else { continue }
             try? config.secrets.delete(.signOutToken(id))
+            saveLeftovers(nil, id: id)
             try? savePendingSignOutIDs(pendingSignOutIDs().filter { $0 != id })
         }
     }

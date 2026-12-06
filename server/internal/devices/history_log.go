@@ -310,6 +310,14 @@ func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) erro
 }
 
 // tellOthers sends an ephemeral event to the account's other devices' open streams.
+// ProfileChanged is auth's ProfileStep: the account's other devices hear
+// of a profile write with a `profile` event (wire §4A), so a rename on one
+// phone reaches the others at once (review round 2, N9). A write from an
+// unbound session (the handle step) tells every device.
+func (s *Service) ProfileChanged(ctx context.Context, tx pgx.Tx, sess *auth.Session, revision int64) error {
+	return s.tellOthers(ctx, tx, sess, "profile", map[string]any{"revision": revision})
+}
+
 func (s *Service) tellOthers(ctx context.Context, tx pgx.Tx, sess *auth.Session, name string, data map[string]any) error {
 	others, err := devicesOf(ctx, tx, sess.Account, sess.Device)
 	if err != nil {

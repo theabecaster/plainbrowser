@@ -284,6 +284,9 @@ final class DownloadsTests: XCTestCase {
         openPageSheet(app)
         XCTAssertFalse(app.buttons["menu.downloads"].waitFor(timeout: 2), "no Downloads row with an empty list")
         app.tapOutsideOverlay()
+        // The page sheet slides away; nothing on screen marks its end, and a link tapped under it
+        // starts no download (measured: fails without this, 2026-12-06).
+        pause(1)
 
         if !app.webViews.staticTexts["Downloads"].exists { downloadsPage(app) }
         tapLink(app, "Attachment")

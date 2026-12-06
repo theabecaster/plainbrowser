@@ -153,6 +153,9 @@ final class TabsTests: XCTestCase {
         openTabs(app, [("/a", "Page A"), ("/b", "Page B")])
         let pill = app.buttons["addressPill"]
         XCTAssertEqual(pill.value as? String, address("/b"))
+        // The bar settles after a load (its height springs); a swipe during that is not read as a
+        // swipe on the pill, and nothing on screen marks the end (measured: fails without this).
+        pause(1)
 
         // Finger to the right: the previous tab.
         pill.swipeRight(velocity: .fast)

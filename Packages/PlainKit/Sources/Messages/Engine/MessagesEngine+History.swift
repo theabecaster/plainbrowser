@@ -689,7 +689,7 @@ extension MessagesEngine {
                 )
                 changed = db.changesCount > 0 || changed
                 // A card's details, filled once (the card edit rule): only into a card that has none.
-                if value.cardTitle != nil || value.cardCaption != nil || value.cardAuthor != nil {
+                if value.cardTitle != nil || value.cardCaption != nil || value.cardAuthor != nil || value.cardData != nil {
                     try db.execute(
                         sql: """
                             UPDATE message SET card_title = ?, card_caption = ?, card_author = ?, card_data = coalesce(?, card_data)

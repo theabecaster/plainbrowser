@@ -177,3 +177,32 @@ func TestNearbyRefusals(t *testing.T) {
 	e.want(e.nearbyResolve(atok, many[:16]...), 429, "rate_limited")
 	e.want(e.nearbyResolve(atok, many[:8]...), 200, "")
 }
+
+// TestNearbyAccountDeleted: Delete Account ends the account's tokens and
+// clears their account and card; the id stays reserved until the sweep.
+func TestNearbyAccountDeleted(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, pk, atok := e.signUp("ana")
+	ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	anaID, benID := nearbyID(), nearbyID()
+	e.want(e.nearbyPublish(atok, anaID), 200, "")
+	e.want(e.nearbyPublish(btok, benID), 200, "")
+	if got := nearbyHandles(e.want(e.nearbyResolve(btok, anaID), 200, "")); !sameHandles(got, "ana") {
+		t.Fatalf("before: %v", got)
+	}
+	e.passkeyReauth(pk, atok)
+	e.want(e.call("POST", "/v1/account/delete", atok, map[string]any{}), 200, "")
+	if n := e.count(`SELECT count(*) FROM nearby_presence WHERE account_id = $1`, ana.account); n != 0 {
+		t.Fatalf("%d rows still name the deleted account", n)
+	}
+	if n := e.count(`SELECT count(*) FROM nearby_presence WHERE ended AND card = '\x00'::bytea`); n != 1 {
+		t.Fatalf("%d anonymized rows, want 1", n)
+	}
+	if got := nearbyHandles(e.want(e.nearbyResolve(btok, anaID), 200, "")); len(got) != 0 {
+		t.Fatalf("after: %v", got)
+	}
+	e.want(e.nearbyPublish(btok, anaID), 409, "exists")
+}

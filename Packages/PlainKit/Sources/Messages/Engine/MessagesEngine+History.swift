@@ -88,6 +88,8 @@ extension MessagesEngine {
 
     private func flushHistoryOnce() async {
         guard let store, let keys = accountDataKeys() else { return }
+        // Forgetting first, whatever happens to uploads: an unsend must not wait on a full log.
+        await flushForgets()
         await seedHistory(keys)
         for _ in 0..<1000 {
             guard let token else { return }
@@ -120,6 +122,10 @@ extension MessagesEngine {
             }
             if !broken.isEmpty { Self.log.error("history: \(broken.count) records could not be sealed") }
         }
+    }
+
+    private func flushForgets() async {
+        guard let store else { return }
         for _ in 0..<100 {
             guard let token else { return }
             let ids = (try? await store.read { db in try Data.fetchAll(db, sql: "SELECT record_id FROM history_forget LIMIT 200") }) ?? []
@@ -148,8 +154,15 @@ extension MessagesEngine {
             }
         }
         let list = ids
+        let refs = targets.map { Self.historyTarget($0.conversation, $0.author, $0.client) }
         _ = try? await store.write { db in
-            for id in list {
+            // The records of its edits carry its words too.
+            var all = list
+            for target in refs {
+                all += try Data.fetchAll(db, sql: "SELECT record_id FROM history_ref WHERE target = ?", arguments: [target])
+                try db.execute(sql: "DELETE FROM history_ref WHERE target = ?", arguments: [target])
+            }
+            for id in all {
                 try db.execute(sql: "DELETE FROM history_out WHERE record_id = ?", arguments: [id])
                 try db.execute(sql: "INSERT OR IGNORE INTO history_forget (record_id) VALUES (?)", arguments: [id])
             }
@@ -331,8 +344,11 @@ extension MessagesEngine {
         var touched = Set<ID16>()
         for row in rows {
             guard let record = HistoryRecord.parse(row.plain) else { continue }
+            // It leaves the inbox only once applied (or refused for good); a failed fetch keeps it.
+            do {
+                if try await applyHistory(record, id: row.id) { touched.insert(record.conversation) }
+            } catch { continue }
             _ = try? await store.write { db in try db.execute(sql: "DELETE FROM history_inbox WHERE record_id = ?", arguments: [row.id]) }
-            if (try? await applyHistory(record, id: row.id)) == true { touched.insert(record.conversation) }
         }
         await publishHistory(touched)
     }

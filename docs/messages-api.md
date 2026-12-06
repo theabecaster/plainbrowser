@@ -221,7 +221,7 @@ account's devices accepted, kept once per record id, numbered per account by `po
 |---|---|---|
 | `POST /v1/history/records` | `{"records": [{"id": "<16 bytes, base64url>", "blob": "<base64url>"}]}`, 1 to 100 | 200 `{"head", "floor", "stored"}`. An id already stored or forgotten is skipped; new ones take the next `pos`. 400 `malformed` for an id not 16 bytes or a blob under 45 or over 32,829 bytes or not version 1. 507 `history_full` when the server's total would pass its cap |
 | `GET /v1/history/records?after=pos&limit=n` | — | 200 `{"records": [{"pos", "id", "blob"}], "head", "floor"}`: records above `after`, ascending, `limit` 1 to 500 (default 200), from one snapshot |
-| `POST /v1/history/forget` | `{"ids": [...]}`, 1 to 200 | 204. The records go and their ids are never stored again |
+| `POST /v1/history/forget` | `{"ids": [...]}`, 1 to 200 | 204. The records go and their ids are never stored again. 507 `history_full` past 200,000 forgotten ids per account |
 
 - **Caller:** a bound session (`NeedBound`); 403 `device_required` otherwise. Each account sees
   only its own log.
@@ -229,8 +229,8 @@ account's devices accepted, kept once per record id, numbered per account by `po
   lock on the account's log. A write that stored anything sends `history` `{"head"}` to the
   account's other open streams.
 - **Caps:** 64 MiB of blobs per account: above it the oldest records go, just enough of them, and
-  `floor` becomes the highest `pos` cut. 8 GiB for the whole server: above it uploads answer 507
-  and are logged; sending messages is not affected.
+  `floor` becomes the highest `pos` cut. 8 GiB for the whole server, checked under one global
+  advisory lock: above it uploads answer 507 and are logged; sending messages is not affected.
 - **Limits:** body 4 MiB; uploads and forgets 1,200 an hour, reads 600 an hour per account.
 - **Deletion:** the records, the forgotten ids and the head go with the account (operations 5.1).
 

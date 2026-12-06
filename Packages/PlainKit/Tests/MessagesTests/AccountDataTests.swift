@@ -148,6 +148,21 @@ import Testing
         await stop(ana1, ana2, ana3, ana4, ben)
     }
 
+    /// A server that serves an older settings record (rolled back) does not undo a choice a phone
+    /// already applied.
+    @Test func anOlderSettingsRecordIsIgnored() async throws {
+        let ana1 = try await signUp("ana")
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("restored") { await ana2.engine.readReceiptsOn() }
+        try await ana1.engine.setReadReceipts(false)
+        try await eventually("off on ana2") { await ana2.engine.readReceipts() == false }
+        // The server goes back to the record with the switch On, under a newer revision.
+        await server.rollBackSettings("ana")
+        await ana2.engine.syncSettings()
+        #expect(await ana2.engine.readReceipts() == false)
+        await stop(ana1, ana2)
+    }
+
     // MARK: History (protocol §9C)
 
     /// A new phone gets the whole conversation from the account's history log: messages from both
@@ -165,6 +180,10 @@ import Testing
         try await ana1.engine.edit(messageID: first, conversationID: chat, text: "first from ana, edited")
         try await ben.engine.react(emoji: "👍", messageID: first, conversationID: chat)
         try await eventually("ben saw the words") { await ben.texts(in: chat).contains("say nothing") }
+        // An edit's words go with the message they edit.
+        try await ana1.engine.edit(messageID: gone, conversationID: chat, text: "say nothing at all")
+        try await eventually("ben saw the edit") { await ben.texts(in: chat).contains("say nothing at all") }
+        try await eventually("the edit is in the log") { await server.historyCount("ana") >= 6 }
         try await ana1.engine.unsend(messageID: gone, conversationID: chat)
         let settled = [
             "first from ana, edited", "hi ana", "<unsent>",
@@ -188,6 +207,18 @@ import Testing
         // Backfilled history is read: no badge for old messages.
         #expect(await ana2.probe.conversations.first { $0.id == chat }?.unreadCount == 0)
         // The server's copies hold no words in the clear, and the unsent ones are forgotten.
+        try await eventually("the log forgot the unsent words") {
+            let keys = await ana1.engine.accountDataKeys()
+            let records = await server.history["ana"] ?? []
+            return keys != nil && !records.contains { r in
+                guard case .record(.envelope(let e))? = keys?.openRecord(id: r.id, blob: r.blob), let body = try? Body.parse(e.body) else { return false }
+                switch body {
+                case .text(let t, _): return t.hasPrefix("say nothing")
+                case .editText(_, let t): return t.hasPrefix("say nothing")
+                default: return false
+                }
+            }
+        }
         let records = await server.history["ana"] ?? []
         for words in ["first from ana", "hi ana", "say nothing"] {
             #expect(!records.contains { $0.blob.range(of: Data(words.utf8)) != nil })

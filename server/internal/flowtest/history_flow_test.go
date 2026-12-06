@@ -205,3 +205,17 @@ func TestAccountSettings(t *testing.T) {
 	_, _, btok := e.signUp("ben")
 	e.want(e.call("GET", "/v1/account/settings", btok, nil), 403, "device_required")
 }
+
+// Forgotten ids are capped per account: a stream of made-up ids cannot grow the server for free.
+func TestHistoryForgetCap(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, tok := e.signUp("ana")
+	a1 := ana.first(tok)
+	e.exec(`INSERT INTO history_logs (account_id, forgotten) VALUES ($1, 199999)`, ana.account)
+	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{b(recordID())}}), 204, "")
+	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{b(recordID())}}), 507, "history_full")
+	if n := e.count(`SELECT count(*) FROM history_forgotten WHERE account_id = $1`, ana.account); n != 1 {
+		t.Fatalf("forgotten rows: %d", n)
+	}
+}

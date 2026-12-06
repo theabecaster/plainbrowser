@@ -685,16 +685,20 @@ or that fails to open is no record (written anew); a newer version is left alone
 
 **JSON [app].** `read_receipts` (bool, default true), `pins` (conversation ids, at most
 `FixedChoices.messagesMaxPinned`), `unread_marks` (conversation ids), `cleared` (conversation id →
-`through_seq`), `trust` (account id → `{"key": base64url account key, "verified": bool}`). Unknown
-members are kept and written back.
+`through_seq`), `trust` (account id → `{"key": base64url account key, "verified": bool}`), `gen` (the record's
+own count of writes, sealed with it). Unknown members are kept and written back.
 
 **Writing [app].** A device keeps its changes as operations (Read Receipts, pin, unpin, mark,
 unmark, clear, trust) until a write takes them: read, apply the pending operations on top, write
 with `base` = the revision read; `revision_conflict` reads again. `cleared` takes the larger
-`through_seq`. A device that held Read Receipts Off before this rule writes Off when the record has
-no value.
+`through_seq`. Each write raises `gen` above every `gen` the device has applied. A device that held
+Read Receipts Off before this rule writes Off when the record has no value.
 
-**Reading [app].** Once per start, after every write, and on the stream's `settings` event. The
+**Reading [app].** Once per start, after every write, and on the stream's `settings` event. A
+record with a lower `gen` than one the device applied (a server serving an old copy) is ignored;
+a change of the device's is written on top of the newer record it knows. A record that fails to
+open is not taken as "nothing chosen": the device keeps its state (one under another `key_id`, a
+replaced key, is no record). The
 record (with pending operations on top) is applied whole: pins and marks become exactly its own;
 each `cleared` entry deletes up to its `seq` and marks the conversation deleted unless a newer
 message exists; a `trust` entry marks a `tofu` contact whose pinned key matches as `verified`, and
@@ -728,8 +732,9 @@ edit count and last edit `seq`, delivered, read, reactions). Zero padding to the
 `card`, `media`, unknown message kinds, `reaction`, `edit`, `unsend`, `receipt`, `profile`,
 `group_meta`, `sync`; not `met`, `typing`, `resend_request`, `resend`), from the queue or released
 from held, the device stores the record for upload. Messages stored before this rule go up once as
-snapshots. An unsend or a deleted conversation sends the erased messages' record ids (envelope and
-snapshot) to `forget`.
+snapshots. An unsend or a deleted conversation (by tap, `sync`, `conversation_state` or the
+settings record) sends the erased messages' record ids (envelope, snapshot and their edits) to
+`forget`, before any upload; an edit of a message already unsent is never uploaded.
 
 **Reading [app].** After every queue catch-up and on the stream's `history` event, from the
 device's cursor to the head, page by page; the cursor is saved after each page. Per record: skip an
@@ -741,7 +746,8 @@ whose conversation this device does not hold yet waits and is applied when it ar
 whose replay key exists is a duplicate. Otherwise it is applied as an envelope from the queue,
 without the queue cursor, receipts, read position or notification; a message older than the
 device's enrollment is never unread. The replay record is written, so the queue's copy later is a
-duplicate. A snapshot only creates a message that is missing, with its reactions; an edit at or
+duplicate. A receipt or card edit whose message is not here yet waits for it. A snapshot only creates a
+message that is missing, with its reactions; an edit at or
 below its last edit `seq` is not applied again. A placeholder this device could not open is filled
 from another device's record.
 

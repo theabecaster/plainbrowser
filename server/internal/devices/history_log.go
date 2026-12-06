@@ -32,6 +32,7 @@ const (
 	historyPageDefault  = 200
 	historyAccountCap   = 64 << 20
 	historyTotalCap     = 8 << 30
+	historyForgetCap    = 200_000
 	settingsBlobMin     = historyBlobMin
 	settingsBlobMax     = 65536
 	settingsBodyLimit   = 128 << 10
@@ -46,6 +47,7 @@ var (
 	limSettingsPut  = ratelimit.Rule{Bucket: "settings_put", Limit: 120, Window: time.Hour}
 
 	errHistoryFull = httpx.E(http.StatusInsufficientStorage, "history_full", "the server's history space is full")
+	errForgetFull  = httpx.E(http.StatusInsufficientStorage, "history_full", "too many forgotten records")
 )
 
 // HistoryCaps are the size caps of the log; zero values take the defaults (tests lower them).
@@ -127,6 +129,10 @@ func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) erro
 	err = s.accountTx(ctx, sess, func(tx pgx.Tx, now time.Time) error {
 		head, floor, stored = 0, 0, 0
 		if err := leafLock(ctx, tx, "history", sess.Account); err != nil {
+			return err
+		}
+		// The whole server's cap is checked under one lock, so two accounts cannot both pass it.
+		if err := leafLock(ctx, tx, "history-total", ids.ID{}); err != nil {
 			return err
 		}
 		var total int64
@@ -281,8 +287,21 @@ func (s *Service) HandleHistoryForget(w http.ResponseWriter, r *http.Request) er
 		if err := leafLock(ctx, tx, "history", sess.Account); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO history_forgotten (account_id, record_id) SELECT $1, unnest($2::bytea[])
-			ON CONFLICT DO NOTHING`, sess.Account, list); err != nil {
+		// Forgotten ids are bounded per account: they cost rows without storing history.
+		var forgotten int64
+		if err := tx.QueryRow(ctx, `INSERT INTO history_logs (account_id) VALUES ($1)
+			ON CONFLICT (account_id) DO UPDATE SET account_id = excluded.account_id RETURNING forgotten`, sess.Account).Scan(&forgotten); err != nil {
+			return err
+		}
+		if forgotten+int64(len(list)) > historyForgetCap {
+			return errForgetFull
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO history_forgotten (account_id, record_id) SELECT $1, unnest($2::bytea[])
+			ON CONFLICT DO NOTHING`, sess.Account, list)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE history_logs SET forgotten = forgotten + $2 WHERE account_id = $1`, sess.Account, tag.RowsAffected()); err != nil {
 			return err
 		}
 		var freed int64
@@ -290,7 +309,7 @@ func (s *Service) HandleHistoryForget(w http.ResponseWriter, r *http.Request) er
 			RETURNING octet_length(blob) AS n) SELECT coalesce(sum(n), 0) FROM gone`, sess.Account, list).Scan(&freed); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE history_logs SET bytes = bytes - $2 WHERE account_id = $1`, sess.Account, freed)
+		_, err = tx.Exec(ctx, `UPDATE history_logs SET bytes = bytes - $2 WHERE account_id = $1`, sess.Account, freed)
 		return err
 	})
 	if err != nil {

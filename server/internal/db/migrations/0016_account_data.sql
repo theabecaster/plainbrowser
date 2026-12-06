@@ -11,12 +11,14 @@ CREATE TABLE account_settings (
 );
 
 -- The history log: per account, records numbered by pos from 1. head is the last pos given,
--- floor the highest pos trimmed by the size cap, bytes the sum of the stored blobs.
+-- floor the highest pos trimmed by the size cap, bytes the sum of the stored blobs, forgotten
+-- the number of forgotten ids (capped: they cost rows without storing history).
 CREATE TABLE history_logs (
     account_id uuid PRIMARY KEY REFERENCES accounts (id),
     head       bigint NOT NULL DEFAULT 0,
     floor      bigint NOT NULL DEFAULT 0,
-    bytes      bigint NOT NULL DEFAULT 0
+    bytes      bigint NOT NULL DEFAULT 0,
+    forgotten  bigint NOT NULL DEFAULT 0
 );
 
 CREATE TABLE history_records (

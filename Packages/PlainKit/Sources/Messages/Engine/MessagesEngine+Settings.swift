@@ -178,17 +178,33 @@ extension MessagesEngine {
             }
             guard self.token == token else { return }
             var record: [String: Any] = [:]
+            let persisted = await pendingSettings()
+            var pending = persisted
             if let blob = read.blob {
                 switch keys.openSettings(blob.data) {
                 case .plaintext(let json): record = Self.settingsJSON(json)
                 case .newerVersion:
                     // A newer Plain wrote it: left alone; this device keeps its own choices.
                     return
-                case .otherKey, .unreadable:
-                    Self.log.error("settings record unreadable; written anew")
+                case .otherKey:
+                    // Sealed under a key the account replaced (§6): no record for this key.
+                    Self.log.error("settings record under another key; written anew")
+                case .unreadable:
+                    // Never taken as "nothing chosen": this device keeps what it has until a
+                    // change of its own writes a readable record.
+                    Self.log.error("settings record unreadable")
+                    guard !pending.isEmpty, let last = await knownSettings() else { return }
+                    record = last
                 }
             }
-            var pending = await pendingSettings()
+            // A record older than one this device already applied (a server serving an old
+            // copy): ignored, and a change of this device's goes on top of the newer one it knows.
+            let known = await knownGeneration()
+            if Self.generation(record) < known {
+                Self.log.error("settings record older than the one applied here")
+                guard !pending.isEmpty, let last = await knownSettings() else { return }
+                record = last
+            }
             // A device that held its Read Receipts switch Off before the account kept it: Off
             // becomes the account's (On is the default and needs no write).
             if record["read_receipts"] == nil,
@@ -201,6 +217,9 @@ extension MessagesEngine {
                 return
             }
             for op in pending { Self.apply(op, to: &record) }
+            // The record's own count of writes, sealed with it: a device never goes back to a
+            // lower one.
+            record["gen"] = max(Self.generation(record), known) + 1
             let blob: Data
             do { blob = try keys.sealSettings(Self.settingsData(record)) } catch {
                 Self.log.error("settings too large to seal")
@@ -210,7 +229,9 @@ extension MessagesEngine {
                 let written: SettingsWire.Written = try await api.call(
                     "PUT", "/v1/account/settings", token: token, body: SettingsWire.Write(base: read.revision, blob: Wire.B64(blob))
                 )
-                let count = pending.count
+                // Only operations that were stored count; one added for an older device's switch
+                // was not.
+                let count = persisted.count
                 // Only what was written leaves the pending list; a change made meanwhile stays.
                 _ = try? await store.write { db in
                     var now = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
@@ -227,9 +248,26 @@ extension MessagesEngine {
         }
     }
 
+    nonisolated static func generation(_ record: [String: Any]) -> UInt64 { (record["gen"] as? NSNumber)?.uint64Value ?? 0 }
+
+    private func knownGeneration() async -> UInt64 {
+        guard let last = await knownSettings() else { return 0 }
+        return Self.generation(last)
+    }
+
+    /// The record as this device last applied it.
+    private func knownSettings() async -> [String: Any]? {
+        if let lastSettings { return lastSettings }
+        let data = try? await store?.read { db in try db.engineValue("settings.record") }
+        guard let data = data ?? nil else { return nil }
+        lastSettings = Self.settingsJSON(data)
+        return lastSettings
+    }
+
     /// Makes this device match the account's record (with any change still pending on top).
     private func adoptSettings(_ record: [String: Any], revision: UInt64) async {
         guard let store else { return }
+        if Self.generation(record) < (await knownGeneration()) { return }
         var shown = record
         for op in await pendingSettings() { Self.apply(op, to: &shown) }
         lastSettings = shown
@@ -250,7 +288,8 @@ extension MessagesEngine {
         let marks = Set((record["unread_marks"] as? [String]) ?? [])
         let cleared = ((record["cleared"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.uint64Value }
         let wasOn = await readReceiptsOn()
-        _ = try? await store.write { db in
+        let forget = (try? await store.write { db -> [ForgetTarget] in
+            var forget = [ForgetTarget]()
             try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [receipts])
             try db.execute(sql: "UPDATE conversation SET pin_order = NULL WHERE pin_order IS NOT NULL")
             for (i, c) in pins.enumerated() {
@@ -265,6 +304,8 @@ extension MessagesEngine {
                       UInt64(row["cleared_seq"] as Int64) < through
                 else { continue }
                 let id: Int64 = row["id"]
+                // The deleted words leave this device's log uploads and the server's copy too.
+                if let server = ID16(uuidString: c) { forget += try Self.forgetTargets(id, server: server, through: through, in: db) }
                 try db.execute(sql: "UPDATE conversation SET cleared_seq = ? WHERE id = ?", arguments: [Int64(through), id])
                 try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
                 if UInt64(row["last_seq"] as Int64) <= through {
@@ -272,7 +313,9 @@ extension MessagesEngine {
                 }
                 try Self.recountUnread(id, in: db)
             }
-        }
+            return forget
+        }) ?? []
+        await self.forget(forget)
         if wasOn, !receipts { await dropReadReceipts() }
         // Keys the person verified or accepted on another device.
         for (account, value) in (record["trust"] as? [String: Any]) ?? [:] {

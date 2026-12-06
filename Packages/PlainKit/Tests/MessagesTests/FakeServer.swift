@@ -34,6 +34,13 @@ actor FakeServer: MessagesTransport {
     private(set) var history: [String: [(pos: UInt64, id: Data, blob: Data)]] = [:]
     private var historyHeads: [String: UInt64] = [:]
     private var forgotten: [String: Set<Data>] = [:]
+    private var settingsHistory: [String: [Data]] = [:]
+
+    /// Serves the account's previous settings blob again under a newer revision (a rollback).
+    func rollBackSettings(_ name: String) {
+        guard let old = settingsHistory[name]?.last, let current = settings[name] else { return }
+        settings[name] = (current.revision + 1, old)
+    }
 
     // Scripting.
     /// Requests whose path contains the key fail in transport, this many times.
@@ -265,6 +272,7 @@ actor FakeServer: MessagesTransport {
                 if base + 1 == current, settings[session.name]?.blob == blob { return (200, ["revision": current]) }
                 return (409, ["error": "revision_conflict", "message": "", "revision": current])
             }
+            if let old = settings[session.name] { settingsHistory[session.name, default: []].append(old.blob) }
             settings[session.name] = (current + 1, blob)
             publish("settings", ["revision": current + 1], to: otherDevices(of: session.name, except: session.device))
             return (200, ["revision": current + 1])

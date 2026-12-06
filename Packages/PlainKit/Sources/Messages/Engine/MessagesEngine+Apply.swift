@@ -34,6 +34,10 @@ extension MessagesEngine {
                 sql: "INSERT OR IGNORE INTO replay (sender_account, sender_device, client_id, sent_at) VALUES (?, ?, ?, ?)",
                 arguments: [fields.senderAccount.uuidString, fields.senderDevice.uuidString, fields.clientID.bytes, Int64(header.senderTs)]
             )
+            // The replay key claims the effect: the queue and the history log may bring the same
+            // envelope at once, and only the first applies it (a parked effect applied again
+            // already holds its key).
+            let claimed = db.changesCount > 0 || heldID == -1
             if let history {
                 try Self.noteIngest(fields.conversationID, seq: fields.seq, in: db)
                 try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [history.recordID])
@@ -50,6 +54,7 @@ extension MessagesEngine {
                 try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [record.id])
                 result.recorded = true
             }
+            guard claimed else { return result }
             guard let conversation = try Row.fetchOne(
                 db, sql: "SELECT id, state, cleared_seq, kind FROM conversation WHERE server_id = ?", arguments: [fields.conversationID.uuidString]
             ) else { return result }
@@ -70,6 +75,26 @@ extension MessagesEngine {
                         """,
                     arguments: [conversationID, contact, client.bytes]
                 )
+            }
+
+            // The log records whose words concern a message (its edits): forgotten with it.
+            func noteRef(_ targetClient: ID16, author targetAuthor: ID16) throws {
+                guard let id = record?.id ?? history?.recordID else { return }
+                try db.execute(
+                    sql: "INSERT OR IGNORE INTO history_ref (target, record_id) VALUES (?, ?)",
+                    arguments: [Self.historyTarget(fields.conversationID, targetAuthor, targetClient), id]
+                )
+            }
+
+            // An edit of a message already unsent keeps no words in the log.
+            func dropIfUnsent(_ message: Row) throws -> Bool {
+                guard (message["state"] as Int64) == StoredMessageState.unsent.rawValue else { return false }
+                if let id = record?.id {
+                    try db.execute(sql: "DELETE FROM history_out WHERE record_id = ?", arguments: [id])
+                    try db.execute(sql: "INSERT OR IGNORE INTO history_forget (record_id) VALUES (?)", arguments: [id])
+                    result.wake = true
+                }
+                return true
             }
 
             func park(_ targetClient: ID16, author targetAuthor: ID16) throws {
@@ -242,12 +267,14 @@ extension MessagesEngine {
                 result.changed = true
 
             case .editText(let targetClient, let text):
+                try noteRef(targetClient, author: fields.senderAccount)
                 // Only the target's author edits it (the target is looked up under the sender).
                 guard let message = try target(targetClient, author: fields.senderAccount) else {
                     try park(targetClient, author: fields.senderAccount)
                     return result
                 }
                 let id: Int64 = message["id"]
+                if try dropIfUnsent(message) { return result }
                 if fromThisDevice {
                     // Applied when it was sent; the copy only gives it its place.
                     try db.execute(sql: "UPDATE message SET last_effect_seq = max(last_effect_seq, ?) WHERE id = ?", arguments: [Int64(fields.seq), id])
@@ -284,8 +311,13 @@ extension MessagesEngine {
                 result.changed = true
 
             case .editCard(let targetClient, let card):
-                guard let message = try target(targetClient, author: fields.senderAccount) else { return result }
+                try noteRef(targetClient, author: fields.senderAccount)
+                guard let message = try target(targetClient, author: fields.senderAccount) else {
+                    try park(targetClient, author: fields.senderAccount)
+                    return result
+                }
                 let id: Int64 = message["id"]
+                if try dropIfUnsent(message) { return result }
                 // Once per target, within 24 h, only a card with nothing but its address.
                 let row = try Row.fetchOne(db, sql: "SELECT card_url, card_title, card_caption, card_author, card_data FROM message WHERE id = ?", arguments: [id])
                 guard (message["kind"] as Int64) == StoredMessageKind.card.rawValue, let row, (row["card_url"] as String?) == card.url,
@@ -351,6 +383,13 @@ extension MessagesEngine {
                 guard !fromMe else { return result }
                 let me = try db.contactID(own.account, nowMs: now)
                 for client in targets {
+                    // From the log, a receipt can come before its message: it waits for it.
+                    if history != nil, heldID != -1, try db.int(
+                        "SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, me, client.bytes]
+                    ) == nil {
+                        try park(client, author: own.account)
+                        continue
+                    }
                     try db.execute(
                         // An unsent message keeps no receipts: the same on every device, whenever
                         // its receipts came.
@@ -373,7 +412,10 @@ extension MessagesEngine {
                 guard fromMe, !fromThisDevice else { return result }
                 switch op {
                 case .prefs(let readReceipts):
-                    try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [readReceipts])
+                    // An older Plain's switch; the account's settings record decides once read.
+                    if try db.engineValue("settings.restored") == nil {
+                        try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [readReceipts])
+                    }
                 case .deleteConversation(let target, let throughSeq):
                     if let id = try db.conversationRowID(target) {
                         result.forget += try Self.forgetTargets(id, server: target, through: throughSeq, in: db)
@@ -459,6 +501,11 @@ extension MessagesEngine {
         }
     }
 
+    /// A message's key in `history_ref`: conversation, author, client id.
+    nonisolated static func historyTarget(_ conversation: ID16, _ author: ID16, _ client: ID16) -> Data {
+        conversation.bytes + author.bytes + client.bytes
+    }
+
     struct ParkedEffect: Sendable {
         let id: Int64
         let bytes: Data
@@ -508,7 +555,7 @@ extension MessagesEngine {
             sql: """
                 UPDATE message SET state = 4, body = NULL, card_url = NULL, card_title = NULL, card_caption = NULL, card_author = NULL,
                   card_data = NULL, reply_to_id = NULL, reply_to_author_id = NULL, reply_to_client_id = NULL, counted = 0,
-                  delivered = 0, read = 0 WHERE id = ?
+                  delivered = 0, read = 0, edit_count = 0, edited_at = NULL WHERE id = ?
                 """,
             arguments: [id]
         )

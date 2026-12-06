@@ -62,6 +62,11 @@ final class MessagesStore: Sendable {
                 CREATE TABLE history_seed (
                   message_id INTEGER PRIMARY KEY NOT NULL
                 );
+                CREATE TABLE history_ref (
+                  target BLOB NOT NULL,
+                  record_id BLOB NOT NULL,
+                  PRIMARY KEY (target, record_id)
+                ) WITHOUT ROWID;
                 INSERT INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL AND state != 4 AND kind IN (0, 2, 5);
                 ALTER TABLE message ADD COLUMN author_device TEXT;
                 ALTER TABLE message ADD COLUMN snapshot_seq INTEGER NOT NULL DEFAULT 0;

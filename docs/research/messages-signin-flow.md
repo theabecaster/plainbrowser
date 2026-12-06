@@ -30,7 +30,7 @@ slow network, may use VoiceOver or large text, and may be holding the phone in o
 
 Where: the Messages chip's sheet, and the intro's Messages step.
 
-- Title: **Messages**, with a small lock line: **Only you and your friends can read them.**
+- Title: **Messages**, with a small lock line: **Only you and your friends can read them.** (Removed 2026-12-05 night, owner: "I don't like it there, not needed". The heading's line is now "Message friends who use Plain." on the sheet and the intro alike.)
 - **Continue with Apple**: Apple's own button (`ASAuthorizationAppleIDButton`, type `.continue`),
   full width, the one main action. No words around it that make it read as sign-up only: it
   signs in and signs up alike.
@@ -140,7 +140,7 @@ A closed Apple sheet shows nothing: closing is a choice, not an error.
 
 ## Accessibility
 
-- VoiceOver: the start screen reads title, line, lock line, then the buttons in order. The code
+- VoiceOver: the start screen reads title, line, then the buttons in order (lock line removed 2026-12-05). The code
   field is one element ("Code, 6 digits"); a failure is announced. Busy buttons say "In
   progress".
 - Large text: everything scrolls; buttons and the email wrap and grow; the card shrinks first,
@@ -211,3 +211,18 @@ can find you." when it is empty. Not taken: a "Used Messages before? Continue th
 line (more words for everyone; linking the two ways in is phase 2), keeping the code step across
 a relaunch (the draft lives while Plain runs; after a relaunch Send Code again is one tap),
 Update and support buttons on the stopped lines (outside this flow).
+
+## One page that reveals itself (2026-12-05, lane signup-reveal)
+
+The owner: "I like the whole sign up to be the same page." What the apps that do this well share
+(from using them: Apple's own Apple Account sign-in, Linear, Slack, Notion, Airbnb, Arc):
+
+1. One column that grows. Apple's sign-in shows one field with an arrow inside it; the next field
+   opens under it on the same page. Nothing slides sideways, nothing new pushes in.
+2. The main way stays where it was. Linear and Arc keep the big provider button on top while the
+   email form opens under it, so changing your mind is one tap, never a Back button.
+3. The secondary way is a quiet button that turns into its own field in place (Airbnb, Linear).
+4. A code step that is calm: the address stays on screen and is the way to change it (Slack,
+   Notion); Open Mail and Resend sit together, small, under the code.
+5. One short line under the field that failed; the field rings red. No dialogs.
+6. Motion is height and opacity, quick (about 0.35 s), with the keyboard arriving with the field.

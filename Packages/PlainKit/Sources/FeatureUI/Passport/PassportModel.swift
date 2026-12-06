@@ -99,7 +99,7 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
         case .signIn, .reauthRequired, .notAllowed, .notFound: "Couldn't sign in. Try again."
         case .signUpsClosed: "New accounts are paused for now."
         case .emailInvalid: "Enter a full email address, like name@example.com."
-        case .codeWrong: "That code doesn't match. Check the newest email from Plain and try again."
+        case .codeWrong: "That code didn't match. Try the newest email."
         case .codeExpired: "That code has expired. Tap Resend Code for a new one."
         case .codeNotSent: "We couldn't send your code. Try again in a moment."
         case .banned: "This account can't use Messages."
@@ -229,6 +229,12 @@ public final class PassportFixtureService: PassportService {
         public var people: [String: PassportCheck] = [:]
         /// Delete Account asks for a fresh sign-in first.
         public var needsReauth = true
+        /// The account state lands this long after a sign-in or a username returns, one state
+        /// at a time, as the engine's events reach `MessagesService` (its pump runs after the
+        /// call). Zero: at once, inside the call.
+        public var accountDelay: Duration = .zero
+        /// The id of the account the next sign-in finds.
+        public var accountID = "00000000-0000-7000-8000-000000000001"
         public init() {}
     }
 
@@ -296,13 +302,29 @@ public final class PassportFixtureService: PassportService {
     private func signIn(_ method: SignInMethod) throws {
         let handle = script.existingHandle
         if handle == nil, script.signUpsClosed { throw MessagesError.inviteRequired }
-        let account = MessagesAccount(id: "00000000-0000-7000-8000-000000000001", handle: handle, memberNumber: 4213, createdAt: Self.created)
+        let account = MessagesAccount(id: script.accountID, handle: handle, memberNumber: 4213, createdAt: Self.created)
         signInMethod = method
         if handle == nil {
-            self.account = .needsHandle(account)
+            publish([.needsHandle(account)])
         } else {
-            self.account = .ready(account)
+            // A returning account makes its keys, then is ready.
+            publish([.settingUp(account), .ready(account)])
             codeFingerprint = Self.fingerprint
+        }
+    }
+
+    /// The account's next states: at once, or after `accountDelay` each, in order.
+    private func publish(_ states: [MessagesAccountState]) {
+        let delay = script.accountDelay
+        guard delay > .zero else {
+            if let last = states.last { account = last }
+            return
+        }
+        Task { @MainActor [weak self] in
+            for state in states {
+                try? await Task.sleep(for: delay)
+                self?.account = state
+            }
         }
     }
 
@@ -358,12 +380,14 @@ public final class PassportFixtureService: PassportService {
         if script.takenHandles.contains(handle) { throw MessagesError.handleUnavailable(.taken) }
         guard var account = account.account else { throw MessagesError.notSignedIn }
         account.handle = handle
-        self.account = .ready(account)
+        publish([.settingUp(account), .ready(account)])
         codeFingerprint = Self.fingerprint
     }
 
     public func setProfile(_ profile: MessagesProfile) async throws {
         try await step("setProfile")
+        // As the engine: the profile needs the account's store, made with its keys.
+        guard account.isReady else { throw MessagesError.notSignedIn }
         self.profile = profile
     }
 

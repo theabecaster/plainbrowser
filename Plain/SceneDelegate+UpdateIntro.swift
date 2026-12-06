@@ -57,7 +57,7 @@ extension SceneDelegate: UpdateIntroHost {
     func presentUpdateIntro(_ intro: UpdateIntro, generation: Int) {
         guard let windowScene = window?.windowScene else { return }
         let controller = IntroViewController(update: intro, slides: UpdateIntros.presentedSlides(of: intro))
-        controller.passportSignIn = passportSignIn
+        controller.messagesEngine = messagesEngine
         controller.onUpdateExit = { reason in UpdateIntroAttempt.shared.close(reason, generation: generation) }
         let introWindow = UIWindow(windowScene: windowScene)
         introWindow.windowLevel = .normal + 1

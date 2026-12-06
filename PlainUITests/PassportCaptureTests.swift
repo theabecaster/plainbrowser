@@ -53,15 +53,67 @@ final class PassportCaptureTests: XCTestCase {
         }
     }
 
-    /// The intro's Messages step: Continue with Apple, Continue with Email, Not Now.
+    /// The intro's Messages step, the same sign-in page in place: the start, then each part it
+    /// opens into (`-PlainIntroPassport <scene>`, a scripted account).
     func testCapture4IntroMessages() throws {
-        let app = XCUIApplication.isolated()
-        app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages"]
-        app.launch()
-        _ = app.buttons["introMessagesApple"].waitForExistence(timeout: 20)
-        pause(2.5)
-        shot("intro-messages")
-        app.terminate()
+        let scenes = ["offer", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken", "print"]
+        for scene in scenes {
+            let app = XCUIApplication.isolated()
+            app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages", "-PlainIntroPassport", scene]
+            app.launch()
+            _ = app.buttons["introNotNow"].waitForExistence(timeout: 20)
+            if scene == "print" {
+                // Caught as its stamp lands, then on the card at rest.
+                pause(2.6)
+                shot("intro-messages-print")
+                pause(0.5)
+                shot("intro-messages-print-landed")
+            } else {
+                pause(scene == "offer" ? 2.5 : 3.5)
+                shot("intro-messages-\(scene)")
+            }
+            app.terminate()
+        }
+    }
+
+    /// Every step of the one sign-in page that reveals itself, on the Passport's sheet and on the
+    /// intro's Messages step: the start, the email field, a typo, the code, a wrong code, the
+    /// profile, a taken username and the print. The sign-in lane's review set, quicker than
+    /// `testCapture1Passport` and `testCapture4IntroMessages` together.
+    func testCapture5SignIn() throws {
+        let steps = ["offer", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken", "print"]
+        for scene in steps {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainPassport", scene]
+            app.launch()
+            if scene == "print" {
+                // The print lasts under two seconds: caught rising, stamped, and on the card.
+                for (index, wait) in [0.6, 0.6, 0.8].enumerated() {
+                    pause(wait)
+                    shot("signin-sheet-print-\(index + 1)")
+                }
+            } else {
+                pause(4)
+                shot("signin-sheet-\(scene)")
+            }
+            app.terminate()
+        }
+        for scene in steps {
+            let app = XCUIApplication.isolated()
+            app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages", "-PlainIntroPassport", scene]
+            app.launch()
+            _ = app.buttons["introNotNow"].waitForExistence(timeout: 20)
+            if scene == "print" {
+                for (index, wait) in [1.0, 0.6, 0.6].enumerated() {
+                    pause(wait)
+                    shot("signin-intro-print-\(index + 1)")
+                }
+            } else {
+                pause(scene == "offer" ? 2.5 : 3.5)
+                shot("signin-intro-\(scene)")
+            }
+            app.terminate()
+        }
     }
 
     private func shot(_ name: String) {

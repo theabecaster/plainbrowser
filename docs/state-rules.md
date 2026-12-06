@@ -889,7 +889,12 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
 
 | Control | Shows when | Otherwise |
 |---|---|---|
-| Continue with Apple, Use a Passkey | Signed out, or the session ended ("Sign in again to get messages.") | Not shown |
+| Continue with Apple | Signed out, or the session ended ("Sign in again to use Messages."), through the email and code parts too (one tap to change one's mind) | Gone once the account is in (the profile, the print) |
+| Continue with Email | Signed out, until tapped: it opens into the email field in place | The email field in its place |
+| Email field's arrow (Send Code) | The email part is open | Change, while the code is out; a spinner while the code is sent |
+| Code field, Open Mail, Resend Code | A code was sent (under the address). Open Mail only with a mail app Plain can open; Resend on 30 s after a send | Not shown |
+| "No email? Check your spam folder." | The code part, once Resend Code is on, with no failure and no resend | Not shown |
+| Name, username, Continue | A new account (needs a username) | Not shown |
 | Test Sign-In | Debug builds of Plain Dev, or the fixtures | Not in the build's UI |
 | Music glyphs in the Passport's header | A sign-up's music can be heard or felt (`Soundtrack.canChooseMusic`); once per launch | Hidden, never dimmed |
 | Invite field's Continue | The text is a code or this build's invite link | Disabled |

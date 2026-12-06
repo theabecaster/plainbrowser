@@ -19,6 +19,16 @@ final class ScriptedAuthorizer: PassportAuthorizing {
 
 }
 
+extension UserDefaults {
+    /// A defaults suite of its own, empty: the Passport's kept names never cross tests.
+    static func passportTest() -> UserDefaults {
+        let name = "PassportTests.\(UUID().uuidString)"
+        let made = UserDefaults(suiteName: name)!
+        made.removePersistentDomain(forName: name)
+        return made
+    }
+}
+
 @MainActor
 final class RecordedMusic: PassportMusic {
     private(set) var cues: [String] = []
@@ -37,7 +47,7 @@ final class RecordedMusic: PassportMusic {
     let music = RecordedMusic()
 
     private func flow() -> PassportFlow {
-        PassportFlow(service: service, authorizer: authorizer, environment: .dev, music: music, isOnline: { true })
+        PassportFlow(service: service, authorizer: authorizer, environment: .dev, music: music, isOnline: { true }, defaults: .passportTest())
     }
 
     private func settle(_ condition: @MainActor () -> Bool) async {
@@ -77,7 +87,7 @@ final class RecordedMusic: PassportMusic {
         // Hide My Email with no name: both empty, and the name fills the username until it is typed in.
         let bare = PassportFixtureService()
         authorizer.name = (nil, nil)
-        let other = PassportFlow(service: bare, authorizer: authorizer, environment: .dev, isOnline: { true })
+        let other = PassportFlow(service: bare, authorizer: authorizer, environment: .dev, isOnline: { true }, defaults: .passportTest())
         await other.continueWithApple()
         #expect(other.stage == .handle)
         #expect(other.nameText.isEmpty && other.handleText.isEmpty)
@@ -86,6 +96,28 @@ final class RecordedMusic: PassportMusic {
         other.setHandleText("kaiboat")
         other.setNameText("Mia")
         #expect(other.handleText == "kaiboat")
+    }
+
+    /// The one page's parts follow the flow, and an address being sent to stays as it was sent.
+    @Test func formPhasesAndTheAddressWhileSending() async {
+        let flow = flow()
+        #expect(flow.formPhase == .start)
+        flow.startEmail()
+        #expect(flow.formPhase == .email)
+        #expect(flow.formPhase.isEngaged)
+        flow.setEmailText("ana@example.com")
+        service.script.delay = .milliseconds(200)
+        async let send: Void = flow.sendCode()
+        await settle { flow.busy == .email }
+        flow.setEmailText("ben@example.com")
+        #expect(flow.emailText == "ana@example.com")
+        await send
+        #expect(flow.formPhase == .code)
+        #expect(flow.sentTo == "ana@example.com")
+        service.script.delay = .zero
+        flow.setCodeText("123456")
+        await settle { flow.stage == .handle }
+        #expect(flow.formPhase == .profile)
     }
 
     @Test func emailSignUp_codeThenProfile() async {
@@ -125,12 +157,12 @@ final class RecordedMusic: PassportMusic {
         await flow.sendCode()
         let draft = flow.emailDraft
         #expect(draft?.email == "ana@example.com")
-        let next = PassportFlow(service: service, authorizer: authorizer, environment: .dev, isOnline: { true })
+        let next = PassportFlow(service: service, authorizer: authorizer, environment: .dev, isOnline: { true }, defaults: .passportTest())
         next.restore(try! #require(draft))
         #expect(next.stage == .email && next.emailStep == .code && next.sentTo == "ana@example.com")
         #expect(!next.canResend())
         // A code past its 10 minutes is not restored.
-        let late = PassportFlow(service: service, authorizer: authorizer, environment: .dev, isOnline: { true })
+        let late = PassportFlow(service: service, authorizer: authorizer, environment: .dev, isOnline: { true }, defaults: .passportTest())
         late.restore(try! #require(draft), now: Date().addingTimeInterval(601))
         #expect(late.stage == .offer)
     }
@@ -193,7 +225,7 @@ final class RecordedMusic: PassportMusic {
     }
 
     @Test func failuresNameTheirCause() async {
-        let offline = PassportFlow(service: service, authorizer: authorizer, environment: .dev, isOnline: { false })
+        let offline = PassportFlow(service: service, authorizer: authorizer, environment: .dev, isOnline: { false }, defaults: .passportTest())
         service.script.nextFailure = .offline
         await offline.continueWithApple()
         #expect(offline.failure == .offline)
@@ -467,7 +499,7 @@ final class RecordedMusic: PassportMusic {
     let authorizer = ScriptedAuthorizer()
 
     private func flow() -> PassportFlow {
-        PassportFlow(service: service, authorizer: authorizer, environment: .dev, isOnline: { true })
+        PassportFlow(service: service, authorizer: authorizer, environment: .dev, isOnline: { true }, defaults: .passportTest())
     }
 
     private func settle(_ condition: @MainActor () -> Bool) async {

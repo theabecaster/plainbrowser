@@ -8756,3 +8756,84 @@ screens" (2026-12-03); the phone layout is untouched.
   look on every screen), a cap on the gap between the words and the buttons (the words stay level
   with the picture), and buttons pinned to the bottom of an iPad Pro outside the capped spread
   (one composition wins over the last 130 pt of reach on a 13-inch screen held at rest).
+
+## Sign-in on one page that reveals itself, everywhere (2026-12-05, signup-reveal lane)
+
+The owner: "I like the whole sign up to be the same page. We don't need to go to different
+slides for it." Research and words in docs/research/messages-signin-flow.md, "One page that
+reveals itself".
+
+- **One view, every place.** `PassportSignInForm` is the sign-in on the Passport's sheet (every
+  way into it: the Messages chip and menu, a shared post or profile link, a scanned code, Sign In
+  to Comment, "Sign in again" after a session ended) and on the intro's Messages step (onboarding
+  and the update intro). The intro no longer hands off to a Passport sheet for the email, the
+  profile or the print: it owns a `PassportFlow` for the step (`PassportHost.introFlow`), made
+  when the step comes and let go when it leaves; a code that is out waits for the next Passport
+  this launch, as before.
+- **Apple stays on top** through the email and code parts (HIG: never less prominent than another
+  way in; changing one's mind is one tap). It goes once the account is in.
+- **Continue with Email is the field's own shape.** A bordered capsule the height of Apple's
+  button that grows into the field's rounded card where it stands; the arrow inside the field
+  sends the code (no separate Send Code button). With the code out the address stays, greyed,
+  with Change; a tap on it opens it again.
+- **The code part is small.** The code field, then Open Mail and Resend Code side by side; the
+  spam hint only once Resend is on. "Enter the code we emailed you." replaces "Check Your Email"
+  and its three lines.
+- **The profile opens in place of the buttons** with one Continue (was Start Messaging). On the
+  sheet the heading becomes "Your Profile"; the card shows the username as it is typed where it
+  fits over the keyboard. On the intro the print plays where the fields were, then the step goes
+  on by itself.
+- **Room for the keyboard.** The step and the sheet are one scrolling page whose content is at
+  least as tall as the room, the form at its foot; the open field is scrolled clear of the
+  keyboard after it rises (`passportKeyboardSettle`, 0.3 s). The intro's conversation picture
+  steps aside while a field is open. On the regular intro layouts the spread may shrink for the
+  keyboard on this step only.
+- **Kept:** Apple's name memory and the fresh-install sign-out (lead, `messages`), the server and
+  its routes, `PassportFlow` as the one source of truth (it gained `formPhase` and `isBanned`
+  only), every scripted scene; the intro's gained `-PlainIntroPassport <scene>` for captures.
+
+## Sign-in: every route lands, and the name Apple sends is never lost (2026-12-05, signup-reveal lane)
+
+The owner: "really figure this flow out so it's solid and makes sense no matter the route the user
+takes." A state walk of `PassportFlow` against the engine (whose account events reach the UI
+after each call returns) found these, now fixed:
+
+- **The name is kept by account until the profile is saved** (`AppleNameMemory.remember`). Apple
+  sends the name once and the credential is gone when the sign-in returns, but the profile can be
+  left at many points: Not Now on the intro's profile, the sheet swiped away, the app killed, a
+  link that cut the intro while Apple's sheet was up, a save tried before the account's keys were
+  made (it waited 30 s, then gave up for good). Each of those opened a later profile with an
+  empty name, or a Passport with none. Now: the name from Apple's sheet waits in one pending slot
+  (10 minutes) until the account is known, is then kept by account id (with whatever the person
+  typed, kept when the profile is left; a name cleared on purpose stays clear), and is saved by
+  whichever Passport next sees the account ready with no name. A failed save keeps it for the next
+  try; an account that already has a name keeps its own and the kept one is dropped. In the app's
+  own defaults, so deleting Plain deletes it.
+- **A username is sent once.** `setHandle` returned before the engine's account event: Continue
+  turned back on for a moment and a second tap sent the username again. It now waits for the
+  event (as the sign-in does since 72b619e3), up to `passportSessionWait`.
+- **The chip opens Messages once the account has a username**, not only once it is ready. A new
+  account's print and a returning account's sign-in end while the device's keys may still be
+  made; the chip then reopened the Passport over the Messages it had just asked for.
+- **Continue with Email works while the session is read.** In the first moments after launch the
+  tap did nothing visible; the field now opens at once.
+- **No lock line.** The owner: "Only you and your friends can read them." — "I don't like it there,
+  not needed." Gone from the sheet's heading and the intro's step (phone, wide, update intro). The
+  heading says "Message friends who use Plain." in both places; the line under the buttons speaks
+  only for a failure or "Sign in again to use Messages."
+- **Codex code round (same night).** A returning account whose event lands after the wait still
+  goes straight to Messages, once (`signedInIfDone`); a username whose event is late keeps
+  Continue busy until it lands, so it is never sent twice; the name and username fields and the
+  code field ignore typing while their answer is out (the answer is about what was sent); a new
+  Apple sheet, a failed sign-in or an email sign-in clears the pending name, so an email account
+  never gets an earlier Apple sheet's name; another account's profile starts with empty fields.
+  The pending slot lives up to a day, so a restart that cut an Apple sign-up still finds it.
+- **Codex design round (same night), taken:** the intro's heading says "Your Profile" on the
+  profile (as the sheet does) and on the phone its line steps aside while a field is open, so the
+  heading stays in view over the keyboard; the last control of the open part keeps a little room
+  over the keyboard; the wrong-code line is "That code didn't match. Try the newest email."
+  **Not taken:** a "Send Code" text button (the arrow in the field and the keyboard's Send are
+  Apple's own pattern, and the line under the field says a code is coming); persistent labels over
+  the profile fields (the line under them names both, and the placeholders say Name (optional) and
+  username); a smaller blank card and a fixed top-aligned form (the card is the sign-up's
+  signature, written as the username is typed); darker field prompts (system placeholder color).

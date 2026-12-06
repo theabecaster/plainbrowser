@@ -154,6 +154,17 @@ public final class PassportFlow {
     /// Continue with Email is open: signed out shows the email step, not the offer.
     @ObservationIgnored private var emailOpen = false
     @ObservationIgnored private var musicStage: Stage?
+    /// Where the name waiting for the profile is kept (`AppleNameMemory`).
+    @ObservationIgnored private let defaults: UserDefaults
+    /// How long a sign-in waits for the engine's account event (`accountArrived`).
+    @ObservationIgnored private let sessionWait: Duration
+    /// The account whose kept name is being saved: one save at a time.
+    @ObservationIgnored private var savingNameFor: String?
+    /// The account the profile's fields were filled for: another account starts them afresh.
+    @ObservationIgnored private var profileAccount: String?
+    /// This flow's sign-in worked and its account has not shown up yet: when it does, as an
+    /// existing account, `onSignedIn` is called (once), however late the event.
+    @ObservationIgnored private var awaitingSignIn = false
 
     public init(
         service: any PassportService, authorizer: any PassportAuthorizing, environment: PassportEnvironment = .current(),
@@ -164,6 +175,25 @@ public final class PassportFlow {
         self.environment = environment
         self.music = music
         self.isOnline = isOnline ?? { PassportReachability.shared.isOnline }
+        defaults = TestIsolation.defaults
+        sessionWait = .seconds(FixedChoices.passportSessionWait)
+        sync()
+        follow()
+    }
+
+    /// Tests: the kept name in their own defaults, and a shorter wait for the account event.
+    init(
+        service: any PassportService, authorizer: any PassportAuthorizing, environment: PassportEnvironment,
+        music: (any PassportMusic)? = nil, isOnline: @escaping @Sendable () -> Bool, defaults: UserDefaults,
+        sessionWait: Duration = .seconds(FixedChoices.passportSessionWait)
+    ) {
+        self.service = service
+        self.authorizer = authorizer
+        self.environment = environment
+        self.music = music
+        self.isOnline = isOnline
+        self.defaults = defaults
+        self.sessionWait = sessionWait
         sync()
         follow()
     }
@@ -186,7 +216,8 @@ public final class PassportFlow {
     private func sync() {
         let next: Stage
         switch service.account {
-        case .loading: next = .loading
+        // Continue with Email tapped while the session is still read: the field opens at once.
+        case .loading: next = emailOpen ? .email : .loading
         case .signedOut, .signInAgain: next = emailOpen ? .email : .offer
         case .needsHandle: next = .handle
         case .settingUp(let account), .ready(let account): next = printingAccount == account.id ? .print : .home
@@ -195,11 +226,65 @@ public final class PassportFlow {
         }
         // A print belongs to the account it was made for: a session that ends takes it along.
         if service.account.account == nil { printingAccount = nil }
-        guard next != stage else { return }
+        // Signed in, however late the event: the email part is done (signed out later, the
+        // start shows, not an old code).
+        if service.account.account != nil, emailOpen { closeEmailState() }
+        if service.account.isReady { saveKeptName() }
+        // A username saved keeps Continue busy until its account event lands (`setHandle`).
+        if busy == .handle, next != .handle { busy = nil }
+        guard next != stage else { return signedInIfDone() }
         stage = next
         if next == .handle { seedHandle() }
         cue(next)
+        signedInIfDone()
     }
+
+    /// An existing account that this flow signed in has arrived: straight to its conversations.
+    /// A new account goes on to the profile instead; one that never comes (a session ended
+    /// meanwhile) says nothing.
+    private func signedInIfDone() {
+        guard awaitingSignIn, busy == nil else { return }
+        switch stage {
+        case .home where printingAccount == nil:
+            awaitingSignIn = false
+            if !isClosed { onSignedIn?() }
+        case .handle, .print, .stopped:
+            awaitingSignIn = false
+        case .home, .loading, .offer, .email:
+            // Not here yet (an event past the wait): it finishes when it lands.
+            return
+        }
+    }
+
+    /// Which part of the one sign-in page shows (`PassportSignInForm`): the stage, with the email
+    /// step's two parts told apart.
+    public enum FormPhase: Equatable, Sendable {
+        /// Continue with Apple and Continue with Email (and while the account state loads).
+        case start
+        /// The email field is open.
+        case email
+        /// The code field is open under the address.
+        case code
+        /// Name and username, for a new account.
+        case profile
+        /// The print, the Passport, or a stopped line: no fields.
+        case other
+
+        /// A field is open (the keyboard is up): the page makes room for it.
+        public var isEngaged: Bool { self == .email || self == .code || self == .profile }
+    }
+
+    public var formPhase: FormPhase {
+        switch stage {
+        case .loading, .offer: .start
+        case .email: emailStep == .address ? .email : .code
+        case .handle: .profile
+        case .print, .home, .stopped: .other
+        }
+    }
+
+    /// The account is banned: the intro's step ends instead of showing the line.
+    public var isBanned: Bool { service.account == .banned }
 
     /// The offer's own line: the session ended, or what Messages is.
     public var offerLine: String {
@@ -226,6 +311,10 @@ public final class PassportFlow {
     /// The sheet is closing: whatever plays fades.
     public func closing() {
         isClosed = true
+        // A name typed on the profile waits for the next Passport.
+        if stage == .handle, let id = service.account.account?.id {
+            AppleNameMemory.remember(nameText, account: id, defaults: defaults)
+        }
         handleCheck?.cancel()
         if let musicStage, musicStage != .home { music?.fade() }
         musicStage = nil
@@ -250,6 +339,8 @@ public final class PassportFlow {
     /// The username field's text, as typed: lowercase, no `@`, no spaces, at most 20. Each change
     /// asks again, and the name stops filling it.
     public func setHandleText(_ typed: String) {
+        // The username being saved stays as it was sent.
+        guard busy != .handle else { return }
         handleEdited = true
         fillHandle(typed)
     }
@@ -264,6 +355,7 @@ public final class PassportFlow {
     /// The name field: at most `profileNameMax`. Until the username is typed in, it follows the
     /// name (never the email address, which it would show part of).
     public func setNameText(_ typed: String) {
+        guard busy != .handle else { return }
         let name = String(typed.prefix(FixedChoices.profileNameMax))
         guard name != nameText else { return }
         nameText = name
@@ -273,6 +365,8 @@ public final class PassportFlow {
     }
 
     public func setEmailText(_ typed: String) {
+        // The address being sent to stays as it was sent: the code goes to that one.
+        guard busy != .email else { return }
         let text = String(typed.filter { !$0.isWhitespace }.prefix(254))
         guard text != emailText else { return }
         emailText = text
@@ -281,6 +375,8 @@ public final class PassportFlow {
 
     /// The code field: digits only, at most 6. The sixth digit sends it.
     public func setCodeText(_ typed: String) {
+        // The code being checked stays as it was sent: its answer is about those digits.
+        guard busy != .code else { return }
         // A code pasted over a full field lands after the old digits: the newest six count.
         let digits = String(typed.filter(\.isASCII).filter(\.isNumber).suffix(6))
         guard digits != codeText else { return }
@@ -298,29 +394,55 @@ public final class PassportFlow {
         failure = nil
         let interval = Signposts.signposter.beginInterval(Signposts.passportSignIn, "\(name, privacy: .public)")
         let wasNew = service.account.account == nil
+        awaitingSignIn = false
+        if kind != .apple {
+            // A name from an earlier Apple sheet is not this sign-in's (an email account may be
+            // someone else's).
+            suggestedName = nil
+            suggestedHandle = nil
+            appleUser = nil
+            AppleNameMemory.clearPending(defaults: defaults)
+        }
         do {
             try await work()
-            await accountArrived()
+            awaitingSignIn = wasNew
+            await accountArrived { $0.account != nil }
+            keepAppleName()
             Signposts.signposter.endInterval(Signposts.passportSignIn, interval, "ok")
         } catch {
             Signposts.signposter.endInterval(Signposts.passportSignIn, interval, "failed")
+            // The name from Apple's sheet reached no account.
+            if kind == .apple { AppleNameMemory.clearPending(defaults: defaults) }
             fail(error)
         }
         busy = nil
         if service.account.account != nil { closeEmailState() }
+        // Past the wait, the event can still land: `sync` then finishes the sign-in.
         sync()
-        // An existing account came back whole: straight to its conversations.
-        if wasNew, case .home = stage, printingAccount == nil, !isClosed { onSignedIn?() }
+        signedInIfDone()
     }
 
     /// The engine's new account reaches the service as an event, after the sign-in call has
     /// returned. Read too soon, it still looked signed out and the offer came back as if nothing
     /// had happened: a second tap was needed to reach the profile (owner's Duo, 2026-12-05).
-    private func accountArrived() async {
-        let deadline = ContinuousClock.now + .seconds(FixedChoices.passportSessionWait)
-        while service.account.account == nil, ContinuousClock.now < deadline {
+    /// A username saved has the same lag: the account moves on to setting up after the call.
+    /// Past the wait, the flow follows the event whenever it lands (`follow`).
+    private func accountArrived(_ arrived: (MessagesAccountState) -> Bool) async {
+        let deadline = ContinuousClock.now + sessionWait
+        while !arrived(service.account), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
         }
+    }
+
+    /// The name Apple sent, kept by the account that signed in, for whichever Passport fills
+    /// the profile: this one, or a later one after Not Now, a swipe or a restart. An account
+    /// that already has a name keeps its own.
+    private func keepAppleName() {
+        guard let id = service.account.account?.id, let suggestedName, !suggestedName.isEmpty else { return }
+        // Bound now, if a Passport opened meanwhile did not bind it first.
+        _ = AppleNameMemory.takePending(for: id, defaults: defaults)
+        guard service.profile.name.isEmpty, AppleNameMemory.name(account: id, defaults: defaults) == nil else { return }
+        AppleNameMemory.remember(suggestedName, account: id, defaults: defaults)
     }
 
     public func continueWithApple() async {
@@ -329,10 +451,13 @@ public final class PassportFlow {
             try stillOpen()
             // Apple sends the name only on this app's first sign-in with that Apple Account: kept
             // until the profile has it, so a later try (a failure, Not Now, a restart) still fills it.
-            let credential = AppleNameMemory.fill(try await authorizer.apple(nonce: nonce))
+            let credential = AppleNameMemory.fill(try await authorizer.apple(nonce: nonce), defaults: defaults)
             suggestedHandle = HandleRules.suggestion(givenName: credential.givenName, familyName: credential.familyName)
             suggestedName = [credential.givenName, credential.familyName].compactMap { $0 }.joined(separator: " ")
             appleUser = credential.user
+            // Only this sheet's name waits for the account, never an earlier one's.
+            AppleNameMemory.clearPending(defaults: defaults)
+            if let suggestedName { AppleNameMemory.rememberPending(suggestedName, defaults: defaults) }
             try await service.signInWithApple(credential)
         }
     }
@@ -496,6 +621,31 @@ public final class PassportFlow {
 
     private func seedHandle() {
         failure = nil
+        let id = service.account.account?.id
+        if id != profileAccount {
+            // Another account's profile (a session ended and another signed in): nothing of the
+            // last one's fields carries over.
+            if profileAccount != nil {
+                nameText = ""
+                handleEdited = false
+                handleText = ""
+                handleChanged()
+            }
+            profileAccount = id
+        }
+        // A profile left earlier (Not Now, a swipe, a restart): its name comes back. An Apple
+        // sign-in still out in another Passport (a link cut the intro) or cut by a restart: the
+        // name from its sheet.
+        let pending = id.flatMap { AppleNameMemory.takePending(for: $0, defaults: defaults) }
+        if nameText.isEmpty, suggestedName?.isEmpty ?? true, let id,
+           let kept = AppleNameMemory.name(account: id, defaults: defaults) ?? pending
+        {
+            suggestedName = kept
+            if suggestedHandle == nil {
+                let parts = kept.split(separator: " ", maxSplits: 1).map(String.init)
+                suggestedHandle = HandleRules.suggestion(givenName: parts.first, familyName: parts.count > 1 ? parts[1] : nil)
+            }
+        }
         if nameText.isEmpty, let suggestedName, !suggestedName.isEmpty { nameText = String(suggestedName.prefix(FixedChoices.profileNameMax)) }
         guard handleText.isEmpty, !handleEdited, let suggestedHandle else { return }
         fillHandle(suggestedHandle)
@@ -552,11 +702,23 @@ public final class PassportFlow {
         busy = .handle
         failure = nil
         let interval = Signposts.signposter.beginInterval(Signposts.passportHandleSet)
+        let account = service.account.account?.id
+        // The name is sent once the keys are made: kept until then, whatever happens first.
+        if let account { AppleNameMemory.remember(nameText, account: account, defaults: defaults) }
         do {
             // The print shows before the account state moves on, so the home never flashes.
-            printingAccount = service.account.account?.id
+            printingAccount = account
             try await service.setHandle(handle)
-            saveName()
+            // The account event lands after the call: until it does, Continue stays busy, so a
+            // second tap can't send the username again.
+            await accountArrived { $0.account?.handle != nil || $0.account == nil }
+            saveKeptName()
+            if service.account.account != nil, service.account.account?.handle == nil {
+                // Saved, and its event later than the wait: Continue stays busy until it lands
+                // (`sync`), so the username is never sent twice.
+                Signposts.signposter.endInterval(Signposts.passportHandleSet, interval)
+                return
+            }
         } catch {
             printingAccount = nil
             let failure = PassportFailure(error, isOnline: isOnline())
@@ -572,22 +734,32 @@ public final class PassportFlow {
         sync()
     }
 
-    /// The name goes once the account is ready (its keys are made after the username): best
-    /// effort, since it can be set later in the profile.
-    private func saveName() {
+    /// The kept name goes once the account is ready (its keys are made after the username).
+    /// It stays kept until the save works: the next Passport that sees the account ready with
+    /// no name tries again (`sync`), so a restart or a failed save never loses it.
+    private func saveKeptName() {
+        guard let id = service.account.account?.id, savingNameFor != id,
+              let name = AppleNameMemory.name(account: id, defaults: defaults) else { return }
+        guard service.profile.name.isEmpty else {
+            // The profile has a name already (set elsewhere): nothing waits.
+            AppleNameMemory.forget(account: id, defaults: defaults)
+            return
+        }
+        savingNameFor = id
         let appleUser = appleUser
-        let name = nameText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
         let service = service
-        Task {
+        let defaults = defaults
+        Task { [weak self] in
+            defer { self?.savingNameFor = nil }
             let deadline = ContinuousClock.now + .seconds(30)
-            while !service.account.isReady, service.account.account != nil, ContinuousClock.now < deadline {
+            while !service.account.isReady, service.account.account?.id == id, ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(250))
             }
-            guard service.account.isReady else { return }
+            guard service.account.isReady, service.account.account?.id == id else { return }
             do {
                 try await service.setProfile(MessagesProfile(name: name, photoJPEG: service.profile.photoJPEG))
-                if let appleUser { AppleNameMemory.forget(user: appleUser) }
+                AppleNameMemory.forget(account: id, defaults: defaults)
+                if let appleUser { AppleNameMemory.forget(user: appleUser, defaults: defaults) }
             } catch {}
         }
     }

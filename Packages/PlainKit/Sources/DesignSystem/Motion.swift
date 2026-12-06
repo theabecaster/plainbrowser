@@ -118,6 +118,10 @@ public enum Motion {
     public static let barGlide = Animation.spring(duration: 0.3, bounce: 0)
     /// Cards reflowing after a close (M2).
     public static let reflow = Animation.snappy(duration: 0.3)
+    /// Sign-in opening its next part in place (the email field, the code, the profile): the room
+    /// opens and the part fades in, no bounce, quick enough that the field and the keyboard
+    /// arrive together (docs/research/messages-signin-flow.md, "One page that reveals itself").
+    public static let reveal = Animation.spring(duration: 0.36, bounce: 0)
     /// The start screen stepping back for typed suggestions (`EmptyTabView.setReceded`, with
     /// `reflow`): the mark, sentence and shortcuts fade, shrink to this share of their size and
     /// drift up this far, in points. Enough to read as making room under the rows, not a zoom.

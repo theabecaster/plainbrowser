@@ -186,6 +186,14 @@ TestFlight needs packages 1 to 3. App Store review also needs package 4.
 
 ## 6A. Status (fix lanes)
 
+- **Package 6, account data (fix-history, 2026-12-05): closed** M11 (history log: backfill and live
+  repair, `docs/messages-account-data.md`), M18 (Read Receipts in the account settings record,
+  Off until restored, others' Read hidden while Off, queued receipts dropped), M25 (names resent
+  to friends' new devices and after an accepted key change; group names sent with every add and by
+  admins when a member adds a device), M26 by hiding the photo picker (`profilePhotoToFriends`),
+  and the account-data minors: deleted chats, pins, marked unread (all in the settings record),
+  a sent request on a new phone. Also: verified marks and accepted key changes follow the account.
+  Deferred: card pictures kept past 30 days for history (design §5).
 - **Package 1, server code (fix-prod-server, 2026-12-05): closed** M19, M20, M21, M32, M33, M34,
   the server half of M16 (`/support` required in prod), and the server minors: `/c`, the storage
   budget, the deletion notice and `notified_at`, the "+tag" ban, the Cloudflare client address.

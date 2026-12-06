@@ -146,7 +146,6 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	a.Health.Register(health.ArchiveCheck(a.Pool))
 	a.Health.Register(a.Devs.DeletesCheck())
 	a.Health.Register(a.Devs.StorageCheck())
-	a.Health.Register(a.Devs.HistoryCheck())
 	a.Health.Register(a.Auth.CapCheck())
 	a.Health.Register(a.Auth.EmailBudgetCheck())
 	a.Health.Register(a.Auth.CreationsCheck())

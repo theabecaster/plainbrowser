@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"plainbrowser.com/server/internal/config"
-	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/protocol"
 )
@@ -196,26 +195,6 @@ func TestDailyAccountsCountHandles(t *testing.T) {
 	// The next UTC day opens again.
 	e.clock.Advance(24 * time.Hour)
 	e.want(e.call("POST", "/v1/auth/apple", "", e.appleBody("sign_in", subA, "", nil)), 201, "")
-}
-
-// Review round 2: "history_space" shows once the history logs hold 80 % of
-// the server's total cap, before uploads start to answer history_full.
-func TestHistorySpaceAlert(t *testing.T) {
-	e := newDeviceEnv(t)
-	e.gateOff()
-	ana, _, _ := e.signUp("ana")
-	e.app.Devs.History = devices.HistoryCaps{Total: 1000}
-	defer func() { e.app.Devs.History = devices.HistoryCaps{} }()
-	e.exec(`INSERT INTO history_logs (account_id, bytes) VALUES ($1, 799)`, ana.account)
-	e.app.Health.Evaluate(context.Background())
-	if slices.Contains(e.app.Health.Codes(), "history_space") {
-		t.Fatal("history_space below 80 %")
-	}
-	e.exec(`UPDATE history_logs SET bytes = 800`)
-	e.app.Health.Evaluate(context.Background())
-	if !slices.Contains(e.app.Health.Codes(), "history_space") {
-		t.Fatalf("no history_space at 80 %%: %v", e.app.Health.Codes())
-	}
 }
 
 // The "+tag" minor: a ban of an address covers its +tag and, on Gmail,

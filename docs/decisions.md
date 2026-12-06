@@ -9550,6 +9550,18 @@ routing.
 - **Send in Plain to 5 or more chats (review §4):** the confirmation holds each chat's thread while
   it watches (`MessagesServiceModel.holdThreads`); the adapter kept 4, so every read of a fifth
   made a thread that had not loaded yet, and the line always ended on "Waiting to send".
+- **Codex code round, taken:** Review goes to the named person's row (another person's waiting
+  row only as a fallback); a New Message sheet closed while its conversation is made moves
+  nothing; held threads go back to the few kept, never the one on screen.
+- **Codex design round, taken:** the missing key in plain words ("Your messages haven't come
+  from your other device", with what to check); no Not Now beside Continue while a signed-in
+  phone sets up; New Group's line stays in place ("Pick 2 or more people.", then "3 people").
+  **Not taken:** Set Up on This iPhone on the intro (it signs the other device out and needs a
+  confirmation and a fresh sign-in, which the Passport has; the list's line leads there); a route
+  from the wait (the wait is bounded and ends in the choice); a caption under the pinned mark (the
+  row's own mark, and the tile opens the chat with the row); the key change card's words (the
+  r2-trust-policy lane's); "Search People" for "To" (the convention of every messages app);
+  placeholder contrast (the shared sheet search row, not this lane's).
 - **The member list follows swaps (review §4):** it is read again whenever the group's row changes
   (size, admin, title, activity) or a new join or leave line shows in the history on screen, and a
   change during a read reads once more after it.

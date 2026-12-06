@@ -424,11 +424,11 @@ struct PeoplePickerView: View {
                         .submitLabel(.done)
                         .accessibilityIdentifier("messages.people.groupName")
                 } footer: {
-                    // What Create waits for, until it is there.
-                    if picking.picked.count < 2 {
-                        Text(MessagesWording.pickTwo).foregroundStyle(Style.inkSecondary)
-                            .accessibilityIdentifier("messages.people.pickTwo")
-                    }
+                    // What Create waits for, then how many are picked: one line that stays.
+                    Text(picking.picked.count < 2 ? MessagesWording.pickTwo : MessagesWording.picked(picking.picked.count))
+                        .foregroundStyle(Style.inkSecondary)
+                        .contentTransition(.numericText())
+                        .accessibilityIdentifier("messages.people.pickTwo")
                 }
                 .paperRows()
             }

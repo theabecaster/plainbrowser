@@ -9,6 +9,8 @@ nonisolated enum MessagesWording {
     static let newGroup = String(localized: "New Group")
     /// New Group's line until two people are picked.
     static let pickTwo = String(localized: "Pick 2 or more people.")
+    /// New Group's line once there are enough: the same place, so the list never moves.
+    static func picked(_ count: Int) -> String { String(localized: "\(count) people") }
     /// New Message's rows, spoken: a tap opens the conversation.
     static let opensConversation = String(localized: "Opens your conversation.")
     static let search = String(localized: "Search")
@@ -20,7 +22,7 @@ nonisolated enum MessagesWording {
         switch setup {
         case .publishing: String(localized: "Setting up Messages")
         case .waitingForKey: String(localized: "Getting your messages ready")
-        case .keyMissing: String(localized: "Your Messages key hasn't arrived")
+        case .keyMissing: String(localized: "Your messages haven't come from your other device")
         case .tooManyDevices: String(localized: "Messages is on too many devices")
         }
     }
@@ -30,7 +32,7 @@ nonisolated enum MessagesWording {
         case .publishing: String(localized: "This takes a moment.")
         case .waitingForKey:
             String(localized: "Your key is on its way from your other device through iCloud. This can take a few minutes.")
-        case .keyMissing: String(localized: "It's on your other device. Check that iCloud Keychain is on in Settings on both devices.")
+        case .keyMissing: String(localized: "They come through iCloud Keychain. Check that it's on in Settings on both devices, then check again.")
         case .tooManyDevices: String(localized: "Sign out of Messages on a device you don't use, then try again.")
         }
     }

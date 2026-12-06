@@ -138,7 +138,9 @@ struct PassportSignInForm: View {
             case .loading, .offer, .email:
                 start
             }
-            if case .intro(let notNow, _) = place, flow.stage != .print, flow.stage != .notifications {
+            // Signed in and setting up: Continue is the way on; Not Now would mean nothing here.
+            if case .intro(let notNow, _) = place, flow.stage != .print, flow.stage != .notifications,
+               !(flow.stage == .home && flow.setup != nil) {
                 Button(action: notNow) {
                     Text("Not Now")
                         .font(.body.weight(.semibold))

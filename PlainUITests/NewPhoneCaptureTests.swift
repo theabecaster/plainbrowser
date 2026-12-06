@@ -34,7 +34,8 @@ final class NewPhoneCaptureTests: XCTestCase {
             let app = XCUIApplication.isolated()
             app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages", "-PlainIntroPassport", scene]
             app.launch()
-            _ = app.buttons["introNotNow"].waitForExistence(timeout: 20)
+            // Setting up, the step has Continue alone; a refused build, Update Plain and Not Now.
+            _ = app.buttons[scene == "update" ? "introNotNow" : "introMessagesContinue"].waitForExistence(timeout: 20)
             pause(3)
             shot("np-intro-\(scene)")
             if scene.hasPrefix("setup-") {
@@ -60,7 +61,8 @@ final class NewPhoneCaptureTests: XCTestCase {
     func testCapture4NewMessage() throws {
         let app = launch(scenario: "standard", open: "list")
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
-        app.buttons["messages.new"].firstMatch.tap()
+        // On the Duo's inner screen Messages is the side pane's: the button that is on screen.
+        tapHittable(app.buttons.matching(identifier: "messages.new"))
         let people = app.descendants(matching: .any).matching(identifier: "messages.people.row")
         XCTAssertTrue(people.firstMatch.waitForExistence(timeout: 8))
         pause(1)
@@ -96,8 +98,8 @@ final class NewPhoneCaptureTests: XCTestCase {
         pause(2)
         shot("np-keychange-list")
         let rows = app.descendants(matching: .any).matching(identifier: "messages.row")
-        let club = rows.containing(NSPredicate(format: "label CONTAINS 'Run club'")).firstMatch
-        if club.exists { club.tap() } else if rows.firstMatch.exists { rows.firstMatch.tap() }
+        // Leo's conversation: his message waits for his key change.
+        tapHittable(rows.matching(NSPredicate(format: "label BEGINSWITH 'Leo'")))
         XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 10))
         pause(1.5)
         shot("np-keychange-review")
@@ -116,13 +118,21 @@ final class NewPhoneCaptureTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 20))
         field.typeText(server.address("/long") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 30))
-        XCTAssertTrue(app.descendants(matching: .any)["siteComments.notice"].firstMatch.waitForExistence(timeout: 15))
+        let line = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'still setting up'")).firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 15), "the composer says the phone is setting up")
         pause(1.5)
         shot("np-comments-setting-up")
         app.terminate()
     }
 
     // MARK: Pieces
+
+    /// The first of `query`'s elements that is on screen (a hidden copy of Messages may hold the same names).
+    private func tapHittable(_ query: XCUIElementQuery) {
+        _ = query.firstMatch.waitForExistence(timeout: 10)
+        let element = query.allElementsBoundByIndex.first { $0.isHittable } ?? query.firstMatch
+        element.tap()
+    }
 
     private func launch(scenario: String, open: String?) -> XCUIApplication {
         let app = XCUIApplication.introSeen()

@@ -10047,10 +10047,13 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
   the keyboard's top, and SwiftUI makes no room of its own), and the intro's steps view ends at the
   keyboard's top the same way (`keyboardLayoutGuide`, `safeAreaRegions = .container`). No other
   intro step has a field; a floating keyboard moves nothing.
-- **Not Now is whole or under the keys.** Where the whole form doesn't fit over the keyboard but
-  the open field and everything under it do, the form keeps all of that in view
-  (`PassportFormFit.tailFits`), Not Now included. Otherwise the field, its line and its controls
-  come first, and Not Now sits wholly under the keys.
+- **Not Now is whole or under the keys; nothing is half under the header.** Where the whole form
+  doesn't fit over the keyboard but the open field and everything under it do
+  (`PassportFormFit.tailFits`), the field sits at the top of the room with all under it in view,
+  Not Now included, and the controls over it go wholly out of view: the form makes the room for
+  that scroll under itself (`slack(under:)`), since Continue with Apple was left half under the
+  intro's dawn window (Codex design round). Otherwise the field, its line and its controls come
+  first.
 - **The address on the code step wraps.** It is no longer a text field in that step: it is the
   address as text, a tap on it or Change goes back to the email, and at the accessibility sizes
   Change moves under it, so the whole address reads ("ana@exa…" at AX3).

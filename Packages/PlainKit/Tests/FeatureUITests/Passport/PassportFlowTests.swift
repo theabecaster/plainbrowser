@@ -276,6 +276,43 @@ final class RecordedMusic: PassportMusic {
         #expect(flow.handleText.count == 20)
     }
 
+    /// Return on the username (docs/ui-reference.md, "The Return key"): while the name is being
+    /// checked it continues once the check says it is free; on a taken or short name it does
+    /// nothing (the line says why); after a failed check it checks again, then continues.
+    @Test func returnOnTheUsernameContinuesWhenItCan() async {
+        let flow = flow()
+        await flow.continueWithApple()
+        flow.setHandleText("ab")
+        await flow.submitHandle()
+        #expect(flow.stage == .handle)
+        #expect(!flow.continuesWhenChecked)
+        flow.setHandleText("ana")
+        await settle { flow.handleStatus != .checking }
+        await flow.submitHandle()
+        #expect(flow.stage == .handle, "a taken name never continues")
+        // Pressed during the check: it continues by itself once the name is free.
+        flow.setHandleText("anabel")
+        #expect(flow.handleStatus == .checking)
+        await flow.submitHandle()
+        #expect(flow.continuesWhenChecked)
+        await settle { flow.stage == .print }
+        #expect(flow.stage == .print)
+    }
+
+    /// A change to the username after Return drops the pending Continue: only what was there when
+    /// Return was pressed may continue.
+    @Test func returnDuringTheCheckIsDroppedByAnEdit() async {
+        let flow = flow()
+        await flow.continueWithApple()
+        flow.setHandleText("anabel")
+        await flow.submitHandle()
+        flow.setHandleText("anabelle")
+        #expect(!flow.continuesWhenChecked)
+        await settle { flow.handleStatus == .available }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(flow.stage == .handle)
+    }
+
     @Test func aHandleLostToARaceTurnsTheFieldRed() async {
         let flow = flow()
         await flow.continueWithApple()

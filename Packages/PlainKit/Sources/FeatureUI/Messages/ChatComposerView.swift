@@ -17,7 +17,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     /// Builds the card for a link in the text.
     var cardProvider: ((URL, @escaping @MainActor (PostCard) -> Void) async -> PostCard?)?
 
-    let textView = UITextView()
+    /// Return on the on-screen keyboard makes a new line, as in Messages; Return on a hardware
+    /// keyboard sends, and Shift-Return makes the new line (`ComposerTextView`).
+    let textView = ComposerTextView()
     private let placeholder = UILabel()
     private let field = UIView()
     private let sendButton = ChatSendButton(type: .system)
@@ -61,6 +63,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         textView.textContainerInset = UIEdgeInsets(top: 9, left: 10, bottom: 9, right: 4)
         textView.isScrollEnabled = false
         textView.delegate = self
+        textView.onHardwareReturn = { [weak self] in self?.send() }
         textView.accessibilityIdentifier = "chat.composer.field"
         textView.accessibilityLabel = MessagesWording.messagePlaceholder
         placeholder.text = MessagesWording.messagePlaceholder
@@ -362,6 +365,33 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     private func dropCard() {
         if let cardURL { dismissed.insert(cardURL) }
         clearCard()
+    }
+}
+
+/// The composer's text view: Return on a hardware keyboard sends (the Mac's and iPad Messages'
+/// rule), Shift-Return and the on-screen keyboard's Return make a new line. Text still being
+/// composed (marked text, as in Japanese input) takes Return to confirm it.
+final class ComposerTextView: UITextView {
+    var onHardwareReturn: () -> Void = {}
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if let key = presses.first?.key, Self.sends(key, composing: markedTextRange != nil) {
+            onHardwareReturn()
+            return
+        }
+        super.pressesBegan(presses, with: event)
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        // The Return that sent is not handed on, or the field would add its line on the way up.
+        if let key = presses.first?.key, Self.sends(key, composing: markedTextRange != nil) { return }
+        super.pressesEnded(presses, with: event)
+    }
+
+    /// Plain Return (or Enter) with nothing being composed: send. Any modifier makes a new line.
+    static func sends(_ key: UIKey, composing: Bool) -> Bool {
+        guard !composing, key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter else { return false }
+        return key.modifierFlags.intersection([.shift, .alternate, .command, .control]).isEmpty
     }
 }
 

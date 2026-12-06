@@ -247,11 +247,16 @@ struct PassportSignInForm: View {
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .submitLabel(.send)
+                        // Return sends the code; an address that can't be one says so in the line.
+                        .submitLabel(.continue)
                         .font(.body)
                         .foregroundStyle(phase == .code ? Style.inkSecondary : Style.ink)
                         .focused($focus, equals: .email)
-                        .onSubmit { Task { await flow.sendCode() } }
+                        .onSubmit {
+                            // The keyboard stays: the code takes it next, or the address is fixed here.
+                            focus = .email
+                            Task { await flow.sendCode() }
+                        }
                         .accessibilityIdentifier("passportEmailField")
                     emailTrailing
                 }
@@ -384,7 +389,12 @@ struct PassportSignInForm: View {
                     // for a username that does not exist yet.
                     .submitLabel(.continue)
                     .focused($focus, equals: .handle)
-                    .onSubmit { Task { await flow.setHandle() } }
+                    // Return is Continue: at once when the name is free, after the check while it
+                    // runs; otherwise the line under the field says why.
+                    .onSubmit {
+                        focus = .handle
+                        Task { await flow.submitHandle() }
+                    }
                     .accessibilityLabel("Username")
                     .accessibilityIdentifier("passportHandleField")
                 HandleMark(status: flow.handleStatus)
@@ -426,7 +436,10 @@ struct PassportSignInForm: View {
                 .submitLabel(.continue)
                 .font(.body)
                 .focused($focus, equals: .name)
-                .onSubmit { Task { await flow.saveName() } }
+                .onSubmit {
+                    focus = .name
+                    Task { await flow.saveName() }
+                }
                 .accessibilityLabel("Name, optional")
                 .accessibilityIdentifier("passportNameField")
                 .passportField(ring: .rest)

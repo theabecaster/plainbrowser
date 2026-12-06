@@ -90,6 +90,17 @@ Holding ⌘ lists the shortcuts where the system shows that overlay. VoiceOver a
 get the bar's gestures as actions on the pill (Previous Tab, Next Tab, New Tab, Show All Tabs),
 and the two-finger scrub closes the search field or the overview.
 
+### The Return key (owner, 2026-12-05)
+
+Every text field's Return says what it does and does it, as iOS users expect:
+
+- **A field with another after it** (the profile's name, then the username): Next, and Return moves to that field.
+- **The last field of a form:** a label that names the action, and Return performs it. Email: Continue sends the code. Username and the name-only step: Continue. Add a Friend: Search looks the person up. A group's name and the Passport's name: Done saves (with nothing changed it only closes the keyboard).
+- **When the action can't run yet** (an address that can't be one, a username that is taken, too short or still being checked, a name that breaks a rule): Return never submits and never goes dead. The keyboard stays up and the one line under the field says why, with the "nothing there" haptic. A username still being checked continues by itself once it is free; after a failed check, Return checks again.
+- **The 6-digit code** has the number pad, with no Return: the sixth digit sends it.
+- **Composers** (a chat, Site Comments) and multi-line notes (a report): the on-screen Return makes a new line, as in Messages; Send is the button. On a hardware keyboard Return sends and Shift-Return makes a new line (text still being composed, such as Japanese input, takes Return to confirm it).
+- **Keyboard and content types fit the field:** email address with AutoFill for the email, one-time code for the code, name for names, and no autocorrection or capitals for usernames.
+
 ## Chrome
 
 - The page gets the screen. Controls show only while they apply, for example the progress bar while loading or a "Reopen tab" toast after a close.

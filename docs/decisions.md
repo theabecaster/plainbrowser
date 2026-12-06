@@ -10050,6 +10050,9 @@ The owner chose to rebuild the transport without Bluetooth rather than leave Peo
 - **Info.plist:** `NSBonjourServices` lists `_plain-nearby._tcp`. The Local Network string now
   names People Nearby, since its prompt shows that string. Neither is on WebKit's prohibited
   list (`DefaultWebBrowserChecks.mm`, main c489f044eb). The Bluetooth key stays out for good.
+  Proven on iPhone 17 (simulator, m6desk) before building: with the new keys, Dark Pages tests
+  and the post-frame captures (frame-*) passed and the log had no "prohibited usage string" line
+  among 42,062 WebKit lines. The same app with the Bluetooth key added logged it at once.
 - **Wired on the transport, not a key:** the row shows when `BonjourNearbyTransport.isAvailable`
   (the Local Network string and the service listed). CoreBluetooth and its transport are deleted.
 - **Permission:** iOS can't say whether Local Network is allowed (TN3179). The explanation shows

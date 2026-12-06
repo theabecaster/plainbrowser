@@ -71,6 +71,33 @@ struct PassportLine: View {
     }
 }
 
+/// Under the sign-in buttons: continuing agrees to the terms, both documents one tap away
+/// (App Store guideline 1.2: users agree to terms that do not tolerate objectionable content
+/// before they can post; docs/app-store-readiness.md). Shown wherever an account can be made,
+/// the Passport's sheet and the intro alike.
+struct PassportTermsLine: View {
+    var environment: PassportEnvironment
+
+    var body: some View {
+        Text(Self.text(environment))
+            .font(.footnote)
+            .foregroundStyle(Style.inkSecondary)
+            .tint(Style.accent)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
+    }
+
+    /// "By continuing, you agree to the Terms of Use and Privacy Policy.", the two names links.
+    static func text(_ environment: PassportEnvironment) -> AttributedString {
+        var line = AttributedString(localized: "By continuing, you agree to the Terms of Use and Privacy Policy.")
+        for (name, url) in [("Terms of Use", environment.termsURL), ("Privacy Policy", environment.privacyPolicyURL)] {
+            if let range = line.range(of: name) { line[range].link = url }
+        }
+        return line
+    }
+}
+
 /// The main button's look. Disabled, its label takes the supporting ink: white on the muted
 /// fill cannot be read.
 private struct PassportMainButton: ViewModifier {

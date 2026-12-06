@@ -26,12 +26,10 @@ public struct AboutView: View {
             Section {
                 // Sharing acts on the app, and About is the app's own page (share-plain §2).
                 SharePlainRow()
-                Link(destination: info.sourceURL) {
-                    LabeledContent("Source Code") {
-                        Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
-                    }
-                }
-                .tint(.primary)
+                linkRow("Source Code", info.sourceURL)
+                linkRow("Privacy Policy", info.privacyPolicyURL, id: "aboutPrivacy")
+                linkRow("Terms of Use", info.termsURL, id: "aboutTerms")
+                linkRow("Support", info.supportURL, id: "aboutSupport")
                 ForEach(info.documents) { document in
                     NavigationLink(document.title) {
                         if document.source == .introMusic {
@@ -60,6 +58,17 @@ public struct AboutView: View {
         }
         .paperSheet()
         .sheetTitle("About")
+    }
+
+    /// A row that opens a page: its name, and the arrow that says it leaves the sheet.
+    private func linkRow(_ title: LocalizedStringKey, _ url: URL, id: String? = nil) -> some View {
+        Link(destination: url) {
+            LabeledContent(title) {
+                Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
+            }
+        }
+        .tint(.primary)
+        .accessibilityIdentifier(id ?? "")
     }
 }
 

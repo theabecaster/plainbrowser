@@ -65,13 +65,24 @@ public nonisolated struct AboutInfo: Sendable {
     public var version: String
     public var build: String
     public var sourceURL: URL
+    /// The privacy policy, the terms of use and the support page on this build's web host
+    /// (App Store guidelines 5.1.1(i) and 1.2: the policy and a way to reach Plain, in the app).
+    public var privacyPolicyURL: URL
+    public var termsURL: URL
+    public var supportURL: URL
     public var documents: [Document]
 
-    public init(name: String, version: String, build: String, sourceURL: URL = AboutInfo.sourceURL, documents: [Document]) {
+    public init(
+        name: String, version: String, build: String, sourceURL: URL = AboutInfo.sourceURL,
+        environment: PassportEnvironment = .current(), documents: [Document]
+    ) {
         self.name = name
         self.version = version
         self.build = build
         self.sourceURL = sourceURL
+        privacyPolicyURL = environment.privacyPolicyURL
+        termsURL = environment.termsURL
+        supportURL = environment.supportURL
         self.documents = documents
     }
 

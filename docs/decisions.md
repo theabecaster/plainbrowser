@@ -10079,3 +10079,47 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
   timing. Each value now shows once its own read lands (`readReceiptsLoaded`,
   `notificationsLoaded`), and the Read Receipts switch waits only for its own value. Test:
   `privacyValuesNeverWaitForTheBlockedList`.
+## App Store readiness: privacy manifests, the policy and terms pages, terms at sign-in (2026-12-06, store-ready lane)
+
+An audit of `messages` against Apple's current rules (`docs/app-store-readiness.md` has every
+item, its status and its source). What changed in code:
+
+- **Privacy manifests.** No target had a `PrivacyInfo.xcprivacy`, and App Store Connect has
+  refused uploads that use required-reason APIs without one since 2024-05-01. The app and each
+  extension now have one (each extension is its own executable, so the app's does not cover it).
+  Reasons, from what the linked code calls: UserDefaults `CA92.1` everywhere; file timestamps
+  `C617.1` (app, Notifications, Share) and `3B52.1` (the app's import reads a picked file's size);
+  system boot time `35F9.1` (the app: the intro music's clock, Nearby's timers). No disk space or
+  keyboard APIs. `PrivacyManifestTests` reads each target's sources and fails when a call has no
+  reason. The app's manifest also lists the collected data types, the same table as the App
+  Store privacy answers.
+- **`/privacy` and `/terms`.** Both 404'd, so the App Store privacy policy URL had nothing behind
+  it and moderation §3's "published at plainbrowser.com/terms" was not true. The server's web
+  host now serves `docs/privacy.md` and the new `docs/terms.md`, rendered from a small Markdown
+  subset at start (`server/internal/web/legal.go`). The server keeps copies next to the code
+  (`go:embed` cannot reach `docs/`); `TestLegalCopies` fails when a copy drifts. They go live
+  with the next server deploy (the Cloudflare Worker already passes every path but `/` and
+  `/a/*` to Railway).
+- **The policy** now names who else handles data (Railway, Cloudflare, Resend, Apple), says Plain
+  is not for children under 13, how to ask about or delete your data, and where to write
+  (guideline 5.1.1(i) asks for the third parties and the deletion path). The contact is the
+  support page's address, not GitHub issues.
+- **Terms of use** (`docs/terms.md`): moderation §3's ten rules, "Plain does not tolerate
+  objectionable content or abusive users", report and block, the 24-hour promise, the license,
+  the minimum age (13) and contact. A draft for the lawyer's read (moderation §14).
+- **Agreeing to the terms (guideline 1.2).** Under the sign-in buttons, on the Passport's sheet
+  and in the intro's Messages step: "By continuing, you agree to the Terms of Use and Privacy
+  Policy.", the two names links to the build's own web host. Every account is made through that
+  form, so nobody posts in Messages or Site Comments without having seen it. Chosen over a
+  checkbox: one line, no extra step, and the standard wording App Review accepts.
+- **Settings > About** links Privacy Policy, Terms of Use and Support (5.1.1(i): the policy
+  inside the app; 1.2: contact one tap away).
+- **Export compliance.** `ITSAppUsesNonExemptEncryption` stays `NO`: Messages and iCloud sync
+  encrypt only with Apple's operating system (CryptoKit, Security), which Apple's table lists as
+  "No documentation required in App Store Connect". A crypto library of our own would change it.
+- **Review round (Codex, 1 round).** Accepted: Photos or Videos and Product Interaction are
+  declared (a report carries a card's picture; likes, read positions and limit counters are
+  kept), Contacts is a plain Yes, the policy says reported messages are readable on the server,
+  the permissions line names the code scanner and dictation, the terms bar explicit content in
+  public comments (rule 11), and dormant People Nearby is a blocker under 2.5.19, not a watch
+  item. Left: the terms line's links are found by their English names (Plain ships English only).

@@ -304,6 +304,8 @@ struct PassportSignInForm: View {
                 }
             }
             developmentButtons
+            PassportTermsLine(environment: flow.environment)
+                .accessibilityIdentifier("passportTerms")
         }
     }
 

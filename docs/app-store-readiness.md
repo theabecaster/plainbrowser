@@ -33,7 +33,7 @@ All read 2026-12-06.
 | B2 | Terms page and agreeing to it (1.2) | **Fixed; Owner deploys** | `/terms` answered 404, and nothing in the app asked users to agree to terms. `docs/terms.md` is served at `/terms`; the sign-in form says "By continuing, you agree to the Terms of Use and Privacy Policy." with both as links |
 | B3 | Privacy manifests | **Fixed** | No target had a `PrivacyInfo.xcprivacy`; App Store Connect refuses such uploads (since 2024-05-01). The app and the three extensions now have one; see "Privacy manifests" |
 | B4 | CoreBluetooth in the binary without a usage string | **Closed (nearby-mpc lane, 2026-12-06)** | People Nearby moved to Network.framework Bonjour (Multipeer Connectivity is deprecated in iOS 27). The CoreBluetooth transport is deleted. A Release build for iOS links no CoreBluetooth in the app or any extension, and `nm -m` finds no `CBCentralManager`, `CBPeripheralManager` or `CBUUID` symbol |
-| B5 | Site Comments' word filter is empty | **Blocker, Owner** | 1.2 asks for "a method for filtering objectionable material from being posted". `server/internal/comments/blocked-words.txt` has no entries, so the word filter refuses nothing (the link filter and limits work). Seed it with long, specific slurs and threats before review, as its header says |
+| B5 | Site Comments' word filter is empty | **Fixed (word-filter lane, 2026-12-06); Owner deploys** | 1.2 asks for "a method for filtering objectionable material from being posted". `server/internal/comments/blocked-words.txt` now holds 249 slurs, hate terms and sexually explicit terms from LDNOOBW (en, es; CC-BY-4.0), trimmed of words with innocent uses, matched by whole words. It goes live with the next production server deploy |
 | B7 | People Nearby ships dormant (2.5.19) | **Closed (nearby-mpc lane, 2026-12-06)** | People Nearby is wired whenever Info.plist lists its Bonjour service, which Release does: it ships visible and working |
 | B6 | A reviewer can sign in | **Owner** | Messages and Site Comments need an account. Put a demo account (an email that receives codes, or steps for Sign in with Apple) in App Review notes; sign-up must be open and under `max_accounts` while in review, and the away switch off |
 
@@ -116,7 +116,7 @@ The app's `PrivacyInfo.xcprivacy` lists the same collected types.
 
 | Requirement | Messages | Site Comments | Status |
 |---|---|---|---|
-| Filter objectionable material | E2EE, so no content filter is possible; what stands in: a stranger's request carries one text message until accepted, 3 declined requests stop that person for good, rate limits (moderation §4), Block | Word filter (**empty**, B5), link filter (URL shorteners), duplicates, rate limits, per-host switches | **Owner** (B5). **Watch** for Messages: Apple has approved end-to-end encrypted messengers without content scanning, but no guideline exempts them; App Review notes must explain the request gate |
+| Filter objectionable material | E2EE, so no content filter is possible; what stands in: a stranger's request carries one text message until accepted, 3 declined requests stop that person for good, rate limits (moderation §4), Block | Word filter (LDNOOBW, trimmed; B5), link filter (URL shorteners), duplicates, rate limits, per-host switches | **Owner** deploys (B5). **Watch** for Messages: Apple has approved end-to-end encrypted messengers without content scanning, but no guideline exempts them; App Review notes must explain the request gate |
 | Report offensive content | Long press, Report…; chat menu; requests | Comment menu, Report | **Done** |
 | Timely response | Owner reads every report within 24 hours (moderation §10), with a push per report | Same | **Owner**: keep the 24-hour promise during review and after |
 | Block abusive users | Chat menu, Block; requests | Comment menu, Block @handle (their comments leave the view) | **Done** |
@@ -180,7 +180,7 @@ algorithms. Plain is a mass-market product; Apple's table asks for no documents 
 2. App Store Connect: privacy policy URL `https://plainbrowser.com/privacy`, support URL `https://plainbrowser.com/support`.
 3. App Store Connect: the App Privacy answers above.
 4. App Store Connect: the age rating answers above (16+).
-5. Seed `server/internal/comments/blocked-words.txt` (B5) and deploy.
+5. Deploy the server with the seeded word filter (B5).
 6. App Review notes: a demo account and how to sign in; that Messages is end-to-end encrypted, so moderation is report-based (the terms, Report, Block, the 24-hour review); sign-ups open during review (B6).
 7. Developer portal: Sign in with Apple server notification URL on the production App ID.
 8. Confirm data processing agreements with Railway, Cloudflare and Resend.

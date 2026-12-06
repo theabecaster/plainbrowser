@@ -10132,3 +10132,36 @@ item, its status and its source). What changed in code:
   the permissions line names the code scanner and dictation, the terms bar explicit content in
   public comments (rule 11), and dormant People Nearby is a blocker under 2.5.19, not a watch
   item. Left: the terms line's links are found by their English names (Plain ships English only).
+
+## Site Comments: the word filter seeded, and matched by whole words (2026-12-06, word-filter lane)
+
+Closes App Store readiness B5 (guideline 1.2 asks for "a method for filtering objectionable
+material from being posted"); the owner chose a standard open list, trimmed (2026-12-06). This
+replaces "The word filter ships empty." above.
+
+- **Source:** "List of Dirty, Naughty, Obscene, and Otherwise Bad Words" (LDNOOBW,
+  github.com/LDNOOBW), the `en` and `es` files at commit 5faf2ba4, fetched 2026-12-06.
+  (c) 2012-2020 Shutterstock, Inc., CC-BY-4.0, which is compatible with AGPL-3.0-only. The
+  attribution is in `server/internal/comments/NOTICE.txt` and the list's header. It is data
+  embedded in the server binary; nothing from the source runs.
+- **Trimmed, 467 distinct entries to 249.** Kept: slurs, hate terms, sexually explicit terms and
+  strong profanity. Dropped: every entry with a common innocent meaning or use (anatomy and
+  medical terms, names, places, brands and titles, everyday English and Spanish words, mild
+  profanity, crime and news vocabulary people discuss, phrases that occur in ordinary
+  sentences). Where a slur also has a common innocent use (a cat breed, a Latin phrase, a
+  surname), the innocent use won; reports do the rest. Kept sorted and deduplicated; a test
+  checks both.
+- **Whole words, not substrings.** The old matcher looked for an entry anywhere in the body with
+  spaces and punctuation removed, so a seeded list would have refused "Scunthorpe", "classic",
+  "assistant" and the Spanish "computadora". Now body and entries are folded the same way
+  (NFKD, lowercase, accents dropped; marks and invisible format characters such as a zero-width
+  space removed without splitting a word) and split at every other non-letter, non-digit. A
+  one-word entry matches an equal word or its plural (+s; +es only after n, r, l, d, z, s, x, ch,
+  sh, so "spices" passes); a phrase matches its words in a row or run together as one word. A run
+  of 2 or more one-character words is joined, so dotted or spaced letters read as the word they
+  spell. A refusal is still `422 blocked_text` ("This comment can't be posted.").
+- **Not matched, on purpose:** digits or symbols for letters ("sh1t") and repeated letters
+  ("fuuuck"). Both refuse ordinary text when folded (numbers, "book", "llama"); reports, holds and
+  bans cover them. The filter is a floor, not a judge.
+- **Changing the list:** edit `blocked-words.txt` and deploy; `TestBlockedWordsFileLoads` pins
+  the count, so update it with the list.

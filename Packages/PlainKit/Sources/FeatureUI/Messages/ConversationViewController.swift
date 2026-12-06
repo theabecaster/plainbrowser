@@ -58,6 +58,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var lastBoundsHeight: CGFloat = 0
     private var replyingTo: ChatMessage?
     private var editingMessage: ChatMessage?
+    /// The keyboard was up when a message's menu opened: it went down for the menu, as in
+    /// Messages, and comes back when the menu closes, unless its action left the conversation.
+    private var keyboardBeforeMenu = false
+    /// The menu's action took the user away from the composer (a card opened in the page).
+    private var menuLeftConversation = false
     private var draftTask: Task<Void, Never>?
     private var loadingEarlier = false
     private var isVisible = false
@@ -776,11 +781,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let card = message.card {
             actions.append(UIAction(title: MessagesWording.open, image: UIImage(systemName: "arrow.up.forward.square")) { [weak self] _ in
                 guard let self else { return }
+                self.menuLeftConversation = true
                 self.host?.conversation(self, openPost: message)
             })
             if let platform = card.platform {
                 actions.append(UIAction(title: MessagesWording.openOn(platform.displayName), image: UIImage(systemName: "safari")) { [weak self] _ in
                     guard let self else { return }
+                    self.menuLeftConversation = true
                     self.host?.conversation(self, openLink: card.url)
                 })
             }
@@ -847,6 +854,37 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         return UIContextMenuConfiguration(identifier: message.id as NSUUID, previewProvider: nil) { [weak self] _ in
             self?.menu(for: message)
         }
+    }
+
+    /// The keyboard steps aside for a message's menu, as in Messages: the menu and the lifted
+    /// message get the screen, never the keys behind the dimming (design round, 2026-12-06).
+    func collectionView(
+        _ collectionView: UICollectionView, willDisplayContextMenu configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        menuLeftConversation = false
+        guard composer.textView.isFirstResponder else { return }
+        keyboardBeforeMenu = true
+        composer.textView.resignFirstResponder()
+    }
+
+    /// The menu closed: the keyboard comes back where it was up before, unless the action took
+    /// the field itself (Reply, Edit), opened something over the conversation or left it.
+    func collectionView(
+        _ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        guard keyboardBeforeMenu else { return }
+        keyboardBeforeMenu = false
+        let restore = { [weak self] in
+            // A turn later: an action's own work (a sheet, Reply's focus) has run by then.
+            DispatchQueue.main.async {
+                guard let self, !menuLeftConversation, view.window != nil, presentedViewController == nil,
+                      composer.textView.isEditable, !composer.textView.isFirstResponder else { return }
+                composer.textView.becomeFirstResponder()
+            }
+        }
+        if let animator { animator.addCompletion(restore) } else { restore() }
     }
 
     func collectionView(

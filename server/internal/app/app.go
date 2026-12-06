@@ -30,6 +30,7 @@ import (
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/jobs"
 	"plainbrowser.com/server/internal/mail"
+	"plainbrowser.com/server/internal/nearby"
 	"plainbrowser.com/server/internal/ratelimit"
 	"plainbrowser.com/server/internal/web"
 	"plainbrowser.com/server/internal/webauthn"
@@ -71,6 +72,7 @@ type App struct {
 	Auth   *auth.Service
 	Devs   *devices.Service
 	Cmts   *comments.Service
+	Near   *nearby.Service
 	Jobs   *jobs.Runner
 
 	apiLn    net.Listener
@@ -481,6 +483,9 @@ func (a *App) buildAuth() error {
 	a.Cmts = comments.New(a.Pool, deps.Clock, deps.Log, a.Auth, cfg.RateKey)
 	a.Cmts.OwnerPush = a.Devs.OwnerReportPush
 	a.Jobs.Add(jobs.Job{Name: "expire_comments", Interval: 24 * time.Hour, Run: a.Cmts.Expire})
+	// People Nearby (docs/research/nearby.md): tokens live minutes; the sweep keeps the table small.
+	a.Near = &nearby.Service{Pool: a.Pool, Clock: deps.Clock, Auth: a.Auth}
+	a.Jobs.Add(jobs.Job{Name: "expire_nearby", Interval: 10 * time.Minute, Run: a.Near.Expire})
 	if _, none := deps.Hooks.(auth.NoHooks); none {
 		// The devices layer is auth's hooks unless a test replaced them.
 		a.Auth.Hooks = a.Devs

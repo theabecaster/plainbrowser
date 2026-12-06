@@ -93,6 +93,11 @@ func (a *App) routes() http.Handler {
 	app("POST /v1/history/records", dv.HandleHistoryPost)
 	app("GET /v1/history/records", dv.HandleHistoryGet)
 	app("POST /v1/history/forget", dv.HandleHistoryForget)
+	// People Nearby (wire §8A).
+	nb := a.Near
+	app("PUT /v1/nearby", nb.HandlePublish)
+	app("DELETE /v1/nearby", nb.HandleEnd)
+	app("POST /v1/nearby/resolve", nb.HandleResolve)
 	// Site Comments (site-comments §11). The four read routes take no
 	// session and never look at Authorization; the host is in the body, so
 	// no log or edge log of paths ever holds it.

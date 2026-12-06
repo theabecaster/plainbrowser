@@ -8908,12 +8908,17 @@ trust and groups minors.
   included. When no trusted key is found after a list fetch, the row is not applied and not
   dropped either (it used to be consumed and skipped, losing the group's later messages): it is
   stored in `held_commit` at its place in the queue and acknowledged, so the rest of the queue goes
-  on. Later commits of that conversation wait behind it, and envelopes that name a later version
-  wait in `held_envelope` (reason 2) instead of fetching the commits around the wait. A
-  `device_list` row or an Accept applies them in order (`MembershipChain.applyCommitRow(admitted:)`
-  takes the row's own `seq`). Rejected: leaving the row unacknowledged, which would stop every
-  conversation's queue behind one friend's unaccepted key change. Gap fills (rule 4) keep the
-  chain rule, as the protocol says.
+  on. Later commits of that conversation wait behind it, and every envelope after it waits in
+  `held_envelope` (reason 2), whatever version it names, so nothing is checked against the chain
+  as it stood before the commit. A `device_list` row, an Accept or the next start applies them in
+  order (`MembershipChain.applyCommitRow(admitted:)` takes the row's own `seq`). Only what can
+  still become valid waits: a commit whose signature no known key of the device verifies, or that
+  a device removed before the row's place signed (a revoked key), is refused and the
+  conversation says "Can't verify this group." Waiting is bounded: 64 commits per conversation
+  and 30 days (`FixedChoices.messagesHeldCommitsPerConversation`, `messagesHeldCommitMaxAge`),
+  past which the conversation can't be verified. Rejected: leaving the row unacknowledged, which
+  would stop every conversation's queue behind one friend's unaccepted key change. Gap fills
+  (rule 4) keep the chain rule, as the protocol says.
 - **"Not delivered to Ana"** (M3, and the restore minor). The accounts a send leaves out are saved
   with the message (`message_exclusion`) and shown under the bubble, in the failed color, on every
   such message, with no action: it goes by itself. A DM whose other side waits for Accept keeps the
@@ -8921,7 +8926,12 @@ trust and groups minors.
   under its own id. A message that reached everyone else (a group, or a DM sent while the server
   showed an older list) gets a copy for that account alone after Accept, or when the account
   publishes a list again, inside the 7-day resend window; an unsend or edit of the original
-  follows to its copies. Known limit: a reaction or reply to a copy does not link back to the
+  follows to its copies. A copy is a whole `message` bundle as the server requires (api §5 check
+  7): this account's own devices get a self copy (known here by its id, so no second bubble) and
+  every other member is named excluded. The kept text is erased with the message, and once the
+  copy lands or the window ends. Wording: the protocol's "Not delivered to Ana" stays (Codex's
+  design round offered "Delivery to Ana paused"; the spec's words were kept so the line reads the
+  same wherever the protocol shows it). Known limit: a reaction or reply to a copy does not link back to the
   original on the sender's side. A 409 `devices_changed` that carries a list this device refuses
   (a server restored to an older list), or a key change, leaves that account out of the send
   instead of resealing to it four times and then failing for everyone (api §14).
@@ -8932,9 +8942,11 @@ trust and groups minors.
 - **A group name names the state it is sealed at** (minor). A `group_meta` queued before a
   membership change, or resealed after a 409, named the old commit, so every device refused it.
   The outbox rebinds it at seal time (`MessagesEngine.sealedContent`).
-- **The server's unsigned `conversation_state: deleted` clears only a request** (minor). Api §8:
-  the server deletes nothing but a request still pending. On an accepted conversation it changes
-  nothing here; deleting a whole conversation travels signed, as a `sync` self copy.
+- **The server's unsigned `conversation_state` never erases history** (minor). Api §8: the server
+  deletes nothing but a request still pending, and an accepted conversation never becomes a
+  request again. So `deleted` clears only a request, and neither `request` nor `deleted` moves an
+  accepted conversation (two rows in a row cannot either); deleting a whole conversation travels
+  signed, as a `sync` self copy.
 - **"Verified" is the key that was scanned** (minor). A Passport check stages the pinned key (or
   the candidate's exact head list) it matched; Add acts only while it is still that one and ends
   the attempt otherwise. `verified_at` is cleared whenever a pin leaves `verified`.

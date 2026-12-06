@@ -19,12 +19,12 @@ import Testing
     @Test func migrationsApplyInOrderAndOnce() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied == ["m1.initial", "m2.engine", "m3.groups"])
+        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.trust"])
         // Every table of the spec exists, and the engine's own.
         let tables = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         for name in ["account", "contact", "contact_list", "contact_device", "own_prekey", "conversation", "member", "membership_change",
                      "message", "message_evidence", "message_edit", "reaction", "pending_effect", "draft", "attachment", "outbox", "replay",
-                     "held_envelope", "receive_failure", "report_outbox", "block", "trust_state", "engine_value"] {
+                     "held_envelope", "receive_failure", "report_outbox", "block", "trust_state", "engine_value", "held_commit", "message_exclusion"] {
             #expect(tables.contains(name), "missing table \(name)")
         }
         // Running the migrator again changes nothing.

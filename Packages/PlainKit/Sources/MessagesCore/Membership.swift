@@ -204,18 +204,21 @@ public struct MembershipChain: Equatable, Sendable {
 
     /// Rule 2 (and rule 9 for a DM): a `commit` row in queue order. `actorKey` is the actor
     /// device's key under §5's queue-relative rule at the row's queue number, or nil when unknown.
-    public mutating func applyCommitRow(_ c: SignedCommit, seq: UInt64, actorKey: Bytes32?) -> CommitRowOutcome {
+    /// `admitted`: a row that waited for its actor's key (held at its place in the queue, which
+    /// `admit` took when it came) and is applied now; later rows may have been admitted meanwhile.
+    public mutating func applyCommitRow(_ c: SignedCommit, seq: UInt64, actorKey: Bytes32?, admitted: Bool = false) -> CommitRowOutcome {
         if unverifiable { return .unverifiable }
         let hash = c.commitHash
         guard c.commit.conversationID == conversationID else { return .invalid }
+        let inOrder = admitted || seq > lastRowSeq
         // The creator's placeholder entry takes its real `seq` from the row.
-        if receive.count == 1, receive[0].seq == 0, receive[0].hash == hash, seq > lastRowSeq {
+        if receive.count == 1, receive[0].seq == 0, receive[0].hash == hash, inOrder {
             receive[0] = Entry(commit: c, hash: hash, seq: seq, state: receive[0].state)
-            lastRowSeq = seq
+            lastRowSeq = max(lastRowSeq, seq)
             return .applied
         }
         if receive.contains(where: { $0.hash == hash }) { return .skipped }
-        guard seq > lastRowSeq else { return .refusedSeq }
+        guard inOrder else { return .refusedSeq }
         let head = receiveState
 
         if kind == .dm {
@@ -228,7 +231,7 @@ public struct MembershipChain: Equatable, Sendable {
             guard seq > receive[receive.count - 1].seq, c.isSigned(by: actorKey) else { return fail(.invalid) }
             receive.append(Entry(commit: c, hash: hash, seq: seq, state: Self.state(c)))
             ahead = []
-            lastRowSeq = seq
+            lastRowSeq = max(lastRowSeq, seq)
             return .applied
         }
 
@@ -244,7 +247,7 @@ public struct MembershipChain: Equatable, Sendable {
         }
         receive.append(Entry(commit: c, hash: hash, seq: seq, state: Self.state(c)))
         if !ahead.isEmpty { ahead.removeFirst() }
-        lastRowSeq = seq
+        lastRowSeq = max(lastRowSeq, seq)
         return .applied
     }
 

@@ -135,11 +135,27 @@ public enum OpenOutcome: Equatable, Sendable {
 
 /// Steps 4 to 10 of protocol §8 "Opening", in order; the first failure decides.
 public enum Opening {
+    /// Where a held or pending envelope's row stood in the queue: its re-check runs at that place
+    /// (protocol §10 rule 3: "re-checked against the version that covered their own `seq`"), not
+    /// against whatever is current when it runs.
+    public struct Place: Equatable, Sendable {
+        public let q: UInt64
+        public let seq: UInt64
+
+        public init(q: UInt64, seq: UInt64) {
+            self.q = q
+            self.seq = seq
+        }
+    }
+
+    /// `row` is the queue row on first processing. A re-check passes `row` nil and `heldAt`, the
+    /// row's stored place; both nil is an envelope that never came from the queue.
     public static func check(
-        _ p: EnvelopePlaintext, row: QueueRowFields?, own: OwnIdentity, prekeyID: ID16, nowMs: UInt64,
+        _ p: EnvelopePlaintext, row: QueueRowFields?, heldAt: Place? = nil, own: OwnIdentity, prekeyID: ID16, nowMs: UInt64,
         context: some OpeningContext
     ) -> OpenOutcome {
         let h = p.header
+        let place = row.map { Place(q: $0.q, seq: $0.seq) } ?? heldAt
         let parsed = try? Body.parse(p.body)
 
         // 4. Bindings.
@@ -165,7 +181,7 @@ public enum Opening {
         }
 
         // 5. Sender device. 6. Signature.
-        switch context.senderDevice(account: h.senderAccount, device: h.senderDevice, queue: row?.q) {
+        switch context.senderDevice(account: h.senderAccount, device: h.senderDevice, queue: place?.q) {
         case .unknown:
             return .unverified
         case .candidate(let key):
@@ -196,12 +212,12 @@ public enum Opening {
         }
         if case .groupMeta(let commit, _, _) = body, commit != h.membershipHash { return .failed(.malformed) }
         // `ephemeral` envelopes are never queued.
-        if row != nil, h.envelopeClass == .ephemeral { return .failed(.malformed) }
+        if place != nil, h.envelopeClass == .ephemeral { return .failed(.malformed) }
 
         // 10. Membership, at the chain version that covers the row's `seq`.
         switch context.membership(
             conversation: h.conversationID, version: h.membershipVersion, hash: h.membershipHash, sender: h.senderAccount,
-            seq: row?.seq
+            seq: place?.seq
         ) {
         case .needCommits: return .needCommits
         case .notMember: return .failed(.notMember)

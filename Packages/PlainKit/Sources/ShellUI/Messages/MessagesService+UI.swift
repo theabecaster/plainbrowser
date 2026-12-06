@@ -318,6 +318,7 @@ final class MessagesServiceModel: MessagesUIModel {
             reactions: item.reactions.map { ChatReaction(emoji: $0.emoji, count: $0.count, isMine: $0.includesMe) },
             isEdited: item.isEdited, canEdit: item.canEdit, canUnsend: item.canUnsend
         )
+        message.notDeliveredTo = item.notDeliveredTo
         switch item.content {
         case .text(let text):
             message.text = text

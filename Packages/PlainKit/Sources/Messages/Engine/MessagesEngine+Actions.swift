@@ -107,7 +107,7 @@ extension MessagesEngine {
         let senders = (try? await store.read { db in
             try String.fetchAll(db, sql: "SELECT DISTINCT sender_account FROM held_envelope WHERE conversation_server_id = ?", arguments: [conversation.uuidString])
         }) ?? []
-        for s in senders.compactMap(ID16.init(uuidString:)) { await recheckHeld(from: s) }
+        for s in senders.compactMap(ID16.init(uuidString:)) { await recheckHeld(.sender(s)) }
     }
 
     func delete(requestID: String) async throws {
@@ -342,6 +342,9 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE message SET body = ?, edit_count = edit_count + 1, edited_at = ? WHERE id = ?", arguments: [cleaned, Int64(now), ref.rowID])
             let content = OutboxContent(body: BodyEncoder.editText(target: ref.clientID, text: cleaned), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
             try Self.enqueue(content, kind: .edit, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
+            try Self.followCopies(of: ref.rowID, conversationRow: ref.conversationRow, kind: .edit, editedText: cleaned, nowMs: now, in: db) { copy, _ in
+                (BodyEncoder.editText(target: copy, text: cleaned), nil)
+            }
             return nil
         }
         if let outcome { throw outcome }
@@ -378,6 +381,9 @@ extension MessagesEngine {
                 audience: .members, retractSeq: seq
             )
             try Self.enqueue(content, kind: .unsend, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
+            try Self.followCopies(of: ref.rowID, conversationRow: ref.conversationRow, kind: .unsend, nowMs: now, in: db) { copy, copySeq in
+                (BodyEncoder.unsend(target: copy, targetSeq: copySeq), copySeq)
+            }
             return nil
         }
         if let outcome { throw outcome }

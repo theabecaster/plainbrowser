@@ -185,6 +185,17 @@ extension MessagesEngine {
             ) {
                 if let body: String = r["body"] { edits[r["message_id"], default: []].append(body) }
             }
+            var leftOut = [Int64: [String]]()
+            for r in try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT x.message_id, \(ShownName.sql(name: "c.display_name", handle: "c.handle")) AS shown FROM message_exclusion x
+                    JOIN contact c ON c.id = x.contact_id WHERE x.delivered = 0 AND x.message_id IN (\(marks)) ORDER BY shown
+                    """,
+                arguments: idArguments
+            ) {
+                if let shown: String = r["shown"] { leftOut[r["message_id"], default: []].append(shown) }
+            }
             var files = [Int64: (name: String?, state: Int64)]()
             for r in try Row.fetchAll(
                 db, sql: "SELECT message_id, file_name, state FROM attachment WHERE kind = 2 AND message_id IN (\(marks))", arguments: idArguments
@@ -280,6 +291,7 @@ extension MessagesEngine {
                     delivery: isMe
                         ? Self.delivery(state: state.rawValue, delivered: (r["delivered"] as Int64) == 1, read: (r["read"] as Int64) == 1, waiting: held || (waiting && state == .queued))
                         : nil,
+                    notDeliveredTo: isMe ? leftOut[rowID] ?? [] : [],
                     editCount: editCount, editHistory: edits[rowID] ?? [],
                     canEdit: isMe && kind == .text && (state == .sent || state == .queued) && editCount < MessagesRules.maxEdits
                         && now - min(now, sentAt) <= MessagesRules.editWindowMs,

@@ -256,7 +256,7 @@ Measured on the test Macs on 2026-12-06 (audit: build/ empty at every job start,
   `build/`). Jobs ended with `rm -rf build/...`, used a new lane name per job, or removed the lane
   after each job. Fix: one lane name per worktree, keep `build/`, remove the lane once at the end
   (`docs/development.md`, "Test Macs"); the queue removes lanes idle for 2 days, so nobody needs
-  to clean after each job. Measured: RESULT_WARM.
+  to clean after each job. Measured (macdesk, one lane, two jobs in a row, load 36): `scripts/build.sh` 54 s, then 4 s.
 - **One queue:** `scripts/lib/plain-remote.zsh` (installed as `~/.claude/scripts/plain-remote.zsh`
   by `scripts/install-plain-remote.sh`) is the only slot implementation; `lib/remote.zsh` and
   `perf-ab.sh` call it. It no longer syncs `.claude` (265 MB of other worktrees), logs every job
@@ -266,7 +266,17 @@ Measured on the test Macs on 2026-12-06 (audit: build/ empty at every job start,
   the other); the base build is cached per commit per host; it measures only the metrics the diff
   can move and nothing for a diff without app code. Of the last 60 merges into `dev`, 5 changed
   no app code. Measured: RESULT_AB.
-- **Simulator template v2:** RESULT_SIM
+- **Simulator template v2** (`scripts/lib/sim.zsh`): 30 Apple Intelligence, Siri, speech,
+  Fitness, photo analysis and similar daemons disabled with `launchctl disable`, and the wallpaper
+  (poster) extensions turned off with `pluginkit -e ignore`; both survive reboots and clones.
+  Idle booted iPhone 17 simulator, CPU-seconds used per minute (macdesk, 45 s after boot): 178
+  as cloned, 8 with the posters off (two boots); 1.5 with PosterBoard itself off too, which v2
+  does not do (the Home Screen needs it). A/A on m6desk, one job, same Debug build, TabsTests
+  (6 tests) in the order v1, v2, v2, v1: 227, 197, 195 and 197 s; per test within 1 s of each
+  other except the first run (the first boot of the job, under the v2 template's own first boot,
+  load 58). Simulator processes used 549 and 232 CPU-seconds on v1, 294 and 227 on v2. So v2
+  takes the background work off the host (mostly in the first minutes after a boot, when the
+  posters and daemons settle), and per-test time on a quiet host is unchanged.
 
 ## Rejected
 

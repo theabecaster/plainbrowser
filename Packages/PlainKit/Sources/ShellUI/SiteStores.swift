@@ -477,6 +477,16 @@ nonisolated struct StorageSiteAllowListStore: SiteAllowListStore {
         guard let database = await database() else { return }
         try await database.saveBlockingAllowList(sites)
     }
+
+    func loadOpenedPages() async throws -> Set<String> {
+        guard let database = await database() else { return [] }
+        return try await database.openedBlockedPages()
+    }
+
+    func saveOpenedPages(_ sites: Set<String>) async throws {
+        guard let database = await database() else { return }
+        try await database.saveOpenedBlockedPages(sites)
+    }
 }
 
 /// `ContentBlocker` already has `UserContentRules`' two methods.

@@ -4,6 +4,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **An Instagram ad link said "This site is restricted on this iPhone" (2026-12-05):** fixed on
+  dev, ships in the next release. Owner: "I got a page that says the site is restricted on this
+  iphone, but I can see it fine on safari". Plain's own blocker stopped the page: an EasyList rule
+  (`.com/adv/`) carried no resource type, so WebKit applied it to the page the user opened, and
+  Plain read WebKit's 104 (content blocker) as Screen Time (105, 106). Now no ad or tracker rule
+  blocks the page the user opened unless the list says `$document`; the generator and a unit test
+  fail if a list loses that. A page a `$document` rule blocks says "Plain's ad and tracker blocking
+  stopped this page." with Go Back and Open Anyway; Open Anyway is remembered for the site (private
+  tabs: that session only), the page's ads stay blocked, and Site Settings can forget it
+  (docs/decisions.md, "Content blocking lists").
+
 - **The intro on the inner screen is a blown-up phone (2026-12-03):** built, to check on the
   device. Owner: "on boarding doesn't have a duo specific inner screen layout. it just looks blown
   up version of the outer screen". Unfolded in landscape (and on iPads in landscape) the intro is

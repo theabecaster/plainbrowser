@@ -182,7 +182,7 @@ import WebKit
     @Test func previousListsStayAttachedWhileNewOnesCompile() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
-        let old = "blocklist-01-0000000000000000"
+        let old = "blocklist-01-f2-0000000000000000"
         let oldRules = #"[{"trigger":{"url-filter":"doubleclick"},"action":{"type":"block"}}]"#
         _ = try await store.compileContentRuleList(forIdentifier: old, encodedContentRuleList: oldRules)
 
@@ -208,11 +208,13 @@ import WebKit
         #expect(try await probe.load(pageURL, in: webView).adLoaded == false)
     }
 
-    /// A new list that fails to compile leaves the old lists attached and stored.
-    @Test func standInsStayWhenACompileFails() async throws {
+    /// A new list that fails to compile is off until the next launch retries: the old lists stand
+    /// in only while the compiles run (an old list can carry rules a fix took out, such as the
+    /// pre-2026-12-05 lists that blocked the page the user opened), and wait in the store.
+    @Test func standInsGoWhenACompileFails() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
-        let old = "blocklist-01-0000000000000000"
+        let old = "blocklist-01-f2-0000000000000000"
         _ = try await store.compileContentRuleList(
             forIdentifier: old, encodedContentRuleList: #"[{"trigger":{"url-filter":"ads"},"action":{"type":"block"}}]"#)
         let resources = url.appendingPathComponent("resources", isDirectory: true)
@@ -227,8 +229,99 @@ import WebKit
         let report = await blocker.prepare()
         #expect(report.failures.count == 1)
         #expect(report.removedStale.isEmpty)
-        #expect(blocker.ruleLists.map(\.identifier) == [old])
+        #expect(blocker.ruleLists.isEmpty)
         #expect(await store.availableIdentifiers()?.contains(old) == true)
+    }
+
+    /// Stand-ins keep their kind, from their names: an old pages list leaves an Open Anyway site
+    /// while the new lists compile, as the new one does.
+    @Test func standInsKeepTheirKind() async throws {
+        #expect(RuleListManifest.Kind(inferredFrom: "blocklist-pages-f2-0123456789abcdef") == .pages)
+        #expect(RuleListManifest.Kind(inferredFrom: "blocklist-cookies-01-f2-0123456789abcdef") == .cookieBanners)
+        #expect(RuleListManifest.Kind(inferredFrom: "blocklist-03-f2-0123456789abcdef") == .blocking)
+        #expect(RuleListManifest.isCurrentFormat("blocklist-cookies-01-f2-0123456789abcdef"))
+        #expect(!RuleListManifest.isCurrentFormat("blocklist-06-0123456789abcdef"))
+        #expect(!RuleListManifest.isCurrentFormat("blocklist-pages-0123456789abcdef"))
+
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let old = "blocklist-pages-f2-0000000000000000"
+        _ = try await store.compileContentRuleList(
+            forIdentifier: old,
+            encodedContentRuleList: #"[{"trigger":{"url-filter":"blocked-page","resource-type":["document"]},"action":{"type":"block"}}]"#)
+        let resources = url.appendingPathComponent("resources", isDirectory: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: resources.appendingPathComponent("blocklist-pages.json"))
+        let hash = SHA256.hash(data: Data("not json".utf8)).map { String(format: "%02x", $0) }.joined()
+        let manifest = RuleListManifest(lists: [
+            .init(name: "blocklist-pages", file: "blocklist-pages.json", sha256: hash, ruleCount: 1, kind: .pages),
+        ])
+        try JSONEncoder().encode(manifest).write(to: resources.appendingPathComponent("manifest.json"))
+
+        let blocker = ContentBlocker(allowListStore: MemoryAllowListStore(), store: store, resourceDirectory: resources)
+        let opened = URL(string: "https://www.opened.example/blocked-page")!
+        blocker.openPageAnyway(host: "opened.example")
+        let openedController = WKUserContentController()
+        let otherController = WKUserContentController()
+        blocker.apply(to: openedController, forMainFrameURL: opened)
+        blocker.apply(to: otherController, forMainFrameURL: URL(string: "https://other.example/")!)
+        let preparing = Task { await blocker.prepare() }
+        while !blocker.ruleLists.contains(where: { $0.identifier == old }) && !blocker.isReady { await Task.yield() }
+        #expect(!blocker.isReady, "the compile ended before the stand-in could be seen")
+        // Mid-update: the old pages list stands in on other sites only.
+        #expect(blocker.attachedIdentifiers(for: openedController).isEmpty)
+        #expect(blocker.attachedIdentifiers(for: otherController) == [old])
+
+        let report = await preparing.value
+        #expect(report.failures.count == 1)
+        // The compile failed: the old list is off everywhere, not kept.
+        #expect(blocker.ruleLists.isEmpty)
+        #expect(blocker.attachedIdentifiers(for: otherController).isEmpty)
+    }
+
+    /// Lists compiled from an older manifest format never stand in, not even mid-update, and go
+    /// from the store once the new lists are in: an old list could block the page the user
+    /// opened, and its kind is unknown (the old cookie list `blocklist-06` would follow Content
+    /// Blocking instead of Cookie Banner Blocking).
+    @Test func oldFormatListsNeverStandIn() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let rules = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#
+        let legacy = ["blocklist-01-0000000000000000", "blocklist-06-0000000000000000"]
+        for identifier in legacy {
+            _ = try await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: rules)
+        }
+        let resources = url.appendingPathComponent("resources", isDirectory: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        let json = #"[{"trigger":{"url-filter":"doubleclick"},"action":{"type":"block"}}]"#
+        try Data(json.utf8).write(to: resources.appendingPathComponent("blocklist-01.json"))
+        let hash = SHA256.hash(data: Data(json.utf8)).map { String(format: "%02x", $0) }.joined()
+        try JSONEncoder().encode(RuleListManifest(lists: [
+            .init(name: "blocklist-01", file: "blocklist-01.json", sha256: hash, ruleCount: 1),
+        ])).write(to: resources.appendingPathComponent("manifest.json"))
+
+        let blocker = ContentBlocker(allowListStore: MemoryAllowListStore(), store: store, resourceDirectory: resources)
+        let cookiesOff = WKUserContentController()
+        let regular = WKUserContentController()
+        let page = URL(string: "https://legacy.example/")!
+        blocker.apply(to: cookiesOff, forMainFrameURL: page, isPrivate: false, cookieBannersOff: true)
+        blocker.apply(to: regular, forMainFrameURL: page)
+        let preparing = Task { await blocker.prepare() }
+        var sawLegacy = false
+        while !blocker.isReady {
+            let attached = blocker.attachedIdentifiers(for: cookiesOff) + blocker.attachedIdentifiers(for: regular)
+                + blocker.ruleLists.compactMap(\.identifier)
+            if attached.contains(where: legacy.contains) { sawLegacy = true }
+            await Task.yield()
+        }
+        let report = await preparing.value
+        #expect(!sawLegacy)
+        #expect(report.standIns.isEmpty)
+        #expect(report.failures.isEmpty, "\(report.failures)")
+        #expect(blocker.attachedIdentifiers(for: regular) == ["blocklist-01-f2-\(hash.prefix(16))"])
+        #expect(Set(report.removedStale) == Set(legacy))
+        let remaining = await store.availableIdentifiers() ?? []
+        #expect(!remaining.contains(where: legacy.contains))
     }
 
     /// A private tab's choice holds for the private session only: it never reaches the store, it

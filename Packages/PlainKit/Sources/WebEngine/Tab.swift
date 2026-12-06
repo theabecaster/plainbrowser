@@ -265,6 +265,24 @@ public final class Tab: Identifiable {
         pool?.reloadFromOrigin(self)
     }
 
+    /// The page still under a load that failed before it committed (WebKit keeps showing it
+    /// behind the error page), or nil: a fresh tab, or a failure after commit.
+    public var pageUnderFailedLoad: URL? {
+        guard let error = loadError, let url = pool?.existingWebView(for: self)?.url, url != error.url else { return nil }
+        return url
+    }
+
+    /// Leaves a failed load's error page for the page still under it, as Stop before commit does
+    /// (docs/state-rules.md §7): its address and controls come back, nothing loads again. The
+    /// content rules were set for the failed destination when it started, so they are set for
+    /// the page shown again (an Open Anyway site keeps its pages list off, and the other way round).
+    public func leaveFailedLoad() {
+        guard let url = pageUnderFailedLoad else { return }
+        pool?.reapplyContentRules(for: self, mainFrameURL: url)
+        set(\.url, url)
+        set(\.loadError, nil)
+    }
+
     public func stopLoading() {
         // The frame's embed is not the tab's load to stop: the bar stops waiting on it.
         if showsPostFrame { return postFrame?.stopWaiting() ?? () }

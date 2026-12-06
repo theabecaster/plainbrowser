@@ -8,6 +8,16 @@ import Foundation
 public protocol SiteAllowListStore: Sendable {
     func loadAllowedSites() async throws -> Set<String>
     func saveAllowedSites(_ sites: Set<String>) async throws
+    /// The sites where the user chose Open Anyway on a page the pages list blocked
+    /// (`ContentBlocker.openPageAnyway`): there that list stays off, the others stay on.
+    func loadOpenedPages() async throws -> Set<String>
+    func saveOpenedPages(_ sites: Set<String>) async throws
+}
+
+extension SiteAllowListStore {
+    /// A store that keeps no pages opened anyway (tests, previews).
+    public func loadOpenedPages() async throws -> Set<String> { [] }
+    public func saveOpenedPages(_ sites: Set<String>) async throws {}
 }
 
 /// How a page's host maps to an allow-list entry.

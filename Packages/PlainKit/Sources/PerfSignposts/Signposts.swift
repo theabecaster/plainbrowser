@@ -286,6 +286,9 @@ public enum Signposts {
     public static let contentBlockingCompile: StaticString = "contentBlocking.compile"
     /// Interval: Turn Off / Turn On Blocking on This Site, until every web view's lists follow.
     public static let contentBlockingSiteToggle: StaticString = "contentBlocking.siteToggle"
+    /// Open Anyway on a page Plain blocked, or forgetting it in Site Settings: the pages list
+    /// leaves (or rejoins) every page of the site.
+    public static let openPageAnyway: StaticString = "contentBlocking.openPageAnyway"
 
     // MARK: Session restore
 

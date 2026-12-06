@@ -2,7 +2,8 @@ import Foundation
 
 /// Why a page couldn't load, in the user's terms, and Plain's one sentence for it
 /// (docs/ui-reference.md, "Wording": Plain writes error messages from known cases, never WebKit's
-/// or the server's text). The error page shows the sentence and one button, Try Again.
+/// or the server's text). The error page shows the sentence and one button, Try Again (for
+/// `blockedByPlain`, Go Back and Open Anyway).
 public enum LoadFailure: Equatable, Sendable {
     /// No network: Wi-Fi and cellular are off, or the connection dropped.
     case offline
@@ -26,9 +27,13 @@ public enum LoadFailure: Equatable, Sendable {
     /// request never leaves the device.
     case blockedPort
     /// Screen Time or a content filter blocked the site (WebKit's FrameLoadBlockedByContentFilter,
-    /// 104, and FrameLoadBlockedByRestrictions, 106). Where the filter has a page of its own,
+    /// 105, and FrameLoadBlockedByRestrictions, 106). Where the filter has a page of its own,
     /// WebKit loads it next, which clears this one.
     case restricted
+    /// Plain's own content blocking blocked the page (WebKit's FrameLoadBlockedByContentBlocker,
+    /// 104): a rule meant for this page (`$document`), since the lists never block the page the
+    /// user opened otherwise (docs/decisions.md, "Content blocking lists").
+    case blockedByPlain
     /// Anything else.
     case other
 
@@ -43,6 +48,10 @@ public enum LoadFailure: Equatable, Sendable {
         let networkDomains: Set<String> = [NSURLErrorDomain, "kCFErrorDomainCFNetwork"]
         if domain == Self.webKitDomain, code == Self.webKitRestrictedPort {
             self = .blockedPort
+            return
+        }
+        if domain == Self.webKitDomain, code == Self.webKitContentBlocker {
+            self = .blockedByPlain
             return
         }
         if domain == Self.webKitDomain, Self.webKitContentFilter.contains(code) {
@@ -72,8 +81,12 @@ public enum LoadFailure: Equatable, Sendable {
     /// (`WebKitErrorCannotUseRestrictedPort`).
     static let webKitDomain = "WebKitErrorDomain"
     static let webKitRestrictedPort = 103
+    /// WebKit's content blocker code: a `WKContentRuleList` (Plain's own lists) blocked the page.
+    /// WebKit's `WKErrorRef.h`: 104 FrameLoadBlockedByContentBlocker, 105
+    /// FrameLoadBlockedByContentFilter, 106 FrameLoadBlockedByRestrictions.
+    static let webKitContentBlocker = 104
     /// WebKit's content filter and restrictions codes (Screen Time, parental controls).
-    static let webKitContentFilter: Set<Int> = [104, 106]
+    static let webKitContentFilter: Set<Int> = [105, 106]
 
     private static func network(_ code: Int) -> LoadFailure? {
         switch code {
@@ -117,6 +130,7 @@ public enum LoadFailure: Equatable, Sendable {
         case .badResponse: "The site sent something Plain can't show."
         case .blockedPort: "Plain doesn't open pages on this port."
         case .restricted: "This site is restricted on this iPhone."
+        case .blockedByPlain: "Plain's ad and tracker blocking stopped this page."
         case .other: "Plain couldn't open this page."
         }
     }

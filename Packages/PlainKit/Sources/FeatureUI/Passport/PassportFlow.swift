@@ -201,6 +201,36 @@ public final class PassportFlow {
         cue(next)
     }
 
+    /// Which part of the one sign-in page shows (`PassportSignInForm`): the stage, with the email
+    /// step's two parts told apart.
+    public enum FormPhase: Equatable, Sendable {
+        /// Continue with Apple and Continue with Email (and while the account state loads).
+        case start
+        /// The email field is open.
+        case email
+        /// The code field is open under the address.
+        case code
+        /// Name and username, for a new account.
+        case profile
+        /// The print, the Passport, or a stopped line: no fields.
+        case other
+
+        /// A field is open (the keyboard is up): the page makes room for it.
+        public var isEngaged: Bool { self == .email || self == .code || self == .profile }
+    }
+
+    public var formPhase: FormPhase {
+        switch stage {
+        case .loading, .offer: .start
+        case .email: emailStep == .address ? .email : .code
+        case .handle: .profile
+        case .print, .home, .stopped: .other
+        }
+    }
+
+    /// The account is banned: the intro's step ends instead of showing the line.
+    public var isBanned: Bool { service.account == .banned }
+
     /// The offer's own line: the session ended, or what Messages is.
     public var offerLine: String {
         service.account == .signInAgain ? "Sign in again to use Messages." : "Message friends who use Plain."

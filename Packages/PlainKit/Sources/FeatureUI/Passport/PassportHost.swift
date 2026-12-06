@@ -54,14 +54,15 @@ private final class PassportSheetController<Content: View>: UIHostingController<
 /// and its stamp. The run is the intro's: it moves back to the step's own cue and ends by itself.
 @MainActor
 private final class IntroPassportMusic: PassportMusic {
-    private let run: IntroMusicRun
+    /// The intro's run, read at each cue: an update intro starts its music after its first step.
+    private let run: () -> IntroMusicRun?
 
-    init(_ run: IntroMusicRun) { self.run = run }
+    init(_ run: @escaping () -> IntroMusicRun?) { self.run = run }
 
     func offer() {}
-    func handle() { run.move(to: .passportHandle) }
-    func print() { run.move(to: .passportPrint) }
-    func stamp() { run.accent(.stamp) }
+    func handle() { run()?.move(to: .passportHandle) }
+    func print() { run()?.move(to: .passportPrint) }
+    func stamp() { run()?.accent(.stamp) }
     func resolve() {}
     func fade() {}
 }
@@ -171,72 +172,29 @@ public final class PassportHost {
 
     // MARK: The intro's Messages step
 
-    /// One trip into Passport from the intro's Messages step, onboarding's and the update
-    /// intro's (docs/research/messages-update-intro.md §2.1): the system's sheet comes up over
-    /// the intro itself, and the Passport's sheet only for what follows it (the handle and the
-    /// print). The intro's own music plays Passport's cues.
+    /// The sign-in for the intro's Messages step, onboarding's and the update intro's
+    /// (docs/research/messages-signin-flow.md, "One page that reveals itself"): the same flow and
+    /// form as the Passport's sheet, shown in place on the step. Apple's sheet comes up over the
+    /// intro; the intro's own music plays Passport's cues. A code that was out when a Passport
+    /// closed this launch is waiting here too.
     ///
     /// Works before `install`: onboarding runs before any browser window exists.
-    public func signIn(_ request: PassportSignInRequest, messages: MessagesService) {
+    func introFlow(messages: MessagesService, presenter: UIViewController, music: @escaping () -> IntroMusicRun?) -> PassportFlow {
+        #if DEBUG
+        if let scenario = Self.introDebugScenario { return debugIntroFlow(scenario, music: music) }
+        #endif
         let service: any PassportService = self.service ?? MessagesPassportService(messages)
-        let authorizer = PassportAuthorizer(anchor: request.presenter.view.window)
-        let music = request.music.map(IntroPassportMusic.init)
-        Task {
-            // The engine reads its session the first time it is asked: a moment, off the main thread.
-            let deadline = ContinuousClock.now + .seconds(FixedChoices.passportSessionWait)
-            while service.account == .loading, ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(50))
-            }
-            guard request.isCurrent() else { return }
-            switch service.account {
-            case .loading: return request.complete(.offer(line: messagesUnreachableLine))
-            case .banned: return request.complete(.banned)
-            case .ready, .settingUp: return request.complete(.finished)
-            case .signedOut, .signInAgain, .needsHandle, .updateRequired: break
-            }
-            let coordinator = PassportCoordinator(service: service, authorizer: authorizer, music: music)
-            let flow = coordinator.flow
-            if flow.stage == .offer {
-                switch request.method {
-                case .apple: await flow.continueWithApple()
-                case .email:
-                    if let draft = emailDraft { flow.restore(draft) }
-                    emailDraft = nil
-                    flow.startEmail()
-                }
-            }
-            // The step was left meanwhile: a session a late answer made is kept, and the chip's
-            // Passport resumes it. Nothing is drawn.
-            guard request.isCurrent() else { return flow.closing() }
-            switch flow.stage {
-            case .offer:
-                // Apple's sheet closed, or a failure: back to the step, with the failure's line.
-                flow.closing()
-                request.complete(.offer(line: flow.failure?.line))
-            case .home:
-                // An existing account came back whole.
-                request.complete(.finished)
-            case .stopped(let line):
-                flow.closing()
-                request.complete(service.account == .banned ? .banned : .offer(line: line))
-            case .loading:
-                flow.closing()
-                request.complete(.offer(line: messagesUnreachableLine))
-            case .email, .handle, .print:
-                var top = request.presenter
-                while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
-                request.music?.setSheetUp(true)
-                show(coordinator, over: top) {
-                    request.music?.setSheetUp(false)
-                    switch service.account {
-                    case .ready, .settingUp: request.complete(.finished)
-                    case .needsHandle: request.complete(.notNow)
-                    case .banned: request.complete(.banned)
-                    case .loading, .signedOut, .signInAgain, .updateRequired: request.complete(.offer(line: nil))
-                    }
-                }
-            }
-        }
+        let authorizer = PassportAuthorizer(anchor: presenter.view.window)
+        let flow = PassportFlow(service: service, authorizer: authorizer, music: IntroPassportMusic(music))
+        if let emailDraft { flow.restore(emailDraft) }
+        emailDraft = nil
+        return flow
+    }
+
+    /// The intro's step was left: a code that is out waits for the next Passport this launch.
+    func introLeft(_ flow: PassportFlow) {
+        emailDraft = flow.emailDraft ?? emailDraft
+        flow.closing()
     }
 
     public func dismiss(completion: (() -> Void)? = nil) {
@@ -281,28 +239,14 @@ public final class PassportHost {
         let argument = parts.count > 1 ? parts[1] : "ben"
         let signedOut = ["offer", "offer-closed", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken", "print"].contains(name)
         let service = signedOut ? PassportFixtureService() : PassportFixtureService.signedIn()
+        // As a Release build shows it: no test sign-in.
+        service.allowsDevelopmentSignIn = false
         install(service: service, authorizer: PassportFixtureAuthorizer(), presenter: presenter)
         guard let coordinator = present() else { return }
         let flow = coordinator.flow
         Task {
+            if await Self.scriptSignIn(name, flow: flow, service: service) { return }
             switch name {
-            case "email", "email-typo", "email-code", "email-wrong":
-                flow.startEmail()
-                guard name != "email" else { return }
-                flow.setEmailText(name == "email-typo" ? "ana@gmial.com" : "ana@example.com")
-                guard name != "email-typo" else { return }
-                await flow.sendCode()
-                if name == "email-wrong" { flow.setCodeText("123450") }
-            case "offer-closed":
-                // The server's cap: the offer's failure line.
-                service.script.signUpsClosed = true
-                await flow.continueWithApple()
-            case "handle", "handle-taken", "print":
-                await flow.continueWithApple()
-                flow.setHandleText(name == "handle-taken" ? "ana" : "abe")
-                guard name == "print" else { return }
-                try? await Task.sleep(for: .seconds(1))
-                await flow.setHandle()
             case "scanned", "mycode":
                 coordinator.showsMyCode = true
                 guard name == "scanned" else { return }
@@ -318,6 +262,58 @@ public final class PassportHost {
             default: break
             }
         }
+    }
+
+    /// The sign-in scenes, the Passport's and the intro's: true when `name` is one.
+    private static func scriptSignIn(_ name: String, flow: PassportFlow, service: PassportFixtureService) async -> Bool {
+        switch name {
+        case "email", "email-typo", "email-code", "email-wrong":
+            flow.startEmail()
+            guard name != "email" else { return true }
+            flow.setEmailText(name == "email-typo" ? "ana@gmial.com" : "ana@example.com")
+            guard name != "email-typo" else { return true }
+            await flow.sendCode()
+            if name == "email-wrong" { flow.setCodeText("123450") }
+        case "offer-closed":
+            // The server's cap: the offer's failure line.
+            service.script.signUpsClosed = true
+            await flow.continueWithApple()
+        case "handle", "handle-taken", "print":
+            await flow.continueWithApple()
+            flow.setHandleText(name == "handle-taken" ? "ana" : "abe")
+            guard name == "print" else { return true }
+            try? await Task.sleep(for: .seconds(1))
+            await flow.setHandle()
+        case "offer":
+            return true
+        default:
+            return false
+        }
+        return true
+    }
+
+    /// `-PlainIntroPassport <scene>` (Debug builds): the intro's Messages step on a scripted
+    /// account, with no server and no system sheets: `offer`, `offer-closed`, `email`,
+    /// `email-typo`, `email-code`, `email-wrong`, `handle`, `handle-taken`, `print`.
+    static let introDebugArgument = "-PlainIntroPassport"
+
+    static var introDebugScenario: String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: introDebugArgument), index + 1 < arguments.count else { return nil }
+        return arguments[index + 1]
+    }
+
+    private func debugIntroFlow(_ scenario: String, music: @escaping () -> IntroMusicRun?) -> PassportFlow {
+        let service = PassportFixtureService()
+        // As a Release build shows it: no test sign-in.
+        service.allowsDevelopmentSignIn = false
+        let flow = PassportFlow(service: service, authorizer: PassportFixtureAuthorizer(), music: IntroPassportMusic(music))
+        Task {
+            // After the step's entrance, as a person's first tap would be.
+            try? await Task.sleep(for: .seconds(1))
+            _ = await Self.scriptSignIn(scenario, flow: flow, service: service)
+        }
+        return flow
     }
     #endif
 }

@@ -91,11 +91,9 @@ extension AppServices {
 }
 
 extension SceneDelegate {
-    /// Passport's entry for the intro's Messages step, onboarding's and the update intro's: the
-    /// system's sign-in sheet over the intro, then Passport's handle and print.
-    var passportSignIn: PassportSignIn? {
-        { request in
-            PassportHost.shared.signIn(request, messages: AppServices.shared.startMessages())
-        }
+    /// The Messages engine for the intro's Messages step, onboarding's and the update intro's,
+    /// which signs in and up in place on the step. Started when the step first comes.
+    var messagesEngine: IntroMessagesEngine {
+        { AppServices.shared.startMessages() }
     }
 }

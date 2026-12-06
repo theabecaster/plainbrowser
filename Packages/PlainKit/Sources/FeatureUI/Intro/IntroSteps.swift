@@ -54,11 +54,14 @@ struct StepView: View {
             content
                 .frame(maxWidth: IntroStyle.contentWidth, maxHeight: .infinity)
                 .padding(.horizontal, 24)
-            buttons
-                .frame(maxWidth: IntroStyle.contentWidth)
-                .padding(.horizontal, 24)
-                .padding(.top, 14)
-                .padding(.bottom, 12)
+            // The Messages step's sign-in is part of its page, which scrolls with the keyboard.
+            if step != .messages {
+                buttons
+                    .frame(maxWidth: IntroStyle.contentWidth)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 14)
+                    .padding(.bottom, 12)
+            }
         }
         .frame(maxHeight: capsHeight ? IntroLayout.regularMaxHeight : .infinity)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -139,7 +142,7 @@ struct StepView: View {
         case .icon: IconStep(model: model)
         case .blocking: BlockingStep(model: model)
         case .browseForMe: BrowseForMeStep(model: model)
-        case .messages: MessagesStep()
+        case .messages: MessagesPage(model: model)
         case .defaultBrowser: DefaultBrowserStep(icon: model.icon)
         }
     }
@@ -147,7 +150,7 @@ struct StepView: View {
     @ViewBuilder var buttons: some View {
         switch step {
         case .messages:
-            MessagesButtons(model: model)
+            MessagesForm(model: model, scroll: nil)
                 .entrance(4)
         case .defaultBrowser:
             VStack(spacing: 4) {

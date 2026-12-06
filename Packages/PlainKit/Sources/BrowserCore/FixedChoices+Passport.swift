@@ -42,6 +42,10 @@ extension FixedChoices {
     /// The new account's card stays on screen this long after its stamp lands, then the sheet
     /// goes on to Messages by itself: the moment is seen, and costs no tap.
     public static let passportPrintHold: TimeInterval = 0.9
+    /// The sign-in page scrolls the field that took the keyboard clear of it this long after the
+    /// focus moved: the keyboard's own rise (about 0.25 to 0.3 s) is over, so the room it left is
+    /// known and the scroll runs once, not against the rise.
+    public static let passportKeyboardSettle: TimeInterval = 0.3
 
     /// A handle's length (docs/messages-auth.md §6.4, rule 1).
     public static let handleLength = 3...20

@@ -211,3 +211,18 @@ can find you." when it is empty. Not taken: a "Used Messages before? Continue th
 line (more words for everyone; linking the two ways in is phase 2), keeping the code step across
 a relaunch (the draft lives while Plain runs; after a relaunch Send Code again is one tap),
 Update and support buttons on the stopped lines (outside this flow).
+
+## One page that reveals itself (2026-12-05, lane signup-reveal)
+
+The owner: "I like the whole sign up to be the same page." What the apps that do this well share
+(from using them: Apple's own Apple Account sign-in, Linear, Slack, Notion, Airbnb, Arc):
+
+1. One column that grows. Apple's sign-in shows one field with an arrow inside it; the next field
+   opens under it on the same page. Nothing slides sideways, nothing new pushes in.
+2. The main way stays where it was. Linear and Arc keep the big provider button on top while the
+   email form opens under it, so changing your mind is one tap, never a Back button.
+3. The secondary way is a quiet button that turns into its own field in place (Airbnb, Linear).
+4. A code step that is calm: the address stays on screen and is the way to change it (Slack,
+   Notion); Open Mail and Resend sit together, small, under the code.
+5. One short line under the field that failed; the field rings red. No dialogs.
+6. Motion is height and opacity, quick (about 0.35 s), with the keyboard arriving with the field.

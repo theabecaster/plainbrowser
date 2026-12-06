@@ -53,15 +53,27 @@ final class PassportCaptureTests: XCTestCase {
         }
     }
 
-    /// The intro's Messages step: Continue with Apple, Continue with Email, Not Now.
+    /// The intro's Messages step, the same sign-in page in place: the start, then each part it
+    /// opens into (`-PlainIntroPassport <scene>`, a scripted account).
     func testCapture4IntroMessages() throws {
-        let app = XCUIApplication.isolated()
-        app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages"]
-        app.launch()
-        _ = app.buttons["introMessagesApple"].waitForExistence(timeout: 20)
-        pause(2.5)
-        shot("intro-messages")
-        app.terminate()
+        let scenes = ["offer", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken", "print"]
+        for scene in scenes {
+            let app = XCUIApplication.isolated()
+            app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages", "-PlainIntroPassport", scene]
+            app.launch()
+            _ = app.buttons["introNotNow"].waitForExistence(timeout: 20)
+            if scene == "print" {
+                // Caught as its stamp lands, then on the card at rest.
+                pause(2.6)
+                shot("intro-messages-print")
+                pause(0.5)
+                shot("intro-messages-print-landed")
+            } else {
+                pause(scene == "offer" ? 2.5 : 3.5)
+                shot("intro-messages-\(scene)")
+            }
+            app.terminate()
+        }
     }
 
     private func shot(_ name: String) {

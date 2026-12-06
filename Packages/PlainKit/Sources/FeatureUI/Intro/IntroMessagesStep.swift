@@ -1,86 +1,128 @@
 #if os(iOS)
 import AuthenticationServices
 import DesignSystem
+import Messages
 import PerfSignposts
 import SwiftUI
 import UIKit
 
 // The intro's Messages step (docs/research/messages-placement.md §7): onboarding's, and the
-// first update intro's one slide (docs/research/messages-update-intro.md §2). The offer only:
-// sign-in, the handle and the print are Passport's (lane msg-passport), reached through
-// `PassportSignIn`, which the app wires up.
+// first update intro's one slide (docs/research/messages-update-intro.md §2). The step signs in
+// and up in place, on the same page, with Passport's one sign-in form (`PassportSignInForm`):
+// Continue with Apple, Continue with Email opening into the field, the code, the profile and the
+// print (docs/research/messages-signin-flow.md, "One page that reveals itself").
 
-/// The way into Passport the step's buttons take.
-public nonisolated enum PassportSignInMethod: String, Sendable {
-    case apple, email
-}
-
-/// How a trip into Passport from the step ended.
+/// How the sign-in on the step ended.
 public nonisolated enum PassportSignInOutcome: Sendable, Equatable {
-    /// Signed in or up, through the handle and the print where Passport shows them: the step is
-    /// done (onboarding goes on; an update intro ends with Done's resolve).
+    /// Signed in, or signed up through the profile and the print: the step is done (onboarding
+    /// goes on; an update intro ends with Done's resolve).
     case finished
-    /// Back to the offer (Apple's sheet cancelled, a failure), with the failure's line under the
-    /// buttons (messages-auth.md §10: "Couldn't sign in.", "You're offline." ...), or none.
-    case offer(line: String?)
-    /// The person left from inside Passport (Not Now on the handle): the step is left.
+    /// Not Now: the step is left.
     case notNow
-    /// The account is banned: moderation's notice was shown and closed. An update intro ends.
+    /// The account is banned. An update intro ends.
     case banned
 }
 
-/// One trip into Passport, from the step.
-@MainActor
-public struct PassportSignInRequest {
-    public let method: PassportSignInMethod
-    /// The intro's controller: the anchor for Apple's sheet and Passport's own screens. It lives
-    /// in the intro's window, which survives a fold.
-    public let presenter: UIViewController
-    /// The intro's music, for Passport's own cues (`.passportHandle`, `.passportPrint`,
-    /// `accent(.stamp)`, `setSheetUp`). Nil when none plays.
-    public let music: IntroMusicRun?
-    /// False once the step was left (Not Now, Skip, a link): late callbacks draw nothing. Work
-    /// in flight is kept (a session a late sign-in made is stored; the chip resumes it).
-    public let isCurrent: () -> Bool
-    /// Call once, when the trip ends. Ignored once `isCurrent` is false.
-    public let complete: (PassportSignInOutcome) -> Void
-}
+/// The Messages engine for the step's sign-in: the app's, started on first use. Set by the app on
+/// the intro (`IntroViewController.messagesEngine`).
+public typealias IntroMessagesEngine = @MainActor () -> MessagesService
 
-/// Passport's entry point, set by the app on the intro (`IntroViewController.passportSignIn`).
-public typealias PassportSignIn = @MainActor (PassportSignInRequest) -> Void
-
-/// What the step says when no entry was wired (a build without Passport).
+/// What the step says when no engine was wired (a build without Messages).
 let messagesUnreachableLine = "Messages can't be reached right now."
 
-/// The phone's step: the headline, the line and the conversation; the buttons are the step
-/// view's, pinned at the foot. When it does not fit, the picture goes first, then it scrolls.
-struct MessagesStep: View {
+/// The phone's step: the headline, its line and the conversation, then the sign-in at the foot,
+/// on one page that scrolls. When a field opens and the keyboard rises, the conversation steps
+/// aside and the page keeps the open field above the keyboard.
+struct MessagesPage: View {
+    @Bindable var model: IntroModel
+    @State private var formHeight: CGFloat = 0
+    @State private var headingHeight: CGFloat = 0
+    @State private var pictureHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            column(picture: true)
-            column(picture: false)
-            ScrollView {
-                column(picture: false).padding(.vertical, 8)
+        GeometryReader { proxy in
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: 24)
+                        MessagesHeading()
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headingHeight = $0 }
+                            .background(alignment: .top) {
+                                // The conversation's height, measured whether or not it shows.
+                                MessagesConversation()
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .hidden()
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pictureHeight = $0 }
+                            }
+                        if showsPicture(in: proxy.size.height) {
+                            MessagesConversation()
+                                .padding(.top, 24)
+                                .entrance(3)
+                                .transition(.opacity)
+                        }
+                        Spacer(minLength: 12)
+                        MessagesForm(model: model, scroll: scroll)
+                            .padding(.top, 14)
+                            .padding(.bottom, 12)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
+                            .entrance(4)
+                    }
+                    .frame(minHeight: proxy.size.height)
+                    .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: model.messagesEngaged)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.interactively)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            // Only at the largest text sizes: the bar shows the words go on under the buttons.
-            .scrollIndicatorsFlash(onAppear: true)
         }
     }
 
-    /// A fixed gap under the window, the room left over below: the words and the picture stay
-    /// put when a failure's line appears over the buttons.
-    private func column(picture: Bool) -> some View {
-        VStack(spacing: 0) {
-            Color.clear.frame(height: 24)
-            MessagesHeading()
-            if picture {
-                MessagesConversation()
-                    .padding(.top, 24)
-                    .entrance(3)
+    /// The conversation shows at the start, when the headline, it and the form all fit.
+    private func showsPicture(in height: CGFloat) -> Bool {
+        guard !model.messagesEngaged, model.messagesFlow?.stage != .print else { return false }
+        return height >= 24 + headingHeight + 24 + pictureHeight + 12 + formHeight
+    }
+}
+
+/// The step's sign-in: Passport's form with the intro's Not Now, or with no engine, the line
+/// that says so over Not Now.
+struct MessagesForm: View {
+    @Bindable var model: IntroModel
+    var scroll: ScrollViewProxy?
+
+    var body: some View {
+        if let flow = model.messagesFlow {
+            let generation = model.slideGeneration
+            PassportSignInForm(
+                flow: flow,
+                place: .intro(
+                    notNow: { model.messagesNotNow() },
+                    finished: { model.passportEnded(.finished, generation: generation) }
+                ),
+                scroll: scroll
+            )
+            .onChange(of: flow.stage, initial: true) { _, stage in
+                // A banned account ends the step (and an update intro) at once.
+                if case .stopped = stage, flow.isBanned { model.passportEnded(.banned, generation: generation) }
             }
-            Spacer(minLength: 12)
-            Spacer(minLength: 0)
+        } else {
+            VStack(spacing: Spacing.m) {
+                if let line = model.messagesLine {
+                    Text(line)
+                        .font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("introMessagesLine")
+                }
+                Button { model.messagesNotNow() } label: {
+                    Text("Not Now")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(IntroStyle.text.opacity(0.7))
+                        .frame(maxWidth: .infinity, minHeight: MessagesButtons.height)
+                        .contentShape(.rect)
+                }
+                .accessibilityIdentifier("introNotNow")
+            }
         }
     }
 }
@@ -137,54 +179,10 @@ struct MessagesConversation: View {
     }
 }
 
-/// Continue with Apple, Continue with Email and Not Now, full width and the same height; the
-/// failure's line above them. Email is an equal choice, not a fallback.
-/// While a trip into Passport is out, its button shows it is busy and neither starts another;
-/// Not Now always works.
-struct MessagesButtons: View {
-    @Bindable var model: IntroModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The buttons' height: the intro's large button's. Not Now grows past it with the text size.
+/// The sign-in's buttons' height: the intro's large button's, shared by Apple's button, Continue
+/// with Email and Not Now on every place the sign-in shows.
+enum MessagesButtons {
     static let height: CGFloat = 52
-    private var buttonHeight: CGFloat { Self.height }
-
-    var body: some View {
-        VStack(spacing: 8) {
-            if let line = model.messagesLine {
-                Text(line)
-                    .font(.subheadline.weight(.semibold))
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .transition(.opacity)
-                    .padding(.bottom, 4)
-                    .accessibilityIdentifier("introMessagesLine")
-            }
-            // Apple's own control (black on light, white on dark), as its guidelines ask.
-            AppleContinueButton(busy: model.messagesPending == .apple) { model.startPassport(.apple) }
-                .frame(maxWidth: .infinity, minHeight: buttonHeight, maxHeight: buttonHeight)
-            // The quieter second way in (owner, 2026-12-05): no Apple ID needed.
-            Button { model.startPassport(.email) } label: {
-                Label("Continue with Email", systemImage: "envelope")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(IntroStyle.action)
-                    .opacity(model.messagesPending == .email ? 0.4 : 1)
-                    .frame(maxWidth: .infinity, minHeight: buttonHeight)
-                    .contentShape(.rect)
-            }
-            .accessibilityIdentifier("introMessagesEmail")
-            // The intro's quiet Not Now, as wide and tall as the buttons above it.
-            Button { model.messagesNotNow() } label: {
-                Text("Not Now")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(IntroStyle.text.opacity(0.7))
-                    .frame(maxWidth: .infinity, minHeight: buttonHeight)
-                    .contentShape(.rect)
-            }
-            .accessibilityIdentifier("introNotNow")
-        }
-        .animation(reduceMotion ? IntroMotion.crossfade : Motion.quick, value: model.messagesLine)
-        .animation(reduceMotion ? IntroMotion.crossfade : Motion.quick, value: model.messagesPending)
-    }
 }
 #endif
 

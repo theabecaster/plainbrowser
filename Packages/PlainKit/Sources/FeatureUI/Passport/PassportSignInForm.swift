@@ -1,0 +1,529 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import Messages
+import PerfSignposts
+import SwiftUI
+
+// The one sign-in page (docs/research/messages-signin-flow.md, "One page that reveals itself"):
+// Continue with Apple on top, a quieter Continue with Email under it that opens into the email
+// field in place, the code under the address, then the profile. The Passport's sheet and the
+// intro's Message step show this same view, so they never drift apart.
+
+/// Where the form is: the Passport's sheet, or the intro's Messages step. Only the names the UI
+/// tests find, the offer's own line and the intro's Not Now differ; the look and words are one.
+enum PassportFormPlace {
+    case sheet
+    /// - Parameters:
+    ///   - notNow: the step's Not Now, under the form.
+    ///   - finished: Continue, when the step finds an account already signed in.
+    case intro(notNow: () -> Void, finished: () -> Void)
+
+    var isIntro: Bool {
+        if case .intro = self { true } else { false }
+    }
+
+    var appleID: String { isIntro ? "introMessagesApple" : "passportContinueWithApple" }
+    var emailID: String { isIntro ? "introMessagesEmail" : "passportContinueWithEmail" }
+    var lineID: String { isIntro ? "introMessagesLine" : "passportOfferLine" }
+}
+
+/// The fields of the form, for the keyboard's focus.
+enum PassportFormField: Hashable {
+    case email, code, name, handle
+}
+
+/// The parts the scroll view keeps above the keyboard: the active field with its line and the
+/// controls under it.
+private enum PassportFormAnchor: Hashable {
+    case email, code, profile
+}
+
+struct PassportSignInForm: View {
+    @Bindable var flow: PassportFlow
+    var place: PassportFormPlace
+    /// The scroll view the form is in: the active part is scrolled clear of the keyboard.
+    var scroll: ScrollViewProxy?
+
+    @FocusState private var focus: PassportFormField?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var width: CGFloat = 0
+
+    private var phase: PassportFlow.FormPhase { flow.formPhase }
+    private var reveal: Animation { reduceMotion ? IntroMotion.crossfade : Motion.reveal }
+    /// A part arriving opens its room and fades in a little below its place; leaving, it fades.
+    /// Under Reduce Motion only the fade.
+    private var arrival: AnyTransition {
+        reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: -6)), removal: .opacity)
+    }
+
+    var body: some View {
+        VStack(spacing: Spacing.m) {
+            switch flow.stage {
+            case .handle:
+                profile.transition(arrival)
+            case .print:
+                if place.isIntro {
+                    // The intro's print is here, where the fields were; the sheet's is its card.
+                    PassportSignUpCard(flow: flow, width: min(width, 320))
+                        .padding(.vertical, Spacing.m)
+                        .transition(arrival)
+                }
+            case .home:
+                if case .intro(_, let finished) = place {
+                    Button(action: finished) { PassportButtonLabel(title: "Continue") }
+                        .passportMainButton()
+                        .accessibilityIdentifier("introMessagesContinue")
+                }
+            case .stopped(let line):
+                Text(line)
+                    .font(.body)
+                    .foregroundStyle(Style.ink)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(place.lineID)
+            case .loading, .offer, .email:
+                start
+            }
+            if case .intro(let notNow, _) = place, flow.stage != .print {
+                Button(action: notNow) {
+                    Text("Not Now")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Style.ink.opacity(0.7))
+                        .frame(maxWidth: .infinity, minHeight: MessagesButtons.height)
+                        .contentShape(.rect)
+                }
+                .accessibilityIdentifier("introNotNow")
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .animation(reveal, value: phase)
+        .animation(reveal, value: flow.stage == .print)
+        .onChange(of: phase, initial: true) { _, phase in focusFor(phase) }
+        .onChange(of: focus) { _, field in fieldFocused(field) }
+        .onChange(of: flow.emailStep) { _, step in
+            if step == .code, let sentTo = flow.sentTo {
+                UIAccessibility.post(notification: .announcement, argument: "Code sent to \(sentTo)")
+            }
+        }
+        .onChange(of: flow.failure) { _, failure in
+            // Every failure is spoken: a VoiceOver user hears what happened and what to do.
+            if let line = failure?.line { UIAccessibility.post(notification: .announcement, argument: line) }
+        }
+        .onChange(of: flow.busy) { _, busy in
+            if busy == .code { UIAccessibility.post(notification: .announcement, argument: "Checking code") }
+            if busy == .email { UIAccessibility.post(notification: .announcement, argument: "Sending code") }
+        }
+    }
+
+    // MARK: Start, email and code
+
+    /// Apple's button, the email button that opens into the field, the code under it, and one
+    /// line under the part that is open.
+    private var start: some View {
+        VStack(spacing: Spacing.m) {
+            // Apple's own button, the main action; it signs in and signs up alike. It stays while
+            // the email opens, so changing one's mind is one tap (HIG: never less prominent).
+            AppleContinueButton(busy: flow.busy == .apple, identifier: place.appleID) {
+                if place.isIntro { Signposts.signposter.emitEvent(Signposts.introMessagesAction, "apple") }
+                Task { await flow.continueWithApple() }
+            }
+            .frame(maxWidth: .infinity, minHeight: MessagesButtons.height, maxHeight: MessagesButtons.height)
+            VStack(spacing: Spacing.s) {
+                emailField
+                if phase == .email, let suggestion = flow.emailSuggestion {
+                    Button { flow.takeEmailSuggestion() } label: {
+                        Text("Did you mean **\(suggestion)**?")
+                            .font(.subheadline)
+                            .multilineTextAlignment(.center)
+                    }
+                    .foregroundStyle(Style.accent)
+                    .frame(minHeight: Metrics.tapTarget)
+                    .accessibilityIdentifier("passportEmailSuggestion")
+                    .transition(arrival)
+                }
+                if phase == .code {
+                    code.transition(arrival)
+                }
+                PassportLine(text: line, isProblem: flow.failure != nil)
+                    .accessibilityIdentifier(lineID)
+                    .id(PassportFormAnchor.email)
+                if phase == .code { CodeHelp(flow: flow).id(PassportFormAnchor.code).transition(arrival) }
+            }
+            developmentButtons
+        }
+    }
+
+    private var lineID: String {
+        switch phase {
+        case .email: "passportEmailLine"
+        case .code: "passportCodeLine"
+        default: place.lineID
+        }
+    }
+
+    /// The line under the open part: what went wrong, or what happens next.
+    private var line: String? {
+        if let line = flow.failure?.line { return line }
+        switch phase {
+        case .email: return "We'll email you a 6-digit code."
+        case .code: return flow.codeResent ? "New code sent. Use the newest email." : "Enter the code we emailed you."
+        default:
+            // The sheet says what Messages is; the intro's headline already does, so there it
+            // speaks only after a session ended.
+            if place.isIntro, flow.offerLine == "Message friends who use Plain." { return nil }
+            return flow.offerLine
+        }
+    }
+
+    /// Continue with Email, which opens into the email field where it stands: one shape that
+    /// grows from the button's capsule into the field's rounded card, the label giving way to the
+    /// field. With the code out, the address stays here, and a tap on it changes it.
+    private var emailField: some View {
+        let open = phase == .email || phase == .code
+        let shape = RoundedRectangle(cornerRadius: open ? 14 : MessagesButtons.height / 2, style: .continuous)
+        let ring: Color = if !open {
+            Style.ink.opacity(0.18)
+        } else if flow.failure == .emailInvalid {
+            Style.destructive
+        } else {
+            Style.hairline
+        }
+        return ZStack {
+            if open {
+                HStack(spacing: Spacing.s) {
+                    TextField("Email", text: Binding(get: { flow.emailText }, set: { flow.setEmailText($0) }))
+                        .textContentType(.emailAddress)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.send)
+                        .font(.body)
+                        .foregroundStyle(phase == .code ? Style.inkSecondary : Style.ink)
+                        .focused($focus, equals: .email)
+                        .onSubmit { Task { await flow.sendCode() } }
+                        .accessibilityIdentifier("passportEmailField")
+                    emailTrailing
+                }
+                .padding(.leading, Spacing.l)
+                .padding(.trailing, Spacing.s)
+                .transition(.opacity)
+            } else {
+                Button {
+                    if place.isIntro { Signposts.signposter.emitEvent(Signposts.introMessagesAction, "email") }
+                    Signposts.signposter.emitEvent(Signposts.passportReveal, "email")
+                    flow.startEmail()
+                } label: {
+                    Label("Continue with Email", systemImage: "envelope")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Style.accent)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(.rect)
+                }
+                .accessibilityIdentifier(place.emailID)
+                .transition(.opacity)
+            }
+        }
+        .frame(minHeight: open ? 56 : MessagesButtons.height)
+        .background { if open { shape.fill(Style.card) } }
+        .overlay { shape.strokeBorder(ring, lineWidth: open && flow.failure == .emailInvalid ? 1.5 : 1) }
+        .disabled(flow.busy != nil && flow.busy != .email)
+    }
+
+    /// At the field's end: the arrow that sends the code (a spinner while it goes), or with the
+    /// code out, Change.
+    @ViewBuilder private var emailTrailing: some View {
+        if phase == .code {
+            Button("Change") { changeEmail() }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Style.accent)
+                .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+                .accessibilityIdentifier("passportChangeEmail")
+                .transition(.opacity)
+        } else if flow.busy == .email {
+            ProgressView()
+                .controlSize(.regular)
+                .frame(width: Metrics.tapTarget, height: Metrics.tapTarget)
+                .accessibilityLabel("Sending code")
+                .transition(.opacity)
+        } else {
+            Button { Task { await flow.sendCode() } } label: {
+                Image(systemName: "arrow.right.circle.fill")
+                    .font(.system(size: 30))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(flow.canSendCode ? Style.accent : Style.inkSecondary.opacity(0.5))
+                    .frame(width: Metrics.tapTarget, height: Metrics.tapTarget)
+                    .contentShape(.rect)
+            }
+            .disabled(!flow.canSendCode)
+            .accessibilityLabel("Send Code")
+            .accessibilityIdentifier("passportSendCode")
+            .transition(.opacity)
+        }
+    }
+
+    private func changeEmail() {
+        Signposts.signposter.emitEvent(Signposts.passportReveal, "change")
+        flow.changeEmail()
+    }
+
+    /// The code: six digits, the number pad, and the code from Mail above the keyboard. The
+    /// sixth digit sends it.
+    private var code: some View {
+        HStack {
+            TextField("Code", text: Binding(get: { flow.codeText }, set: { flow.setCodeText($0) }), prompt: Text("6-digit code").font(.title3))
+                .textContentType(.oneTimeCode)
+                .keyboardType(.numberPad)
+                .font(.system(.title2, design: .monospaced).weight(.semibold))
+                .multilineTextAlignment(.center)
+                .focused($focus, equals: .code)
+                .accessibilityLabel("Code, 6 digits")
+                .accessibilityIdentifier("passportCodeField")
+            if flow.busy == .code { ProgressView().controlSize(.small).accessibilityLabel("Checking code") }
+        }
+        .passportField(ring: flow.failure == .codeWrong || flow.failure == .codeExpired ? .problem : .rest)
+    }
+
+    @ViewBuilder private var developmentButtons: some View {
+        if flow.canUseDevelopmentSignIn {
+            switch phase {
+            case .start:
+                Button("Test Sign-In") { Task { await flow.signInForDevelopment() } }
+                    .font(.footnote)
+                    .foregroundStyle(Style.inkSecondary)
+                    .frame(minHeight: Metrics.tapTarget)
+                    .accessibilityIdentifier("passportTestSignIn")
+            case .code:
+                Button("Fill Test Code") { Task { await flow.fillDevelopmentCode() } }
+                    .font(.footnote)
+                    .foregroundStyle(Style.inkSecondary)
+                    .frame(minHeight: Metrics.tapTarget)
+                    .accessibilityIdentifier("passportFillTestCode")
+            default:
+                EmptyView()
+            }
+        }
+    }
+
+    // MARK: Profile
+
+    /// The name (prefilled from Apple when it sent one, focused when empty) and the username
+    /// (suggested from the name, checked as it is typed), then Continue.
+    private var profile: some View {
+        VStack(spacing: Spacing.m) {
+            TextField("Name (optional)", text: Binding(get: { flow.nameText }, set: { flow.setNameText($0) }))
+                .textContentType(.name)
+                .textInputAutocapitalization(.words)
+                .submitLabel(.next)
+                .font(.body)
+                .focused($focus, equals: .name)
+                .onSubmit { focus = .handle }
+                .accessibilityLabel("Name, optional")
+                .accessibilityIdentifier("passportNameField")
+                .passportField(ring: .rest)
+            HStack(spacing: 2) {
+                Text("@").foregroundStyle(Style.inkSecondary).accessibilityHidden(true)
+                TextField("username", text: Binding(get: { flow.handleText }, set: { flow.setHandleText($0) }))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.asciiCapable)
+                    // No `.username` content type: it raises the Passwords bar, which has nothing
+                    // for a username that does not exist yet.
+                    .submitLabel(.continue)
+                    .focused($focus, equals: .handle)
+                    .onSubmit { Task { await flow.setHandle() } }
+                    .accessibilityLabel("Username")
+                    .accessibilityIdentifier("passportHandleField")
+                HandleMark(status: flow.handleStatus)
+            }
+            .font(.system(.title3, design: .serif).weight(.semibold))
+            .passportField(ring: handleRing)
+            PassportLine(
+                text: flow.handleStatus.line ?? flow.failure?.line
+                    ?? (flow.handleText.isEmpty ? "Choose a username so friends can find you." : "People you message see your name and username."),
+                isProblem: flow.handleStatus.isUnavailable || flow.failure != nil
+            )
+            .accessibilityIdentifier("passportHandleLine")
+            if case .failed = flow.handleStatus {
+                Button("Try Again") { flow.retryHandleCheck() }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Style.accent)
+                    .frame(minHeight: Metrics.tapTarget)
+                    .accessibilityIdentifier("passportHandleRetry")
+            }
+            Button { Task { await flow.setHandle() } } label: {
+                PassportButtonLabel(title: "Continue", isBusy: flow.busy == .handle)
+            }
+            .passportMainButton()
+            .disabled(!flow.canSetHandle)
+            .accessibilityLabel(flow.busy == .handle ? "Saving" : "Continue")
+            .accessibilityIdentifier("passportHandleContinue")
+        }
+        .id(PassportFormAnchor.profile)
+    }
+
+    private var handleRing: PassportFieldRing {
+        if flow.handleStatus.isUnavailable { return .problem }
+        return flow.handleStatus == .available ? .good : .rest
+    }
+
+    // MARK: Focus
+
+    /// Each part that opens takes the keyboard: the email, the code, the empty name (else the
+    /// username). The field is in the hierarchy a moment after its phase, so focus follows then.
+    private func focusFor(_ phase: PassportFlow.FormPhase) {
+        let field: PassportFormField? = switch phase {
+        case .email: .email
+        case .code: .code
+        case .profile: flow.nameText.isEmpty ? .name : .handle
+        case .start, .other: nil
+        }
+        if phase == .code {
+            Signposts.signposter.emitEvent(Signposts.passportReveal, "code")
+        } else if phase == .profile {
+            Signposts.signposter.emitEvent(Signposts.passportReveal, "profile")
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            guard flow.formPhase == phase else { return }
+            focus = field
+        }
+    }
+
+    /// A tap on the address while the code is out changes it; any field that takes the keyboard
+    /// is scrolled clear of it, with what follows it.
+    private func fieldFocused(_ field: PassportFormField?) {
+        if field == .email, flow.emailStep == .code, flow.stage == .email { changeEmail() }
+        guard let field, let scroll else { return }
+        let anchor: PassportFormAnchor = switch field {
+        case .email: .email
+        case .code: .code
+        case .name, .handle: .profile
+        }
+        Task { @MainActor in
+            // After the keyboard's own rise, so the room it leaves is known.
+            try? await Task.sleep(for: .seconds(FixedChoices.passportKeyboardSettle))
+            withAnimation(reveal) { scroll.scrollTo(anchor, anchor: .bottom) }
+        }
+    }
+}
+
+/// Under the code: Open Mail and Resend Code side by side (stacked when they don't fit), and
+/// after the resend wait, where to look for a code that did not come.
+private struct CodeHelp: View {
+    var flow: PassportFlow
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let left = max(0, Int(ceil((flow.resendAt ?? .distantPast).timeIntervalSince(context.date))))
+            VStack(spacing: 0) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Spacing.xl) {
+                        OpenMailButton()
+                        resend(left)
+                    }
+                    VStack(spacing: 0) {
+                        OpenMailButton()
+                        resend(left)
+                    }
+                }
+                if left == 0, flow.failure == nil, !flow.codeResent {
+                    Text("No email? Check your spam folder.")
+                        .font(.footnote)
+                        .foregroundStyle(Style.inkSecondary)
+                        .multilineTextAlignment(.center)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("passportCodeSpam")
+                }
+            }
+            .animation(Motion.quick, value: left == 0)
+        }
+    }
+
+    private func resend(_ left: Int) -> some View {
+        Button {
+            Task { await flow.resendCode() }
+        } label: {
+            Text(left > 0 ? "Resend in 0:\(String(format: "%02d", left))" : "Resend Code")
+                .monospacedDigit()
+                .contentTransition(.numericText(countsDown: true))
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(left > 0 ? Style.inkSecondary : Style.accent)
+        .frame(minHeight: Metrics.tapTarget)
+        .disabled(left > 0 || flow.busy != nil)
+        .accessibilityLabel(left > 0 ? "Resend Code in \(left) seconds" : "Resend Code")
+        .accessibilityIdentifier("passportResendCode")
+    }
+}
+
+/// Open Mail: the mail apps on this phone (Mail, Gmail, Outlook and others whose schemes Plain may
+/// ask about). One app opens at once; several are offered; none hides the button.
+private struct OpenMailButton: View {
+    @State private var apps: [EmailRules.MailApp] = []
+    @State private var choosing = false
+
+    var body: some View {
+        Group {
+            if !apps.isEmpty {
+                Button {
+                    if apps.count == 1 { open(apps[0]) } else { choosing = true }
+                } label: {
+                    // One app is named ("Open Gmail"); several are a choice.
+                    Label(apps.count == 1 ? "Open \(apps[0].name)" : "Open Email App", systemImage: "envelope.open")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Style.accent)
+                        .frame(minHeight: Metrics.tapTarget)
+                        .contentShape(.rect)
+                }
+                .accessibilityIdentifier("passportOpenMail")
+                .confirmationDialog("Open Email App", isPresented: $choosing, titleVisibility: .hidden) {
+                    ForEach(apps) { app in Button(app.name) { open(app) } }
+                }
+            }
+        }
+        .onAppear {
+            apps = EmailRules.mailApps.filter { UIApplication.shared.canOpenURL($0.url) }
+        }
+    }
+
+    private func open(_ app: EmailRules.MailApp) {
+        Signposts.signposter.emitEvent(Signposts.passportOpenMail)
+        UIApplication.shared.open(app.url) { opened in
+            if !opened {
+                UIAccessibility.post(notification: .announcement, argument: "Couldn't open \(app.name). Open your email app to get the code.")
+            }
+        }
+    }
+}
+
+/// The handle's state at the field's trailing end: checking, available, or unavailable.
+private struct HandleMark: View {
+    var status: PassportFlow.HandleStatus
+
+    var body: some View {
+        ZStack {
+            switch status {
+            case .checking:
+                ProgressView().controlSize(.small).transition(.opacity)
+            case .available:
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Style.accent)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    .accessibilityLabel("Available")
+            case .problem(let problem) where problem != .tooShort:
+                Image(systemName: "xmark.circle.fill").foregroundStyle(Style.destructive)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    .accessibilityLabel("Unavailable")
+            case .failed:
+                Image(systemName: "arrow.clockwise").foregroundStyle(Style.inkSecondary).transition(.opacity)
+                    .accessibilityLabel("Try Again")
+            default:
+                EmptyView()
+            }
+        }
+        .font(.title3)
+        .frame(width: 28, height: 28)
+        .animation(Motion.quick, value: status)
+    }
+}
+#endif

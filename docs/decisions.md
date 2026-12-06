@@ -8756,3 +8756,38 @@ screens" (2026-12-03); the phone layout is untouched.
   look on every screen), a cap on the gap between the words and the buttons (the words stay level
   with the picture), and buttons pinned to the bottom of an iPad Pro outside the capped spread
   (one composition wins over the last 130 pt of reach on a 13-inch screen held at rest).
+
+## Sign-in on one page that reveals itself, everywhere (2026-12-05, signup-reveal lane)
+
+The owner: "I like the whole sign up to be the same page. We don't need to go to different
+slides for it." Research and words in docs/research/messages-signin-flow.md, "One page that
+reveals itself".
+
+- **One view, every place.** `PassportSignInForm` is the sign-in on the Passport's sheet (every
+  way into it: the Messages chip and menu, a shared post or profile link, a scanned code, Sign In
+  to Comment, "Sign in again" after a session ended) and on the intro's Messages step (onboarding
+  and the update intro). The intro no longer hands off to a Passport sheet for the email, the
+  profile or the print: it owns a `PassportFlow` for the step (`PassportHost.introFlow`), made
+  when the step comes and let go when it leaves; a code that is out waits for the next Passport
+  this launch, as before.
+- **Apple stays on top** through the email and code parts (HIG: never less prominent than another
+  way in; changing one's mind is one tap). It goes once the account is in.
+- **Continue with Email is the field's own shape.** A bordered capsule the height of Apple's
+  button that grows into the field's rounded card where it stands; the arrow inside the field
+  sends the code (no separate Send Code button). With the code out the address stays, greyed,
+  with Change; a tap on it opens it again.
+- **The code part is small.** The code field, then Open Mail and Resend Code side by side; the
+  spam hint only once Resend is on. "Enter the code we emailed you." replaces "Check Your Email"
+  and its three lines.
+- **The profile opens in place of the buttons** with one Continue (was Start Messaging). On the
+  sheet the heading becomes "Your Profile"; the card shows the username as it is typed where it
+  fits over the keyboard. On the intro the print plays where the fields were, then the step goes
+  on by itself.
+- **Room for the keyboard.** The step and the sheet are one scrolling page whose content is at
+  least as tall as the room, the form at its foot; the open field is scrolled clear of the
+  keyboard after it rises (`passportKeyboardSettle`, 0.3 s). The intro's conversation picture
+  steps aside while a field is open. On the regular intro layouts the spread may shrink for the
+  keyboard on this step only.
+- **Kept:** Apple's name memory and the fresh-install sign-out (lead, `messages`), the server and
+  its routes, `PassportFlow` as the one source of truth (it gained `formPhase` and `isBanned`
+  only), every scripted scene; the intro's gained `-PlainIntroPassport <scene>` for captures.

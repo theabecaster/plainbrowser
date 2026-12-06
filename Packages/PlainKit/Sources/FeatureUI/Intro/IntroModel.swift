@@ -80,18 +80,17 @@ final class IntroModel {
 
     // MARK: Messages (IntroMessagesStep)
 
-    /// The trip into Passport that is out, by the button that started it.
-    private(set) var messagesPending: PassportSignInMethod?
-    /// The last trip's failure, under the buttons.
+    /// The step's sign-in (Passport's flow, in place on the step), made by the view controller
+    /// when the step comes and dropped when it goes.
+    var messagesFlow: PassportFlow?
+    /// What the step says when it has no sign-in (no engine wired).
     private(set) var messagesLine: String?
     /// Bumped whenever a step is left and at the end: a callback from a step that was left draws
     /// nothing and cannot advance (update-intro.md §3.4, "Slide generation").
     private(set) var slideGeneration = 0
-    /// A button asked for Passport; the view controller makes the trip (it holds the entry, the
-    /// anchor and the music) and reports back through `passportEnded`.
-    @ObservationIgnored var onPassport: ((PassportSignInMethod, Int) -> Void)?
-    /// Back to the offer from Passport: the music returns to the step's own cue.
-    @ObservationIgnored var onOfferAgain: (() -> Void)?
+
+    /// A field of the sign-in is open (the keyboard is up): the step makes room for it.
+    var messagesEngaged: Bool { messagesFlow?.formPhase.isEngaged ?? false }
 
     init(defaultBrowserStep: Bool, iconStep: Bool, icon: AppIconChoice, messagesStep: Bool = IntroModel.offersMessagesStep()) {
         flavor = .firstRun
@@ -204,26 +203,17 @@ final class IntroModel {
 
     // MARK: Messages
 
-    /// Continue with Apple: one trip at a time.
-    func startPassport(_ method: PassportSignInMethod) {
-        guard step == .messages, messagesPending == nil, !didFinish else { return }
-        Signposts.signposter.emitEvent(Signposts.introMessagesAction, "\(method.rawValue, privacy: .public)")
-        messagesPending = method
-        messagesLine = nil
-        onPassport?(method, slideGeneration)
+    /// The step has no sign-in to show: it says so over Not Now.
+    func messagesUnreachable() {
+        messagesLine = messagesUnreachableLine
     }
 
-    /// The trip ended. A step that was left in the meantime takes nothing from it.
+    /// The sign-in on the step ended. A step that was left in the meantime takes nothing from it.
     func passportEnded(_ outcome: PassportSignInOutcome, generation: Int) {
         guard generation == slideGeneration, step == .messages, !didFinish else { return }
-        messagesPending = nil
         switch outcome {
         case .finished:
             next()
-        case .offer(let line):
-            messagesLine = line
-            if line != nil { Haptic.nothingThere.play() }
-            onOfferAgain?()
         case .notNow:
             messagesNotNow()
         case .banned:
@@ -236,7 +226,6 @@ final class IntroModel {
     func cut() {
         didFinish = true
         slideGeneration += 1
-        messagesPending = nil
     }
 
     /// Not Now: on to the next step, or the end on the last one (no completion).
@@ -270,7 +259,6 @@ final class IntroModel {
         didFinish = true
         exitReason = reason ?? (completed ? .done : .notNow)
         slideGeneration += 1
-        messagesPending = nil
         if completed { Haptic.success.play() }
         go(to: nil)
         onFinish?(completed)
@@ -279,7 +267,6 @@ final class IntroModel {
     private func go(to next: Step?) {
         if next != step {
             slideGeneration += 1
-            messagesPending = nil
             messagesLine = nil
         }
         withAnimation(Motion.prefersCrossfade ? IntroMotion.crossfade : IntroMotion.exit) { step = next }

@@ -22,9 +22,9 @@ public final class IntroViewController: UIViewController {
     /// An update intro's end: once, after the step lifted away, with how it was left. The app
     /// closes the attempt with it (`UpdateIntroAttempt.close`), which dissolves the window.
     public var onUpdateExit: ((UpdateIntroCloseReason) -> Void)?
-    /// The Messages step's way into Passport (the app wires it). Nil: the step says Messages
-    /// can't be reached.
-    public var passportSignIn: PassportSignIn?
+    /// The Messages engine the Messages step signs in with (the app wires it). Nil: the step
+    /// says Messages can't be reached.
+    public var messagesEngine: IntroMessagesEngine?
 
     private let model: IntroModel
     private let dawn = DawnView()
@@ -118,11 +118,6 @@ public final class IntroViewController: UIViewController {
         mark.apply(SplashTheme.theme(for: model.icon))
         view.addSubview(mark)
 
-        model.onPassport = { [weak self] method, generation in self?.enterPassport(method, generation: generation) }
-        model.onOfferAgain = { [weak self] in
-            guard let self, let step = model.step else { return }
-            music?.move(to: cue(for: step))
-        }
         if isUpdate {
             model.onStepChange = { [weak self] step in self?.stepChanged(to: step) }
             model.onFinish = { [weak self] completed in self?.finished(completed: completed) }
@@ -424,6 +419,7 @@ public final class IntroViewController: UIViewController {
         // On the Browse for Me step the answer is read again (the model may have finished
         // downloading meanwhile); elsewhere no checks run.
         if step == .browseForMe { checkAI() } else { aiCheck?.cancel() }
+        messagesSignIn(on: step)
     }
 
     /// The signature moment: the dawn opens out of the mark, growing from the ring's own window into
@@ -594,19 +590,25 @@ public final class IntroViewController: UIViewController {
 
     // MARK: Messages
 
-    /// A trip into Passport from the Messages step. Its callbacks carry the step's generation:
-    /// once the step is left they draw nothing.
-    private func enterPassport(_ method: PassportSignInMethod, generation: Int) {
-        guard let passportSignIn else {
-            model.passportEnded(.offer(line: messagesUnreachableLine), generation: generation)
-            return
+    /// The Messages step's sign-in: Passport's flow, made as the step comes (the engine reads its
+    /// session off the main thread) and let go as it leaves. A sign-in still out when the step
+    /// is left keeps the session it makes; nothing of it draws here again.
+    private func messagesSignIn(on step: IntroModel.Step?) {
+        if step == .messages {
+            guard model.messagesFlow == nil else { return }
+            guard let messagesEngine else { return model.messagesUnreachable() }
+            let generation = model.slideGeneration
+            let flow = PassportHost.shared.introFlow(messages: messagesEngine(), presenter: self) { [weak self] in self?.music }
+            let ended: () -> Void = { [weak self] in self?.model.passportEnded(.finished, generation: generation) }
+            flow.onSignedIn = ended
+            flow.onSignedUp = ended
+            model.messagesFlow = flow
+        } else if let flow = model.messagesFlow {
+            model.messagesFlow = nil
+            flow.onSignedIn = nil
+            flow.onSignedUp = nil
+            PassportHost.shared.introLeft(flow)
         }
-        let request = PassportSignInRequest(
-            method: method, presenter: self, music: music,
-            isCurrent: { [weak self] in self?.model.slideGeneration == generation },
-            complete: { [weak self] outcome in self?.model.passportEnded(outcome, generation: generation) }
-        )
-        passportSignIn(request)
     }
 
     /// Fades the intro away over the browser (whose keyboard is rising), then calls `completion`.

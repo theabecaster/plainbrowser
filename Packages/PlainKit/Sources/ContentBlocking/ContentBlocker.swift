@@ -189,8 +189,9 @@ public final class ContentBlocker {
             }
         }
 
-        // 2. While anything has to compile, the previous versions stand in, so pages are never
-        //    unblocked during an update.
+        // 2. While anything has to compile, the previous versions of the same format stand in, so
+        //    pages stay blocked during an ordinary update. After a format change nothing stands in
+        //    until the first list compiles (docs/decisions.md).
         var standIns: [WKContentRuleList] = []
         if !missing.isEmpty {
             // Only lists of the current format: an older one could block what a fix opened.

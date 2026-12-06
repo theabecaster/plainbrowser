@@ -1,7 +1,7 @@
-// WebKit content-rule tests. They compile the real bundled lists, so they run on an iOS simulator
-// only (`xcodebuild test -scheme PlainKit-Package -destination ...`); `swift test` on macOS skips
-// them to stay fast.
-#if os(iOS) || PLAIN_TRIAL_MAC
+// WebKit content-rule tests. They compile the real bundled lists cold, about 50 s, so they run on
+// the iOS package run (`xcodebuild test -scheme PlainKit-Package -destination ...`) and `swift test`
+// on macOS skips them to stay fast. They do pass on macOS WebKit (tried 2026-12-06).
+#if os(iOS)
 import BrowserCore
 @testable import ContentBlocking
 import CryptoKit

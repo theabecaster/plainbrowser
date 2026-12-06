@@ -88,6 +88,11 @@ func (a *App) routes() http.Handler {
 	app("POST /v1/attachments", dv.HandleReserve)
 	app("POST /v1/attachments/{id}/finalize", dv.HandleFinalize)
 	app("GET /v1/attachments/{id}", dv.HandleDownload)
+	app("GET /v1/account/settings", dv.HandleSettingsGet)
+	app("PUT /v1/account/settings", dv.HandleSettingsPut)
+	app("POST /v1/history/records", dv.HandleHistoryPost)
+	app("GET /v1/history/records", dv.HandleHistoryGet)
+	app("POST /v1/history/forget", dv.HandleHistoryForget)
 	// Site Comments (site-comments §11). The four read routes take no
 	// session and never look at Authorization; the host is in the body, so
 	// no log or edge log of paths ever holds it.

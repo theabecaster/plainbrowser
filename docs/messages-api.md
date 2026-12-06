@@ -195,6 +195,45 @@ The sealed blob of protocol §9A: the account's name and photo, opaque to the se
   restored, older revision answers the next write with `revision_conflict`, and the app reads
   again.
 
+## 4B. The account's settings
+
+The sealed record of protocol §9B (docs/messages-account-data.md §3): Read Receipts, pins,
+"marked unread", deleted conversations, verified and accepted keys. Opaque to the server.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /v1/account/settings` | — | 200 `{"revision": n, "blob": "<base64url>"}`; with none stored `{"revision": 0, "blob": null}` |
+| `PUT /v1/account/settings` | `{"base": n, "blob": "<base64url>"}` | 200 `{"revision": n + 1}`. 409 `revision_conflict` with `revision` when `base` is not the current revision; a repeat whose `base + 1` is current and whose blob is byte-equal answers 200 with that revision. 400 `malformed` for a blob under 45 or over 65,536 bytes, or not version 1 |
+
+- **Caller:** a bound session (`NeedBound`); 403 `device_required` otherwise.
+- **Writes:** under the caller's lock 3 (shared) and the live session check, then a leaf advisory
+  lock on the account's settings. A stored write sends `settings` `{"revision"}` to the account's
+  other open streams (§6 "Event stream").
+- **Limits:** body 128 KiB; `GET` 240 and `PUT` 120 an hour per account.
+- **Deletion:** with the account (operations 5.1).
+
+## 4C. The history log
+
+The sealed records of protocol §9C (docs/messages-account-data.md §4): every envelope the
+account's devices accepted, kept once per record id, numbered per account by `pos` from 1.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `POST /v1/history/records` | `{"records": [{"id": "<16 bytes, base64url>", "blob": "<base64url>"}]}`, 1 to 100 | 200 `{"head", "floor", "stored"}`. An id already stored or forgotten is skipped; new ones take the next `pos`. 400 `malformed` for an id not 16 bytes or a blob under 45 or over 32,829 bytes or not version 1. 507 `history_full` when the server's total would pass its cap |
+| `GET /v1/history/records?after=pos&limit=n` | — | 200 `{"records": [{"pos", "id", "blob"}], "head", "floor"}`: records above `after`, ascending, `limit` 1 to 500 (default 200), from one snapshot |
+| `POST /v1/history/forget` | `{"ids": [...]}`, 1 to 200 | 204. The records go and their ids are never stored again |
+
+- **Caller:** a bound session (`NeedBound`); 403 `device_required` otherwise. Each account sees
+  only its own log.
+- **Writes:** under the caller's lock 3 (shared), the live session check, then a leaf advisory
+  lock on the account's log. A write that stored anything sends `history` `{"head"}` to the
+  account's other open streams.
+- **Caps:** 64 MiB of blobs per account: above it the oldest records go, just enough of them, and
+  `floor` becomes the highest `pos` cut. 8 GiB for the whole server: above it uploads answer 507
+  and are logged; sending messages is not affected.
+- **Limits:** body 4 MiB; uploads and forgets 1,200 an hour, reads 600 an hour per account.
+- **Deletion:** the records, the forgotten ids and the head go with the account (operations 5.1).
+
 ## 5. Conversations, commits and bundles
 
 ### Endpoints
@@ -397,6 +436,8 @@ Rules:
 | `row` | `q` | a row | Rows after the cursor, ascending, then live ones |
 | `typing` | — | `{"conversation_id", "sender_account", "sender_device", "prekey_id", "enc", "ct"}` | An `ephemeral` envelope. Never replayed |
 | `read` | — | `{"conversation_id", "seq"}` | This account's read position moved |
+| `settings` | — | `{"revision"}` | Another device of the account wrote the settings record (§4B) |
+| `history` | — | `{"head"}` | Another device of the account added history records (§4C) |
 | comment `: hb` | — | — | Heartbeat, 25 s after the last bytes written |
 | `rollover` | — | `{}` | Written at 14 minutes; the server then closes |
 | `resync` | — | `{"head"}` | The stream fell 256 rows behind; the server closes |
@@ -710,6 +751,8 @@ bundle (protocol §14), so the dedup key answers.
 | Typing | 1 request per 3 s per device per conversation |
 | Handle lookups | 60 an hour per account |
 | Own profile (§4A) | blob ≤ 163,840 bytes; `GET` 120 and `PUT` 30 an hour per account |
+| Settings (§4B) | blob ≤ 65,536 bytes; `GET` 240 and `PUT` 120 an hour per account |
+| History log (§4C) | 100 records a request, blob ≤ 32,829 bytes; 64 MiB per account, 8 GiB per server; writes 1,200 and reads 600 an hour per account |
 | Queue page | 500 rows |
 | Stream | 1 per device (by generation); 256 events buffered; heartbeat 25 s; rollover 14 min |
 | Attachments | image 25 MiB, video 100 MiB (encrypted); 1 GiB and 200 a day per account; upload URL 5 min; download URL 5 min; staging 1 h; final 30 days |

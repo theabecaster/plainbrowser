@@ -217,11 +217,11 @@ The Railway account has a hard $20 a month cap and today costs about $8 (review 
 | Item | Limit |
 |---|---|
 | Record blob | 45 to 32,829 bytes |
-| Upload | 100 records or 2 MiB per request; 1,200 requests an hour per account |
+| Upload | 100 records or 4 MiB per request; 1,200 requests an hour per account |
 | Forget | 200 ids per request, counted with uploads |
 | Read | 500 records a page; 600 pages an hour per account |
 | Per account | 64 MiB of blobs (about 100,000 messages at the usual 512-byte bucket). Above it, the oldest records go first; the read answer says where the log now starts (`floor`) |
-| Whole server | 8 GiB of blobs. Above it, uploads answer 507 `history_full`, sends are not affected, and `/readyz` shows `history_full` |
+| Whole server | 8 GiB of blobs. Above it, uploads answer 507 `history_full`, sends are not affected; the server logs it |
 | Settings record | 45 to 65,536 bytes; `GET` 240 and `PUT` 120 an hour per account |
 | Deletion | Both go with the account (auth §8 step 3), in the deleting transaction |
 

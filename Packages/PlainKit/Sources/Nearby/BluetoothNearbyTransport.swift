@@ -15,8 +15,8 @@ import MessagesCore
 public final class BluetoothNearbyTransport: NSObject, NearbyTransport, @unchecked Sendable {
     /// Plain's People Nearby service, and its one readable characteristic (the token, for a
     /// scanner that did not get the local name from the scan response).
-    static let serviceID = CBUUID(string: "B951E97D-9FCC-406A-B538-B2AC55DDE397")
-    static let tokenID = CBUUID(string: "625D66DB-32C2-473A-9DEB-845F1B732806")
+    static var serviceID: CBUUID { CBUUID(string: "B951E97D-9FCC-406A-B538-B2AC55DDE397") }
+    static var tokenID: CBUUID { CBUUID(string: "625D66DB-32C2-473A-9DEB-845F1B732806") }
 
     // Everything below is confined to `queue`.
     private let queue = DispatchQueue(label: "dev.abrahamgonzalez.plainbrowser.nearby", qos: .userInitiated)

@@ -453,7 +453,7 @@ extension MessagesEngine {
                         // first, the other then finds it cleared and changes nothing.
                         if let row = try Row.fetchOne(db, sql: "SELECT cleared_seq, last_seq FROM conversation WHERE id = ?", arguments: [id]),
                            UInt64(row["cleared_seq"] as Int64) < throughSeq, UInt64(row["last_seq"] as Int64) <= throughSeq {
-                            try db.execute(sql: "UPDATE conversation SET state = 3, unread_count = 0 WHERE id = ? AND state IN (0, 1)", arguments: [id])
+                            try Self.hideCleared(id, in: db)
                         }
                         result.forget += try Self.forgetTargets(id, server: target, through: throughSeq, in: db)
                         try db.execute(sql: "UPDATE conversation SET cleared_seq = max(cleared_seq, ?) WHERE id = ?", arguments: [Int64(throughSeq), id])

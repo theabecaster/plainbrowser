@@ -186,7 +186,12 @@ import Testing
             let store = await ana2.engine.store
             return ((try? await store?.read { db in try db.engineValue("settings.pending") }) ?? nil) == nil
         }
-        try await eventually("ana1 read it") { await ana1.probe.conversations.contains { $0.id == chat } == false }
+        try await eventually("ana1 read it") {
+            let store = await ana1.engine.store
+            let record = (try? await store?.read { db in try db.engineValue("settings.record") }) ?? nil
+            return record.map { String(decoding: $0, as: UTF8.self).contains("\"cleared\":{\"\(chat)\"") } ?? false
+        }
+        #expect(await ana1.probe.conversations.contains { $0.id == chat } == false)
         await stop(ana1, ana2, ben)
     }
 

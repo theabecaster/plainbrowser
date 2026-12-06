@@ -9786,8 +9786,10 @@ apart. Design detail in `docs/messages-account-data.md` §4.4, wire in protocol 
     phones two ways: the deleting phone's `sync` message and the settings record's `cleared`. The
     record hid the chat; the `sync` message only cleared it. When the `sync` message came first,
     the record then found the chat already cleared and skipped it, so an empty chat stayed listed.
-    The `sync` path now hides it the same way. `aDeleteThatArrivesBeforeTheRecordHidesTheChat`
-    holds the record back so the `sync` message always comes first.
+    The `sync` path now hides it the same way (`hideCleared`, used by both). Either path keeps the
+    chat listed while a message of this phone is still on its way there (no `seq` yet), so its
+    send stays visible (Codex). `aDeleteThatArrivesBeforeTheRecordHidesTheChat` holds the record
+    back so the `sync` message always comes first.
   - **`lostPrekeyAnswerRetriesTheSameKeys` (test race):** sign-up starts both phones' loops even
     with `activate: false`, and each loop's start-up prekey upkeep runs before its stream opens.
     Ben's ran late, after the test moved the clock 8 days, and counted as a third upload. The test

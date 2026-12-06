@@ -54,6 +54,35 @@ import Testing
         await pair.stop()
     }
 
+    /// The stream stops with the loops: a row that reaches it after that, while it is still busy
+    /// with an earlier one, waits for the queue instead of being taken in the background.
+    @Test func aStoppedStreamTakesNoMoreRows() async throws {
+        let pair = try await Pair.make()
+        // Ben is idle first: his receipt for this one comes after his last acknowledgement.
+        _ = await pair.ana.send("first", in: pair.conversation)
+        try await eventually("delivered") { await pair.ana.item("first", in: pair.conversation)?.delivery == .delivered }
+        await pair.server.hold("/v1/queue/ack", of: "ben")
+        _ = await pair.ana.send("busy", in: pair.conversation)
+        // Stored, and its batch waits on its acknowledgement (an earlier batch held there would
+        // keep "busy" from being stored).
+        try await eventually("Ben is busy acknowledging") {
+            let held = await pair.server.waitingCount("/v1/queue/ack") > 0
+            let texts = await pair.ben.texts(in: pair.conversation)
+            return held && texts == ["first", "busy"]
+        }
+        await Self.background(pair.ben)
+        _ = await pair.ana.send("after", in: pair.conversation)
+        try await eventually("on the server") { await pair.ana.item("after", in: pair.conversation)?.delivery ?? .sending >= .sent }
+        await pair.server.release("/v1/queue/ack")
+        // The rest of Ben's batch is local; a row taken after it would be stored within this.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(await pair.ben.texts(in: pair.conversation) == ["first", "busy"])
+        // In the foreground again, the queue brings it.
+        await pair.ben.engine.setActive(true)
+        try await eventually("it comes with the queue") { await pair.ben.texts(in: pair.conversation) == ["first", "busy", "after"] }
+        await pair.stop()
+    }
+
     /// Minor: a message that waited (Plain closed) past the give-up time gets its tries before it
     /// says "Not Delivered", and goes once the network answers.
     @Test func oldMessageTriesBeforeGivingUp() async throws {

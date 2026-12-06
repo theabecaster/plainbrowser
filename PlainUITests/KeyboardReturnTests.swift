@@ -82,6 +82,31 @@ final class KeyboardReturnTests: XCTestCase {
         XCTAssertNotEqual(field.value as? String, "One\nTwo\nThree", "the field is empty after the send")
     }
 
+    /// Site Comments' composer: the same rule as the chat's.
+    func testCommentsComposerReturn() throws {
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainTestComments", "loaded", "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsOpen"]
+        app.launch()
+        let address = app.textFields["searchField"]
+        XCTAssertTrue(address.waitForExistence(timeout: 20))
+        address.typeText(server.address("/long") + "\n")
+        let field = app.descendants(matching: .any)["siteComments.field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 30))
+        field.tap()
+        field.typeText("One\nTwo")
+        XCTAssertEqual(field.value as? String, "One\nTwo", "the on-screen Return makes a new line")
+        try app.typeKeyReachingPlain(XCUIKeyboardKey.return.rawValue, modifierFlags: .shift)
+        field.typeText("Three")
+        XCTAssertEqual(field.value as? String, "One\nTwo\nThree", "Shift-Return makes a new line")
+        try app.typeKeyReachingPlain(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        let posted = NSPredicate(format: "value != %@", "One\nTwo\nThree")
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: posted, object: field)], timeout: 5), .completed,
+                       "a hardware Return posts")
+    }
+
     // MARK: Pieces
 
     private func launchPassport(_ scene: String) -> XCUIApplication {

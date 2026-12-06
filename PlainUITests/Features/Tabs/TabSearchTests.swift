@@ -222,6 +222,11 @@ final class TabSearchTests: XCTestCase {
         let rows = app.buttons.matching(identifier: "tabSearch.open")
         XCTAssertTrue(rows.firstMatch.waitFor(timeout: 3))
         XCTAssertEqual(rows.count, 2, "the two private tabs, never the regular ones")
+        // By title: the private C and A, never the regular B (a regular list would also count 2).
+        let labels = rows.allElementsBoundByIndex.map(\.label)
+        XCTAssertTrue(labels.contains { $0.contains("Plain Test C") }, "the private C: \(labels)")
+        XCTAssertTrue(labels.contains { $0.contains("Plain Test A") }, "the private A: \(labels)")
+        XCTAssertFalse(labels.contains { $0.contains("Plain Test B") }, "never the regular B: \(labels)")
         XCTAssertFalse(app.buttons.matching(identifier: "tabSearch.archived").firstMatch.exists)
         XCTAssertTrue(app.staticTexts["Private Tabs"].exists)
     }

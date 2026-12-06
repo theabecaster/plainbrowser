@@ -79,6 +79,9 @@ nonisolated public enum SiteCommentsAccount: Equatable, Sendable {
     case signedOut
     /// A Passport with a handle. `hasConversations`: Send in Messages has somewhere to go.
     case signedIn(handle: String, hasConversations: Bool)
+    /// Signed in, this phone still setting up Messages (review §4): the composer says so, never
+    /// "Sign In to Comment" to someone who just did.
+    case settingUp
     /// A banned account reads; its composer is moderation's notice line. `rule` is nil until the
     /// server has said which.
     case banned(rule: Int?)
@@ -175,6 +178,7 @@ enum SiteCommentsWording {
     static let posting = String(localized: "Posting…")
     static let signIn = String(localized: "Sign In to Comment")
     static let paused = String(localized: "Commenting is paused right now.")
+    static let settingUp = String(localized: "Messages is still setting up on this iPhone. You can comment once it's ready.")
     static let deleted = String(localized: "Deleted comment")
     static let gone = String(localized: "This comment is no longer here.")
     static let moreReplies = String(localized: "More Replies")
@@ -272,5 +276,12 @@ enum SiteCommentsWording {
     static func charactersLeft(_ count: Int) -> String {
         count == 1 ? String(localized: "1 character left") : String(localized: "\(count) characters left")
     }
+    /// Past the limit, VoiceOver hears by how much, not "0 characters left" (review §4).
+    static func charactersOver(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 character over the limit") : String(localized: "\(count) characters over the limit")
+    }
+    /// The counter, spoken: what is left, or how far over.
+    static func counter(_ left: Int) -> String { left < 0 ? charactersOver(-left) : charactersLeft(left) }
+    static let moreFailed = String(localized: "Couldn't load more comments.")
 }
 #endif

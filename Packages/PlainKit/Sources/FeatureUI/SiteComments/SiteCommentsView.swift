@@ -142,6 +142,7 @@ public struct SiteCommentsView: View {
                             .transition(.siteCommentsReveal)
                             .onAppear { if thread.id == model.threads.last?.id { model.loadMore() } }
                     }
+                    if model.moreFailed { moreFailed.transition(.opacity) }
                 }
                 .padding(.bottom, Spacing.s)
             }
@@ -156,6 +157,23 @@ public struct SiteCommentsView: View {
                 withAnimation(SiteCommentsMotion.reflow) { proxy.scrollTo(id, anchor: target.atTop ? .top : .center) }
             }
         }
+    }
+
+    /// The foot of the list when the next page failed: what happened, and Try Again.
+    private var moreFailed: some View {
+        VStack(spacing: Spacing.xs) {
+            Text(SiteCommentsWording.moreFailed)
+                .font(.footnote)
+                .foregroundStyle(Style.inkSecondary)
+            Button(SiteCommentsWording.tryAgain) { model.loadMore() }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Style.accent)
+                .frame(minHeight: Metrics.tapTarget)
+                .accessibilityIdentifier("siteComments.moreAgain")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Spacing.s)
+        .accessibilityIdentifier("siteComments.moreFailed")
     }
 
     /// Above the first comment, scrolling with the thread: whose words these are, and, when the

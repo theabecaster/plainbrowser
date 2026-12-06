@@ -9569,6 +9569,71 @@ user." Research: `docs/research/messages-key-change.md`.
   "Change in Settings" line under the Off row (the brief fixes the row as "Off", and its sheet
   says Open Settings).
 
+## Messages: a new phone, New Message and the chat's edges (2026-12-06, r2-new-phone-ui lane)
+
+Round 2's package 4 (docs/research/messages-review-2026-12-06.md §7) and the owner's New Message
+routing.
+
+- **A new phone says where setup stands everywhere (N4).** One set of words
+  (`MessagesWording.setupTitle`/`setupDetail`, by `ChatSetup`) on the Passport's setup rows, the
+  intro's Messages step and the Messages list: what is happening and what to do, never an empty
+  silence. Publishing counts as setup too: Scan, Share My Link and Add a Friend wait for all of it,
+  not only for the choice. The intro shows the status over Continue, with Check Again (or Try
+  Again) for a choice; Set Up on This iPhone stays on the Passport, behind its confirmation and
+  fresh sign-in. The list shows a setup line over what was restored, or the setup in the empty
+  list's place, with Open Passport for a choice. Add a Friend asked for from Messages while setting
+  up opens the Passport on its setup rows (`PassportCoordinator.open`).
+- **New Message opens at once (owner, 2026-12-06).** A tap on a person opens the conversation with
+  them, as in iMessage; there is no Start step. A group is its own step: New Group (the first row,
+  with two or more friends) turns the rows into checkmarks under the optional name, titled New
+  Group with Back and Create; Create needs two people. The routing is one pure type
+  (`PeoplePicking`), tested without a screen. The sheet stays up while the conversation is made:
+  a failure keeps the picks and the name (review §4), and its line shows on the sheet.
+- **A failure line shows on top (review §4).** `MessagesViewController.say` puts the line on the
+  sheet that is up (Info, New Message), not behind it. Back in the group name field is a new try,
+  so a rename that failed can be sent again with the same name.
+- **The way to a held key change (N6).** "Not delivered to Leo" carries Review (and a VoiceOver
+  action). It goes to the key change row with Accept, reading earlier pages until the row is in,
+  at most `FixedChoices.messagesKeyChangeSearchPages` (100 pages, about 6,000 messages); further
+  back, one line says to scroll up. Chosen over pinning the row: the row's content belongs to the
+  r2-trust-policy lane, and the footer is where a person sees that something waits.
+- **A read-only chat keeps no draft (N11).** The composer drops its text and card when it turns
+  read-only and refuses text and Send while it is; the conversation clears the saved draft, and the
+  list never says "Draft" on a read-only row (the adapter clears it once).
+- **A long note never cuts the link (M7).** `MessagesNote` joins a note and what it goes with,
+  keeping the link (or a shared text) whole and cutting the note at a character's end. Send in
+  Plain and the share extension cut the note as it is typed or pasted and say "Your note was
+  shortened to fit."
+- **Pinned tiles carry the row's marks (review §4):** Not sent, else a key change waiting for
+  Accept, on the avatar's lower corner over the paper's color.
+- **"Can't verify this group. Start a new one."** The next step (protocol §10 rule 9: nothing
+  brings such a group back; a new group does).
+- **Update Plain (review §4)** under "Update Plain to use Messages." opens TestFlight
+  (`itms-beta://`), where every build comes from until the App Store release changes
+  `FixedChoices.passportUpdateURL`; without TestFlight, its App Store page.
+- **The Name screen (M26 leftover):** "Name" while `profilePhotoToFriends` is off.
+- **Site Comments on a phone setting up (review §4):** `SiteCommentsAccount.settingUp`, one line
+  in the composer's place ("Messages is still setting up on this iPhone. You can comment once it's
+  ready."), no Reply, Like or Report until then. A failed next page says so at the foot with Try
+  Again; the counter past the limit is spoken as "n characters over the limit".
+- **Send in Plain to 5 or more chats (review §4):** the confirmation holds each chat's thread while
+  it watches (`MessagesServiceModel.holdThreads`); the adapter kept 4, so every read of a fifth
+  made a thread that had not loaded yet, and the line always ended on "Waiting to send".
+- **Codex code round, taken:** Review goes to the named person's row (another person's waiting
+  row only as a fallback); a New Message sheet closed while its conversation is made moves
+  nothing; held threads go back to the few kept, never the one on screen.
+- **Codex design round, taken:** the missing key in plain words ("Your messages haven't come
+  from your other device", with what to check); no Not Now beside Continue while a signed-in
+  phone sets up; New Group's line stays in place ("Pick 2 or more people.", then "3 people").
+  **Not taken:** Set Up on This iPhone on the intro (it signs the other device out and needs a
+  confirmation and a fresh sign-in, which the Passport has; the list's line leads there); a route
+  from the wait (the wait is bounded and ends in the choice); a caption under the pinned mark (the
+  row's own mark, and the tile opens the chat with the row); the key change card's words (the
+  r2-trust-policy lane's); "Search People" for "To" (the convention of every messages app);
+  placeholder contrast (the shared sheet search row, not this lane's).
+- **The member list follows swaps (review §4):** it is read again whenever the group's row changes
+  (size, admin, title, activity) or a new join or leave line shows in the history on screen, and a
+  change during a read reads once more after it.
 ## Messages: abuse limits and privacy text (2026-12-06, r2-abuse-privacy lane, review round 2 package 8)
 
 - **Email sends reserve atomically (N18).** Each allowance of a send (the source's hour and day,

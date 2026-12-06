@@ -19,7 +19,7 @@ Round-1 items that are not fully closed:
 - **B3:** The engine now waits, asks, and replaces the key only after the server accepts. The interface shows the setup rows only on the Passport home (N4).
 - **M2:** The queue path is closed. The 409 path (the server's "out of date" answer) and the gap-fill path still accept a revoked device's key (N14).
 - **M5 / M22:** Fixed for notifications that carry a conversation id. A tap or reply on a generic "New message" row is still lost on a cold launch (N3).
-- **M7:** Fixed in the chat composer. Send in Plain and the share extension still cut long text, and the link with it (minor).
+- **M7:** Fixed in the chat composer. Send in Plain and the share extension still cut long text, and the link with it (minor). **Closed (r2-new-phone-ui, 2026-12-06).**
 - **M11:** The history log is built. History can stall for good (N8), records can be lost (N7), and three minors remain: `ingest_seq`, list history read from one page, and an offline sign-out that drops unsynced changes.
 - **M12:** A reinstall leaves ghost device entries that can block setup for about 35 days (minor).
 - **M14:** A phone that shows "Sign in again" is never erased when the account is deleted (N15).
@@ -29,13 +29,13 @@ Round-1 items that are not fully closed:
 - **M20:** The 200-account cap is fixed. The 50-a-day creation limit can be used up from 10 addresses (N19).
 - **M21:** The limits exist. One source can still use up the daily email budget (N18).
 - **M25:** DM names are closed. Groups get false "named the group" lines, and the last record applied wins over the newest (minors).
-- **M26:** The photo picker is hidden, but the screen is still titled "Name and Photo" (minor).
+- **M26:** The photo picker is hidden, but the screen is still titled "Name and Photo" (minor). **Closed (r2-new-phone-ui, 2026-12-06).**
 - **M29:** The read-only reasons exist. A saved draft hides them and turns Send on (N11).
 - **M33:** `/startz` is in place. A deploy that fails after migrating leaves a trap (N1).
 - **Account minor "late error deletes new token":** This was fixed, then broken again by the fix-history and fix-delivery lanes (minor).
 - **Account-data minor "deleted chat stays":** The chat can still show as an empty row (N10).
 - **Account-data minor "re-block":** Still open.
-- **Interface minor "member list stale":** Partly closed. The list still goes stale when the member count does not change.
+- **Interface minor "member list stale":** Partly closed. The list still goes stale when the member count does not change. **Closed (r2-new-phone-ui, 2026-12-06).**
 - **Sending minor "muted badge":** The fix goes too far: a mention in a muted group is dropped from the badge (minor).
 
 ## 3. New blockers and majors
@@ -48,17 +48,24 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 | N1 | A deploy that fails after its migrations leaves the old build serving. Its next restart crash-loops, and Messages, sign-in and the apex pages go down. On 12-06 at 02:26, production logged "apple: key is not PEM" 6 times. | `internal/app/app.go:133-145,405-408,449-458`; `internal/db/migrate.go:127-131` | Parse the `.p8` keys in `config.Load` before `Migrate`. Document "fix forward, never restart the old deployment". **Closed (r2-prod-promote, 2026-12-06).** |
 | N2 | A message read while the chat is open never sends Read. The sender stays on Delivered. | Engine`+Apply.swift:229-236,467`; `+Actions.swift:503,512` | Queue a `read` receipt in the visible-chat branch of `applyBody`, batched per sender. **Closed 2026-12-06 (r2-not-lost).** |
 | N3 | On a cold launch, tapping a generic "New message" row does nothing, and an inline reply typed there is lost. | `Messages/Notifications/MessagesNotifications.swift:254-255,278-283`; `NotificationPresenter.swift:31-41` | Resolve the thread ref after boot and the list load. Wait for the engine before a reply. Keep the text as a draft if it still fails. **Closed 2026-12-06 (r2-not-lost).** |
-| N4 | A new phone waiting for its account key shows only Continue and Not Now. The Messages list is then empty and says nothing, so the user gets no history and no explanation. | `FeatureUI/Passport/PassportFlow.swift:266-273`; `PassportSignInForm.swift:99-124`; `PassportView.swift:162-170` | Show the setup rows in the intro, the Passport sheet and a Messages-list banner while `.settingUp`. Gate Add a Friend on the setup step. |
+| N4 | A new phone waiting for its account key shows only Continue and Not Now. The Messages list is then empty and says nothing, so the user gets no history and no explanation. | `FeatureUI/Passport/PassportFlow.swift:266-273`; `PassportSignInForm.swift:99-124`; `PassportView.swift:162-170` | Show the setup rows in the intro, the Passport sheet and a Messages-list banner while `.settingUp`. Gate Add a Friend on the setup step. | **Closed (r2-new-phone-ui, 2026-12-06).**
 | N5 | An unsend on a send that got no answer is dropped. The recipient keeps the message. | Engine`+Outbox.swift:339-341,391-397`; `+Actions.swift:386-393,450-456` | Never delete on `no_answer`. Keep the sealed bundle so the resend gets its position number and the unsend follows. **Closed 2026-12-06 (r2-not-lost).** |
 | N6 | A pending key-change card can fall outside the loaded messages. Accept is nowhere on screen, and messages stay held. | Engine`+Read.swift:236-237`; `FeatureUI/Messages/ConversationViewController.swift:250` | Always load unaccepted key notices and pin them in view, or make the "Not delivered to Leo" footer jump to the card. |
 | N7 | History records from a sender device this phone has not learned yet are marked seen and lost for good. This covers a phone offline past 30 days, a key change, and a friend with more than 101 device lists. | Engine`+History.swift:392-395,409-425`; `MessagesCore/Trust.swift:412-428` | Refresh the sender's device list and page through its history. Park unknown records, do not mark them seen, and retry after a list change or Accept. **Closed (r2-history, 2026-12-06): `history_wait`, retried when the pin moves.** |
 | N8 | History restore stops for good at the first record from a deleted account whose keys the server purged after 90 days. Nothing after it arrives, in any chat. | Engine`+History.swift:296-303,409-413`; `internal/devices/history.go:95-160` | Treat 404 and "deleted" as final: skip the record and keep reading. Wait only when the outcome is unknown. **Closed (r2-history, 2026-12-06).** |
+| N6 | A pending key-change card can fall outside the loaded messages. Accept is nowhere on screen, and messages stay held. | Engine`+Read.swift:236-237`; `FeatureUI/Messages/ConversationViewController.swift:250` | Always load unaccepted key notices and pin them in view, or make the "Not delivered to Leo" footer jump to the card. | **Closed (r2-new-phone-ui, 2026-12-06).**
+| N7 | History records from a sender device this phone has not learned yet are marked seen and lost for good. This covers a phone offline past 30 days, a key change, and a friend with more than 101 device lists. | Engine`+History.swift:392-395,409-425`; `MessagesCore/Trust.swift:412-428` | Refresh the sender's device list and page through its history. Park unknown records, do not mark them seen, and retry after a list change or Accept. |
+| N8 | History restore stops for good at the first record from a deleted account whose keys the server purged after 90 days. Nothing after it arrives, in any chat. | Engine`+History.swift:296-303,409-413`; `internal/devices/history.go:95-160` | Treat 404 and "deleted" as final: skip the record and keep reading. Wait only when the outcome is unknown. |
 | N9 | A rename on one phone never reaches the user's other phone, and that phone keeps sending the old name to friends. | Engine`.swift:376`; `+Apply.swift:408-409`; `+Settings.swift:386-403`; `+Actions.swift:696-697` | Read the profile again on every activation. Send a `profile` stream event on PUT. Treat your own profile body as a cue to read again. |
 | N10 | A chat deleted on one phone stays as an empty row on the other phone or after a reinstall. | Engine`+Apply.swift:442-449`; `+Settings.swift:302-305` | Use one deletion rule for both paths: set state 3 whenever `last_seq <= cleared_seq`. |
 | N11 | A saved draft in a chat that became read-only comes back. It hides the reason and turns Send on. | `FeatureUI/Messages/ConversationViewController.swift:169-177,199-203`; `ChatComposerView.swift:262-273` | Delete the draft when a chat becomes read-only. Guard `send()` on `isReadOnly`. |
 | N12 | A group change held more than 30 days for Accept kills the group, even after the user taps Accept ("Can't verify this group."). | Engine`+Receive.swift:872-881`; `BrowserCore/FixedChoices+MessagesEngine.swift:117` | Never age out a held change whose actor is waiting on an identity change, or fetch the changes again on Accept. **Closed (r2-trust-policy, 2026-12-06): no age-out while the conversation waits on a `changed` actor; the Accept restarts the clock.** |
 | N13 | A new phone or a reinstall silently trusts a contact's changed key. The account's verified or accepted record is ignored. | Engine`+Trust.swift:262-265`; `+Settings.swift:322-336` | On first contact, compare the key with `settings.trust`. On a mismatch, start in the `changed` state and hold until Accept. **Closed (r2-trust-policy, 2026-12-06), with the owner's "hold only verified friends": a verified earlier key holds, an unverified one goes on with the quiet notice; fails closed without the server's chain.** |
 | N14 | A hostile server with a revoked device's key can add a reader to a group through the 409 or gap path. | Engine`+Outbox.swift:205-206`; `+Receive.swift:406,701,1003`; `MessagesCore/Trust.swift:465` | Refuse removed or `changed` actors for changes above the receive state. Use historic keys for bootstrap only. Update protocol §5 and §10. **Closed (r2-trust-policy, 2026-12-06): current keys only for 409 and gap commits, never `changed`; protocol §5, §10.** |
+| N11 | A saved draft in a chat that became read-only comes back. It hides the reason and turns Send on. | `FeatureUI/Messages/ConversationViewController.swift:169-177,199-203`; `ChatComposerView.swift:262-273` | Delete the draft when a chat becomes read-only. Guard `send()` on `isReadOnly`. | **Closed (r2-new-phone-ui, 2026-12-06).**
+| N12 | A group change held more than 30 days for Accept kills the group, even after the user taps Accept ("Can't verify this group."). | Engine`+Receive.swift:872-881`; `BrowserCore/FixedChoices+MessagesEngine.swift:117` | Never age out a held change whose actor is waiting on an identity change, or fetch the changes again on Accept. |
+| N13 | A new phone or a reinstall silently trusts a contact's changed key. The account's verified or accepted record is ignored. | Engine`+Trust.swift:262-265`; `+Settings.swift:322-336` | On first contact, compare the key with `settings.trust`. On a mismatch, start in the `changed` state and hold until Accept. |
+| N14 | A hostile server with a revoked device's key can add a reader to a group through the 409 or gap path. | Engine`+Outbox.swift:205-206`; `+Receive.swift:406,701,1003`; `MessagesCore/Trust.swift:465` | Refuse removed or `changed` actors for changes above the receive state. Use historic keys for bootstrap only. Update protocol §5 and §10. |
 | N15 | Delete Account never reaches a phone that shows "Sign in again". That phone keeps the readable history. | Engine`.swift:396-415`; `+Read.swift:29-30`; `internal/auth/delete.go:154-187` | Keep a deletion-check credential and the account id in `ended_sessions`. Erase everything at activation on `account_deleted`. |
 | N16 | After two cancelled or failed re-checks, Delete Account is locked until 00:00 UTC, and the screen says "a few minutes". | `internal/auth/delete.go:41,61`; `internal/auth/limits.go:31`; `PassportHome.swift:280-285` | Count the limit only when a deletion commits. Show the real wait from `retry_after_s`. |
 | N17 | One free account can download about 10 GB of history an hour and reach the $20 Railway cap in about a day. All users then go down. This opens once B1 ships. | `internal/devices/history_log.go:45,220,240-241` | Add a per-account daily byte budget for history reads. **Closed (r2-prod-promote, 2026-12-06): per account and service-wide, with alerts.** |
@@ -94,8 +101,8 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 - A mention in a muted group is dropped from the app badge (`Messages/MessagesService.swift:76-81`). **Closed (r2-not-lost).**
 - A lost acknowledgement of the last batch is not retried on reconnect (Engine`+Receive.swift:176,215-216`). **Closed (r2-not-lost).**
 - Stream rows are processed one at a time, so each costs one ack, one republish and one thread reload (Engine`+Receive.swift:124-125,236-249`).
-- Send in Plain to 5 or more chats always ends on "Waiting to send" (`ShellUI/Messages/MessagesService+UI.swift:116-123`).
-- A long note silently cuts the http link in the share extension and in Send in Plain (`PlainShare/ShareViewController.swift:280-285`; `MessagesSheets.swift:520-522`; Engine`+Actions.swift:206-208`).
+- Send in Plain to 5 or more chats always ends on "Waiting to send" (`ShellUI/Messages/MessagesService+UI.swift:116-123`). **Closed (r2-new-phone-ui, 2026-12-06).**
+- A long note silently cuts the http link in the share extension and in Send in Plain (`PlainShare/ShareViewController.swift:280-285`; `MessagesSheets.swift:520-522`; Engine`+Actions.swift:206-208`). **Closed (r2-new-phone-ui, 2026-12-06).**
 
 **Security and privacy**
 - A card image is downloaded whole before its size is checked (Engine`+Extras.swift:521-524`). **Closed (r2-trust-policy: read no further than the stated sealed size).**
@@ -120,16 +127,16 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 - The deploy doc names the wrong production branch and has no promotion steps (`docs/messages-prod-deploy.md:12-14`). **Closed (r2-prod-promote: §9).**
 
 **Interface**
-- Site Comments shows "Sign In to Comment" to a signed-in account that is still setting up (`BrowserViewController+SiteComments.swift:258-268`).
-- "Can't verify this group." gives no next step (`MessagesWording.swift:91-101`).
-- A failed group rename shows its error behind the Info sheet, and the same name cannot be retried (`MessagesSheets.swift:76-80,221-227`).
-- A failed group creation throws away the picked people and the name (`MessagesViewController.swift:178-188`).
-- Pinned tiles hide "Not sent" and the key-change mark (`ConversationListViewController.swift:912-923`).
-- Site Comments: a failed next page fails silently (`SiteCommentsModel.swift:436-438`).
-- Site Comments: VoiceOver says "0 characters left" when the text is over the limit (`SiteCommentsComposer.swift:80-87`).
-- The row and screen say "Name and Photo", but no photo can be set (`PassportView.swift:188,900`).
-- "Update Plain to use Messages." has no Update button (`PassportSignInForm.swift:105-111`).
-- The group member list goes stale when the member count does not change (`MessagesService+UI.swift:134-138`).
+- Site Comments shows "Sign In to Comment" to a signed-in account that is still setting up (`BrowserViewController+SiteComments.swift:258-268`). **Closed (r2-new-phone-ui, 2026-12-06).**
+- "Can't verify this group." gives no next step (`MessagesWording.swift:91-101`). **Closed (r2-new-phone-ui, 2026-12-06).**
+- A failed group rename shows its error behind the Info sheet, and the same name cannot be retried (`MessagesSheets.swift:76-80,221-227`). **Closed (r2-new-phone-ui, 2026-12-06).**
+- A failed group creation throws away the picked people and the name (`MessagesViewController.swift:178-188`). **Closed (r2-new-phone-ui, 2026-12-06).**
+- Pinned tiles hide "Not sent" and the key-change mark (`ConversationListViewController.swift:912-923`). **Closed (r2-new-phone-ui, 2026-12-06).**
+- Site Comments: a failed next page fails silently (`SiteCommentsModel.swift:436-438`). **Closed (r2-new-phone-ui, 2026-12-06).**
+- Site Comments: VoiceOver says "0 characters left" when the text is over the limit (`SiteCommentsComposer.swift:80-87`). **Closed (r2-new-phone-ui, 2026-12-06).**
+- The row and screen say "Name and Photo", but no photo can be set (`PassportView.swift:188,900`). **Closed (r2-new-phone-ui, 2026-12-06).**
+- "Update Plain to use Messages." has no Update button (`PassportSignInForm.swift:105-111`). **Closed (r2-new-phone-ui, 2026-12-06).**
+- The group member list goes stale when the member count does not change (`MessagesService+UI.swift:134-138`). **Closed (r2-new-phone-ui, 2026-12-06).**
 
 ## 5. What is solid now
 

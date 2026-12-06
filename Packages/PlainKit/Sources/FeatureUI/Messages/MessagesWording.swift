@@ -6,8 +6,41 @@ nonisolated enum MessagesWording {
     static let done = String(localized: "Done")
     static let back = String(localized: "Back")
     static let newMessage = String(localized: "New Message")
+    static let newGroup = String(localized: "New Group")
+    /// New Group's line until two people are picked.
+    static let pickTwo = String(localized: "Pick 2 or more people.")
+    /// New Group's line once there are enough: the same place, so the list never moves.
+    static func picked(_ count: Int) -> String { String(localized: "\(count) people") }
+    /// New Message's rows, spoken: a tap opens the conversation.
+    static let opensConversation = String(localized: "Opens your conversation.")
     static let search = String(localized: "Search")
     static let emptyList = String(localized: "Messages from friends show up here.")
+
+    // Setting up a phone (review N4), in the words a first-time person follows: what is
+    // happening, and what to do. The Passport's setup rows and the intro say the same.
+    static func setupTitle(_ setup: ChatSetup) -> String {
+        switch setup {
+        case .publishing: String(localized: "Setting up Messages")
+        case .waitingForKey: String(localized: "Getting your messages ready")
+        case .keyMissing: String(localized: "Your messages haven't come from your other device")
+        case .tooManyDevices: String(localized: "Messages is on too many devices")
+        }
+    }
+
+    static func setupDetail(_ setup: ChatSetup) -> String {
+        switch setup {
+        case .publishing: String(localized: "This takes a moment.")
+        case .waitingForKey:
+            String(localized: "Your key is on its way from your other device through iCloud. This can take a few minutes.")
+        case .keyMissing: String(localized: "They come through iCloud Keychain. Check that it's on in Settings on both devices, then check again.")
+        case .tooManyDevices: String(localized: "Sign out of Messages on a device you don't use, then try again.")
+        }
+    }
+
+    /// The list's way to the setup choices (Check Again, Set Up on This iPhone, Try Again).
+    static let setupOptions = String(localized: "Open Passport")
+    static let checkAgain = String(localized: "Check Again")
+    static let tryAgain = String(localized: "Try Again")
     static let addFriend = String(localized: "Add a Friend")
     static let passport = String(localized: "Passport")
     static let noMatches = String(localized: "No conversations match.")
@@ -31,6 +64,12 @@ nonisolated enum MessagesWording {
         default: return String(localized: "Not delivered to \(names[0]) and \(names.count - 1) others")
         }
     }
+    /// After "Not delivered to …": goes to the key change row whose Accept lets it through (review N6).
+    static let review = String(localized: "Review")
+    /// Review found no waiting key change: it was accepted meanwhile, on this device or another.
+    static let keyChangeSettled = String(localized: "Already accepted. It's on its way.")
+    /// Review searched far back without reaching the row: it is further up still.
+    static let keyChangeFarBack = String(localized: "The notice is further back. Scroll up to find it.")
     static let delivered = String(localized: "Delivered")
     static let read = String(localized: "Read")
     static let sent = String(localized: "Sent")
@@ -83,12 +122,16 @@ nonisolated enum MessagesWording {
     static let unsendNote = String(localized: "Unsending removes the message for people whose phones get the change.")
     static let mutedGroupNote = String(localized: "A muted group still notifies you of mentions and replies to you.")
     static let addMessage = String(localized: "Add a message")
+    /// Send in Plain's note was longer than fits with the link: the link stays whole (review M7).
+    static let noteCut = String(localized: "Your note was shortened to fit.")
     static let sendTo = String(localized: "Send To")
     static let webPost = String(localized: "Link")
     static let readOnly = String(localized: "You can't send messages here.")
     static let readOnlyLeft = String(localized: "You left this group.")
     static let readOnlyRemoved = String(localized: "You were removed from this group.")
-    static let readOnlyUnverifiable = String(localized: "Can't verify this group.")
+    /// With its next step (review §4): nothing brings this group back (protocol §10 rule 9), a
+    /// new group with the same people does.
+    static let readOnlyUnverifiable = String(localized: "Can't verify this group. Start a new one.")
     static let groupFull = String(localized: "A group holds up to 32 people.")
 
     static func readOnly(_ reason: ChatReadOnlyReason?) -> String {

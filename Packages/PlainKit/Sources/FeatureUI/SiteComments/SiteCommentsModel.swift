@@ -100,6 +100,9 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     public private(set) var threads: [SiteCommentThread] = []
     /// More top-level comments exist than are loaded: the next page loads as the last one shows.
     public private(set) var hasMore = false
+    /// The last next page failed (review §4: it failed silently): the list's foot says so, with
+    /// Try Again.
+    public private(set) var moreFailed = false
     public private(set) var isReadOnly = false
     public private(set) var account: SiteCommentsAccount
 
@@ -232,7 +235,7 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
         switch account {
         case .signedOut: true
         case .signedIn: !isReadOnly
-        case .banned: false
+        case .banned, .settingUp: false
         }
     }
 
@@ -249,8 +252,10 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     /// Report: signed out (it leads to sign-in) and signed in, in every mode; never one's own.
     public func canReport(_ comment: SiteComment) -> Bool {
         guard comment.state == .visible, !comment.isOwn, !comment.isPending else { return false }
-        if case .banned = account { return false }
-        return true
+        switch account {
+        case .banned, .settingUp: return false
+        case .signedOut, .signedIn: return true
+        }
     }
 
     public func canDelete(_ comment: SiteComment) -> Bool {
@@ -344,6 +349,7 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
         generation += 1
         let generation = generation
         phase = .loading
+        moreFailed = false
         showsSpinner = false
         spinner?.cancel()
         spinner = Task { [weak self] in
@@ -417,6 +423,7 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     private func loadMore(emptyPagesLeft: Int) {
         guard hasMore, !isLoadingMore, phase == .thread, let cursor = nextCursor else { return }
         isLoadingMore = true
+        if moreFailed { withAnimation(SiteCommentsMotion.quick) { moreFailed = false } }
         let generation = generation
         run { [weak self] in
             guard let self else { return }
@@ -435,8 +442,9 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
                 // The thread turned off: that state wins over the comments already read.
                 self.show(result)
             case .failure:
-                // A failed page keeps `hasMore`: scrolling to the end again asks again.
-                break
+                // A failed page keeps `hasMore`: Try Again at the foot asks again.
+                withAnimation(SiteCommentsMotion.quick) { self.moreFailed = true }
+                UIAccessibility.post(notification: .announcement, argument: SiteCommentsWording.moreFailed)
             case .success(let page):
                 let known = Set(self.threads.map(\.id))
                 let new = page.comments.filter { !known.contains($0.id) }

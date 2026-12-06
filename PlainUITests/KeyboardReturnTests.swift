@@ -100,8 +100,10 @@ final class KeyboardReturnTests: XCTestCase {
         XCTAssertTrue(address.waitForExistence(timeout: 20))
         address.typeText(server.address("/long") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 30))
-        let field = app.descendants(matching: .any)["siteComments.field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 30), "the composer shows")
+        XCTAssertTrue(app.descendants(matching: .any)["siteCommentsSheet"].firstMatch.waitForExistence(timeout: 30), "the thread opens")
+        // The composer's multi-line field: the sheet's one text view.
+        let field = app.textViews.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the composer shows")
         if !field.hasKeyboardFocus { field.tap() }
         field.typeText("One\nTwo")
         XCTAssertEqual(field.value as? String, "One\nTwo", "the on-screen Return makes a new line")

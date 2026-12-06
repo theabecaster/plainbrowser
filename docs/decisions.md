@@ -148,25 +148,33 @@ Each entry: what was chosen, and why. Newest last.
 - **Open Anyway on a page Plain blocked (owner, 2026-12-05).** The user must get past a
   `$document` block without turning ad blocking off for the site (uBlock Origin's strict-blocking
   page offers Proceed and "don't warn me again"; Plain remembers per site without a checkbox).
-  The error page says "Plain blocked this page: it's on a list of ad and tracker sites." with
+  The error page says "Plain's ad and tracker blocking stopped this page." with
   Go Back (to the page the blocked load left, or as Back) and Open Anyway. Open Anyway remembers the site (`SiteKey`: no
   `www.`, subdomains included; a private tab's choice is the private session's only) and loads the
   page; Site Settings shows "Open Blocked Pages", checked, to forget it.
   - **Mechanism: a pages list that is detached, not recompiled.** The tool moves every block rule
     for pages only (type `document`, top frame) into `blocklist-pages` (kind `pages`, 2.9k rules
-    plus the 1.9k shared exceptions). `ContentBlocker` attaches it like the blocking lists, but
+    narrowed to `load-context top-frame`, plus the 1.9k shared exceptions); a rule that also
+    blocked iframes leaves an iframe-only copy (`child-frame`) in its blocking list, so Open
+    Anyway never lets those iframes in (code review round 1). `ContentBlocker` attaches it like the blocking lists, but
     not on a site the user opened anyway, the same per-navigation detaching as Content Blocking
     off, so the other lists keep blocking that page's ads and trackers. The lead's first idea was
     appending one ignore-previous-rules per opened site to that list and recompiling it; detaching
     needs no compile (instant, no wait before the page loads), keeps private choices out of the
-    on-disk rule store, and uses the path per-site off already relies on. Cost: on an opened site
-    a `$document` rule no longer blocks that site's iframes either (EasyList's `$document` rules
-    name whole sites, so this is rare). The sites are saved as one setting (`openedBlockedPages`,
+    on-disk rule store, and uses the path per-site off already relies on. The sites are saved as one setting (`openedBlockedPages`,
     no new table); Clear History and Data forgets them. The Privacy Report's index and counting
-    token ignore the pages list (its rules block documents, never tracker loads).
+    token ignore the pages list (its rules block documents, never tracker loads). Go Back to the
+    page a blocked load left sets the content rules for that page again (they were set for the
+    failed destination). The cookie lists are named `blocklist-cookies-01`, ... and the pages list
+    `blocklist-pages`, so an old compiled copy standing in during an update keeps its kind (an
+    old pages list also leaves an Open Anyway site).
+  - **Stand-ins only while compiling (code review round 1).** Old compiled lists stand in while
+    new ones compile, then go, after a failed compile too: that list is off until the next
+    launch retries, rather than an old copy that may still block the page the user opened.
   - **Applied without new downloads:** the cached sources were gone, and fetching would have
     changed every list, so `plain-blocklists --reprocess` ran both steps on the bundled lists
-    (01 35,000 to 34,832 rules, 03–05 27.7k to 26.4k, 06 one more, the new pages list 4,785;
+    (01 35,000 to 34,832 rules, 03–05 about 167 fewer each, the cookie list 06, now
+    `blocklist-cookies-01`, one more, the new pages list 4,785;
     02 unchanged). Devices recompile 01, 03–06 and the pages list once on the update, off the
     main thread with the old lists standing in. Cold compile on the iOS 27.2 simulator (iPhone
     17, `ContentBlockerTests.compileTimePerList`): 01 0.88 s, 03–05 0.99–1.15 s, pages 0.40 s,

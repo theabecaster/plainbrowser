@@ -45,6 +45,6 @@ import Testing
         #expect(LoadFailure.restricted.message == "This site is restricted on this iPhone.")
         // Plain's own content blocking (104, FrameLoadBlockedByContentBlocker) is not Screen Time.
         #expect(LoadFailure(domain: "WebKitErrorDomain", code: 104) == .blockedByPlain)
-        #expect(LoadFailure.blockedByPlain.message == "Plain blocked this page: it's on a list of ad and tracker sites.")
+        #expect(LoadFailure.blockedByPlain.message == "Plain's ad and tracker blocking stopped this page.")
     }
 }

@@ -325,7 +325,7 @@ and the two-finger scrub closes the search field or the overview.
   "This site keeps redirecting.", "The site sent something Plain can't show.", "Plain doesn't
   open pages on this port.", "This site is restricted on this iPhone." (Screen Time), else
   "Plain couldn't open this page." A page Plain's own lists blocked (a `$document` rule; WebKit
-  error 104) says "Plain blocked this page: it's on a list of ad and tracker sites." with Go Back
+  error 104) says "Plain's ad and tracker blocking stopped this page." with Go Back
   (to the page the load left, or as Back) and Open Anyway under it, never Try Again, which would only fail
   again. Open Anyway remembers the site; its ads and trackers stay blocked.
   They name the real cause: "Cellular data is off for Plain." is not "You're offline."

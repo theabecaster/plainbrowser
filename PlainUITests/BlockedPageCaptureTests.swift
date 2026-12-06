@@ -21,7 +21,7 @@ final class BlockedPageCaptureTests: XCTestCase {
 
         // A fresh simulator compiles the lists at first launch: until the pages list is in, the
         // page still opens, so try again until it is blocked.
-        let message = app.staticTexts["Plain blocked this page: it's on a list of ad and tracker sites."]
+        let message = app.staticTexts["Plain's ad and tracker blocking stopped this page."]
         for _ in 0..<8 where !message.exists {
             type(server.address("/_meetups/r.php?click_id=1"), in: app)
             if message.waitForExistence(timeout: 6) { break }

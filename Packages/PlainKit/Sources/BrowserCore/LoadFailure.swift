@@ -130,7 +130,7 @@ public enum LoadFailure: Equatable, Sendable {
         case .badResponse: "The site sent something Plain can't show."
         case .blockedPort: "Plain doesn't open pages on this port."
         case .restricted: "This site is restricted on this iPhone."
-        case .blockedByPlain: "Plain blocked this page: it's on a list of ad and tracker sites."
+        case .blockedByPlain: "Plain's ad and tracker blocking stopped this page."
         case .other: "Plain couldn't open this page."
         }
     }

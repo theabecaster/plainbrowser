@@ -605,8 +605,8 @@ apply only to what it leaves open.
    → loaded. Crashed and resend have one button each (Reload); failed has Try Again. Failed for
    want of the network while cellular data (or Wi-Fi) is off for Plain: "Cellular data is off for
    Plain." with Open Settings, and Try Again under it; turning it back on reloads the page.
-   Blocked by Plain's pages list (WebKit 104): "Plain blocked this page: it's on a list of ad and
-   tracker sites." with Go Back (to the page the load left, or as Back) and Open Anyway under it, or Open
+   Blocked by Plain's pages list (WebKit 104): "Plain's ad and tracker blocking stopped
+   this page." with Go Back (to the page the load left, or as Back) and Open Anyway under it, or Open
    Anyway alone; no Try Again. Open Anyway remembers the site and loads the page.
    **Stop** ends a load without an error page. Stopped before the new page committed: the tab
    stays on the page it was showing, with that page's address and controls; a tab that had no

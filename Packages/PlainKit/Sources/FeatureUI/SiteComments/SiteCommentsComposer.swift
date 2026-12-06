@@ -58,6 +58,19 @@ struct SiteCommentsComposer: View {
                 .focused(isFocused)
                 .disabled(model.isPosting)
                 .onChange(of: model.draft) { model.draftChanged() }
+                // Return on the on-screen keyboard makes a new line, as in the chat's composer;
+                // Return on a hardware keyboard posts, and Shift-Return makes the new line. Key
+                // presses reach here from hardware keyboards only; composed text keeps its Return.
+                .onKeyPress(.return, phases: .down) { press in
+                    // Command and Control belong to the system and the app's shortcuts.
+                    guard !KeyboardComposition.isComposing, press.modifiers.isDisjoint(with: [.command, .control]) else { return .ignored }
+                    if !press.modifiers.isDisjoint(with: [.shift, .option]) {
+                        KeyboardComposition.insertNewLine()
+                        return .handled
+                    }
+                    if model.canPost { model.post() }
+                    return .handled
+                }
                 .padding(.horizontal, Spacing.m)
                 .padding(.vertical, Spacing.s)
                 .frame(minHeight: Self.fieldHeight)

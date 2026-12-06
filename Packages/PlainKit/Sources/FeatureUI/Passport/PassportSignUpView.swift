@@ -105,10 +105,19 @@ struct PassportSignUpView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The heading's and the form's heights, for `showsHeading` (the heading's is kept while it
+    /// steps aside, so the choice holds).
+    @State private var headingHeight: CGFloat = 0
+    @State private var formHeight: CGFloat = 0
+    /// The scroll view's height over the keyboard (`visibleRoom`).
+    @State private var room: CGFloat = 0
 
     var body: some View {
         GeometryReader { proxy in
-            let isShort = proxy.size.height < 560
+            // The page is the room over the keyboard: the reader keeps the sheet's full height
+            // with the keyboard up, which left the card and the heading above the visible part.
+            let height = room > 0 ? min(room, proxy.size.height) : proxy.size.height
+            let isShort = height < 560
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(spacing: 0) {
@@ -121,8 +130,12 @@ struct PassportSignUpView: View {
                                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
                         }
                         if flow.stage != .print {
-                            heading
-                                .padding(.top, isShort ? Spacing.l : Spacing.xl)
+                            if showsHeading(isShort: isShort) {
+                                heading
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headingHeight = $0 }
+                                    .padding(.top, isShort ? Spacing.l : Spacing.xl)
+                                    .transition(.opacity)
+                            }
                             // The start's buttons sit low, in one hand's reach; an open field
                             // rises with the keyboard and the room above it closes.
                             if showsCard(isShort: isShort) {
@@ -130,19 +143,21 @@ struct PassportSignUpView: View {
                             } else {
                                 Color.clear.frame(height: Spacing.xl)
                             }
-                            PassportSignInForm(flow: flow, place: .sheet, scroll: scroll)
+                            PassportSignInForm(flow: flow, place: .sheet, scroll: scroll, room: room)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
                                 .padding(.bottom, Spacing.m)
                         }
                         if flow.stage == .print { Spacer(minLength: 0) }
                     }
                     .padding(.horizontal, Spacing.xl)
                     .passportColumn()
-                    .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .top)
+                    .frame(maxWidth: .infinity, minHeight: height, alignment: .top)
                     .animation(reduceMotion ? IntroMotion.crossfade : .spring(duration: FixedChoices.passportPrintRise, bounce: 0.1), value: flow.stage)
                     .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: isShort)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
+                .visibleRoom($room)
             }
         }
         .paperSheet()
@@ -160,6 +175,15 @@ struct PassportSignUpView: View {
         if flow.stage == .print { return true }
         if typeSize.isAccessibilitySize { return false }
         return flow.formPhase == .start || !isShort
+    }
+
+    /// The heading steps aside while a field is open and it would not fit over the keyboard with
+    /// the form (the Duo's outer screen, the iPhone SE): a heading cut in half under the sheet's
+    /// header read as broken (keyboard pass, 2026-12-05). It comes back with the keyboard down.
+    private func showsHeading(isShort: Bool) -> Bool {
+        guard flow.formPhase.isEngaged, room > 0, headingHeight > 0 else { return true }
+        let top = isShort ? Spacing.l : Spacing.xl
+        return top + headingHeight + Spacing.xl + formHeight + Spacing.m <= room
     }
 
     /// "Messages" and what it is, as the intro's step says it; "Your Profile" once the account

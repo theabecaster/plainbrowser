@@ -104,6 +104,22 @@ public nonisolated enum HandleRules {
         return nil
     }
 
+    /// What Return on Add a Friend's search does (the Find button's rule): look the person up,
+    /// say which rule the name breaks, or nothing for an empty field. Digits alone are looked up,
+    /// as Find does: the server answers for them.
+    public enum SearchReturn: Equatable, Sendable {
+        case search(String)
+        case explain(HandleProblem)
+        case nothing
+    }
+
+    public static func searchReturn(_ typed: String) -> SearchReturn {
+        let handle = normalize(typed)
+        guard !handle.isEmpty else { return .nothing }
+        if let problem = problem(handle), problem != .digitsOnly { return .explain(problem) }
+        return .search(handle)
+    }
+
     /// A first handle from the name Apple shared (docs/research/messages.md §7.2): the given
     /// name, with the family name when the given name alone is too short. The name itself never
     /// leaves the device. Nil when nothing usable comes out.

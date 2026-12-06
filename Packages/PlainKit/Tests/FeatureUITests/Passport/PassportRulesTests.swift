@@ -14,6 +14,16 @@ import Vision
 
     // MARK: Handles (auth §6.4, rules 1 to 4)
 
+    /// Return on Add a Friend's search: Find's rule (docs/ui-reference.md, "The Return key").
+    @Test func searchReturn() {
+        #expect(HandleRules.searchReturn("") == .nothing)
+        #expect(HandleRules.searchReturn("  ") == .nothing)
+        #expect(HandleRules.searchReturn("@Ben") == .search("ben"))
+        #expect(HandleRules.searchReturn("12345") == .search("12345"))
+        #expect(HandleRules.searchReturn("ab") == .explain(.tooShort))
+        #expect(HandleRules.searchReturn("a-b") == .explain(.characters))
+    }
+
     @Test func handleRules() {
         #expect(HandleRules.problem("abe") == nil)
         #expect(HandleRules.problem("a.b_c9") == nil)

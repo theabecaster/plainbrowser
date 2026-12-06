@@ -37,8 +37,23 @@ enum PassportFormField: Hashable {
 /// controls under it.
 private enum PassportFormAnchor: Hashable {
     case email, code
-    /// The username row (kept in view with the name over it) and the profile's Continue.
-    case handle, profileEnd
+    /// The username row (kept in view with the name over it), the username's line and the name
+    /// step's line.
+    case handle, handleLine, nameLine
+    /// The form's foot, under its last control (the intro's Not Now): kept in view whenever the
+    /// whole form fits over the keyboard, so nothing it offers hides under the keys.
+    case end
+}
+
+/// The form's height and the room its scroll view has over the keyboard, read when the scroll
+/// runs (after the keyboard's rise), not when the focus changed.
+@MainActor private final class PassportFormFit {
+    var height: CGFloat = 0
+    var room: CGFloat = 0
+    var fits: Bool { room > 0 && height > 0 && height <= room }
+    /// The scroll waiting for the keyboard: a newer one (another field, the form growing)
+    /// replaces it, and the keyboard going down cancels it.
+    var pending: Task<Void, Never>?
 }
 
 struct PassportSignInForm: View {
@@ -46,11 +61,15 @@ struct PassportSignInForm: View {
     var place: PassportFormPlace
     /// The scroll view the form is in: the active part is scrolled clear of the keyboard.
     var scroll: ScrollViewProxy?
+    /// The scroll view's visible height (with the keyboard up, what is left over it): where the
+    /// whole form fits, all of it is kept in view, else the active field and what follows it.
+    var room: CGFloat = 0
 
     @FocusState private var focus: PassportFormField?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = 0
     @State private var confirmsNewAccount = false
+    @State private var fit = PassportFormFit()
 
     private var phase: PassportFlow.FormPhase { flow.formPhase }
     private var reveal: Animation { reduceMotion ? IntroMotion.crossfade : Motion.reveal }
@@ -100,8 +119,21 @@ struct PassportSignInForm: View {
                 }
                 .accessibilityIdentifier("introNotNow")
             }
+            Color.clear.frame(height: 0).id(PassportFormAnchor.end)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            width = size.width
+            let grew = abs(size.height - fit.height) > 1
+            fit.height = size.height
+            // A line, the suggestion or a button arriving under the open field (a failure, the
+            // typo check, Resend, the spam line when the wait ends) is kept in view too.
+            if grew, focus != nil { keepInView(focus, after: 0.1) }
+        }
+        .onChange(of: room, initial: true) { _, room in
+            fit.room = room
+            // The keyboard rising or settling changes the room: scroll again for the room it leaves.
+            if focus != nil { keepInView(focus, after: 0.05) }
+        }
         .animation(reveal, value: phase)
         .animation(reveal, value: flow.stage == .print)
         .onChange(of: phase, initial: true) { _, phase in focusFor(phase) }
@@ -247,11 +279,16 @@ struct PassportSignInForm: View {
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .submitLabel(.send)
+                        // Return sends the code; an address that can't be one says so in the line.
+                        .submitLabel(.continue)
                         .font(.body)
                         .foregroundStyle(phase == .code ? Style.inkSecondary : Style.ink)
                         .focused($focus, equals: .email)
-                        .onSubmit { Task { await flow.sendCode() } }
+                        .onSubmit {
+                            // The keyboard stays: the code takes it next, or the address is fixed here.
+                            focus = .email
+                            Task { await flow.sendCode() }
+                        }
                         .accessibilityIdentifier("passportEmailField")
                     emailTrailing
                 }
@@ -384,7 +421,12 @@ struct PassportSignInForm: View {
                     // for a username that does not exist yet.
                     .submitLabel(.continue)
                     .focused($focus, equals: .handle)
-                    .onSubmit { Task { await flow.setHandle() } }
+                    // Return is Continue: at once when the name is free, after the check while it
+                    // runs; otherwise the line under the field says why.
+                    .onSubmit {
+                        focus = .handle
+                        Task { await flow.submitHandle() }
+                    }
                     .accessibilityLabel("Username")
                     .accessibilityIdentifier("passportHandleField")
                 HandleMark(status: flow.handleStatus)
@@ -398,6 +440,7 @@ struct PassportSignInForm: View {
                 isProblem: flow.handleStatus.isUnavailable || flow.failure != nil
             )
             .accessibilityIdentifier("passportHandleLine")
+            .id(PassportFormAnchor.handleLine)
             if case .failed = flow.handleStatus {
                 Button("Try Again") { flow.retryHandleCheck() }
                     .font(.subheadline.weight(.semibold))
@@ -413,7 +456,6 @@ struct PassportSignInForm: View {
             .accessibilityLabel(flow.busy == .handle ? "Saving" : "Continue")
             .accessibilityIdentifier("passportHandleContinue")
             .padding(.bottom, Spacing.s)
-            .id(PassportFormAnchor.profileEnd)
         }
     }
 
@@ -426,13 +468,17 @@ struct PassportSignInForm: View {
                 .submitLabel(.continue)
                 .font(.body)
                 .focused($focus, equals: .name)
-                .onSubmit { Task { await flow.saveName() } }
+                .onSubmit {
+                    focus = .name
+                    Task { await flow.saveName() }
+                }
                 .accessibilityLabel("Name, optional")
                 .accessibilityIdentifier("passportNameField")
                 .passportField(ring: .rest)
                 .id(PassportFormAnchor.handle)
             PassportLine(text: flow.failure?.line ?? "People you message see your name.", isProblem: flow.failure != nil)
                 .accessibilityIdentifier("passportNameLine")
+                .id(PassportFormAnchor.nameLine)
             Button { Task { await flow.saveName() } } label: {
                 PassportButtonLabel(title: "Continue", isBusy: flow.busy == .name)
             }
@@ -441,7 +487,6 @@ struct PassportSignInForm: View {
             .accessibilityLabel(flow.busy == .name ? "Saving" : "Continue")
             .accessibilityIdentifier("passportNameContinue")
             .padding(.bottom, Spacing.s)
-            .id(PassportFormAnchor.profileEnd)
         }
     }
 
@@ -477,18 +522,28 @@ struct PassportSignInForm: View {
     /// is scrolled clear of it, with what follows it.
     private func fieldFocused(_ field: PassportFormField?) {
         if field == .email, flow.emailStep == .code, flow.stage == .email { changeEmail() }
+        // After the keyboard's own rise, so the room it leaves is known.
+        keepInView(field, after: FixedChoices.passportKeyboardSettle)
+    }
+
+    /// Keeps the open field in view: the whole form when it fits over the keyboard (the intro's Not
+    /// Now with it), else the field with its line and the controls under it.
+    private func keepInView(_ field: PassportFormField?, after delay: TimeInterval) {
+        fit.pending?.cancel()
         guard let field, let scroll else { return }
-        let anchor: PassportFormAnchor = switch field {
+        let own: PassportFormAnchor = switch field {
         case .email: .email
         case .code: .code
-        // The name with the username under it (or, alone, its Continue); the username with its
-        // line and Continue.
-        case .name: flow.stage == .name ? .profileEnd : .handle
-        case .handle: .profileEnd
+        // Where the whole form doesn't fit (a phone on its side, an accessibility size), the field
+        // and its line come first; Continue is a scroll away, and Return is Continue. The name
+        // keeps the username under it in view.
+        case .name: flow.stage == .name ? .nameLine : .handle
+        case .handle: .handleLine
         }
-        Task { @MainActor in
-            // After the keyboard's own rise, so the room it leaves is known.
-            try? await Task.sleep(for: .seconds(FixedChoices.passportKeyboardSettle))
+        fit.pending = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            let anchor = fit.fits ? PassportFormAnchor.end : own
             withAnimation(reveal) { scroll.scrollTo(anchor, anchor: .bottom) }
         }
     }

@@ -17,7 +17,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     /// Builds the card for a link in the text.
     var cardProvider: ((URL, @escaping @MainActor (PostCard) -> Void) async -> PostCard?)?
 
-    let textView = UITextView()
+    /// Return on the on-screen keyboard makes a new line, as in Messages; Return on a hardware
+    /// keyboard sends, and Shift-Return makes the new line (`ComposerTextView`).
+    let textView = ComposerTextView()
     private let placeholder = UILabel()
     /// `setWaiting`'s line, kept for when the field is writable.
     private var waitingLine: String?
@@ -63,6 +65,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         textView.textContainerInset = UIEdgeInsets(top: 9, left: 10, bottom: 9, right: 4)
         textView.isScrollEnabled = false
         textView.delegate = self
+        textView.onHardwareReturn = { [weak self] in self?.send() }
         textView.accessibilityIdentifier = "chat.composer.field"
         textView.accessibilityLabel = MessagesWording.messagePlaceholder
         placeholder.text = MessagesWording.messagePlaceholder
@@ -391,6 +394,34 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         if let cardURL { dismissed.insert(cardURL) }
         clearCard()
     }
+}
+
+/// The composer's text view: Return on a hardware keyboard sends (the Mac's and iPad Messages'
+/// rule), Shift-Return or Option-Return makes a new line, and the on-screen keyboard's Return makes
+/// a new line. Key commands, which only hardware keyboards send, ahead of the text system; text
+/// still being composed (marked text, as in Japanese input) keeps Return to confirm it.
+final class ComposerTextView: UITextView {
+    var onHardwareReturn: () -> Void = {}
+
+    override var keyCommands: [UIKeyCommand]? {
+        let send = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(returnSends))
+        let shift = UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(returnMakesNewLine))
+        let option = UIKeyCommand(input: "\r", modifierFlags: .alternate, action: #selector(returnMakesNewLine))
+        for command in [send, shift, option] { command.wantsPriorityOverSystemBehavior = true }
+        return (super.keyCommands ?? []) + [send, shift, option]
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(returnSends) || action == #selector(returnMakesNewLine) {
+            // Composing: the text system's own Return confirms the text.
+            return markedTextRange == nil && isEditable
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    @objc private func returnSends() { onHardwareReturn() }
+
+    @objc private func returnMakesNewLine() { insertText("\n") }
 }
 
 /// What the next message answers or edits: a symbol, who or what, one line of it, and ×.

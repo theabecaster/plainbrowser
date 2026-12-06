@@ -24,10 +24,10 @@ extension StepView {
             if step == .messages {
                 // The sign-in is on the page: it all scrolls, so the open field stays above the
                 // keyboard.
-                MessagesScrollPage { scroll, height in
+                MessagesScrollPage { scroll, height, room in
                     VStack(spacing: 0) {
                         Spacer(minLength: 16)
-                        stack(buttonsInside: true, scroll: scroll)
+                        stack(buttonsInside: true, scroll: scroll, room: room)
                         Spacer(minLength: 16)
                     }
                     .frame(minHeight: height)
@@ -63,7 +63,7 @@ extension StepView {
     }
 
     /// The one-column group: the words, the picture, its notes and (when it all fits) the buttons.
-    private func stack(buttonsInside: Bool, scroll: ScrollViewProxy? = nil) -> some View {
+    private func stack(buttonsInside: Bool, scroll: ScrollViewProxy? = nil, room: CGFloat = 0) -> some View {
         VStack(spacing: 0) {
             heading
             // With a field open the conversation steps aside for it.
@@ -74,7 +74,7 @@ extension StepView {
                     .transition(.opacity)
             }
             notes
-            if buttonsInside { actions(scroll: scroll).padding(.top, 14) }
+            if buttonsInside { actions(scroll: scroll, room: room).padding(.top, 14) }
         }
         .frame(maxWidth: IntroStyle.contentWidth)
         .frame(maxWidth: .infinity)
@@ -163,10 +163,10 @@ extension StepView {
             if step == .messages {
                 // The sign-in is on the page: it all scrolls, so the open field stays above the
                 // keyboard.
-                MessagesScrollPage { scroll, height in
+                MessagesScrollPage { scroll, height, room in
                     CenteredAboveFoot(minHeight: height) {
                         wordsStack
-                        actions(scroll: scroll)
+                        actions(scroll: scroll, room: room)
                     }
                 }
             } else {
@@ -321,13 +321,13 @@ extension StepView {
     }
 
     /// The buttons, no wider than `FixedChoices.introButtonMaxWidth`, last for VoiceOver.
-    private var actions: some View { actions(scroll: nil) }
+    private var actions: some View { actions(scroll: nil, room: 0) }
 
     /// The same, with the Messages step's sign-in told the page it scrolls in.
-    @ViewBuilder private func actions(scroll: ScrollViewProxy?) -> some View {
+    @ViewBuilder private func actions(scroll: ScrollViewProxy?, room: CGFloat) -> some View {
         Group {
             if step == .messages {
-                MessagesForm(model: model, scroll: scroll).entrance(4)
+                MessagesForm(model: model, scroll: scroll, room: room).entrance(4)
             } else {
                 buttons
             }
@@ -490,19 +490,23 @@ private struct WideColumns<Words: View, Picture: View>: View {
     }
 }
 /// The Messages step's page in the regular layouts: a scroll view that hands its content the
-/// proxy (to keep the open field above the keyboard) and its own height (to fill it while it fits).
+/// proxy (to keep the open field above the keyboard), its own height (to fill it while it fits)
+/// and its visible height over the keyboard (`PassportSignInForm.room`).
 private struct MessagesScrollPage<Content: View>: View {
-    @ViewBuilder var content: (ScrollViewProxy, CGFloat) -> Content
+    @ViewBuilder var content: (ScrollViewProxy, CGFloat, CGFloat) -> Content
+    @State private var room: CGFloat = 0
 
     var body: some View {
         GeometryReader { proxy in
             ScrollViewReader { scroll in
                 ScrollView {
-                    content(scroll, proxy.size.height)
+                    // The room over the keyboard, where the scroll view says it.
+                    content(scroll, room > 0 ? min(room, proxy.size.height) : proxy.size.height, room)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.hidden)
                 .scrollDismissesKeyboard(.interactively)
+                .visibleRoom($room)
             }
         }
     }

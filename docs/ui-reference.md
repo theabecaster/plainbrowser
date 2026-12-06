@@ -90,6 +90,37 @@ Holding ⌘ lists the shortcuts where the system shows that overlay. VoiceOver a
 get the bar's gestures as actions on the pill (Previous Tab, Next Tab, New Tab, Show All Tabs),
 and the two-finger scrub closes the search field or the overview.
 
+### Forms with the keyboard up (2026-12-05, keyboard pass)
+
+Every text field lays out on every screen Plain supports with the keyboard up
+(`KeyboardCaptureTests` on the matrix rows, docs/device-matrix.md):
+
+- **The open field and its one line stay above the keyboard.** A form's scroll view scrolls them
+  clear once the keyboard has risen (`PassportSignInForm`, `revealsAboveKeyboard` for List notes),
+  and again when a line, a suggestion or a button arrives under the field.
+- **The whole form when it fits.** Where the form fits over the keyboard it is all kept in view,
+  so its last control (the intro's Not Now) never hides under the keys; where it doesn't (an
+  accessibility text size, a phone on its side), the open field, its line and the controls under
+  it come first, and the rest is a scroll away.
+- **The intro gives up its picture first.** While a Messages field is open on a phone the dawn
+  window closes to a band and the conversation steps aside; they come back with the keyboard down.
+- **Composers ride the keyboard** (`keyboardLayoutGuide`); their counter and context rows stay in
+  them.
+- **iPad's number pad floats.** For the 6-digit code iPadOS shows a small floating number pad by
+  the field, over the page and not under it: nothing moves for it, and the field and its line stay
+  clear of it.
+
+### The Return key (owner, 2026-12-05)
+
+Every text field's Return says what it does and does it, as iOS users expect:
+
+- **A field with another after it** (the profile's name, then the username): Next, and Return moves to that field.
+- **The last field of a form:** a label that names the action, and Return performs it. Email: Continue sends the code. Username and the name-only step: Continue. Add a Friend: Search looks the person up. A group's name and the Passport's name: Done saves (with nothing changed it only closes the keyboard).
+- **When the action can't run yet** (an address that can't be one, a username that is taken, too short or still being checked, a name that breaks a rule): Return never submits and never goes dead. The keyboard stays up and the one line under the field says why, with the "nothing there" haptic. A username still being checked continues by itself once it is free; after a failed check, Return checks again.
+- **The 6-digit code** has the number pad, with no Return: the sixth digit sends it.
+- **Composers** (a chat, Site Comments) and multi-line notes (a report): the on-screen Return makes a new line, as in Messages; Send is the button. On a hardware keyboard Return sends and Shift-Return makes a new line (text still being composed, such as Japanese input, takes Return to confirm it).
+- **Keyboard and content types fit the field:** email address with AutoFill for the email, one-time code for the code, name for names, and no autocorrection or capitals for usernames.
+
 ## Chrome
 
 - The page gets the screen. Controls show only while they apply, for example the progress bar while loading or a "Reopen tab" toast after a close.

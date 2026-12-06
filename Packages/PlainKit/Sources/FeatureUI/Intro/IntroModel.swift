@@ -92,6 +92,14 @@ final class IntroModel {
     /// A field of the sign-in is open (the keyboard is up): the step makes room for it.
     var messagesEngaged: Bool { messagesFlow?.formPhase.isEngaged ?? false }
 
+    /// A Messages field is open in the phone's layout: the dawn window closes to a band for the
+    /// keyboard (`IntroLayout.windowHeight`).
+    var typingOnPhone: Bool { mode == .phone && step == .messages && messagesEngaged }
+
+    /// The view controller moves the dawn window when `typingOnPhone` changes (the steps' SwiftUI
+    /// reports it: the flow lives in the step).
+    @ObservationIgnored var onTypingChange: (() -> Void)?
+
     init(defaultBrowserStep: Bool, iconStep: Bool, icon: AppIconChoice, messagesStep: Bool = IntroModel.offersMessagesStep()) {
         flavor = .firstRun
         steps = Self.initialSteps(defaultBrowserStep: defaultBrowserStep, iconStep: iconStep, messagesStep: messagesStep)

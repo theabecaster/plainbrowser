@@ -578,6 +578,9 @@ private struct InviteButton: View {
 struct AddFriendView: View {
     @Bindable var coordinator: PassportCoordinator
     @State private var handle = ""
+    /// Return on a name that can't be one: the rule it breaks, under the field.
+    @State private var problem: HandleProblem?
+    @FocusState private var handleFocused: Bool
     @State private var linkAnchor = PassportShareAnchor()
     @State private var inviteAnchor = PassportShareAnchor()
 
@@ -604,8 +607,10 @@ struct AddFriendView: View {
                         .autocorrectionDisabled()
                         .keyboardType(.asciiCapable)
                         .submitLabel(.search)
-                        .onSubmit { coordinator.search(handle) }
+                        .focused($handleFocused)
+                        .onSubmit(find)
                         .onChange(of: handle) { _, typed in
+                            problem = nil
                             let normal = String(HandleRules.normalize(typed).prefix(FixedChoices.handleLength.upperBound))
                             if normal != typed { handle = normal }
                         }
@@ -622,6 +627,12 @@ struct AddFriendView: View {
                     }
                 }
                 .animation(Motion.quick, value: HandleRules.problem(handle) == nil)
+            } footer: {
+                if let problem {
+                    Text(problem.line)
+                        .foregroundStyle(Style.inkSecondary)
+                        .accessibilityIdentifier("addFriendProblem")
+                }
             }
             .paperRows()
 
@@ -643,6 +654,19 @@ struct AddFriendView: View {
         .tint(Style.ink)
         .paperSheet()
         .sheetTitle("Add a Friend")
+    }
+
+    /// Return: Find, when the name can be one; else the rule it breaks, keyboard still up.
+    private func find() {
+        switch HandleRules.searchReturn(handle) {
+        case .search(let name): coordinator.search(name)
+        case .explain(let rule):
+            problem = rule
+            Haptic.nothingThere.play()
+            handleFocused = true
+        case .nothing:
+            handleFocused = true
+        }
     }
 
     private func label(_ title: String, _ systemImage: String) -> some View {
@@ -855,7 +879,9 @@ struct ProfileEditView: View {
             Section {
                 TextField("Name", text: $name)
                     .textContentType(.name)
+                    // Return is Save when there is something to save; otherwise it closes the keyboard.
                     .submitLabel(.done)
+                    .onSubmit { if hasChanges { save() } }
                     .onChange(of: name) { _, typed in
                         if typed.count > FixedChoices.profileNameMax { name = String(typed.prefix(FixedChoices.profileNameMax)) }
                     }
@@ -871,11 +897,7 @@ struct ProfileEditView: View {
             Button { dismiss() } label: { Label("Back", systemImage: "chevron.backward").labelStyle(.iconOnly) }
                 .buttonStyle(SheetHeaderButtonStyle(font: .body.weight(.semibold), alignment: .leading))
         } trailing: {
-            Button("Save") {
-                Task {
-                    if await coordinator.home.saveProfile(name: name, photoJPEG: photo) { dismiss() }
-                }
-            }
+            Button("Save", action: save)
             .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
             .disabled(!hasChanges || coordinator.home.isSavingProfile)
             .accessibilityIdentifier("profileSave")
@@ -897,6 +919,13 @@ struct ProfileEditView: View {
                 guard !Task.isCancelled, let square else { return }
                 photo = square
             }
+        }
+    }
+
+    private func save() {
+        guard !coordinator.home.isSavingProfile else { return }
+        Task {
+            if await coordinator.home.saveProfile(name: name, photoJPEG: photo) { dismiss() }
         }
     }
 }

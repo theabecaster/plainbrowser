@@ -138,6 +138,50 @@ import Testing
         await pair.stop()
     }
 
+    /// Review M2: a commit signed by a device its account removed before the row's place in the
+    /// queue never moves the chain, whatever list it was once in: the conversation says it can't
+    /// be verified.
+    @Test func aCommitFromARemovedDeviceIsRefused() async throws {
+        let pair = try await Pair.make()
+        let anaAccount = try #require(ID16(uuidString: await pair.ana.accountID))
+        let conversation = try #require(ID16(uuidString: pair.conversation))
+        _ = await pair.ana.send("first", in: pair.conversation)
+        try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["first"] }
+        let members = try #require(await pair.ben.engine.chain(of: conversation)).receiveState.members
+        let accountKey = try #require(try pair.ana.secrets.accountKey(anaAccount))
+        let oldKey = try #require(try pair.ana.secrets.deviceKey())
+        let oldDevice = try #require(await pair.ana.engine.own?.device)
+
+        // Ana adds a device, then removes her first one; both lists reach Ben as queue rows.
+        var head = try #require(await pair.ben.engine.pin(of: anaAccount)).head
+        for change in [true, false] {
+            let list = change
+                ? try DeviceListBuilder.next(after: head, adding: [(ID16.random(), DeviceKey().publicKey)], nowMs: pair.clock.now)
+                : try DeviceListBuilder.next(after: head, removing: [oldDevice], everRemoved: [oldDevice], nowMs: pair.clock.now)
+            head = try SignedDeviceList(signing: list, with: accountKey)
+            await pair.server.inject([
+                "kind": "device_list", "at": pair.clock.now, "account_id": anaAccount.uuidString,
+                "list": ["dl": Base64URL.encode(head.dl), "sig": Base64URL.encode(head.sig)],
+            ], to: "ben")
+        }
+        try await eventually("removed at Ben") { await pair.ben.engine.pin(of: anaAccount)?.head.list.version == 3 }
+
+        // Then a commit signed by the removed device's key.
+        let commit = try SignedCommit(
+            signing: try Commit(
+                conversationID: conversation, kind: .dm, predVersion: 0, predHash: .zero, op: .create, actorAccount: anaAccount,
+                actorDevice: oldDevice, issuedAt: pair.clock.now, targets: [], members: members
+            ),
+            with: oldKey
+        )
+        await pair.server.injectCommit(conversation, commit: commit, to: "ben")
+        try await eventually("refused") {
+            await count(pair.ben, "SELECT state FROM conversation WHERE server_id = '\(pair.conversation)'") == StoredConversationState.unverifiable.rawValue
+        }
+        #expect(await count(pair.ben, "SELECT count(*) FROM held_commit") == 0)
+        await pair.stop()
+    }
+
     /// Review M6: a new chat whose first row needs a fetch that fails for want of the network
     /// waits and comes again; it is never dropped.
     @Test func aNewChatSurvivesANetworkBlip() async throws {

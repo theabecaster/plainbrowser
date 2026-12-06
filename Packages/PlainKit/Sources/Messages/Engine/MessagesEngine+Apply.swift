@@ -114,6 +114,11 @@ extension MessagesEngine {
                     result.changed = true
                     return result
                 }
+                // The self copy of a copy this account sent to someone a message left out: the
+                // message is already here under its own id.
+                if fromMe, try db.int("SELECT 1 FROM message_exclusion WHERE copy_client_id = ?", [fields.clientID.bytes]) != nil {
+                    return result
+                }
                 var replyID: Int64?
                 var replyAuthor: Int64?
                 if let reply = header.reply {

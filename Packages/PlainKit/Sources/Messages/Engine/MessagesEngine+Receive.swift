@@ -376,7 +376,15 @@ extension MessagesEngine {
                 outcome = .invalid
             }
         }
-        if case .needActorList = outcome { return nil }
+        if case .needActorList = outcome {
+            // Signed by a device this account removed before the row's place (its key verifies,
+            // but not here): refused, never applied. An identity change that waits for Accept,
+            // or a device no list shows yet, waits instead.
+            if let t = trust[actor], t.state != .changed, let old = t.historicalDeviceKey(device), commit.isSigned(by: old) {
+                return chain.refuseRevokedActor()
+            }
+            return nil
+        }
         return outcome
     }
 

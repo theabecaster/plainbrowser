@@ -251,6 +251,11 @@ public struct MembershipChain: Equatable, Sendable {
         return .applied
     }
 
+    /// A `commit` row signed by a device its account removed before the row's place in the
+    /// queue (a revoked or stolen key): it never moves the chain, and the chain cannot follow the
+    /// server's past it, so the conversation is unverifiable.
+    public mutating func refuseRevokedActor() -> CommitRowOutcome { fail(.invalid) }
+
     private mutating func fail(_ outcome: CommitRowOutcome) -> CommitRowOutcome {
         unverifiable = true
         return outcome

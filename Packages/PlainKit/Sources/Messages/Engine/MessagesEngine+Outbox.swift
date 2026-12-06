@@ -214,13 +214,17 @@ extension MessagesEngine {
             _ = try? await store.write { db in
                 if let message = item.messageID, item.kind == .message {
                     if item.content.audience == .account, let to = item.content.toAccount.flatMap(ID16.init(uuidString:)) {
-                        // A copy for an account the message left out: it has it now.
+                        // A copy for an account the message left out: it has it now, unless that
+                        // account was left out again (its key changed once more): the next
+                        // Accept makes another copy. The copy's id stays, so its self copy here
+                        // is still known.
+                        let reached = !excluded.contains(to)
                         try db.execute(
                             sql: """
-                                UPDATE message_exclusion SET delivered = 1, copy_seq = ?
+                                UPDATE message_exclusion SET delivered = ?, copy_seq = CASE WHEN ? THEN ? END
                                 WHERE message_id = ? AND copy_client_id = ? AND contact_id = (SELECT id FROM contact WHERE account_id = ?)
                                 """,
-                            arguments: [Int64(seq), message, item.clientID.bytes, to.uuidString]
+                            arguments: [reached, reached, Int64(seq), message, item.clientID.bytes, to.uuidString]
                         )
                     } else {
                         try Self.noteExclusions(message: message, excluded: excluded, content: item.content, nowMs: now, in: db)
@@ -326,11 +330,16 @@ extension MessagesEngine {
         }
         let state = chain.sendState
         let content = Self.sealedContent(item.content, kind: item.kind, at: state.hash)
+        // A copy for an account a message left out (`resendExcluded`) is a `message` bundle: the
+        // server takes exactly every required device, so it goes to that account and to this
+        // account's own devices, and names every other member excluded (api §5 check 7).
+        let copyTo = item.kind == .message && content.audience == .account ? content.toAccount.flatMap(ID16.init(uuidString:)) : nil
         let members: [ID16] = switch content.audience {
         case .everyone, .members: state.members.map(\.account)
-        case .account: [content.toAccount.flatMap(ID16.init(uuidString:))].compactMap { $0 }
+        case .account: copyTo.map { [own.account, $0] } ?? [content.toAccount.flatMap(ID16.init(uuidString:))].compactMap { $0 }
         case .own: [own.account]
         }
+        let others = copyTo.map { to in state.members.map(\.account).filter { $0 != to && $0 != own.account } } ?? []
         // Lists and prekeys: fetched when unknown or older than an hour (a prekey window is a week).
         let now = nowMs
         for account in members {
@@ -409,7 +418,9 @@ extension MessagesEngine {
         }
         let input = BundleHashInput(
             clientID: item.clientID, conversationID: item.conversation, membershipVersion: state.version, membershipHash: state.hash,
-            retractSeq: content.retractSeq, excluded: content.audience == .everyone ? audience.excluded : [], envelopes: envelopes
+            retractSeq: content.retractSeq,
+            excluded: content.audience == .everyone ? audience.excluded : copyTo != nil ? Array(Set(others + audience.excluded)).sorted() : [],
+            envelopes: envelopes
         )
         do { return try Wire.BundleRequest(input) } catch { throw SealRefusal.cannotSend("bundle") }
     }
@@ -487,7 +498,8 @@ extension MessagesEngine {
                 sql: """
                     SELECT x.message_id, x.content, m.conversation_id, m.state, m.kind, m.body, m.edit_count, m.sent_at FROM message_exclusion x
                     JOIN message m ON m.id = x.message_id
-                    WHERE x.contact_id = ? AND x.delivered = 0 AND x.copy_client_id IS NULL AND m.seq IS NOT NULL
+                    WHERE x.contact_id = ? AND x.delivered = 0 AND m.seq IS NOT NULL
+                      AND (x.copy_client_id IS NULL OR (x.copy_seq IS NULL AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.client_id = x.copy_client_id)))
                     ORDER BY m.sort_key
                     """,
                 arguments: [contact]

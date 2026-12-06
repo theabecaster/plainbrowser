@@ -1,6 +1,7 @@
 // Package web serves Plain's few web routes on the apex host
-// (docs/research/share-plain.md §4): /get, /get/go, /get.png, /join and
-// /@<handle>. They are constants served from memory: no database, no disk,
+// (docs/research/share-plain.md §4): /get, /get/go, /get.png, /join,
+// /@<handle>, /c (a shared comment, site-comments §9), /support, the
+// email's mark and the association file. They are constants served from memory: no database, no disk,
 // no cookie. Only the route name is ever logged.
 package web
 
@@ -96,11 +97,17 @@ const pageStyle = `html{background:#FFF6E6;color:#121552;font:17px/1.4 ui-serif,
 // pageScript builds the Open in Plain link from the fragment. It reads
 // location.hash, never makes a request, and does nothing else. On /join
 // the fragment is an invite code, normalised by auth §6.3's rules; on
-// /@handle it may carry k=<22 base64url characters>.
+// /@handle it may carry k=<22 base64url characters>; on /c it is a shared
+// comment's <host>/<id> (site-comments §9), handed to the app whole inside
+// the open command's url, which the app checks with its own rules.
 const pageScript = `(function(){` +
 	`var m=document.getElementById("m"),o=document.getElementById("o"),t=document.getElementById("t");` +
 	`if(!m||!o||!t)return;` +
 	`var s=m.getAttribute("data-s"),h=m.getAttribute("data-h"),f=location.hash.slice(1),i,c,n,r="";` +
+	`if(m.getAttribute("data-c")){` +
+	`if(/^[a-z0-9.-]{1,253}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(f)){` +
+	`o.setAttribute("href",s+"://open?url="+encodeURIComponent("https://plainbrowser.com/c#"+f));o.removeAttribute("hidden")}` +
+	`else{o.parentNode.removeChild(o);t.textContent="This link is incomplete."}return}` +
 	`if(h){` +
 	`if(/^k=[A-Za-z0-9_-]{22}$/.test(f))r="#"+f;` +
 	`o.setAttribute("href",s+"://add/"+h+r);o.removeAttribute("hidden");return}` +
@@ -136,7 +143,7 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 {{if .Refresh}}<meta http-equiv="refresh" content="0; url=/get/go">
 {{end}}<style>{{.Style}}</style>
 </head>
-<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Unavailable}}<p>Plain isn't available yet.</p>{{else}}{{if .Link}}<a href="/get/go">Get Plain</a>{{end}}{{end}}{{if .Email}}<p>Questions, reports and appeals: <a href="mailto:{{.Email}}">{{.Email}}</a></p>{{end}}{{if .Open}}<p id="t">Then come back here and tap Open in Plain.</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
+<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{if .Comment}} data-c="1"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Unavailable}}<p>Plain isn't available yet.</p>{{else}}{{if .Link}}<a href="/get/go">Get Plain</a>{{end}}{{end}}{{if .Email}}<p>Questions, reports and appeals: <a href="mailto:{{.Email}}">{{.Email}}</a></p>{{end}}{{if .Open}}<p id="t">Then come back here and tap Open in Plain.</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
 </html>
 `))
 
@@ -150,6 +157,7 @@ type pageData struct {
 	Open        bool
 	Scheme      string
 	Handle      string
+	Comment     bool
 	Email       string
 	Heading     string
 	Style       template.CSS
@@ -163,6 +171,7 @@ type Site struct {
 	get       []byte
 	goPage    []byte // /get/go's answer without a target
 	join      []byte
+	comment   []byte
 	support   []byte // nil: no support address is configured
 	aasa      []byte
 	cspPlain  string
@@ -202,6 +211,11 @@ func New(cfg Config) *Site {
 		s.support = s.render(pageData{Description: "Help with Plain.", Path: "/support", Heading: "Plain support",
 			Link: false, Email: cfg.SupportEmail})
 	}
+	// /c: one static page for every shared comment (site-comments §9). It
+	// shows no comment; the host and the id stay in the fragment, which no
+	// server or edge log sees.
+	s.comment = s.render(pageData{Description: "A comment on Plain.", Path: "/c", Heading: "A comment on Plain",
+		Link: s.target != "", Unavailable: s.target == "", Open: true, Comment: true})
 	s.join = s.render(pageData{Description: "An invite to Messages.", Path: "/join", Heading: "You're invited to Plain.",
 		Link: s.target != "", Unavailable: s.target == "", Open: true})
 	return s
@@ -234,6 +248,7 @@ const (
 	routeImage   = "/get.png"
 	routeMark    = "/brand/mark@2x.png"
 	routeJoin    = "/join"
+	routeComment = "/c"
 	routeHandle  = "/@{handle}"
 	routeAASA    = "/.well-known/apple-app-site-association"
 	routeSupport = "/support"
@@ -255,6 +270,8 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		route = routeMark
 	case path == "/join":
 		route = routeJoin
+	case path == "/c":
+		route = routeComment
 	case strings.HasPrefix(path, "/@"):
 		route = routeHandle
 	case path == routeAASA && s.aasa != nil:
@@ -306,6 +323,8 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.write(w, r, markPNG)
 	case routeJoin:
 		s.page(w, r, s.join, s.cspScript, "public, max-age=300")
+	case routeComment:
+		s.page(w, r, s.comment, s.cspScript, "public, max-age=300")
 	case routeSupport:
 		s.page(w, r, s.support, s.cspPlain, "public, max-age=300")
 	case routeAASA:

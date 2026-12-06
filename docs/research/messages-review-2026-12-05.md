@@ -184,6 +184,15 @@ B3 feeds B4: every forced key replacement sets up B4 for every friend.
 
 TestFlight needs packages 1 to 3. App Store review also needs package 4.
 
+## 6A. Status (fix lanes)
+
+- **Package 1, server code (fix-prod-server, 2026-12-05): closed** M19, M20, M21, M32, M33, M34,
+  the server half of M16 (`/support` required in prod), and the server minors: `/c`, the storage
+  budget, the deletion notice and `notified_at`, the "+tag" ban, the Cloudflare client address.
+  B1 and B2 now need only the lead's steps in `docs/messages-prod-deploy.md` (Railway service,
+  Postgres with PITR, bucket, variables, domains, the Worker switch, Apple portal, Resend key and
+  DMARC). Decisions: `docs/decisions.md`, "Messages: production server".
+
 ## 7. Not covered
 
 - No Swift tests, iOS builds, simulator or device runs. The only test run was the server protocol package. Every other finding comes from reading the code, plus live checks of DNS, HTTP and Railway's dev environment.

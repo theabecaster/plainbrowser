@@ -393,22 +393,22 @@ func TestScriptInNode(t *testing.T) {
 		Text    string  `json:"text"`
 		Calls   int     `json:"calls"`
 	}
-	run := func(scheme, handle, hash string) result {
+	runPage := func(scheme, handle, hash, comment string) result {
 		harness := `
-const [scheme, handle, hash, script] = JSON.parse(process.argv[process.argv.length - 1]);
+const [scheme, handle, hash, script, comment] = JSON.parse(process.argv[process.argv.length - 1]);
 let calls = 0;
 const o = {attrs: {hidden: ""}, removed: false,
   setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; },
   parentNode: {removeChild(n) { n.removed = true; }}};
 const t = {textContent: "Then come back here and tap Open in Plain."};
-const m = {getAttribute(k) { return k === "data-s" ? scheme : (k === "data-h" ? (handle || null) : null); }};
+const m = {getAttribute(k) { return k === "data-s" ? scheme : (k === "data-h" ? (handle || null) : (k === "data-c" ? (comment || null) : null)); }};
 globalThis.document = {getElementById(id) { return {m, o, t}[id] || null; }};
 globalThis.location = {hash};
 globalThis.fetch = () => { calls++; };
 globalThis.XMLHttpRequest = function () { calls++; };
 new Function(script)();
 console.log(JSON.stringify({href: o.attrs.href ?? null, hidden: "hidden" in o.attrs, removed: o.removed, text: t.textContent, calls}));`
-		arg, _ := json.Marshal([]string{scheme, handle, hash, Script()})
+		arg, _ := json.Marshal([]string{scheme, handle, hash, Script(), comment})
 		out, err := exec.Command(node, "-e", harness, string(arg)).CombinedOutput()
 		if err != nil {
 			t.Fatalf("node: %v\n%s", err, out)
@@ -418,6 +418,19 @@ console.log(JSON.stringify({href: o.attrs.href ?? null, hidden: "hidden" in o.at
 			t.Fatalf("%s", out)
 		}
 		return r
+	}
+	run := func(scheme, handle, hash string) result { return runPage(scheme, handle, hash, "") }
+	// /c: a shared comment's fragment goes to the app inside an open command.
+	id := "0b8f6c1e-2f4a-4d3b-9c1e-5a6b7c8d9e0f"
+	if r := runPage("plainbrowser", "", "#example.com/"+id, "1"); r.Href == nil || r.Hidden || r.Removed || r.Calls != 0 ||
+		*r.Href != "plainbrowser://open?url=https%3A%2F%2Fplainbrowser.com%2Fc%23example.com%2F"+id {
+		t.Errorf("/c: %+v", r)
+	}
+	for _, hash := range []string{"", "#example.com", "#example.com/" + strings.ToUpper(id), "#Example.com/" + id,
+		"#example.com/" + id + "?x", `#a"b.com/` + id, "#javascript:alert(1)/" + id, "#example.com/" + id + "/x"} {
+		if r := runPage("plainbrowser", "", hash, "1"); r.Href != nil || !r.Removed || r.Text != "This link is incomplete." {
+			t.Errorf("/c %q: %+v", hash, r)
+		}
 	}
 	// /join: a fragment that passes auth §6.3 builds the href; vector V8.
 	for hash, want := range map[string]string{
@@ -478,6 +491,26 @@ func TestRouteNames(t *testing.T) {
 		}
 	}
 	_ = io.Discard
+}
+
+// Site-comments §9: /c is one static page; it shows no comment.
+func TestComment(t *testing.T) {
+	s, _ := site(t, nil)
+	rec := do(s, "GET", "/c")
+	webHeaders(t, rec, true)
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.Contains(body, `data-c="1"`) || !strings.Contains(body, "/get/go") ||
+		!strings.Contains(body, "Open in Plain") || rec.Header().Get("Cache-Control") != "public, max-age=300" {
+		t.Fatalf("%d %s", rec.Code, body)
+	}
+	req := httptest.NewRequest("GET", "/c", nil)
+	s.ServeHTTP(httptest.NewRecorder(), req)
+	if req.Pattern != "/c" {
+		t.Fatalf("route %q", req.Pattern)
+	}
+	if rec := do(s, "GET", "/c/x"); rec.Code != 404 {
+		t.Fatalf("/c/x: %d", rec.Code)
+	}
 }
 
 // Auth §3: the association file.

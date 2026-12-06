@@ -157,7 +157,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `tick` | 60 s | Nothing. Sets `server_state.tick = now()` (7.3) |
 | `attachments` | 60 s | Section 8.1 |
 | `retire_prekeys` | 60 s | Nothing. Retires each prekey whose `not_after` + 10 minutes has passed, recording its watermark (protocol §7 rule 4; wire §5 lock order) |
-| `finish_deletes` | 10 min, and at once after a Delete Account | 5.1 |
+| `finish_deletes` | 10 min, and at once after a Delete Account | 5.1: the reconcile, then the fan-out, which sets `notified_at` (until 2026-12-05 the fan-out ran inside the delete transaction and `notified_at` stayed null) |
 | `expire_queue` | 10 min | Unacknowledged queue rows after 30 days, by the wire's contiguous-prefix rule (wire §6) |
 | `expire_push` | 1 h | `push_jobs` done more than 24 hours ago; `visible` past `expires_at` |
 | `expire_auth` | 1 h | Auth's expired sessions, challenges, nonces, signup tickets, held handles, 30-day `pending_handle` accounts (auth) |
@@ -165,7 +165,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `expire_reports` | 1 day | Moderation 9, comment reports too |
 | `expire_comments` | 1 day | Site Comments threads past `expires_at`, in batches of 1,000; replies and likes go with their root. A thread stops being readable at `expires_at`, before the job |
 | `report_reminder` | 1 h | Nothing. Moderation 6.1's one "Report waiting" push per report |
-| `expire_history` | 1 day | Conversations (with their commits and counting rows) for which no account that was ever a member exists (every account named in any of its commits, not only the current list); then the list history and identity row of a deleted account that signed no remaining commit, is named in no remaining report, and was deleted more than 90 days ago |
+| `expire_history` | 1 day | Conversations (with their commits and counting rows) for which no account that was ever a member exists (every account in its member list, where deleted accounts stay, and every former member); then the list history, device rows and identity row of a deleted account that signed no remaining commit, is named in no remaining report, and was deleted more than 90 days ago. Built 2026-12-05 (M19, `devices/history.go`); attachment rows stay for section 8 |
 | `sweep` | 1 day | Bucket objects by age (8.2) |
 
 ## 6. The deletion list
@@ -346,9 +346,11 @@ Rehearsed on `dev` first (7.8).
 3. **Restore** in the database's Backups tab to `T`. Railway creates the sibling service.
 4. **Cut over.** Point the service's database variable at the restored service. Enable PITR on
    the restored service. Set `PLAIN_RESTORE_ID` to a fresh UUID.
-5. **Start.** Redeploy. Railway's deploy healthcheck is `/healthz`, which answers in every
-   state. Watch `/readyz` go from `starting` to `ok`; on `restore_failed`, `restore_too_old` or
-   `db_changed`, read the service log and fix the named cause.
+5. **Start.** Redeploy. Railway's deploy healthcheck is `/startz`, which answers 200 only once
+   the restore step finished and the API opened (9.2). Watch `/readyz` go from `starting` to
+   `ok`; on `restore_failed`, `restore_too_old` or `db_changed`, read the service log and fix
+   the named cause. If the step needs longer than Railway's healthcheck timeout (300 s by
+   default), Railway marks the deploy failed and stops it: fix the cause, then redeploy.
 6. **Read the old database**, if it still runs, from inside the new deployment:
    `plain-server reports list --database <old url>` and `plain-server status --database <old
    url>`. Re-enter the reports and holds made after `T` (moderation 15).
@@ -487,7 +489,8 @@ Both are served by a small listener that starts first and answers in every state
 
 | Path | Answers |
 |---|---|
-| `/healthz` | `200 ok` while the process is up. No dependency. Railway's deploy healthcheck and the monitor use it |
+| `/healthz` | `200 ok` while the process is up. No dependency. The monitor uses it |
+| `/startz` | `200 {"status":"ok"}` once startup finished: migrations ran, the database check (7.3) and any restore step passed, and the API is open; otherwise `503 {"status":"starting"}`. It reads no other check, so a dependency's outage never fails a deploy. **Railway's deploy healthcheck** (M33, 2026-12-05): a build that cannot migrate or start never takes traffic, and Railway keeps the last good deployment serving |
 | `/readyz` | `200 {"status":"ok"}` when the API listener is open and no check below is failing; otherwise `503 {"status":"fail","codes":[…]}`. The monitor alerts on two consecutive non-200 answers |
 
 One goroutine evaluates the checks every 60 seconds and `/readyz` returns the last result. A
@@ -502,8 +505,12 @@ data and nothing about reports.
 | `bucket` | A list of the `banned/` prefix failed at 3 evaluations in a row | Bucket credentials. Until fixed, Delete Account and ban answer errors |
 | `job` | A job's `last_ok_at` is older than 3 times its interval plus 5 minutes | That job's `last_error` |
 | `objects` | A `failed` attachment row has waited over 1 hour for its objects to go | Bucket errors |
-| `deletes` | A `deletion_list` row has had `notified_at` null for over 1 hour, or the last reconcile found an account it could not delete | The log |
+| `deletes` | A `deletion_list` row has had `notified_at` null for over 1 hour (a reconcile that fails shows as `job`) | The log |
 | `apns` | APNs refused the provider token, or over half of at least 20 pushes failed in the last 10 minutes | The key |
+| `apns_off` | Prod runs with no push provider. Config refuses to start prod without the key, so this is the second line | `PLAIN_APNS_*` |
+| `storage` | The attachment bytes the bucket holds reach 90 % of `PLAIN_STORAGE_BUDGET_BYTES` (default 50 GiB). Past 100 %, reserve answers `429 quota` | Raise the budget, or find the heavy sender |
+| `accounts_cap` | Accounts with a handle reach 90 % of `max_accounts` | Raise `max_accounts`, or turn the invite gate on |
+| `email_budget` | Today's sign-in emails reach 80 % of `PLAIN_MAIL_DAILY_BUDGET` (default 90). Past 100 %, email sign-in answers `email_unavailable` until the UTC day ends | Look for abuse in the log; raise the budget and the Resend plan together |
 | `archive` | `pg_stat_archiver.last_failed_time` is later than `last_archived_time`, for the last 60 evaluations | The Backups tab; restores are at risk |
 | `disk` | `pg_database_size` is over 85 % of the setting `PLAIN_DB_VOLUME_BYTES` | Grow the volume; find the growth |
 | `errors` | Over 5 % of at least 100 API requests in the last 10 minutes answered 5xx | The log, by route |
@@ -537,6 +544,21 @@ HTTP. `--database <url>` points a read-only subcommand at another database (7.6 
 | Moderation's subcommands | Moderation 6.2 |
 | `comments show\|hold\|remove\|restore <id>`, `comments host <host> open\|slow\|off`, `comments optout <host> add\|remove`, `comments mode on\|read-only\|off` | Site Comments (`research/site-comments.md` §10; moderation 6.2). `comments show` takes `--database` |
 
+### 9.6 Deploys, rollbacks and fixing forward
+
+Every deploy runs the migrations at start, before `/startz` answers (M33). A migration is
+never undone: a binary older than the database's newest migration refuses to start
+(`db.ErrSchemaAhead`). So:
+
+- **A bad deploy:** `/startz` never answers 200, Railway marks the deploy failed and the last
+  good deployment keeps serving. Read the log, fix forward on the branch, push.
+- **A bad build that started:** fix forward. Never use Railway's rollback past a deploy that
+  added a migration: the older build cannot start on the newer schema. (Its `/startz` stays
+  503, so Railway refuses it and keeps the current one serving; nothing breaks, but nothing is
+  rolled back either.) A rollback is safe only to a build with the same migrations.
+- **A broken migration:** never edit an applied one (the server refuses a changed checksum).
+  Add the next migration that repairs it.
+
 ## 10. Failure handling
 
 | Failure | Behavior |
@@ -551,6 +573,7 @@ HTTP. `--database <url>` points a read-only subcommand at another database (7.6 
 | A job fails | It runs again at its next interval; `job` shows after 3 intervals |
 | An object delete fails | Retried every pass; `objects` after 1 hour; the age sweep is the backstop |
 | The process is down | The monitor's `/healthz` check; Railway restarts it |
+| A deploy cannot migrate or start | `/startz` stays 503; Railway keeps the last good deployment (9.6) |
 | The owner misses an alert | The monitor repeats by its own rules; the weekly routine |
 
 ## 11. Limits

@@ -294,8 +294,8 @@ func TestRetriesExhaustedIsUnavailable(t *testing.T) {
 }
 
 // prodVersion is the migration production stands at (docs/messages-prod-deploy.md §9):
-// server-prod = 8d107926, promoted 2026-12-06. Move it, and productionSums, after each promotion.
-const prodVersion = 18
+// server-prod = 6bf3bc29, promoted 2026-12-06. Move it, and productionSums, after each promotion.
+const prodVersion = 22
 
 // The promotion's dry run (docs/messages-prod-deploy.md §9): from production's schema state
 // (migrations 1 to 15, the same files, checksums enforced), every later migration applies; the
@@ -421,8 +421,8 @@ func TestUpgradeFromProduction(t *testing.T) {
 	}
 }
 
-// productionSums are the checksums of migrations 1 to 18 as production applied them
-// (server-prod = e7990a79). The dry run above builds production's state from this tree's files;
+// productionSums are the checksums of migrations 1 to 22 as production applied them
+// (server-prod = 6bf3bc29). The dry run above builds production's state from this tree's files;
 // this pins those files to what production ran, so an edited applied migration (which
 // production would refuse at start) fails here first.
 var productionSums = map[int]string{
@@ -444,6 +444,10 @@ var productionSums = map[int]string{
 	16: "7e66cd42ec643c48c304198d9987b4fee9560915f57910b51b13b6cfdd869488",
 	17: "8a5d12a287da22ac93a864c1d986eccd5c819e82437a1b616a9f02bc1df3ef7a",
 	18: "96d2bffc3f88176678ccb57ea9a8d8c30099c6e65666fe1f782a229fd474615d",
+	19: "63e08da5cb3e6ee85d1af7c4a29db96bf82f8fa6fb26e81eed42c418940376e5",
+	20: "5b69089e9e22a1957692ff1d4488ee3e9376ef74f7e9a006a4d67823ec235efa",
+	21: "54ba4912e6cbbe00941367fc78652c90a4325d84cafeca4c1b8895ac82dd04ae",
+	22: "1ff662f3b863e71afdf912c5c7f69e06112a7c3dbc81efe08112356d12a6f356",
 }
 
 func TestProductionMigrationsUnchanged(t *testing.T) {

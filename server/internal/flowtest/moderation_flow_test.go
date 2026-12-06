@@ -3,6 +3,7 @@ package flowtest_test
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -138,8 +139,13 @@ func TestInviteMintListDelete(t *testing.T) {
 
 // header builds an envelope header H (protocol §8) and its signature.
 func header(sender *person, sd *device, recipient ids.ID, conv ids.ID, at time.Time, body []byte) (h, sig []byte) {
+	return headerOf(protocol.ClassMessage, protocol.NotifyNormal, sender, sd, recipient, conv, at, body)
+}
+
+// headerOf is header for another class and notify value.
+func headerOf(class, notify uint8, sender *person, sd *device, recipient ids.ID, conv ids.ID, at time.Time, body []byte) (h, sig []byte) {
 	client := ids.NewV7(at)
-	h = []byte{1, protocol.ClassMessage, protocol.NotifyNormal}
+	h = []byte{1, class, notify}
 	h = append(h, conv[:]...)
 	h = binary.BigEndian.AppendUint64(h, 1)
 	h = append(h, make([]byte, 32)...) // membership_hash
@@ -440,6 +446,96 @@ func TestReportsAndBan(t *testing.T) {
 	}
 }
 
+// Review N20: an edit is a control envelope (protocol §8), so its evidence
+// verifies with class control: moderation sees the abusive edit, not only
+// the harmless original, and a ban can rest on it. An edit under a message
+// header, or a text under a control header, never verifies.
+func TestReportEditedMessage(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	bd := ben.first(btok)
+	own, _, otok := e.signUp("owner")
+	own.first(otok)
+	e.mustOps("moderators", "add", "@owner")
+	e.friends(ana, ben)
+	c := e.dmChat(ana, ad, ben)
+
+	now := e.clock.Now()
+	original := []byte(`{"t":"text","text":"See you at 8"}`)
+	ho, so := header(ana, ad, ben.account, c.id, now.Add(-2*time.Minute), original)
+	target := ids.NewV7(now.Add(-2 * time.Minute)) // the edit names the original's client id
+	edit := []byte(`{"t":"edit","target":"` + target.String() + `","mode":"text","text":"an abusive edit"}`)
+	he, se := headerOf(protocol.ClassControl, protocol.NotifyNone, ana, ad, ben.account, c.id, now.Add(-time.Minute), edit)
+	wrongEdit, sw := header(ana, ad, ben.account, c.id, now.Add(-time.Minute+time.Millisecond), edit)
+	asControl := []byte(`{"t":"text","text":"text in a control header"}`)
+	hc, sc := headerOf(protocol.ClassControl, protocol.NotifyNone, ana, ad, ben.account, c.id, now.Add(-time.Minute+2*time.Millisecond), asControl)
+	items := []map[string]any{
+		item("chosen", ho, original, so),
+		item("chosen", he, edit, se),
+		item("context", wrongEdit, edit, sw),
+		item("context", hc, asControl, sc),
+	}
+	body := reportBody(ben, bd, c.id, 2, "", []ids.ID{ana.account}, items, now)
+	id := body["report_id"].(ids.ID)
+	e.want(e.call("POST", "/v1/reports", btok, body), 202, "")
+	out := e.mustOps("reports", "show", id.String())
+	for _, want := range []string{"See you at 8", "Edit: an abusive edit"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("show lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Count(out, "Edit: an abusive edit") != 1 || strings.Contains(out, "text in a control header") ||
+		strings.Count(out, "Could not be verified") != 2 {
+		t.Fatalf("a header of the wrong class verified:\n%s", out)
+	}
+	// A ban can rest on the edit alone.
+	only := reportBody(ben, bd, c.id, 2, "", []ids.ID{ana.account}, []map[string]any{item("chosen", he, edit, se)}, now.Add(time.Millisecond))
+	e.want(e.call("POST", "/v1/reports", btok, only), 202, "")
+	if out := e.mustOps("ban", "@ana", "--rule", "2", "--report", only["report_id"].(ids.ID).String()); !strings.Contains(out, "banned (rule 2)") {
+		t.Fatal(out)
+	}
+}
+
+// Review round 2: a used invite keeps no link to a deleted account. The
+// invitee's deletion clears used_by; the inviter's takes its invites.
+func TestDeletionClearsInviteLinks(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, apk, atok := e.signUp("ana")
+	ana.first(atok)
+	e.clock.Advance(7 * 24 * time.Hour)
+	e.bindAlive(atok)
+	mint := func() string {
+		r := e.want(e.idem("POST", "/v1/invites", atok, ids.NewV7(e.clock.Now()), map[string]any{}), 200, "")
+		return e.secret(r.Body["code"].(string))
+	}
+	e.gateOn()
+	first, second := mint(), mint()
+	ben, _ := e.appleSignUp(subA, first)
+	e.setHandle(ben, "ben")
+	cat, _ := e.appleSignUp(subB, second)
+	e.setHandle(cat, "cat")
+	benID := e.accountID(ben)
+	if e.count(`SELECT count(*) FROM invites WHERE inviter = $1 AND used_by = $2`, ana.account, benID) != 1 {
+		t.Fatal("the redemption was not recorded")
+	}
+	// Ben deletes his account: the invite he used forgets him.
+	e.appleReauth(subA, ben)
+	e.want(e.call("POST", "/v1/account/delete", ben, map[string]any{}), 200, "")
+	if e.count(`SELECT count(*) FROM invites WHERE used_by = $1`, benID) != 0 {
+		t.Fatal("a used invite still names its deleted invitee")
+	}
+	// Ana deletes hers: every invite she minted goes, used or not.
+	e.passkeyReauth(apk, atok)
+	e.want(e.call("POST", "/v1/account/delete", atok, map[string]any{}), 200, "")
+	if e.count(`SELECT count(*) FROM invites WHERE inviter = $1`, ana.account) != 0 {
+		t.Fatal("a deleted inviter's used invites stayed")
+	}
+}
+
 // Moderation 7.5: an account that deletes itself while an open report
 // names it leaves a pending case; a ban turns it into tombstones.
 func TestPendingCase(t *testing.T) {
@@ -459,11 +555,21 @@ func TestPendingCase(t *testing.T) {
 	id := body["report_id"].(ids.ID)
 	e.passkeyReauth(anaPK, atok)
 	e.want(e.call("POST", "/v1/account/delete", atok, map[string]any{}), 200, "")
-	if n := e.count(`SELECT count(*) FROM pending_cases WHERE account_id = $1 AND handle = 'ana' AND cardinality(tags) = 1`, ana.account); n != 1 {
-		t.Fatal("no pending case")
+	// The handle only as its keyed hash (review round 2), never the text.
+	m := hmac.New(sha256.New, e.cfg.TombstoneKey)
+	m.Write([]byte("plain-case-handle-v1\x00ana"))
+	handleTag := m.Sum(nil)
+	if n := e.count(`SELECT count(*) FROM pending_cases WHERE account_id = $1 AND handle IS NULL AND handle_tag = $2 AND cardinality(tags) = 1`, ana.account, handleTag); n != 1 {
+		t.Fatal("no pending case, or its handle is kept as text")
 	}
+	// A case an older build wrote with the handle's text (the deploy
+	// overlap): the daily job hashes it.
+	e.exec(`UPDATE pending_cases SET handle = 'ana', handle_tag = NULL WHERE account_id = $1`, ana.account)
 	// The daily job keeps it while an open report names the account.
 	e.run("expire_reports")
+	if n := e.count(`SELECT count(*) FROM pending_cases WHERE handle IS NULL AND handle_tag = $1`, handleTag); n != 1 {
+		t.Fatal("the job left a case's handle as text")
+	}
 	if e.count(`SELECT count(*) FROM pending_cases`) != 1 {
 		t.Fatal("the job removed a case an open report names")
 	}
@@ -480,6 +586,12 @@ func TestPendingCase(t *testing.T) {
 	if e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, ana.account) != 1 || e.count(`SELECT count(*) FROM pending_cases`) != 0 ||
 		!e.bucket.Has("banned/"+ana.account.String()+".json") {
 		t.Fatal("the ban of a deleted account is incomplete")
+	}
+	raw, _ := e.bucket.Get(context.Background(), "banned/"+ana.account.String()+".json")
+	var obj map[string]any
+	_ = json.Unmarshal(raw, &obj)
+	if obj["handle"] != "" || obj["handle_tag"] != b(handleTag) {
+		t.Fatalf("the ban object of a deleted account: %s", raw)
 	}
 	if out = e.mustOps("ban", ana.account.String(), "--rule", "3", "--report", id.String()); !strings.Contains(out, "already banned") {
 		t.Fatal(out)

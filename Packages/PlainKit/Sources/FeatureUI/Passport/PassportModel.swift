@@ -82,6 +82,9 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
     /// The server is not taking new accounts (the account cap, or a gate the owner turned back
     /// on: the engine's `inviteRequired` and `inviteInvalid`). Sign-up is open otherwise.
     case signUpsClosed
+    /// Today's new accounts reached the server's daily limit (review N19). It opens again at
+    /// 00:00 UTC.
+    case signUpsPausedToday
     case banned
     case updateRequired
     case reauthRequired
@@ -110,6 +113,7 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
         case .rateLimited: "Too many tries. Try again in a few minutes."
         case .signIn, .reauthRequired, .notAllowed, .notFound: "Couldn't sign in. Try again."
         case .signUpsClosed: "New accounts are paused for now."
+        case .signUpsPausedToday: "New accounts are paused for now. Try again tomorrow."
         case .emailInvalid: "Enter a full email address, like name@example.com."
         case .codeWrong: "That code didn't match. Try the newest email."
         case .codeExpired: "That code has expired. Tap Resend Code for a new one."
@@ -145,6 +149,7 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
         case .updateRequired: self = .updateRequired
         case .banned: self = .banned
         case .reauthRequired: self = .reauthRequired
+        case .server(let code) where code == "signups_paused": self = .signUpsPausedToday
         case .server(let code) where code == "email_invalid": self = .emailInvalid
         case .server(let code) where code == "email_code_wrong": self = .codeWrong
         case .server(let code) where code == "email_code_expired": self = .codeExpired

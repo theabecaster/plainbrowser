@@ -730,11 +730,12 @@ public final class PassportFlow {
     }
 
     /// The dev server's account is its name: `-PlainDevAccount <name>` picks one (a fresh name is
-    /// a new account, for a sign-up walk), "Tester" without it.
+    /// a new account, for a sign-up walk), "tester" without it. Lowercased: the server takes only
+    /// `[a-z0-9_]` (review round 2: "Tester" was refused).
     static func developmentAccountName(arguments: [String] = ProcessInfo.processInfo.arguments) -> String {
         guard let index = arguments.firstIndex(of: "-PlainDevAccount"), arguments.indices.contains(index + 1),
-              !arguments[index + 1].isEmpty else { return "Tester" }
-        return arguments[index + 1]
+              !arguments[index + 1].isEmpty else { return "tester" }
+        return arguments[index + 1].lowercased()
     }
 
     // MARK: The handle step

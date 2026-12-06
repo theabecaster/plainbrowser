@@ -2,10 +2,15 @@ package auth
 
 import (
 	"context"
+	"errors"
+	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/ratelimit"
 )
@@ -57,15 +62,17 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, c creation, now 
 			return nil, err
 		}
 	}
-	// The "accounts created" limits (auth §11) are counted here, in the
-	// creating transaction: two creations cannot both pass a limit (the
-	// counter row serializes them), and a creation that rolls back counts
-	// nothing.
+	// The "accounts created" limits (auth §11), in the creating
+	// transaction: two creations cannot both pass a limit (the counter row
+	// serializes them), and a creation that rolls back counts nothing. The
+	// source's is counted here. The service's day counts only accounts that
+	// got a handle (review N19: sign-ups that stop at the handle step never
+	// close sign-up), so here it is only looked at; the handle step counts.
 	if !c.dev {
 		if err := ratelimit.HitAll(ctx, tx, now, c.addrKey, limCreatedAddr); err != nil {
 			return nil, err
 		}
-		if err := ratelimit.HitAll(ctx, tx, now, serviceKey, limCreatedAll); err != nil {
+		if err := s.creationsOpen(ctx, tx, now); err != nil {
 			return nil, err
 		}
 	}
@@ -102,11 +109,56 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, c creation, now 
 }
 
 // creationAllowed is the early look at the "accounts created" limits (auth
-// §11: 5 a day per address, 50 a day for the whole service), before any
-// expensive work. createAccount enforces them.
+// §11: 5 a day per address, 50 accounts with a handle a day for the whole
+// service), before any expensive work. createAccount enforces them.
 func (s *Service) creationAllowed(ctx context.Context, addrKey []byte) error {
 	if err := s.check(ctx, limCreatedAddr, addrKey); err != nil {
 		return err
 	}
-	return s.check(ctx, limCreatedAll, serviceKey)
+	return s.creationsOpen(ctx, s.Pool, s.now())
+}
+
+// errSignupsPaused: today's new accounts reached the service's daily limit.
+// The client says "New accounts are paused for now. Try again tomorrow."
+// (review N19), not a "too many tries" that blames the person.
+func errSignupsPaused(retryAfterS int) *httpx.Error {
+	return &httpx.Error{Status: http.StatusTooManyRequests, Code: "signups_paused",
+		Message: "new accounts are paused until tomorrow", RetryAfter: max(1, retryAfterS)}
+}
+
+// creationsOpen refuses with signups_paused once today's accounts with a
+// handle reached the service's daily limit.
+func (s *Service) creationsOpen(ctx context.Context, q db.Querier, now time.Time) error {
+	if err := ratelimit.Check(ctx, q, now, limCreatedAll, serviceKey); err != nil {
+		var he *httpx.Error
+		if errors.As(err, &he) && he.Code == "rate_limited" {
+			s.Log.Error("daily account limit reached", slog.String("kind", "accounts_day"))
+			return errSignupsPaused(he.RetryAfter)
+		}
+		return err
+	}
+	return nil
+}
+
+// countCreated counts an account's first handle against the service's
+// daily limit, in the handle's transaction. It never refuses: the account
+// passed the limit when it was made. A dev sign-in's account is not counted.
+func (s *Service) countCreated(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) error {
+	if dev, err := s.devOnly(ctx, tx, account); err != nil || dev {
+		return err
+	}
+	return ratelimit.Add(ctx, tx, now, limCreatedAll, serviceKey)
+}
+
+// CreationsCheck reports "accounts_day" once today's accounts with a handle
+// reach 80 % of the daily limit (review N19), so the owner hears before
+// sign-up pauses.
+func (s *Service) CreationsCheck() func(ctx context.Context) []string {
+	return func(ctx context.Context) []string {
+		n, err := ratelimit.Current(ctx, s.Pool, s.now(), limCreatedAll, serviceKey)
+		if err == nil && n*5 >= limCreatedAll.Limit*4 {
+			return []string{"accounts_day"}
+		}
+		return nil
+	}
 }

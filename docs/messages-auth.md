@@ -1004,6 +1004,7 @@ not by `created`: a sign-up can commit and lose its answer.
 | `handle_change_too_soon` | 409 | Within 7 days | "You can change your handle again on <date>." |
 | `revision_conflict` | 409 | `PUT /account/profile` on an older revision (`messages-api.md` §4A) | Read the profile again; the person's own save is written again on top |
 | `rate_limited` | 429 | §11 | Wait `retry_after_s`; the Passport shows "Try again later." |
+| `signups_paused` | 429 | Today's new accounts reached the service's daily limit (§11) | "New accounts are paused for now. Try again tomorrow." `retry_after_s` is the UTC day's end (review N19) |
 
 Other rules:
 
@@ -1036,9 +1037,10 @@ with `PLAIN_TRUST_CLOUDFLARE=1`, and only when that address is in Cloudflare's p
 | Same, failures only | address | 30 | 1 hour |
 | Passkey finish failures | credential id | 10 | 1 hour (then `rate_limited` for that credential) |
 | Accounts created | address | 5 | 1 day |
-| Accounts created | whole service | 50 | 1 day (alpha; `plain-server status` shows the count) |
+| Accounts created | whole service | 50 accounts that got a handle | 1 day (alpha). Checked when an account is made, counted when it takes its first handle, so sign-ups that stop at the handle step never close sign-up. Past it: `429 signups_paused` ("New accounts are paused for now. Try again tomorrow."); `accounts_day` alerts at 80 % (review N19) |
 | Email codes sent (§4A) | address and purpose | 5 / 10 | 1 hour / 1 day (counted only when sent) |
-| Email codes sent | whole service | `PLAIN_MAIL_DAILY_BUDGET` (90) | 1 day |
+| Email codes sent | source address | 5 / 10 | 1 hour / 1 day (review N18) |
+| Email codes sent | whole service | `PLAIN_MAIL_DAILY_BUDGET` (90); a new address may use all but the last 20, kept for re-checks (`reauth`, and a sign-in to an address that has an account) | 1 day |
 | Wrong email codes | address, purpose and source address | 15 | 1 hour |
 | Invite redemption failures | Apple `sub` / address | 5 / 20 | 1 hour (moderation's numbers; the 500-a-day delay as §6.3 says) |
 | Handle check | account | 30 | 1 minute |
@@ -1053,6 +1055,10 @@ with `PLAIN_TRUST_CLOUDFLARE=1`, and only when that address is in Cloudflare's p
 | `POST /auth/apple/notifications` | address | 60 | 1 minute |
 
 - Limits are checked before any expensive work (signature checks, Apple calls).
+- An email send reserves each of its allowances in one statement (`ON CONFLICT ... DO UPDATE ...
+  WHERE n < limit`), so concurrent starts never pass a limit, and gives them back when no code
+  goes out (the 30-second wait, a later limit). A failed send gives nothing back: the provider may
+  have counted it, and a source retrying through an outage still stops at its limits (review N18).
 - A request over a limit answers `rate_limited` with `retry_after_s` = seconds to the window's
   end, and counts nothing else.
 - Sign-out and the other `GET` endpoints have no auth limit (the wire spec may set general ones).

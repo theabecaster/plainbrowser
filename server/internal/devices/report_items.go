@@ -94,9 +94,10 @@ func VerifyItem(ctx context.Context, q db.Querier, it ReportItem, reporter, conv
 	if httpx.DecodeJSON(it.Body, &body) != nil {
 		return view
 	}
-	// The body keeps §9's rules for its kind, and the header is a
-	// message's: anything else is never shown as text.
-	if h.Class != protocol.ClassMessage || !validBody(body) {
+	// The body keeps §9's rules for its kind, and the header's class is
+	// the one §8's matrix gives that kind (an edit is control, review N20):
+	// anything else is never shown as text.
+	if kind, _ := body["t"].(string); h.Class != reportClass(kind) || !validBody(body) {
 		return view
 	}
 	// The device's key: every device that ever appeared in one of the
@@ -112,6 +113,19 @@ func VerifyItem(ctx context.Context, q db.Querier, it ReportItem, reporter, conv
 	}
 	view.Verified, view.Body = true, body
 	return view
+}
+
+// reportClass is the class protocol §8's matrix gives a kind a report may
+// show: text, card and media are messages, an edit is control. Any other
+// kind gets 0, which no header carries.
+func reportClass(kind string) uint8 {
+	switch kind {
+	case "text", "card", "media":
+		return protocol.ClassMessage
+	case "edit":
+		return protocol.ClassControl
+	}
+	return 0
 }
 
 // Safe renders text for the terminal: every C0 and C1 control, every bidi

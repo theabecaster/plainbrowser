@@ -297,6 +297,60 @@ func TestDeletedRequestsStopRestarting(t *testing.T) {
 	}
 }
 
+// Review round 2 (M17's group leftover): an account that deleted three of
+// someone's group requests is not added by them again ("Couldn't add
+// @ben."), whatever the group; one it accepted still is.
+func TestDeletedGroupRequestsStop(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	bd := ben.first(btok)
+	// Older accounts: 10 group creations a day, not 3.
+	e.clock.Advance(8 * 24 * time.Hour)
+	e.bindAlive(atok)
+	e.bindAlive(btok)
+	for i := 0; i < 3; i++ {
+		g, r := e.group(ad, ana, ben)
+		e.want(r, 200, "")
+		if s := e.stateOf(btok, g.id); s != "request" {
+			t.Fatalf("group %d: %s", i, s)
+		}
+		leave, _ := e.signCommit(bd, &protocol.Commit{Conversation: g.id, Kind: protocol.KindGroup, Op: protocol.OpLeave,
+			PredVersion: 1, PredHash: g.hash, ActorAccount: ben.account, Targets: []ids.ID{ben.account},
+			Members: members(admin(ana.account))})
+		e.want(e.call("POST", "/v1/conversations/"+g.id.String()+"/commits", btok, leave), 200, "")
+	}
+	_, r := e.group(ad, ana, ben)
+	e.want(r, 403, "not_allowed")
+	// Another account's requests are not held back.
+	cat, _, ctok := e.signUp("cat")
+	cd := cat.first(ctok)
+	_, r = e.group(cd, cat, ben)
+	e.want(r, 200, "")
+	// A request from an account deleted since is left without counting it
+	// (Codex round: nothing links to the deleted account).
+	dan, dpk, dtok := e.signUp("dan")
+	dd := dan.first(dtok)
+	gd, r := e.group(dd, dan, ben)
+	e.want(r, 200, "")
+	e.passkeyReauth(dpk, dtok)
+	e.want(e.call("POST", "/v1/account/delete", dtok, map[string]any{}), 200, "")
+	leave, _ := e.signCommit(bd, &protocol.Commit{Conversation: gd.id, Kind: protocol.KindGroup, Op: protocol.OpLeave,
+		PredVersion: 1, PredHash: gd.hash, ActorAccount: ben.account, Targets: []ids.ID{ben.account},
+		Members: members(admin(dan.account))})
+	e.want(e.call("POST", "/v1/conversations/"+gd.id.String()+"/commits", btok, leave), 200, "")
+	if n := e.count(`SELECT count(*) FROM group_declines WHERE requester = $1`, dan.account); n != 0 {
+		t.Fatalf("%d rows name a deleted account", n)
+	}
+	// Once Ben accepts Ana (he writes to her first), she can add him again.
+	c := e.dmChat(ben, bd, ana)
+	c.say(ben, btok, protocol.NotifyNormal)
+	_, r = e.group(ad, ana, ben)
+	e.want(r, 200, "")
+}
+
 // Wire §8: a reply accepts, with the request_accepted row.
 func TestReplyAccepts(t *testing.T) {
 	e := newDeviceEnv(t)

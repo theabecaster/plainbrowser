@@ -23,9 +23,7 @@ final class BlockedPageCaptureTests: XCTestCase {
         // page still opens, so try again until it is blocked.
         let message = app.staticTexts["Plain blocked this page: it's on a list of ad and tracker sites."]
         for _ in 0..<8 where !message.exists {
-            app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 3))
-            field.typeText(server.address("/_meetups/r.php?click_id=1") + "\n")
+            type(server.address("/_meetups/r.php?click_id=1"), in: app)
             if message.waitForExistence(timeout: 6) { break }
             Thread.sleep(forTimeInterval: 3)
         }
@@ -40,14 +38,24 @@ final class BlockedPageCaptureTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 5))
         XCTAssertFalse(message.exists)
 
-        app.buttons["addressPill"].tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
-        field.typeText(server.address("/_meetups/r.php?click_id=1") + "\n")
+        type(server.address("/_meetups/r.php?click_id=1"), in: app)
         XCTAssertTrue(message.waitForExistence(timeout: 10))
         app.buttons["pageState.secondary"].tap()
         XCTAssertTrue(app.webViews.staticTexts["Ad Landing"].waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 1)
         shot("blocked-page-opened")
+    }
+
+    /// Types `address` into the address field and goes: the pill opens the field where the
+    /// field isn't already showing (wide screens show it).
+    private func type(_ address: String, in app: XCUIApplication) {
+        let field = app.textFields["searchField"]
+        if !(field.exists && field.hasKeyboardFocus) {
+            let pill = app.buttons["addressPill"]
+            if pill.exists && pill.isHittable { pill.tap() } else { field.tap() }
+            XCTAssertTrue(field.waitForExistence(timeout: 3))
+        }
+        field.typeText(address + "\n")
     }
 
     /// Every screen, named `<name>-<width>x<height>` when there is more than one (the Duo).

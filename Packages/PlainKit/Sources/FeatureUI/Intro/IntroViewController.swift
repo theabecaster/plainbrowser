@@ -564,6 +564,8 @@ public final class IntroViewController: UIViewController {
     /// cut, and nothing a slide started draws again. The app removes the window.
     public func cutForCommand() {
         model.cut()
+        // The step's sign-in goes too: a code that is out waits for the next Passport.
+        messagesSignIn(on: nil)
         music?.end(.cut)
         view.isUserInteractionEnabled = false
         presentedViewController?.dismiss(animated: false)

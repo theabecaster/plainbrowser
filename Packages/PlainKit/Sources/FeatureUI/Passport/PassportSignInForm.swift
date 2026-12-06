@@ -36,7 +36,9 @@ enum PassportFormField: Hashable {
 /// The parts the scroll view keeps above the keyboard: the active field with its line and the
 /// controls under it.
 private enum PassportFormAnchor: Hashable {
-    case email, code, profile
+    case email, code
+    /// The username row (kept in view with the name over it) and the profile's Continue.
+    case handle, profileEnd
 }
 
 struct PassportSignInForm: View {
@@ -139,6 +141,7 @@ struct PassportSignInForm: View {
                     }
                     .foregroundStyle(Style.accent)
                     .frame(minHeight: Metrics.tapTarget)
+                    .disabled(flow.busy != nil)
                     .accessibilityIdentifier("passportEmailSuggestion")
                     .transition(arrival)
                 }
@@ -148,6 +151,15 @@ struct PassportSignInForm: View {
                 PassportLine(text: line, isProblem: flow.failure != nil)
                     .accessibilityIdentifier(lineID)
                     .id(PassportFormAnchor.email)
+                if phase == .code, flow.canSubmitCode, let failure = flow.failure, failure != .codeWrong, failure != .codeExpired {
+                    // The code was not checked (offline, the server): the same digits again.
+                    Button("Try Again") { Task { await flow.submitCode() } }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Style.accent)
+                        .frame(minHeight: Metrics.tapTarget)
+                        .accessibilityIdentifier("passportCodeRetry")
+                        .transition(.opacity)
+                }
                 if phase == .code { CodeHelp(flow: flow).id(PassportFormAnchor.code).transition(arrival) }
             }
             developmentButtons
@@ -192,7 +204,11 @@ struct PassportSignInForm: View {
         return ZStack {
             if open {
                 HStack(spacing: Spacing.s) {
-                    TextField("Email", text: Binding(get: { flow.emailText }, set: { flow.setEmailText($0) }))
+                    // With the code out, the address it went to.
+                    TextField("Email", text: Binding(
+                        get: { phase == .code ? flow.sentTo ?? flow.emailText : flow.emailText },
+                        set: { flow.setEmailText($0) }
+                    ))
                         .textContentType(.emailAddress)
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
@@ -338,6 +354,7 @@ struct PassportSignInForm: View {
             }
             .font(.system(.title3, design: .serif).weight(.semibold))
             .passportField(ring: handleRing)
+            .id(PassportFormAnchor.handle)
             PassportLine(
                 text: flow.handleStatus.line ?? flow.failure?.line
                     ?? (flow.handleText.isEmpty ? "Choose a username so friends can find you." : "People you message see your name and username."),
@@ -358,8 +375,8 @@ struct PassportSignInForm: View {
             .disabled(!flow.canSetHandle)
             .accessibilityLabel(flow.busy == .handle ? "Saving" : "Continue")
             .accessibilityIdentifier("passportHandleContinue")
+            .id(PassportFormAnchor.profileEnd)
         }
-        .id(PassportFormAnchor.profile)
     }
 
     private var handleRing: PassportFieldRing {
@@ -398,7 +415,9 @@ struct PassportSignInForm: View {
         let anchor: PassportFormAnchor = switch field {
         case .email: .email
         case .code: .code
-        case .name, .handle: .profile
+        // The name with the username under it; the username with its line and Continue.
+        case .name: .handle
+        case .handle: .profileEnd
         }
         Task { @MainActor in
             // After the keyboard's own rise, so the room it leaves is known.

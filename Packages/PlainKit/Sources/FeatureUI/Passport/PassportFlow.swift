@@ -303,6 +303,8 @@ public final class PassportFlow {
     }
 
     public func setEmailText(_ typed: String) {
+        // The address being sent to stays as it was sent: the code goes to that one.
+        guard busy != .email else { return }
         let text = String(typed.filter { !$0.isWhitespace }.prefix(254))
         guard text != emailText else { return }
         emailText = text

@@ -88,6 +88,28 @@ final class RecordedMusic: PassportMusic {
         #expect(other.handleText == "kaiboat")
     }
 
+    /// The one page's parts follow the flow, and an address being sent to stays as it was sent.
+    @Test func formPhasesAndTheAddressWhileSending() async {
+        let flow = flow()
+        #expect(flow.formPhase == .start)
+        flow.startEmail()
+        #expect(flow.formPhase == .email)
+        #expect(flow.formPhase.isEngaged)
+        flow.setEmailText("ana@example.com")
+        service.script.delay = .milliseconds(200)
+        async let send: Void = flow.sendCode()
+        await settle { flow.busy == .email }
+        flow.setEmailText("ben@example.com")
+        #expect(flow.emailText == "ana@example.com")
+        await send
+        #expect(flow.formPhase == .code)
+        #expect(flow.sentTo == "ana@example.com")
+        service.script.delay = .zero
+        flow.setCodeText("123456")
+        await settle { flow.stage == .handle }
+        #expect(flow.formPhase == .profile)
+    }
+
     @Test func emailSignUp_codeThenProfile() async {
         let flow = flow()
         flow.startEmail()

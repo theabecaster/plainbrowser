@@ -624,6 +624,16 @@ extension MessagesEngine {
                 }
                 if t.addHistory(lists), t != before { await saveTrust(t) }
                 if let key = trust[account]?.historicalDeviceKey(device) { return .key(key) }
+                // The server's chain names the device above what the pin took: the list's offer
+                // failed on the way (a page that did not come). Offer the head again; until the pin
+                // takes it, the record waits instead of being lost.
+                let head = trust[account]?.head.list.version ?? 0
+                if let newer = lists.last(where: { $0.list.version > head }),
+                   lists.contains(where: { $0.list.version > head && $0.list.device(device) != nil }) {
+                    await offerList(newer, of: account, source: .outOfBand(nowMs: nowMs))
+                    if let key = trust[account]?.historicalDeviceKey(device) { return .key(key) }
+                    return .later
+                }
             }
         }
         guard let t = trust[account] else { return .never }
@@ -646,13 +656,32 @@ extension MessagesEngine {
             let conversationID: Int64 = conversation["id"]
             let author = try db.contactID(s.author, nowMs: now)
             if let existing = try db.int("SELECT id FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, author, s.client.bytes]) {
-                // Receipts only go up: one this device could not check itself (its sender's keys
-                // are gone) still shows, as on the device that wrote the snapshot.
+                // The message is here: the snapshot only adds what is newer. Receipts only go up
+                // (one this device could not check, its sender's keys gone, still shows); an edit
+                // past the last one applied here sets the words (a restore lost its record); a
+                // reaction newer than the person's last replaces it.
+                var changed = false
                 try db.execute(
                     sql: "UPDATE message SET delivered = max(delivered, ?), read = max(read, ?) WHERE id = ? AND state != ? AND (delivered < ? OR read < ?)",
                     arguments: [value.delivered, value.read, existing, StoredMessageState.unsent.rawValue, value.delivered, value.read]
                 )
-                return db.changesCount > 0 ? [] : nil
+                changed = db.changesCount > 0
+                try db.execute(
+                    sql: """
+                        UPDATE message SET body = ?, card_url = ?, card_title = ?, card_caption = ?, card_author = ?, card_data = ?,
+                          edit_count = max(edit_count, ?), edited_at = ?, last_effect_seq = ?, snapshot_seq = max(snapshot_seq, ?)
+                        WHERE id = ? AND state != ? AND last_effect_seq < ?
+                        """,
+                    arguments: [
+                        value.body, value.cardURL, value.cardTitle, value.cardCaption, value.cardAuthor, value.cardData, value.editCount,
+                        value.editedAt, value.lastEffectSeq, value.lastEffectSeq, existing, StoredMessageState.unsent.rawValue, value.lastEffectSeq,
+                    ]
+                )
+                changed = db.changesCount > 0 || changed
+                if try db.int("SELECT 1 FROM message WHERE id = ? AND state != ?", [existing, StoredMessageState.unsent.rawValue]) != nil {
+                    changed = try Self.mergeReactions(value.reactions, into: existing, nowMs: now, in: db) || changed
+                }
+                return changed ? [] : nil
             }
             let fromMe = s.author == own.account
             var replyID: Int64?
@@ -666,27 +695,20 @@ extension MessagesEngine {
                     INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state,
                       body, card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id,
                       edit_count, edited_at, last_effect_seq, snapshot_seq, delivered, read, counted)
-                    VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     conversationID, author, s.client.bytes, Int64(s.seq), Int64(s.seq), value.sentAt, Int64(s.at), value.kind,
                     (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
                     value.body, value.cardURL, value.cardTitle, value.cardCaption, value.cardAuthor, value.cardData, replyID, replyAuthor,
                     value.replyClient.flatMap(ID16.init(uuidString:))?.bytes, value.editCount, value.editedAt, value.lastEffectSeq,
-                    value.lastEffectSeq, value.delivered, value.read,
+                    // Others' messages count like any from the log: past the account's read
+                    // position, which the pass reads before it recounts.
+                    value.lastEffectSeq, value.delivered, value.read, !fromMe,
                 ]
             )
             let messageID = db.lastInsertedRowID
-            for r in value.reactions {
-                guard let reactor = ID16(uuidString: r.account), let client = ID16(uuidString: r.client) else { continue }
-                let contact = try db.contactID(reactor, nowMs: now)
-                let last = try db.int("SELECT seq FROM reaction WHERE message_id = ? AND reactor_id = ?", [messageID, contact])
-                guard last.map({ $0 < r.seq }) ?? true else { continue }
-                try db.execute(
-                    sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at) VALUES (?, ?, ?, ?, ?, ?)",
-                    arguments: [messageID, contact, r.emoji, client.bytes, r.seq, r.sentAt]
-                )
-            }
+            _ = try Self.mergeReactions(value.reactions, into: messageID, nowMs: now, in: db)
             try Self.bumpConversation(conversationID, seq: s.seq, at: s.at, unread: false, in: db)
             try db.execute(
                 sql: "UPDATE message SET reply_to_id = ? WHERE conversation_id = ? AND reply_to_author_id = ? AND reply_to_client_id = ? AND reply_to_id IS NULL",
@@ -700,6 +722,25 @@ extension MessagesEngine {
         guard let parked else { return false }
         await applyParked(parked, conversation: s.conversation)
         return true
+    }
+}
+
+extension MessagesEngine {
+    /// A snapshot's reactions on a stored message: each person's newer one replaces theirs.
+    nonisolated static func mergeReactions(_ reactions: [HistorySnapshot.Reaction], into messageID: Int64, nowMs: UInt64, in db: Database) throws -> Bool {
+        var changed = false
+        for r in reactions {
+            guard let reactor = ID16(uuidString: r.account), let client = ID16(uuidString: r.client) else { continue }
+            let contact = try db.contactID(reactor, nowMs: nowMs)
+            let last = try db.int("SELECT seq FROM reaction WHERE message_id = ? AND reactor_id = ?", [messageID, contact])
+            guard last.map({ $0 < r.seq }) ?? true else { continue }
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at) VALUES (?, ?, ?, ?, ?, ?)",
+                arguments: [messageID, contact, r.emoji, client.bytes, r.seq, r.sentAt]
+            )
+            changed = true
+        }
+        return changed
     }
 }
 

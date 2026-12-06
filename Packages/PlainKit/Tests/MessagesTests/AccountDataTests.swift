@@ -686,10 +686,17 @@ import Testing
         try await agree(all, cyChat, count: 2, "Cy's chat")
 
         // One badge for the account: Ben's messages after the read on ana3, on every phone.
-        try await eventually("the same unread count everywhere", seconds: 20) {
-            var counts = [Int?]()
-            for (_, d) in all { counts.append(await unread(d, chat)) }
-            return counts.allSatisfy { $0 == 2 }
+        do {
+            try await eventually("the same unread count everywhere", seconds: 20) {
+                var counts = [Int?]()
+                for (_, d) in all { counts.append(await unread(d, chat)) }
+                return counts.allSatisfy { $0 == 2 }
+            }
+        } catch {
+            var counts = [String]()
+            for (name, d) in all { counts.append("\(name)=\(String(describing: await unread(d, chat)))") }
+            Issue.record("unread: \(counts) read on the server \(await server.accountRead("ana", try #require(ID16(uuidString: chat))))")
+            throw error
         }
         let expected = await transcript(ana4, chat)
         #expect(expected.contains { $0.contains("a2: edited on the first") && $0.contains("|e1|") })

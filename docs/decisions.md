@@ -9562,7 +9562,11 @@ apart. Design detail in `docs/messages-account-data.md` §4.4, wire in protocol 
   read position, the same on every device. The pass reads `GET /v1/unread` `reads` before it
   recounts, so old history never flashes a badge. Rejected: "never unread before enrollment" (a
   chat unread on the old phone looked read on the new one: the account's state split by device).
-  Snapshots never count. The fake server now keeps `account_read` and answers `reads`.
+  Snapshots follow the same rule. The fake server now keeps `account_read` and answers `reads`.
+- **Snapshots on a message that is here** add what is newer (receipts, an edit past the last
+  applied `seq`, newer reactions): after a restore the edit's own record may be gone. A receipt
+  from an account gone with its keys still applies from the log (no words; the record is the
+  account's own).
 - **Server restore:** a `head` below the cursor resets it to 0. A device that signs in again under
   a new device id (every phone after a restore) also reads from 0 and sends its last 35 days
   (`FixedChoices.messagesHistoryReseedWindow`, over the 34-day `restore_too_old`) as snapshots.
@@ -9576,7 +9580,9 @@ apart. Design detail in `docs/messages-account-data.md` §4.4, wire in protocol 
 - **Server caps (migration 0019):** each record is charged blob + 256 bytes for its row; caps count
   only what a write adds after duplicates (a retry at the cap is never 507); the forget cap counts
   only new ids. The whole-server total is a running sum in 16 shards (`history_space`, kept by a
-  trigger on `history_logs`), so uploads take no global lock and scan nothing. Concurrent uploads
+  trigger on `history_logs`), so uploads take no global lock and scan nothing. The migration locks
+  `history_logs` against writes while it backfills; the previous build's uploads during the deploy
+  overlap count blob bytes only (256 bytes a record of drift for minutes: accepted). Concurrent uploads
   can pass the 8 GiB cap together by their own batches: accepted for a safety cap. The read byte
   budget in the same file is the prod-promote lane's.
 - **Not changed:** `MessagesEngine+Receive.swift`'s commit path still reads only the first page of

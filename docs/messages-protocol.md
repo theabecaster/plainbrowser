@@ -815,8 +815,9 @@ receipts, read position or notification. Others' messages count as unread past t
 position (`GET /v1/unread` `reads`, read before the pass recounts), the same on every device. The
 replay record is written, so the queue's copy later is a duplicate. A receipt or card edit whose
 message is not here yet waits for it; parked effects go 61 days after they were parked. A snapshot
-only creates a message that is missing, with its reactions, and never counts as unread; on one
-that is here it only raises Delivered and Read; an edit at
+creates a message that is missing, with its reactions, counted like any message from the log; on
+one that is here it adds only what is newer (Delivered and Read, an edit past the last applied
+`seq`, a person's newer reaction); an edit at
 or below its last edit `seq` is not applied again. An unsent place erases the message if it is
 here, else stands as "Message unsent" at its `seq`. A placeholder this device could not open is
 filled from another device's record. A log whose `head` is below the device's cursor was restored:

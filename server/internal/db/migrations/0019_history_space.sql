@@ -1,9 +1,13 @@
 -- The history caps count what a record costs on disk, and the whole server's total is a running
 -- sum (review round 2, server minors; docs/messages-account-data.md §5).
 --
--- The deploy overlap: the previous build may be writing history_logs. The trigger below takes a
--- lock that holds its writes back, so the wait is capped as in 0018 and db.Migrate retries.
+-- The deploy overlap: the previous build may be writing history_logs. Its writes are held back
+-- from here to the commit, so no upload lands between the backfill below and the trigger and
+-- escapes the total. The wait for the lock is capped as in 0018, and db.Migrate retries.
+-- Uploads the previous build makes after the commit count blob bytes only (it knows no
+-- overhead): a drift of 256 bytes a record for the minutes of the overlap, accepted.
 SET LOCAL lock_timeout = '3s';
+LOCK TABLE history_logs IN SHARE ROW EXCLUSIVE MODE;
 
 -- 1. A record is charged its blob plus a fixed 256 bytes for its row: the heap tuple and its
 --    header, the account id, pos and record id, and its entries in the two indexes

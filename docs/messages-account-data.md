@@ -176,7 +176,9 @@ reads `GET /v1/history/records?after=<cursor>` page by page to the head. For eac
    same rule every device of the account follows. At the end of a pass that applied anything, the
    phone reads the positions, then recounts the touched conversations, so the badge never shows
    old history first. A chat read on the old phone is read on the new one; one never opened keeps
-   the count it has everywhere else. A snapshot never counts (history from before the log).
+   the count it has everywhere else. Snapshots follow the same rule.
+7. **A snapshot of a message that is here** only adds what is newer: receipts go up, an edit past
+   the last one applied sets the words, a person's newer reaction replaces theirs.
 
 **A restored server** (operations 7.4) puts the log back to an earlier point: its `head` drops
 below the cursors, and the records after the restore point are gone. A device whose cursor is past
@@ -221,7 +223,7 @@ does not exist, because both come through the same idempotent apply.
 | Delete conversation | `max(through_seq)`; newer messages bring the chat back |
 | Read position | Server maximum per account (unchanged) |
 | Settings | Per operation; last writer wins per key, `cleared` by maximum |
-| A snapshot and an envelope | The envelope wins; a snapshot only creates what is missing, and raises Delivered and Read on what is there |
+| A snapshot and an envelope | The envelope wins; a snapshot creates what is missing, and on what is there adds only newer receipts, edits and reactions |
 
 ### 4.7 What the server learns
 

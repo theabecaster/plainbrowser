@@ -203,8 +203,10 @@ let package = Package(
         .testTarget(name: "ReaderTests", dependencies: ["Reader"], resources: [.copy("Fixtures")]),
         // WebKit tests against a local HTTP server; they run on an iOS simulator (xcodebuild).
         // On macOS only the pure navigation rules run. Fixtures: the dark pages test sites.
+        // ContentBlocking: the site keys of every per-site choice agree (SiteKeyAgreementTests).
         .testTarget(
-            name: "WebEngineTests", dependencies: ["WebEngine", "Storage", "BrowserCore"], resources: [.copy("Fixtures")]
+            name: "WebEngineTests", dependencies: ["WebEngine", "Storage", "BrowserCore", "ContentBlocking"],
+            resources: [.copy("Fixtures")]
         ),
     ]
 )

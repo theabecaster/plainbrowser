@@ -647,9 +647,6 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
 
     /// Only touches that start on the strip, while the divider may move (or is settling).
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        #if DEBUG
-        if let browser { SidePaneDiag.note(browser, "dividerTouch x=\(Int(touch.location(in: browser.view).x)) strip=\(Int(strip.minX))-\(Int(strip.maxX)) may=\(browser.sidePaneDividerMayAct)") }
-        #endif
         guard let browser, !strip.isNull, browser.sidePaneDividerMayAct || driver.isRunning else { return false }
         return strip.contains(touch.location(in: browser.view))
     }
@@ -713,9 +710,6 @@ extension BrowserViewController {
     /// The divider closes the pane: the window's state says closed, Find's marks come off, and the
     /// page takes its width under the leaving pane (`SidePaneDividerController.settle`).
     func sidePaneWillCloseFromDivider() {
-        #if DEBUG
-        SidePaneDiag.note(self, "dividerClose")
-        #endif
         let signposter = Signposts.signposter
         sidePaneUI.closeInterval = signposter.beginInterval(Signposts.sidePaneClose, id: signposter.makeSignpostID(), "divider")
         sidePaneUI.controller?.paneWillHide()

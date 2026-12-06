@@ -239,7 +239,7 @@ final class RecordedMusic: PassportMusic {
         #expect(online.failure?.line == "Couldn't sign in. Try again.")
         service.script.nextFailure = .rateLimited(retryAfter: 30)
         await online.continueWithApple()
-        #expect(online.failure?.line == "Too many tries. Try again in a few minutes.")
+        #expect(online.failure?.line == "Too many tries. Try again in a minute.")
         // The server's account cap: no code to ask for, one plain line.
         service.script.signUpsClosed = true
         await online.continueWithApple()
@@ -413,6 +413,18 @@ final class RecordedMusic: PassportMusic {
         #expect(service.account == .signedOut)
         #expect(authorizer.log == ["apple"])
         #expect(service.calls.suffix(4) == ["deleteAccount", "appleNonce:reauth", "reauthApple", "deleteAccount"])
+    }
+
+    /// N16: a limited Delete says the server's real wait, never "a few minutes".
+    @Test func deleteAccountLimitedSaysTheRealWait() async {
+        let home = home()
+        service.script.nextFailure = .rateLimited(retryAfter: 39_300)
+        await home.deleteAccount()
+        #expect(service.account.isReady)
+        #expect(home.leaveLine == "Too many tries. Try again in 11 hours.")
+        service.script.nextFailure = .rateLimited(retryAfter: 400)
+        await home.deleteAccount()
+        #expect(home.leaveLine == "Too many tries. Try again in 7 minutes.")
     }
 
     @Test func deleteAccountCancelledChangesNothing() async {

@@ -11,6 +11,11 @@ import MessagesCore
 /// session, the device key, the prekeys. Never the account key, which iCloud Keychain keeps for
 /// the person's other devices; signing in again brings the account back.
 ///
+/// The deleted install's session is not dropped: its token becomes a pending sign-out, which the
+/// engine confirms with the server at the next start, before any enrollment. The old device entry
+/// then reads as signed out, and the new enrollment removes it; without that it stayed for about
+/// 35 days and could fill the account's device list ("too many devices"; review, account minors).
+///
 /// An update is not a new install (review M9): a build from before the mark existed has no mark
 /// either, but it has Messages' own files (the session file or the store) in Application
 /// Support, which goes with the app. Those files mean this install was already signed in: the
@@ -51,10 +56,23 @@ nonisolated final class FreshInstallSecrets: SecretStore, @unchecked Sendable {
             }
             // Only marked once the items are gone: a failure tries again next time.
             do {
+                try keepOldSession()
+                // A "Sign in again" check credential belongs to the deleted install's data.
+                try base.delete(.endedSession)
                 try base.deleteDeviceItems()
                 defaults.set(true, forKey: Self.installedKey)
             } catch {}
         }
+    }
+
+    /// The deleted install's session token, kept as a pending sign-out (above). Without a folder
+    /// to list it in (tests without one) it is left to the deletion.
+    private func keepOldSession() throws {
+        guard let directory, let raw = try base.read(.session), let id = PendingSignOuts.id(of: raw) else { return }
+        try base.write(.signOutToken(id), raw)
+        var ids = PendingSignOuts.read(in: directory)
+        if !ids.contains(id) { ids.append(id) }
+        try PendingSignOuts.write(ids, in: directory)
     }
 
     func read(_ item: SecretItem) throws -> Data? {

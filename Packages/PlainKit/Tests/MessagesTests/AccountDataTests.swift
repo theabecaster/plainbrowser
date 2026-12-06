@@ -1073,6 +1073,29 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
+    /// Sign Out on a network that hangs: the flush waits at most `messagesSignOutFlushWait`, the
+    /// phone is signed out, and what did not go up is sent with the pending sign-out's session
+    /// once the network answers.
+    @Test func aSignOutNeverHangsOnItsFlush() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("hi", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hi"] }
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has it") { await ana2.texts(in: chat) == ["hi"] }
+        await server.hold("/v1/account/settings", of: "ana")
+        await ana2.engine.setPinned(true, conversationID: chat)
+        let started = ContinuousClock.now
+        await ana2.engine.signOut()
+        #expect(ContinuousClock.now - started < .seconds(5), "the flush is bounded (3 s)")
+        #expect(await ana2.probe.account == .signedOut)
+        await server.release("/v1/account/settings")
+        await ana2.engine.retryPendingSignOut()
+        try await eventually("pinned on ana1") { await ana1.probe.conversations.first { $0.id == chat }?.isPinned == true }
+        await stop(ana1, ana2, ben)
+    }
+
     /// Restored messages count as unread only against the account's read position: while the
     /// position cannot be read, a new phone shows none of its history as unread, and once it is
     /// read, the same count as the account's other phones (review round 2, r2-history's rule).

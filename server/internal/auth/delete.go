@@ -11,6 +11,7 @@ import (
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/ratelimit"
 )
 
 func deletedKey(account ids.ID) string { return "deleted/" + account.String() + ".json" }
@@ -39,10 +40,19 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 		}
 		return err
 	}
-	if err := s.hit(ctx, accountKey(sess.Account), limDelete); err != nil {
+	// The limit counts only deletions that got past the re-check (review
+	// N16): a refused or cancelled re-check, the usual first try, never
+	// locks Delete. Past it, each attempt reserves one use before the bucket
+	// write, in its own committed statement, so a rollback (the bucket, the
+	// database) keeps it and concurrent attempts never pass the limit. A
+	// deletion that commits leaves no account to limit. The check up front
+	// refuses early.
+	key := accountKey(sess.Account)
+	if err := s.check(ctx, limDelete, key); err != nil {
 		return err
 	}
 	now := s.now()
+	reserved := false
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		a, err := lockForDelete(ctx, tx, sess.Account)
 		if err != nil {
@@ -67,6 +77,13 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 			if err := consumeReauth(ctx, tx, sess.ID, a.ID, now); err != nil {
 				return err
 			}
+		}
+		// Once per request: a retried transaction reuses its reservation.
+		if !reserved {
+			if err := ratelimit.Reserve(context.WithoutCancel(ctx), s.Pool, now, limDelete, key); err != nil {
+				return err
+			}
+			reserved = true
 		}
 		// Step 0: the list entry, before anything is deleted.
 		if err := s.putObject(ctx, deletedKey(a.ID), map[string]any{
@@ -174,7 +191,12 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 	}
 	// Every phone still signed in learns that the account is gone and
 	// erases what it holds (auth §7.6, review M14).
-	if err := recordEnded(ctx, tx, hashes, EndDeleted, now); err != nil {
+	if err := recordEnded(ctx, tx, hashes, EndDeleted, nil, now); err != nil {
+		return err
+	}
+	// A phone another phone signed out earlier ("Sign in again") still holds
+	// its old token: its next check learns of the deletion too (review N15).
+	if err := endedAccountDeleted(ctx, tx, a.ID, now); err != nil {
 		return err
 	}
 	for _, id := range sessions {

@@ -31,6 +31,9 @@ actor FakeServer: MessagesTransport {
     private(set) var profiles: [String: (revision: UInt64, blob: Data)] = [:]
     /// Tokens of ended sessions and why (auth §7.6).
     private(set) var ended: [String: String] = [:]
+    /// The account, by name, of each session another device ended: a later deletion turns its
+    /// reason into `account_deleted` (auth §7.7, review N15).
+    private var endedAccount: [String: String] = [:]
     /// Devices whose session signed out: listed as dormant and signed out.
     private(set) var signedOut: Set<ID16> = []
     /// Banned accounts, by name, with their rule.
@@ -456,6 +459,10 @@ actor FakeServer: MessagesTransport {
                 ended[token] = "account_deleted"
                 sessions[token] = nil
             }
+            for (token, name) in endedAccount where name == session.name {
+                ended[token] = "account_deleted"
+                endedAccount[token] = nil
+            }
             accounts[session.name] = nil
             byID[me.id] = nil
             // The account's data goes with it (api §4B, §4C).
@@ -759,6 +766,7 @@ extension FakeServer {
         for (token, s) in sessions where token != except {
             if let d = s.device, devices.contains(d) {
                 ended[token] = reason
+                endedAccount[token] = s.name
                 sessions[token] = nil
                 // Its open stream ends with `revoked`, as the server's does (api §6).
                 for c in streams[d]?.values ?? [:].values {

@@ -9873,6 +9873,49 @@ apart. Design detail in `docs/messages-account-data.md` §4.4, wire in protocol 
 - **Not changed:** `MessagesEngine+Receive.swift`'s commit path still reads only the first page of
   an actor's list history (package 6 owns group trust).
 
+## Messages: account lifecycle edges (2026-12-06, r2-lifecycle lane, review round 2 package 7)
+
+Closes N15, N16 and the account minors of `docs/research/messages-review-2026-12-06.md` that no
+other lane owns.
+
+- **N15, a deletion reaches a phone at "Sign in again":** `ended_sessions` gains `account_id`
+  (migration 0022, nullable, safe in the deploy overlap: the old build writes rows without it,
+  which a deletion then cannot reach, for those minutes only; a trigger on the account row's
+  delete turns rows over for a deletion the old build makes). Rows a device-list change writes
+  carry the id; Delete Account turns them into `account_deleted` from its own time and clears the
+  id. The phone keeps the ended token as a check credential (`SecretItem.endedSession`, app group
+  only, never sent for anything else) and asks `GET /v1/account/status` with it at each start
+  while it shows "Sign in again". Chosen over a new random credential: the token's hash is already
+  the row's key, and a dead token authorizes nothing. Rejected: keeping rows longer than 90 days
+  to cover a phone ended earlier than that (more retained linkage for a rare case).
+- **N16, the Delete limit:** checked first, then reserved atomically (`ratelimit.Reserve`, its
+  own statement, once per request) only by an attempt that passed the re-check, before the
+  bucket write; a rollback keeps the reservation, so a reused grant or concurrent attempts stay
+  within 3. Counting the committed deletion itself would count
+  nothing: the account is gone. Refused and cancelled re-checks never count. `PassportFailure.rateLimited`
+  now carries `retry_after_s`, and every Passport limit line names the real wait with
+  `MessagesLimit.when` ("in 11 hours"), never "a few minutes".
+- **Sign Out erases first:** the token is kept as a pending sign-out (Keychain item plus
+  `signouts.json`, now in `PendingSignOuts`), then the erase, then the server side in the
+  background: device removal, push off, sign-out. A session whose token is pending at launch was
+  cut short by a crash, so boot finishes the erase. Pending passes run one after another, and the
+  first pass of a Sign Out does the device removal before any other pass can end that session.
+  `leavingTask` lets tests wait for the background part. Coordination: the r2-account-data lane
+  owns flushing unsynced settings and history before this erase (offline Sign Out).
+- **Confirmed only on 2xx or 401:** 426 (and 404 or anything else on the sign-out call) keeps
+  the token pending. On the push-off call, 403 (unbound session) and 404 go on to the sign-out.
+- **Reinstall ghosts:** `FreshInstallSecrets` keeps the deleted install's session token as a
+  pending sign-out before it deletes the device items, and drops a leftover check credential.
+  Every enrollment waits for pending sign-outs first, so the old entry reads as signed out and
+  the new enrollment removes it instead of counting it toward "too many devices".
+- **Dev name:** verified fixed by r2-abuse-privacy ("tester", lowercase).
+- **Codex should-fix declined:** enrollment waits for one pass over pending sign-outs, not for
+  their confirmation. Waiting for confirmation could block setup for good on a token the server
+  never confirms (a dead end); a failed pass leaves the old entry dormant, as before.
+- **Not covered:** sign-out tokens kept by an install that is then deleted before they are
+  confirmed stay as orphaned Keychain items (the list went with the app; the Keychain has no
+  listing call here). The server keeps the device as dormant and drops it after 35 days.
+
 ## Messages: a pin that lands during a scan (2026-12-06, fix-trust-flake lane)
 
 - **`aChangeHeldForAnAcceptNeverAgesOut` failed about 1 run in 3 on a loaded test Mac:** `add`
@@ -9952,7 +9995,9 @@ belongs to the account, and every device stays coherent.
   first, so a new phone knows the account's trust before its queue meets a contact). Every
   reconnect starts them again, so a failed write or a missed event is settled. Settings sync is
   now one reusable round, `settingsRound`.
-- **Offline sign-out.** Sign Out first sends what the account lacks. Whatever cannot go is kept
+- **Offline sign-out.** On r2-lifecycle's order (keep the token, erase, then the server in the
+  background), Sign Out first sends what the account lacks, for at most 3 s
+  (`FixedChoices.messagesSignOutFlushWait`), so the erase never hangs. Whatever cannot go is kept
   beside the pending sign-out token in `signout-<id>.json`: settings operations, sealed history
   records, forget ids, and a sealed saved profile. No plaintext is kept besides conversation ids.
   The retry sends these with that session before it ends it. While anything is left, the server

@@ -69,7 +69,7 @@ import Testing
         #expect(home.requestFailures[request.id] == "Couldn't delete. Try again.")
         service.script.nextFailure = .rateLimited(retryAfter: 60)
         #expect(await home.delete(request) == false)
-        #expect(home.requestFailures[request.id] == PassportFailure.rateLimited.line)
+        #expect(home.requestFailures[request.id] == PassportFailure.rateLimited(retryAfter: 60).line)
         #expect(await home.delete(request))
         #expect(home.requestFailures[request.id] == nil)
     }

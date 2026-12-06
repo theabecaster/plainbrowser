@@ -152,4 +152,8 @@ extension FixedChoices {
     /// covers an event the phone missed while away, and it keeps quick app switching far inside
     /// the server's 120 reads an hour (review N9).
     public static let messagesProfileRecheck: TimeInterval = 30
+    /// Sign Out first sends what the account does not have yet (settings, history, a saved
+    /// name), waiting at most this long: the erase never hangs on a slow network, and what did
+    /// not go is kept with the pending sign-out and sent later. A few round trips fit.
+    public static let messagesSignOutFlushWait: TimeInterval = 3
 }

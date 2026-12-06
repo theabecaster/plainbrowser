@@ -45,4 +45,21 @@ struct FreshInstallSecretsTests {
         #expect(try store.read(.deviceKey) == Data(repeating: 3, count: 32))
         #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey))
     }
+
+    /// The deleted install's session becomes a pending sign-out (account minors: no ghost entry).
+    @Test func aNewInstallKeepsTheOldSessionAsAPendingSignOut() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-fresh-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let base = InMemorySecretStore()
+        let old = Data(repeating: 7, count: 32)
+        try base.write(.session, old)
+        try base.write(.endedSession, Data(repeating: 8, count: 32))
+
+        let store = FreshInstallSecrets(base, defaults: defaults(), directory: directory)
+        #expect(try store.read(.session) == nil)
+        #expect(try store.read(.endedSession) == nil)
+        let id = try #require(PendingSignOuts.id(of: old))
+        #expect(PendingSignOuts.read(in: directory) == [id])
+        #expect(try base.read(.signOutToken(id)) == old)
+    }
 }

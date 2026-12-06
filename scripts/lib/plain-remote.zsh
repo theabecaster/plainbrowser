@@ -1,0 +1,209 @@
+#!/bin/zsh
+# The shared job queue: run Plain builds and tests on a test Mac instead of the owner's Mac.
+# This file is the source of truth; scripts/install-plain-remote.sh copies it to
+# ~/.claude/scripts/plain-remote.zsh, the path every session calls (docs/development.md, "Test Macs").
+#
+# usage: plain-remote.zsh <host> <lane> '<command>'
+#   host: macdesk | m6desk  -> that Mac only (use when the job needs files that live only there)
+#         auto:<macdesk|m6desk> -> this Mac's one local slot if free, else the first free slot on
+#                                  <preferred>, then on the other test Mac (shared queue)
+#         local -> wait for this Mac's single slot (polled every 20 s)
+#         fold -> Device Hub fold/rotate jobs: this Mac's slot or m6desk, whichever frees first
+#   lane: a short name, letters, digits, . _ - only. Use ONE stable name per worktree (its folder
+#         name) for all of its jobs: the lane folder keeps build/ (Xcode) and .build (SwiftPM)
+#         between jobs, so every job after the first builds incrementally (2-4 s, not a 31 s
+#         clean build). Do not delete the lane or its build/ after each job.
+# Syncs the current git worktree to <host>:~/plain-lanes/<lane> (sources only: no build output,
+# no .git, no .claude), snapshots it as a git repo there (scripts call git), copies the signing
+# config, then runs <command> there under per-host slot locks: at most two jobs at a time per host.
+# Waiting jobs take whichever slot frees first (polled every 20 s), not just slot 1.
+# Bring results back with: rsync -az <host>:plain-lanes/<lane>/<path> <local dest>
+# Clean up when the lane's work is done (not after each job):
+#   ssh <host> 'rm -rf ~/plain-lanes/<lane>'  (and delete your plain-* sims there)
+#   Lanes no job has used for 2 days are removed by the queue itself.
+#
+# Every job appends one line to the host's ~/plain-lanes/.queue.log (this Mac's slot:
+# ~/Library/Logs/plain-queue.log), tab-separated:
+#   lane host slot queued started ended wait_s run_s exit   (times: epoch seconds)
+# and prints "plain-remote: <host> slot <n>: waited Xs, ran Ys, exit N" on stderr when it ends.
+#
+# Priority: PLAIN_PRIORITY=1 plain-remote.zsh ... marks this job as priority while it waits
+#   (/tmp/plain-priority.<lane> on every host it may use). Other jobs skip a host whose
+#   priority mark is not theirs and is under 3 h old, so the priority job gets the next slot.
+#   The marks go as soon as the job starts (the one on its host from inside the slot), so a
+#   running priority job never keeps other lanes off a host's other slot.
+# A waiting job whose parent has gone (its lane ended) stops instead of running for nobody.
+#
+# Options for scripts (environment; the command line above never changes):
+#   PLAIN_REMOTE_SLOTS=2   take both of the host's slots at once, or neither (macdesk/m6desk
+#                          only; scripts/perf-ab.sh measures this way). Never holds one slot
+#                          while waiting for the other.
+#   PLAIN_REMOTE_SYNC=0    don't sync the worktree; the command runs in the host's home folder.
+#   PLAIN_REMOTE_WAIT=<s>  stop waiting for a slot after <s> seconds: exit 75, nothing ran.
+#   PLAIN_REMOTE_TRY=1     one round of tries only (exit 75 at once when every slot is taken).
+set -uo pipefail
+zmodload zsh/datetime
+if (( $# != 3 )); then sed -n '5,18p' ${0:A} | sed 's/^# \{0,1\}//' >&2; exit 2; fi
+host=$1 lane=$2 cmd=$3
+[[ $lane =~ '^[A-Za-z0-9._-]+$' ]] || { echo "plain-remote: the lane must be letters, digits, . _ -" >&2; exit 2; }
+queued=$EPOCHSECONDS
+slots=${PLAIN_REMOTE_SLOTS:-1} sync=${PLAIN_REMOTE_SYNC:-1}
+wait_limit=${PLAIN_REMOTE_WAIT:-0} try_once=${PLAIN_REMOTE_TRY:-0}
+[[ $slots == (1|2) && $wait_limit == <-> ]] || { echo "plain-remote: PLAIN_REMOTE_SLOTS is 1 or 2, PLAIN_REMOTE_WAIT seconds" >&2; exit 2; }
+if (( slots == 2 )) && [[ $host != (macdesk|m6desk) ]]; then
+  echo "plain-remote: PLAIN_REMOTE_SLOTS=2 needs host macdesk or m6desk" >&2; exit 2
+fi
+src=$(git rev-parse --show-toplevel 2>/dev/null) || src=""
+if (( sync )) && [[ -z $src ]]; then echo "plain-remote: run it inside a git worktree" >&2; exit 2; fi
+# The main checkout (Config/Signing.local.xcconfig lives there, gitignored).
+main=""
+[[ -n $src ]] && main=$(git -C $src rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && main=${main:h}
+prio=${PLAIN_PRIORITY:-0}
+# 0 = no other lane holds priority on this host (the local check runs here, remote via ssh).
+held_check='for f in /tmp/plain-priority.*; do [ -e "$f" ] || continue; [ "$f" = /tmp/plain-priority.'"$lane"' ] && continue; [ -n "$(find "$f" -mmin -180 2>/dev/null)" ] && exit 1; done; exit 0'
+
+# Runs inside a slot (sh, the same on every Mac): drops this lane's priority mark on the host,
+# runs the command in a login shell (for Homebrew's PATH), then logs the job.
+# $1 slot, $2 folder (absolute, or under $HOME), $3 lane, $4 queued epoch, $5 command
+inner='slot=$1 dir=$2 lane=$3 queued=$4 cmd=$5
+rm -f "/tmp/plain-priority.$lane" 2>/dev/null
+case $dir in /*) ;; *) dir=$HOME/$dir ;; esac
+cd "$dir" || { echo "plain-remote: no folder $dir" >&2; exit 1; }
+if [ "$slot" = local ]; then log=$HOME/Library/Logs/plain-queue.log; else log=$HOME/plain-lanes/.queue.log; fi
+start=$(date +%s)
+[ -f .plain-lane ] && touch .plain-lane
+done_job() {
+  end=$(date +%s); h=$(hostname -s)
+  mkdir -p "${log%/*}" 2>/dev/null
+  printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$lane" "$h" "$slot" "$queued" "$start" "$end" $((start - queued)) $((end - start)) "$1" >>"$log" 2>/dev/null
+  [ -f .plain-lane ] && touch .plain-lane
+  echo "plain-remote: $h slot $slot: waited $((start - queued))s, ran $((end - start))s, exit $1" >&2
+}
+trap "done_job 129; exit 129" HUP
+trap "done_job 130; exit 130" INT
+trap "done_job 143; exit 143" TERM
+zsh -lc "$cmd"; r=$?
+trap - HUP INT TERM
+done_job $r
+exit $r'
+
+# On a test Mac: takes a free slot (or both, $2 = 2) without waiting and runs inner there;
+# exit 75 = no slot (lockf -t 0 exits 75 when the lock is taken).
+# $1 inner, $2 slots, then inner's folder, lane, queued, command
+outer='inner=$1 n=$2; shift 2
+if [ "$n" = 2 ]; then
+  /usr/bin/lockf -s -t 0 -k /tmp/plain-sim-1.lock /usr/bin/lockf -s -t 0 -k /tmp/plain-sim-2.lock /bin/sh -c "$inner" inner 1+2 "$@"
+  exit $?
+fi
+for s in 1 2; do /usr/bin/lockf -s -t 0 -k /tmp/plain-sim-$s.lock /bin/sh -c "$inner" inner $s "$@"; r=$?; [ $r -ne 75 ] && exit $r; done
+exit 75'
+
+# fold: jobs that fold or rotate the Duo through Device Hub run on this Mac's slot or m6desk's,
+# whichever frees first (macdesk can't script Device Hub). Treated as auto with m6desk only.
+[[ $host == fold ]] && host=auto:fold
+hosts=($host)
+marked=()
+unmark() { for h in $marked; do if [[ $h == local ]]; then rm -f /tmp/plain-priority.$lane; else ssh -o ConnectTimeout=10 "$h" "rm -f /tmp/plain-priority.$lane" 2>/dev/null; fi; done; }
+# Before trying a free slot on <host>: drop the marks everywhere else (the job is about to start;
+# the mark on <host> goes from inside its slot). After a lost race (75): put them back.
+unmark_others() { (( prio )) || return 0; local keep=$1 h; for h in $marked; do [[ $h == $keep ]] && continue
+  if [[ $h == local ]]; then rm -f /tmp/plain-priority.$lane; else ssh -o ConnectTimeout=10 "$h" "rm -f /tmp/plain-priority.$lane" 2>/dev/null; fi; done; }
+remark() { (( prio )) || return 0; local h; for h in $marked; do
+  if [[ $h == local ]]; then touch /tmp/plain-priority.$lane; else ssh -o ConnectTimeout=10 "$h" "touch /tmp/plain-priority.$lane" 2>/dev/null; fi; done; }
+orphaned() { [[ $(ps -o ppid= -p $$ 2>/dev/null | tr -d ' ') == 1 ]]; }
+gone() { orphaned && { echo "plain-remote: parent gone; not running" >&2; exit 1; }; return 0; }
+# Called once per polling round: stop after PLAIN_REMOTE_TRY's one round or PLAIN_REMOTE_WAIT.
+give_up() {
+  if (( try_once )) || (( wait_limit && EPOCHSECONDS - queued >= wait_limit )); then
+    echo "plain-remote: no free slot$( (( slots == 2 )) && echo s) on $host after $(( EPOCHSECONDS - queued ))s; not run" >&2
+    exit 75
+  fi
+}
+if (( prio )); then
+  trap 'unmark' EXIT
+  trap 'unmark; exit 130' INT TERM HUP
+  if [[ $host == auto:* || $host == local ]]; then touch /tmp/plain-priority.$lane; marked+=(local); fi
+  if [[ $host != local ]]; then
+    for h in ${${host#auto:}:-} macdesk m6desk; do
+      [[ $host != auto:* && $h != $host ]] && continue
+      [[ $h == fold || ( $host == auto:fold && $h == macdesk ) ]] && continue
+      (( ${marked[(Ie)$h]} )) && continue
+      ssh -o ConnectTimeout=10 "$h" "touch /tmp/plain-priority.$lane" 2>/dev/null && marked+=($h)
+    done
+  fi
+fi
+local_held() { /bin/sh -c "$held_check"; (( $? != 0 )); }
+# This Mac's one slot, nice'd, in the worktree itself. 75 = taken.
+run_local() {
+  [[ -n $src ]] || { echo "plain-remote: local needs a git worktree" >&2; exit 2; }
+  ( cd "$src" && /usr/bin/lockf -s -t 0 -k /tmp/plain-local.lock /usr/bin/nice -n 10 /bin/sh -c "$inner" inner local "$src" "$lane" $queued "$cmd" )
+}
+if [[ $host == local ]]; then
+  while true; do
+    gone
+    if (( prio )) || ! local_held; then
+      run_local; r=$?
+      [[ $r -ne 75 ]] && exit $r
+    fi
+    give_up
+    sleep 20
+  done
+fi
+# auto: this Mac's one slot is tried on every round, not only the first (exit 75 = busy).
+try_local() {
+  [[ $host == auto:* ]] || return 0
+  (( prio )) || ! local_held || return 0
+  /usr/bin/lockf -s -t 0 -k /tmp/plain-local.lock true || return 0
+  unmark_others local
+  gone
+  run_local; local r=$?
+  [[ $r -eq 75 ]] && { remark; return 0; }
+  echo "plain-remote: ran on local" >&2; exit $r
+}
+if [[ $host == auto:* ]]; then
+  pref=${host#auto:}
+  if [[ $pref == fold ]]; then hosts=(m6desk)
+  elif [[ $pref == macdesk ]]; then hosts=(macdesk m6desk); else hosts=(m6desk macdesk); fi
+fi
+synced=()
+# Sources only. build/ (Xcode), .build (SwiftPM), the generated project and the lane's own .git
+# are excluded, and so kept on the host between jobs (rsync --delete leaves excluded files alone).
+# .claude holds other worktrees (hundreds of MB); a lane synced before it was excluded loses its
+# copy here. Lanes whose .plain-lane mark is over 2 days old (no job since) are removed.
+sync_to() {
+  local h=$1
+  (( ${synced[(Ie)$h]} )) && return 0
+  rsync -az --delete --exclude build --exclude .build --exclude '*.xcodeproj' --exclude .git \
+    --exclude 'scripts/local.env' --exclude /.claude --exclude .swiftpm --exclude DerivedData \
+    --exclude node_modules --exclude .DS_Store "$src/" "$h:plain-lanes/$lane/" || return 1
+  [[ -n $main && -f $main/Config/Signing.local.xcconfig ]] && rsync -az $main/Config/Signing.local.xcconfig "$h:plain-lanes/$lane/Config/"
+  ssh "$h" "cd ~/plain-lanes/$lane && rm -rf .claude && touch .plain-lane && { [ -d .git ] || git init -q; git add -A >/dev/null 2>&1; git -c user.email=lane@local -c user.name=lane commit -qm snapshot >/dev/null 2>&1 || true; }
+    find ~/plain-lanes -mindepth 2 -maxdepth 2 -name .plain-lane -mmin +2880 2>/dev/null | while read -r f; do d=\${f%/.plain-lane}; [ \"\$d\" = \"\$HOME/plain-lanes/$lane\" ] || rm -rf \"\$d\"; done; true"
+  synced+=($h)
+}
+if (( sync )); then dir=plain-lanes/$lane; else dir=.; fi
+# The slot check: the free slot's number, or "1+2" when both are free (PLAIN_REMOTE_SLOTS=2).
+if (( slots == 2 )); then
+  free_check='/usr/bin/lockf -s -t 0 -k /tmp/plain-sim-1.lock /usr/bin/lockf -s -t 0 -k /tmp/plain-sim-2.lock true && echo 1+2'
+else
+  free_check='for s in 1 2; do /usr/bin/lockf -s -t 0 -k /tmp/plain-sim-$s.lock true && { echo $s; break; }; done'
+fi
+# Poll every host's slots; run in the first free one (exit 75 = that slot was busy).
+while true; do
+  try_local
+  for h in $hosts; do
+    if (( ! prio )); then ssh -o ConnectTimeout=10 "$h" "/bin/sh -c ${(qq)held_check}" 2>/dev/null; [[ $? -eq 1 ]] && continue; fi
+    free=$(ssh -o ConnectTimeout=10 "$h" "/bin/sh -c ${(qq)free_check}" 2>/dev/null)
+    [[ -z $free ]] && continue
+    if (( sync )); then sync_to $h || continue; fi
+    unmark_others $h
+    gone
+    ssh "$h" "/bin/sh -c ${(qq)outer} outer ${(qq)inner} $slots ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}"
+    r=$?
+    [[ $r -ne 75 ]] && { [[ ${#hosts} -gt 1 ]] && echo "plain-remote: ran on $h" >&2; exit $r; }
+    remark
+  done
+  gone
+  give_up
+  sleep 20
+done

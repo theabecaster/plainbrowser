@@ -167,6 +167,15 @@ func TestDeletionReachesAnEndedPhone(t *testing.T) {
 	if r.str("reason") != "account_deleted" {
 		t.Fatalf("after the sweep: reason %q, want account_deleted", r.str("reason"))
 	}
+
+	// The previous build, during the deploy overlap, deletes an account
+	// without knowing the column: the trigger turns its rows over too.
+	e.exec(`INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ('7d1f0c34-0000-4000-8000-000000000001', now(), 'pending_handle', '\x02')`)
+	e.exec(`INSERT INTO ended_sessions (token_hash, reason, ended_at, account_id) VALUES ('\x0102', 'device_removed', now(), '7d1f0c34-0000-4000-8000-000000000001')`)
+	e.exec(`DELETE FROM accounts WHERE id = '7d1f0c34-0000-4000-8000-000000000001'`)
+	if n := e.count(`SELECT count(*) FROM ended_sessions WHERE token_hash = '\x0102' AND reason = 'account_deleted' AND account_id IS NULL`); n != 1 {
+		t.Fatal("an old build's deletion left the ended session as it was")
+	}
 }
 
 // M10: "Sign in again" with email finds the account or nothing; it never

@@ -8,3 +8,15 @@ SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE ended_sessions ADD COLUMN account_id uuid;
 CREATE INDEX ended_sessions_account ON ended_sessions (account_id) WHERE account_id IS NOT NULL;
+
+-- The same for a deletion the old build makes during the deploy overlap, which knows nothing of
+-- the column: the account row's delete turns the rows over and clears the id. The new build does
+-- it first in its own transaction (with its own clock), so this finds nothing then.
+CREATE FUNCTION ended_sessions_account_gone() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE ended_sessions SET reason = 'account_deleted', ended_at = now(), account_id = NULL
+        WHERE account_id = OLD.id;
+    RETURN OLD;
+END $$;
+CREATE TRIGGER accounts_ended_sessions AFTER DELETE ON accounts
+    FOR EACH ROW EXECUTE FUNCTION ended_sessions_account_gone();

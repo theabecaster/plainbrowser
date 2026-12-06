@@ -11,6 +11,7 @@ import (
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/ratelimit"
 )
 
 func deletedKey(account ids.ID) string { return "deleted/" + account.String() + ".json" }
@@ -41,15 +42,17 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 	}
 	// The limit counts only deletions that got past the re-check (review
 	// N16): a refused or cancelled re-check, the usual first try, never
-	// locks Delete. An attempt that passed it and still failed (the bucket,
-	// the database) counts once, so retries cannot write the bucket without
-	// bound. A deletion that commits leaves no account to count.
+	// locks Delete. Past it, each attempt reserves one use before the bucket
+	// write, in its own committed statement, so a rollback (the bucket, the
+	// database) keeps it and concurrent attempts never pass the limit. A
+	// deletion that commits leaves no account to limit. The check up front
+	// refuses early.
 	key := accountKey(sess.Account)
 	if err := s.check(ctx, limDelete, key); err != nil {
 		return err
 	}
 	now := s.now()
-	reached := false
+	reserved := false
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		a, err := lockForDelete(ctx, tx, sess.Account)
 		if err != nil {
@@ -75,7 +78,13 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
-		reached = true
+		// Once per request: a retried transaction reuses its reservation.
+		if !reserved {
+			if err := ratelimit.Reserve(context.WithoutCancel(ctx), s.Pool, now, limDelete, key); err != nil {
+				return err
+			}
+			reserved = true
+		}
 		// Step 0: the list entry, before anything is deleted.
 		if err := s.putObject(ctx, deletedKey(a.ID), map[string]any{
 			"v": 1, "account_id": a.ID, "at": now.UnixMilli(), "token_hash": B64(hash)}); err != nil {
@@ -84,9 +93,6 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 		return s.deleteAccountTx(ctx, tx, a, hash, now)
 	})
 	if err != nil {
-		if reached {
-			s.count(ctx, limDelete, key)
-		}
 		return err
 	}
 	s.afterDelete()

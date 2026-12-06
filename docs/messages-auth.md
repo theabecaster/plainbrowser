@@ -878,7 +878,8 @@ instead of a bare "Sign in again".
   device-list change wrote (`device_replaced`, `device_removed`) also keeps the account's id
   (migration 0022). Delete Account turns every such row of the account into `account_deleted`,
   restarts its 90 days at the deletion, and clears the id, so no row links a token to a deleted
-  account. The phone keeps that ended token in the Keychain (`ended-session`, app group only) as
+  account. A trigger on the account row's delete does the same for a deletion the previous build
+  makes during the deploy overlap. The phone keeps that ended token in the Keychain (`ended-session`, app group only) as
   its check credential: it authorizes nothing, because no session holds it. At each start of
   Plain it calls `GET /v1/account/status` with it. `account_deleted` erases everything, as on a
   phone still signed in. A plain `session_invalid` (the row expired) drops the credential.
@@ -1067,8 +1068,9 @@ with `PLAIN_TRUST_CLOUDFLARE=1`, and only when that address is in Cloudflare's p
 | `POST /auth/apple/notifications` | address | 60 | 1 minute |
 
 - Limits are checked before any expensive work (signature checks, Apple calls).
-- Delete Account is checked first and counted only when an attempt got past the re-check and
-  still failed (the bucket, the database), in its own statement after the rollback (review N16).
+- Delete Account is checked first and counted only when an attempt gets past the re-check: it
+  then reserves one use atomically before the bucket write, in its own committed statement, so a
+  rollback (the bucket, the database) keeps it and concurrent attempts never pass 3 (review N16).
   A refused or cancelled re-check, the usual first try, never counts, so two cancelled sheets
   no longer lock Delete until 00:00 UTC. A deletion that commits leaves no account to limit. The
   app shows the real wait from `retry_after_s` ("Try again in 11 hours").

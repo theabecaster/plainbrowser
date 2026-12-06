@@ -1012,11 +1012,15 @@ extension MessagesEngine {
     func checkEndedAccount() async {
         guard let session, session.invalid, let raw = (try? config.secrets.read(.endedSession)).flatMap({ $0 }) else { return }
         let account = session.accountID
+        let epoch = sessionEpoch
         do {
             let _: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: Base64URL.encode(raw))
         } catch {
-            // Signed in again (or out) meanwhile: this answer is about a session that is gone.
-            guard self.session?.accountID == account, self.session?.invalid == true, error.code == "session_invalid" else { return }
+            // Signed in again (or out) meanwhile, or ended again with a newer credential: this
+            // answer is about a session that is gone.
+            guard sessionEpoch == epoch, self.session?.accountID == account, self.session?.invalid == true,
+                  (try? config.secrets.read(.endedSession)).flatMap({ $0 }) == raw, error.code == "session_invalid"
+            else { return }
             switch Self.endReason(error) {
             case .accountDeleted?: eraseLocalNow(deleteAccountKey: true, notice: .accountDeleted)
             case nil: try? config.secrets.delete(.endedSession)

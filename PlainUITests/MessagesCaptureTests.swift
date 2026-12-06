@@ -92,10 +92,9 @@ final class MessagesCaptureTests: XCTestCase {
 
         // A group, and its info.
         // A pinned tile, or a row where the tiles give way (the largest text sizes).
-        let group = app.descendants(matching: .any)
+        let groups = app.descendants(matching: .any)
             .matching(NSPredicate(format: "(identifier == 'messages.pinned' OR identifier == 'messages.row') AND label BEGINSWITH 'Run club'"))
-            .firstMatch
-        if group.waitForExistence(timeout: 5) { onScreen(app.descendants(matching: .any).matching(NSPredicate(format: "(identifier == 'messages.pinned' OR identifier == 'messages.row') AND label BEGINSWITH 'Run club'"))).tap() }
+        if groups.firstMatch.waitForExistence(timeout: 5) { onScreen(groups).tap() }
         XCTAssertTrue(conversation.waitForExistence(timeout: 10))
         pause(1.5)
         shot("group")

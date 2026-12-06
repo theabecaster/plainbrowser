@@ -111,6 +111,9 @@ final class MessagesCaptureTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "messages.people.row").firstMatch.waitForExistence(timeout: 8))
         pause(1)
         let people = app.descendants(matching: .any).matching(identifier: "messages.people.row")
+        // One tap on a person opens their conversation: a group starts with New Group.
+        app.buttons["messages.people.newGroup"].firstMatch.tap()
+        pause(0.6)
         people.element(boundBy: 0).tap()
         people.element(boundBy: 1).tap()
         pause(0.8)

@@ -288,9 +288,10 @@ public final class PassportHost {
         // Setting up a phone without the account key, and why a session ended (review B3, M10,
         // M14): the engine's states, shown as they land.
         if let account = service.account.account, name.hasPrefix("setup-") {
-            service.show(.settingUp(account), setup: name == "setup-waiting" ? .waitingForKey : name == "setup-many" ? .tooManyDevices : .keyMissing)
+            service.show(.settingUp(account), setup: Self.debugSetup(name))
         }
         switch name {
+        case "update": service.show(.updateRequired)
         case "again-replaced": service.show(.signInAgain, end: .replaced, method: .apple)
         case "again-email", "switch": service.show(.signInAgain, method: .email)
         case "deleted": service.show(.signedOut, end: .accountDeleted)
@@ -392,8 +393,23 @@ public final class PassportHost {
         return arguments[index + 1]
     }
 
+    /// `setup-publishing`, `setup-waiting`, `setup-many`, else the choice (`setup-missing`).
+    private static func debugSetup(_ name: String) -> MessagesSetupStep {
+        switch name {
+        case "setup-publishing": .publishing
+        case "setup-waiting": .waitingForKey
+        case "setup-many": .tooManyDevices
+        default: .keyMissing
+        }
+    }
+
     private func debugIntroFlow(_ scenario: String, music: @escaping () -> IntroMusicRun?) -> PassportFlow {
-        let service = PassportFixtureService()
+        // A returning account on a new phone (review N4): signed in, still setting up.
+        let service = scenario.hasPrefix("setup-") ? PassportFixtureService.signedIn() : PassportFixtureService()
+        if let account = service.account.account, scenario.hasPrefix("setup-") {
+            service.show(.settingUp(account), setup: Self.debugSetup(scenario))
+        }
+        if scenario == "update" { service.show(.updateRequired) }
         // As a Release build shows it: no test sign-in.
         service.allowsDevelopmentSignIn = false
         let flow = PassportFlow(service: service, authorizer: PassportFixtureAuthorizer(), music: IntroPassportMusic(music))

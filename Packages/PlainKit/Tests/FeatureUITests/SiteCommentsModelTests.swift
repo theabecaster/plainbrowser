@@ -345,6 +345,38 @@ import Testing
         model.close()
     }
 
+    /// A next page that fails says so at the foot, with Try Again that asks again (review §4).
+    @Test func aFailedNextPageSaysSoAndTriesAgain() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana], next: "c1")]
+        let model = model(client)
+        await model.load()
+        model.loadMore()
+        await until { model.moreFailed }
+        #expect(model.moreFailed)
+        #expect(model.hasMore, "the page can be asked for again")
+        client.pages["c1"] = SiteCommentsPage(comments: [sam])
+        model.loadMore()
+        #expect(!model.moreFailed, "Try Again clears the line while it asks")
+        await until { model.threads.count == 2 }
+        #expect(model.threads.count == 2)
+        #expect(!model.moreFailed)
+        model.close()
+    }
+
+    /// Signed in on a phone still setting up: no sign-in offer, no writing, one line (review §4).
+    @Test func aPhoneSettingUpIsNotOfferedSignIn() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana])]
+        let model = model(client, account: .settingUp)
+        await model.load()
+        #expect(!model.offersWriting)
+        #expect(!model.canReply(ana) && !model.canReport(ana))
+        #expect(SiteCommentsWording.counter(-3) == "3 characters over the limit")
+        #expect(SiteCommentsWording.counter(1) == "1 character left")
+        model.close()
+    }
+
     @Test func eachStateHasItsSentence() {
         #expect(SiteCommentsWording.message(SiteCommentsOff.optedOut) == "This site's owner turned off Site Comments.")
         #expect(SiteCommentsWording.message(SiteCommentsOff.host) == "Comments are off for this site.")

@@ -90,12 +90,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         notice.alpha = 0
         notice.accessibilityIdentifier = "messages.notice"
         notice.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(notice)
-        NSLayoutConstraint.activate([
-            notice.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            notice.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: Spacing.xl),
-            notice.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -76),
-        ])
+        place(notice, in: view)
         // An action that did not happen is said once, on whichever screen shows.
         MessagesObservation.track(self) { [weak self] in
             guard let self, let failure = self.model.failure, self.isShown else { return }
@@ -108,12 +103,30 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     private let notice = NoticeLabel()
     private var noticeToken = 0
 
-    /// One quiet line near the bottom for a moment.
+    /// The line near the bottom of `container`, over its keyboard.
+    private func place(_ notice: UIView, in container: UIView) {
+        notice.removeFromSuperview()
+        container.addSubview(notice)
+        NSLayoutConstraint.activate([
+            notice.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            notice.leadingAnchor.constraint(greaterThanOrEqualTo: container.safeAreaLayoutGuide.leadingAnchor, constant: Spacing.xl),
+            notice.bottomAnchor.constraint(equalTo: container.keyboardLayoutGuide.topAnchor, constant: -76),
+        ])
+    }
+
+    /// One quiet line near the bottom for a moment, on whatever is on top: a failure in a sheet
+    /// (a rename in Info, a group being made) shows on that sheet, not behind it.
     func say(_ text: String) {
         noticeToken += 1
         let token = noticeToken
         notice.text = text
-        view.bringSubviewToFront(notice)
+        var top: UIViewController = self
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        if notice.superview !== top.view {
+            notice.alpha = 0
+            place(notice, in: top.view)
+        }
+        top.view.bringSubviewToFront(notice)
         UIAccessibility.post(notification: .announcement, argument: text)
         Motion.animate(Motion.quick) { self.notice.alpha = 1 }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
@@ -176,16 +189,18 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
             self?.dismiss(animated: true) { self?.onAddFriend?() }
         }
         let picker = PeoplePickerView(
-            model: model, onCancel: { [weak self] in self?.dismiss(animated: true) }, onAddFriend: addFriend
-        ) { [weak self] people, name in
-            guard let self else { return }
-            Signposts.signposter.emitEvent(Signposts.messagesNew, "\(people.count > 1 ? "group" : "conversation")")
-            self.dismiss(animated: true)
-            Task { [weak self] in
-                guard let self, let id = await self.model.startConversation(with: people, name: name) else { return }
+            model: model, onCancel: { [weak self] in self?.dismiss(animated: true) }, onAddFriend: addFriend,
+            onStart: { [weak self] people, name in
+                guard let self else { return false }
+                Signposts.signposter.emitEvent(Signposts.messagesNew, "\(people.count > 1 ? "group" : "conversation")")
+                // The sheet stays up until the conversation exists: a failure keeps the picks and
+                // the name, and its line shows over the sheet.
+                guard let id = await self.model.startConversation(with: people, name: name) else { return false }
+                self.dismiss(animated: true)
                 self.open(id, animated: true)
+                return true
             }
-        }
+        )
         presentSheet(picker, detents: [.large()])
     }
 

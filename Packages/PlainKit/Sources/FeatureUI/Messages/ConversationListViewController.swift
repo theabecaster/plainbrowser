@@ -188,10 +188,13 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     private var openInterval: OSSignpostIntervalState?
     private var hasDrawn = false
     private var banner: String?
+    private var setup: ChatSetup?
     private var requestCount = 0
 
     nonisolated enum Item: Hashable, Sendable {
         case search
+        /// This phone is still setting up (review N4): one line over the history it has.
+        case setup
         case banner
         case requests
         case pinned
@@ -267,6 +270,14 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             guard let self else { return }
             switch item {
             case .banner: cell.show(symbol: "wifi.slash", text: self.banner ?? "", isAction: false, identifier: "messages.banner")
+            case .setup:
+                // A wait is said; a choice to make leads to it (the Passport).
+                let setup = self.setup ?? .publishing
+                let choice = setup == .keyMissing || setup == .tooManyDevices
+                cell.show(
+                    symbol: choice ? "exclamationmark.icloud" : "icloud.and.arrow.down", text: MessagesWording.setupTitle(setup),
+                    isAction: choice, identifier: "messages.setupLine"
+                )
             case .requests:
                 cell.show(symbol: "person.crop.circle.badge.questionmark", text: MessagesWording.requests(self.requestCount), isAction: true,
                           identifier: "messages.requests")
@@ -283,11 +294,12 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
             case .conversation(let id): collectionView.dequeueConfiguredReusableCell(using: row, for: indexPath, item: id)
             case .search: collectionView.dequeueConfiguredReusableCell(using: search, for: indexPath, item: 0)
             case .pinned: collectionView.dequeueConfiguredReusableCell(using: pinnedCell, for: indexPath, item: 0)
-            case .banner, .requests, .noMatches: collectionView.dequeueConfiguredReusableCell(using: line, for: indexPath, item: item)
+            case .banner, .setup, .requests, .noMatches: collectionView.dequeueConfiguredReusableCell(using: line, for: indexPath, item: item)
             }
         }
 
         emptyState.onAction = { [weak self] in self?.host?.listAddFriend() }
+        emptyState.onSetupAction = { [weak self] in self?.showSetup() }
         for subview in [collectionView!, emptyState, header] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
@@ -340,6 +352,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         requestCount = model.requestCount
         let waiting = all.filter(\.isWaitingToSend).count
         banner = MessagesWording.connection(connection).map { waiting > 0 ? "\($0) \(MessagesWording.waiting(waiting))" : $0 }
+        setup = model.setup
         let old = summaries
         summaries = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let searching = !query.isEmpty
@@ -359,16 +372,18 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         let isEmpty = all.isEmpty && requestCount == 0
         emptyState.isHidden = !isEmpty
         emptyState.showsAction = host?.listCanAddFriend ?? false
+        emptyState.show(setup: setup)
         collectionView.isHidden = isEmpty
         if !isEmpty {
             snapshot.appendItems([.search])
+            if setup != nil, !searching { snapshot.appendItems([.setup]) }
             if banner != nil { snapshot.appendItems([.banner]) }
             if requestCount > 0, !searching { snapshot.appendItems([.requests]) }
             if !pinned.isEmpty { snapshot.appendItems([.pinned]) }
             snapshot.appendItems(rows.map { .conversation($0.id) })
             if searching, rows.isEmpty { snapshot.appendItems([.noMatches]) }
             var changed: [Item] = rows.filter { old[$0.id] != nil && old[$0.id] != $0 }.map { .conversation($0.id) }
-            for fixed in [Item.banner, .requests, .pinned] where snapshot.indexOfItem(fixed) != nil
+            for fixed in [Item.setup, .banner, .requests, .pinned] where snapshot.indexOfItem(fixed) != nil
                 && dataSource.snapshot().indexOfItem(fixed) != nil { changed.append(fixed) }
             snapshot.reconfigureItems(changed)
         }
@@ -398,6 +413,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         switch dataSource.itemIdentifier(for: indexPath) {
         case .conversation(let id): host?.listOpen(id)
         case .requests: host?.listShowRequests()
+        case .setup: showSetup()
         default: break
         }
     }
@@ -405,8 +421,15 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         switch dataSource.itemIdentifier(for: indexPath) {
         case .conversation, .requests: true
+        case .setup: setup == .keyMissing || setup == .tooManyDevices
         default: false
         }
+    }
+
+    /// The setup's choices: the Passport's setup rows.
+    private func showSetup() {
+        Signposts.signposter.emitEvent(Signposts.messagesSetupBanner)
+        host?.listShowPassport()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -864,10 +887,18 @@ final class PinnedTile: UIControl {
     private let avatar = ChatAvatarView()
     private let name = UILabel()
     private let dot = UIView()
+    /// "Not sent" or a key change waiting for Accept: the row's mark, on the avatar's lower
+    /// corner (review §4: a pinned chat hid both).
+    private let mark = UIImageView()
     var menuProvider: () -> UIMenu? = { nil }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        mark.contentMode = .center
+        mark.layer.cornerRadius = 11
+        mark.clipsToBounds = true
+        mark.isHidden = true
+        mark.accessibilityIdentifier = "messages.pinned.mark"
         name.font = .preferredFont(forTextStyle: .caption1)
         name.adjustsFontForContentSizeCategory = true
         name.textColor = Palette.ink
@@ -875,7 +906,7 @@ final class PinnedTile: UIControl {
         dot.backgroundColor = MessagesDesign.unreadDot
         dot.layer.cornerRadius = 6
         dot.layer.borderWidth = 2
-        for view in [avatar, name, dot] {
+        for view in [avatar, name, dot, mark] {
             view.translatesAutoresizingMaskIntoConstraints = false
             view.isUserInteractionEnabled = false
             addSubview(view)
@@ -893,6 +924,10 @@ final class PinnedTile: UIControl {
             dot.heightAnchor.constraint(equalToConstant: 12),
             dot.trailingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: -2),
             dot.topAnchor.constraint(equalTo: avatar.topAnchor, constant: 2),
+            mark.widthAnchor.constraint(equalToConstant: 22),
+            mark.heightAnchor.constraint(equalToConstant: 22),
+            mark.trailingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 2),
+            mark.bottomAnchor.constraint(equalTo: avatar.bottomAnchor, constant: 2),
         ])
         isContextMenuInteractionEnabled = true
         isAccessibilityElement = true
@@ -907,6 +942,8 @@ final class PinnedTile: UIControl {
 
     private func ringDot() {
         dot.layer.borderColor = Palette.background.resolvedColor(with: traitCollection).cgColor
+        // The mark sits on the paper's own color, so it reads over any avatar.
+        mark.backgroundColor = Palette.background.resolvedColor(with: traitCollection)
     }
 
     func show(_ summary: ChatSummary) {
@@ -915,9 +952,21 @@ final class PinnedTile: UIControl {
         name.text = summary.isGroup ? summary.title : (summary.title.split(separator: " ").first.map(String.init) ?? summary.title)
         name.font = summary.isUnread ? MessagesDesign.font(.caption1, weight: .semibold) : .preferredFont(forTextStyle: .caption1)
         dot.isHidden = !summary.isUnread
+        // The row's two marks that ask something of the user, in the row's order: a send that
+        // failed, then a key change waiting for Accept.
+        if summary.hasFailed {
+            mark.image = UIImage(systemName: "exclamationmark.circle.fill")
+            mark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 19, weight: .semibold)
+            mark.tintColor = MessagesDesign.failed
+        } else if !summary.keyChanged.isEmpty {
+            mark.image = UIImage(systemName: "person.badge.key.fill")
+            mark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+            mark.tintColor = Palette.accentOnPaper
+        }
+        mark.isHidden = !summary.hasFailed && summary.keyChanged.isEmpty
         ringDot()
         accessibilityLabel = [
-            summary.title, summary.isUnread ? MessagesWording.unread : nil,
+            summary.title, summary.isUnread ? MessagesWording.unread : nil, summary.hasFailed ? MessagesWording.notSent : nil,
             summary.keyChanged.isEmpty ? nil : MessagesWording.keyChangedMark(summary.keyChanged), summary.preview,
         ].compactMap { $0 }.joined(separator: ", ")
         largeContentTitle = summary.title
@@ -934,21 +983,37 @@ final class PinnedTile: UIControl {
 }
 
 /// The empty list: the symbol, one sentence, one button (`docs/state-rules.md`, empty states).
+/// While this phone is still setting up (review N4) it says that instead: what is happening, and
+/// the way to the choices when there are any.
 final class ListEmptyView: UIView {
     var onAction: () -> Void = {}
+    /// The setup's button: the Passport, where Check Again and Set Up on This iPhone are.
+    var onSetupAction: () -> Void = {}
     private let button = UIButton(type: .system)
+    private let symbol = UIImageView(image: UIImage(systemName: "bubble.left.and.bubble.right"))
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let title = UILabel()
+    private let label = UILabel()
+    private var setup: ChatSetup?
 
     var showsAction = false {
-        didSet { button.isHidden = !showsAction }
+        didSet { layoutButton() }
     }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        let symbol = UIImageView(image: UIImage(systemName: "bubble.left.and.bubble.right"))
         symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title1)
         symbol.tintColor = Palette.inkSecondary
         symbol.isAccessibilityElement = false
-        let label = UILabel()
+        spinner.color = Palette.inkSecondary
+        spinner.isHidden = true
+        title.font = MessagesDesign.font(.headline, weight: .semibold)
+        title.adjustsFontForContentSizeCategory = true
+        title.textColor = Palette.ink
+        title.textAlignment = .center
+        title.numberOfLines = 0
+        title.isHidden = true
+        title.accessibilityIdentifier = "messages.setup.title"
         label.text = MessagesWording.emptyList
         label.font = .preferredFont(forTextStyle: .body)
         label.adjustsFontForContentSizeCategory = true
@@ -971,11 +1036,15 @@ final class ListEmptyView: UIView {
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 28, bottom: 14, trailing: 28)
         button.configuration = configuration
         button.accessibilityIdentifier = "messages.addFriend"
-        button.addAction(UIAction { [weak self] _ in self?.onAction() }, for: .primaryActionTriggered)
-        let stack = UIStackView(arrangedSubviews: [symbol, label, button])
+        button.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            if self.setup != nil { self.onSetupAction() } else { self.onAction() }
+        }, for: .primaryActionTriggered)
+        let stack = UIStackView(arrangedSubviews: [symbol, spinner, title, label, button])
         stack.axis = .vertical
         stack.alignment = .center
         stack.spacing = Spacing.m
+        stack.setCustomSpacing(Spacing.s, after: title)
         stack.setCustomSpacing(Spacing.xl, after: label)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
@@ -989,5 +1058,37 @@ final class ListEmptyView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// The setup's words in place of the empty list's, or the empty list again (nil).
+    func show(setup: ChatSetup?) {
+        guard setup != self.setup else { return }
+        let announce = setup != nil
+        self.setup = setup
+        let waits = setup == .publishing || setup == .waitingForKey
+        symbol.image = UIImage(systemName: setup == nil ? "bubble.left.and.bubble.right" : "exclamationmark.icloud")
+        symbol.isHidden = waits
+        spinner.isHidden = !waits
+        if waits { spinner.startAnimating() } else { spinner.stopAnimating() }
+        title.isHidden = setup == nil
+        title.text = setup.map(MessagesWording.setupTitle)
+        label.text = setup.map(MessagesWording.setupDetail) ?? MessagesWording.emptyList
+        label.accessibilityIdentifier = setup == nil ? "messages.empty" : "messages.setup"
+        layoutButton()
+        // VoiceOver hears the new state where it shows.
+        if announce, window != nil { UIAccessibility.post(notification: .layoutChanged, argument: title) }
+    }
+
+    private func layoutButton() {
+        if let setup {
+            // Only a choice to make has a button; a wait has nothing to tap.
+            button.isHidden = setup == .publishing || setup == .waitingForKey
+            button.configuration?.title = MessagesWording.setupOptions
+            button.accessibilityIdentifier = "messages.setup.options"
+        } else {
+            button.isHidden = !showsAction
+            button.configuration?.title = MessagesWording.addFriend
+            button.accessibilityIdentifier = "messages.addFriend"
+        }
+    }
 }
 #endif

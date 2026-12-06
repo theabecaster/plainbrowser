@@ -250,6 +250,19 @@ nonisolated public struct ChatMember: Identifiable, Hashable, Sendable {
 }
 
 /// Why Messages cannot reach its server, named (`messages-placement.md`, "Pending items").
+/// Where setting up Messages on this phone stands while it is not ready (review N4): a new phone
+/// waiting for its account key from iCloud Keychain says so on the list, never an empty silence.
+nonisolated public enum ChatSetup: Hashable, Sendable {
+    /// Publishing this phone's keys: a moment.
+    case publishing
+    /// The account key is on its way from the person's other device through iCloud Keychain.
+    case waitingForKey
+    /// The wait ended without the key: the Passport has the choices.
+    case keyMissing
+    /// The account is on as many devices as it can be.
+    case tooManyDevices
+}
+
 nonisolated public enum ChatConnection: Hashable, Sendable {
     case online
     case offline
@@ -284,6 +297,8 @@ public protocol MessagesUIModel: AnyObject {
     /// First messages and group adds waiting for an answer.
     var requestCount: Int { get }
     var connection: ChatConnection { get }
+    /// Nil once Messages is ready on this phone.
+    var setup: ChatSetup? { get }
     var capabilities: ChatCapabilities { get }
     /// The last action that did not happen; the conversation says it once and clears it.
     var failure: ChatFailure? { get }
@@ -349,6 +364,8 @@ extension ChatQuote {
 }
 
 extension MessagesUIModel {
+    public var setup: ChatSetup? { nil }
+
     public func summary(_ conversation: UUID) -> ChatSummary? {
         conversations.first { $0.id == conversation }
     }

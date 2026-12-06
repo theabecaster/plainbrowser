@@ -69,6 +69,14 @@ final class MessagesServiceModel: MessagesUIModel {
                 isWaitingToSend: delivery == .sending, hasFailed: delivery == .failed, draft: summary.draft
             )
             row.isReadOnly = summary.isReadOnly
+            if summary.isReadOnly, summary.draft != nil {
+                // A chat that became read-only keeps no draft (review N11): the row never says
+                // "Draft" where nothing can be sent, and the saved text goes, once.
+                row.draft = nil
+                dropDraft(of: id)
+            } else if !summary.isReadOnly, !droppingDrafts.isEmpty {
+                droppingDrafts.remove(id)
+            }
             row.readOnlyReason = switch summary.readOnlyReason {
             case .left?: .left
             case .removed?: .removed
@@ -78,6 +86,16 @@ final class MessagesServiceModel: MessagesUIModel {
             row.keyChanged = summary.keyChanged.map(Self.person)
             return row
         }
+    }
+
+    /// Read-only chats whose saved draft is being cleared (one write each).
+    @ObservationIgnored private var droppingDrafts: Set<UUID> = []
+
+    private func dropDraft(of conversation: UUID) {
+        drafts[conversation] = nil
+        guard droppingDrafts.insert(conversation).inserted else { return }
+        // Not inside the read the list is drawing from: the write publishes a new list.
+        Task { @MainActor [weak self] in self?.service.setDraft("", for: Self.string(conversation)) }
     }
 
     var friends: [ChatPerson] { service.friends.filter { !$0.isBlocked }.map(Self.person) }
@@ -91,6 +109,17 @@ final class MessagesServiceModel: MessagesUIModel {
         case .online: return .unreachable
         case .cellularOff: return .cellularOff
         case .offline, .unknown: return .offline
+        }
+    }
+
+    /// A new phone still setting up says so on the list (review N4).
+    var setup: ChatSetup? {
+        guard case .settingUp = service.account else { return nil }
+        return switch service.setupStep {
+        case .publishing: .publishing
+        case .waitingForKey: .waitingForKey
+        case .keyMissing: .keyMissing
+        case .tooManyDevices: .tooManyDevices
         }
     }
 
@@ -116,10 +145,32 @@ final class MessagesServiceModel: MessagesUIModel {
     private func thread(_ conversation: UUID) -> MessagesThread {
         if let thread = threads[conversation] { return thread }
         let thread = service.thread(for: Self.string(conversation))
-        // A few are kept: the one on screen, and the ones a post tab's Back returns to.
-        if threads.count >= 4, let other = threads.keys.first { threads[other] = nil }
+        // A few are kept: the one on screen, and the ones a post tab's Back returns to. One a
+        // send is being watched in stays (`holdThreads`).
+        if threads.count >= 4, let other = threads.keys.first(where: { held[$0] == nil }) { threads[other] = nil }
         threads[conversation] = thread
         return thread
+    }
+
+    /// Conversations whose threads stay while something watches them, by how many watch.
+    @ObservationIgnored private var held: [UUID: Int] = [:]
+
+    /// Send in Plain to many chats watches each new message until it has left: its thread stays
+    /// loaded meanwhile. With more chats than the few kept, each read used to make a thread that
+    /// had not loaded yet, so every message looked unsent (review §4, 5 or more chats ended on
+    /// "Waiting to send").
+    func holdThreads(_ conversations: [UUID]) {
+        for id in conversations {
+            held[id, default: 0] += 1
+            _ = thread(id)
+        }
+    }
+
+    func releaseThreads(_ conversations: [UUID]) {
+        for id in conversations {
+            guard let count = held[id] else { continue }
+            held[id] = count > 1 ? count - 1 : nil
+        }
     }
 
     func messages(in conversation: UUID) -> [ChatMessage] {
@@ -129,18 +180,59 @@ final class MessagesServiceModel: MessagesUIModel {
     func hasEarlier(in conversation: UUID) -> Bool { thread(conversation).hasEarlier }
     func loadEarlier(in conversation: UUID) async { await thread(conversation).loadEarlier() }
 
-    /// What was last read. A list that no longer matches the group's size (someone joined or
-    /// left since) is read again, so the info sheet follows in a moment.
+    /// What was last read. The list is read again whenever the group's row changed since (a
+    /// join, a leave, a swap of one member for another at the same size, an admin change, a
+    /// rename: each moves the row), so the info sheet follows in a moment (review §4: a swap kept
+    /// the old names).
     func members(of conversation: UUID) -> [ChatMember] {
         let cached = memberLists[conversation]
-        let count = service.conversations.first { $0.id == Self.string(conversation) }?.memberCount
-        if cached == nil || (count != nil && cached?.count != count) { loadMembers(of: conversation) }
+        let row = service.conversations.first { $0.id == Self.string(conversation) }
+        // The newest join or leave line of the history on screen: a swap of one member for
+        // another leaves the row's size alone, but adds these lines.
+        let change = threads[conversation]?.messages.last { item in
+            if case .notice(let notice) = item.content {
+                switch notice {
+                case .added, .removed, .left, .created: return true
+                case .renamed, .keyChanged: return false
+                }
+            }
+            return false
+        }?.id
+        let mark = row.map { MemberMark($0, change: change) }
+        if cached == nil || (mark != nil && memberMarks[conversation] != mark) {
+            if let mark { memberMarks[conversation] = mark }
+            loadMembers(of: conversation)
+        }
         return cached ?? []
     }
 
+    /// What a group's row says about its members: when it changes, the list is read again.
+    private struct MemberMark: Equatable {
+        var count: Int
+        var isAdmin: Bool
+        var isReadOnly: Bool
+        var lastActivity: Date
+        var title: String
+        var change: String?
+        init(_ row: ConversationSummary, change: String?) {
+            self.change = change
+            count = row.memberCount
+            isAdmin = row.isAdmin
+            isReadOnly = row.isReadOnly
+            lastActivity = row.lastActivity
+            title = row.title
+        }
+    }
+
+    @ObservationIgnored private var memberMarks: [UUID: MemberMark] = [:]
+
     private func loadMembers(of conversation: UUID) {
-        guard service.conversations.first(where: { $0.id == Self.string(conversation) })?.kind == .group,
-              memberLoads.insert(conversation).inserted else { return }
+        guard service.conversations.first(where: { $0.id == Self.string(conversation) })?.kind == .group else { return }
+        // A change while a read is out: one more read after it, so the list ends on the latest.
+        guard memberLoads.insert(conversation).inserted else {
+            memberRereads.insert(conversation)
+            return
+        }
         Task { [weak self] in
             guard let self else { return }
             let members = await self.service.members(of: Self.string(conversation)).map {
@@ -148,8 +240,11 @@ final class MessagesServiceModel: MessagesUIModel {
             }
             self.memberLoads.remove(conversation)
             if self.memberLists[conversation] != members { self.memberLists[conversation] = members }
+            if self.memberRereads.remove(conversation) != nil { self.loadMembers(of: conversation) }
         }
     }
+
+    @ObservationIgnored private var memberRereads: Set<UUID> = []
 
     /// The draft as this process last set it, else as the engine last published it: a write
     /// reaches the published list a moment later, and a conversation opening in that moment (the
@@ -269,7 +364,11 @@ final class MessagesServiceModel: MessagesUIModel {
                 let id = try await service.createGroup(name: name ?? "", memberAccountIDs: people.map(Self.string))
                 return UUID(uuidString: id)
             }
-            guard let first = people.first, let friend = service.friends.first(where: { UUID(uuidString: $0.id) == first }) else { return nil }
+            guard let first = people.first, let friend = service.friends.first(where: { UUID(uuidString: $0.id) == first }) else {
+                // Never silent: the sheet that asked says it did not go through.
+                failure = .other
+                return nil
+            }
             if let existing = friend.conversationID.flatMap(UUID.init(uuidString:)) { return existing }
             return UUID(uuidString: try await service.openConversation(with: friend))
         } catch {

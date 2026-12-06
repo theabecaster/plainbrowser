@@ -264,6 +264,9 @@ extension BrowserViewController {
             return .signedIn(handle: handle, hasConversations: canSend)
         case .banned:
             return .banned(rule: messages.bannedRule)
+        case .settingUp(let account) where account.handle != nil:
+            // Signed in: the composer says this phone is still setting up (review §4).
+            return .settingUp
         case .loading, .signedOut, .needsHandle, .settingUp, .signInAgain, .updateRequired:
             return .signedOut
         }

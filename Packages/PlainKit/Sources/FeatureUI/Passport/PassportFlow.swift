@@ -346,6 +346,21 @@ public final class PassportFlow {
 
     /// The account is banned: the intro's step ends instead of showing the line.
     public var isBanned: Bool { service.account == .banned }
+    /// Where setting up this phone stands, publishing included; nil once ready or signed out
+    /// (review N4: the intro says it too, not only the Passport).
+    public var setup: ChatSetup? {
+        guard case .settingUp = service.account else { return nil }
+        return ChatSetup(service.setupStep)
+    }
+
+    /// Check Again (the key did not come) or Try Again (too many devices): another bounded wait.
+    public func checkSetupAgain() {
+        Signposts.signposter.emitEvent(Signposts.passportSetUp, "keepWaiting")
+        service.retrySetup()
+    }
+
+    /// The server refuses this build: the stop line has Update Plain under it.
+    public var isUpdateRequired: Bool { service.account == .updateRequired }
 
     /// The offer's own line: the session ended, or what Messages is.
     public var offerLine: String {

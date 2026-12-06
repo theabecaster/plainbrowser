@@ -25,6 +25,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// The standard world with key changes: Leo's waits for Accept (his DM and Run club),
         /// Dad's was accepted earlier. Accept releases what Leo sent meanwhile.
         case keychange
+        /// A new phone waiting for its account key (review N4): nothing on it yet.
+        case setupWaiting = "setup-waiting"
+        /// The key did not come: the standard world restored so far, with the line to the choices.
+        case setupMissing = "setup-missing"
     }
 
     public private(set) var me: ChatPerson
@@ -32,6 +36,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public private(set) var friends: [ChatPerson] = []
     public private(set) var requestCount = 0
     public private(set) var connection: ChatConnection = .online
+    public private(set) var setup: ChatSetup?
     public let capabilities: ChatCapabilities = .all
     public private(set) var failure: ChatFailure?
 
@@ -52,7 +57,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
         self.now = now
         self.sendDelay = sendDelay
         me = ChatPerson(id: Self.id(0), name: "Abe", handle: "abe")
-        guard scenario != .empty else { return }
+        setup = scenario == .setupWaiting ? .waitingForKey : scenario == .setupMissing ? .keyMissing : nil
+        guard scenario != .empty, scenario != .setupWaiting else { return }
         connection = scenario == .offline ? .offline : scenario == .delivery ? .unreachable : .online
         build()
         if scenario == .delivery { buildDelivery() }
@@ -226,6 +232,15 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     public func leave(_ conversation: UUID) {
         delete(conversation)
+    }
+
+    /// The account was removed from a group, or it can't be verified, as another device or the
+    /// server would make it (tests: a read-only chat drops its draft, review N11).
+    func markReadOnly(_ conversation: UUID, reason: ChatReadOnlyReason) {
+        update(conversation) {
+            $0.isReadOnly = true
+            $0.readOnlyReason = reason
+        }
     }
 
     public func acceptKeyChange(of person: UUID, change: ChatKeyChange, in conversation: UUID) {

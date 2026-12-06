@@ -119,9 +119,11 @@ import Testing
         await pair.server.injectCommit(conversation, commit: commit, to: "ben")
         try await eventually("the commit waits") { await count(pair.ben, "SELECT count(*) FROM held_commit") == 1 }
         #expect(await pair.ben.engine.chain(of: conversation)?.receive.count == 1)
-        // The queue is not stuck behind it.
+        // The queue goes on; what follows in this conversation waits behind the commit, at its
+        // own place, never checked against the chain as it stood before it.
         _ = await pair.ana.send("still here", in: pair.conversation)
-        try await eventually("Ben still receives") { await pair.ben.texts(in: pair.conversation).contains("still here") }
+        try await eventually("the next row waits behind it") { await count(pair.ben, "SELECT count(*) FROM held_envelope WHERE reason = 2") == 1 }
+        #expect(await pair.ben.texts(in: pair.conversation) == ["first"])
 
         // Ana's list now holds the device: the commit applies at its place.
         let accountKey = try #require(try pair.ana.secrets.accountKey(anaAccount))
@@ -135,6 +137,9 @@ import Testing
         ], to: "ben")
         try await eventually("applied") { await count(pair.ben, "SELECT count(*) FROM held_commit") == 0 }
         #expect(await pair.ben.engine.chain(of: conversation)?.receive.count == 2)
+        // The envelope behind it was checked at its place: Ana's phone still names the first
+        // create commit, which no longer covers that place (a DM made again, rule 9).
+        try await eventually("checked") { await count(pair.ben, "SELECT count(*) FROM held_envelope") == 0 }
         await pair.stop()
     }
 
@@ -214,10 +219,13 @@ import Testing
         try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["keep me"] }
         _ = await pair.ben.send("me too", in: pair.conversation)
         try await eventually("Ana has it") { await pair.ana.texts(in: pair.conversation).contains("me too") }
-        await pair.server.inject([
-            "kind": "conversation_state", "at": pair.clock.now, "conversation_id": pair.conversation, "state": "deleted",
-            "generation": NSNull(), "muted_until": NSNull(),
-        ], to: "ben")
+        // Even as a request first, then deleted (Codex round 1).
+        for state in ["request", "deleted"] {
+            await pair.server.inject([
+                "kind": "conversation_state", "at": pair.clock.now, "conversation_id": pair.conversation, "state": state,
+                "generation": NSNull(), "muted_until": NSNull(),
+            ], to: "ben")
+        }
         _ = await pair.ana.send("after", in: pair.conversation)
         try await eventually("the row was processed") { await pair.ben.texts(in: pair.conversation).contains("after") }
         #expect(await pair.ben.texts(in: pair.conversation) == ["keep me", "me too", "after"])

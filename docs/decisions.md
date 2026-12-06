@@ -9017,8 +9017,7 @@ trust and groups minors.
 - **The notification extension's copy follows device lists** (minor): a queue batch that changed
   trust without touching a conversation writes the trust snapshot at once.
 - **Not built here**: the conversation row "Ana's identity changed." with Accept and the composer's
-  "Accept to send" (placement §5). Today a key change is accepted only from a scanned or linked
-  code (the Passport check). The engine's `acceptCandidate` is ready for that row.
+  "Accept to send" (placement §5). Built since: "Messages: the Accept row" (2026-12-06).
 - **Codex rounds 2 and 3** (security): an envelope's bindings to its row are checked before it
   waits; held envelopes are deduplicated and capped at 1000 per conversation
   (`messagesHeldEnvelopesPerConversation`; past it, "couldn't be opened"); a conversation stored
@@ -9217,3 +9216,50 @@ it doesn't break apart and make conversations incoherent."
 - **Deferred:** keeping card pictures past the server's 30 days for history (a per-account keep
   budget, design §5); the group-name and verified-mark paths have no fake-server test (the fake
   server is DM-only and has no scanner).
+
+## Messages: the Accept row (2026-12-06, fix-accept-row lane)
+
+A friend's key change (a new phone without the account key, a reset, a reinstall) held their
+messages until the user scanned or opened their code. Owner: build the in-chat row now; "make it
+fit into our style … as seamless as possible; if not, ensure it is elegant and makes sense to the
+user." Research: `docs/research/messages-key-change.md`.
+
+- **One row where it happened, in every conversation shared with them.** The moment a contact
+  moves to `changed`, each active DM or group with them gets a `key_notice` row (`m5.key-notice`)
+  at the conversation's `ingest_seq`: after the last message this device has, before its own that
+  wait. A second list from the same change adds nothing. The row is this device's own line: never
+  sent, never in the history log, never unread or the list's preview.
+- **While it waits:** a quiet card in the middle of the column (paper card, a key mark): "Ana's
+  identity changed." and one plain line, "Usually a new phone or a reinstall. Accept, and waiting
+  messages go through." **Accept** (filled) and **Check Code** (plain). Calm on purpose: every other
+  messenger shows a key change as one quiet line, and the usual cause is harmless. A device change
+  on the same key (a server fork) reads "Ana's devices changed." with Accept only: no code settles
+  it.
+- **Accept** is protocol §6's plain Accept (`acceptCandidate`, unverified): held messages show at
+  their place in the queue, what waited for them goes, and the trust choice goes to the account's
+  settings record. **Check Code** opens the Passport's scanner; a code that matches the new key
+  offers Accept there, which pins it verified.
+- **Settled on every device:** any path out of `changed` (Accept here, a scan, the trust choice
+  from another phone) sets `accepted_at`, and the card folds into one line, "You accepted Ana's new
+  key.", with a check. Pending is read, not stored: a row waits only while it is its person's
+  newest and the contact is still `changed`.
+- **The DM's composer** keeps working and says what sending waits for: "Waiting for you to accept
+  Ana's new key" in place of "Message". A group sends to everyone else meanwhile, as before ("Not
+  delivered to Ana" under the bubble).
+- **The list** shows a key mark (`person.badge.key.fill`, the accent) in the row's state slot,
+  after a failed send and before waiting, muted and pinned; VoiceOver reads "Ana's identity
+  changed."
+- **Delete** drops settled rows with the messages and moves a waiting one to where the history now
+  starts, so Accept is there when the conversation comes back.
+- **Accessibility:** the card's words read as one element with Accept and Check Code as its
+  actions; the buttons are their own elements too (Voice Control). Dynamic Type: the buttons stack
+  when side by side would not fit; the card caps at `FixedChoices.messagesKeyChangeMaxWidth` on
+  the Duo's wide screen.
+- **Signposts:** `messages.acceptKey`, `messages.checkCode`.
+- **Codex code round (security focus), taken:** Accept carries what the row said, and the engine
+  accepts only while the candidate is still that kind (a device change that became a new key is
+  reworded and asks again, never accepted under "devices changed"); a contact still `changed` gets
+  its waiting row in any active conversation that lacks one (stored before rows existed, a request
+  accepted later), found by the list read and written only then. Accepted limit: a second new key
+  that replaces the first before Accept is accepted by the same tap, as protocol §6's Accept
+  always did (same words, unverified either way; Check Code is the verified path).

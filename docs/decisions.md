@@ -9515,6 +9515,12 @@ user." Research: `docs/research/messages-key-change.md`.
   replies, Read for live messages, the stream handle, the last ack, the visible signal, muted
   mentions) were package 2's code, read as reverted because `origin/messages` moved during the
   review; r2-not-lost owns and landed them.
+- **Codex design round (captures: iPhone 17 and the Duo's inner pane, light and dark), no
+  blocking finding.** Kept: the quiet notice is calmer than the card, legible in both themes,
+  and no list mark is right when nothing waits. **Not taken:** "security code" for "key" (the
+  owner's own words for this notice, and the card keeps placement's "identity", as decided in "the
+  Accept row"); tighter spacing (the 44 pt Check Code target sets it); a narrower text column on
+  the Duo (the pane is already under `messagesKeyChangeMaxWidth`).
 - **Security minors:** the notification extension removes rows by the unsend's signed
   `target_seq`, not the push's plain `s`. A card picture is read no further than the sealed size
   its card states (`MessagesTransport.data(for:limit:)`: the length header, then the byte past it).

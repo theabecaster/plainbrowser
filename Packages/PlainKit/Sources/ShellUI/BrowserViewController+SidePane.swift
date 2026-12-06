@@ -498,12 +498,26 @@ final class SidePaneGestures: NSObject, UIGestureRecognizerDelegate {
         return browser?.sidePaneSwipeMayBegin ?? false
     }
 
-    /// A touch on the divider's strip is the divider's, not the pane's swipe toward the edge.
+    /// A touch on the divider's strip is the divider's, not the pane's swipe toward the edge. A
+    /// touch on a list's row is the row's: its swipe toward the edge shows the row's leading
+    /// actions (Messages' Pin and Read). It closed the whole pane instead (final batch,
+    /// 2026-12-06, the Duo's inner screen).
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer is UISwipeGestureRecognizer, let browser, let divider = browser.sidePaneUI.divider else {
             return true
         }
+        if Self.isOnListRow(touch.view) { return false }
         return !divider.strip.contains(touch.location(in: browser.view))
+    }
+
+    /// The view is in a list's row, whose swipes are its own.
+    static func isOnListRow(_ view: UIView?) -> Bool {
+        var view = view
+        while let current = view {
+            if current is UICollectionViewListCell || current is UITableViewCell { return true }
+            view = current.superview
+        }
+        return false
     }
 
     /// WebKit's own edge swipe (forward, from the right edge) waits for this one to fail.

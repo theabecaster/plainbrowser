@@ -106,11 +106,8 @@ final class KeyboardCaptureTests: XCTestCase {
                     app.descendants(matching: .any)["chat.messages"].firstMatch.swipeDown()
                     pause(1)
                 }
-                let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own").allElementsBoundByIndex.last { $0.isHittable }
-                guard let own else { continue }
-                own.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).press(forDuration: 1.0)
                 let button = app.descendants(matching: .any)[action].firstMatch
-                if button.waitForExistence(timeout: 5) {
+                if app.openOwnMessageMenu(showing: action) {
                     button.tap()
                     pause(1.5)
                     if !app.keyboards.firstMatch.exists { field.tap(); pause(1) }

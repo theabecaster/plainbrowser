@@ -381,7 +381,7 @@ Duo's outer screen. Without a page (the start screen) it holds the rows from the
 | Find | Field, count ("12 matches"), list; "Type to find on this page." before typing; "No matches" | Return goes to the next match. Marks come off when the pane closes or the section changes. |
 | History | The History screen without Done | The pane has its own close. |
 | Edge swipe from the trailing edge | Opens it where it can show, it is closed, and the page has nothing forward (`canGoForward` false); with a page forward the edge is WebKit's swipe forward. While a Right sidebar is hidden and the page has nothing forward, the trailing edge shows the sidebar instead ("The sidebar" below) | Each edge is the page's history first, Plain's extra only where history has nothing, as Back's edge and the opener swipe (§8). A Safari user's swipe forward works on the inner screen too (docs/research/gestures.md). More's Show Side Pane is always there. |
-| Swipe toward the edge on the pane | Closes it | Same direction as it came in. Not from the divider's strip, which is the divider's. |
+| Swipe toward the edge on the pane | Closes it | Same direction as it came in. Not from the divider's strip, which is the divider's, and not on a list's row, whose swipe that way shows its leading actions (Messages' rows; final batch, 2026-12-06). |
 | The divider's handle (a short capsule on the seam) | While the pane is open beside the page or over it, and not partly folded (the fold is the divider), not while it opens or closes | The seam is the place to resize; its 44 pt strip takes sideways drags only. |
 | Drag the divider | Same as the handle; not while the search sheet, a sheet, the gallery or a fold or rotation is running | Rests at Narrow, Half, Two Thirds (those that leave the page 375 pt); past the lines it closes the pane or hands it the whole width. |
 | Expand button (Full Width / Show Page) in the pane's header | Same as the handle | The visible way to the whole width and back: a gesture is never the only way. |
@@ -1019,6 +1019,7 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | A quote in a bubble | Tap jumps to the original, or says it is not available | `messages.jumpToQuote` |
 | Info: group name, Add People, Remove, Leave Group | A group, the data can manage groups, and (name, add, remove) the user is its admin | `messages.info` |
 | Info: Mute, Delete Conversation | Always (Delete for a DM) | `messages.info` |
+| Info's height when it opens | Half height in a window at least 800 pt tall; full height in a shorter one (the iPhone SE, the Duo's two screens), where half held only the avatar (`FixedChoices.messagesInfoTallBelowHeight`) | `messages.info` |
 | Back on a post tab's first page | The tab was opened from a card: zooms back into the card, fades when the card is gone, lands on the list when the conversation is gone | `messages.backToConversation` |
 
 ### The post frame (msg-post-frame lane, 2026-12-05)

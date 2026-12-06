@@ -104,7 +104,9 @@ Every text field lays out on every screen Plain supports with the keyboard up
   so its last control (the intro's Not Now) never hides under the keys; where it doesn't (an
   accessibility text size, a phone on its side), the open field and everything under it when they
   fit, else the open field, its line and the controls under it, and the rest is a scroll away. A
-  control is whole or wholly under the keys, never cut by their edge.
+  control is whole or wholly under the keys, never cut by their edge. Over the open field the same:
+  where the form can't all be in view, Continue with Apple steps out of sight while the field is
+  open (its room kept) and is back with the keyboard down, so it is never half under a header.
 - **The intro gives up its picture first.** While a Messages field is open on a phone the dawn
   window closes to a band and the conversation steps aside; they come back with the keyboard down.
 - **Composers ride the keyboard** (`keyboardLayoutGuide`); their counter and context rows stay in

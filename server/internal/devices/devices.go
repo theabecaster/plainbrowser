@@ -54,8 +54,8 @@ type Service struct {
 	// (wire §9). 0: no cap.
 	StorageBudget int64
 	Hub           *Hub
-	Shutdown context.Context
-	Stream   StreamConfig
+	Shutdown      context.Context
+	Stream        StreamConfig
 }
 
 var b64 = base64.RawURLEncoding.Strict()

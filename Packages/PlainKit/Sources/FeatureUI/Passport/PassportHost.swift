@@ -329,6 +329,11 @@ public final class PassportHost {
             guard name == "print" else { return true }
             try? await Task.sleep(for: .seconds(1))
             await flow.setHandle()
+        case "name":
+            // A returning account whose profile did not come back: its name, asked once.
+            service.script.existingHandle = "abe"
+            service.script.restoredProfile = MessagesProfile(needsName: true)
+            await flow.continueWithApple()
         case "offer":
             return true
         default:
@@ -339,7 +344,7 @@ public final class PassportHost {
 
     /// `-PlainIntroPassport <scene>` (Debug builds): the intro's Messages step on a scripted
     /// account, with no server and no system sheets: `offer`, `offer-closed`, `email`,
-    /// `email-typo`, `email-code`, `email-wrong`, `handle`, `handle-taken`, `print`.
+    /// `email-typo`, `email-code`, `email-wrong`, `handle`, `handle-taken`, `print`, `name`.
     static let introDebugArgument = "-PlainIntroPassport"
 
     static var introDebugScenario: String? {

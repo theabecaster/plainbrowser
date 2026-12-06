@@ -48,6 +48,24 @@ struct StoredSession: Codable, Sendable, Equatable {
     /// The session ended on the server: "Sign in again to get messages."
     var invalid = false
     var profileName = ""
+    // The account's own profile (protocol §9A). Optional, so session files written before
+    // these fields still read.
+    /// The server's revision this device's profile was last read from or written as; nil before
+    /// the first read.
+    var profileRevision: UInt64?
+    /// A name or photo this device holds that the server has not taken yet.
+    var profilePending: ProfilePending?
+    /// Nothing readable on the server and nothing here: ask for the name once.
+    var profileAsk: Bool?
+}
+
+/// Why a profile waits for the server (protocol §9A "Writing").
+enum ProfilePending: String, Codable, Sendable {
+    /// The person saved it: written on top of whatever the server has (last writer wins).
+    case saved
+    /// Kept without a save (Apple's name for a new account, a name from before §9A): it never
+    /// replaces a profile the server has.
+    case kept
 }
 
 /// Messages' engine: the store, the network client and the sync loops behind `MessagesService`
@@ -98,6 +116,13 @@ actor MessagesEngine: MessagesBackend {
     var liveCodes: [(n: String, issued: ContinuousClock.Instant)] = []
     var scanContinuations: [UUID: AsyncStream<CodeScan>.Continuation] = [:]
 
+    // The profile's photo, read once from its file (`MessagesEngine+Profile`).
+    var profilePhoto: Data?
+    var profilePhotoLoaded = false
+    var profileSyncing = false
+    /// Counts the person's saves, so a write or read that was out during one never settles it.
+    var profileEdits = 0
+
     // Sign-in and enrollment in progress.
     var signupTicket: String?
     var passkeyPurposes: [String: AuthPurpose] = [:]
@@ -132,7 +157,7 @@ actor MessagesEngine: MessagesBackend {
         continuation.yield(.account(accountState))
         continuation.yield(.connection(connection))
         continuation.yield(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
-        continuation.yield(.profile(MessagesProfile(name: session?.profileName ?? "")))
+        continuation.yield(.profile(currentProfile))
         continuation.yield(.bannedRule(session?.bannedRule))
         await publishAll()
     }
@@ -275,6 +300,11 @@ actor MessagesEngine: MessagesBackend {
                 handleSessionError(error)
                 return
             }
+        }
+        // A save the server has not taken, or a device that never read its account's profile
+        // (signed in before §9A): one try per start, beside the loops.
+        if self.session?.profilePending != nil || self.session?.profileRevision == nil {
+            Task { await self.syncProfile() }
         }
         startLoops()
     }

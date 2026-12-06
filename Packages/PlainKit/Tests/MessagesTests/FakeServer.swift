@@ -27,13 +27,15 @@ actor FakeServer: MessagesTransport {
     private var heads: [ID16: UInt64] = [:]
     private var streams: [ID16: [UUID: AsyncThrowingStream<Data, any Error>.Continuation]] = [:]
     private var dedup: [String: [String: Any]] = [:]
+    /// Each account's own profile blob and its revision (api §4A), by account name.
+    private(set) var profiles: [String: (revision: UInt64, blob: Data)] = [:]
 
     // Scripting.
     /// Requests whose path contains the key fail in transport, this many times.
     var failures: [String: Int] = [:]
     /// Requests whose path contains the key are applied, then their answer is lost.
     var lostAnswers: [String: Int] = [:]
-    /// Requests whose path contains the key answer this status with this error code, this many times.
+    /// Requests whose method and path contain the key answer this status with this error code, this many times.
     var refusals: [String: (count: Int, status: Int, code: String)] = [:]
     private(set) var requests: [String] = []
     private(set) var streamConnects = 0
@@ -85,7 +87,8 @@ actor FakeServer: MessagesTransport {
             failures[key] = left - 1
             throw URLError(.notConnectedToInternet)
         }
-        for (key, r) in refusals where r.count > 0 && path.contains(key) {
+        // A refusal's key may name the method too ("PUT /v1/…").
+        for (key, r) in refusals where r.count > 0 && "\(method) \(path)".contains(key) {
             refusals[key] = (r.count - 1, r.status, r.code)
             return respond(request, r.status, ["error": r.code, "message": r.code])
         }
@@ -190,6 +193,29 @@ actor FakeServer: MessagesTransport {
             accounts[session.name] = me
             sessions[auth] = (session.name, device)
             return (200, ["version": 1])
+        case ("POST", "devices") where path == "/v1/devices", ("POST", "account") where path == "/v1/account/identity/replace":
+            // A new device under the account (or a replaced key): the list as sent, bound.
+            guard let device = (body["device_id"] as? String).flatMap(ID16.init(uuidString:)) else { return error(400, "malformed") }
+            me.list = body["list"] as? [String: Any]
+            if path.hasSuffix("replace") { me.devices = [:] }
+            me.devices[device] = body["prekeys"] as? [[String: Any]] ?? []
+            accounts[session.name] = me
+            sessions[auth] = (session.name, device)
+            return (200, ["version": 2])
+        case ("GET", "account") where path == "/v1/account/profile":
+            guard let p = profiles[session.name] else { return (200, ["revision": 0, "blob": NSNull(), "updated_at": NSNull()]) }
+            return (200, ["revision": p.revision, "blob": Base64URL.encode(p.blob), "updated_at": nowMs()])
+        case ("PUT", "account") where path == "/v1/account/profile":
+            guard let base = (body["base"] as? NSNumber)?.uint64Value, let blob = (body["blob"] as? String).flatMap(Base64URL.decode),
+                  blob.count >= 45, blob.count <= 163_840, blob.first == 1
+            else { return error(400, "bad_request") }
+            let current = profiles[session.name]?.revision ?? 0
+            guard base == current else {
+                if base + 1 == current, profiles[session.name]?.blob == blob { return (200, ["revision": current]) }
+                return (409, ["error": "revision_conflict", "message": "", "revision": current])
+            }
+            profiles[session.name] = (current + 1, blob)
+            return (200, ["revision": current + 1])
         case ("POST", "devices") where path == "/v1/devices/me/prekeys":
             if let device = session.device { me.devices[device, default: []] += body["prekeys"] as? [[String: Any]] ?? [] }
             accounts[session.name] = me

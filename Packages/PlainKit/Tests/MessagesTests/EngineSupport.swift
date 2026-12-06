@@ -15,6 +15,9 @@ actor Probe {
     private(set) var blocked: Set<String> = []
     private(set) var unsent = 0
     private(set) var changes = 0
+    private(set) var profile = MessagesProfile()
+    /// The profile as it stood when the account first showed as ready.
+    private(set) var profileWhenReady: MessagesProfile?
     private var task: Task<Void, Never>?
 
     func attach(_ engine: MessagesEngine) {
@@ -28,7 +31,10 @@ actor Probe {
 
     private func apply(_ event: MessagesBackendEvent) {
         switch event {
-        case .account(let v): account = v
+        case .account(let v):
+            account = v
+            if v.isReady, profileWhenReady == nil { profileWhenReady = profile }
+        case .profile(let v): profile = v
         case .connection(let v): connection = v
         case .conversations(let v): conversations = v
         case .requests(let v): requests = v

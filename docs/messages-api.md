@@ -66,6 +66,7 @@ protocol spec interoperate.
 | `POST /v1/bundles`, `POST …/commits` | 4 MiB |
 | `POST /v1/reports` | 2 MiB |
 | `POST …/typing` | 256 KiB |
+| `PUT /v1/account/profile` | 256 KiB |
 | everything else | 64 KiB |
 
 - **Retries:** every write is safe to repeat: bundles by client id and hash, commits by commit hash,
@@ -171,6 +172,28 @@ list removes it; the phone returns as a new device and drops its old entry in it
 (protocol §5 "Returning"). `GET …/devices` reports such a device with `dormant: true`.
 A device whose own list removes it loses its session in that transaction (auth §7.5), so its
 `POST /v1/auth/sign-out` afterwards answers 401 `session_invalid`, which the app takes as signed out.
+
+## 4A. The account's own profile
+
+The sealed blob of protocol §9A: the account's name and photo, opaque to the server.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /v1/account/profile` | — | 200 `{"revision": n, "blob": "<base64url>", "updated_at": ms}`; with none stored, `{"revision": 0, "blob": null, "updated_at": null}` (never 404, so a 404 means a server without the route) |
+| `PUT /v1/account/profile` | `{"base": n, "blob": "<base64url>"}` | 200 `{"revision": n + 1}`. 409 `revision_conflict` with `revision` (the current one) when `base` is not the current revision. A repeat whose `base + 1` is the current revision and whose blob is byte-equal to the stored one answers 200 with that revision (a lost answer, retried). 400 `bad_request` for a blob under 45 or over 163,840 bytes, or not version 1 |
+
+- **Caller:** any session of the account, bound or not, in `pending_handle` or active
+  (auth's `NeedAccount`); not a banned account (403 `account_banned`). Answers carry
+  `Cache-Control: no-store`; refusals use auth's codes (auth §10).
+- **Body limit:** 256 KiB (§3 table); 413 `too_large` above.
+- **Rate limits:** `GET` 120 an hour, `PUT` 30 an hour, per account (auth §11). Checked before
+  the transaction.
+- **Writes:** in one transaction, with the account row `FOR UPDATE` and the caller's session
+  checked live under it (§3 "Recheck under the locks"): compare `base`, then store the blob,
+  `revision + 1` and `updated_at`.
+- **Deletion:** the row goes in auth §8 step 3. The restore step (operations 7.4) leaves it: a
+  restored, older revision answers the next write with `revision_conflict`, and the app reads
+  again.
 
 ## 5. Conversations, commits and bundles
 
@@ -648,6 +671,7 @@ alerts; 0 otherwise), `apns-topic` (the environment's bundle id).
 | 409 | `not_uploaded` | §9 | Upload again, or reserve again |
 | 409 | `idempotency_in_progress` | §3, §9 | Retry the same request after 1 s |
 | 409 | `invite_limit`, `idempotency_conflict`, `report_conflict` | §3, §11, §12 | A bug or a limit: show or log |
+| 409 | `revision_conflict` | §4A | Read the profile again (protocol §9A "Writing"); a save the person made is written again on the new revision |
 | 410 | `expired` | §5 | "Not Delivered" (older than 30 days) |
 | 410 | `gone` | §9 | "No longer available" |
 | 413 | `too_large` | any | A bug: log |
@@ -688,6 +712,7 @@ bundle (protocol §14), so the dedup key answers.
 | Pings | 3 a minute per sender per conversation; the rest become `normal` |
 | Typing | 1 request per 3 s per device per conversation |
 | Handle lookups | 60 an hour per account |
+| Own profile (§4A) | blob ≤ 163,840 bytes; `GET` 120 and `PUT` 30 an hour per account |
 | Queue page | 500 rows |
 | Stream | 1 per device (by generation); 256 events buffered; heartbeat 25 s; rollover 14 min |
 | Attachments | image 25 MiB, video 100 MiB (encrypted); 1 GiB and 200 a day per account; upload URL 5 min; download URL 5 min; staging 1 h; final 30 days |

@@ -62,9 +62,9 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 | N15 | Delete Account never reaches a phone that shows "Sign in again". That phone keeps the readable history. | Engine`.swift:396-415`; `+Read.swift:29-30`; `internal/auth/delete.go:154-187` | Keep a deletion-check credential and the account id in `ended_sessions`. Erase everything at activation on `account_deleted`. |
 | N16 | After two cancelled or failed re-checks, Delete Account is locked until 00:00 UTC, and the screen says "a few minutes". | `internal/auth/delete.go:41,61`; `internal/auth/limits.go:31`; `PassportHome.swift:280-285` | Count the limit only when a deletion commits. Show the real wait from `retry_after_s`. |
 | N17 | One free account can download about 10 GB of history an hour and reach the $20 Railway cap in about a day. All users then go down. This opens once B1 ships. | `internal/devices/history_log.go:45,220,240-241` | Add a per-account daily byte budget for history reads. |
-| N18 | One source can use up the 90-a-day email budget. Email sign-in, "Sign in again" and email Delete then stop for everyone. | `internal/auth/email.go:248,286-293,312,325` | Reserve per-source allowances atomically. Give re-checks their own reserve. Add a lower per-source daily cap. |
-| N19 | Ten addresses can use up the 50-a-day account limit, which closes sign-up silently with the wrong message. | `internal/auth/limits.go:22`; `create.go:62-67`; `passkey.go:441-475` | Count only accounts that get a handle. Alert at 80%. Show "New accounts are paused for now. Try again tomorrow." |
-| N20 | An abusive edit in a report never verifies, so moderation sees only the harmless original. | `internal/devices/report_items.go:99,139` | Check the class against the body kind (control for edits). Add a flow test that reports an edited message. |
+| N18 (fixed, r2-abuse-privacy) | One source can use up the 90-a-day email budget. Email sign-in, "Sign in again" and email Delete then stop for everyone. | `internal/auth/email.go:248,286-293,312,325` | Reserve per-source allowances atomically. Give re-checks their own reserve. Add a lower per-source daily cap. |
+| N19 (fixed, r2-abuse-privacy) | Ten addresses can use up the 50-a-day account limit, which closes sign-up silently with the wrong message. | `internal/auth/limits.go:22`; `create.go:62-67`; `passkey.go:441-475` | Count only accounts that get a handle. Alert at 80%. Show "New accounts are paused for now. Try again tomorrow." |
+| N20 (fixed, r2-abuse-privacy) | An abusive edit in a report never verifies, so moderation sees only the harmless original. | `internal/devices/report_items.go:99,139` | Check the class against the body kind (control for edits). Add a flow test that reports an edited message. |
 
 ## 4. Minors
 
@@ -75,7 +75,7 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 - A 426 answer counts as a confirmed sign-out, so the token is dropped and the phone keeps getting notifications (Engine`+Account.swift:912-926`).
 - An offline sign-out throws away settings and history changes that have not synced (Engine`+Account.swift:861-869`).
 - A returning phone blocks again someone the user unblocked elsewhere (Engine`+Account.swift:635-643`).
-- Plain Dev only: dev sign-in without a launch argument fails, because the default name "Tester" fails the server's lowercase pattern (`PassportFlow.swift:718-722`).
+- (Fixed, r2-abuse-privacy.) Plain Dev only: dev sign-in without a launch argument fails, because the default name "Tester" fails the server's lowercase pattern (`PassportFlow.swift:718-722`).
 
 **Sync and history**
 - Your own concurrent reactions or edits from two phones can stay different for good (Engine`+Actions.swift:359-362,423-426`).
@@ -100,17 +100,17 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 **Security and privacy**
 - A card image is downloaded whole before its size is checked (Engine`+Extras.swift:521-524`).
 - The notification extension removes rows by the push's plain `s`, not the decrypted target. This is inactive until the filtering entitlement is granted (`NotificationProcessor.swift:92-96`).
-- Group invites can be resent without limit after Delete (`internal/devices/delivery.go:67-80`).
+- (Fixed, r2-abuse-privacy.) Group invites can be resent without limit after Delete (`internal/devices/delivery.go:67-80`).
 - The Read Receipts row shows "On" before the settings restore, while the engine treats it as Off (Engine`+Actions.swift:710-713`).
-- A reported, deleted account's handle is kept as plain text, not as a keyed hash (`internal/devices/devices.go:749-754`).
-- `privacy.md` does not mention the encrypted history, settings and profile copies on the server (`docs/privacy.md:7-8`).
-- Used invites keep the inviter-invitee link after deletion (`internal/auth/delete.go:188`).
-- The legacy `email_codes` table keeps plain addresses forever (`migrations/0013_email.sql:15`).
+- (Fixed, r2-abuse-privacy.) A reported, deleted account's handle is kept as plain text, not as a keyed hash (`internal/devices/devices.go:749-754`).
+- (Fixed, r2-abuse-privacy.) `privacy.md` does not mention the encrypted history, settings and profile copies on the server (`docs/privacy.md:7-8`).
+- (Fixed, r2-abuse-privacy.) Used invites keep the inviter-invitee link after deletion (`internal/auth/delete.go:188`).
+- (Fixed, r2-abuse-privacy: dropped in 0019.) The legacy `email_codes` table keeps plain addresses forever (`migrations/0013_email.sql:15`).
 
 **Server**
 - History caps count bytes before removing duplicates, so retries near a cap get 507 and stall (`history_log.go:142,296`).
 - The history byte cap ignores per-row overhead, so the real disk use is about 5 times higher (`history_log.go:25,33-34`).
-- `/readyz` can stay green during a database network stall (`internal/health/health.go:57-72`).
+- (Fixed, r2-abuse-privacy.) `/readyz` can stay green during a database network stall (`internal/health/health.go:57-72`).
 - During the deploy overlap, the old build's deletion fails on the new foreign keys (`migrations/0017_account_data.sql`).
 - Every history upload waits on one global lock and a full scan (`history_log.go:135-141`).
 - There is no alert when the 8 GiB history total fills (`history_log.go:138-145`; `app.go:142-150`).

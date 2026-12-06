@@ -495,12 +495,16 @@ Both are served by a small listener that starts first and answers in every state
 | `/readyz` | `200 {"status":"ok"}` when the API listener is open and no check below is failing; otherwise `503 {"status":"fail","codes":[…]}`. The monitor alerts on two consecutive non-200 answers |
 
 One goroutine evaluates the checks every 60 seconds and `/readyz` returns the last result. A
-code is present exactly while its condition holds at the last evaluation. Codes carry no user
+code is present exactly while its condition holds at the last evaluation. Each check has its own
+10-second deadline, so a dependency that stops answering cannot hold the evaluation, and
+`checks_stalled` shows when no evaluation finished for 3 minutes (review round 2: the last green
+answer never stands during a stall). Codes carry no user
 data and nothing about reports.
 
 | Code | Condition | First action |
 |---|---|---|
 | `starting` | The API listener is not open yet | Wait; if it lasts, the log |
+| `checks_stalled` | No evaluation of these checks finished in the last 3 minutes: one waits on a dependency that does not answer (a database network stall) | The database's network and the log |
 | `db_changed`, `restore_too_old`, `restore_failed` | 7.3, 7.4 | 7.6 |
 | `db` | A `SELECT 1` failed or took over 5 seconds | Database service |
 | `bucket` | A list of the `banned/` prefix failed at 3 evaluations in a row | Bucket credentials. Until fixed, Delete Account and ban answer errors |
@@ -511,7 +515,8 @@ data and nothing about reports.
 | `apns_off` | Prod runs with no push provider. Config refuses to start prod without the key, so this is the second line | `PLAIN_APNS_*` |
 | `storage` | The attachment bytes the bucket holds reach 90 % of `PLAIN_STORAGE_BUDGET_BYTES` (default 50 GiB). Past 100 %, reserve answers `429 quota` | Raise the budget, or find the heavy sender |
 | `accounts_cap` | Accounts with a handle reach 90 % of `max_accounts` | Raise `max_accounts`, or turn the invite gate on |
-| `email_budget` | Today's sign-in emails reach 80 % of `PLAIN_MAIL_DAILY_BUDGET` (default 90). Past 100 %, email sign-in answers `email_unavailable` until the UTC day ends | Look for abuse in the log; raise the budget and the Resend plan together |
+| `email_budget` | Today's sign-in emails reach 80 % of the part new addresses may use: `PLAIN_MAIL_DAILY_BUDGET` (default 90) less the 20 kept for re-checks (auth §11). Past that part a new address answers `email_unavailable`; re-checks (Sign in again, Delete Account) still get codes until the whole budget is used, then everything waits for the UTC day's end | Look for abuse in the log; raise the budget and the Resend plan together |
+| `accounts_day` | Today's new accounts with a handle reach 80 % of the 50 a day (auth §11). Past it, a new account answers `429 signups_paused` until the UTC day ends | Look for a sign-up wave in the log; raise the limit, or turn the invite gate on |
 | `archive` | `pg_stat_archiver.last_failed_time` is later than `last_archived_time`, for the last 60 evaluations | The Backups tab; restores are at risk |
 | `disk` | `pg_database_size` is over 85 % of the setting `PLAIN_DB_VOLUME_BYTES` | Grow the volume; find the growth |
 | `errors` | Over 5 % of at least 100 API requests in the last 10 minutes answered 5xx | The log, by route |

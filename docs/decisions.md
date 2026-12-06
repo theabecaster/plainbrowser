@@ -9499,3 +9499,59 @@ user." Research: `docs/research/messages-key-change.md`.
   it); tighter spacing (the buttons stay low in one hand's reach, as on every sign-in part); a
   "Change in Settings" line under the Off row (the brief fixes the row as "Off", and its sheet
   says Open Settings).
+
+## Messages: abuse limits and privacy text (2026-12-06, r2-abuse-privacy lane, review round 2 package 8)
+
+- **Email sends reserve atomically (N18).** Each allowance of a send (the source's hour and day,
+  the account's re-checks, the address's hour and day, the service's day) is taken in one
+  conditional upsert (`ratelimit.Reserve`) and given back when no code goes out. Before, the
+  source and address limits were looked at, then counted after the send, so concurrent starts
+  passed together.
+- **A source sends 5 codes an hour and 10 a day** (was 20 an hour, no day cap: one source could
+  use the whole 90). Shared addresses (offices, carrier NAT) are the cost; IPv6 phones get a /64
+  each, and a person needs one or two codes a day.
+- **The last 20 of the day's budget are for re-checks.** A re-check is `reauth` (Delete Account)
+  or a sign-in to an address that already has an account ("Sign in again", a new phone): the
+  person has an account to lose access to. The server tells them apart from the address, so the
+  app needs no change. New addresses stop at 70 (of 90) with `email_unavailable`; re-checks go on
+  to 90. Accepted: once the new-address part is used up, whether an address has an account shows
+  in the answer (204 or 503). That window is the alert's case, and each source still has only 10
+  sends a day. `email_budget` now alerts at 80 % of the new-address part, which fills first.
+- **A failed send gives back the source's and the address's allowances**, not the service's: the
+  provider may have counted it.
+- **The 50 a day counts accounts that get a handle (N19).** The limit is checked when an account
+  is made and counted at its first handle, in the handle's transaction; it never refuses there, so
+  an account made just before the limit still finishes (the overshoot is bounded by the source's
+  5 a day). Sign-ups that stop at the handle step no longer close sign-up. A dev sign-in's account
+  is not counted, as before. Past the limit the answer is `429 signups_paused` with the seconds to
+  the UTC day's end, and the Passport says "New accounts are paused for now. Try again tomorrow."
+  (`PassportFailure.signUpsPausedToday`); older builds read the code as "Couldn't sign in."
+  `accounts_day` alerts at 80 %.
+- **Report evidence checks class against kind (N20).** An `edit` is a `control` envelope, so its
+  item verifies with class control; `text`, `card` and `media` need class message. A ban can rest
+  on an edit alone.
+- **Group requests stop after 3 deletions from one account** (M17's group leftover). A leave
+  while still a request counts in `group_declines(account_id, requester)`; at 3, that requester's
+  create or add naming the account answers `not_allowed`, the same "Couldn't add @ana." as a
+  block. Refusing, rather than adding silently as the DM rule does, because a group's member list
+  is signed and shown to everyone: there is no hidden way to add someone. Accepting the requester
+  ends it, as for DMs.
+- **A pending case keeps the handle only as a keyed hash.** `pending_cases.handle_tag` =
+  HMAC-SHA256(`TOMBSTONE_KEY`, "plain-case-handle-v1\0" || handle); `handle` stays only for a row
+  the previous build writes during a deploy, and a ban hashes that one. A ban after deletion puts
+  `handle_tag` in the `banned/` object instead of the handle.
+- **Used invites forget deleted accounts.** Delete Account removes every invite the account made,
+  used or not, and clears `used_by` where it was the invitee. Migration 0019 does the same for
+  accounts deleted before.
+- **`email_codes` is dropped** (0019). No build since 0015 reads or writes it (production's
+  `e7990a79` included), so the drop is safe during the deploy overlap. The plan stays additive:
+  a build first stops using a table, a later migration drops it.
+- **Readiness checks have deadlines.** Each check gets 10 seconds, and `/readyz` reports
+  `checks_stalled` when no evaluation finished in 3 minutes, so a database network stall can no
+  longer leave the last green answer standing.
+- **Migration 0019** adds a table and a nullable column, drops an unused table and clears links,
+  under `lock_timeout = 5s`: a busy table fails the deploy and the old build keeps serving. It is
+  numbered after r2-prod-promote's 0018 (the account-data cascade and the `history_space` alert
+  are that lane's, so this lane adds neither).
+- **`privacy.md`** names the server's encrypted copies of the account's history, settings and
+  profile, and that invites no longer link a deleted account.

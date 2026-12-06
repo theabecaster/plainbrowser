@@ -13,10 +13,11 @@
 //      frame then gets one hide stylesheet, and cosmetic churn recompiles one list. The tool fails
 //      if they no longer fit in one list.
 //   3. Every other network rule, including what did not fit in the priority list.
-//   3b. blocklist-pages: the block rules for pages only (`$document`), moved out of groups 1 and 3,
-//      marked `"kind": "pages"`: the app leaves it off a site where the user chose Open Anyway
-//      (see "The page the user opened").
-//   4. The cookie lists: every rule of a source whose `group` is `cookieBanners` (the EasyList
+//   3b. blocklist-pages: the block rules for pages only (`$document`), moved out of groups 1 and 3
+//      and narrowed to the top frame (a copy for iframes stays where the rule was), marked
+//      `"kind": "pages"`: the app leaves it off a site where the user chose Open Anyway (see
+//      "The page the user opened").
+//   4. The cookie lists (blocklist-cookies-01, ...): every rule of a source whose `group` is `cookieBanners` (the EasyList
 //      Cookie List), cosmetic and network alike, marked `"kind": "cookieBanners"` in the manifest.
 //      They are compiled on their own so the app can leave them out where the user turned Cookie
 //      Banner Blocking off, while ad and tracker blocking stays.
@@ -376,7 +377,10 @@ func joined(_ rules: [ListRule]) -> String {
 }
 
 /// Moves every block rule for pages only out of `lists` (the blocking lists, after
-/// `protectTopFrameDocuments`) into the pages list: those rules in list order (after the ones
+/// `protectTopFrameDocuments`) into the pages list, narrowed to the top frame; a rule that blocked
+/// iframes too leaves a copy for iframes only (`load-context child-frame`) in its place, so Open
+/// Anyway (which leaves the pages list off) never lets those iframes in. The pages list: those
+/// rules in list order (after the ones
 /// already in `pages`, the pages list written before, if any), then every exception, as each list
 /// has them, since WebKit's ignore-previous-rules only reaches its own list. Running it again on
 /// its own output gives the same lists.
@@ -387,12 +391,24 @@ func splitPageBlocks(_ lists: [String], pages: String?) throws -> (lists: [Strin
     var kept: [String] = []
     for json in (pages.map { [$0] } ?? []) + lists {
         let rules = try parseRules(json)
-        for rule in rules where rule.isPageBlock && seen.insert(rule.raw).inserted { pageBlocks.append(rule) }
+        for rule in rules where rule.isPageBlock {
+            // The pages list's copy reaches the page the user opened only.
+            let page = rule.loadContexts == ["top-frame"] ? rule : try rule.with(["load-context": ["top-frame"]])
+            if seen.insert(page.raw).inserted { pageBlocks.append(page) }
+        }
         if json == pages { continue }
-        kept.append(rules.contains(where: \.isPageBlock) ? joined(rules.filter { !$0.isPageBlock }) : json)
         if exceptions == nil, let position = rules.firstIndex(where: \.isTopFrameRule) {
             exceptions = rules[(position + 1)...].filter { $0.type == ignorePreviousRules }
         }
+        guard rules.contains(where: \.isPageBlock) else {
+            kept.append(json)
+            continue
+        }
+        // What the rule blocks in iframes stays in the blocking list, which Open Anyway leaves on.
+        kept.append(joined(try rules.compactMap { rule in
+            guard rule.isPageBlock else { return rule }
+            return rule.loadContexts?.contains("child-frame") ?? true ? try rule.with(["load-context": ["child-frame"]]) : nil
+        }))
     }
     guard let exceptions else { throw ToolError("no blocking list with the top-frame rule to take exceptions from") }
     return (kept, joined(pageBlocks + exceptions))
@@ -434,7 +450,9 @@ func checkList(_ json: String, name: String, isPages: Bool) throws {
         if isPages {
             let firstException = rules.firstIndex { $0.type == ignorePreviousRules } ?? rules.endIndex
             for (index, rule) in rules.enumerated() {
-                let right = index < firstException ? rule.isPageBlock : rule.type == ignorePreviousRules && !rule.isTopFrameRule
+                let right = index < firstException
+                    ? rule.isPageBlock && rule.loadContexts == ["top-frame"]
+                    : rule.type == ignorePreviousRules && !rule.isTopFrameRule
                 if !right { throw ToolError("rule \(index) does not belong in the pages list here: \(rule.raw.prefix(200))") }
             }
         } else {
@@ -646,7 +664,7 @@ func run() async throws {
 
 /// The kind (manifest.json) of the list of block rules for pages only.
 let pagesKind = "pages"
-/// The pages list's name: it is not numbered, so adding it renumbered no other list.
+/// The pages list's name: not numbered, so the app knows an old copy's kind by name.
 let pagesListName = "blocklist-pages"
 
 struct Output {
@@ -654,15 +672,20 @@ struct Output {
     let kind: String?
 }
 
-/// Checks and writes `outputs` in order: the pages list as `pagesListName`, the others numbered
-/// `blocklist-01`, `-02`, .... Returns their manifest entries.
+/// Checks and writes `outputs` in order: the pages list as `pagesListName`, the cookie lists as
+/// `blocklist-cookies-01`, ..., the others `blocklist-01`, `-02`, .... The app tells an old
+/// compiled list's kind by these names (`RuleListManifest.Kind(inferredFrom:)`). Returns their
+/// manifest entries.
 func write(_ outputs: [Output], to output: URL) throws -> [Manifest.ListEntry] {
     var lists: [Manifest.ListEntry] = []
-    var number = 0
+    var number = 0, cookieNumber = 0
     for item in outputs {
         let name: String
         if item.kind == pagesKind {
             name = pagesListName
+        } else if item.kind == cookieBannersGroup {
+            cookieNumber += 1
+            name = String(format: "blocklist-cookies-%02d", cookieNumber)
         } else {
             number += 1
             name = String(format: "blocklist-%02d", number)

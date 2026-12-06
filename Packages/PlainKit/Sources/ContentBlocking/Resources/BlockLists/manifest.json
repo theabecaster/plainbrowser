@@ -17,39 +17,39 @@
       "sha256" : "01780d703678a0d09cbbfd538e80e38da701e019733de3935528f10e8d885937"
     },
     {
-      "bytes" : 2934478,
+      "bytes" : 3109231,
       "file" : "blocklist-03.json",
       "name" : "blocklist-03",
-      "ruleCount" : 26411,
-      "sha256" : "210831becb37d538e0ea0b9c12f005cb13a3fccff9d80c2a26337975b45dd71d"
+      "ruleCount" : 27504,
+      "sha256" : "1ab43198df26f1794ebf68ccad023edc1197c2b9ad5d4a833f3a92b1065c2f5e"
     },
     {
-      "bytes" : 2939411,
+      "bytes" : 3115243,
       "file" : "blocklist-04.json",
       "name" : "blocklist-04",
-      "ruleCount" : 26405,
-      "sha256" : "355644643a3a16e2209a0e38f3efa7809e8fa5438c2976362bdb8cebbdcebf78"
+      "ruleCount" : 27492,
+      "sha256" : "b0186bee455cfe5732f7d7f925380fe450f37ba461dd5304d4edc18eaad83c4c"
     },
     {
-      "bytes" : 2934472,
+      "bytes" : 3107887,
       "file" : "blocklist-05.json",
       "name" : "blocklist-05",
-      "ruleCount" : 26411,
-      "sha256" : "0ee08df3fb8192b9128f70ebacf0b4d03a77bb768448747b942d3b8d74297f3f"
+      "ruleCount" : 27499,
+      "sha256" : "5f8f39e7a8f2e3c04ce6183663a4ba86228e12d0c8db6fb97b02e1d83412d516"
     },
     {
-      "bytes" : 765599,
+      "bytes" : 849931,
       "file" : "blocklist-pages.json",
       "kind" : "pages",
       "name" : "blocklist-pages",
       "ruleCount" : 4785,
-      "sha256" : "c69c4f02e92be91b759996c2070bcff87c5104bb89a47345fe6cfbcd26a4cc32"
+      "sha256" : "1846cb9281f4f7572c36984cffc691a3d3ef2f9c2af662186cdfda6c99f9e165"
     },
     {
       "bytes" : 2125080,
-      "file" : "blocklist-06.json",
+      "file" : "blocklist-cookies-01.json",
       "kind" : "cookieBanners",
-      "name" : "blocklist-06",
+      "name" : "blocklist-cookies-01",
       "ruleCount" : 11134,
       "sha256" : "dcec20488f8168ae3c4007c28d509235fc84440e09dbd1a74af3585867d5bab9"
     }

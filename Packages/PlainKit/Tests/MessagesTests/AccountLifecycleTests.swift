@@ -126,8 +126,9 @@ import Testing
     /// The helper package 3 builds on: Ana's key is replaced on a new phone and Ben is told.
     @Test func replaceKeyHelperReachesTheFriend() async throws {
         let pair = try await Pair.make()
+        let ana = await pair.ana.accountID
         let phone = try await pair.replaceKey(of: "ana")
-        #expect(await phone.accountID == (await pair.ana.accountID))
+        #expect(await phone.accountID == ana)
         try await eventually("Ana's old phone is told") { await pair.ana.probe.sessionEnd == .replaced }
         await phone.engine.setActive(false)
         await pair.stop()
@@ -164,7 +165,7 @@ import Testing
         try await phone.signUp(name: "ana", handle: "ana")
         await server.fail("/v1/devices/me/push", times: 1)
         await phone.engine.signOut()
-        #expect(await phone.probe.account == .signedOut)
+        try await eventually("signed out") { await phone.probe.account == .signedOut }
         let ids = await phone.engine.pendingSignOutIDs()
         #expect(ids.count == 1)
         let id = try #require(ids.first)

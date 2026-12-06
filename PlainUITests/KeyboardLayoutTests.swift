@@ -36,7 +36,8 @@ final class KeyboardLayoutTests: XCTestCase {
             // On a tall phone the whole form fits over the keyboard: the button stays in view (it
             // went under the header on the iPhone 17, final batch 2026-12-06). On a short one the
             // open field may go to the top, the button wholly behind the header.
-            let tall = app.windows.firstMatch.frame.height >= 800
+            // (An accessibility text size makes the field taller than 70 pt; the form may not fit.)
+            let tall = app.windows.firstMatch.frame.height >= 800 && field.frame.height < 70
             let settled = settle {
                 let bottom = below() - Spacing.apple
                 return bottom - 52 >= header() - 6 || (!tall && bottom <= header())

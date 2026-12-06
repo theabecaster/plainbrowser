@@ -172,6 +172,23 @@ import Testing
         #expect(engine.blockedIDs.count == 1 && model.blocked)
     }
 
+    /// Over the limit, and the block asked with it fails: both are kept, and Block tries again.
+    @Test func overTheLimitWithAFailedBlockKeepsBoth() async throws {
+        let engine = FakeEngine()
+        engine.failure = MessagesError.rateLimited(retryAfter: 3600)
+        engine.blockFailure = MessagesError.offline
+        let dm = try await ana(engine)
+        let model = ReportModel(target: .conversation(id: dm.id), engine: engine)
+        await model.load()
+        model.category = .harassment
+        model.alsoBlock = true
+        await model.send()
+        #expect(model.phase == .limited && model.blockFailed && !model.blocked)
+        engine.blockFailure = nil
+        #expect(await model.block())
+        #expect(model.blocked && !model.blockFailed)
+    }
+
     #if os(iOS)
     // MARK: Notifications (review M30)
 

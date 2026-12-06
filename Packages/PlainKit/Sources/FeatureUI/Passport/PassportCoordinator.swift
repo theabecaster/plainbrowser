@@ -216,6 +216,16 @@ public final class PassportCoordinator {
         if path != [next] { path = [next] }
     }
 
+    /// The account was banned while the Passport was up: everything over its first screen goes,
+    /// so the notice and its Sign Out and Delete Account are what shows (review M16).
+    func showBanNotice() {
+        path = []
+        found = nil
+        showsScanner = false
+        showsMyCode = false
+        entry = nil
+    }
+
     // MARK: Links
 
     /// A Passport link arrived, from anywhere (share-profile §5.3, share-plain §5). Signed in,

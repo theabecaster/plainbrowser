@@ -298,6 +298,10 @@ extension MessagesEngine {
     @discardableResult
     private func postReport(_ id: ID16, _ bytes: Data, throwing: Bool) async throws -> Bool {
         guard let store, let token else { return false }
+        // One sender per report: a flush that read the row while the sheet's own send is out
+        // leaves it to the sheet (review package 4).
+        guard reportsInFlight.insert(id).inserted else { return false }
+        defer { reportsInFlight.remove(id) }
         func remove() async {
             _ = try? await store.write { db in try db.execute(sql: "DELETE FROM report_outbox WHERE report_id = ?", arguments: [id.bytes]) }
         }
@@ -355,6 +359,12 @@ extension MessagesEngine {
         }) ?? []
         for (id, bytes) in due {
             guard let id = ID16(id) else { continue }
+            // Still waiting? The sheet's own send may have finished with it since the read
+            // (sent, or refused for the day and dropped).
+            let waiting = (try? await store.read { db in
+                try Row.fetchOne(db, sql: "SELECT 1 FROM report_outbox WHERE report_id = ?", arguments: [id.bytes]) != nil
+            }) ?? false
+            guard waiting else { continue }
             _ = try? await postReport(id, bytes, throwing: false)
         }
     }

@@ -58,6 +58,9 @@ public struct PassportView: View {
             coordinator.home.opened()
         }
         .onDisappear { coordinator.flow.closing() }
+        .onChange(of: coordinator.flow.isBanned, initial: true) { _, banned in
+            if banned { coordinator.showBanNotice() }
+        }
         // One of Plain's places once signed in; the sign-up has the intro's score.
         .accessibilityIdentifier("passport")
     }

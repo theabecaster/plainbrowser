@@ -281,6 +281,8 @@ func TestDeletedRequestsStopRestarting(t *testing.T) {
 		t.Fatalf("generation moved: %v", r.Body["generation"])
 	}
 	c.say(ana, atok, protocol.NotifyNormal)
+	// Control bundles (edits, reactions, unknown kinds) stop too.
+	e.want(c.send(ana, atok, protocol.ClassControl, protocol.NotifyNone), 200, "")
 	if n := envelopes(); n != 0 {
 		t.Fatalf("%d envelope rows reached Ben", n)
 	}

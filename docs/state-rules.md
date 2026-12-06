@@ -493,7 +493,7 @@ and the icon picked on the intro's icon step from then on.
 A short intro to one new feature, ordered by the owner, shown once per device to people who
 finished the intro before it (docs/research/update-intro.md). The intro's own step for that
 feature (rarely a few), with "New in Plain" in the rings' place, and Done. The first is Messages
-(docs/research/messages-update-intro.md), on in Plain Dev only (`FixedChoices.updateIntroMessagesShips`).
+(docs/research/messages-update-intro.md), on in every build since the Messages release, 2026-12-06 (`FixedChoices.updateIntroMessagesShips`).
 
 | Situation | Shows | Why |
 |---|---|---|

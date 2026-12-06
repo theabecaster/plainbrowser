@@ -10269,3 +10269,15 @@ replaces "The word filter ships empty." above.
   one-letter word next to dotted letters, and a Hangul filler appended to a word.
 - **Changing the list:** edit `blocked-words.txt` and deploy; `TestBlockedWordsFileLoads` pins
   the count, so update it with the list.
+
+## Messages' intro steps ship in TestFlight (2026-12-06, release-verify)
+
+The owner approved the Messages TestFlight release on 2026-12-06. `FixedChoices.updateIntroMessagesShips`
+had kept the update intro and onboarding's Messages step to Plain Dev, "and the flag flips with" the
+owner's approval of the chat design (lead, 2026-12-05). Left as it was, the TestFlight build would
+show updaters no Messages intro and new users no Messages step. Now `true` in every build.
+- An isolated test run still gets onboarding's Messages step only with `-PlainIntroMessages`
+  (Debug), so the intro's walk-throughs (`IntroTests`) keep their fixed steps, as the
+  default-browser step needs its own argument there.
+- Test: `UpdateIntrosHistoryTests.messagesShipsInEveryBuild` (fails under the old value: `swift
+  test` runs without the `.dev` id) and `onboardingOffersMessagesOutsideTestRuns` (iOS).

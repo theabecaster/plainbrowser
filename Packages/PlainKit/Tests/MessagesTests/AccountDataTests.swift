@@ -878,6 +878,42 @@ import Testing
         await stop(ana1, ana2, ben, cy)
     }
 
+    /// N10, the reinstall half: a chat deleted on one phone stays gone on a reinstalled phone,
+    /// also when the history log refills it before the settings record is read there.
+    @Test func aDeletedChatStaysGoneAfterAReinstall() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("hi", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hi"] }
+        _ = await ben.send("hello", in: chat)
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has both") { await ana2.texts(in: chat).count == 2 }
+        try await ana1.engine.deleteConversation(conversationID: chat)
+        try await eventually("gone on ana2") { await ana2.probe.conversations.contains { $0.id == chat } == false }
+        try await eventually("the record went up") { await server.settings["ana"] != nil }
+        try await eventually("logs settled") {
+            let a = await unsent(ana1), b = await unsent(ana2)
+            return a == 0 && b == 0
+        }
+
+        // Reinstalled, with the record held back: the log comes first.
+        await server.hold("/v1/account/settings", of: "ana")
+        let again = try await reinstall(ana2, name: "ana")
+        try await Task.sleep(for: .milliseconds(300))
+        await server.release("/v1/account/settings")
+        try await eventually("the record read") { await again.engine.readReceiptsOn() }
+        try await eventually("still gone") {
+            let listed = await again.probe.conversations.contains { $0.id == chat }
+            let words = await again.texts(in: chat)
+            return !listed && words.isEmpty
+        }
+        // A new message brings it back, without what was deleted.
+        _ = await ben.send("still there?", in: chat)
+        try await eventually("back") { await again.texts(in: chat) == ["still there?"] }
+        await stop(ana1, again, ben)
+    }
+
     /// Two phones of one account react to the same message, and edit the same message, at once:
     /// every phone ends with the newer one by the server's order (sync minors).
     @Test func twoPhonesReactingAndEditingAtOnceAgree() async throws {
@@ -984,13 +1020,13 @@ import Testing
         // ana2 is away, so each failure below is ana1's.
         await ana2.engine.setActive(false)
 
-        await server.fail("/v1/account/settings", times: 1)
+        await server.fail("/v1/account/settings", times: 1, of: "ana")
         await ana1.engine.setPinned(true, conversationID: chat)
-        try await eventually("the write failed") { await server.failures["/v1/account/settings"] == 0 }
-        await server.fail("/v1/history/records", times: 1)
+        try await eventually("the write failed") { await server.accountFailures["ana"]?["/v1/account/settings"] == 0 }
+        await server.fail("/v1/history/records", times: 1, of: "ana")
         _ = await ben.send("while it failed", in: chat)
         try await eventually("ana1 has it") { await ana1.texts(in: chat).contains("while it failed") }
-        try await eventually("the upload failed") { await server.failures["/v1/history/records"] == 0 }
+        try await eventually("the upload failed") { await server.accountFailures["ana"]?["/v1/history/records"] == 0 }
         try await Task.sleep(for: .milliseconds(200))
         #expect(await unsent(ana1) > 0)
         // ana1's connection drops and comes back: both go.
@@ -1086,15 +1122,15 @@ import Testing
     @Test func aLateErrorFromAnOldSessionLeavesTheNewOne() async throws {
         let ana1 = try await signUp("ana")
         let device = try #require(await ana1.engine.own?.device)
-        await server.hold("/v1/account/settings", of: "ana")
-        await ana1.engine.setPinned(false, conversationID: ID16.random().uuidString)
-        try await eventually("the read waits") { await server.waitingCount("/v1/account/settings") > 0 }
+        await server.hold("/v1/unread", of: "ana")
+        Task { await ana1.engine.refreshUnread() }
+        try await eventually("the read waits") { await server.waitingCount("/v1/unread") > 0 }
         await server.endSessions(of: [device], except: nil, reason: "device_removed")
         try await eventually("asks to sign in again") { await ana1.probe.account == .signInAgain }
         try await ana1.engine.signInForDevelopment(name: "ana")
         try await eventually("back") { await ana1.probe.account.isReady }
         try await online(ana1)
-        await server.release("/v1/account/settings")
+        await server.release("/v1/unread")
         try await Task.sleep(for: .milliseconds(300))
         #expect(await ana1.probe.account.isReady, "the old session's answer ended the new one")
         await stop(ana1)

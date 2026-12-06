@@ -80,6 +80,9 @@ actor FakeServer: MessagesTransport {
     func setUnread(_ account: String, _ summary: [String: Any]) { unreadSummaries[account] = summary }
 
     func fail(_ path: String, times: Int) { failures[path] = times }
+    /// Requests from one account whose path contains the key fail in transport, this many times.
+    private(set) var accountFailures: [String: [String: Int]] = [:]
+    func fail(_ path: String, times: Int, of name: String) { accountFailures[name, default: [:]][path] = times }
     /// Accounts, by name, whose bundles fail in transport until released: orders deliveries.
     private var heldSenders: Set<String> = []
     func holdBundles(of name: String, _ held: Bool) { if held { heldSenders.insert(name) } else { heldSenders.remove(name) } }
@@ -284,6 +287,12 @@ actor FakeServer: MessagesTransport {
         for (key, left) in failures where left > 0 && path.contains(key) {
             failures[key] = left - 1
             throw URLError(.notConnectedToInternet)
+        }
+        if let name = session(request)?.name {
+            for (key, left) in accountFailures[name] ?? [:] where left > 0 && path.contains(key) {
+                accountFailures[name]?[key] = left - 1
+                throw URLError(.notConnectedToInternet)
+            }
         }
         if path == "/v1/bundles", let name = session(request)?.name, heldSenders.contains(name) { throw URLError(.notConnectedToInternet) }
         // A refusal's key may name the method too ("PUT /v1/…").

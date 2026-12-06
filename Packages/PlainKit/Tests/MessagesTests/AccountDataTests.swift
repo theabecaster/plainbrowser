@@ -63,6 +63,7 @@ import Testing
             case .unsent: "<unsent>"
             case .unreadable: "<unreadable>"
             case .unsupported: "<unsupported>"
+            case .notice(let n): "<notice:\(n)>"
             }
             let reactions = item.reactions.map { "\($0.emoji)\($0.senders.sorted())" }.sorted().joined(separator: ",")
             var line = "\(item.id)|\(item.sender.accountID)|\(words)|e\(item.editCount)|\(reactions)"

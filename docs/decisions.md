@@ -9781,3 +9781,23 @@ apart. Design detail in `docs/messages-account-data.md` §4.4, wire in protocol 
 - **Test:** `aPinThatLandsDuringTheScanKeepsTheAdd` puts the pin between check and Add on every
   run, with the scanned key (Add goes on, verified on the account) and with another key (refused,
   nothing verified).
+- **Other intermittent failures found while looping the suite (20 runs required clean):**
+  - **A deleted chat stayed in another phone's list (engine).** Delete reaches the account's other
+    phones two ways: the deleting phone's `sync` message and the settings record's `cleared`. The
+    record hid the chat; the `sync` message only cleared it. When the `sync` message came first,
+    the record then found the chat already cleared and skipped it, so an empty chat stayed listed.
+    The `sync` path now hides it the same way. `aDeleteThatArrivesBeforeTheRecordHidesTheChat`
+    holds the record back so the `sync` message always comes first.
+  - **`lostPrekeyAnswerRetriesTheSameKeys` (test race):** sign-up starts both phones' loops even
+    with `activate: false`, and each loop's start-up prekey upkeep runs before its stream opens.
+    Ben's ran late, after the test moved the clock 8 days, and counted as a third upload. The test
+    now waits for both streams before moving the clock.
+  - **`cryptoRoundTripThroughTheStore` (test race):** a relaunched engine publishes its account
+    state before its conversation list (`addContinuation`), so the test waits for the list.
+  - **`historyFromBeforeTheLogComesAlong` (test race):** the test wrote the snapshot seeds, then
+    dropped the server's log. A flush already running could take the seeds and send the snapshot
+    before the drop, which then erased it, and nothing was left to send. The log now goes first.
+  - **The new-phone trust tests (test race):** Ana's new phone could send before it learned Ben's
+    new phone. The real server refuses a message that leaves out a current device (api §5 rule 7)
+    and the sender reseals; the scripted server does not check. The tests wait until Ana's phone
+    knows Ben's new device.

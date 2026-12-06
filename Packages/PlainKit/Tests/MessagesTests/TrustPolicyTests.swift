@@ -48,6 +48,16 @@ import Testing
         return d
     }
 
+    /// Waits until `sender` has learned `phone`, a new device of `owner`'s account. The real
+    /// server refuses a message that leaves out a current device (api §5 rule 7, 409
+    /// `devices_changed`) and the sender reseals; the scripted server does not check, so a send
+    /// before the new list arrived would never reach that phone.
+    private func knows(_ sender: TestDevice, _ phone: TestDevice, of owner: TestDevice) async throws {
+        let ownerAccount = try await account(owner)
+        let device = try #require(await phone.engine.own?.device)
+        try await eventually("the new phone is known") { await sender.engine.pin(of: ownerAccount)?.knownDevices[device] != nil }
+    }
+
     private struct Chat {
         let server: FakeServer
         let ana: TestDevice
@@ -174,6 +184,7 @@ import Testing
         let ana2 = try await newKey(c.ana, server: c.server, ben: c.ben)
 
         let ben2 = try await phone(of: c.ben, name: "ben", server: c.server)
+        try await knows(ana2, ben2, of: c.ben)
         _ = await ana2.send("new phone", in: c.conversation)
         try await eventually("held on the new phone", seconds: 20) { await ben2.engine.pin(of: anaAccount)?.state == .changed }
         try await eventually("the message waits") { await count(ben2, "SELECT count(*) FROM held_envelope") == 1 }
@@ -195,6 +206,7 @@ import Testing
         await c.server.refuse("/devices/history", times: 1000, status: 404, code: "not_found")
 
         let ben2 = try await phone(of: c.ben, name: "ben", server: c.server)
+        try await knows(ana2, ben2, of: c.ben)
         _ = await ana2.send("new phone", in: c.conversation)
         try await eventually("held on the new phone", seconds: 20) { await ben2.engine.pin(of: anaAccount)?.state == .changed }
         try await eventually("the message waits") { await count(ben2, "SELECT count(*) FROM held_envelope") == 1 }
@@ -215,6 +227,7 @@ import Testing
         await c.server.reverseListHistory("ana")
 
         let ben2 = try await phone(of: c.ben, name: "ben", server: c.server)
+        try await knows(ana2, ben2, of: c.ben)
         _ = await ana2.send("new phone", in: c.conversation)
         try await eventually("held on the new phone", seconds: 20) { await ben2.engine.pin(of: anaAccount)?.state == .changed }
         try await eventually("the message waits") { await count(ben2, "SELECT count(*) FROM held_envelope") == 1 }
@@ -272,6 +285,7 @@ import Testing
         let ana2 = try await newKey(c.ana, server: c.server, ben: c.ben)
 
         let ben2 = try await phone(of: c.ben, name: "ben", server: c.server)
+        try await knows(ana2, ben2, of: c.ben)
         _ = await ana2.send("new phone", in: c.conversation)
         try await eventually("it shows", seconds: 20) { await ben2.texts(in: c.conversation).contains("new phone") }
         #expect(await ben2.engine.pin(of: anaAccount)?.state == .tofu)

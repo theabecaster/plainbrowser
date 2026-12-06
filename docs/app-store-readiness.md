@@ -1,0 +1,215 @@
+# App Store readiness
+
+An audit of `messages` (head `e9085a86`, 2026-12-06) against Apple's rules as published on that
+day, so Plain, Messages included, can be submitted with no known rejection risk. Not release
+prep: no screenshots, notes or App Store Connect changes were made. Items marked **Owner** are
+things only the owner can do, mostly answers and URLs in App Store Connect.
+
+Status: **Done** (true in code, with a proof), **Fixed** (changed on `store-ready`), **Owner**
+(needs the owner), **Blocker** (blocks a submission until done), **Watch** (fine today, could
+break).
+
+## Sources
+
+All read 2026-12-06.
+
+- App Review Guidelines, last updated 2026-10-16: https://developer.apple.com/app-store/review/guidelines/
+- Preparing your app to be the default web browser: https://developer.apple.com/documentation/xcode/preparing-your-app-to-be-the-default-browser
+- WebKit's checks for browsers (`hasProhibitedUsageStrings`): https://github.com/WebKit/WebKit/blob/main/Source/WebKit/Shared/Cocoa/DefaultWebBrowserChecks.mm
+- Describing use of required reason API: https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api
+- Required-reason categories and codes (`NSPrivacyAccessedAPIType`): https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype
+- App privacy details (nutrition labels): https://developer.apple.com/app-store/app-privacy-details/
+- Complying with encryption export regulations: https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations
+- Export compliance documentation for encryption: https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/
+- `ITSAppUsesNonExemptEncryption`: https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption
+- Age ratings values and definitions: https://developer.apple.com/help/app-store-connect/reference/app-information/age-ratings-values-and-definitions/
+- Apps distributed in Texas: https://developer.apple.com/news/?id=2ezb6jhj and https://developer.apple.com/news/?id=8jzbigf4
+
+## Blockers
+
+| # | Item | Status | What |
+|---|---|---|---|
+| B1 | Privacy policy URL works | **Blocker, Owner** | `plainbrowser.com/privacy` answered 404. The server now serves it (`/privacy`, from `docs/privacy.md`); it goes live with the next production server deploy. Check `curl -sI https://plainbrowser.com/privacy` answers 200, then enter it in App Store Connect |
+| B2 | Terms page and agreeing to it (1.2) | **Fixed; Owner deploys** | `/terms` answered 404, and nothing in the app asked users to agree to terms. `docs/terms.md` is served at `/terms`; the sign-in form says "By continuing, you agree to the Terms of Use and Privacy Policy." with both as links |
+| B3 | Privacy manifests | **Fixed** | No target had a `PrivacyInfo.xcprivacy`; App Store Connect refuses such uploads (since 2024-05-01). The app and the three extensions now have one; see "Privacy manifests" |
+| B4 | CoreBluetooth in the binary without a usage string | **Blocker (nearby-mpc lane)** | People Nearby's `BluetoothNearbyTransport` still links CoreBluetooth into the Release app, and `NSBluetoothAlwaysUsageDescription` must stay out (prohibited for browsers). Upload validation rejects a binary that references a protected API without its purpose string (ITMS-90683). The MultipeerConnectivity move must remove every CoreBluetooth reference from the Release binary before upload; see the symbol proof |
+| B5 | Site Comments' word filter is empty | **Blocker, Owner** | 1.2 asks for "a method for filtering objectionable material from being posted". `server/internal/comments/blocked-words.txt` has no entries, so the word filter refuses nothing (the link filter and limits work). Seed it with long, specific slurs and threats before review, as its header says |
+| B6 | A reviewer can sign in | **Owner** | Messages and Site Comments need an account. Put a demo account (an email that receives codes, or steps for Sign in with Apple) in App Review notes; sign-up must be open and under `max_accounts` while in review, and the away switch off |
+
+## Info.plist and entitlements, every target
+
+| Item | Status | Proof and notes |
+|---|---|---|
+| No prohibited browser usage strings (`NSPhotoLibraryUsageDescription`, `NSLocationAlways…`, `NSHomeKitUsageDescription`, `NSBluetoothAlwaysUsageDescription`, `NSHealth…`) | **Done** | Release `Plain.app/Info.plist` dump: none present. The extensions have no usage strings |
+| Usage strings present are used and worded for what they do | **Done** | Camera (sites, Passport's code scanner), Microphone (sites, dictation), Speech Recognition (`requiresOnDeviceRecognition = true`, so "nothing you say is sent anywhere" holds), Location When In Use (sites only; Plain itself only reads the status), Local Network (pages on the network; the nearby-mpc lane must widen it if MultipeerConnectivity uses it, and add `NSBonjourServices`), Face ID (private tabs), Photo Library Add (saving images) |
+| http and https in `CFBundleURLTypes` | **Done** | Default-browser requirement 1 |
+| No `UIWebView` | **Done** | Not referenced anywhere |
+| On launch, a field for a URL | **Done** | The browser opens on the search field; the first-run intro is skipped when Plain is launched for a link (`SceneDelegate`, `showsIntro`) |
+| Opens the requested page, with nothing injected | **Done** | Dark Pages is off by default; content blocking only hides or blocks, as Safari's content blockers do, which the requirements allow |
+| No Universal Links claimed | **Done** | Associated domains are `webcredentials:` only |
+| Background modes | **Done** | `audio` (web audio and PiP, Safari's behavior; 2.5.4 lists audio playback), `remote-notification` (CloudKit and Messages pushes), `fetch` (Messages' `BGAppRefreshTask`, identifier in `BGTaskSchedulerPermittedIdentifiers`) |
+| `ITSAppUsesNonExemptEncryption = NO` | **Done** | Plain's encryption (Messages' E2EE, iCloud sync's) is Apple's operating system's only: `CryptoKit`, `Security`, `URLSession`; no crypto library of Plain's own and no algorithm implemented in the app. Apple's table: "Your app uses encryption limited to that within the Apple operating system: No documentation required in App Store Connect." If a crypto library is ever added, set `YES` and, for France, upload the French encryption declaration |
+| `aps-environment` | **Done** | `development` in the file; Xcode signs App Store builds with the production environment from the distribution profile (TestFlight already works) |
+| Web-browser entitlement only on the App Store bundle id | **Done** | `Plain.entitlements` (granted id) has it; `Plain.dev.entitlements` does not |
+| Notification filtering entitlement | **Watch** | Not in the entitlements while the request is pending, and no code depends on it |
+| Dev sign-in secret | **Done** | `PlainDevAuthSecret` is empty in Release; the engine only accepts it against the dev server, which a Release build without the `.dev` suffix never talks to |
+
+## Privacy manifests
+
+Each executable needs its own: the app's code (all of PlainKit, linked statically) and each
+extension's. `PrivacyManifestTests` (SystemIntegrationTests) scans the sources each target links
+and fails when a required-reason call has no reason; it failed when the app's boot-time reason
+was taken out.
+
+| Target | Required-reason APIs and reasons |
+|---|---|
+| Plain | UserDefaults `CA92.1`; File timestamp `C617.1` (own and App Group files), `3B52.1` (a file picked for import); System boot time `35F9.1` (the intro music's clock, Nearby's timers) |
+| PlainNotifications | UserDefaults `CA92.1`; File timestamp `C617.1` |
+| PlainShare | UserDefaults `CA92.1`; File timestamp `C617.1` |
+| PlainWidgets | UserDefaults `CA92.1` |
+
+None uses disk space or active keyboards. Tracking: no; tracking domains: none.
+
+## Privacy
+
+### Policy and support URLs (5.1.1(i), 1.2)
+
+| URL | Status |
+|---|---|
+| `https://plainbrowser.com/privacy` | Served by the server from this branch (B1); 404 in production until deployed |
+| `https://plainbrowser.com/terms` | Same |
+| `https://plainbrowser.com/support` | **Done**: 200, shows `support@plainbrowser.com` ("Questions, reports and appeals") |
+
+In the app: Settings > About has Privacy Policy, Terms of Use and Support; the sign-in form links
+the terms and the policy. The policy now names the service providers (Railway, Cloudflare,
+Resend, Apple) and says how to ask about or delete data. **Owner:** confirm a data processing
+agreement is in place with Railway, Cloudflare and Resend, as the policy now says.
+
+### App Privacy answers for App Store Connect (Owner)
+
+Data used to track you: **No** for every type. Third-party advertising, developer advertising,
+analytics, product personalization, other purposes: **none**. Every collected type below is
+**linked to the user** and used for **App Functionality** only.
+
+| Data type (App Store Connect name) | Collected | Why, and what |
+|---|---|---|
+| Contact Info: Email Address | **Yes** | Email sign-in: the address, kept to send sign-in codes; deleted with the account |
+| Contact Info: Name | No | The name shown to friends is end-to-end encrypted in the account's profile; the server cannot read it. Sign in with Apple's name stays on the phone |
+| Identifiers: User ID | **Yes** | The account id and the handle |
+| Identifiers: Device ID | **Yes** | Each device's push token and public keys, to deliver messages |
+| User Content: Emails or Text Messages | **Yes** | Only messages a user picks for a report (kept 90 days). Messages themselves are end-to-end encrypted: Plain cannot read them, so they are not "collected" under Apple's definition |
+| User Content: Other User Content | **Yes** | Site Comments (public), likes, a report's note |
+| Contacts | **Yes** (conservative) | The server holds who is in which conversation, and blocks: a social graph inside Plain. Plain never reads the address book. Answering Yes costs nothing and removes any doubt |
+| User Content: Photos or Videos, Audio Data | No | Phase 1 sends none; card images are end-to-end encrypted |
+| Browsing History | No | Plain never tells its server which pages you visit. Reading a site's comments sends only its host, with no account. A comment's host is part of the comment the user chose to post (Other User Content) |
+| Search History | No | Searches go from the phone straight to the user's chosen engine |
+| Location, Health, Financial, Sensitive Info, Purchases | No | |
+| Usage Data, Diagnostics | No | No analytics, no crash reporting of Plain's own; the server logs route names, never addresses |
+
+The app's `PrivacyInfo.xcprivacy` lists the same collected types.
+
+## User-generated content (1.2)
+
+| Requirement | Messages | Site Comments | Status |
+|---|---|---|---|
+| Filter objectionable material | E2EE, so no content filter; requests carry one message until accepted, and rate limits (moderation §4) | Word filter (**empty**, B5), link filter (URL shorteners), duplicates, rate limits, per-host switches | **Owner** (B5) |
+| Report offensive content | Long press, Report…; chat menu; requests | Comment menu, Report | **Done** |
+| Timely response | Owner reads every report within 24 hours (moderation §10), with a push per report | Same | **Owner**: keep the 24-hour promise during review and after |
+| Block abusive users | Chat menu, Block; requests | Comment menu, Block @handle (their comments leave the view) | **Done** |
+| Published contact | `/support` (also the App Store support URL), About > Support, the ban notice | Same | **Done** |
+| Terms that do not tolerate objectionable content, agreed before posting | `/terms`, agreed at sign-in | Same (posting needs an account) | **Fixed** (B2) |
+| No anonymous or random chat | Signed-in handles, no directory or matching | Signed-in handles | **Done** |
+
+## Accounts
+
+| Rule | Status | Notes |
+|---|---|---|
+| Browsing without an account (5.1.1(v)) | **Done** | The browser needs no account; the intro's Messages step has Not Now |
+| Delete Account in the app (5.1.1(v)) | **Done** | Passport > Delete Account (and on the ban notice), after a fresh sign-in |
+| Sign in with Apple revoked on deletion | **Done** | `server/internal/auth/revocation.go` calls Apple's `/auth/revoke` |
+| Sign in with Apple server notices | **Done; Owner** | `POST /v1/auth/apple/notifications` handles `consent-revoked` and `account-delete`. **Owner:** set `https://api.plainbrowser.com/v1/auth/apple/notifications` as the production App ID's Sign in with Apple server-to-server notification endpoint |
+| 4.8 Login Services | **Done** | Not triggered: Plain's own email sign-in plus Sign in with Apple, no third-party social login. The Apple button is `ASAuthorizationAppleIDButton` |
+| No personal data required beyond the core feature | **Done** | Name is optional; a handle is the only required field |
+
+## Other guidelines
+
+| Guideline | Status | Notes |
+|---|---|---|
+| 2.5.1 public APIs only | **Done** | The private selectors in the tree (`_killWebContentProcess`, `_webProcessIdentifier`, `_setDragInteractionPolicy:`, `IdleProbe`, `TestKeyboard`) are all inside `#if DEBUG`; the Release binary's strings carry none of them (symbol proof) |
+| 2.5.6 WebKit | **Done** | `WKWebView` only |
+| 2.5.16 extensions related to the app | **Done** | Widgets (search, favorites), notifications (Messages), share (send to a chat) |
+| 2.5.19 no hidden or dormant features | **Watch** | People Nearby ships dormant (hidden until the transport change). The nearby-mpc lane should ship it live or leave its UI out of Release. Launch-argument test hooks cannot be reached from an App Store install |
+| 3.1 payments | **Done** | No StoreKit, purchases or tips |
+| 4.2 minimum functionality, 4.3 spam | **Done** | A full browser with its own engine features, sync and Messages |
+| 4.5.4 push | **Done** | Notifications are asked for after sign-up, never required, never marketing; pushes carry only ciphertext |
+| 5.1.2 data use | **Done** | No sharing for advertising, no data brokers, no analytics |
+| Debug-only scenes and dev routes | **Done** | Proofs, design prototypes, the update-intro replay (Plain Dev only) and the test sign-in are Debug or dev-server only. The Release binary names `api.dev.plainbrowser.com` only in `FixedChoices.MessagesServer`, which picks prod for the App Store bundle id |
+| dSYMs | **Done** | Release `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym`; the Release build writes a dSYM for the app and each extension |
+| Music licensing | **Done** | `docs/research/intro-sound.md` §9; CC BY 4.0 credits (jRhodes3d, GuitarSet) in Settings > About > Intro Music and on plainbrowser.com |
+| Third-party licenses | **Watch** | EasyList is bundled under its GPL-3.0 option, autoconsent under MPL-2.0 (decisions, "Content blocking", "Cookie banners"). The FSF holds that App Store terms conflict with the GPL; App Review does not check this, but a rights holder could ask for removal. Part of the lawyer's read |
+
+## Age rating (Owner, in App Store Connect)
+
+| Question | Answer | Why |
+|---|---|---|
+| Unrestricted Web Access | **Yes** | A browser. This alone makes the rating **16+** |
+| User-Generated Content | **Yes** | Site Comments |
+| Messaging and Chat | **Yes** | Messages |
+| Social Media | **Yes** (conservative) | Public comment threads with likes. No effect on the rating, already 16+ |
+| Advertising, Parental Controls, Age Assurance | No | |
+| Content descriptors (violence, sexual content, profanity, gambling and so on) | None | Plain makes no such content; what sites show is covered by Unrestricted Web Access |
+
+**Texas (SB 2420, in force for new Texas Apple Accounts since 2026-06-04):** Apple says developers
+"may need to" adopt the Declared Age Range API and PermissionKit's Significant Change API, and must
+keep the age rating current. It is a legal duty, not an App Review check. **Owner:** decide with
+the lawyer whether Plain needs it before the public build.
+
+## Export compliance (Owner, in App Store Connect)
+
+`ITSAppUsesNonExemptEncryption = NO` answers the questions for every build. If App Store Connect
+ever asks: Plain uses encryption, only the encryption in Apple's operating system, no proprietary
+algorithms. Plain is a mass-market product; Apple's table asks for no documents in that case.
+
+## Owner to-dos
+
+1. Deploy the server from this branch to production, then check `/privacy` and `/terms` answer 200 (B1, B2).
+2. App Store Connect: privacy policy URL `https://plainbrowser.com/privacy`, support URL `https://plainbrowser.com/support`.
+3. App Store Connect: the App Privacy answers above.
+4. App Store Connect: the age rating answers above (16+).
+5. Seed `server/internal/comments/blocked-words.txt` (B5) and deploy.
+6. App Review notes: a demo account and how to sign in; that Messages is end-to-end encrypted, so moderation is report-based (the terms, Report, Block, the 24-hour review); sign-ups open during review (B6).
+7. Developer portal: Sign in with Apple server notification URL on the production App ID.
+8. Confirm data processing agreements with Railway, Cloudflare and Resend.
+9. The lawyer's read of `docs/terms.md`, the GPL question and Texas SB 2420.
+10. Before upload: the nearby-mpc lane leaves no CoreBluetooth reference in the Release binary (B4).
+
+## Proofs
+
+From a Release build of `store-ready` (generic iOS, unsigned), on m6desk:
+
+- **Info.plist** (`plutil -p Plain.app/Info.plist`): usage strings are Camera, Face ID, Local
+  Network, Location When In Use, Microphone, Photo Library Add, Speech Recognition, nothing else;
+  `ITSAppUsesNonExemptEncryption => false`; `PlainDevAuthSecret => ""`. The three extensions carry
+  no usage strings.
+- **Privacy manifests in the bundle:** `Plain.app` `[UserDefaults CA92.1, FileTimestamp C617.1
+  3B52.1, SystemBootTime 35F9.1]`; `PlainNotifications.appex` and `PlainShare.appex`
+  `[UserDefaults CA92.1, FileTimestamp C617.1]`; `PlainWidgets.appex` `[UserDefaults CA92.1]`.
+- **Required-reason symbols each binary imports** (`nm -u`), all covered: Plain `NSUserDefaults`,
+  `NSFileModificationDate`, `URLResourceValues.creationDate`, `.contentModificationDate`,
+  `mach_absolute_time`; Notifications and Share `NSUserDefaults`, `NSFileModificationDate`;
+  Widgets `NSUserDefaults`.
+- **CoreBluetooth (B4):** the Release `Plain` binary imports `CBCentralManager`,
+  `CBPeripheralManager`, `CBMutableService`, `CBUUID` and their option keys (People Nearby's
+  transport). This must read empty before an upload.
+- **Private API:** `strings` over all four binaries finds none of `_killWebContentProcess`,
+  `_webProcessIdentifier`, `_setDragInteractionPolicy`, `_isPlayingAudio`,
+  `TIPreferencesController`, `UIViewAnimationState`, `allWindowsIncludingInternalWindows`, `localhost:`.
+  `https://api.dev.plainbrowser.com` is present (the server choice's table), unreachable from the
+  App Store bundle id.
+- **Build settings (Release):** `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym`,
+  `ENABLE_TESTABILITY = NO`; dSYMs written for `Plain.app` and the three extensions.
+- **Tests:** `PrivacyManifestTests` 2 of 2 pass; with the app's boot-time reason removed it fails
+  ("Plain uses [systemUptime, mach_absolute_time] but its manifest has no reason for
+  NSPrivacyAccessedAPICategorySystemBootTime"). `StoreReadinessUITests` 2 of 2 pass on an iPhone
+  17 simulator (the terms line and its two links; About's three rows). Go: `TestLegalPages`,
+  `TestLegalCopies`, `TestRenderDoc`, and the apex route table in `app_test.go`, all pass.

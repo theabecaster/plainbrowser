@@ -32,4 +32,10 @@ extension FixedChoices {
     /// support page on the web host of the build's own server, so Plain Dev never sends a dev
     /// account to production (review M16).
     public static func messagesSupportURL(webHost: String) -> URL { URL(string: "https://\(webHost)/support")! }
+    /// The privacy policy and the terms of use (docs/privacy.md, docs/terms.md, served by the web
+    /// host as `/privacy` and `/terms`): linked from Settings > About and under the sign-in buttons,
+    /// where creating an account agrees to the terms (App Store guidelines 1.2 and 5.1.1(i);
+    /// docs/app-store-readiness.md). The build's own web host, as for support.
+    public static func privacyPolicyURL(webHost: String) -> URL { URL(string: "https://\(webHost)/privacy")! }
+    public static func termsURL(webHost: String) -> URL { URL(string: "https://\(webHost)/terms")! }
 }

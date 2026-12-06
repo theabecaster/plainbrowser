@@ -1,6 +1,7 @@
 package flowtest_test
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"testing"
@@ -123,6 +124,49 @@ func TestRemovedAndDeletedReasons(t *testing.T) {
 	}
 	// The deleting phone's retry is still answered as done (auth §8).
 	e.want(e.call("POST", "/v1/account/delete", d3.token, map[string]any{}), 200, "")
+}
+
+// N15: a phone another phone signed out ("Sign in again") learns of a later
+// deletion through its old token, and no row keeps the deleted account's id.
+func TestDeletionReachesAnEndedPhone(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, pk, tok := e.signUp("ana")
+	d1 := ana.first(tok)
+	d2, r := ana.enroll(pk)
+	e.want(r, 200, "")
+	d3, r := ana.enroll(pk)
+	e.want(r, 200, "")
+
+	// d1 removes d2: d2 shows "Sign in again" and keeps its old token.
+	l := ana.next(nil, d2.id)
+	e.want(e.call("PUT", "/v1/account/devices", d1.token, map[string]any{"list": ana.sign(l)}), 200, "")
+	ana.accept(l)
+	r = e.want(e.call("GET", "/v1/account/status", d2.token, nil), 401, "session_invalid")
+	if r.str("reason") != "device_removed" {
+		t.Fatalf("reason %q, want device_removed", r.str("reason"))
+	}
+
+	// Days later, d3 deletes the account.
+	e.clock.Advance(80 * 24 * time.Hour)
+	e.passkeyReauth(pk, d3.token)
+	e.want(e.call("POST", "/v1/account/delete", d3.token, map[string]any{}), 200, "")
+	r = e.want(e.call("GET", "/v1/account/status", d2.token, nil), 401, "session_invalid")
+	if r.str("reason") != "account_deleted" {
+		t.Fatalf("reason %q, want account_deleted", r.str("reason"))
+	}
+	if n := e.count(`SELECT count(*) FROM ended_sessions WHERE account_id IS NOT NULL`); n != 0 {
+		t.Fatalf("%d ended sessions still name an account after its deletion", n)
+	}
+	// The row lives from the deletion, not from the removal 80 days before.
+	e.clock.Advance(30 * 24 * time.Hour)
+	if err := e.app.Auth.SweepEnded(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r = e.want(e.call("GET", "/v1/account/status", d2.token, nil), 401, "session_invalid")
+	if r.str("reason") != "account_deleted" {
+		t.Fatalf("after the sweep: reason %q, want account_deleted", r.str("reason"))
+	}
 }
 
 // M10: "Sign in again" with email finds the account or nothing; it never

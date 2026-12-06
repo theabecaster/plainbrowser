@@ -197,13 +197,13 @@ extension BrowserViewController {
             send(MessageCard(url: url, title: host, caption: comment.body, handle: comment.handle), hosting)
         }
         model.onBlock = { [weak self, weak model] comment in
-            guard let messages = self?.siteCommentsUI.hooks.messages, let account = comment.authorID else { return }
-            Task {
-                do {
-                    try await messages.block(accountID: account)
-                } catch {
-                    model?.show(toast: String(localized: "Couldn't block @\(comment.handle ?? "")."))
-                }
+            guard let messages = self?.siteCommentsUI.hooks.messages, let account = comment.authorID else { return false }
+            do {
+                try await messages.block(accountID: account)
+                return true
+            } catch {
+                model?.show(toast: String(localized: "Couldn't block @\(comment.handle ?? "")."))
+                return false
             }
         }
         followSiteCommentsAccount()

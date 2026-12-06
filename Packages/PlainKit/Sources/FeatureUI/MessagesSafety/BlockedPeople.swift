@@ -61,7 +61,8 @@ public final class BlockedPeopleModel {
 @Observable
 public final class MessagesPrivacyModel {
     public enum Notifications: Equatable {
-        /// Not asked yet: the row stays out (Plain asks after the first send).
+        /// iOS has not asked yet: "Not set up", with a button that asks (review M30). Plain also
+        /// asks by itself after the first send.
         case notAsked
         case on
         /// Allowed, with alerts off.
@@ -83,11 +84,16 @@ public final class MessagesPrivacyModel {
 
     @ObservationIgnored private let engine: any MessagesSafetyEngine
     @ObservationIgnored private let readNotifications: () async -> Notifications
+    @ObservationIgnored private let askNotifications: () async -> Void
 
-    public init(engine: any MessagesSafetyEngine, notifications: @escaping () async -> Notifications) {
+    /// - Parameter ask: shows iOS's notification question (`PassportNotifications.ask`).
+    public init(
+        engine: any MessagesSafetyEngine, notifications: @escaping () async -> Notifications, ask: @escaping () async -> Void = {}
+    ) {
         self.engine = engine
         self.blocked = BlockedPeopleModel(engine: engine)
         self.readNotifications = notifications
+        self.askNotifications = ask
     }
 
     public func load() async {
@@ -100,6 +106,13 @@ public final class MessagesPrivacyModel {
     /// The system's answer can change while Plain is in the background (the row opens Settings).
     public func refreshNotifications() async {
         notifications = await readNotifications()
+    }
+
+    /// Turn On Notifications, while iOS has not asked: its question, then its answer.
+    public func turnOnNotifications() async {
+        guard notifications == .notAsked else { return }
+        await askNotifications()
+        await refreshNotifications()
     }
 
     public func setReadReceipts(_ on: Bool) async {

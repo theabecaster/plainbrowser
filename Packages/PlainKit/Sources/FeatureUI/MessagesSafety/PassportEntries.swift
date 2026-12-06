@@ -47,10 +47,10 @@ extension MessagesSafety {
                 }
             ),
         ]
-        // Valued once iOS has asked (after the first send); before that the row has no value.
+        // "Not set up" until iOS has asked, never "On" (review M30); its sheet asks.
         entries.append(MessagesSafetyEntry(
             id: "messages.notifications", title: String(localized: "Notifications"), systemImage: "bell",
-            value: { model.isLoaded && model.notifications != .notAsked ? model.notificationsValue : nil },
+            value: { model.isLoaded ? model.notificationsValue : nil },
             makeViewController: {
                 sheet { dismiss in NotificationsView(model: model, onDone: dismiss) }
             }
@@ -71,7 +71,8 @@ extension MessagesSafety {
 extension MessagesPrivacyModel {
     var notificationsValue: String {
         switch notifications {
-        case .on, .notAsked: String(localized: "On")
+        case .on: String(localized: "On")
+        case .notAsked: String(localized: "Not set up")
         case .quiet: String(localized: "Delivered Quietly")
         case .off: String(localized: "Off in Settings")
         }
@@ -116,11 +117,18 @@ private struct NotificationsView: View {
         List {
             Section {
                 ValueLabel(String(localized: "Notifications"), value: model.notificationsValue)
-                Button(String(localized: "Open Settings")) {
-                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                if model.notifications == .notAsked {
+                    // iOS has not asked yet: the question is one tap away, never Settings.
+                    Button(String(localized: "Turn On Notifications")) { Task { await model.turnOnNotifications() } }
+                        .foregroundStyle(Style.accent)
+                        .accessibilityIdentifier("passport.notifications.turnOn")
+                } else {
+                    Button(String(localized: "Open Settings")) {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                    .foregroundStyle(Style.accent)
+                    .accessibilityIdentifier("passport.notifications.settings")
                 }
-                .foregroundStyle(Style.accent)
-                .accessibilityIdentifier("passport.notifications.settings")
             } footer: {
                 SettingsFooter(String(localized: "Messages from people you've accepted notify you. Requests never do."))
             }
@@ -128,6 +136,7 @@ private struct NotificationsView: View {
         }
         .paperSheet()
         .sheetTitle(String(localized: "Notifications"), onDone: onDone)
+        .task { await model.refreshNotifications() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.refreshNotifications() } }
         }

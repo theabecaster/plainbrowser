@@ -17,6 +17,11 @@ import (
 
 // Requests and blocks (wire §8) and moderation's limits on them (4.1).
 const (
+	// dmRequestMax: a DM request its recipient deleted this many times is not started again.
+	// The sender's later messages reach no device of the recipient, as a block's do, and the
+	// sender is not told (moderation 4.1, review M17). Writing first ends it: the recipient's
+	// own message or Accept sets accepted(recipient, sender).
+	dmRequestMax      = 3
 	groupRequestLimit = 5
 	newAccountAge     = 7 * 24 * time.Hour
 	// mutedAlways is muted_until for "always": the largest wire integer.

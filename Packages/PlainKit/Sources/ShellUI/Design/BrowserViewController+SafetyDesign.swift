@@ -12,6 +12,7 @@ import UIKit
 /// - `blocked`: the Blocked list, two people.
 /// - `blockedEmpty`: the Blocked list, empty.
 /// - `privacy`: the Passport's privacy rows (Notifications, Read Receipts, Blocked).
+/// - `notifications`: the Passport's Notifications screen, as iOS has it on this simulator.
 /// - `banned`: the ban notice for rule 3.
 /// - `block`: the Block confirmation.
 enum SafetyDesign {
@@ -48,6 +49,9 @@ extension BrowserViewController {
                     List { MessagesPrivacyRows(model: model) }.navigationTitle("Passport")
                 }
                 self.presentSafetySheet(UIHostingController(rootView: rows))
+            case "notifications":
+                guard let entry = MessagesSafety.passportEntries(messages: engine).first(where: { $0.id == "messages.notifications" }) else { return }
+                self.present(entry.makeViewController(), animated: true)
             case "banned":
                 let notice = safety.bannedNotice(rule: 3, onSignOut: {}, onDeleteAccount: {})
                 notice.modalPresentationStyle = .fullScreen

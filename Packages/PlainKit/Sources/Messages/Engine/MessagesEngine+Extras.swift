@@ -319,6 +319,10 @@ extension MessagesEngine {
     @discardableResult
     private func postReport(_ id: ID16, _ bytes: Data, throwing: Bool) async throws -> Bool {
         guard let store, let token else { return false }
+        // One sender per report: a flush that read the row while the sheet's own send is out
+        // leaves it to the sheet (review package 4).
+        guard reportsInFlight.insert(id).inserted else { return false }
+        defer { reportsInFlight.remove(id) }
         func remove() async {
             _ = try? await store.write { db in try db.execute(sql: "DELETE FROM report_outbox WHERE report_id = ?", arguments: [id.bytes]) }
         }
@@ -330,8 +334,14 @@ extension MessagesEngine {
             if error.isUnknownOutcome { return false }
             handleSessionError(error, token: token)
             switch error.code ?? "" {
+            case "rate_limited" where throwing, "quota" where throwing:
+                // Sent from the sheet: it says the report did not go ("You can send more reports
+                // tomorrow"), so it is not kept to go later behind the reporter's back.
+                await remove()
+                throw error.public_
             case "rate_limited", "quota":
-                // It waits in the outbox for the server's time (moderation 12).
+                // A queued report sent by itself waits in the outbox for the server's time
+                // (moderation 12).
                 if case .http(_, _, _, let retry) = error {
                     let at = nowMs + UInt64((retry ?? 3600) * 1000)
                     _ = try? await store.write { db in
@@ -356,9 +366,13 @@ extension MessagesEngine {
         }
     }
 
-    /// Reports that waited offline go out when the loops start.
+    /// Reports that waited offline go out when the loops start and each time the stream
+    /// connects again (a report made offline goes once the network is back, not at the next
+    /// launch). One run at a time.
     func flushReports() async {
-        guard let store else { return }
+        guard let store, !flushingReports else { return }
+        flushingReports = true
+        defer { flushingReports = false }
         let now = nowMs
         let due = (try? await store.read { db in
             try Row.fetchAll(db, sql: "SELECT report_id, request FROM report_outbox WHERE next_attempt_at <= ? ORDER BY created_at", arguments: [Int64(now)])
@@ -366,6 +380,12 @@ extension MessagesEngine {
         }) ?? []
         for (id, bytes) in due {
             guard let id = ID16(id) else { continue }
+            // Still waiting? The sheet's own send may have finished with it since the read
+            // (sent, or refused for the day and dropped).
+            let waiting = (try? await store.read { db in
+                try Row.fetchOne(db, sql: "SELECT 1 FROM report_outbox WHERE report_id = ?", arguments: [id.bytes]) != nil
+            }) ?? false
+            guard waiting else { continue }
             _ = try? await postReport(id, bytes, throwing: false)
         }
     }

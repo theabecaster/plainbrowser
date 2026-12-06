@@ -133,6 +133,28 @@ import Testing
         model.close()
     }
 
+    /// Block hides the author's comments only once the block went through (review minor).
+    @Test func aFailedBlockHidesNothing() async {
+        let client = Client()
+        client.pages = [nil: SiteCommentsPage(comments: [ana, sam])]
+        let model = model(client)
+        await model.load()
+        var asked = 0
+        model.onBlock = { _ in
+            asked += 1
+            return false
+        }
+        model.block(model.threads[0].root)
+        await until { asked == 1 }
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(model.threads.map(\.root.handle) == ["ana", "sam"])
+        model.onBlock = { _ in true }
+        model.block(model.threads[0].root)
+        await until { model.threads.count == 1 }
+        #expect(model.threads.map(\.root.handle) == ["sam"])
+        model.close()
+    }
+
     @Test func tryAgainWithTheSameWordsSendsTheSameId() async {
         let client = Client()
         client.pages = [nil: SiteCommentsPage(comments: [ana])]

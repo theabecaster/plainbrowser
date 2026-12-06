@@ -64,6 +64,21 @@ func (s *Service) planDelivery(ctx context.Context, tx pgx.Tx, c *conversation, 
 	if d.blocked, err = blockedWith(ctx, tx, sender, others); err != nil {
 		return nil, err
 	}
+	// A DM request its recipient deleted dmRequestMax times starts no new
+	// request: every bundle of the sender's, of any class, is dropped for the
+	// recipient as a block drops it, and the sender sees no difference.
+	if c.Kind == "dm" && len(others) == 1 && !d.blocked[others[0]] {
+		other := others[0]
+		if st := states[other]; st.State == "deleted" && st.Generation != nil && *st.Generation >= dmRequestMax {
+			acc, err := hasAccepted(ctx, tx, other, sender)
+			if err != nil {
+				return nil, err
+			}
+			if !acc {
+				d.blocked[other] = true
+			}
+		}
+	}
 	if b.class == protocol.ClassMessage {
 		// A reply accepts: the sender's own request ends.
 		if own := states[sender]; own.State != "accepted" {

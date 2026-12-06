@@ -15,6 +15,8 @@ extension MessagesEngine {
         }
         await resendReadPositions()
         await refreshUnread()
+        // Reports that waited for the network go now (review package 4).
+        await flushReports()
     }
 
     /// What `pushSentKey` holds for a token: the device, the token and its environment.

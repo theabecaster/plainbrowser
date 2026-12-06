@@ -450,6 +450,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // The frame comes from the layout before the row is filled in.
             if let frame = layout.frame(at: indexPath.item) { cell.bounds.size = frame.size }
             cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures)
+            cell.accessibilityActionsProvider = { [weak self, weak cell] in
+                guard let self, let cell, let message = cell.message else { return [] }
+                return self.accessibilityActions(for: message, links: cell.links)
+            }
             if case .times = swipe { cell.setSwipe(reply: 0, armed: false, times: timesReveal) }
             if hiddenPicture != nil, cell.message?.id == hiddenPicture { cell.cardView.pictureView.alpha = 0 }
         }
@@ -657,6 +661,30 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func retry(_ message: ChatMessage) {
         Signposts.signposter.emitEvent(Signposts.messagesRetry)
         model.retry(message.id, in: conversationID)
+    }
+
+    /// VoiceOver's actions on a message (review M31): every link in its text, then each item of
+    /// the long-press menu (react, reply, copy, edit, retry, unsend, report), in the menu's order.
+    private func accessibilityActions(for message: ChatMessage, links: [URL]) -> [UIAccessibilityCustomAction] {
+        guard message.kind != .notice else { return [] }
+        var out: [UIAccessibilityCustomAction] = links.map { url in
+            UIAccessibilityCustomAction(name: MessagesWording.openLink(url.host() ?? url.absoluteString), image: UIImage(systemName: "safari")) { [weak self] _ in
+                guard let self else { return false }
+                self.host?.conversation(self, openLink: url)
+                return true
+            }
+        }
+        for action in ChatInfoView.leaves([menu(for: message)]) {
+            var name = action.title
+            if let id = action.accessibilityIdentifier, id.hasPrefix("chat.react.") {
+                name = action.state == .on ? MessagesWording.removeReaction(action.title) : MessagesWording.react(action.title)
+            }
+            out.append(UIAccessibilityCustomAction(name: name, image: action.image) { _ in
+                action.performWithSender(nil, target: nil)
+                return true
+            })
+        }
+        return out
     }
 
     private func menu(for message: ChatMessage) -> UIMenu {

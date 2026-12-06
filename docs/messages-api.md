@@ -530,7 +530,10 @@ Client rules **[app]**:
   retry can delete neither a newer request nor an accepted conversation. `conversation_state` rows
   carry the `generation`. `a` replying in the DM accepts it
   (the same transition as `POST …/accept`, with the `request_accepted` row). `GET
-  /v1/conversations/{id}` shows the current `generation`.
+  /v1/conversations/{id}` shows the current `generation`. A request its recipient deleted at
+  generation 3 or later is not started again: `b`'s next `message` bundles are accepted as
+  usual (`b` is not told) and reach none of `a`'s devices, as under a block; `a` writing or
+  accepting ends it (`dmRequestMax`, review M17).
 - **Group requests.** Adding `a` to a group by `b` without `accepted(a, b)` makes `a`'s membership
   a request: `a` is a member (so the chain holds) and its rows are queued without pushes. Accept
   ends it. Deleting a group request is a signed `leave` commit by `a` (others see "Ana left").

@@ -113,6 +113,10 @@ actor MessagesEngine: MessagesBackend {
     var streamTask: Task<Void, Never>?
     var outboxTask: Task<Void, Never>?
     var outboxWake: AsyncStream<Void>.Continuation?
+    /// A run of `flushReports` is under way: a reconnect does not start a second.
+    var flushingReports = false
+    /// Reports being posted now, by id: the sheet's send and a flush never post the same one.
+    var reportsInFlight: Set<ID16> = []
     var visibleTask: Task<Void, Never>?
     var visibleConversation: ID16?
     var connection: MessagesConnection = .offline

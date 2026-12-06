@@ -91,7 +91,10 @@ copying long passages of articles or other people's work." Its report category i
 | Invite codes | none | 3 unused and unexpired; 3 minted in any 7 days | section 8 |
 
 Limits the wire spec owns stay there: one pending message per DM request, 5 pending group
-requests per account, pings, typing, attachment quota, 32 members, 5 devices.
+requests per account, pings, typing, attachment quota, 32 members, 5 devices. A DM request its
+recipient deleted 3 times is not started again: the sender's later messages reach none of the
+recipient's devices, as a block's do, and the sender is not told (wire §8, review M17,
+2026-12-05).
 
 Site Comments' limits ("new" is under 7 days; `research/site-comments.md` §10):
 
@@ -180,7 +183,9 @@ In order; the first failure answers and stores nothing.
    report_id)` exists with the same manifest hash (SHA-256 of the signed bytes), answer `202`
    with the stored answer and count nothing; with another hash, `409 report_conflict`.
 4. The daily limit (4.1): else `429 rate_limited`. The app says "You can send more reports
-   tomorrow. You can still block."
+   tomorrow. You can still block." A report the reporter sent from the sheet is then not kept
+   (it would go later, unseen); a queued report sent by itself waits for `retry_after_s`. A
+   Block asked with the report still happens (2026-12-05).
 5. Insert the report (`state = open`) with the request as received, and commit. Answer `202
    {"report_id", "status": "received"}`. `status` is always `received`; phase 1 has no later
    status for the reporter.
@@ -360,7 +365,11 @@ names the rule, not the report. In a three-person group the reporter is easy to 
   "since": <ms>}`. Any session of the account may call it. On `403 account_banned` from any
   call, and at each open of Messages, the app calls it and, when banned, shows only: "Your
   account was ended for breaking rule n.", the rule's title from section 3, the support
-  address, Sign Out and Delete Account. There is no other notice in phase 1.
+  address, Sign Out and Delete Account. There is no other notice in phase 1. The notice is the
+  Passport (what the Messages chip opens for an account without a usable session); Sign Out and
+  Delete Account there work as on the signed-in Passport, Delete behind its fresh sign-in. The
+  support address is `/support` on the web host of the build's own server: Plain Dev's is
+  `dev.plainbrowser.com`, TestFlight's `plainbrowser.com` (review M16, 2026-12-05).
 - **Away switch.** `plain-server away <time>` sets `settings.away_until`; `away off` clears
   it. While `now < away_until`, invite redemption answers `invite_required` (auth §6.3). It
   changes nothing else. The setting row is auth's lock 2 (§6.6): the command takes it `FOR
@@ -489,7 +498,7 @@ first public build (section 14).
 
 | Failure | Behavior |
 |---|---|
-| The report endpoint is unreachable | The app keeps the report with its `report_id` and retries; it shows "Report will send when you're online". The reporter can still block |
+| The report endpoint is unreachable | The app keeps the report with its `report_id` and retries at the next launch and each time the event stream connects again; it shows "Report will send when you're online". The reporter can still block |
 | A report is sent twice | 5.2 step 3: one report, counted once |
 | The owner push fails or is capped | The daily `reports list` (6.1) |
 | An item does not verify | Printed as "Could not be verified"; it cannot support a ban (7.1) |

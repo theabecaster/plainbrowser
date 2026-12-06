@@ -196,7 +196,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
             onGone: { [weak self] in
                 self?.dismiss(animated: true)
                 self?.showList(animated: true)
-            }
+            },
+            moreActions: { [weak self] in self?.conversationMenuItems?(id) ?? [] }
         )
         presentSheet(info, detents: [.medium(), .large()])
     }

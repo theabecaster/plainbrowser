@@ -242,6 +242,12 @@ final class MessagesCaptureTests: XCTestCase {
         pause(1.5)
         shot("delivery-list")
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        // Beside the page (a wide screen) the new tab's address field takes the focus first.
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.exists, cancel.isHittable {
+            cancel.tap()
+            pause(1)
+        }
         for (name, title) in [("removed", "Book club"), ("near-limit", "Leo Park"), ("over-limit", "Dad")] {
             let row = app.descendants(matching: .any).matching(identifier: "messages.row")
                 .matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch

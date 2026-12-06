@@ -57,7 +57,9 @@ and the private lock, the search sheet, Reader, the reading list's offline copy,
 blocked page, import, History, Appearance, the edge swipe back, and a link from another app.
 
 Wide runs on an iPad Pro 13-inch simulator (1032 pt wide upright), because `simctl` cannot unfold
-the Duo. A phone never launches the Wide tests just to skip them.
+the Duo. A phone never launches the Wide tests just to skip them. `PLAIN_WIDE=1`
+(`TEST_RUNNER_PLAIN_WIDE=1` through xcodebuild) runs them anyway; `0` skips them on every phone,
+the Duo too.
 
 ## The feature map
 

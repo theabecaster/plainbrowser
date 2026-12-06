@@ -35,6 +35,8 @@ extension MessagesEngine {
             var friends: [Friend] = []
             var blocked: Set<String> = []
             var unsent = 0
+            /// Changed contacts with an active conversation that has no waiting row yet.
+            var keyRowMissing: Set<String> = []
         }
         let lists = try? await store.read { db -> Lists in
             var out = Lists()
@@ -71,6 +73,38 @@ extension MessagesEngine {
                     """,
                 arguments: [me, me]
             )
+            // Members whose key change waits for Accept, by conversation (few: a scan of the
+            // changed contacts only).
+            var keyChanged = [Int64: [Friend]]()
+            for r in try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT c.id, p.account_id, p.handle, p.display_name FROM contact p
+                    JOIN conversation c ON c.state = 0 AND (c.peer_contact_id = p.id OR EXISTS (
+                      SELECT 1 FROM member m WHERE m.conversation_id = c.id AND m.contact_id = p.id AND m.left_version IS NULL))
+                    WHERE p.key_state = 2 AND p.account_id != ?
+                    ORDER BY p.handle
+                    """,
+                arguments: [me]
+            ) {
+                let account: String = r["account_id"]
+                keyChanged[r["id"], default: []].append(Friend(
+                    id: account, handle: r["handle"] ?? "", name: r["display_name"], isBlocked: out.blocked.contains(account)
+                ))
+            }
+            if !keyChanged.isEmpty {
+                out.keyRowMissing = try String.fetchSet(
+                    db,
+                    sql: """
+                        SELECT DISTINCT p.account_id FROM contact p
+                        JOIN conversation c ON c.state = 0 AND (c.peer_contact_id = p.id OR EXISTS (
+                          SELECT 1 FROM member m WHERE m.conversation_id = c.id AND m.contact_id = p.id AND m.left_version IS NULL))
+                        WHERE p.key_state = 2 AND p.account_id != ? AND NOT EXISTS (
+                          SELECT 1 FROM key_notice k WHERE k.conversation_id = c.id AND k.contact_id = p.id AND k.accepted_at IS NULL)
+                        """,
+                    arguments: [me]
+                )
+            }
             var seenFriends = Set<String>()
             for r in rows {
                 let id: String = r["server_id"]
@@ -133,6 +167,7 @@ extension MessagesEngine {
                 summary.isAdmin = isGroup && (r["my_role"] as Int64?) == 1
                 summary.isPinned = (r["pin_order"] as Int64?) != nil
                 summary.isMarkedUnread = (r["marked_unread"] as Int64) == 1
+                summary.keyChanged = keyChanged[r["id"]] ?? []
                 out.conversations.append(summary)
                 if waiting, let peer, !isGroup {
                     out.requests.append(FriendRequest(
@@ -149,6 +184,8 @@ extension MessagesEngine {
             return out
         }
         guard let lists else { return }
+        // A waiting key change has its Accept row wherever it is shown (cheap: only while one waits).
+        await reconcileKeyNotices(lists.keyRowMissing)
         emit(.conversations(lists.conversations))
         emit(.requests(lists.requests))
         emit(.friends(lists.friends))
@@ -194,6 +231,14 @@ extension MessagesEngine {
                     conversationRow: conversationRow, conversationID: conversationID, own: own.account, from: max(from, conversation["cleared_seq"] as Int64 + 1),
                     in: db
                 )
+            }
+            // This device's key change rows inside the window ("Ana's identity changed.").
+            let keyFrom = hasEarlier ? (window.first?["sort_key"] as Int64?) ?? Int64.max : Int64.min
+            let keyNotices = try Self.keyNotices(conversationRow: conversationRow, conversationID: conversationID, from: keyFrom, in: db)
+            if !keyNotices.isEmpty {
+                // After a membership change at the same place: the key change was noticed later.
+                notices = (notices.map { ($0, 0) } + keyNotices.map { ($0, 1) })
+                    .sorted { ($0.0.sortKey, $0.1) < ($1.0.sortKey, $1.1) }.map { $0.0 }
             }
             guard !ids.isEmpty || !notices.isEmpty else { return ([], false, latest) }
             let marks = ids.map { _ in "?" }.joined(separator: ",")
@@ -365,6 +410,40 @@ extension MessagesEngine {
             return (items, hasEarlier, latest)
         }
         return page ?? ([], false, 0)
+    }
+
+    /// The key change rows of a conversation with `sort_key` at or above `from`, oldest first.
+    /// A row waits for Accept while it is the newest of its person's and their contact is still
+    /// `changed`; any other is settled.
+    nonisolated static func keyNotices(
+        conversationRow: Int64, conversationID: String, from: Int64, in db: Database
+    ) throws -> [(sortKey: Int64, item: MessageItem)] {
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT k.id, k.sort_key, k.at, k.devices, k.accepted_at, c.account_id, c.handle, c.display_name, c.key_state,
+                  (SELECT max(n.id) FROM key_notice n WHERE n.conversation_id = k.conversation_id AND n.contact_id = k.contact_id) AS newest
+                FROM key_notice k JOIN contact c ON c.id = k.contact_id
+                WHERE k.conversation_id = ? AND k.sort_key >= ? ORDER BY k.sort_key, k.id
+                """,
+            arguments: [conversationRow, from]
+        )
+        return rows.map { r in
+            let id: Int64 = r["id"]
+            let pending = (r["accepted_at"] as Int64?) == nil && (r["key_state"] as Int64) == 2 && (r["newest"] as Int64?) == id
+            let item = MessageItem(
+                id: keyNoticeID(id), conversationID: conversationID,
+                sender: .init(accountID: r["account_id"], handle: r["handle"], name: r["display_name"], isMe: false),
+                sentAt: date(r["at"]), content: .notice(.keyChanged(.init(isPending: pending, isDevicesOnly: (r["devices"] as Int64) == 1)))
+            )
+            return (r["sort_key"], item)
+        }
+    }
+
+    /// A key change row's id: stable, and never a client id (those carry their time in the first
+    /// 48 bits, which are zero here).
+    nonisolated static func keyNoticeID(_ row: Int64) -> String {
+        String(format: "00000000-0000-4000-8000-%012llx", UInt64(row))
     }
 
     /// The notice rows of a group's membership changes with `seq` at or above `from`, oldest

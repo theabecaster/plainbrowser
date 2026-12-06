@@ -63,4 +63,7 @@ extension FixedChoices {
     public static let messagesSendConfirmWait: Duration = .seconds(4)
     /// The page sheet's Send row shows this many recent people (placement, "up to four").
     public static let messagesSendRowPeople = 4
+    /// A key change row's card ("Ana's identity changed." with Accept) on a wide screen: about a
+    /// phone's width, so its two lines and buttons stay together in the middle of the column.
+    public static let messagesKeyChangeMaxWidth = 360.0
 }

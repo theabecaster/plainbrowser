@@ -56,6 +56,9 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     public var isReadOnly = false
     /// Why, for the composer's line.
     public var readOnlyReason: ChatReadOnlyReason?
+    /// People here whose key change waits for the user's Accept: the list shows a mark, and in a
+    /// DM the composer says what sending waits for.
+    public var keyChanged: [ChatPerson] = []
 
     public init(
         id: UUID, title: String, isGroup: Bool, people: [ChatPerson], memberCount: Int? = nil, preview: String, date: Date,
@@ -164,6 +167,9 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
         case notice
         /// A message that cannot be opened yet ("Waiting for this message.").
         case waiting
+        /// Someone's key changed (`keyChange`): "Ana's identity changed." with Accept, then
+        /// "You accepted Ana's new key." `sender` is that person.
+        case keyChange
     }
 
     public var id: UUID
@@ -183,6 +189,8 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var delivery: ChatDelivery?
     /// The user's own messages only: who it has not reached yet, by name ("Not delivered to Ana").
     public var notDeliveredTo: [String] = []
+    /// A `keyChange` row's state.
+    public var keyChange: ChatKeyChange?
     public var quote: ChatQuote?
     public var reactions: [ChatReaction]
     public var isEdited: Bool
@@ -210,6 +218,20 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
         self.quote = quote
         self.reactions = reactions
         self.isEdited = isEdited
+    }
+}
+
+/// Where someone's key change stands, for its row in the conversation.
+nonisolated public struct ChatKeyChange: Hashable, Sendable {
+    /// Waiting for Accept: the row offers Accept and Check Code.
+    public var isPending: Bool
+    /// The same key with another set of devices ("Ana's devices changed."): only Accept settles
+    /// it, a code can't.
+    public var isDevicesOnly: Bool
+
+    public init(isPending: Bool, isDevicesOnly: Bool = false) {
+        self.isPending = isPending
+        self.isDevicesOnly = isDevicesOnly
     }
 }
 
@@ -306,6 +328,10 @@ public protocol MessagesUIModel: AnyObject {
     func add(_ people: [UUID], to conversation: UUID)
     func remove(_ person: UUID, from conversation: UUID)
     func leave(_ conversation: UUID)
+    /// Accept on a key change row: `person`'s new key is trusted on every device of the
+    /// account, what they sent meanwhile shows and what waited for them goes. `change` is what
+    /// the row showed: a change that has since become another kind is not accepted under it.
+    func acceptKeyChange(of person: UUID, change: ChatKeyChange, in conversation: UUID)
 
     /// The card for a link in the composer: text first (`textReady`), the picture after. Nil when
     /// the address is no link Plain shows as a card.

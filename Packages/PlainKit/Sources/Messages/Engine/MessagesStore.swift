@@ -107,6 +107,25 @@ final class MessagesStore: Sendable {
                 ALTER TABLE message ADD COLUMN snapshot_seq INTEGER NOT NULL DEFAULT 0;
                 """)
         }
+        m.registerMigration("m5.key-notice") { db in
+            // "Ana's identity changed." in each conversation shared with her, at the place it
+            // happened (docs/decisions.md "Messages: the Accept row"). This device's own line:
+            // never sent, never in the history log. `accepted_at` settles it ("You accepted
+            // Ana's new key."), on whichever of the account's devices the choice was made.
+            try db.execute(sql: """
+                CREATE TABLE key_notice (
+                  id INTEGER PRIMARY KEY,
+                  conversation_id INTEGER NOT NULL REFERENCES conversation(id) ON DELETE CASCADE,
+                  contact_id INTEGER NOT NULL REFERENCES contact(id) ON DELETE CASCADE,
+                  sort_key INTEGER NOT NULL,
+                  at INTEGER NOT NULL,
+                  devices INTEGER NOT NULL DEFAULT 0,
+                  accepted_at INTEGER
+                );
+                CREATE INDEX key_notice_on_conversation ON key_notice(conversation_id, sort_key);
+                CREATE INDEX key_notice_on_contact ON key_notice(contact_id) WHERE accepted_at IS NULL;
+                """)
+        }
         return m
     }
 

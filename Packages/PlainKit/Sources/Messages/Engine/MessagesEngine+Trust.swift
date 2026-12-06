@@ -10,10 +10,15 @@ extension MessagesEngine {
     /// Writes a contact's pin: the whole pin as one record (read back as it is), and beside it the
     /// accepted chain, its devices and the key state that the snapshot and the lists read.
     func saveTrust(_ t: ContactTrust) async {
+        let wasChanged = trust[t.accountID]?.state == .changed
         trust[t.accountID] = t
         guard let store else { return }
         let now = nowMs
         let account = t.accountID
+        // A change that starts or ends here is a line in every conversation shared with the
+        // account ("Ana's identity changed." / "You accepted Ana's new key.").
+        let isChanged = t.state == .changed
+        let devicesOnly = t.candidate?.prompt == .devicesChanged
         let head = t.head
         let chain = t.chain
         let keyState: Int64 = switch t.state { case .tofu: 0; case .verified: 1; case .changed: 2 }
@@ -23,7 +28,7 @@ extension MessagesEngine {
         let removed = t.removed
         let record = t.record()
         let live = Set(head.list.devices.map(\.deviceID))
-        _ = try? await store.write { db in
+        let noted = (try? await store.write { db -> [String] in
             let contact = try db.contactID(account, nowMs: now)
             try db.execute(
                 sql: """
@@ -61,7 +66,104 @@ extension MessagesEngine {
                     arguments: [contact, device.uuidString, key.raw, live.contains(device) ? 0 : 2, removedAt, learnedAt]
                 )
             }
+            if isChanged {
+                return try Self.noteKeyChange(contact: contact, devicesOnly: devicesOnly, nowMs: now, in: db)
+            } else if wasChanged, !isChanged {
+                return try Self.settleKeyChange(contact: contact, nowMs: now, in: db)
+            }
+            return []
+        }) ?? []
+        for conversation in noted { emit(.messagesChanged(conversationID: conversation)) }
+    }
+
+    /// "Ana's identity changed.": one row in each conversation shared with the account, where
+    /// this device stands in it now (after the last message it has, before its own that wait).
+    /// Idempotent: a conversation that already has a waiting row keeps it, its words following
+    /// the candidate (a device change that became a new key says so). Returns the conversations
+    /// whose rows were added or changed.
+    nonisolated static func noteKeyChange(contact: Int64, devicesOnly: Bool, nowMs: UInt64, in db: Database) throws -> [String] {
+        let reworded = try String.fetchAll(
+            db,
+            sql: """
+                SELECT DISTINCT c.server_id FROM key_notice k JOIN conversation c ON c.id = k.conversation_id
+                WHERE k.contact_id = ? AND k.accepted_at IS NULL AND k.devices != ?
+                """,
+            arguments: [contact, devicesOnly]
+        )
+        if !reworded.isEmpty {
+            try db.execute(
+                sql: "UPDATE key_notice SET devices = ? WHERE contact_id = ? AND accepted_at IS NULL", arguments: [devicesOnly, contact]
+            )
         }
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT c.id, c.server_id, c.ingest_seq FROM conversation c
+                WHERE c.state = ? AND (c.peer_contact_id = ?
+                  OR EXISTS (SELECT 1 FROM member m WHERE m.conversation_id = c.id AND m.contact_id = ? AND m.left_version IS NULL))
+                  AND NOT EXISTS (SELECT 1 FROM key_notice k WHERE k.conversation_id = c.id AND k.contact_id = ? AND k.accepted_at IS NULL)
+                """,
+            arguments: [StoredConversationState.active.rawValue, contact, contact, contact]
+        )
+        for r in rows {
+            try db.execute(
+                sql: "INSERT INTO key_notice (conversation_id, contact_id, sort_key, at, devices) VALUES (?, ?, ?, ?, ?)",
+                arguments: [r["id"] as Int64, contact, r["ingest_seq"] as Int64, Int64(nowMs), devicesOnly]
+            )
+        }
+        return reworded + rows.map { $0["server_id"] }
+    }
+
+    /// Every contact still `changed` has its waiting row in each active conversation shared with
+    /// it: one that became active since (a request accepted, a chat opened again), or one stored
+    /// before rows existed. `publishAll` calls it with the accounts it found missing a row.
+    func reconcileKeyNotices(_ accounts: Set<String>) async {
+        guard let store, !accounts.isEmpty else { return }
+        var changed: [(account: ID16, devicesOnly: Bool)] = []
+        for account in accounts {
+            guard let id = ID16(uuidString: account), let t = await pin(of: id), t.state == .changed else { continue }
+            changed.append((id, t.candidate?.prompt == .devicesChanged))
+        }
+        guard !changed.isEmpty else { return }
+        let now = nowMs
+        let found = changed
+        let noted = (try? await store.write { db -> [String] in
+            var out: [String] = []
+            for c in found {
+                guard let contact = try db.int("SELECT id FROM contact WHERE account_id = ?", [c.account.uuidString]) else { continue }
+                out += try Self.noteKeyChange(contact: contact, devicesOnly: c.devicesOnly, nowMs: now, in: db)
+            }
+            return out
+        }) ?? []
+        for conversation in Set(noted) { emit(.messagesChanged(conversationID: conversation)) }
+    }
+
+    /// A conversation cleared through `through` (Delete, here or on another device): settled
+    /// rows go with its messages; one still waiting stays, moved to where the history now
+    /// starts, so Accept is still there when the conversation comes back.
+    nonisolated static func clearKeyNotices(_ conversation: Int64, through: Int64, in db: Database) throws {
+        try db.execute(
+            sql: "DELETE FROM key_notice WHERE conversation_id = ? AND accepted_at IS NOT NULL AND sort_key <= ?", arguments: [conversation, through]
+        )
+        try db.execute(
+            sql: "UPDATE key_notice SET sort_key = ? WHERE conversation_id = ? AND accepted_at IS NULL AND sort_key < ?",
+            arguments: [through, conversation, through]
+        )
+    }
+
+    /// The change was accepted (here, or on another of the account's devices through the trust
+    /// choice): every row still waiting on it says so. Returns their conversations.
+    nonisolated static func settleKeyChange(contact: Int64, nowMs: UInt64, in db: Database) throws -> [String] {
+        let conversations = try String.fetchAll(
+            db,
+            sql: """
+                SELECT DISTINCT c.server_id FROM key_notice k JOIN conversation c ON c.id = k.conversation_id
+                WHERE k.contact_id = ? AND k.accepted_at IS NULL
+                """,
+            arguments: [contact]
+        )
+        try db.execute(sql: "UPDATE key_notice SET accepted_at = ? WHERE contact_id = ? AND accepted_at IS NULL", arguments: [Int64(nowMs), contact])
+        return conversations
     }
 
     /// The pin of an account: from the cache, else read back from its stored record exactly as it
@@ -227,6 +329,17 @@ extension MessagesEngine {
         await resendAccountData(to: account)
         await publishAll()
         wakeOutbox()
+    }
+
+    /// The row's Accept (`MessagesBackend`): the plain Accept of protocol §6, unverified. A
+    /// change that settled meanwhile (another device accepted, a code was checked) is left alone,
+    /// and so is one whose kind moved since the row was shown (a device change that became a
+    /// new key): its row is reworded and asks again.
+    func acceptKeyChange(accountID: String, devicesOnly: Bool) async {
+        guard let account = ID16(uuidString: accountID), account != own?.account, let t = await pin(of: account),
+              let candidate = t.candidate, (candidate.prompt == .devicesChanged) == devicesOnly
+        else { return }
+        await acceptCandidate(account, verified: false)
     }
 
     // MARK: Membership

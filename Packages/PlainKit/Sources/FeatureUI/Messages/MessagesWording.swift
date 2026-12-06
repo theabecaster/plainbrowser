@@ -100,6 +100,36 @@ nonisolated enum MessagesWording {
         }
     }
 
+    // A friend's key change (docs/research/messages-key-change.md): calm, one plain reason,
+    // and what Accept does.
+    static let acceptKey = String(localized: "Accept")
+    static let checkCode = String(localized: "Check Code")
+    static let checkCodeHint = String(localized: "Scan their code to make sure it's them.")
+
+    static func keyChanged(_ name: String, devicesOnly: Bool) -> String {
+        devicesOnly ? String(localized: "\(name)'s devices changed.") : String(localized: "\(name)'s identity changed.")
+    }
+
+    static func keyChangeReason(devicesOnly: Bool) -> String {
+        devicesOnly
+            ? String(localized: "Usually a restored phone. Accept, and waiting messages go through.")
+            : String(localized: "Usually a new phone or a reinstall. Accept, and waiting messages go through.")
+    }
+
+    static func keyAccepted(_ name: String, devicesOnly: Bool) -> String {
+        devicesOnly ? String(localized: "You accepted \(name)'s devices.") : String(localized: "You accepted \(name)'s new key.")
+    }
+
+    /// The DM composer while the change waits: sending waits too, and this says for what.
+    static func waitingForKey(_ name: String) -> String { String(localized: "Waiting for you to accept \(name)'s new key") }
+    /// The same, where the whole line does not fit (a narrow pane, the largest text sizes).
+    static let acceptToSend = String(localized: "Accept to send")
+
+    /// The list row's mark, spoken.
+    static func keyChangedMark(_ people: [ChatPerson]) -> String {
+        people.count == 1 ? keyChanged(people[0].name, devicesOnly: false) : String(localized: "Identities changed.")
+    }
+
     static func you(_ text: String) -> String { String(localized: "You: \(text)") }
     /// The frame's header says the same ("Open in Instagram"): one name for one action.
     static func openOn(_ platform: String) -> String { String(localized: "Open in \(platform)") }

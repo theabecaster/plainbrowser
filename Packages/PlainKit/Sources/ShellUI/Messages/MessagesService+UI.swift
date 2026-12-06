@@ -75,6 +75,7 @@ final class MessagesServiceModel: MessagesUIModel {
             case .unverifiable?: .unverifiable
             case nil: summary.isReadOnly ? .removed : nil
             }
+            row.keyChanged = summary.keyChanged.map(Self.person)
             return row
         }
     }
@@ -302,6 +303,10 @@ final class MessagesServiceModel: MessagesUIModel {
         run { try await self.service.leaveGroup(Self.string(conversation)) }
     }
 
+    func acceptKeyChange(of person: UUID, change: ChatKeyChange, in conversation: UUID) {
+        service.acceptKeyChange(of: Self.string(person), devicesOnly: change.isDevicesOnly)
+    }
+
     /// The engine's own message and person, for safety's sheets (Report, Block).
     func engineMessage(_ message: UUID, in conversation: UUID) -> MessageItem? { item(message, in: conversation) }
 
@@ -385,6 +390,10 @@ final class MessagesServiceModel: MessagesUIModel {
         case .unsupported:
             message.kind = .notice
             message.text = String(localized: "Update Plain to see this message.")
+        case .notice(.keyChanged(let change)):
+            message.kind = .keyChange
+            message.delivery = nil
+            message.keyChange = ChatKeyChange(isPending: change.isPending, isDevicesOnly: change.isDevicesOnly)
         case .notice(let notice):
             message.kind = .notice
             message.delivery = nil
@@ -413,6 +422,11 @@ final class MessagesServiceModel: MessagesUIModel {
             return actor.isMe ? String(localized: "You named the group “\(name)”.") : String(localized: "\(who) named the group “\(name)”.")
         case .renamed(nil):
             return actor.isMe ? String(localized: "You removed the group's name.") : String(localized: "\(who) removed the group's name.")
+        case .keyChanged(let change):
+            // Shown as its own row (`ChatKeyChangeCell`); this is its words anywhere else.
+            return change.isPending
+                ? (change.isDevicesOnly ? String(localized: "\(who)'s devices changed.") : String(localized: "\(who)'s identity changed."))
+                : (change.isDevicesOnly ? String(localized: "You accepted \(who)'s devices.") : String(localized: "You accepted \(who)'s new key."))
         }
     }
 }

@@ -21,6 +21,8 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     /// keyboard sends, and Shift-Return makes the new line (`ComposerTextView`).
     let textView = ComposerTextView()
     private let placeholder = UILabel()
+    /// `setWaiting`'s line, kept for when the field is writable.
+    private var waitingLine: String?
     private let field = UIView()
     private let sendButton = ChatSendButton(type: .system)
     /// Characters left, once few are (`messagesComposerCountdownFrom`); below zero Send is off.
@@ -185,6 +187,18 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         fitText()
+        if waitingLine != nil, textView.isEditable { showWaitingLine() }
+    }
+
+    /// The waiting line as it fits the field: whole when it does (at the placeholder's smallest
+    /// scale), else the short form, so it never ends in an ellipsis. VoiceOver reads it whole.
+    private func showWaitingLine() {
+        guard let line = waitingLine else { return }
+        let room = field.bounds.width - 15 - Spacing.m
+        let width = (line as NSString).size(withAttributes: [.font: placeholder.font as Any]).width * placeholder.minimumScaleFactor
+        let shown = room <= 0 || width <= room ? line : MessagesWording.acceptToSend
+        if placeholder.text != shown { placeholder.text = shown }
+        textView.accessibilityLabel = line
     }
 
     private func refresh(animated: Bool) {
@@ -227,8 +241,21 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     }
 
     /// Nothing can be sent here: the field says why and takes no text.
+    /// What sending waits for, said in the empty field ("Waiting for you to accept Ana's new
+    /// key"): typing and sending still work, and what is sent goes after Accept.
+    func setWaiting(_ line: String?) {
+        guard waitingLine != line else { return }
+        waitingLine = line
+        guard textView.isEditable else { return }
+        placeholder.text = line ?? MessagesWording.messagePlaceholder
+        textView.accessibilityLabel = placeholder.text
+        // The reason is read: secondary text's contrast, as a read-only reason's.
+        placeholder.textColor = line == nil ? Palette.placeholderInk : Palette.inkSecondary
+        if line != nil { showWaitingLine() }
+    }
+
     func setReadOnly(_ readOnly: Bool, reason: ChatReadOnlyReason? = nil) {
-        let line = readOnly ? MessagesWording.readOnly(reason) : MessagesWording.messagePlaceholder
+        let line = readOnly ? MessagesWording.readOnly(reason) : waitingLine ?? MessagesWording.messagePlaceholder
         guard textView.isEditable == readOnly || placeholder.text != line else { return }
         textView.isEditable = !readOnly
         textView.isSelectable = !readOnly
@@ -238,7 +265,8 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         if readOnly, !text.isEmpty { text = "" }
         // The reason is read, not typed over: it keeps the secondary text's contrast, and the
         // field says "nothing to type here" by its empty, unfocusable state.
-        placeholder.textColor = readOnly ? Palette.inkSecondary : Palette.placeholderInk
+        placeholder.textColor = readOnly || waitingLine != nil ? Palette.inkSecondary : Palette.placeholderInk
+        if !readOnly { showWaitingLine() }
     }
 
     /// A hairline above the composer while messages are under it.

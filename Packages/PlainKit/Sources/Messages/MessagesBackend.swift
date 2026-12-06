@@ -68,6 +68,11 @@ protocol MessagesBackend: Sendable {
     func accept(requestID: String) async throws
     func delete(requestID: String) async throws
     func setBlocked(_ blocked: Bool, accountID: String) async throws
+    /// Accept on a key change row: the person's new key becomes the pinned one (protocol §6),
+    /// held messages show, waiting ones go, and the account's other devices follow.
+    /// `devicesOnly` is what the row said: a change that has since become another kind is not
+    /// accepted under the old words.
+    func acceptKeyChange(accountID: String, devicesOnly: Bool) async
 
     func blockedPeople() async throws -> [Friend]
     func report(

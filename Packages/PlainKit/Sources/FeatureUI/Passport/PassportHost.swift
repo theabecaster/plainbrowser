@@ -147,6 +147,13 @@ public final class PassportHost {
         return coordinator
     }
 
+    /// The Passport with its scanner up: a key change row's Check Code. A scanned code that
+    /// matches the new key offers Accept on its found card, which accepts it as verified.
+    public func presentScanner() {
+        guard let coordinator = present() else { return }
+        coordinator.scanTapped()
+    }
+
     private func show(_ coordinator: PassportCoordinator, over top: UIViewController, onClosed: (@MainActor () -> Void)?) {
         let interval = Signposts.signposter.beginInterval(Signposts.passportOpen)
         self.coordinator = coordinator

@@ -184,6 +184,57 @@ Each entry: what was chosen, and why. Newest last.
     main thread with the old lists standing in. Cold compile on the iOS 27.2 simulator (iPhone
     17, `ContentBlockerTests.compileTimePerList`): 01 0.88 s, 03–05 0.99–1.15 s, pages 0.40 s,
     06 1.30 s, about 5.8 s for the changed lists (02, unchanged, 0.83 s in the same run).
+- **The costs of that change, measured and cut (2026-12-06, Codex perf review of a9b71ada).**
+  Simulator numbers (iPhone Duo, iOS 27.2, m6desk); the device pass checks them at the end.
+  - **Private choices are kept applied.** Private Open Anyway replayed the private session's
+    whole edit log on every navigation's check, and every "forget" filtered the whole set. Both
+    private overlays (Content Blocking off, Open Anyway) are now `SiteOverlay`: the session's
+    last choice per site over the regular set, kept as the resulting set, rebuilt only when the
+    regular set changes. A check is one lookup per label; a forget removes the site and the
+    domains covering it, one lookup per label, whatever the set's size. Same result as the replay
+    (`SiteKeyTests.overlayMatchesReplayingEveryChoice`, 300 random sequences).
+  - **The cosmetic list is not compiled again.** Format 2 left `blocklist-02` byte for byte as
+    format 1 had it, but its identifier had changed, so the update compiled it again (0.5–0.8 s
+    of background compile and one more main-thread parse). `RuleListManifest.keptIdentifiers`
+    maps that exact name and hash to its format-1 identifier, so the update looks it up. Keyed by
+    the full hash: when 02 changes it gets the current format's identifier, and
+    `BundledListTests` fails until the dead entry goes. A Plain Dev install that already
+    compiled 02 as format 2 compiles it once more. Measured on a format-1 to format-2 launch: 6
+    compiles instead of 7, every list in at 4.29 s instead of 4.83 s after `main` (medians of 5).
+  - **Found lists go to the web views as each lookup returns,** and the stored site choices load
+    beside the manifest and the lookups instead of before them (nothing is attached before they
+    are in, so a site with blocking off never gets the lists for a moment). A restored page still
+    waits for every lookup on a normal launch (about 1 ms together), and for a network list after
+    a format change: never for the kept cosmetic list alone (or the cookie lists), and if the
+    priority list fails, the next network list compiles at once for it.
+  - **The restored page's wait after a format change is the priority list's compile, and stays.**
+    Signposted now (`contentBlocking.firstRules`): 0.72 s median on the simulator, of which
+    about 2 ms is not the compile (lookups, reading and hashing the JSON). Cutting the priority
+    list to 16k block rules halves its compile (0.55 s against 1.16 s in
+    `compileTimeByChunkSize`), but adds a list for every page load for good (more matching and
+    attaching on every navigation) and about 0.4 s of total compile, to shorten a wait that only
+    a format change or a first launch with a restored tab ever has (an ordinary update has the
+    old lists standing in). Not done; the split's numbers are here if a format change ever
+    needs it.
+  - **WebKit parses each list on the main thread, so the compiles after the priority list wait
+    for a quiet moment.** Time Profiler on a format-change launch: `parseRuleList` runs under
+    `-[WKContentRuleListStore compileContentRuleListForIdentifier:...]` on the main thread
+    before the compile moves to WebKit's queue, a stall per list of 4–28 ms (6 to 52 ms in
+    `compileTimePerList`, by load): up to six frames at 120 Hz. The priority list goes at once
+    (a restored page waits for it). Every later compile, and every compile of an ordinary
+    update, awaits `ContentBlocker.compileGate` right before the WebKit call; the shell's gate
+    is `MainThreadQuiet`: no launch splash or launch picture on screen, no touch in a browser
+    window for `FixedChoices.mainThreadQuietAfterTouch` (1 s), at most
+    `mainThreadQuietLongestWait` (5 s) per list, so blocking is never held back long. Smaller
+    chunks were the other way: they cut each stall but add lists for good, as above. Measured on
+    format-change launches with the splash: before, the second compile parsed during the splash;
+    after, it waits for the splash to end (about 0.2 s later). With a UI test dragging for 9 s
+    from launch, compiles started during the drags (each one a parse on the main thread): 6, 6
+    and 1 after the priority list before, 2, 0 and 1 after (three rounds each; the test Mac was
+    loaded by another lane, 25–60).
+  - **Memory: no change.** App plus every WebKit process (`footprint`), six local pages in six
+    tabs, lists compiled: 837.4 MB before the top-frame change (45ca907e), 830.6 on dev, 837.5
+    with these fixes (medians of 3; rounds spread ±8 MB). The pages list is mapped and shared.
 
 ## Shell chrome: bottom pill, vertical bar, no-relayout collapse (2026-11-26)
 

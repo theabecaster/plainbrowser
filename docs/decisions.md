@@ -10054,7 +10054,14 @@ The owner chose to rebuild the transport without Bluetooth rather than leave Peo
   and the post-frame captures (frame-*) passed and the log had no "prohibited usage string" line
   among 42,062 WebKit lines. The same app with the Bluetooth key added logged it at once.
 - **Wired on the transport, not a key:** the row shows when `BonjourNearbyTransport.isAvailable`
-  (the Local Network string and the service listed). CoreBluetooth and its transport are deleted.
+  (the Local Network string and the service listed), so Release ships it visible and working,
+  never dormant (guideline 2.5.19, store-ready B7). CoreBluetooth and its transport are deleted.
+  A Release build for iOS (macdesk, 2026-12-06) links no CoreBluetooth in the app or any
+  extension, with no `CBCentralManager`, `CBPeripheralManager` or `CBUUID` symbol (`otool -L`,
+  `nm -m`), so upload validation can't ask for a Bluetooth string (ITMS-90683, store-ready B4).
+- **Privacy manifest:** the transport's required-reason APIs are UserDefaults (the "asked" mark,
+  CA92.1) and `systemUptime` (check timing, 35F9.1). store-ready's `Plain/PrivacyInfo.xcprivacy`
+  already declares both.
 - **Permission:** iOS can't say whether Local Network is allowed (TN3179). The explanation shows
   until the person has continued once (a UserDefaults mark). A refusal comes from the browser
   (`kDNSServiceErr_PolicyDenied`) as "Local Network is off for Plain." with Open Settings. The

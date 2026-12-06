@@ -254,11 +254,14 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         onSendDelivered?()
         // The notifications' second chance: once per device, while iOS has never asked.
         let ask = PassportNotificationsAsk.shared
-        guard ask.takeLine() else { return }
-        conversation.showNotificationsLine(
-            onTurnOn: { Task { await ask.turnOnFromLine() } },
-            onClose: { Signposts.signposter.emitEvent(Signposts.passportNotifications, "lineClose") }
-        )
+        Task { [weak conversation] in
+            if ask.status == nil { await ask.refresh() }
+            guard let conversation, conversation.viewIfLoaded?.window != nil, ask.takeLine() else { return }
+            conversation.showNotificationsLine(
+                onTurnOn: { Task { await ask.turnOnFromLine() } },
+                onClose: { Signposts.signposter.emitEvent(Signposts.passportNotifications, "lineClose") }
+            )
+        }
     }
 
     func conversationGoBack(_ conversation: ConversationViewController) {

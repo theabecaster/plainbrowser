@@ -10,6 +10,11 @@ public enum NotificationChoices {
     public static let replyAction = "msg.reply"
     /// Shown for any push the extension cannot verify or open, and under hidden previews (§6, §8).
     public static let genericBody = "New message"
+    /// The row for an inline reply that could not be sent or queued (review N3): its title, and
+    /// its body when the reply is kept as the chat's draft. With nowhere to keep it, the body is
+    /// the reply itself, so the words are not lost.
+    public static let replyNotSentTitle = "Reply not sent"
+    public static let replyKeptAsDraft = "It's saved as a draft in the chat."
     /// The title when no sender is known: none, so iOS shows the app's own name ("Plain", or
     /// "Plain Dev" for the device build) where the title would be.
     public static let genericTitle = ""

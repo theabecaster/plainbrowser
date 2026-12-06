@@ -384,11 +384,21 @@ extension MessagesEngine {
             guard ref.author == own.account, ref.state != .unsent else { return .notAllowed }
             guard now - min(now, ref.sentAt) <= MessagesRules.unsendWindowMs else { return .tooLate }
             guard let seq = ref.seq else {
-                if try db.int("SELECT 1 FROM outbox WHERE message_id = ? AND kind = 0 AND state = 2", [ref.rowID]) != nil {
-                    // A sealed bundle may have reached the server, or be on its way: the text
-                    // goes now, and the unsend follows when the message has its `seq`.
+                // A sealed bundle may have reached the server, or be on its way: kept, so the
+                // identical bundle goes again and gets the message's `seq`. That includes one that
+                // gave up for want of an answer, "Not Delivered" (review N5).
+                if try db.int(
+                    "SELECT 1 FROM outbox WHERE message_id = ? AND kind = 0 AND (state = 2 OR (state = 3 AND last_error = 'no_answer' AND bundle IS NOT NULL))",
+                    [ref.rowID]
+                ) != nil {
+                    // The text goes now, and the unsend follows when the message has its `seq`.
                     try Self.eraseMessage(ref.rowID, in: db)
                     try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind IN (1, 3)", arguments: [ref.rowID])
+                    // One that gave up tries again now, as Retry would.
+                    try db.execute(
+                        sql: "UPDATE outbox SET state = 2, attempts = 0, next_attempt_at = ?, created_at = ?, last_error = NULL WHERE message_id = ? AND kind = 0 AND state = 3",
+                        arguments: [Int64(now), Int64(now), ref.rowID]
+                    )
                     return nil
                 }
                 // It never left this device: it simply goes.
@@ -460,32 +470,57 @@ extension MessagesEngine {
 
     // MARK: Receipts and read state
 
-    /// One `delivered` receipt per sender for what a queue batch stored (protocol §9 `receipt`).
-    func flushDeliveredReceipts() async {
-        guard let store, !pendingDelivered.isEmpty else { return }
-        let pending = pendingDelivered
+    /// A message read as it landed in the conversation on screen.
+    struct ReadTarget: Sendable {
+        let client: ID16
+        let seq: UInt64
+    }
+
+    /// One `delivered` receipt per sender for what a queue batch stored, and, for what landed in
+    /// the conversation on screen, the read position and one `read` per sender, in the same
+    /// transaction (protocol §9 `receipt`; review N2). `read` goes only with the switch On and
+    /// only in an active conversation, and stands for `delivered` too.
+    func flushReceipts() async {
+        guard let store, !pendingDelivered.isEmpty || !pendingRead.isEmpty else { return }
+        let delivered = pendingDelivered, read = pendingRead
         pendingDelivered = [:]
+        pendingRead = [:]
         let now = nowMs
         _ = try? await store.write { db in
-            for (conversation, senders) in pending {
-                // A request tells its sender nothing until it is accepted.
-                guard let row = try Row.fetchOne(db, sql: "SELECT id, state FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
-                      (row["state"] as Int64) == StoredConversationState.active.rawValue
+            let receiptsOn = try Self.readReceiptsOn(db)
+            for conversation in Set(delivered.keys).union(read.keys) {
+                guard let row = try Row.fetchOne(db, sql: "SELECT id, state FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
                 else { continue }
-                for (sender, clients) in senders {
+                let id: Int64 = row["id"]
+                if let targets = read[conversation]?.values.joined(), let seq = targets.map(\.seq).max() {
+                    try db.execute(sql: "UPDATE conversation SET read_seq = max(read_seq, ?) WHERE id = ?", arguments: [Int64(seq), id])
+                    try Self.recountUnread(id, in: db)
+                }
+                // A request tells its sender nothing until it is accepted.
+                guard (row["state"] as Int64) == StoredConversationState.active.rawValue else { continue }
+                let readNow = receiptsOn ? (read[conversation] ?? [:]).mapValues { $0.map(\.client) } : [:]
+                var receipts: [(Body.ReceiptState, ID16, [ID16])] = []
+                for (sender, clients) in delivered[conversation] ?? [:] {
+                    let alsoRead = Set(readNow[sender] ?? [])
+                    receipts.append((.delivered, sender, clients.filter { !alsoRead.contains($0) }))
+                }
+                for (sender, clients) in readNow { receipts.append((.read, sender, clients)) }
+                for (state, sender, clients) in receipts {
                     for chunk in stride(from: 0, to: clients.count, by: 100).map({ Array(clients[$0..<min($0 + 100, clients.count)]) }) {
                         let content = OutboxContent(
-                            body: BodyEncoder.receipt(.delivered, targets: chunk), envelopeClass: EnvelopeClass.control.rawValue,
+                            body: BodyEncoder.receipt(state, targets: chunk), envelopeClass: EnvelopeClass.control.rawValue,
                             audience: .account, toAccount: sender.uuidString
                         )
                         try Self.enqueue(
-                            content, kind: .receipt, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row["id"], messageID: nil,
+                            content, kind: .receipt, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: id, messageID: nil,
                             nowMs: now, in: db
                         )
                     }
                 }
             }
         }
+        // The batch publishes the list after this; a held message's release publishes its own.
+        for conversation in read.keys { await sendReadPosition(conversation) }
         wakeOutbox()
     }
 
@@ -586,14 +621,7 @@ extension MessagesEngine {
         if visible {
             visibleConversation = conversation
             await markRead(conversationID: conversationID)
-            visibleTask?.cancel()
-            // The server holds this conversation's pushes while the signal repeats (api §7).
-            visibleTask = Task { [weak self, sleep = config.sleep] in
-                while !Task.isCancelled {
-                    await self?.sendVisible(conversation)
-                    await sleep(FixedChoices.messagesVisibleInterval)
-                }
-            }
+            startVisibleSignal()
         } else if visibleConversation == conversation {
             visibleConversation = nil
             visibleTask?.cancel()
@@ -601,9 +629,26 @@ extension MessagesEngine {
         }
     }
 
-    private func sendVisible(_ conversation: ID16) async {
-        guard active, let token, connection == .connected else { return }
+    /// The server holds the conversation on screen's pushes while the signal repeats (api §7).
+    /// Started when it comes on screen, and again when Plain returns from the background with it
+    /// still there (review round 2, minor: the other phone buzzed).
+    func startVisibleSignal() {
+        visibleTask?.cancel()
+        visibleTask = nil
+        guard let conversation = visibleConversation else { return }
+        visibleTask = Task { [weak self, sleep = config.sleep] in
+            while !Task.isCancelled {
+                // Before the stream is up (a return from the background) it tries again soon.
+                let sent = await self?.sendVisible(conversation) ?? false
+                await sleep(sent ? FixedChoices.messagesVisibleInterval : FixedChoices.messagesVisibleRetry)
+            }
+        }
+    }
+
+    private func sendVisible(_ conversation: ID16) async -> Bool {
+        guard active, let token, connection == .connected else { return false }
         try? await api.run("POST", "/v1/conversations/\(conversation.uuidString)/visible", token: token)
+        return true
     }
 
     // MARK: Conversation state

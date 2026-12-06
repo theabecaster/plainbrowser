@@ -40,7 +40,8 @@ final class KeyboardLayoutTests: XCTestCase {
             let tall = app.windows.firstMatch.frame.height >= 800 && field.frame.height < 70
             let settled = settle {
                 let bottom = below() - Spacing.apple
-                return bottom - 52 >= header() - 6 || (!tall && bottom <= header())
+                // The address's frame is its tap area, a few points inside its card: 8 pt of slack.
+                return bottom - 52 >= header() - 8 || (!tall && bottom <= header() + 8)
             }
             XCTAssertTrue(settled, "\(scene): Continue with Apple cut by the header: field at \(below()), Done \(done.frame), button \(apple.frame)")
             XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1, "\(scene): the field over the keys: \(field.frame), keys \(keyboard.frame)")

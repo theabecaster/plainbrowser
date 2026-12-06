@@ -269,7 +269,8 @@ import Testing
         _ = await pair.ana.send("after", in: pair.conversation)
         try await eventually("the next message") { await pair.ben.texts(in: pair.conversation).last == "after" }
         #expect(await pair.ben.texts(in: pair.conversation) == ["only once", "after"])
-        #expect(await pair.ben.probe.conversations.first?.unreadCount == 2)
+        // The list's event follows the store by a moment.
+        try await eventually("two unread") { await pair.ben.probe.conversations.first?.unreadCount == 2 }
         await pair.stop()
     }
 

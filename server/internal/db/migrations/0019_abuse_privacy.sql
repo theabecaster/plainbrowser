@@ -1,8 +1,8 @@
 -- Review round 2, package 8 (abuse limits and privacy). Safe on a live database while the old
 -- build still serves: it adds a table and a nullable column the old build never reads, drops a
 -- table no build since 0015 uses, and clears links to accounts that no longer exist. Every
--- lock is short; lock_timeout makes a busy table fail the deploy (the old build keeps serving)
--- instead of queueing writers behind it.
+-- lock is short; lock_timeout keeps writers from queueing behind a wait, and db.Migrate tries a
+-- timed-out migration again (as 0018).
 SET LOCAL lock_timeout = '5s';
 
 -- Group requests an account deleted (a leave while still a request), per account that asked.

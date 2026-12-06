@@ -1,6 +1,12 @@
 package config
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
 	"strings"
 	"testing"
 )
@@ -9,11 +15,31 @@ const key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" // 32 zero bytes
 
 func env(m map[string]string) Getenv { return func(k string) string { return m[k] } }
 
+// p8 returns a fresh .p8 key on curve, as Apple's download (PEM PKCS#8).
+func p8(t testing.TB, curve elliptic.Curve) string {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(curve, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+var goodP8 = func() string {
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	der, _ := x509.MarshalPKCS8PrivateKey(k)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}()
+
 // withProd adds every setting production requires (requireProd) to m,
 // with stand-in values: Load checks presence and shape, not the keys.
 func withProd(m map[string]string) map[string]string {
 	out := map[string]string{"PLAIN_ENV": "prod", "PLAIN_APPLE_TEAM_ID": "ABCDE12345", "PLAIN_APPLE_KEY_ID": "KEY1234567",
-		"PLAIN_APPLE_PRIVATE_KEY": "pem", "PLAIN_APNS_KEY_ID": "KEY7654321", "PLAIN_APNS_PRIVATE_KEY": "pem",
+		"PLAIN_APPLE_PRIVATE_KEY": goodP8, "PLAIN_APNS_KEY_ID": "KEY7654321", "PLAIN_APNS_PRIVATE_KEY": goodP8,
 		"PLAIN_BUCKET_ENDPOINT": "https://bucket.example", "PLAIN_BUCKET_NAME": "b", "PLAIN_BUCKET_ACCESS_KEY_ID": "a",
 		"PLAIN_BUCKET_SECRET_ACCESS_KEY": "s", "PLAIN_RESEND_API_KEY": "re_x", "PLAIN_TRUST_PROXY": "1",
 		"PLAIN_SUPPORT_EMAIL": "help@example.com", "PLAIN_DB_VOLUME_BYTES": "1000000000"}
@@ -52,7 +78,7 @@ func TestProdRequires(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s: got %v", name, err)
 		}
-		if err != nil && (strings.Contains(err.Error(), "re_x") || strings.Contains(err.Error(), "pem")) {
+		if err != nil && (strings.Contains(err.Error(), "re_x") || strings.Contains(err.Error(), "PRIVATE KEY")) {
 			t.Errorf("%s: error leaks a value: %v", name, err)
 		}
 	}
@@ -93,6 +119,98 @@ func TestBudgets(t *testing.T) {
 	base["PLAIN_MAIL_DAILY_BUDGET"] = "0"
 	if _, err := Load(env(base)); err == nil {
 		t.Fatal("a zero budget was accepted")
+	}
+	// N17: the history read budgets.
+	delete(base, "PLAIN_MAIL_DAILY_BUDGET")
+	if c, err = Load(env(base)); err != nil || c.HistoryReadAccountBytes != 256<<20 || c.HistoryReadTotalBytes != 4<<30 {
+		t.Fatalf("history defaults: %d %d %v", c.HistoryReadAccountBytes, c.HistoryReadTotalBytes, err)
+	}
+	base["PLAIN_HISTORY_READ_ACCOUNT_BYTES"], base["PLAIN_HISTORY_READ_TOTAL_BYTES"] = "2097152", "1099511627776"
+	if c, err = Load(env(base)); err != nil || c.HistoryReadAccountBytes != 2<<20 || c.HistoryReadTotalBytes != 1<<40 {
+		t.Fatalf("history overrides: %d %d %v", c.HistoryReadAccountBytes, c.HistoryReadTotalBytes, err)
+	}
+	for _, bad := range []string{"0", "1000", "1099511627777", "lots"} {
+		base["PLAIN_HISTORY_READ_TOTAL_BYTES"] = bad
+		if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "PLAIN_HISTORY_READ_TOTAL_BYTES") {
+			t.Fatalf("%q: %v", bad, err)
+		}
+	}
+}
+
+// N1: the .p8 keys are parsed by Load, before any database work. A key
+// Railway mangled is refused at once and by name; the forms a variable
+// commonly takes are accepted; the value never shows in the error.
+func TestP8Keys(t *testing.T) {
+	good := p8(t, elliptic.P256())
+	lines := strings.Split(strings.TrimSpace(good), "\n")
+	body := strings.Join(lines[1:len(lines)-1], "") // the base64 body without BEGIN and END
+	accepted := map[string]string{
+		"as downloaded":       good,
+		"escaped line breaks": strings.ReplaceAll(good, "\n", `\n`),
+		"base64-wrapped PEM":  base64.StdEncoding.EncodeToString([]byte(good)),
+		"base64 PEM with breaks": func() string {
+			b := base64.StdEncoding.EncodeToString([]byte(good))
+			return b[:40] + "\n" + b[40:]
+		}(),
+		"bare body": body,
+	}
+	for name, v := range accepted {
+		if _, err := ParseP8(v); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	refused := map[string]string{
+		"junk":           "not a key at all",
+		"empty PEM":      "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----",
+		"cut PEM":        good[:len(good)/2],
+		"P-384":          p8(t, elliptic.P384()),
+		"base64 of junk": base64.StdEncoding.EncodeToString([]byte("hello there, not a key")),
+		"base64 cut PEM": base64.StdEncoding.EncodeToString([]byte(good[:len(good)/2])),
+	}
+	for name, v := range refused {
+		_, err := ParseP8(v)
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+			continue
+		}
+		if len(v) > 8 && strings.Contains(err.Error(), v[len(v)/2:len(v)/2+8]) {
+			t.Errorf("%s: error leaks the value: %v", name, err)
+		}
+	}
+
+	base := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key})
+	c, err := Load(env(base))
+	if err != nil || c.AppleKey == nil || c.APNs.Key == nil {
+		t.Fatalf("good keys: %v", err)
+	}
+	// A base64-wrapped PEM in the variable loads.
+	m := map[string]string{}
+	for k, v := range base {
+		m[k] = v
+	}
+	m["PLAIN_APPLE_PRIVATE_KEY"] = base64.StdEncoding.EncodeToString([]byte(good))
+	if c, err := Load(env(m)); err != nil || c.AppleKey == nil {
+		t.Fatalf("base64-wrapped: %v", err)
+	}
+	// A bad key, an id of the wrong shape: refused by name, nothing echoed.
+	for name, over := range map[string][2]string{
+		"PLAIN_APPLE_PRIVATE_KEY": {"PLAIN_APPLE_PRIVATE_KEY", good[:len(good)/2]},
+		"PLAIN_APNS_PRIVATE_KEY":  {"PLAIN_APNS_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"},
+		"PLAIN_APPLE_KEY_ID":      {"PLAIN_APPLE_KEY_ID", "key-1"},
+		"PLAIN_APNS_KEY_ID":       {"PLAIN_APNS_KEY_ID", "short"},
+	} {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		m[over[0]] = over[1]
+		_, err := Load(env(m))
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: got %v", name, err)
+		}
+		if err != nil && (strings.Contains(err.Error(), "PRIVATE KEY-----") || strings.Contains(err.Error(), "MIG")) {
+			t.Errorf("%s: error leaks a value: %v", name, err)
+		}
 	}
 }
 

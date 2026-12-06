@@ -515,6 +515,8 @@ data and nothing about reports.
 | `apns_off` | Prod runs with no push provider. Config refuses to start prod without the key, so this is the second line | `PLAIN_APNS_*` |
 | `storage` | The attachment bytes the bucket holds reach 90 % of `PLAIN_STORAGE_BUDGET_BYTES` (default 50 GiB). Past 100 %, reserve answers `429 quota` | Raise the budget, or find the heavy sender |
 | `accounts_cap` | Accounts with a handle reach 90 % of `max_accounts` | Raise `max_accounts`, or turn the invite gate on |
+| `history_reads` | Today's history downloads reach 80 % of `PLAIN_HISTORY_READ_TOTAL_BYTES` (default 4 GiB). Past 100 %, history reads answer `429 quota` until the UTC day ends; new phones get their history the next day (review N17) | Look for one account reading over and over in the log; raise the budget if the egress bill allows |
+| `history_space` | The stored history logs reach 90 % of the server's 8 GiB cap. Past it, history uploads answer `507 history_full`; messages still send | Raise the cap in code with the disk; find the heavy account |
 | `email_budget` | Today's sign-in emails reach 80 % of the part new addresses may use: `PLAIN_MAIL_DAILY_BUDGET` (default 90) less the 20 kept for re-checks (auth §11). Past that part a new address answers `email_unavailable`; re-checks (Sign in again, Delete Account) still get codes until the whole budget is used, then everything waits for the UTC day's end | Look for abuse in the log; raise the budget and the Resend plan together |
 | `accounts_day` | Today's new accounts with a handle reach 80 % of the 50 a day (auth §11). Past it, a new account answers `429 signups_paused` until the UTC day ends | Look for a sign-up wave in the log; raise the limit, or turn the invite gate on |
 | `archive` | `pg_stat_archiver.last_failed_time` is later than `last_archived_time`, for the last 60 evaluations | The Backups tab; restores are at risk |
@@ -558,6 +560,10 @@ never undone: a binary older than the database's newest migration refuses to sta
 
 - **A bad deploy:** `/startz` never answers 200, Railway marks the deploy failed and the last
   good deployment keeps serving. Read the log, fix forward on the branch, push.
+- **A deploy that migrated, then failed to start:** the previous build keeps serving, but it
+  cannot start again on the newer schema. Never restart or redeploy it; fix forward at once
+  (review N1). Config errors (the `.p8` keys, the Apple ids, every required variable) stop the
+  start before the database is touched, so this needs a failure past `config.Load`.
 - **A bad build that started:** fix forward. Never use Railway's rollback past a deploy that
   added a migration: the older build cannot start on the newer schema. (Its `/startz` stays
   503, so Railway refuses it and keeps the current one serving; nothing breaks, but nothing is

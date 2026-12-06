@@ -100,6 +100,15 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	if deps.Clock == nil {
 		deps.Clock = clock.System{}
 	}
+	// Every setting that can fail is checked before the database is
+	// touched (N1): a start that fails after the migrations leaves the old
+	// build serving a schema it can no longer start on.
+	if (cfg.AppleKeyPEM != "" && cfg.AppleKey == nil) || (cfg.APNs.KeyPEM != "" && cfg.APNs.Key == nil) {
+		return nil, errors.New("app: the .p8 keys were not parsed; build the config with config.Load")
+	}
+	if cfg.Env == "prod" && deps.Bucket == nil {
+		return nil, errors.New("app: prod needs a bucket")
+	}
 	a := &App{cfg: cfg, deps: deps, Health: health.New(), Stats: &httpx.Stats{}}
 	a.streamCtx, a.streamCancel = context.WithCancel(context.Background())
 
@@ -146,6 +155,7 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	a.Health.Register(health.ArchiveCheck(a.Pool))
 	a.Health.Register(a.Devs.DeletesCheck())
 	a.Health.Register(a.Devs.StorageCheck())
+	a.Health.Register(a.Devs.HistoryCheck())
 	a.Health.Register(a.Auth.CapCheck())
 	a.Health.Register(a.Auth.EmailBudgetCheck())
 	a.Health.Register(a.Auth.CreationsCheck())
@@ -411,12 +421,9 @@ func (a *App) buildAuth() error {
 	}
 	if deps.Apple == nil {
 		deps.Apple = unconfiguredApple{}
-		if cfg.AppleKeyPEM != "" {
-			key, err := apple.ParseP8([]byte(cfg.AppleKeyPEM))
-			if err != nil {
-				return err
-			}
-			real.Key = key
+		if cfg.AppleKey != nil {
+			// Parsed by config.Load, before the migrations (N1).
+			real.Key = cfg.AppleKey
 			deps.Apple = real
 		}
 	}
@@ -451,12 +458,10 @@ func (a *App) buildAuth() error {
 		WakeRevocations: func() { a.Jobs.Wake("apple_revocations") },
 		WakeDeletes:     func() { a.Jobs.Wake("finish_deletes") },
 	}
-	if deps.Push == nil && cfg.APNs.KeyPEM != "" {
-		key, err := apple.ParseP8([]byte(cfg.APNs.KeyPEM))
-		if err != nil {
-			return err
-		}
-		client, err := apns.New(apns.Config{TeamID: cfg.APNs.TeamID, KeyID: cfg.APNs.KeyID, Key: key, Now: deps.Clock.Now})
+	if deps.Push == nil && cfg.APNs.Key != nil {
+		// The key and the ids were checked by config.Load (N1), so this
+		// cannot fail after the migrations ran.
+		client, err := apns.New(apns.Config{TeamID: cfg.APNs.TeamID, KeyID: cfg.APNs.KeyID, Key: cfg.APNs.Key, Now: deps.Clock.Now})
 		if err != nil {
 			return err
 		}
@@ -464,7 +469,8 @@ func (a *App) buildAuth() error {
 	}
 	a.Devs = &devices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, Shutdown: a.streamCtx,
 		Bucket: deps.Bucket, Push: deps.Push, PushTopic: cfg.APNs.Topic, JoinBase: "https://" + cfg.WebHost,
-		StorageBudget: cfg.StorageBudgetBytes}
+		StorageBudget: cfg.StorageBudgetBytes,
+		History:       devices.HistoryCaps{ReadAccount: cfg.HistoryReadAccountBytes, ReadTotal: cfg.HistoryReadTotalBytes}}
 	a.Auth.NotifyDeletes = a.Devs.NotifyDeletes
 	// The hub's listening connection is its own, never one of the pool's.
 	a.Devs.Hub = devices.NewHub(func(ctx context.Context) (*pgx.Conn, error) {

@@ -4,7 +4,12 @@
 package config
 
 import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/url"
@@ -58,6 +63,10 @@ type Config struct {
 	AppleTeamID string
 	AppleKeyID  string
 	AppleKeyPEM string
+	// AppleKey is AppleKeyPEM parsed by Load (N1): a key that does not
+	// parse stops the start before the database is touched, never after
+	// the migrations ran.
+	AppleKey *ecdsa.PrivateKey
 	// HostRouting routes by exact Host (share-plain §4.1): APIHost serves
 	// /v1, WebHost the web routes, any other Host gets 421. Off (local
 	// runs), every route answers on every host.
@@ -110,6 +119,13 @@ type Config struct {
 	// StorageBudgetBytes is PLAIN_STORAGE_BUDGET_BYTES: the most attachment
 	// bytes the bucket holds at once (wire §9). 0: the default.
 	StorageBudgetBytes int64
+	// HistoryReadAccountBytes is PLAIN_HISTORY_READ_ACCOUNT_BYTES: the most
+	// history bytes one account downloads in a UTC day (N17). 0: the default.
+	HistoryReadAccountBytes int64
+	// HistoryReadTotalBytes is PLAIN_HISTORY_READ_TOTAL_BYTES: the most
+	// history bytes the whole service sends in a UTC day (N17), so egress
+	// stays inside the cost cap. 0: the default.
+	HistoryReadTotalBytes int64
 }
 
 // Defaults of the budgets. Reasons in docs/decisions.md ("Messages:
@@ -121,6 +137,14 @@ const (
 	// 50 GiB of attachments is about $0.75 a month of bucket storage, well
 	// inside the $20 cost cap, and far above what the alpha uses.
 	storageBudgetBytes = 50 << 30
+	// History reads (N17). An account's log holds at most 64 MiB, so 256
+	// MiB a day is four full restores (a new phone, a reinstall) and
+	// leaves room for the everyday trickle; one account can no longer pull
+	// gigabytes an hour. The service-wide 4 GiB a day is about 120 GiB a
+	// month, about $6 of egress at $0.05/GB: well inside the $20 cap with
+	// the rest of the bill.
+	historyReadAccountBytes = 256 << 20
+	historyReadTotalBytes   = 4 << 30
 )
 
 // Bucket holds the PLAIN_BUCKET_* settings.
@@ -140,6 +164,8 @@ type APNs struct {
 	KeyPEM string
 	// Topic is the environment's bundle id (apns-topic).
 	Topic string
+	// Key is KeyPEM parsed by Load (N1).
+	Key *ecdsa.PrivateKey
 }
 
 // Getenv is os.Getenv's shape, injected for tests.
@@ -224,6 +250,18 @@ func Load(get Getenv) (Config, error) {
 	c.AppleTeamID, c.AppleKeyID, c.AppleKeyPEM = get("PLAIN_APPLE_TEAM_ID"), get("PLAIN_APPLE_KEY_ID"), get("PLAIN_APPLE_PRIVATE_KEY")
 	if n := btoi(c.AppleTeamID != "") + btoi(c.AppleKeyID != "") + btoi(c.AppleKeyPEM != ""); n != 0 && n != 3 {
 		errs = append(errs, "PLAIN_APPLE_TEAM_ID, PLAIN_APPLE_KEY_ID and PLAIN_APPLE_PRIVATE_KEY go together")
+	} else if n == 3 {
+		// Parsed here, before any database work (N1): a bad key used to
+		// fail in app.Start after the migrations had run.
+		if !AppleID(c.AppleTeamID) {
+			errs = append(errs, "PLAIN_APPLE_TEAM_ID must be 10 uppercase letters and digits")
+		}
+		if !AppleID(c.AppleKeyID) {
+			errs = append(errs, "PLAIN_APPLE_KEY_ID must be 10 uppercase letters and digits")
+		}
+		if c.AppleKey, err = ParseP8(c.AppleKeyPEM); err != nil {
+			errs = append(errs, "PLAIN_APPLE_PRIVATE_KEY "+err.Error())
+		}
 	}
 	apiHost, webHost, scheme := "api.dev.plainbrowser.com", "dev.plainbrowser.com", "plainbrowser.dev"
 	if c.Env == "prod" {
@@ -252,6 +290,16 @@ func Load(get Getenv) (Config, error) {
 	}
 	if (c.APNs.KeyID != "") != (c.APNs.KeyPEM != "") || (c.APNs.KeyPEM != "" && (c.APNs.TeamID == "" || c.APNs.Topic == "")) {
 		errs = append(errs, "PLAIN_APNS_KEY_ID and PLAIN_APNS_PRIVATE_KEY go together, with a team id and a topic")
+	} else if c.APNs.KeyPEM != "" {
+		if !AppleID(c.APNs.TeamID) {
+			errs = append(errs, "PLAIN_APNS_TEAM_ID (or PLAIN_APPLE_TEAM_ID) must be 10 uppercase letters and digits")
+		}
+		if !AppleID(c.APNs.KeyID) {
+			errs = append(errs, "PLAIN_APNS_KEY_ID must be 10 uppercase letters and digits")
+		}
+		if c.APNs.Key, err = ParseP8(c.APNs.KeyPEM); err != nil {
+			errs = append(errs, "PLAIN_APNS_PRIVATE_KEY "+err.Error())
+		}
 	}
 	c.RestoreID, c.DBMoved = get("PLAIN_RESTORE_ID"), get("PLAIN_DB_MOVED")
 	c.SupportEmail = get("PLAIN_SUPPORT_EMAIL")
@@ -290,6 +338,22 @@ func Load(get Getenv) (Config, error) {
 		errs = append(errs, "PLAIN_MAIL must be resend, log or off")
 	}
 	c.MailDailyBudget, c.StorageBudgetBytes = mailDailyBudget, storageBudgetBytes
+	c.HistoryReadAccountBytes, c.HistoryReadTotalBytes = historyReadAccountBytes, historyReadTotalBytes
+	for _, b := range []struct {
+		name string
+		dst  *int64
+	}{{"PLAIN_HISTORY_READ_ACCOUNT_BYTES", &c.HistoryReadAccountBytes}, {"PLAIN_HISTORY_READ_TOTAL_BYTES", &c.HistoryReadTotalBytes}} {
+		if v := get(b.name); v != "" {
+			// At least 1 MiB (one page fits), at most 1 TiB (the counters
+			// count KiB in a 32-bit column).
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || n < 1<<20 || n > 1<<40 {
+				errs = append(errs, b.name+" must be a byte count from 1 MiB to 1 TiB")
+			} else {
+				*b.dst = n
+			}
+		}
+	}
 	if v := get("PLAIN_MAIL_DAILY_BUDGET"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || n > 1_000_000 {
@@ -359,6 +423,73 @@ func supportAddress(v string) bool {
 	}
 	for _, r := range v {
 		if r <= ' ' || r >= 0x7f || strings.ContainsRune(`"'<>&?#,;:\/`, r) {
+			return false
+		}
+	}
+	return true
+}
+
+// ParseP8 reads an Apple .p8 key (Sign in with Apple, APNs): a PKCS#8
+// P-256 private key. Accepted forms, because a Railway variable often
+// loses the PEM's line breaks: the PEM text as downloaded; the PEM with its
+// line breaks written as a literal \n; the whole PEM file base64-encoded
+// (`base64 -i AuthKey.p8`); or the bare base64 body without the BEGIN and
+// END lines. Its error says what is wrong, never the value.
+func ParseP8(v string) (*ecdsa.PrivateKey, error) {
+	v = strings.TrimSpace(strings.ReplaceAll(v, `\n`, "\n"))
+	var der []byte
+	if strings.Contains(v, "-----BEGIN") {
+		block, _ := pem.Decode([]byte(v))
+		if block == nil {
+			return nil, errors.New("is not a readable PEM key (check the BEGIN and END lines)")
+		}
+		der = block.Bytes
+	} else {
+		raw, ok := decodeBase64(strings.Join(strings.Fields(v), ""))
+		if !ok {
+			return nil, errors.New("is neither PEM text nor base64")
+		}
+		if bytes.Contains(raw, []byte("-----BEGIN")) {
+			block, _ := pem.Decode(raw)
+			if block == nil {
+				return nil, errors.New("is base64 of text that is not a readable PEM key")
+			}
+			der = block.Bytes
+		} else {
+			der = raw
+		}
+	}
+	k, err := x509.ParsePKCS8PrivateKey(der)
+	if err != nil {
+		return nil, errors.New("is not a PKCS#8 private key (use the .p8 file Apple gives)")
+	}
+	ec, ok := k.(*ecdsa.PrivateKey)
+	if !ok || ec.Curve != elliptic.P256() {
+		return nil, errors.New("is not a P-256 key (use the .p8 file Apple gives)")
+	}
+	return ec, nil
+}
+
+func decodeBase64(s string) ([]byte, bool) {
+	if s == "" {
+		return nil, false
+	}
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if b, err := enc.DecodeString(s); err == nil {
+			return b, true
+		}
+	}
+	return nil, false
+}
+
+// AppleID is Apple's form of a team or key id: 10 uppercase letters and
+// digits.
+func AppleID(s string) bool {
+	if len(s) != 10 {
+		return false
+	}
+	for _, r := range s {
+		if (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
 			return false
 		}
 	}

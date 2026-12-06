@@ -8879,3 +8879,59 @@ design is this, user data isn't per device." The name lived only in the device's
 - **The photo is kept now**, in the blob and in a file beside the session, at most 160 KiB
   sealed (a 320-pixel JPEG is far under). It is not yet sent to friends: `profile.avatar` needs
   an attachment upload per conversation, left for the avatar lane.
+
+## Messages: production server (2026-12-05, fix-prod-server lane)
+
+Package 1 of `docs/research/messages-review-2026-12-05.md`, server code only. The lead makes the
+Railway service, database, bucket, domains and DNS by `docs/messages-prod-deploy.md`.
+
+- **Prod refuses to start half-configured (M32).** `PLAIN_ENV` is required everywhere (no silent
+  dev default). In prod, Load also requires the Sign in with Apple key, the APNs key, the bucket,
+  the Resend key (mail `off` refused), `PLAIN_TRUST_PROXY=1`, a valid `PLAIN_SUPPORT_EMAIL` (so
+  `/support` and the ban notice's appeal link never 404 there: the server half of M16),
+  `PLAIN_DB_VOLUME_BYTES` and host routing; the error names what is missing, never a value.
+  `apns_off` in `/readyz` is the second line. `GET_PLAIN_URL` stays optional by share-plain's
+  rule (an unset link never stops the service).
+- **`/startz` is the deploy check (M33).** 200 only once the API opened, which happens after the
+  migrations, the database check and any restore step. It reads no other check, so a bucket or
+  APNs outage never fails a deploy. `/healthz` stays the liveness answer for the monitor. Runbook:
+  fix forward; a rollback past a migration cannot start (operations 9.6).
+- **Disk and archive checks (M34)** as operations 9.2 wrote them: `pg_database_size` over 85 % of
+  the volume; `pg_stat_archiver` failing more recently than archiving, 60 evaluations in a row. A
+  database that never archived reports nothing.
+- **`expire_history` (M19)**, daily, `devices/history.go`. "Ever a member" is the member list
+  (deleted accounts stay there) plus `former_members`; the commit signer is read from the commit
+  bytes, and an unreadable commit keeps the history. The account's device rows go with its list
+  history (the migration's own rule: kept while the history is). Attachment rows stay for their
+  own 30-day life.
+- **The sign-up cap counts accounts with a handle (M20).** The counter moves at the first handle
+  (counter lock before the account's, auth §6.6 order) and at the deletion of a counted account;
+  migration `0015_prod.sql` recounts. Chosen over expiring pending accounts in hours: a person who
+  signs in and comes back tomorrow keeps their account. Activation is never refused, so the cap can
+  be passed by the accounts waiting at the handle step (≤ 50 a day). `accounts_cap` at 90 % is the
+  alert. Residual, accepted for the alpha: someone who completes handles can still fill the cap in
+  days; the alert gives the owner time to raise the cap or turn the gate on.
+- **Email abuse (M21).** One code row per address and purpose, so a sign-in never replaces a
+  Delete Account code. The 30-second wait is checked first and counts nothing; 5 codes an hour and
+  10 a day per address and purpose, counted only when sent. Wrong codes count per address, purpose
+  and source, so a stranger's guesses never lock the owner out (guessing stays ≤ 5 tries per code,
+  ≤ 50 a day in 10^6). A daily send budget for the whole service (`PLAIN_MAIL_DAILY_BUDGET`, 90:
+  under Resend's free 100) answers `email_unavailable` past it; `email_budget` at 80 %. Residual:
+  someone who knows an address can still use up its 10 codes for a day.
+- **A ban covers an address's other forms.** Tags for the address as typed and its canonical form
+  (no `+tag`; Gmail without dots, googlemail as gmail). The sign-in identity stays as typed.
+- **`account_deleted` leaves the delete transaction.** `finish_deletes` runs the reconcile, then
+  the fan-out, which sets `notified_at` (operations 5.1 as written; the delete transaction now
+  locks only its own queues). `deletes` in `/readyz` after an hour unnotified.
+- **A global attachment storage budget**, `PLAIN_STORAGE_BUDGET_BYTES`, default 50 GiB (about
+  $0.75 a month, far under the $20 cap): past it reserve answers the existing `429 quota` with an
+  hour's wait (no new client code); `storage` at 90 %. Soft: two reserves at once may both pass.
+- **`/c`** is one static page (site-comments §9): Open in Plain hands the fragment to the app as
+  `<scheme>://open?url=https://plainbrowser.com/c#<host>/<id>`, after a shape check; the app's own
+  `SiteCommentLink` rules decide.
+- **Client address behind Cloudflare.** `CF-Connecting-IP` is read only with
+  `PLAIN_TRUST_CLOUDFLARE=1` and only when the edge address Railway saw is in Cloudflare's
+  published ranges (embedded, 2026-12-05). Both conditions, never the header alone.
+- **Routing (B2).** The Worker on `plainbrowser.com/*` passes every path but `/` and `/a/*` to
+  Railway with the Host kept; the apex `CNAME` is proxied (SSL mode Full, Railway's rule);
+  `api.` stays DNS-only for the stream. Steps in the deploy checklist.

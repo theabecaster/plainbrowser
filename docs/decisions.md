@@ -10065,7 +10065,10 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
 - **A row's swipe in the side pane is the row's.** On the Duo's inner screen a swipe toward the
   edge on a Messages row closed the whole pane instead of showing Pin and Read. The pane's swipe
   now ignores touches on a list's row. This was the "list goes missing" in capture 1 on duo-inner:
-  an app bug, not a test fault.
+  an app bug, not a test fault. Still open: after a trailing swipe on a row and a tap that puts
+  its actions away, a leading swipe on that row still leaves the pane closed in the simulator,
+  and the pane's swipe handler is not what closes it (a diagnostic run, 2026-12-06). Capture 1
+  on duo-inner keeps failing at that step until it is found.
 - **Tests:** `KeyboardLayoutTests` (the sheet's top and field, the intro's Not Now),
   `KeyboardReturnTests.testNewGroupNameReturn`, `SidePaneTests.testARowsSwipeTowardTheEdgeKeepsThePane`,
   unit tests `returnOnTheGroupNameCreatesWithTwoPeople`, `infoOpensTallInAShortWindow` and

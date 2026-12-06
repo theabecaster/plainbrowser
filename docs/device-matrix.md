@@ -140,7 +140,9 @@ offers the Duo, the lead runs these once, in this order, and nothing else needs 
    them 2 to 3 times slower and moves them with host load).
 3. A long session (10 minutes of browsing and tab switching): thermal throttling and sustained speed.
 4. Feel by hand: bar swipe, gallery, pull gestures and scrolling under a real finger (touch
-   latency), haptics on the Taptic Engine, the 120 Hz cadence on both screens.
+   latency), haptics on the Taptic Engine, the 120 Hz cadence on both screens. With a hardware
+   keyboard: Return sends and Shift-Return makes a new line in a chat and in Site Comments (the
+   simulator can't deliver the key to the text view; `KeyboardReturnTests` skips that half).
 5. The Duo's hardware: folding and unfolding on the real hinge, both screens (Device Hub only
    simulates them).
 6. Memory pressure: many heavy tabs until iOS warns or reclaims WebKit's processes (no jetsam on a

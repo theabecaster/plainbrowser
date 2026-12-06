@@ -99,7 +99,7 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
         case .signIn, .reauthRequired, .notAllowed, .notFound: "Couldn't sign in. Try again."
         case .signUpsClosed: "New accounts are paused for now."
         case .emailInvalid: "Enter a full email address, like name@example.com."
-        case .codeWrong: "That code doesn't match. Check the newest email from Plain and try again."
+        case .codeWrong: "That code didn't match. Try the newest email."
         case .codeExpired: "That code has expired. Tap Resend Code for a new one."
         case .codeNotSent: "We couldn't send your code. Try again in a moment."
         case .banned: "This account can't use Messages."

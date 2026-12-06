@@ -289,7 +289,7 @@ extension StepView {
                     .accessibilityFocused($headingFocused)
                     .entrance(1)
             case .messages:
-                MessagesHeading()
+                MessagesHeading(model: model)
                     .accessibilityFocused($headingFocused)
             case .defaultBrowser:
                 DisplayText(lead: "Make Plain your ", emphasis: "default", trail: "")

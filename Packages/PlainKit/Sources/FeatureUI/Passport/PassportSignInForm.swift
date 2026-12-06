@@ -160,7 +160,10 @@ struct PassportSignInForm: View {
                         .accessibilityIdentifier("passportCodeRetry")
                         .transition(.opacity)
                 }
-                if phase == .code { CodeHelp(flow: flow).id(PassportFormAnchor.code).transition(arrival) }
+                if phase == .code {
+                    // The anchor's room under it keeps the last control clear of the keyboard.
+                    CodeHelp(flow: flow).padding(.bottom, Spacing.s).id(PassportFormAnchor.code).transition(arrival)
+                }
             }
             developmentButtons
         }
@@ -378,6 +381,7 @@ struct PassportSignInForm: View {
             .disabled(!flow.canSetHandle)
             .accessibilityLabel(flow.busy == .handle ? "Saving" : "Continue")
             .accessibilityIdentifier("passportHandleContinue")
+            .padding(.bottom, Spacing.s)
             .id(PassportFormAnchor.profileEnd)
         }
     }

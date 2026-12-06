@@ -46,7 +46,7 @@ struct MessagesPage: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         Color.clear.frame(height: 24)
-                        MessagesHeading()
+                        MessagesHeading(model: model, compact: true)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headingHeight = $0 }
                             .background(alignment: .top) {
                                 // The conversation's height, measured whether or not it shows.
@@ -127,20 +127,32 @@ struct MessagesForm: View {
     }
 }
 
-/// "*Messages*" and who it reaches.
+/// "*Messages*" and who it reaches; "*Your Profile*" once the account is in, as the sheet says it.
+/// On the phone's page the line steps aside while a field is open, so the heading stays in view
+/// over the fields and the keyboard (design round, 2026-12-05: it scrolled under the dawn).
 struct MessagesHeading: View {
+    var model: IntroModel
+    /// The phone's page, where the keyboard leaves little room.
+    var compact = false
+
+    private var isProfile: Bool { model.messagesFlow?.stage == .handle }
+
     var body: some View {
         VStack(spacing: 0) {
-            DisplayText(lead: "", emphasis: "Messages", trail: "")
+            DisplayText(lead: "", emphasis: isProfile ? "Your Profile" : "Messages", trail: "")
+                .contentTransition(.opacity)
                 .entrance(1)
-            // The same words as the sign-in sheet's heading.
-            Text("Message friends who use Plain.")
-                .font(.title3)
-                .opacity(0.75)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 12)
-                .entrance(2)
+            if !isProfile, !(compact && model.messagesEngaged) {
+                // The same words as the sign-in sheet's heading.
+                Text("Message friends who use Plain.")
+                    .font(.title3)
+                    .opacity(0.75)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 12)
+                    .transition(.opacity)
+                    .entrance(2)
+            }
         }
     }
 }

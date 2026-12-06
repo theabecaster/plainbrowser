@@ -8523,7 +8523,7 @@ page. What was decided where the spec is silent:
   a Debug build of the release bundle id talks to dev, so its relying party, links and test
   sign-in must too. Before, such a build hid the test sign-in and named prod's host.
 - **`-PlainDevAccount <name>`** (Debug, dev server only) names the test sign-in's account; a
-  fresh name is a new account, for a sign-up walk. Without it the account is "Tester".
+  fresh name is a new account, for a sign-up walk. Without it the account is "tester" (lowercased: the server takes only `[a-z0-9_]`; review round 2).
 - **A Passport button in the Messages list's header**, after New Message
   (`person.crop.circle`, "Passport"). Signed in, the chip opens Messages, and the empty list's
   Add a Friend goes away with the first conversation, so nothing else reached Sign Out and

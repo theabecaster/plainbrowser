@@ -246,6 +246,13 @@ final class RecordedMusic: PassportMusic {
         #expect(online.stage == .offer)
         #expect(online.failure == .signUpsClosed)
         #expect(online.failure?.line == "New accounts are paused for now.")
+        // The server's daily account limit (review N19): honest, with when to come back.
+        service.script.signUpsClosed = false
+        service.script.nextFailure = .server(code: "signups_paused")
+        await online.continueWithApple()
+        #expect(online.stage == .offer)
+        #expect(online.failure == .signUpsPausedToday)
+        #expect(online.failure?.line == "New accounts are paused for now. Try again tomorrow.")
     }
 
     @Test func handleFieldStates() async {

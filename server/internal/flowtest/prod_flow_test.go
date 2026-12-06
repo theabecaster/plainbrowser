@@ -150,6 +150,53 @@ func TestAccountsCapAlert(t *testing.T) {
 	}
 }
 
+// N19: the service's 50 accounts a day count only accounts that get a
+// handle, so sign-ups that stop at the handle step never close sign-up;
+// "accounts_day" shows at 80 %; past the limit a new account is refused
+// with signups_paused, and an account already made can still finish.
+func TestDailyAccountsCountHandles(t *testing.T) {
+	e := newEnv(t)
+	e.gateOff()
+	e.limitsOn()
+	ctx := context.Background()
+	day := e.clock.Now().UTC().Truncate(24 * time.Hour)
+	e.exec(`INSERT INTO rate_limits (bucket, key, window_start, window_end, n) VALUES ('accounts_all', 'service', $1, $2, 38)`, day, day.Add(24*time.Hour))
+	var pending []string
+	for i := 0; i < 15; i++ {
+		pending = append(pending, e.emailSignIn(fmt.Sprintf("p%d@example.com", i), 201))
+	}
+	e.app.Health.Evaluate(ctx)
+	if slices.Contains(e.app.Health.Codes(), "accounts_day") {
+		t.Fatalf("accounts_day before any handle: %v", e.app.Health.Codes())
+	}
+	for i := 0; i < 2; i++ {
+		e.setHandle(pending[i], fmt.Sprintf("person%d", i))
+	}
+	e.app.Health.Evaluate(ctx)
+	if !slices.Contains(e.app.Health.Codes(), "accounts_day") {
+		t.Fatalf("no accounts_day at 80 %%: %v", e.app.Health.Codes())
+	}
+	for i := 2; i < 12; i++ {
+		e.setHandle(pending[i], fmt.Sprintf("person%d", i))
+	}
+	r := e.want(e.call("POST", "/v1/auth/apple", "", e.appleBody("sign_in", subA, "", nil)), 429, "signups_paused")
+	if r.Body["retry_after_s"] == nil {
+		t.Fatalf("no retry_after_s: %v", r.Body)
+	}
+	e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "late@example.com"}), 204, "")
+	e.want(e.call("POST", "/v1/auth/email/finish", "", map[string]any{"email": "late@example.com", "code": e.lastCode("late@example.com")}), 429, "signups_paused")
+	// Accounts made before the pause still finish, and existing accounts sign in.
+	e.setHandle(pending[12], "person12")
+	e.clock.Advance(31 * time.Second)
+	e.emailSignIn("p0@example.com", 200)
+	if n := e.count(`SELECT count(*) FROM accounts`); n != 15 {
+		t.Fatalf("%d accounts", n)
+	}
+	// The next UTC day opens again.
+	e.clock.Advance(24 * time.Hour)
+	e.want(e.call("POST", "/v1/auth/apple", "", e.appleBody("sign_in", subA, "", nil)), 201, "")
+}
+
 // The "+tag" minor: a ban of an address covers its +tag and, on Gmail,
 // its dotted forms.
 func TestEmailBanCoversTags(t *testing.T) {

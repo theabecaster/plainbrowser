@@ -179,7 +179,7 @@ struct PassportSignInForm: View {
                             Text("Messages on this device from your old account will be deleted.")
                         }
                 }
-                if phase == .code, flow.canSubmitCode, let failure = flow.failure, failure != .codeWrong, failure != .codeExpired {
+                if phase == .code, flow.canSubmitCode, let failure = flow.failure, ![.codeWrong, .codeExpired, .differentAccount, .noAccount].contains(failure) {
                     // The code was not checked (offline, the server): the same digits again.
                     Button("Try Again") { Task { await flow.submitCode() } }
                         .font(.subheadline.weight(.semibold))

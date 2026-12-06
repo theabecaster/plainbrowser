@@ -166,11 +166,15 @@ every state except `hold`, whatever `allowed` says, and its value reads "1 ready
 ### 4.1 Host and routing
 
 - `plainbrowser.com` (the apex) points at the same Railway Go service as `api.plainbrowser.com`.
-  It is DNS-only at Cloudflare like `api.`, because Cloudflare's proxy has a 100 s idle limit and
-  buffering. The service routes by exact `Host`. `api.plainbrowser.com` serves `/v1/…` and the
+  `api.` is DNS-only at Cloudflare, because Cloudflare's proxy has a 100 s idle limit and
+  buffering. The apex instead sits behind the site's Cloudflare Worker (2026-12-05,
+  `docs/messages-prod-deploy.md`): the Worker serves `/` and `/a/*` and passes every other path
+  to the service with the Host kept; the web routes are short requests, so the proxy's limits do
+  not matter there. The service routes by exact `Host`. `api.plainbrowser.com` serves `/v1/…` and the
   moderation review routes `/ops/…` (auth §5.6, moderation §6, unchanged), and no web route. The
   apex serves only the web routes: `/get`, `/get/go`, `/get.png`, `/join`, `/@<handle>`,
-  `/.well-known/apple-app-site-association` (auth §3) and `/support` (moderation §11). Any other
+  `/.well-known/apple-app-site-association` (auth §3), `/support` (moderation §11), `/c` (a shared
+  comment, site-comments §9) and `/brand/mark@2x.png` (the sign-in email's mark). Any other
   `Host` gets `421` with an empty body.
 - In `dev`, `dev.plainbrowser.com` serves the same web routes with its own config. Plain Dev's
   `sharePlainURL` takes its host from the `Info.plist` value auth §3 sets per build, so Plain Dev

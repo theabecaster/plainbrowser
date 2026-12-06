@@ -254,20 +254,29 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
 
 - **Normalising:** trimmed and lowercased; one `@`, a local part, a domain with a dot and no
   empty label, no spaces, control characters or `<>,;"\`, at most 254 bytes. Provider forms
-  (dots, `+tags`) are not rewritten. Stored only so, and only to sign in.
+  (dots, `+tags`) are not rewritten. Stored only so, and only to sign in. Bans also cover the
+  canonical form (review minor, 2026-12-05): the local part without its `+tag` on every domain,
+  and on Gmail without its dots (`googlemail.com` as `gmail.com`). Creation checks both tags, and
+  a ban writes both (`auth.CanonicalEmail`).
 - **`POST /v1/auth/email/start`** `{"email"}`, no session: makes a new code and sends it; 204. A
-  new code replaces the address's last one (`email_codes`, one row per address), so only the
-  newest works. The code is six uniform decimal digits, stored as HMAC-SHA256 under the rate key
-  (`plain-email-code-v1\0 email \0 code`), live 10 minutes, at most 5 tries. A second start
-  within 30 seconds of the last is 429 `rate_limited` with `retry_after_s`. Limits: 20 starts an
-  hour per source address, 5 an hour per address mailed. A send that fails deletes the code
-  and answers 502 `email_send_failed`; no mailer answers 503 `email_unavailable`. A malformed
-  address is 400 `email_invalid`.
+  new code replaces the address's last one of the same purpose (`email_codes`, one row per
+  address and purpose, migration `0014_prod.sql`), so only the newest works, and a sign-in code
+  never replaces a re-check code. The code is six uniform decimal digits, stored as HMAC-SHA256
+  under the rate key (`plain-email-code-v1\0 email \0 code`), live 10 minutes, at most 5 tries.
+  A second start within 30 seconds of the last is 429 `rate_limited` with `retry_after_s`, and
+  counts against nothing. Limits (M21, 2026-12-05), each per address kept per purpose: 20 starts
+  an hour per source address; 5 codes an hour and 10 a day per address mailed, checked first and
+  counted only when a code is sent; and the service's daily send budget
+  (`PLAIN_MAIL_DAILY_BUDGET`, default 90, under Resend's free 100 a day), past which start answers
+  503 `email_unavailable` and sends nothing. `/readyz` shows `email_budget` from 80 % of it. A
+  send that fails deletes the code and answers 502 `email_send_failed`; no mailer answers 503
+  `email_unavailable`. A malformed address is 400 `email_invalid`.
 - **`POST /v1/auth/email/finish`** `{"email", "code"}`: SignedIn like Apple (§9), 201 when the
   account was created, 200 for an existing one. The code row is locked, checked and deleted in
   the account's transaction, so a code signs in once. Wrong: 401 `email_code_wrong`, counted on
-  the row (the fifth ends the code) and against the address (15 failures an hour) and the
-  source address (§11's finish limits). Missing, expired, used up, or issued for another purpose:
+  the row (the fifth ends the code) and against the address, purpose and source address together
+  (15 failures an hour; M21: a stranger's guesses never lock the owner out, and guessing stays
+  bounded by 5 tries per code and the sends above) and the source address (§11's finish limits). Missing, expired, used up, or issued for another purpose:
   401 `email_code_expired`. New accounts go through §6.2 (cap, limits, tombstones; the tag is
   `plain-tombstone-v1\0email\0<address>`). Sessions carry `auth_method = 'email'`.
 - **Reauthentication** (Delete Account, §5.5's rules): `start` with `{"purpose": "reauth"}` and
@@ -585,7 +594,13 @@ No email, phone, name, birthday or Apple data beyond `sub` and the refresh token
 An account is created only by `POST /v1/auth/signup` (Apple) or passkey registration finish
 with purpose `sign_up`. In one transaction:
 
-1. Check `max_accounts` and the gate (§6.3). Consume the invite.
+1. Check `max_accounts` and the gate (§6.3). Consume the invite. The account counter counts
+   accounts with a handle (M20, 2026-12-05): it rises when the first handle is set (§6.5, which
+   then takes the counter's lock before the account's) and falls when such an account is
+   deleted. An account that stops at the handle step holds no place, so a run of such sign-ups
+   cannot fill the cap. Activation is never refused, so the cap can be passed by at most the
+   accounts waiting at the handle step (bounded by §11's 50 creations a day). `/readyz` shows
+   `accounts_cap` from 90 % of `max_accounts`.
 2. Check the tombstones (§6.3).
 3. Insert the account (`pending_handle`), the Apple identity or the passkey credential.
 4. Insert the session (unbound, §7.2).
@@ -979,7 +994,10 @@ Counted in Postgres in fixed windows (`INSERT ... ON CONFLICT (bucket, key, wind
 n = n + 1 RETURNING n`), so every process during a deploy overlap shares them. The key for a
 source address is HMAC-SHA256(`RATE_KEY`, address), with IPv6 cut to its /64; raw addresses are
 never stored. Rows are deleted one hour after their window ends. The address comes from the
-header Railway's edge sets (`X-Real-IP`; proof §14), never from a client-set header.
+header Railway's edge sets (`X-Real-IP`; proof §14), never from a client-set header. Behind
+Cloudflare's proxy (the plainbrowser.com Worker), that header holds a Cloudflare edge address;
+with `PLAIN_TRUST_CLOUDFLARE=1`, and only when that address is in Cloudflare's published ranges
+(`httpx/cloudflare.go`), the client is read from `CF-Connecting-IP` instead.
 
 | Bucket | Key | Limit | Window |
 |---|---|---|---|
@@ -990,6 +1008,9 @@ header Railway's edge sets (`X-Real-IP`; proof §14), never from a client-set he
 | Passkey finish failures | credential id | 10 | 1 hour (then `rate_limited` for that credential) |
 | Accounts created | address | 5 | 1 day |
 | Accounts created | whole service | 50 | 1 day (alpha; `plain-server status` shows the count) |
+| Email codes sent (§4A) | address and purpose | 5 / 10 | 1 hour / 1 day (counted only when sent) |
+| Email codes sent | whole service | `PLAIN_MAIL_DAILY_BUDGET` (90) | 1 day |
+| Wrong email codes | address, purpose and source address | 15 | 1 hour |
 | Invite redemption failures | Apple `sub` / address | 5 / 20 | 1 hour (moderation's numbers; the 500-a-day delay as §6.3 says) |
 | Handle check | account | 30 | 1 minute |
 | Handle check | account | 300 | 1 day |

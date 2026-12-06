@@ -10023,3 +10023,13 @@ belongs to the account, and every device stays coherent.
 - **Deploy overlap:** no migration. An older client ignores the `profile` event and the
   `restores` member. A newer client against an older server takes the union of blocks and reads
   the profile at each connect.
+
+## People Nearby: hidden until it needs no Bluetooth usage string (2026-12-06)
+
+The final iOS batch found that `NSBluetoothAlwaysUsageDescription` in `Plain/Info.plist` makes
+WebKit turn off Plain's page scripts ("[In-App Browser Privacy] … used prohibited usage string").
+Dark Pages, Reader, Hide Items, Translate, Summaries and Messages' post frames all stop. A bisect
+over `messages` landed on the nearby-add merge, and the key alone causes it. The key is removed and
+People Nearby is wired only when the key is present, so the row stays hidden and nothing calls
+CoreBluetooth without its usage string. The code, server routes and tests stay. Next step is the
+owner's call: move the transport to one with no prohibited string, or leave People Nearby out.

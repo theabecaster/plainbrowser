@@ -106,12 +106,16 @@ public final class PassportHost {
     ///   root); asked each time, so it follows the active window.
     public func install(messages: MessagesService, presenter: @escaping () -> UIViewController?) {
         install(service: MessagesPassportService(messages), authorizer: PassportAuthorizer(), presenter: presenter)
-        // People Nearby over Bluetooth and Messages' session (docs/research/nearby.md).
-        nearby = { service in
+        // People Nearby over Bluetooth and Messages' session (docs/research/nearby.md). Off while
+        // the app has no Bluetooth usage string: WebKit turns off a browser's page scripts when its
+        // Info.plist carries one (In-App Browser Privacy), so the key is out until People Nearby
+        // moves to a transport that needs no prohibited string (docs/decisions.md).
+        let radioAllowed = Bundle.main.object(forInfoDictionaryKey: "NSBluetoothAlwaysUsageDescription") != nil
+        nearby = radioAllowed ? { service in
             PassportNearby(session: NearbySession(
                 transport: BluetoothNearbyTransport(), directory: NearbyServerDirectory(api: messages), me: PassportNearby.me(service)
             ))
-        }
+        } : nil
         let safety = MessagesSafety(engine: messages)
         // A ban met while reporting or blocking: the Passport shows the notice (the account's
         // state is already `.banned`).

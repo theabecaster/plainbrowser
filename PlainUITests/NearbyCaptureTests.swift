@@ -16,18 +16,9 @@ final class NearbyCaptureTests: XCTestCase {
             let app = XCUIApplication.introSeen()
             app.launchArguments += ["-PlainPassport", scene]
             app.launch()
-            let row = app.buttons["passportNearby"].firstMatch
-            if row.waitForExistence(timeout: 10) {
-                // The drop-down sits under the card: brought up so its rows show.
-                var tries = 0
-                while tries < 3, !(app.descendants(matching: .any)["passportNearbyLooking"].firstMatch.isHittable
-                    || app.descendants(matching: .any)["passportNearbyLine"].firstMatch.isHittable
-                    || app.buttons["passportNearbyContinue"].firstMatch.isHittable) {
-                    app.swipeUp(velocity: .slow)
-                    tries += 1
-                }
-            }
-            pause(scene == "nearby-found" ? 4 : 2)
+            // The drop-down opens by itself in these scenes and brings its rows on screen.
+            _ = app.buttons["passportNearby"].firstMatch.waitForExistence(timeout: 10)
+            pause(scene == "nearby-found" ? 4 : 2.5)
             shot(scene)
             app.terminate()
         }

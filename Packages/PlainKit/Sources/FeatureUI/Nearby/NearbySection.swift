@@ -31,6 +31,8 @@ struct NearbySection: View {
                         .accessibilityHidden(true)
                 }
                 .contentShape(.rect)
+                // Opened near the bottom of the screen: the list rises so what opened shows.
+                .background { NearbyScrollAnchor(isExpanded: nearby.isExpanded) }
             }
             .accessibilityValue(nearby.isExpanded ? "Open" : "")
             .accessibilityHint(nearby.isExpanded ? "Stops looking." : "Shows people near you with this open.")
@@ -208,6 +210,40 @@ private struct NearbyLine: View {
         }
         .padding(.vertical, Spacing.xs)
         .accessibilityIdentifier("passportNearbyLine")
+    }
+}
+
+/// Brings the drop-down's row near the top of the Passport's list when it opens, so the rows it
+/// opened into are on screen. Only ever scrolls down, and never past the list's end.
+private struct NearbyScrollAnchor: UIViewRepresentable {
+    var isExpanded: Bool
+
+    final class Probe: UIView {
+        var wasExpanded = false
+    }
+
+    func makeUIView(context: Context) -> Probe {
+        let view = Probe()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ probe: Probe, context: Context) {
+        defer { probe.wasExpanded = isExpanded }
+        guard isExpanded, !probe.wasExpanded else { return }
+        // After the rows are in, so the content size includes them.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak probe] in
+            guard let probe, probe.window != nil else { return }
+            var view = probe.superview
+            while let next = view, !(next is UIScrollView) { view = next.superview }
+            guard let scroll = view as? UIScrollView else { return }
+            let row = probe.convert(probe.bounds, to: scroll)
+            let inset = scroll.adjustedContentInset
+            let highest = scroll.contentSize.height - scroll.bounds.height + inset.bottom
+            let target = min(row.minY - inset.top - Spacing.m, highest)
+            guard target > scroll.contentOffset.y + 1 else { return }
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: target), animated: !UIAccessibility.isReduceMotionEnabled)
+        }
     }
 }
 

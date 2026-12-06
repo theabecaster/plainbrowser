@@ -73,7 +73,8 @@ struct MessagesPage: View {
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
                             .entrance(4)
                     }
-                    .frame(minHeight: proxy.size.height)
+                    // The room over the keyboard, where the scroll view says it.
+                    .frame(minHeight: room > 0 ? min(room, proxy.size.height) : proxy.size.height)
                     .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: model.messagesEngaged)
                 }
                 .scrollBounceBehavior(.basedOnSize)

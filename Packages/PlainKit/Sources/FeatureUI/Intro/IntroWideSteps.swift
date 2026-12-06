@@ -500,7 +500,8 @@ private struct MessagesScrollPage<Content: View>: View {
         GeometryReader { proxy in
             ScrollViewReader { scroll in
                 ScrollView {
-                    content(scroll, proxy.size.height, room)
+                    // The room over the keyboard, where the scroll view says it.
+                    content(scroll, room > 0 ? min(room, proxy.size.height) : proxy.size.height, room)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.hidden)

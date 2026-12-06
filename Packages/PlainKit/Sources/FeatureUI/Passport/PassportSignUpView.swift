@@ -114,7 +114,10 @@ struct PassportSignUpView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let isShort = proxy.size.height < 560
+            // The page is the room over the keyboard: the reader keeps the sheet's full height
+            // with the keyboard up, which left the card and the heading above the visible part.
+            let height = room > 0 ? min(room, proxy.size.height) : proxy.size.height
+            let isShort = height < 560
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(spacing: 0) {
@@ -148,7 +151,7 @@ struct PassportSignUpView: View {
                     }
                     .padding(.horizontal, Spacing.xl)
                     .passportColumn()
-                    .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .top)
+                    .frame(maxWidth: .infinity, minHeight: height, alignment: .top)
                     .animation(reduceMotion ? IntroMotion.crossfade : .spring(duration: FixedChoices.passportPrintRise, bounce: 0.1), value: flow.stage)
                     .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: isShort)
                 }

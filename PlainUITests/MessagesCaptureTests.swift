@@ -203,6 +203,7 @@ final class MessagesCaptureTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list"]
         app.launch()
+        endLaunchSearch(app)
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
         pause(2)
         shot("service-list")
@@ -228,6 +229,7 @@ final class MessagesCaptureTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list"]
         app.launch()
+        endLaunchSearch(app)
         let row = onScreen(app.descendants(matching: .any).matching(identifier: "messages.row"), timeout: 30)
         XCTAssertTrue(row.waitForExistence(timeout: 30), "the engine's conversations show")
         row.tap()
@@ -416,7 +418,18 @@ final class MessagesCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainMessagesDesign", scenario]
         if let open { app.launchArguments += ["-PlainMessagesOpen", open] }
         app.launch()
+        if open != nil { endLaunchSearch(app) }
         return app
+    }
+
+    /// Beside the page (a wide window: the side pane) launch opens the address field's search,
+    /// and the first tap anywhere else only ends it: Cancel first, so the pane takes the taps.
+    private func endLaunchSearch(_ app: XCUIApplication) {
+        let cancel = app.buttons["search.cancel"].firstMatch
+        if cancel.waitForExistence(timeout: 3), cancel.isHittable {
+            cancel.tap()
+            pause(1)
+        }
     }
 
     private func shot(_ name: String) {

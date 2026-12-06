@@ -235,7 +235,10 @@ final class KeyboardCaptureTests: XCTestCase {
         let app = launchMessages("standard", open: "list")
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
         pause(1)
-        if app.keyboards.firstMatch.exists {
+        // Beside the page the launch's search takes the first tap: Cancel first (a hardware
+        // keyboard leaves no on-screen keyboard to find).
+        let cancel = app.buttons["search.cancel"].firstMatch
+        if app.keyboards.firstMatch.exists || (cancel.exists && cancel.isHittable) {
             app.closeSearchSheet()
             pause(1)
         }
@@ -261,15 +264,11 @@ final class KeyboardCaptureTests: XCTestCase {
                 pause(1.5)
             }
             shot("kb-new-message", app)
-            let clear = app.buttons["Clear"].firstMatch
-            if clear.exists, clear.isHittable { clear.tap() } else if search.exists { search.typeText(XCUIKeyboardKey.delete.rawValue) }
+            // The search empty again: New Group shows only over the whole list.
+            if search.exists, search.hasKeyboardFocus { search.typeText(XCUIKeyboardKey.delete.rawValue) }
             pause(0.6)
         }
         if wanted("kb-new-group") {
-            if app.keyboards.firstMatch.exists {
-                app.descendants(matching: .any)["messages.people.row"].firstMatch.swipeDown()
-                pause(0.8)
-            }
             let newGroup = app.buttons["messages.people.newGroup"].firstMatch
             if newGroup.waitForExistence(timeout: 5) { newGroup.tap() }
             pause(0.8)

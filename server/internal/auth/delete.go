@@ -147,6 +147,10 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 	if _, err := tx.Exec(ctx, `DELETE FROM email_identities WHERE account_id = $1`, a.ID); err != nil {
 		return err
 	}
+	// The account's own profile blob (wire §4A).
+	if _, err := tx.Exec(ctx, `DELETE FROM account_profiles WHERE account_id = $1`, a.ID); err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE account_id = $1 RETURNING id`, a.ID)
 	if err != nil {
 		return err

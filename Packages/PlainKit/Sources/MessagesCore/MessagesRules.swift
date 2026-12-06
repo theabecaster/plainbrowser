@@ -43,6 +43,10 @@ public enum MessagesRules {
     public static let snapshotAvatarMaxBytes = 64 << 10
     public static let attachmentChunkBytes = 65536
     public static let attachmentTagBytes = 16
+    /// The account's own profile blob (§9A): the server's cap, and the plaintext's padding, which
+    /// hides the name's length.
+    public static let profileBlobMaxBytes = 163_840
+    public static let profilePadding = 1024
 
     public static let hourMs: UInt64 = 3_600_000
     public static let dayMs: UInt64 = 86_400_000

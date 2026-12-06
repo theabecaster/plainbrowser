@@ -8837,3 +8837,45 @@ after each call returns) found these, now fixed:
   the profile fields (the line under them names both, and the placeholders say Name (optional) and
   username); a smaller blank card and a fixed top-aligned form (the card is the sign-up's
   signature, written as the username is typed); darker field prompts (system placeholder color).
+
+## The profile belongs to the account, not the device (2026-12-05, account-profile lane)
+
+The owner, after a reinstall lost the name: "we should have saved it for them. what kind of
+design is this, user data isn't per device." The name lived only in the device's session file
+(`StoredSession.profileName`), and the photo nowhere: the engine dropped it.
+
+- **The server keeps the profile sealed** (protocol §9A, api §4A). One opaque blob per account,
+  ChaChaPoly under a key HKDF-derived from the account key with its own label, salt the account
+  id. The server sees a revision, a time and a size, never the name or the photo. Rejected: the
+  name in the clear on the account row (the protocol's promise is that names never reach the
+  server in the clear); the name inside device lists (signed, public to every contact, and
+  rewritten only by the account key); a `sync` self copy (needs another live device, and a fresh
+  install has none).
+- **Revisions are compare-and-set; the person's save wins.** A write names the revision it read.
+  A stale background write (a name kept from before this rule) loses to the server's; the
+  person's own save is written again on top. A retried write that already landed answers 200.
+- **Ready means restored.** The account reads its profile during enrollment, before it shows as
+  ready, so the Passport, Messages and every `profile` body see the name at once. One request on
+  enrollment; nothing on an ordinary launch (phase 1 has one device per person), except a save
+  that has not reached the server yet, which is written at each start.
+- **No account key on this device** (iCloud Keychain off) already means a replaced key (protocol
+  §6, `enroll`). The old blob is then sealed under a key this device cannot hold, so the person
+  is asked for the name once, a name-only step in the sign-in (`PassportFlow.Stage.name`), and
+  the answer, empty included, is the new blob. Not Now does not ask again on this device. No key
+  transport was added: the old key is unrecoverable by design (§6 rule 5).
+- **The name from sign-up waits in the engine**, not in Passport's defaults. Apple's name travels
+  with the sign-in call and the engine keeps it with the session, which is where the account is
+  known; the handle step saves what the person typed the same way, and the engine writes it to
+  the account once the keys are made. `AppleNameMemory` shrinks to its one job no account can
+  do: Apple's name for an Apple ID whose sign-in failed before any account existed. The pending
+  slot and the per-account store are gone.
+- **A returning account's sign-in waits for ready.** The Apple or email button stays busy while
+  the device enrolls and reads the profile (at most `passportSessionWait` more), so the Passport
+  never flashes its home before the name step, and `onSignedIn` fires once the account is ready
+  (it may still turn out to need the name). Past the wait the home shows and the step follows.
+- **The handle step is the profile's answer.** A new account's name field is optional; the device
+  that sets the username writes the profile (empty name included), so a person who skipped the
+  name is never asked again.
+- **The photo is kept now**, in the blob and in a file beside the session, at most 160 KiB
+  sealed (a 320-pixel JPEG is far under). It is not yet sent to friends: `profile.avatar` needs
+  an attachment upload per conversation, left for the avatar lane.

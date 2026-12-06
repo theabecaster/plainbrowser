@@ -593,6 +593,80 @@ its index and `final` flag in the `aad`, is refused whole. Truncating at a chunk
 which chunk carries `final` = 1, so it fails to open. Chunking keeps a 100 MB video out of memory,
 in the Share extension above all.
 
+## 9A. The account's own profile
+
+The name and photo a person sets belong to the account, not the device (owner, 2026-12-05,
+after a reinstall lost the name: "user data isn't per device"). The server keeps one opaque blob
+per account (`messages-api.md` §4A) that only a holder of the account key can open. Friends
+still learn the name only from `profile` bodies (§9); the blob is for the account's own devices.
+
+**Key [app].** `profile_key` = HKDF-SHA256 (RFC 5869; CryptoKit's `HKDF<SHA256>`) with input key
+material the account key's 32-byte private seed (§4), salt = `account_id` (16 raw bytes), info =
+`label("plain.profilekey.v1")`, 32 bytes out. `key_id` = `SHA-256(label("plain.profilekeyid.v1")
+|| account_key)[0:16]` over the account's public key, which the server already holds. The account
+key signs device lists and nothing else (§4); HKDF under its own label keeps this derived key
+apart from every signature.
+
+**Plaintext [app].**
+
+```
+u8   1                    format
+u32  n, then n bytes      UTF-8 JSON: {"name": 0 to 64 scalars, "updated_at": ms}
+u32  m, then m bytes      the photo, JPEG (m = 0: no photo)
+zero bytes                up to the next multiple of 1,024
+```
+
+The JSON follows §9's strict rules (I-JSON, NFC, controls stripped); unknown members are ignored.
+The padding hides the name's length; the photo's size shows to the nearest KiB.
+
+**Blob [app, server].**
+
+```
+u8   1                    version
+key_id                    16 bytes
+nonce                     12 bytes, random (CryptoKit's ChaChaPoly)
+ciphertext || tag         ChaChaPoly under profile_key; tag 16 bytes
+aad = label("plain.profile.v1") || account_id || key_id || u8 version
+```
+
+At most 163,840 bytes, at least 45 **[server, app]**. A fresh random nonce per seal; a key seals a
+handful of profiles in its life, far below ChaChaPoly's random-nonce bound.
+
+**Reading [app].** A blob opens only under this device's account key, the one that matches the
+account's current device list (§5, §6):
+
+1. Version other than 1: written by a newer Plain. Left alone: never overwritten, never asked
+   about.
+2. `key_id` not this key's: sealed under a key the account replaced (§6; a phone without iCloud
+   Keychain made a new one). It is no profile for this device.
+3. A blob that fails to open, a format other than 1, a length that runs past the end, non-zero
+   padding, or JSON that breaks §9's rules: no profile (logged).
+
+**Writing [app].** Revisions are the server's (api §4A): a write names the revision it read
+(`base`), and the server takes it only if that is still the current one. Last writer wins: the
+person's own save rewrites on top of a newer revision; a background write (a name kept from
+before this rule) never does.
+
+- The account becoming ready on a device (enrollment, §5) reads the profile before the account
+  shows as ready, so the name and photo are there before anything asks for them. An unreadable
+  answer (offline, an older server) changes nothing and is tried again at the next start.
+- Readable: it is the profile, unless this device holds a save made on top of that same
+  revision, which is then written.
+- None, or none this device can read (rules 2 and 3): a name or photo this device holds (one
+  set during sign-up, or kept from before this rule) is written. A new account's sign-up asked
+  for the name already, so the device that set its username writes its profile, empty name
+  included. With nothing to write, the
+  person is asked for the name once (the Passport); their answer, an empty name included,
+  becomes the new blob under this device's key. Not Now asks nothing more on this device.
+- A save is kept on the device until the server has it, and written again at each start.
+- A name restored that differs from what conversations last heard is sent to them again (§9
+  `profile`).
+
+**Accepted limits.** The server can withhold the blob or serve an older one of the same account
+(rollback): the name is not a secret from the person's own devices, and friends get theirs from
+`profile` bodies. A replaced account key (§6) loses the old blob by design: there is no
+forward link from the old key (§6 rule 5), so the person types the name once.
+
 ## 10. Membership
 
 ### Commit layout
@@ -1031,6 +1105,7 @@ reason.
 | `typingMaxAge` | 30 s |
 | `snapshotMaxBytes`, `snapshotAvatarMaxBytes` | 1 MiB, 64 KiB |
 | `attachmentChunkBytes` | 65,536 |
+| `profileBlobMaxBytes`, `profilePadding` | 163,840; plaintext padded to a multiple of 1,024 (§9A) |
 
 ## 17. Plan §16 round-2 findings closed here
 

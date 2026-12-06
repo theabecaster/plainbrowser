@@ -239,7 +239,7 @@ actor PreviewBackend: MessagesBackend {
 
     func appleNonce(purpose: AuthPurpose) throws -> String { Base64URL.encode(Crypto.random32()) }
 
-    func signInWithApple(identityToken: String, authorizationCode: String, nonce: String, inviteCode: String?) throws {
+    func signInWithApple(identityToken: String, authorizationCode: String, nonce: String, inviteCode: String?, name: String?) throws {
         method = .apple
         signIn()
     }
@@ -380,6 +380,11 @@ actor PreviewBackend: MessagesBackend {
     func setProfile(_ value: MessagesProfile) {
         profile = value
         emit(.profile(value))
+    }
+
+    func declineProfileName() {
+        profile.needsName = false
+        emit(.profile(profile))
     }
 
     func check(handle: String, k: String?, scanned: Bool) throws -> PersonCheck {

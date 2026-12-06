@@ -412,6 +412,23 @@ extension MessagesEngine {
 
             case .groupMeta(_, let name, _):
                 try db.execute(sql: "UPDATE conversation SET title = ? WHERE id = ?", arguments: [name.isEmpty ? nil : name, conversationID])
+                // The new name is also a line in the conversation, where it happened (a `system`
+                // row: never unread, never the list's preview).
+                if try target(fields.clientID, author: fields.senderAccount) == nil {
+                    try db.execute(
+                        sql: """
+                            INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind,
+                              state, card_data)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                        arguments: [
+                            conversationID, author, fields.clientID.bytes, Int64(fields.seq), Int64(fields.seq), Int64(header.membershipVersion),
+                            Int64(header.senderTs), Int64(fields.at), StoredMessageKind.system.rawValue,
+                            (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
+                            try JSONEncoder().encode(StoredNotice(renamed: name)),
+                        ]
+                    )
+                }
                 result.changed = true
 
             case .sync(let op):
@@ -532,14 +549,15 @@ extension MessagesEngine {
         var forget: [ForgetTarget] = []
     }
 
-    /// A new message's effect on its conversation row: order, time, preview, unread.
+    /// A new message's effect on its conversation row: order, time, preview, unread. A message at
+    /// or below the read position (the account read past it on another device first) is not unread.
     nonisolated static func bumpConversation(_ id: Int64, seq: UInt64, at: UInt64, unread: Bool, in db: Database) throws {
         try db.execute(
             sql: """
-                UPDATE conversation SET last_seq = max(last_seq, ?), last_activity_at = max(last_activity_at, ?),
-                  unread_count = unread_count + ? WHERE id = ?
+                UPDATE conversation SET unread_count = unread_count + CASE WHEN ? AND ? > read_seq THEN 1 ELSE 0 END,
+                  last_seq = max(last_seq, ?), last_activity_at = max(last_activity_at, ?) WHERE id = ?
                 """,
-            arguments: [Int64(seq), Int64(at), unread ? 1 : 0, id]
+            arguments: [unread, Int64(seq), Int64(seq), Int64(at), id]
         )
     }
 

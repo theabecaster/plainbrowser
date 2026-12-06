@@ -121,8 +121,13 @@ protocol MessagesBackend: Sendable {
     /// The newest `limit` messages, oldest first, whether older ones exist, and the highest
     /// conversation `seq` this device has processed (a report's snapshot).
     func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64)
-    /// `id` was made by the service, so the bubble is on screen before this returns.
-    func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async
+    /// `id` was made by the service, so the bubble is on screen before this returns. False: the
+    /// message could not be stored (it is not in the outbox).
+    @discardableResult
+    func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> Bool
+    /// Sends what the outbox holds now, with Plain in the background (an inline reply): true once
+    /// no own message is left on its way, false at the end of `seconds`.
+    func sendDueNow(within seconds: TimeInterval) async -> Bool
     func retry(messageID: String, conversationID: String) async
     func edit(messageID: String, conversationID: String, text: String) async throws
     func unsend(messageID: String, conversationID: String) async throws

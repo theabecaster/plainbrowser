@@ -119,6 +119,7 @@ struct TestDevice: Sendable {
             case .unsent: "<unsent>"
             case .unreadable: "<unreadable>"
             case .unsupported: "<unsupported>"
+            case .notice(let n): "<notice:\(n)>"
             }
         }
     }

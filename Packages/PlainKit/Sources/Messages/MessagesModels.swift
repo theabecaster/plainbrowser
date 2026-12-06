@@ -158,6 +158,17 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public var isPinned = false
     /// Marked unread on the account until it is read.
     public var isMarkedUnread = false
+    /// Why nothing can be sent here, when `isReadOnly`.
+    public var readOnlyReason: ReadOnlyReason?
+
+    public enum ReadOnlyReason: Hashable, Sendable {
+        /// This account left the group from another of its devices.
+        case left
+        /// An admin removed this account.
+        case removed
+        /// The group's membership could not be verified ("Can't verify this group.").
+        case unverifiable
+    }
 
     public init(
         id: String, kind: Kind, title: String, peer: Friend? = nil, memberCount: Int = 2, preview: String? = nil,
@@ -232,6 +243,19 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         case unreadable
         /// A kind this build does not know: "Update Plain to see this message."
         case unsupported
+        /// A line of the conversation itself: who joined, left or renamed the group. `sender` is
+        /// the person who did it.
+        case notice(Notice)
+    }
+
+    /// What a notice row says happened.
+    public enum Notice: Hashable, Sendable {
+        case created
+        case added([Sender])
+        case removed([Sender])
+        case left
+        /// Nil: the name was cleared (the group shows its members).
+        case renamed(String?)
     }
 
     /// The states under the last own message (plan §5, row 1). Ordered: a later one never moves back.

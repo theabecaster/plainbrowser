@@ -9028,6 +9028,79 @@ trust and groups minors.
   limit: a copy's self copy shows a second bubble on this account's other devices (phase 1 has
   one device per person).
 
+## Messages delivery: what is sent, what retries, what the counts say (2026-12-05, fix-delivery lane)
+
+Review package 5 (`docs/research/messages-review-2026-12-05.md`: M4, M5, M7, M8, M22, M23, M24,
+M29 and the sending and interface minors).
+
+- **A link that is not https goes as text.** A card carries only an https page (protocol §9
+  `card`), and every device refuses any other card, so the engine turns such a card into its
+  address in the text (`linkAsTextUnlessHTTPS`, every path: composer, Send in Plain, the Share
+  extension's records). The composer and Send in Plain build no card for an http page.
+- **An inline reply sends from the background.** The send loop runs only while Plain is active, so
+  a reply from a notification runs the outbox itself (`sendDueNow`) under a background task
+  (`UIApplication.beginBackgroundTask`) for up to `NotificationChoices.replyWait`. One drain runs
+  at a time; a second asks the first to look again; the wait's deadline cancels the drain. Boot is
+  one shared task, so a background launch's first call waits for the store instead of being
+  dropped, and a reply to a conversation the queue has not brought yet (the push showed its first
+  message) reads the queue first.
+- **"Not Delivered" needs real tries, and comes back by itself.** An item gives up for want of an
+  answer only after a full run of the backoff ladder past `messagesOutboxGiveUpAfter`, so a
+  message written before Plain was closed gets its tries. When the stream connects, unanswered
+  failures from the last `messagesOutboxAutoRetryWithin` (a day) go again with their stored
+  bundle; older ones wait for Retry.
+- **A send the store did not take shows "Not Delivered".** The service keeps what it carried, so
+  Retry stores it again and Delete takes the bubble away; nothing sits on "Sending" with nothing
+  behind it.
+- **What a connect repairs** (`didConnect`): the unanswered sends above, the push token when the
+  server has not confirmed it (`pushSentKey`, cleared on failure), read positions the server has
+  not confirmed (a refusal is final, no answer is tried again), and the unread summary.
+- **The unread summary moves read positions up, never down** (storage S6.12, a subset). The
+  summary now also carries `reads`, the account's read position in each of its conversations
+  (api §7), because a conversation with nothing unread is left out of the counts and a device
+  that was away would never learn it was read. Rejected: reading "left out" as "read" (a message
+  that came while muted, or whose count expired after 30 days, is not counted and would be marked
+  read without anyone reading it; Codex round 1). An older server without `reads` still moves the
+  listed conversations. The list keeps its own counts (S6.11's server-count caption is not built:
+  one number is less confusing). A message at or below the read position never counts as unread.
+- **A muted conversation raises no badge.** Its row keeps its count (notifications §5); the
+  service's `unreadCount`, the chip and the app badge leave it out. Mentions in a muted group are
+  not counted either (simpler; noted for the notifications lane).
+- **Group notices.** Joins, removals, leaves and the group's creation come from the stored,
+  verified membership changes (`membership_change`, each at its conversation `seq`), placed
+  among the messages when a window is read: nothing new is stored, and history from before this
+  account joined is not shown. A new name is a `system` row (storage kind 3) written when its
+  `group_meta` applies, so it has its place too; `system` rows are never unread, never the list's
+  preview, never given read receipts. Admin changes are not shown (quiet by design).
+- **A read-only composer says why**: "You were removed from this group.", "You left this group."
+  (left from another device: the last change is this account's own), "Can't verify this group."
+- **The composer counts down** from `messagesComposerCountdownFrom` (200) characters left of the
+  4,000, as "120 / left" stacked in Send's own column (a bare number made a first-time user guess;
+  words beside it would cover the text); past the limit it reads "23 / over" in red and Send dims
+  and stays off. The read-only reason keeps the secondary text's contrast (the field is no longer
+  dimmed) and shrinks, then truncates, in a narrow column (Codex design round). Send's target is a
+  44-point square around its 30-point circle, routed by the composer (the field clipped it).
+- **Drafts follow the conversation across screens.** The interface's model keeps the draft as
+  this process last wrote it, and a conversation reloads its field from it each time it comes on
+  screen, so the Duo's other screen never puts older text back after a fold. A refused edit comes
+  back into the field (never lost); a reply started during an edit brings the waiting draft back.
+- **A notification's tap lands.** On a cold launch the open waits (up to
+  `NotificationChoices.openWait`) for the window, the account and the conversation, then any
+  presented sheet closes first and the chat opens; signed out, Messages' chip path (the Passport)
+  takes it.
+- **Send in Plain** lists only conversations that can be sent to, and says "Sent to Ana" only
+  once the messages left (else "Waiting to send" after `messagesSendConfirmWait`, or "Not sent to
+  Ana").
+- **Smaller ones.** The connection line says "Messages can't be reached right now." when the
+  phone has a network (a path monitor tells offline from unreachable); Add People stops at the
+  group's room (32 people) and says so; the member list reloads when the group's size changes; a
+  quote of an older message reads back up to `messagesQuoteSearchPages` pages to find it; the
+  list re-lays every row when the text size changes; a group's new name counts when the info
+  sheet is swiped away.
+- **Not built: Unsend removing the other person's notification.** It needs Apple's notification
+  filtering entitlement (`com.apple.developer.usernotifications.filtering`), which Plain does not
+  have; devices register with `filtering: false` and the server sends no clear pushes. Request the
+  entitlement first.
 ## Messages: production server (2026-12-05, fix-prod-server lane)
 
 Package 1 of `docs/research/messages-review-2026-12-05.md`, server code only. The lead makes the

@@ -31,11 +31,11 @@ B3 feeds B4: every forced key replacement sets up B4 for every friend.
 | M1 | After Accept, messages held during a friend's key change never appear. In active groups they are deleted. | `MessagesEngine+Trust.swift:168-175`; `MessagesEngine+Receive.swift:636-656` | Call `recheckHeld` in `acceptCandidate`, and check each held message at its own stored position. |
 | M2 | A group change from a friend's new device is skipped, so later group messages are lost. A hostile server could also use a revoked key to add a reader. | `MessagesEngine+Receive.swift:346-376`; `MessagesCore/Trust.swift:458-465` | Queue rows use only `commitActorKey`. When no key is found, the row waits; it is not consumed. |
 | M3 | When a recipient is left out of a send, the sender still sees "Sent". "Not delivered to Ana" never shows. | `MessagesEngine+Outbox.swift:194-215,360-363`; `MessagesEngine+Read.swift:20-26` | Save the left-out recipients with the message, show "Not delivered to <name>", and resend after Accept. |
-| M4 | A shared `http://` link reaches nobody. The sender sees Sent. | `PlainShare/SharedInput.swift:14,25`; `FeatureUI/Messages/MessagesSheets.swift:397-401`; `MessagesEngine+Actions.swift:216-220` | Send a non-https link as text, and drop the card for http pages. |
-| M5 | An inline reply from a notification never sends when Plain was closed. It waits until the next open. | `Plain/AppMessages.swift:51`; `MessagesEngine+Receive.swift:12-21`; `MessagesEngine.swift:266-276` | Start the send queue when a reply arrives, under a background task. |
+| M4 | A shared `http://` link reaches nobody. The sender sees Sent. | `PlainShare/SharedInput.swift:14,25`; `FeatureUI/Messages/MessagesSheets.swift:397-401`; `MessagesEngine+Actions.swift:216-220` | Send a non-https link as text, and drop the card for http pages. **Fixed (fix-delivery).** |
+| M5 | An inline reply from a notification never sends when Plain was closed. It waits until the next open. | `Plain/AppMessages.swift:51`; `MessagesEngine+Receive.swift:12-21`; `MessagesEngine.swift:266-276` | Start the send queue when a reply arrives, under a background task. **Fixed (fix-delivery).** |
 | M6 | A short network blip while loading a new chat or request drops it for good. | `MessagesEngine+Trust.swift:185-188`; `MessagesEngine+Receive.swift:382-402` | Make the row wait and retry; do not drop it. |
-| M7 | Text over 4000 characters is cut without a warning. | `MessagesEngine+Actions.swift:196-197`; `FeatureUI/Messages/ChatComposerView.swift:131-133` | Show a counter near the limit and turn off Send past it. |
-| M8 | On the Duo, folding after an edit puts the old draft back over the new one. | `ShellUI/Messages/BrowserViewController+Messages.swift:275-282`; `ConversationViewController.swift:124,507-511` | Reload the composer from the saved draft when the conversation opens. |
+| M7 | Text over 4000 characters is cut without a warning. | `MessagesEngine+Actions.swift:196-197`; `FeatureUI/Messages/ChatComposerView.swift:131-133` | Show a counter near the limit and turn off Send past it. **Fixed (fix-delivery).** |
+| M8 | On the Duo, folding after an edit puts the old draft back over the new one. | `ShellUI/Messages/BrowserViewController+Messages.swift:275-282`; `ConversationViewController.swift:124,507-511` | Reload the composer from the saved draft when the conversation opens. **Fixed (fix-delivery).** |
 
 ### Majors: account and device lifecycle
 
@@ -63,14 +63,14 @@ B3 feeds B4: every forced key replacement sets up B4 for every friend.
 
 | # | What breaks | Where | Fix |
 |---|---|---|---|
-| M22 | Notification taps get lost. On a cold launch the tap opens the Passport, not the chat. While a sheet is open the tap does nothing. | `Messages/Notifications/MessagesNotifications.swift:282-322`; `BrowserViewController+Messages.swift:110-112,196-197` | Hold the open until the account is ready, and close any sheet first. |
-| M23 | If the push-token upload fails, nothing retries until a cold relaunch, so there are no notifications for days. | `MessagesNotifications.swift:198-206`; `MessagesEngine+Account.swift:520-533` | On failure, clear the "already sent" mark and retry on the next connect. |
-| M24 | Read state differs between devices and the badge stays wrong. The unread summary is never fetched, and a failed read update is never resent. | `internal/devices/unread.go:66-75`; `MessagesEngine+Receive.swift:40-64,117-118`; `MessagesEngine+Actions.swift:473,500-527`; `MessagesEngine+Apply.swift:403-410` | Fetch `/v1/unread` on connect and on foreground. Resend unsent read positions, and guard the unread counter. |
+| M22 | Notification taps get lost. On a cold launch the tap opens the Passport, not the chat. While a sheet is open the tap does nothing. | `Messages/Notifications/MessagesNotifications.swift:282-322`; `BrowserViewController+Messages.swift:110-112,196-197` | Hold the open until the account is ready, and close any sheet first. **Fixed (fix-delivery).** |
+| M23 | If the push-token upload fails, nothing retries until a cold relaunch, so there are no notifications for days. | `MessagesNotifications.swift:198-206`; `MessagesEngine+Account.swift:520-533` | On failure, clear the "already sent" mark and retry on the next connect. **Fixed (fix-delivery).** |
+| M24 | Read state differs between devices and the badge stays wrong. The unread summary is never fetched, and a failed read update is never resent. | `internal/devices/unread.go:66-75`; `MessagesEngine+Receive.swift:40-64,117-118`; `MessagesEngine+Actions.swift:473,500-527`; `MessagesEngine+Apply.swift:403-410` | Fetch `/v1/unread` on connect and on foreground. Resend unsent read positions, and guard the unread counter. **Fixed (fix-delivery).** |
 | M25 | Friends' names and group titles never reach a new phone or a new group member. Everyone shows as @handle. | `MessagesEngine+Actions.swift:649,656-667`; `MessagesEngine+Groups.swift:36-46,80-160,172-189` | Send the group name with every add, and resend profiles when a device is added. |
 | M26 | The profile photo picker shows, but Save throws the photo away. | `MessagesEngine+Actions.swift:642-647`; `PassportView.swift:672,712` | Build the photo feature, or hide the picker. |
 | M27 | Add a Friend and the Requests row open the Passport home, not the screen they name. | `BrowserViewController+Messages.swift:742-745`; `FeatureUI/Passport/PassportHost.swift:255-257` | Add a route to `PassportHost.present` and open the right screen directly. |
 | M28 | Accept and Delete on a request show no progress. A failure is only a vibration, and a second tap can race the first. | `FeatureUI/Passport/PassportHome.swift:194-208`; `PassportView.swift:621-633` | Show a spinner, disable both buttons while one runs, and show one line on failure. |
-| M29 | Group joins, leaves and renames never show. A chat you cannot write in gives no reason, including "Can't verify this group." | `ChatComposerView.swift:177-186`; `MessagesEngine+Read.swift:119,254-255` | Add notice rows for these events and a specific read-only reason. |
+| M29 | Group joins, leaves and renames never show. A chat you cannot write in gives no reason, including "Can't verify this group." | `ChatComposerView.swift:177-186`; `MessagesEngine+Read.swift:119,254-255` | Add notice rows for these events and a specific read-only reason. **Fixed (fix-delivery).** |
 | M30 | The Notifications row says "On" before iOS has asked for permission. | `FeatureUI/MessagesSafety/PassportEntries.swift:51-57,74,117-125` | Hide the row until permission is asked, or show "Not set up" with a button that asks. |
 | M31 | VoiceOver users cannot reply, react, unsend, retry, report or open a link on a message. | `FeatureUI/Messages/ChatMessageCell.swift:272-282,328-339`; `ConversationViewController.swift:651-715` | Add an accessibility action for each, and center the tap point on the bubble. |
 
@@ -108,24 +108,24 @@ B3 feeds B4: every forced key replacement sets up B4 for every friend.
 - A phone left unused for months can re-block someone the user unblocked elsewhere (`MessagesEngine+Account.swift:443-450`).
 
 **Sending and notifications**
-- Muted chats still raise the app badge (`MessagesEngine+Apply.swift:154`; `MessagesService.swift:70-72`).
-- A message older than 10 minutes becomes "Not Delivered" on its first failure and does not retry when signal returns (`MessagesEngine+Outbox.swift:217-221`).
-- A failed save leaves the bubble on "Sending" forever (`MessagesEngine+Actions.swift:184-186`).
-- Unsend does not remove the other person's notification; this needs Apple's filtering entitlement (`MessagesEngine+Account.swift:529`).
-- Send in Plain offers groups you left and says "Sent" before anything leaves (`MessagesSheets.swift:425-427,544-553`).
+- Muted chats still raise the app badge (`MessagesEngine+Apply.swift:154`; `MessagesService.swift:70-72`). **Fixed (fix-delivery).**
+- A message older than 10 minutes becomes "Not Delivered" on its first failure and does not retry when signal returns (`MessagesEngine+Outbox.swift:217-221`). **Fixed (fix-delivery).**
+- A failed save leaves the bubble on "Sending" forever (`MessagesEngine+Actions.swift:184-186`). **Fixed (fix-delivery).**
+- Unsend does not remove the other person's notification; this needs Apple's filtering entitlement (`MessagesEngine+Account.swift:529`). **Not built: needs the entitlement (docs/decisions.md, fix-delivery).**
+- Send in Plain offers groups you left and says "Sent" before anything leaves (`MessagesSheets.swift:425-427,544-553`). **Fixed (fix-delivery).**
 - A rate-limited report says it failed but sends later, and "Also block" is dropped (`MessagesEngine+Extras.swift:310-320`; `FeatureUI/MessagesSafety/ReportModel.swift:146-148`).
 - A queued report retries only at app start, not on reconnect (`MessagesEngine+Receive.swift:22-27`).
 
 **Interface**
-- A failed edit loses the new text, and replying during an edit hides the draft (`ConversationViewController.swift:472-479,515-521`).
+- A failed edit loses the new text, and replying during an edit hides the draft (`ConversationViewController.swift:472-479,515-521`). **Fixed (fix-delivery).**
 - Site Comments hides a person's comments even when the block failed (`FeatureUI/SiteComments/SiteCommentsModel.swift:841-855`).
 - Block is missing from a chat's Info screen (`MessagesSheets.swift:107-120`).
-- The connection line never says "unreachable" (`MessagesService+UI.swift:69-72`).
-- Add People ignores the 32-person group limit (`MessagesSheets.swift:93,135-140`).
-- The group member list goes stale (`MessagesService+UI.swift:85-111`).
-- Tapping a quote of an older message says "not available" (`ConversationViewController.swift:697-705`).
-- The Send button is a 30 pt target, and large text sizes are not applied until rows rebuild (`ChatComposerView.swift:115-117`; `ConversationListViewController.swift:308-310,563`).
-- A group rename is lost on swipe-down (`MessagesSheets.swift:71-75`).
+- The connection line never says "unreachable" (`MessagesService+UI.swift:69-72`). **Fixed (fix-delivery).**
+- Add People ignores the 32-person group limit (`MessagesSheets.swift:93,135-140`). **Fixed (fix-delivery).**
+- The group member list goes stale (`MessagesService+UI.swift:85-111`). **Fixed (fix-delivery).**
+- Tapping a quote of an older message says "not available" (`ConversationViewController.swift:697-705`). **Fixed (fix-delivery).**
+- The Send button is a 30 pt target, and large text sizes are not applied until rows rebuild (`ChatComposerView.swift:115-117`; `ConversationListViewController.swift:308-310,563`). **Fixed (fix-delivery).**
+- A group rename is lost on swipe-down (`MessagesSheets.swift:71-75`). **Fixed (fix-delivery).**
 
 **Server and infrastructure**
 - If the apex stays behind Cloudflare's proxy, web visitors share one rate limit (`internal/httpx/middleware.go:248-252`).

@@ -56,13 +56,15 @@ extension MessagesEngine {
                       d.body AS draft,
                       (SELECT count(*) FROM member m WHERE m.conversation_id = c.id AND m.left_version IS NULL) AS members,
                       (SELECT count(*) FROM outbox o WHERE o.conversation_id = c.id AND o.kind = 0 AND o.state = 0) AS waiting,
+                      CASE WHEN c.state = 2 THEN (SELECT mc.actor_id = (SELECT self_contact_id FROM account WHERE id = 1) FROM membership_change mc
+                        WHERE mc.conversation_id = c.id ORDER BY mc.version DESC, mc.seq DESC LIMIT 1) END AS self_acted_last,
                       m.kind AS m_kind, m.state AS m_state, m.body AS m_body, m.card_title, m.card_caption, m.card_url, m.delivered, m.read,
                       a.account_id AS m_author
                     FROM conversation c
                     LEFT JOIN contact p ON p.id = c.peer_contact_id
                     LEFT JOIN contact b ON b.id = c.added_by_contact_id
                     LEFT JOIN draft d ON d.conversation_id = c.id
-                    LEFT JOIN message m ON m.id = (SELECT id FROM message WHERE conversation_id = c.id ORDER BY sort_key DESC LIMIT 1)
+                    LEFT JOIN message m ON m.id = (SELECT id FROM message WHERE conversation_id = c.id AND kind != 3 ORDER BY sort_key DESC LIMIT 1)
                     LEFT JOIN contact a ON a.id = m.author_id
                     WHERE c.state IN (0, 1, 2, 4)
                     ORDER BY c.last_activity_at DESC
@@ -120,6 +122,13 @@ extension MessagesEngine {
                     mutedUntil: muted.map { $0 == Int64.max ? Date.distantFuture : Self.date($0) }, isWaitingForAccept: waiting
                 )
                 summary.isReadOnly = state == .left || state == .unverifiable
+                if state == .unverifiable {
+                    summary.readOnlyReason = .unverifiable
+                } else if state == .left {
+                    // Out of the group by this account's own leave (from another of its devices),
+                    // or by an admin's remove: the last change's actor says which.
+                    summary.readOnlyReason = (r["self_acted_last"] as Int64?) == 1 ? .left : .removed
+                }
                 summary.isAdmin = isGroup && (r["my_role"] as Int64?) == 1
                 summary.isPinned = (r["pin_order"] as Int64?) != nil
                 summary.isMarkedUnread = (r["marked_unread"] as Int64) == 1
@@ -154,15 +163,16 @@ extension MessagesEngine {
         let now = nowMs
         let attachments = store.directory?.appending(path: "Attachments")
         let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) in
-            guard let conversation = try Row.fetchOne(db, sql: "SELECT id, outgoing_request, ingest_seq FROM conversation WHERE server_id = ?", arguments: [conversationID])
-            else { return ([], false, 0) }
+            guard let conversation = try Row.fetchOne(
+                db, sql: "SELECT id, kind, outgoing_request, ingest_seq, cleared_seq FROM conversation WHERE server_id = ?", arguments: [conversationID]
+            ) else { return ([], false, 0) }
             let latest: Int64 = conversation["ingest_seq"]
             let receiptsOn = try Self.readReceiptsOn(db)
             let conversationRow: Int64 = conversation["id"]
             let rows = try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT m.id, m.client_id, m.seq, m.sent_at, m.kind, m.state, m.body, m.card_url, m.card_title, m.card_caption, m.card_author,
+                    SELECT m.id, m.client_id, m.seq, m.sort_key, m.sent_at, m.kind, m.state, m.body, m.card_url, m.card_title, m.card_caption, m.card_author,
                       m.card_data, m.edit_count, m.delivered, m.read, m.reply_to_id, m.reply_to_client_id,
                       a.account_id, a.handle, a.display_name,
                       (SELECT o.state FROM outbox o WHERE o.message_id = m.id AND o.kind = 0) AS outbox_state
@@ -174,7 +184,17 @@ extension MessagesEngine {
             let hasEarlier = rows.count > limit
             let window = rows.prefix(limit).reversed()
             let ids = window.map { $0["id"] as Int64 }
-            guard !ids.isEmpty else { return ([], false, latest) }
+            // A group's joins and leaves, from its stored membership changes (their `seq` is the
+            // conversation's): the ones inside the window, after this account came in.
+            var notices: [(sortKey: Int64, item: MessageItem)] = []
+            if (conversation["kind"] as Int64) == 1 {
+                let from = hasEarlier ? (window.first?["seq"] as Int64?) ?? Int64.max : 0
+                notices = try Self.membershipNotices(
+                    conversationRow: conversationRow, conversationID: conversationID, own: own.account, from: max(from, conversation["cleared_seq"] as Int64 + 1),
+                    in: db
+                )
+            }
+            guard !ids.isEmpty || !notices.isEmpty else { return ([], false, latest) }
             let marks = ids.map { _ in "?" }.joined(separator: ",")
             let idArguments = StatementArguments(ids)
 
@@ -237,6 +257,8 @@ extension MessagesEngine {
             let waiting = (conversation["outgoing_request"] as Int64) == 1
             var items = [MessageItem]()
             items.reserveCapacity(ids.count)
+            var sortKeys = [Int64]()
+            sortKeys.reserveCapacity(ids.count)
             for r in window {
                 guard let client = ID16(blob: r["client_id"] as Data) else { continue }
                 let rowID: Int64 = r["id"]
@@ -251,6 +273,13 @@ extension MessagesEngine {
                     content = .unsent
                 } else {
                     switch kind {
+                    case .system:
+                        let notice = (r["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredNotice.self, from: $0) }
+                        if let renamed = notice?.renamed {
+                            content = .notice(.renamed(renamed.isEmpty ? nil : renamed))
+                        } else {
+                            content = .unsupported
+                        }
                     case .text: content = .text(body ?? "")
                     case .card:
                         let extras = (r["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredCardData.self, from: $0) }
@@ -283,6 +312,15 @@ extension MessagesEngine {
                         grouped.append(.init(emoji: reaction.emoji, count: 1, includesMe: reaction.account == me, senders: [reaction.account]))
                     }
                 }
+                if case .notice = content {
+                    items.append(MessageItem(
+                        id: client.uuidString, conversationID: conversationID,
+                        sender: .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: isMe), sentAt: Self.date(Int64(sentAt)),
+                        content: content
+                    ))
+                    sortKeys.append(r["sort_key"])
+                    continue
+                }
                 let editCount = Int(r["edit_count"] as Int64)
                 let held = (r["outbox_state"] as Int64?) == StoredOutboxState.waiting.rawValue
                 var reply = (r["reply_to_id"] as Int64?).flatMap { quotes[$0] }
@@ -306,9 +344,78 @@ extension MessagesEngine {
                         && now - min(now, sentAt) <= MessagesRules.editWindowMs,
                     canUnsend: isMe && state != .unsent && now - min(now, sentAt) <= MessagesRules.unsendWindowMs
                 ))
+                sortKeys.append(r["sort_key"])
+            }
+            // The notices take their place among the messages by `seq`.
+            if !notices.isEmpty {
+                var merged = [MessageItem]()
+                merged.reserveCapacity(items.count + notices.count)
+                var n = 0
+                for (i, item) in items.enumerated() {
+                    while n < notices.count, notices[n].sortKey < sortKeys[i] {
+                        merged.append(notices[n].item)
+                        n += 1
+                    }
+                    merged.append(item)
+                }
+                merged += notices[n...].map(\.item)
+                items = merged
             }
             return (items, hasEarlier, latest)
         }
         return page ?? ([], false, 0)
+    }
+
+    /// The notice rows of a group's membership changes with `seq` at or above `from`, oldest
+    /// first: who made it, who joined, who left or was removed. Changes before the last one that
+    /// brought this account in are not shown (they were before its time).
+    nonisolated static func membershipNotices(
+        conversationRow: Int64, conversationID: String, own: ID16, from: Int64, in db: Database
+    ) throws -> [(sortKey: Int64, item: MessageItem)] {
+        let rows = try Row.fetchAll(
+            db,
+            sql: "SELECT seq, commit_hash, change FROM membership_change WHERE conversation_id = ? AND received = 1 AND seq > 0 ORDER BY seq",
+            arguments: [conversationRow]
+        )
+        var commits = [(seq: Int64, id: ID16, commit: Commit)]()
+        for r in rows {
+            guard let (c, sig) = SignedBlob.decode(r["change"] as Data), let signed = try? SignedCommit(c: c, sig: sig),
+                  let id = ID16((r["commit_hash"] as Data).prefix(16))
+            else { continue }
+            commits.append((r["seq"], id, signed.commit))
+        }
+        // This account's arrival: the group's creation with it in, or the last add of it.
+        let joined = commits.last { $0.commit.op == .create || ($0.commit.op == .add && $0.commit.targets.contains(own)) }?.seq ?? 0
+        let shown = commits.filter { $0.seq >= max(from, joined) && [.create, .add, .remove, .leave].contains($0.commit.op) }
+        guard !shown.isEmpty else { return [] }
+        var accounts = Set<String>()
+        for c in shown {
+            accounts.insert(c.commit.actorAccount.uuidString)
+            for t in c.commit.targets { accounts.insert(t.uuidString) }
+        }
+        var people = [String: (handle: String?, name: String?)]()
+        let marks = accounts.map { _ in "?" }.joined(separator: ",")
+        for r in try Row.fetchAll(
+            db, sql: "SELECT account_id, handle, display_name FROM contact WHERE account_id IN (\(marks))", arguments: StatementArguments(Array(accounts))
+        ) {
+            people[r["account_id"]] = (r["handle"], r["display_name"])
+        }
+        func sender(_ account: ID16) -> MessageItem.Sender {
+            let p = people[account.uuidString]
+            return .init(accountID: account.uuidString, handle: p?.handle, name: p?.name, isMe: account == own)
+        }
+        return shown.map { c in
+            let notice: MessageItem.Notice = switch c.commit.op {
+            case .create: .created
+            case .add: .added(c.commit.targets.map(sender))
+            case .remove: .removed(c.commit.targets.map(sender))
+            default: .left
+            }
+            let item = MessageItem(
+                id: c.id.uuidString, conversationID: conversationID, sender: sender(c.commit.actorAccount),
+                sentAt: date(Int64(c.commit.issuedAt)), content: .notice(notice)
+            )
+            return (c.seq, item)
+        }
     }
 }

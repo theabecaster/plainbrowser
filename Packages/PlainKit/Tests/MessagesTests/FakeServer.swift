@@ -63,6 +63,10 @@ actor FakeServer: MessagesTransport {
     private(set) var ciphertexts: [Data] = []
     var nowMs: @Sendable () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1000) }
 
+    /// What `GET /v1/unread` answers, by account name (api §7); unscripted: 404.
+    var unreadSummaries: [String: [String: Any]] = [:]
+    func setUnread(_ account: String, _ summary: [String: Any]) { unreadSummaries[account] = summary }
+
     func fail(_ path: String, times: Int) { failures[path] = times }
     func loseAnswer(_ path: String, times: Int) { lostAnswers[path] = times }
     func refuse(_ path: String, times: Int, status: Int, code: String) { refusals[path] = (times, status, code) }
@@ -442,6 +446,10 @@ actor FakeServer: MessagesTransport {
             guard let a = accounts.values.first(where: { $0.handle == parts[2] }) else { return error(404, "not_found") }
             return (200, ["account_id": a.id.uuidString, "handle": parts[2]])
         case ("GET", "blocks"): return (200, ["accounts": []])
+        case ("GET", "unread"):
+            // Unscripted, the fake keeps no counts: it says nothing rather than "nothing unread".
+            guard let summary = unreadSummaries[session.name] else { return error(404, "not_found") }
+            return (200, summary)
         case ("GET", "queue"):
             guard let device = session.device else { return error(403, "device_required") }
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []

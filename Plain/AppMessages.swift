@@ -26,7 +26,7 @@ extension AppServices {
         // A sign-in in this process counts for the update intro at once.
         MessagesUpdateEligibility.probe = .live(service: { service })
         MessagesPushWiring.install(service: service) { [weak self] conversation in
-            self?.frontBrowser?.openMessages(conversationID: conversation)
+            self?.openFromNotification(conversation, service: service)
         }
         PassportNotifications.onAuthorized = { MessagesPush.registerIfAuthorized() }
         // Signed in or up from the chip's Passport: the update intro never comes, and Messages
@@ -85,6 +85,33 @@ extension AppServices {
             sendInMessages: { [weak browser] card, over in browser?.sendInMessages(card: card, from: over) }
         )
         browser.startMessagesIfNeeded()
+    }
+
+    /// A notification's tap. On a cold launch the tap comes before the window and the account
+    /// are ready: the open waits for both (and for the conversation, when the push brought one
+    /// this device has not stored yet), then closes any sheet and shows the chat. A wait that
+    /// runs out opens Messages where it can, never nothing.
+    private func openFromNotification(_ conversation: String, service: MessagesService) {
+        notificationOpen?.cancel()
+        notificationOpen = Task { @MainActor [weak self] in
+            let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
+            @MainActor func waiting() -> Bool {
+                guard let browser = self?.frontBrowser, browser.canOpenMessages else { return true }
+                switch service.account {
+                case .loading, .settingUp: return true
+                case .ready: return !service.conversations.contains { $0.id == conversation } && !service.requests.contains { $0.id == conversation }
+                default: return false
+                }
+            }
+            while waiting(), ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(100))
+                if Task.isCancelled { return }
+            }
+            guard let browser = self?.frontBrowser else { return }
+            // Not signed in (or the session ended): Messages' chip takes the person to the Passport.
+            let known = service.account.isReady && service.conversations.contains { $0.id == conversation }
+            browser.openMessagesFromNotification(conversationID: known ? conversation : nil)
+        }
     }
 
     /// The window the user is in: where a notification's conversation and a finished sign-in show.

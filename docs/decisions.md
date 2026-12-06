@@ -9274,3 +9274,28 @@ it doesn't break apart and make conversations incoherent."
 - **Deferred:** keeping card pictures past the server's 30 days for history (a per-account keep
   budget, design §5); the group-name and verified-mark paths have no fake-server test (the fake
   server is DM-only and has no scanner).
+
+## Forms with the keyboard up, and the Return key (2026-12-05, fix-keyboard-layouts lane)
+
+- **Chosen:** one rule for every Messages and sign-in form (docs/ui-reference.md, "Forms with the
+  keyboard up"): the open field and its line stay above the keyboard; where the whole form fits
+  over the keyboard it all stays in view (the intro's Not Now with it); what gives way first is
+  decoration, then the heading. On a phone the intro's dawn window closes to a band while a
+  Messages field is open (`IntroLayout.windowHeight(typing:)`), and the heading steps aside where
+  it can't fit with the form (the sheet and the intro), instead of being cut in half at the scroll
+  view's edge. List notes (both reports) scroll themselves clear (`revealsAboveKeyboard`).
+- **Why:** the owner saw the fields "collapse weird" on the Duo's outer screen, where the keyboard
+  takes most of the height; captures with the keyboard up (`KeyboardCaptureTests`, every matrix
+  row) found Not Now under the keys on the intro, "Your Profile" cut under the dawn window, the
+  sheet's heading cut under its header, and both reports' notes under the keyboard. One shared
+  rule from the scroll view's own room, never a per-device size.
+- **Why not hide Not Now or move it to the top row:** the top row holds Skip (the whole intro);
+  two ways out side by side read as the same thing. Not Now stays the form's last control, kept in
+  view when the form fits and a scroll away when it doesn't (AX sizes, phones on their side).
+- **Return key (owner):** Next moves on, the last field's Return performs the action, and when the
+  action can't run the keyboard stays and the line says why. The username's Return during its
+  availability check continues once it is free (`PassportFlow.submitHandle`). A hardware Return
+  sends in both composers, Shift-Return makes a new line; the on-screen Return makes a new line,
+  as in Messages. Marked text (Japanese input) keeps Return to confirm it in the chat composer.
+- **Matrix:** two rows added, `17-ax3` and `duo-outer-ax3`, for an accessibility text size with
+  the keyboard up on the standard phone and the outer screen.

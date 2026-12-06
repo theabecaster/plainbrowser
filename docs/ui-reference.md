@@ -97,11 +97,14 @@ Every text field lays out on every screen Plain supports with the keyboard up
 
 - **The open field and its one line stay above the keyboard.** A form's scroll view scrolls them
   clear once the keyboard has risen (`PassportSignInForm`, `revealsAboveKeyboard` for List notes),
-  and again when a line, a suggestion or a button arrives under the field.
+  and again when a line, a suggestion or a button arrives under the field. A sheet or page with a
+  form ends at the keyboard's top (`KeyboardFittingSheet`, the intro's steps view), so SwiftUI
+  never counts the keyboard twice.
 - **The whole form when it fits.** Where the form fits over the keyboard it is all kept in view,
   so its last control (the intro's Not Now) never hides under the keys; where it doesn't (an
-  accessibility text size, a phone on its side), the open field, its line and the controls under
-  it come first, and the rest is a scroll away.
+  accessibility text size, a phone on its side), the open field and everything under it when they
+  fit, else the open field, its line and the controls under it, and the rest is a scroll away. A
+  control is whole or wholly under the keys, never cut by their edge.
 - **The intro gives up its picture first.** While a Messages field is open on a phone the dawn
   window closes to a band and the conversation steps aside; they come back with the keyboard down.
 - **Composers ride the keyboard** (`keyboardLayoutGuide`); their counter and context rows stay in

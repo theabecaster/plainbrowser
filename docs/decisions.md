@@ -10033,3 +10033,39 @@ over `messages` landed on the nearby-add merge, and the key alone causes it. The
 People Nearby is wired only when the key is present, so the row stays hidden and nothing calls
 CoreBluetooth without its usage string. The code, server routes and tests stay. Next step is the
 owner's call: move the transport to one with no prohibited string, or leave People Nearby out.
+
+## Messages UI polish from the final iOS batch (2026-12-06, ui-polish lane)
+
+- **The keyboard was counted twice in the sign-in.** A scroll trace on the iPhone 17 (17 and
+  17-dark alike) showed the Passport sheet's scroll view shortened for the number pad (716 to 448
+  pt) and also inset by the pad's whole height (302 pt). The form read 84 pt of room, judged that
+  it did not fit, and SwiftUI's own scroll to the focused field put the code at the top of that
+  phantom strip, so Continue with Apple went under the header. Timing decided whether that scroll
+  landed, which is why it showed in dark on one run and light on another. The intro's Messages
+  step had the same double count on the iPhone SE (104 pt read, about 350 real), which left Not
+  Now half over the keys. Fix: the Passport sheet is a `KeyboardFittingSheet` (its content ends at
+  the keyboard's top, and SwiftUI makes no room of its own), and the intro's steps view ends at the
+  keyboard's top the same way (`keyboardLayoutGuide`, `safeAreaRegions = .container`). No other
+  intro step has a field; a floating keyboard moves nothing.
+- **Not Now is whole or under the keys.** Where the whole form doesn't fit over the keyboard but
+  the open field and everything under it do, the form keeps all of that in view
+  (`PassportFormFit.tailFits`), Not Now included. Otherwise the field, its line and its controls
+  come first, and Not Now sits wholly under the keys.
+- **The address on the code step wraps.** It is no longer a text field in that step: it is the
+  address as text, a tap on it or Change goes back to the email, and at the accessibility sizes
+  Change moves under it, so the whole address reads ("ana@exa…" at AX3).
+- **Info opens tall in a short window.** Below 800 pt of window height (the iPhone SE, the Duo's
+  two screens) Info opens at full height; half held only the avatar
+  (`FixedChoices.messagesInfoTallBelowHeight`).
+- **New Group's Return creates.** With two or more people picked, Return on the name is Create;
+  with fewer it closes the keyboard (owner's Return rule).
+- **A row's swipe in the side pane is the row's.** On the Duo's inner screen a swipe toward the
+  edge on a Messages row closed the whole pane instead of showing Pin and Read. The pane's swipe
+  now ignores touches on a list's row. This was the "list goes missing" in capture 1 on duo-inner:
+  an app bug, not a test fault.
+- **Tests:** `KeyboardLayoutTests` (the sheet's top and field, the intro's Not Now),
+  `KeyboardReturnTests.testNewGroupNameReturn`, `SidePaneTests.testARowsSwipeTowardTheEdgeKeepsThePane`,
+  unit tests `returnOnTheGroupNameCreatesWithTwoPeople`, `infoOpensTallInAShortWindow` and
+  `SidePaneSwipeTests`. The captures' message menu press is shared (`openOwnMessageMenu`): on a
+  plain own message, clear of Jump to Latest, which had caught the press on the iPhone SE.
+  `testComposerReturn` finds Ana as a tile or a row (rows at the accessibility sizes).

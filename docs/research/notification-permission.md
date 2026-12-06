@@ -1,0 +1,20 @@
+# When Messages asks for notifications (2026-12-06)
+
+Owner (2026-12-06): "the notifications permission is kind of hidden." Messages asked only from the Passport's row and once, with no warning, after the first send.
+
+## What the sources say
+
+1. **Ask in context, not at launch.** "Sending the request in context provides a better experience than automatically requesting authorization on first launch." The first request prompts; "subsequent authorization requests don't prompt" ([Apple, Asking permission to use notifications](https://developer.apple.com/documentation/usernotifications/asking-permission-to-use-notifications)). HIG: "wait to request permission until people actually use an app feature that requires access" ([HIG Privacy](https://developer.apple.com/design/human-interface-guidelines/privacy)).
+2. **A screen before the system alert is allowed** "if it's essential to provide additional details". For camera, microphone, location, contacts, calendar and tracking, the HIG asks for one button that clearly opens the alert, no "Allow" title, and no way out. Notifications are not on that list ([HIG Privacy](https://developer.apple.com/design/human-interface-guidelines/privacy)).
+3. **Push can't be required.** "Push Notifications must not be required for the app to function" (4.5.4). Apps may not "manipulate, trick, or force people to consent" (5.1.1(iv)) ([App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)). So a way past the card (Not Now) is right for notifications.
+4. **Provisional** (`.provisional`, iOS 12+) grants with no prompt. It delivers quietly to Notification Center only, with no banner, sound or Lock Screen alert. Keep and Turn Off sit on each notification (Apple, same page as 1). **Not used:** a friend's message that never alerts is a missed message.
+5. **Messaging apps (unverified; no primary source was found).** WhatsApp, Telegram and Signal ask during onboarding, right after the account is verified. Signal shows a permissions screen first. iMessage is built in and never asks. The owner's own first run of each would confirm this.
+6. **Opt-in data.** Social and Messaging is 63.6% on iOS ([Pushwoosh 2025](https://www.pushwoosh.com/blog/increase-push-notifications-opt-in/)). The iOS median across all apps is 48.9% ([Airship 2026](https://www.airship.com/mobile-app-push-notification-benchmarks-for-2026/)). OneSignal reports 40-45% for a bare up-front prompt ([OneSignal](https://onesignal.com/blog/how-to-create-more-compelling-opt-in-messages-for-ios-push/)). The "2-3x from priming" figures are vendor claims we could not open; treat the lift as likely but unmeasured.
+7. **After a no**, iOS never asks again. The only way back is Settings: `UIApplication.openNotificationSettingsURLString` opens Plain's notification page (iOS 16+, [Apple](https://developer.apple.com/documentation/uikit/uiapplication/opennotificationsettingsurlstring)). Repeated asks push people to turn off everything ([HIG Notifications](https://developer.apple.com/design/human-interface-guidelines/notifications)).
+
+## What Plain does
+
+- **The card.** It comes once per device, right after the sign-up's print or after a sign-in, while iOS has never asked: the moment Messages becomes real. It is in the same one-page flow, on the Passport sheet and on the intro's Messages step (first run and the update intro). It shows a friend's message as the notification will look, one line ("Know when friends message you."), **Turn On** (iOS's question follows) and **Not Now**. Never before sign-in, never on another intro step.
+- **The second chance.** One quiet line over the composer after a message the person sent has left: "Know when Ana replies." with Turn On and ×. It shows once per device, only while iOS has never asked, and never as an alert.
+- **After a no:** the Passport's Notifications row says "Off" and opens Plain's notification settings. Nothing else asks.
+- **Turn On, not Continue:** the HIG's one-button pre-alert rule names other permissions, and the owner asked for Turn On and Not Now. iOS's own alert follows at once and is where the choice is made.

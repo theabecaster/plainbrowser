@@ -35,6 +35,9 @@ extension Signposts {
     public static let passportRequest: StaticString = "passport.request"
     /// Event: a Plain link arrived (message: add or join).
     public static let passportLink: StaticString = "passport.link"
+    /// Event: the notifications ask (message: turnOn or notNow on the card after sign-up; line,
+    /// lineTurnOn or lineClose for the conversation's second chance).
+    public static let passportNotifications: StaticString = "passport.notifications"
     /// Interval: Scan a Code tapped, until the first camera frame shows.
     public static let scannerOpen: StaticString = "scanner.open"
     /// Interval: a code decoded, until the found card's first frame.

@@ -274,7 +274,7 @@ context, with Settings (`permissions-states.md:57-66`; `SystemAccess.swift:86`;
 
 | Permission | Trigger | Pre-prompt | Denied | Recovery |
 |---|---|---|---|---|
-| Notifications | Once, after a send, while that conversation is on screen and the app is active. Never from the page composer or the extension | None | Nothing on screen. Passport shows a "Notifications" row valued "Off in Settings" (denied) or "Delivered Quietly" (allowed, alerts off) | The row opens Plain's page in Settings |
+| Notifications | Superseded 2026-12-06 (`notification-permission.md`): a Turn On card once per device right after sign-up or sign-in, then one quiet line in a conversation after a send as the second chance. iOS's question only on a Turn On | The Turn On card | Nothing on screen. Passport shows a "Notifications" row valued "Off" (denied) or "Delivered Quietly" (allowed, alerts off) | The row opens Plain's notification page in Settings |
 | Provisional | Not used | — | — | — |
 | Communication notifications | `INSendMessageIntent` donations (avatars, Focus for allowed people) | None | — | — |
 | Camera | A tap on Scan a Code | None | "Camera is off for Plain" toast with Settings | Existing notice |

@@ -649,7 +649,7 @@ Rules: `docs/messages-moderation.md` §4.3, §5, §7.4; placement §5 and §8. C
 | Report over the limit | Send disabled, the footer says "You can send more reports tomorrow. You can still block.", and the switch becomes a Block button | Retry |
 | Report with nothing to send (a person with no reportable message) | "No messages to report." with Block | Send |
 | Block @ana (menus) | Confirmed: "Block @ana?" / "Their messages and invites stop. They aren't told." Then `success` once the server answers. Unblock (when blocked) acts at once | A toast; telling the blocked person |
-| Passport → privacy rows | Notifications (only once iOS has asked; "On", "Delivered Quietly" or "Off in Settings"; opens Plain's notification settings), Read Receipts (switch), Blocked ("None" or the count) | A "who can add me" choice (`FixedChoices.messagesRequestsFromAnyone`) |
+| Passport → privacy rows | Notifications ("Not set up" with Turn On while iOS has never asked; "On", "Delivered Quietly" or "Off" after; opens Plain's notification settings), Read Receipts (switch), Blocked ("None" or the count) | A "who can add me" choice (`FixedChoices.messagesRequestsFromAnyone`) |
 | Blocked list | People A to Z with Unblock (button and swipe). The row leaves at once; a refusal brings it back with "Couldn't unblock." Empty: "No one is blocked." | A confirmation for Unblock |
 | Ban notice | In place of all of Messages while `bannedRule` is set: "Your account was ended for breaking rule n.", the rule's title, "Questions and appeals: plainbrowser.com/support", Sign Out, Delete Account | Anything else of Messages |
 
@@ -905,7 +905,8 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
 | Handle's Continue | The server said the handle is available | Disabled |
 | Scan a Code (row, tile) | The device has a back camera | Left out |
 | Requests row | At least one incoming request | Left out |
-| Notifications row | Notifications are off or delivered quietly | Left out |
+| Notifications row | Notifications are off ("Off", opens Plain's notification settings), delivered quietly, or never asked ("Not set up", asks) | Left out |
+| Turn On card (Notifications) | Right after a sign-up's print or a sign-in, on the sheet or the intro's Messages step, while iOS has never asked and the card was never answered on this device (`PassportNotificationsRules.offersStep`) | Not shown; the flow goes straight on |
 | Invite a Friend | The account may mint, or holds an unshared code | Disabled, with the reason and date in the footer |
 | "@ana scanned your code." row | A scan matched a code that is on screen now | Not shown; the request is an ordinary one |
 | Found card's button | The check gave an action (Add, Message, Accept, Unblock) | A line in its place; Try Again for a failure that can pass (at most 3) |
@@ -946,7 +947,8 @@ Rules: `docs/research/messages-notifications.md` (rows, sound, wording) and
 
 | What | When | Why |
 |---|---|---|
-| The permission prompt | The Passport's, once, after the first send (its own rule). Nothing here prompts; a grant made later in the Settings app is picked up the next time Plain becomes active | Asked where it means something; a No is changed in Settings, not nagged. |
+| The permission prompt | Only on a Turn On: the card after sign-up or sign-in, the conversation's line, or the Passport's row (docs/research/notification-permission.md). A grant made later in the Settings app is picked up the next time Plain becomes active | Asked where it means something; a No is changed in Settings, not nagged. |
+| The conversation's line ("Know when Ana replies.", Turn On, ×) | Once per device, over the composer, after a message the person sent has left, while iOS has never asked (`offersLine`) | The second chance after Not Now, in place; never an alert. |
 | A notification | Only while Plain is not active. Active: no banner, row or sound, for every push | The conversation or the Messages caption shows it. |
 | Rows per conversation | At most two: messages, and mentions and replies to you. Each is replaced in place and grouped under the conversation | One row says the latest; a burst is not a pile. |
 | Title, text, avatar | The sender's name and picture (a group: its name, "Ana: …"), the message; "4 new", "2 mentions", "Ana and 3 more · 9 new" below when more wait | Who and what, as the conversation would show. |

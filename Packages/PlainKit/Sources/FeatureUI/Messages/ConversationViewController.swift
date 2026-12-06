@@ -260,6 +260,18 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         measure(messages, width: columnWidth)
     }
 
+    /// The notifications' second chance (`PassportNotificationsAsk.takeLine`): one line over the
+    /// composer, named for the other person in a one-to-one conversation.
+    /// The conversation is on screen (in the navigation, and Messages itself shows).
+    var isShowing: Bool { isVisible }
+
+    func showNotificationsLine(onTurnOn: @escaping () -> Void, onClose: @escaping () -> Void) {
+        guard isViewLoaded, let summary else { return }
+        // The first name, as people say it: "Know when Ana replies."
+        let first = summary.title.split(separator: " ").first.map(String.init) ?? summary.title
+        composer.showNotificationsLine(name: summary.isGroup ? nil : first, onTurnOn: onTurnOn, onClose: onClose)
+    }
+
     /// Measures the history and shows it. The first time, the newest window is measured here and
     /// now so the conversation opens on its bubbles; everything else is measured off the main
     /// thread and swapped in when ready.

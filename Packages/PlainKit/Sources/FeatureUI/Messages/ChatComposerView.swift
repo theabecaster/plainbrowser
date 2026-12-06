@@ -30,6 +30,8 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     private let stack = UIStackView()
     private let contextRow = ComposerContextRow()
     private let cardRow = ComposerCardRow()
+    /// The notifications' second chance, over everything else (`showNotificationsLine`).
+    private let notificationsLine = ComposerNotificationsLine()
     private let hairline = UIView()
     private var textHeight: NSLayoutConstraint!
 
@@ -105,6 +107,8 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         contextRow.onClose = { [weak self] in self?.onCancelContext() }
         cardRow.onClose = { [weak self] in self?.dropCard() }
         for view in [contextRow, cardRow, field] { stack.addArrangedSubview(view) }
+        notificationsLine.isHidden = true
+        stack.insertArrangedSubview(notificationsLine, at: 0)
         for view in [textView, placeholder, sendButton, countdown] {
             view.translatesAutoresizingMaskIntoConstraints = false
             field.addSubview(view)
@@ -319,6 +323,36 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             self.superview?.layoutIfNeeded()
         }
         refresh(animated: false)
+    }
+
+    // MARK: Notifications
+
+    /// The notifications' second chance: one line over the field until Turn On or × (each
+    /// hides it). `name` is the other person's in a one-to-one conversation, nil in a group.
+    func showNotificationsLine(name: String?, onTurnOn: @escaping () -> Void, onClose: @escaping () -> Void) {
+        notificationsLine.show(name: name)
+        notificationsLine.onTurnOn = { [weak self] in
+            self?.hideNotificationsLine()
+            onTurnOn()
+        }
+        notificationsLine.onClose = { [weak self] in
+            self?.hideNotificationsLine()
+            onClose()
+        }
+        setNotificationsLine(shown: true)
+    }
+
+    func hideNotificationsLine() {
+        setNotificationsLine(shown: false)
+    }
+
+    private func setNotificationsLine(shown: Bool) {
+        guard notificationsLine.isHidden == shown else { return }
+        Motion.animate(Motion.reflow, crossfading: self) {
+            self.notificationsLine.isHidden = !shown
+            self.superview?.layoutIfNeeded()
+        }
+        if shown { UIAccessibility.post(notification: .layoutChanged, argument: notificationsLine) }
     }
 
     // MARK: The link's card

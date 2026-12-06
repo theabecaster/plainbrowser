@@ -74,7 +74,7 @@ extension MessagesPrivacyModel {
         case .on: String(localized: "On")
         case .notAsked: String(localized: "Not set up")
         case .quiet: String(localized: "Delivered Quietly")
-        case .off: String(localized: "Off in Settings")
+        case .off: String(localized: "Off")
         }
     }
 }

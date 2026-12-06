@@ -362,8 +362,13 @@ struct IntroStepPicture: View {
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .entrance(2)
         case .messages:
-            MessagesConversation()
-                .entrance(3)
+            if model.messagesFlow?.stage == .notifications {
+                // The Turn On card: what a friend's message will look like.
+                NotificationPreviewBanner()
+            } else {
+                MessagesConversation()
+                    .entrance(3)
+            }
         case .defaultBrowser:
             // Shown, not told: a link from another app opening in Plain, already blocked.
             LinkHandoffDemo()

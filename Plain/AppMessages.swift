@@ -29,6 +29,9 @@ extension AppServices {
             self?.openFromNotification(conversation, service: service)
         }
         PassportNotifications.onAuthorized = { MessagesPush.registerIfAuthorized() }
+        // iOS's notification answer, read now and on each return to Plain: the Turn On card after
+        // a sign-up and the conversation's line decide from it.
+        PassportNotificationsAsk.shared.start()
         // Signed in or up from the chip's Passport: the update intro never comes, and Messages
         // is where the person lands.
         PassportHost.shared.onSignedIn = { [weak self] in

@@ -76,6 +76,9 @@ public final class PassportFlow {
         case name
         /// Once, after sign-up.
         case print
+        /// Once per device, after a sign-up's print or a sign-in, while iOS has never asked:
+        /// Plain's Turn On card for notifications (`PassportNotificationsAsk`).
+        case notifications
         /// Signed in: the Passport.
         case home
         /// The server refuses this build, or the account is banned: one line, no controls.
@@ -144,6 +147,11 @@ public final class PassportFlow {
     @ObservationIgnored private let isOnline: @Sendable () -> Bool
     /// The account whose print is showing; nil when none is.
     @ObservationIgnored private var printingAccount: String?
+    /// The Turn On card's account and what its answer leads to; nil when the card is not showing.
+    @ObservationIgnored private var askingNotifications: (account: String, then: NotificationsNext)?
+    @ObservationIgnored private let notifications: any PassportNotificationsAsking
+    /// Turn On was tapped and iOS's question is up: the card's buttons wait.
+    public private(set) var isAskingNotifications = false
     /// The Passport closed: a sign-in still waiting on the network must not raise a system sheet.
     @ObservationIgnored private var isClosed = false
     @ObservationIgnored private var handleCheck: Task<Void, Never>?
@@ -175,24 +183,28 @@ public final class PassportFlow {
 
     public init(
         service: any PassportService, authorizer: any PassportAuthorizing, environment: PassportEnvironment = .current(),
-        music: (any PassportMusic)? = nil, isOnline: (@Sendable () -> Bool)? = nil
+        music: (any PassportMusic)? = nil, isOnline: (@Sendable () -> Bool)? = nil,
+        notifications: (any PassportNotificationsAsking)? = nil
     ) {
         self.service = service
         self.authorizer = authorizer
         self.environment = environment
         self.music = music
         self.isOnline = isOnline ?? { PassportReachability.shared.isOnline }
+        self.notifications = notifications ?? PassportNotificationsAsk.shared
         defaults = TestIsolation.defaults
         sessionWait = .seconds(FixedChoices.passportSessionWait)
         sync()
         follow()
+        prepareNotifications()
     }
 
     /// Tests: the kept name in their own defaults, and a shorter wait for the account event.
     init(
         service: any PassportService, authorizer: any PassportAuthorizing, environment: PassportEnvironment,
         music: (any PassportMusic)? = nil, isOnline: @escaping @Sendable () -> Bool, defaults: UserDefaults,
-        sessionWait: Duration = .seconds(FixedChoices.passportSessionWait)
+        sessionWait: Duration = .seconds(FixedChoices.passportSessionWait),
+        notifications: any PassportNotificationsAsking = PassportNotificationsNever()
     ) {
         self.service = service
         self.authorizer = authorizer
@@ -201,8 +213,10 @@ public final class PassportFlow {
         self.isOnline = isOnline
         self.defaults = defaults
         self.sessionWait = sessionWait
+        self.notifications = notifications
         sync()
         follow()
+        prepareNotifications()
     }
 
     // MARK: Stage
@@ -241,6 +255,8 @@ public final class PassportFlow {
         case .settingUp(let account), .ready(let account):
             if printingAccount == account.id {
                 next = .print
+            } else if askingNotifications?.account == account.id {
+                next = .notifications
             } else if service.account.isReady, service.profile.needsName {
                 next = .name
             } else if !service.account.isReady, account.handle != nil, awaitingSignIn, busy != nil,
@@ -256,7 +272,10 @@ public final class PassportFlow {
         case .banned: next = .stopped(PassportFailure.banned.line ?? "")
         }
         // A print belongs to the account it was made for: a session that ends takes it along.
-        if service.account.account == nil { printingAccount = nil }
+        if service.account.account == nil {
+            printingAccount = nil
+            askingNotifications = nil
+        }
         // Signed in, however late the event: the email part is done (signed out later, the
         // start shows, not an old code).
         if service.account.account != nil, emailOpen { closeEmailState() }
@@ -280,8 +299,13 @@ public final class PassportFlow {
             // Ready first: until then the profile may still turn out to need the name.
             guard service.account.isReady else { return }
             awaitingSignIn = false
-            if !isClosed { onSignedIn?() }
-        case .handle, .print, .stopped:
+            guard !isClosed else { return }
+            // A sign-in makes Messages real on this device too: the Turn On card first, once.
+            offerNotifications(then: .signedIn) { [weak self] in
+                guard let self, !self.isClosed, self.service.account.account != nil else { return }
+                self.onSignedIn?()
+            }
+        case .handle, .print, .notifications, .stopped:
             awaitingSignIn = false
         case .home, .name, .loading, .offer, .email:
             // Not here yet (an event past the wait): it finishes when it lands.
@@ -312,7 +336,7 @@ public final class PassportFlow {
         case .loading, .offer: .start
         case .email: emailStep == .address ? .email : .code
         case .handle, .name: .profile
-        case .print, .home, .stopped: .other
+        case .print, .notifications, .home, .stopped: .other
         }
     }
 
@@ -371,6 +395,8 @@ public final class PassportFlow {
             if musicStage == nil || musicStage == .handle { music.offer() }
         case .handle, .name: music.handle()
         case .print: music.print()
+        // The print's ending already rang out; the card plays nothing of its own.
+        case .notifications: return
         case .home:
             // An existing account, or the print's Done (which resolved it already).
             if musicStage != .print, musicStage != nil { music.fade() }
@@ -395,6 +421,12 @@ public final class PassportFlow {
             }
         }
         handleCheck?.cancel()
+        // Closed on the Turn On card: no answer is counted, and nothing more is asked here.
+        // The conversation's line is the second chance.
+        if stage == .notifications {
+            askingNotifications = nil
+            sync()
+        }
         // "Your account was deleted" was read: the next Passport is the plain offer.
         if service.sessionEnd == .accountDeleted { service.clearSessionEnd() }
         if let musicStage, musicStage != .home { music?.fade() }
@@ -867,7 +899,70 @@ public final class PassportFlow {
         printingAccount = nil
         music?.resolve()
         musicStage = .home
+        // Messages is real now: the Turn On card first, once, while iOS has never asked.
+        offerNotifications(then: .signedUp) { [weak self] in
+            self?.sync()
+            self?.onSignedUp?()
+        }
+    }
+
+    // MARK: Notifications
+
+    /// What the Turn On card's answer leads to: the host's sign-up or sign-in ending.
+    enum NotificationsNext { case signedUp, signedIn }
+
+    /// iOS's answer, read as the flow opens, so the card's decision after the sign-in is fresh.
+    private func prepareNotifications() {
+        let notifications = notifications
+        Task { await notifications.refresh() }
+    }
+
+    /// Shows the Turn On card when the rules allow it, else runs `otherwise`. iOS's answer not
+    /// read yet (the read started as the flow opened is still out): read first, then decide.
+    private func offerNotifications(then next: NotificationsNext, otherwise: @escaping () -> Void) {
+        guard notifications.hasStatus else {
+            let notifications = notifications
+            Task { [weak self] in
+                await notifications.refresh()
+                guard let self else { return }
+                if !self.showNotificationsCard(then: next) { otherwise() }
+            }
+            return
+        }
+        if !showNotificationsCard(then: next) { otherwise() }
+    }
+
+    /// The card, when the rules allow it: true when it shows.
+    private func showNotificationsCard(then next: NotificationsNext) -> Bool {
+        guard !isClosed, notifications.offersStep, let account = service.account.account?.id else { return false }
+        askingNotifications = (account, next)
         sync()
-        onSignedUp?()
+        return stage == .notifications
+    }
+
+    /// Turn On on the card: iOS's question, and whatever the answer, the flow goes on.
+    public func turnOnNotifications() async {
+        guard stage == .notifications, !isAskingNotifications else { return }
+        isAskingNotifications = true
+        await notifications.turnOn()
+        isAskingNotifications = false
+        finishNotifications()
+    }
+
+    /// Not Now on the card: an answer, never asked again on a timer.
+    public func notificationsNotNow() {
+        guard stage == .notifications, !isAskingNotifications else { return }
+        notifications.notNow()
+        finishNotifications()
+    }
+
+    private func finishNotifications() {
+        guard let asked = askingNotifications else { return }
+        askingNotifications = nil
+        sync()
+        switch asked.then {
+        case .signedUp: onSignedUp?()
+        case .signedIn: if !isClosed { onSignedIn?() }
+        }
     }
 }

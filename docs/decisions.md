@@ -9456,3 +9456,46 @@ user." Research: `docs/research/messages-key-change.md`.
   changed", and the lead's brief fixed the three lines); a quieter "Not delivered to Ana" (fix-
   delivery's line, used for every left-out send); preview text in the list row (the owner asked
   for a symbol, not words); renaming Check Code (the brief's name).
+
+## Messages: when Plain asks for notifications (2026-12-06, notif-permission lane)
+
+- **Owner (2026-12-06):** "the notifications permission is kind of hidden." Research:
+  `docs/research/notification-permission.md`.
+- **Chosen:** a Turn On card in the one-page sign-in flow, right after the sign-up's print, and
+  after a sign-in to an existing account too (a new device is where the permission is new). It
+  shows a friend's message as the notification will look, "Know when friends message you.",
+  **Turn On** (then iOS's question) and **Not Now**. Same card on the Passport sheet and on the
+  intro's Messages step, so onboarding and the update intro follow one rule. Never before sign-in,
+  never on another intro step. The sheet closed on the card counts as no answer.
+- **The second chance:** one line over the composer, "Know when Ana replies." ("…the group
+  replies." in a group) with Turn On and ×, after a message the person sent has left. It replaces
+  the old direct iOS prompt after the first send (no warning, an alert over the conversation).
+- **After a no:** the Passport's row says "Off" (was "Off in Settings") and opens Plain's
+  notification settings (`openNotificationSettingsURLString`). Nothing asks again.
+- **Per device, not the account:** the counts (`Passport.notifications.stepAnswers`,
+  `.lineShows`, in `TestIsolation.defaults`) live on the device. The permission and iOS's one-time
+  question belong to this install: a no on the iPhone says nothing about the iPad, and an account
+  setting would keep a new device from ever being asked. They are not user data, so the account
+  rule does not apply; they survive sign-out, so a second sign-up on the same phone is not asked
+  again.
+- **State:** iOS's answer is read when the app makes Messages (launch, or the intro's step), each
+  time Plain becomes active, as a sign-in flow opens, and after every Turn On
+  (`PassportNotificationsAsk`). Unknown counts as "don't ask".
+- **Provisional: not used** (`FixedChoices.notificationsProvisional`): quiet delivery hides a
+  friend's message.
+- **Turn On, not Continue:** the HIG's single-button pre-alert rule names camera, microphone,
+  location, contacts, calendar and tracking, not notifications. Push can't be required (4.5.4), so
+  a way past the card is right. iOS's alert follows at once and is where the choice is made.
+- **Registration:** a grant runs the existing path (`PassportNotifications.onAuthorized`, which is
+  `MessagesPush.registerIfAuthorized`).
+- **Signpost:** `passport.notifications` (turnOn, notNow, line, lineTurnOn, lineClose).
+- **Codex code round, taken (3 minor, none blocking):** iOS's answer still unread when the print
+  ends or a sign-in lands is read first, then the card decides; the conversation's line shows only
+  while that conversation is on screen; the line goes when iOS answers elsewhere (the Passport's
+  row, Settings).
+- **Codex design round, taken:** no Done beside Not Now on the sheet's card (a swipe down still
+  closes it, counting nothing). **Not taken:** an "Example" label on the preview banner (the
+  intro's conversation picture uses the same made-up Ana with no label, and the heading frames
+  it); tighter spacing (the buttons stay low in one hand's reach, as on every sign-in part); a
+  "Change in Settings" line under the Off row (the brief fixes the row as "Off", and its sheet
+  says Open Settings).

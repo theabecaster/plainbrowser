@@ -81,18 +81,20 @@ enum PassportCamera {
 }
 
 /// Notifications, as the Passport shows them and as Messages asks for them
-/// (docs/research/messages-placement.md §8): asked once, after a send, while that conversation
-/// is on screen; never a pre-prompt, nothing after a no. Later the Passport has one row.
+/// (docs/research/notification-permission.md): Plain's Turn On card once, after a sign-up or
+/// sign-in (`PassportNotificationsAsk`), and iOS's question only on a Turn On. After a no, the
+/// Passport has one row, "Off", that opens Plain's notification settings.
 public enum PassportNotifications {
-    public enum State: Equatable, Sendable {
+    public nonisolated enum State: Equatable, Sendable {
         case notAsked, on
         /// Allowed with alerts off: "Delivered Quietly".
         case quiet
-        /// "Off in Settings".
+        /// "Off": iOS was asked and the answer was no (or it was turned off in Settings).
         case off
     }
 
     public static func state() async -> State {
+        if let debugState { return debugState }
         guard !TestIsolation.isActive else { return .on }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         switch settings.authorizationStatus {
@@ -106,7 +108,7 @@ public enum PassportNotifications {
     /// (review M30): "Not set up", and the row asks.
     public static func rowValue(_ state: State) -> String? {
         switch state {
-        case .off: "Off in Settings"
+        case .off: "Off"
         case .quiet: "Delivered Quietly"
         case .notAsked: "Not set up"
         case .on: nil
@@ -117,29 +119,31 @@ public enum PassportNotifications {
     /// `MessagesPush.registerIfAuthorized`). Until it is set, the system's own registration runs.
     @MainActor public static var onAuthorized: (@MainActor () -> Void)?
 
-    /// The one ask: call after a message was sent, while its conversation is on screen and the
-    /// app is active. Does nothing once iOS has an answer. Returns whether they are allowed.
-    @MainActor
-    @discardableResult
-    public static func askAfterFirstSend() async -> Bool {
-        await ask()
-    }
-
-    /// iOS's question, once: after the first send, or from the Notifications row's Turn On.
-    /// Does nothing once iOS has an answer. Returns whether they are allowed.
+    /// iOS's question, once: from a Turn On (the card after sign-up, the conversation's line, the
+    /// Notifications row). Does nothing once iOS has an answer. Returns whether they are allowed.
+    /// Full alerts, never provisional (`FixedChoices.notificationsProvisional`).
     @MainActor
     @discardableResult
     public static func ask() async -> Bool {
+        if debugState != nil { return false }
         guard !TestIsolation.isActive, UIApplication.shared.applicationState == .active else { return false }
         let center = UNUserNotificationCenter.current()
         guard await center.notificationSettings().authorizationStatus == .notDetermined else {
             return await state() != .off
         }
-        let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        var options: UNAuthorizationOptions = [.alert, .sound, .badge]
+        if FixedChoices.notificationsProvisional { options.insert(.provisional) }
+        let granted = (try? await center.requestAuthorization(options: options)) ?? false
         if granted {
             if let onAuthorized { onAuthorized() } else { UIApplication.shared.registerForRemoteNotifications() }
         }
         return granted
+    }
+
+    /// Plain's notification settings in the Settings app: the way back after a no.
+    @MainActor public static func openSettings() {
+        guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
+        UIApplication.shared.open(url)
     }
 }
 
@@ -306,6 +310,7 @@ public final class PassportCoordinator {
     func turnOnNotifications() async {
         await PassportNotifications.ask()
         await refreshNotifications()
+        await PassportNotificationsAsk.shared.refresh()
     }
 
     /// A found card or the scanner's row led to a conversation.

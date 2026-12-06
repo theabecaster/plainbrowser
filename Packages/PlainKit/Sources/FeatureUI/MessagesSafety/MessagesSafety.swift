@@ -155,7 +155,10 @@ public final class MessagesSafety {
     public func privacyModel() -> MessagesPrivacyModel {
         let model = MessagesPrivacyModel(
             engine: engine, notifications: { await MessagesPrivacyModel.systemNotifications() },
-            ask: { _ = await PassportNotifications.ask() }
+            ask: {
+                _ = await PassportNotifications.ask()
+                await PassportNotificationsAsk.shared.refresh()
+            }
         )
         model.onBanned = { [weak self] rule in self?.onBanned(rule) }
         return model

@@ -39,3 +39,15 @@ then. Read this before every Messages release; remove an entry only when its fix
   "removed" when you left (fix-delivery report).
 - **Second bubble for copies:** a message resent to someone after they accepted shows as a second
   bubble on the sender's other devices, and reactions or replies to the copy don't link back.
+
+## 4. Keyboard and Return key: left from fix-keyboard-layouts (2026-12-06)
+
+- **Hardware keyboard Return** in the chat and Site Comments composers (Return sends, Shift-Return
+  makes a new line) is unverified: the simulator never delivers a hardware key to a text view. Check
+  it on an iPad or the Duo with a keyboard in the device pass.
+- **Report note on iPhone mini:** the fix is unconfirmed there; the test's search keyboard stayed up
+  over the report.
+- **Not Now on small phones, AX3 and landscape code steps** is one scroll away, sometimes peeking
+  over the keys. Accepted by the design round.
+- **Duo inner landscape, code step with an error:** "Messages" is cut at the top of the words
+  column. The heading step-aside isn't wired into the two-column layout yet.

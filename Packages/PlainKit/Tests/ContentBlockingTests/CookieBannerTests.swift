@@ -412,7 +412,7 @@ final class CookiePage: NSObject, WKNavigationDelegate {
     /// - fresh: a new web view each time, as a new tab or a new site's process, where scripts are
     ///   parsed cold: when the page's own first script runs, in the page's clock (median of 9).
     /// A measurement with no bound (14 page loads), so it runs only with PLAIN_SLOW_TESTS=1.
-    @Test(.enabled(if: SlowTests.enabled, SlowTests.reason)) func costPerPage() async throws {
+    @Test(.enabled(if: SlowTests.enabled, "slow; runs with PLAIN_SLOW_TESTS=1")) func costPerPage() async throws {
         let banners = CookieBanners()
         await banners.prepare()
         func median(_ samples: [Duration]) -> Duration { samples.sorted()[samples.count / 2] }

@@ -15,7 +15,7 @@ import Testing
     static let readingListCount = 1_000
     static let budget = Duration.milliseconds(16)
 
-    @Test(.enabled(if: SlowTests.enabled, SlowTests.reason)) func omniboxQueryOn100kPagesMeetsBudget() async throws {
+    @Test(.enabled(if: SlowTests.enabled, "slow; runs with PLAIN_SLOW_TESTS=1")) func omniboxQueryOn100kPagesMeetsBudget() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "plain-perf-\(UUID())")
         defer { try? FileManager.default.removeItem(at: folder) }
         let database = try await AppDatabase.open(at: folder.appending(path: "Plain.sqlite"))

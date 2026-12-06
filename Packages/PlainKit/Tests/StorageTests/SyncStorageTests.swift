@@ -189,7 +189,7 @@ import Testing
 
     /// A wall-clock ratio of two async runs: a burst of host load during one side fails it, so it
     /// runs only with PLAIN_SLOW_TESTS=1.
-    @Test(.enabled(if: SlowTests.enabled, SlowTests.reason)) func trackingAddsLittleToHistoryWrites() async throws {
+    @Test(.enabled(if: SlowTests.enabled, "slow; runs with PLAIN_SLOW_TESTS=1")) func trackingAddsLittleToHistoryWrites() async throws {
         let off = try AppDatabase.inMemory()
         let on = try AppDatabase.inMemory()
         try await on.startSyncTracking()

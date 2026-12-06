@@ -1777,7 +1777,7 @@ struct DarkPagesTests {
     /// DOMContentLoaded, and the engine's work from scratch. Medians of several loads; the
     /// machine's load is printed with them. A measurement (several loads of each page), so it runs
     /// only with PLAIN_SLOW_TESTS=1.
-    @Test(.enabled(if: SlowTests.enabled, SlowTests.reason), arguments: ["/big", "/apple-big", "/big-dark"])
+    @Test(.enabled(if: SlowTests.enabled, "slow; runs with PLAIN_SLOW_TESTS=1"), arguments: ["/big", "/apple-big", "/big-dark"])
     func largePageCost(path: String) async throws {
         // `/big-dark` is the mirror: a dark-only page lightened under Light in a light app.
         let theme: PageAppearance = path == "/big-dark" ? .light : .dark

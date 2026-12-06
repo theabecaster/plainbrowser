@@ -7,7 +7,7 @@ import Foundation
 ///     PLAIN_SLOW_TESTS=1 swift test
 ///     TEST_RUNNER_PLAIN_SLOW_TESTS=1 xcodebuild test -scheme PlainKit-Package ...   (simulator)
 ///
-/// Swift Testing: `@Test(.enabled(if: SlowTests.enabled, SlowTests.reason))`.
+/// Swift Testing: `@Test(.enabled(if: SlowTests.enabled, "slow; runs with PLAIN_SLOW_TESTS=1"))`.
 /// XCTest: `try XCTSkipUnless(SlowTests.enabled, SlowTests.reason)`.
 public enum SlowTests {
     public static let enabled = ProcessInfo.processInfo.environment["PLAIN_SLOW_TESTS"] == "1"

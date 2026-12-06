@@ -441,7 +441,7 @@ import WebKit
     /// docs/decisions.md; the bound only catches a list that stopped compiling sensibly. Every list
     /// compiling is already `compilesOnceThenLooksUp`; this cold-compiles them all again, so it
     /// runs only with PLAIN_SLOW_TESTS=1.
-    @Test(.enabled(if: SlowTests.enabled, SlowTests.reason)) func compileTimePerList() async throws {
+    @Test(.enabled(if: SlowTests.enabled, "slow; runs with PLAIN_SLOW_TESTS=1")) func compileTimePerList() async throws {
         let directory = try #require(RuleListManifest.bundledDirectory)
         let manifest = try await RuleListManifest.load(from: directory)
         var lines: [String] = []

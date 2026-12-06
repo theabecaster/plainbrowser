@@ -3,35 +3,41 @@
 # offered (docs/research/sim-accuracy.md). perf-gate.sh is unchanged and still the device gate.
 #
 # Usage: scripts/perf-ab.sh <base-ref> [<candidate-ref>] [--host m6desk|macdesk|auto]
-#                           [--tests testLaunch,testBarSwipe,...] [--rounds N] [--max-rounds N] [--no-log]
+#          [--tests testLaunch,...] [--metrics launchMs,...] [--force] [--rounds N] [--max-rounds N] [--no-log]
 #   <candidate-ref> defaults to HEAD (committed work only; uncommitted changes are not measured).
 #   --host     the test Mac for the whole A/B (default auto: the one with the most free job slots
 #              and the lowest load, picked once at the start; both builds always run on that one).
-#   --tests    the PerfTests to run (default: every budgeted test the simulator measures; the
-#              hitch tests are device only).
+#   (default)  only what the diff can move: nothing (exit 0) when base..candidate changes no app
+#              code (simAb.appCode: package sources, Plain/, the extensions, Brand/, Config/,
+#              project.yml); only the launch metrics when it changes only simAb.launchOnly code;
+#              every simulator metric otherwise. The hitch tests are device only.
+#   --tests, --metrics   pick the PerfTests / budget metrics by hand (still exit 0 without app code).
+#   --force    measure even when no app code changed (all metrics, or those picked).
+#   --dry-run  print what it would measure, and stop.
 #   --rounds   rounds of both builds (default simAb.rounds in perf/budgets.json); inconclusive
 #              metrics get more rounds, their tests only, up to --max-rounds (simAb.maxRounds).
 #   --no-log   leave docs/perf-log.md alone.
 #
 # What it does: ships both refs' trees (git archive) to <host>:~/plain-lanes/<lane>-ab-<stamp>,
-# builds each for testing in Release there in its own derived data, then on one fresh
-# plain-<lane>-ab-<stamp> simulator (iPhone Duo) runs the tests in rounds: base then candidate,
-# the order flipped every round. It takes a job slot through the shared queue
-# (/tmp/plain-sim-{1,2}.lock and the priority marks, like plain-remote and scripts/lib/remote.zsh),
-# builds there, then also takes the host's other slot before measuring, so no other queued job
-# shares the host while it measures (waited for at most simAb.quietWaitSeconds), and before each
+# then two jobs through the shared queue (scripts/lib/plain-remote.zsh): first, in one job slot,
+# builds each for testing in Release there in its own derived data (the base comes from the
+# host's cache, ~/plain-lanes/.perf-base/<sha>, when the same commit was built with the same
+# settings and Xcode before); then, holding both of the host's slots, taken together or not at
+# all, so no other queued job shares the host, on one fresh plain-<lane>-ab-<stamp> simulator
+# (iPhone Duo) runs the tests in rounds: base then candidate, the order flipped every round.
+# It waits for both slots at most simAb.quietWaitSeconds while holding neither, and before each
 # run waits for the host's load to drop (simAb.maxLoadPerCore, at most simAb.loadWaitSeconds).
-# Past either wait it refuses (exit 3) instead of measuring a busy host. One A/B per host at a
-# time (/tmp/plain-perf-ab.lock). Every step has a time limit, and the whole job
-# simAb.deadlineSeconds; the driver stops the remote job and removes its folder and simulator when
-# it ends, however it ends.
+# Past either wait it refuses (exit 3) instead of measuring a busy host. Every step has a time
+# limit, and the rounds simAb.deadlineSeconds; the driver stops the remote job and removes its
+# folder and simulator when it ends, however it ends.
 #
 # The decision per metric is scripts/lib/perf_ab.py's: per round, the candidate's median minus
 # the base's; a Student t interval over the rounds; a margin of max(slack, simAb.minEffect x base).
 # Output: the table, results in build/perf-ab/<stamp>/, and two `sim-ab` rows in docs/perf-log.md.
-# Exit codes: 0 no metric worse, 1 a metric worse or a test the candidate failed and the base
-# passed, 2 build or setup failure, 3 host busy (refused) or past the deadline, 4 a metric still
-# inconclusive after the last round, or a test the base failed (no valid baseline).
+# Exit codes: 0 no metric worse (or no app code changed: nothing measured), 1 a metric worse or
+# a test the candidate failed and the base passed, 2 build or setup failure, 3 host busy (refused)
+# or past the deadline, 4 a metric still inconclusive after the last round, or a test the base
+# failed (no valid baseline).
 set -euo pipefail
 SELF=${0:A}
 
@@ -44,8 +50,9 @@ tmo() {
 
 # ---------------------------------------------------------------- on the test Mac
 # Layout of $AB_DIR: base/ and cand/ (the trees), tool/ (this script, perf_ab.py, sim.zsh,
-# budgets.json, env.zsh), out/ (logs, samples, the report), dd-base/ dd-cand/ spm/ (build output).
-if [[ ${1:-} == --on-host || ${1:-} == --measure ]]; then
+# budgets.json, env.zsh), out/ (logs, samples, the report), dd-base/ dd-cand/ spm/ (build output),
+# products-base/ products-cand/ (what the runs use: Build/Products of each build).
+if [[ ${1:-} == --build || ${1:-} == --measure ]]; then
   D=$AB_DIR
   T=$D/tool
   B=$T/budgets.json
@@ -53,34 +60,58 @@ if [[ ${1:-} == --on-host || ${1:-} == --measure ]]; then
   cd $D
   ab() { jq -r ".simAb.$1" $B; }
 
-  if [[ $1 == --on-host ]]; then
-    # One A/B per host: two would each hold one slot and wait on the other's.
-    if [[ -z ${AB_LOCKED:-} ]]; then
-      AB_LOCKED=1 exec /usr/bin/lockf -s -k -t 0 /tmp/plain-perf-ab.lock zsh $SELF --on-host
-    fi
-    echo "== $(hostname -s), slot $AB_SLOT: building base and candidate (Release, arm64)"
-    for arm in base cand; do
-      if ! (cd $D/$arm && tmo 300 xcodegen generate --quiet && tmo 1800 xcodebuild build-for-testing -project Plain.xcodeproj \
-        -scheme Plain -testPlan Perf -configuration Release -destination 'generic/platform=iOS Simulator' \
-        ARCHS=arm64 -derivedDataPath $D/dd-$arm -clonedSourcePackagesDirPath $D/spm >$D/out/build-$arm.log 2>&1); then
-        grep -E 'error:' $D/out/build-$arm.log | sort -u | head -20 || true
-        print -u2 "perf-ab: the $arm build failed or timed out (out/build-$arm.log)"
+  if [[ $1 == --build ]]; then
+    # One slot. Both builds use exactly these settings; they are part of the base cache's key.
+    build_args=(build-for-testing -project Plain.xcodeproj -scheme Plain -testPlan Perf -configuration Release
+      -destination 'generic/platform=iOS Simulator' ARCHS=arm64)
+    build() {  # $1 arm: builds $D/$1 into $D/dd-$1, then products-$1 (an APFS clone, no extra disk)
+      if ! (cd $D/$1 && tmo 300 xcodegen generate --quiet && tmo 1800 xcodebuild $build_args \
+          -derivedDataPath $D/dd-$1 -clonedSourcePackagesDirPath $D/spm >$D/out/build-$1.log 2>&1); then
+        grep -E 'error:' $D/out/build-$1.log | sort -u | head -20 || true
+        print -u2 "perf-ab: the $1 build failed or timed out (out/build-$1.log)"
         exit 2
       fi
-    done
-    # Measure only with the host to ourselves: hold its other slot too.
-    other=$(( 3 - AB_SLOT ))
-    echo "== waiting for slot $other (at most $(ab quietWaitSeconds) s) so nothing else runs while measuring"
-    r=0
-    /usr/bin/lockf -s -k -t $(ab quietWaitSeconds) /tmp/plain-sim-$other.lock zsh $SELF --measure || r=$?
-    if (( r == 75 )); then
-      print -u2 "perf-ab: the host's other slot stayed busy for $(ab quietWaitSeconds) s; refusing to measure a shared host"
-      exit 3
+      cp -Rc $D/dd-$1/Build/Products $D/products-$1 2>/dev/null || cp -R $D/dd-$1/Build/Products $D/products-$1
+    }
+    # The base build is cached per base commit on this host (~/plain-lanes/.perf-base/<sha>/): many
+    # A/Bs measure against the same dev commit. An entry is used only when its key (the commit,
+    # these build settings, the Xcode and simulator SDK builds) matches exactly. Least recently
+    # used entries go past simAb.baseCacheMB. All cache reads and writes hold its lock.
+    cache=$HOME/plain-lanes/.perf-base
+    entry=$cache/$AB_BASE_SHA
+    key="commit $AB_BASE_SHA
+settings ${(j: :)build_args}
+$(xcodebuild -version | paste -sd' ' -)
+simulator SDK $(xcrun --sdk iphonesimulator --show-sdk-build-version)"
+    mkdir -p $cache
+    hit=0
+    /usr/bin/lockf -k -t 600 $cache/.lock zsh -c '
+      [[ -f $1/key.txt && $(<$1/key.txt) == $2 && -n $(print -r -- $1/Products/*.xctestrun(N[1])) ]] || exit 1
+      touch $1
+      cp -Rc $1/Products $3 2>/dev/null || cp -R $1/Products $3' cache-read $entry "$key" $D/products-base && hit=1
+    if (( hit )); then
+      echo "== $(hostname -s): base ${AB_BASE_SHA[1,8]} from the cache (same commit and build settings); building the candidate (Release, arm64)"
+    else
+      echo "== $(hostname -s): building base and candidate (Release, arm64)"
+      build base
+      /usr/bin/lockf -k -t 600 $cache/.lock zsh -c '
+        entry=$1 key=$2 products=$3 cap_mb=$4
+        rm -rf $entry.tmp $entry
+        mkdir -p $entry.tmp
+        { cp -Rc $products $entry.tmp/Products 2>/dev/null || cp -R $products $entry.tmp/Products; } || { rm -rf $entry.tmp; exit 0; }
+        print -r -- $key >$entry.tmp/key.txt
+        mv $entry.tmp $entry
+        # Least recently used first, never the entry just made.
+        for old in ${entry:h}/*(N/Om); do
+          (( $(du -sm ${entry:h} | cut -f1) > cap_mb )) || break
+          [[ $old == $entry ]] || rm -rf $old
+        done' cache-write $entry "$key" $D/products-base $(ab baseCacheMB) || true
     fi
-    exit $r
+    build cand
+    exit 0
   fi
 
-  # --measure: both slots held.
+  # --measure: both of the host's slots held (PLAIN_REMOTE_SLOTS=2), so no other queued job runs.
   source $T/sim.zsh
   udid=$(sim_new $AB_SIM com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4)
   print -r -- $udid >$D/out/udid
@@ -121,7 +152,7 @@ if [[ ${1:-} == --on-host || ${1:-} == --measure ]]; then
     bundle=$D/out/$arm-$round.xcresult
     log=$D/out/$arm-$round.log
     rm -rf $bundle
-    tmo $(( 300 * ${#ran} + 300 )) xcodebuild test-without-building -xctestrun $D/dd-$arm/Build/Products/*.xctestrun(N[1]) \
+    tmo $(( 300 * ${#ran} + 300 )) xcodebuild test-without-building -xctestrun $D/products-$arm/*.xctestrun(N[1]) \
       -destination id=$udid -resultBundlePath $bundle $only -test-timeouts-enabled YES \
       -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 600 >$log 2>&1 || rc=$?
     (( round == 0 )) && { rm -rf $bundle; return 0; }
@@ -179,14 +210,18 @@ fi
 # ---------------------------------------------------------------- the driver (any checkout)
 source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/remote.zsh"
+QUEUE=${0:A:h}/lib/plain-remote.zsh
 BUDGETS=perf/budgets.json
 LOG=docs/perf-log.md
 
-base_ref="" cand_ref="" host=auto tests_arg="" rounds="" max_rounds="" log=1
+base_ref="" cand_ref="" host=auto tests_arg="" metrics_arg="" rounds="" max_rounds="" log=1 force=0 dry=0
 while (( $# )); do
   case $1 in
     --host) host=$2; shift ;;
     --tests) tests_arg=$2; shift ;;
+    --metrics) metrics_arg=$2; shift ;;
+    --force) force=1 ;;
+    --dry-run) dry=1 ;;
     --rounds) rounds=$2; shift ;;
     --max-rounds) max_rounds=$2; shift ;;
     --no-log) log=0 ;;
@@ -195,7 +230,7 @@ while (( $# )); do
   esac
   shift
 done
-[[ -n $base_ref ]] || { sed -n '2,13p' $SELF | sed 's/^# \{0,1\}//'; exit 2; }
+[[ -n $base_ref ]] || { sed -n '5,19p' $SELF | sed 's/^# \{0,1\}//'; exit 2; }
 if [[ -z $cand_ref ]]; then
   cand_ref=HEAD
   git diff --quiet HEAD -- . ':!docs/perf-log.md' || echo "note: uncommitted changes are not measured (the candidate is HEAD)"
@@ -207,15 +242,51 @@ max_rounds=${max_rounds:-$(jq -r .simAb.maxRounds $BUDGETS)}
 [[ $rounds == <-> && $max_rounds == <-> ]] && (( rounds >= 2 )) || { print -u2 "--rounds must be 2 or more"; exit 2; }
 (( max_rounds >= rounds )) || max_rounds=$rounds
 
-# The metrics and tests: every budgeted metric the simulator measures, or those of --tests.
+# What the diff can move. App code (simAb.appCode) is what goes into the measured app; a diff
+# without any measures nothing (exit 0). App code inside simAb.launchOnly can move only the
+# metrics marked "launch"; any other app code can move every metric. The diff is the two trees'
+# (base..candidate), since those are what the A/B builds. --tests/--metrics pick by hand (after
+# the app-code check); --force measures even a diff without app code.
+# Prints the paths of $1 (a JSON array of folder prefixes "x/" and exact paths) that $2.. match.
+matching() {
+  local list=$1 f p; shift
+  local -a pats=(${(f)"$(jq -r "${list}[]" $BUDGETS)"})
+  for f in "$@"; do
+    for p in $pats; do
+      if [[ $p == */ && $f == ${p}* ]] || [[ $f == $p ]]; then print -r -- $f; break; fi
+    done
+  done
+}
+# A broken list must never read as "no app code": check the lists first.
+for l in appCode launchOnly; do
+  jq -e ".simAb.$l | type == \"array\" and length > 0" $BUDGETS >/dev/null || { print -u2 "perf-ab: simAb.$l missing in $BUDGETS"; exit 2; }
+done
+changed=(${(f)"$(git diff --name-only $base_sha $cand_sha)"}) || exit 2
+app=(${(f)"$(matching .simAb.appCode $changed)"})
+launch_only=(${(f)"$(matching .simAb.launchOnly $app)"})
+interaction=(${app:|launch_only})
+if (( ! ${#app} )) && (( ! force )); then
+  echo "perf-ab: no app code changed between ${base_sha[1,8]} and ${cand_sha[1,8]} (${#changed} files: tests, scripts, docs); nothing to measure. --force measures anyway."
+  perf_tests=(${(M)changed:#PlainUITests/(PerfTests.swift|Perf.xctestplan)})
+  (( ${#perf_tests} )) && echo "note: the perf tests changed (${(j:, :)perf_tests}); the A/B never judges test changes, both builds run their own tests."
+  exit 0
+fi
 metrics=() tests=()
 for m in ${(f)"$(jq -r '.metrics | to_entries[] | select(.value.deviceOnly != true) | .key' $BUDGETS)"}; do
   t=$(jq -r --arg m $m '.metrics[$m].test' $BUDGETS); t=${${t#PerfTests/}%\(\)}
-  if [[ -n $tests_arg ]] && (( ! ${${(s:,:)tests_arg}[(Ie)$t]} )); then continue; fi
+  if [[ -n $tests_arg || -n $metrics_arg ]]; then
+    (( ${${(s:,:)tests_arg}[(Ie)$t]} || ${${(s:,:)metrics_arg}[(Ie)$m]} )) || continue
+  elif (( ${#app} )); then
+    [[ $(jq -r --arg m $m '.metrics[$m].launch // false' $BUDGETS) == true ]] || (( ${#interaction} )) || continue
+  fi
   metrics+=$m
   (( ${tests[(Ie)$t]} )) || tests+=$t
 done
-(( ${#tests} )) || { print -u2 "no budgeted simulator test matches --tests $tests_arg"; exit 2; }
+(( ${#tests} )) || { print -u2 "no budgeted simulator metric matches --tests ${tests_arg:--} --metrics ${metrics_arg:--}"; exit 2; }
+if [[ -z $tests_arg && -z $metrics_arg ]] && (( ${#app} && ! ${#interaction} )); then
+  echo "perf-ab: only launch-path app code changed (${(j:, :)launch_only}); measuring the launch metrics"
+fi
+(( dry )) && { echo "perf-ab: would measure ${(j:, :)metrics} (tests: ${(j:, :)tests})"; exit 0; }
 
 ssh_opts=(-o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=6)
 if [[ $host == auto ]]; then
@@ -253,26 +324,31 @@ tmo 60 ssh $ssh_opts $host "mkdir -p ~/$dir/base ~/$dir/cand ~/$dir/tool"
 git archive $base_sha | tmo 600 ssh $ssh_opts $host "tar -x -C ~/$dir/base"
 git archive $cand_sha | tmo 600 ssh $ssh_opts $host "tar -x -C ~/$dir/cand"
 {
-  print -r -- "export AB_DIR=\$HOME/$dir AB_SIM=$sim_name AB_ROUNDS=$rounds AB_MAX_ROUNDS=$max_rounds"
+  print -r -- "export AB_DIR=\$HOME/$dir AB_SIM=$sim_name AB_ROUNDS=$rounds AB_MAX_ROUNDS=$max_rounds AB_BASE_SHA=$base_sha"
   print -r -- "export AB_TESTS=${(q)${(j: :)tests}} AB_METRICS=${(q)${(F)metrics}}"
 } >$out/env.zsh
 tmo 120 scp -q -o ConnectTimeout=10 scripts/lib/perf_ab.py scripts/lib/sim.zsh $BUDGETS $out/env.zsh $host:$dir/tool/
 tmo 120 scp -q -o ConnectTimeout=10 $SELF $host:$dir/tool/perf-ab.sh
 
-held='for f in /tmp/plain-priority.*; do [ -e "$f" ] || continue; [ "$f" = /tmp/plain-priority.'$lane' ] && continue; [ -n "$(find "$f" -mmin -180 2>/dev/null)" ] && exit 1; done; exit 0'
+# Two jobs through the shared queue (scripts/lib/plain-remote.zsh, no sync: the trees are
+# already there). 1: the builds, in one slot like any job. 2: the rounds, in both of the host's
+# slots, taken together or not at all, so no neighbor job runs while it measures and the A/B
+# never holds one slot idle while it waits for the other. Each waits for its slot(s) at most
+# PLAIN_AB_WAIT (builds) or simAb.quietWaitSeconds (rounds) holding nothing, then refuses (exit 3;
+# run it again later: the base build stays cached). PLAIN_PRIORITY=1 drains the host for it.
 wait_limit=${PLAIN_AB_WAIT:-3600}
 deadline=$(jq -r .simAb.deadlineSeconds $BUDGETS)
-start=$SECONDS r=75
-while (( SECONDS - start < wait_limit )); do
-  r=0
-  # The job's own time limit (the deadline) starts when it gets a slot.
-  tmo $(( deadline + 120 )) ssh $ssh_opts $host "/bin/sh -c ${(q)held} || exit 75
-    for s in 1 2; do /usr/bin/lockf -s -t 0 -k /tmp/plain-sim-\$s.lock perl -e 'alarm shift; exec @ARGV' $deadline zsh -lc \". \$HOME/$dir/tool/env.zsh; AB_SLOT=\$s zsh \$HOME/$dir/tool/perf-ab.sh --on-host\"; r=\$?; [ \$r -ne 75 ] && exit \$r; done; exit 75" || r=$?
-  (( r != 75 )) && break
-  sleep 20
-done
-(( r == 75 )) && { print -u2 "perf-ab: no free slot on $host in $wait_limit s; refusing"; exit 3; }
-(( r == 124 || r == 137 || r == 142 )) && { print -u2 "perf-ab: past the ${deadline} s deadline; stopped"; r=3; }
+phase() {  # $1 slots, $2 wait limit, $3 time limit once running, $4 --build|--measure
+  local r=0
+  PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_SLOTS=$1 PLAIN_REMOTE_WAIT=$2 tmo $(( $2 + $3 + 300 )) zsh $QUEUE $host $lane-ab \
+    "perl -e 'alarm shift; exec @ARGV' $3 zsh -c '. \$HOME/$dir/tool/env.zsh; zsh \$HOME/$dir/tool/perf-ab.sh $4'" || r=$?
+  (( r == 75 )) && { print -u2 "perf-ab: no free slot${${1:#1}:+s (both)} on $host within $2 s; refusing (run it again later)"; return 3; }
+  (( r == 124 || r == 137 || r == 142 )) && { print -u2 "perf-ab: past the $3 s time limit; stopped"; return 3; }
+  return $r
+}
+r=0
+phase 1 $wait_limit 3600 --build || r=$?
+(( r )) || phase 2 $(jq -r .simAb.quietWaitSeconds $BUDGETS) $deadline --measure || r=$?
 tmo 600 rsync -az -e "ssh ${ssh_opts[*]}" --exclude '*.xcresult' "$host:$dir/out/" $out/ 2>/dev/null || true
 (( r == 0 )) || { print -u2 "perf-ab: stopped with exit $r (logs: $out)"; exit $r; }
 

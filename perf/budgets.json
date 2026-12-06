@@ -8,10 +8,15 @@
   "simAb": {
     "rounds": 3, "maxRounds": 8, "minEffect": 0.05, "confidence": 0.95,
     "maxLoadPerCore": 0.75, "loadWaitSeconds": 600, "quietWaitSeconds": 2400, "deadlineSeconds": 9000,
-    "why": "scripts/perf-ab.sh, the simulator A/B (docs/research/sim-accuracy.md): base and candidate Release builds measured in alternating rounds on one simulator of one test Mac, holding both of its job slots. A metric is worse only when the 95% interval of the median difference is above 0 and the difference passes max(slack, minEffect x the base median); it is the same when the whole interval sits inside that margin. Inconclusive metrics get more rounds (their tests only) up to maxRounds. Before each run the host's 1-minute load must be under maxLoadPerCore x its cores, waited for at most loadWaitSeconds; the other slot is waited for at most quietWaitSeconds. Past either wait the A/B refuses rather than measure a busy host. The whole job (builds and rounds, from the moment it gets a slot) stops at deadlineSeconds. minEffect 5%: in the A/A (2026-12-04, docs/research/sim-accuracy.md) two builds of the same source differed by up to 2% in launch and the launch and swipe tests moved 10-15 ms between rounds; 5% of a simulator launch (about 2x the device) is still under half the device ratchet's 10%."
+    "baseCacheMB": 3000,
+    "appCode": ["Packages/PlainKit/Sources/", "Packages/PlainKit/Package.swift", "Packages/PlainKit/Package.resolved", "Plain/", "PlainWidgets/", "PlainShare/", "PlainNotifications/", "Brand/", "Config/", "project.yml"],
+    "launchOnly": ["Packages/PlainKit/Sources/WidgetUI/", "Packages/PlainKit/Sources/BrowserImport/", "Packages/PlainKit/Sources/Intelligence/", "PlainWidgets/", "PlainShare/", "PlainNotifications/", "Brand/"],
+    "scopeWhy": "What perf-ab.sh measures by default. appCode: everything that goes into the measured Release app (the package's sources and manifest, the app target, the extensions it embeds, the icons, the build configs, project.yml as a whole since it also holds the app's settings); a diff outside it (tests, scripts, docs, server, tools) cannot move a metric, so the A/B measures nothing. launchOnly: app code that is linked or bundled, so it can move launch and memory (metrics marked launch), but never runs during the measured interactions: the widget, share and notification extensions and their WidgetUI views, import from another browser (only on an import), Browse for Me and summaries (only on request), the icons. Any other app code can move every metric (conservative: ShellUI wires every engine module into every interaction). baseCacheMB: the per-host cache of base Release builds (~/plain-lanes/.perf-base/<sha>), least recently used out first; one build's products are a few hundred MB.",
+    "why": "scripts/perf-ab.sh, the simulator A/B (docs/research/sim-accuracy.md): base and candidate Release builds measured in alternating rounds on one simulator of one test Mac, holding both of its job slots, taken together or not at all. A metric is worse only when the 95% interval of the median difference is above 0 and the difference passes max(slack, minEffect x the base median); it is the same when the whole interval sits inside that margin. Inconclusive metrics get more rounds (their tests only) up to maxRounds. Before each run the host's 1-minute load must be under maxLoadPerCore x its cores, waited for at most loadWaitSeconds; both slots are waited for at most quietWaitSeconds while holding neither (the builds run first, in one slot). Past either wait the A/B refuses rather than measure a busy host. The whole job (builds and rounds, from the moment it gets a slot) stops at deadlineSeconds. minEffect 5%: in the A/A (2026-12-04, docs/research/sim-accuracy.md) two builds of the same source differed by up to 2% in launch and the launch and swipe tests moved 10-15 ms between rounds; 5% of a simulator launch (about 2x the device) is still under half the device ratchet's 10%."
   },
   "metrics": {
     "launchMs": {
+      "launch": true,
       "label": "main() to first frame, responsive (ms)",
       "column": "Launch ms",
       "test": "PerfTests/testLaunch()",
@@ -23,6 +28,7 @@
       "why": "Apple's launch goal is 400 ms from the icon tap to the first frame, about 100 ms of it the system's, which leaves 300 ms for the app (WWDC19 423): fail there. Pre-main time is not in this interval, so a lean UIKit app reaches its first frame in about half the app's share: target 150, under today's 225."
     },
     "searchFieldMs": {
+      "launch": true,
       "label": "main() to search field focused (ms)",
       "column": "Field ms",
       "test": "PerfTests/testLaunchToSearchFieldReady()",
@@ -68,6 +74,7 @@
       "why": "From the finger lifting (tab.swipeSettle), so the test's scripted drag is left out. Ends when the page is within 0.5 pt of the neighbour and moving less than 0.5 pt a frame, plus the hand-off (tab.swipeHandoff, ~10-15 ms). The 0.28 s / bounce 0.08 spring (2026-11-27) rests in ~0.26-0.30 s on any width, the Duo's inner page included; the old 0.35 s / 0.12 spring overshot 2-3 pt there and crept back (the ~200 ms in today's 526). Target 320, fail 600."
     },
     "lastTabMs": {
+      "launch": true,
       "label": "main() to first frame with the last tab (ms)",
       "column": "Last tab ms",
       "test": "PerfTests/testLaunchToLastTab()",
@@ -134,6 +141,7 @@
       "why": "Like the address bar's focus: the new tab and its field are ready on the tap's frame and the system keyboard's 0.5 s rise is the rest. Target 510, fail 600."
     },
     "memoryMB": {
+      "launch": true,
       "label": "App memory with 10 tabs (MB)",
       "column": "Memory MB",
       "test": "PerfTests/testMemoryWithTenTabs()",

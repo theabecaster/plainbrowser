@@ -130,8 +130,14 @@ final class NewPhoneCaptureTests: XCTestCase {
     /// The first of `query`'s elements that is on screen (a hidden copy of Messages may hold the same names).
     private func tapHittable(_ query: XCUIElementQuery) {
         _ = query.firstMatch.waitForExistence(timeout: 10)
-        let element = query.allElementsBoundByIndex.first { $0.isHittable } ?? query.firstMatch
-        element.tap()
+        // The pane slides in after launch: wait until one copy can take the tap.
+        var element: XCUIElement?
+        for _ in 0..<20 {
+            element = query.allElementsBoundByIndex.first { $0.isHittable }
+            if element != nil { break }
+            pause(0.5)
+        }
+        (element ?? query.firstMatch).tap()
     }
 
     private func launch(scenario: String, open: String?) -> XCUIApplication {

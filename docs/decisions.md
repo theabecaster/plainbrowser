@@ -7715,7 +7715,7 @@ Phase 1 of the Plain Passport (`docs/research/messages.md` §7, `docs/messages-a
   scheme; everything else is prod), so Passport adds no Info.plist host key.
 - **No radio methods.** QR and link only, as the research decided (no Bluetooth, local network
   or Nearby Interaction). The lead confirmed. **Reversed by the owner 2026-12-06:** People
-  Nearby adds Bluetooth LE (section "People Nearby", below).
+  Nearby adds Bluetooth LE (section "People Nearby", below), since moved to Wi-Fi (Bonjour).
 - **Links.** `https://<web host>/@handle#k=…`, `/join#code` and the own-scheme forms are taken
   where links arrive (`PassportLinkCenter`): an open command from another app, the pages' Open
   in Plain button, and a cold launch (the link waits for the browser). The AASA has no
@@ -9785,6 +9785,9 @@ minors). B1 closes when the lead promotes `server-prod` (`docs/messages-prod-dep
 
 ## People Nearby: add people around you over Bluetooth (2026-12-06, nearby-add lane)
 
+**Transport superseded the same day:** Bonjour over Wi-Fi, not CoreBluetooth ("People Nearby:
+Wi-Fi with Bonjour, not Bluetooth", below). The token, card, server and row stand.
+
 The owner asked for Bluetooth adding at close range, seamless and on the Passport, never pushy.
 This reverses "No radio methods" (2026-12-02, Passport). Research and design:
 `docs/research/nearby.md`; wire §8A.
@@ -10034,6 +10037,57 @@ People Nearby is wired only when the key is present, so the row stays hidden and
 CoreBluetooth without its usage string. The code, server routes and tests stay. Next step is the
 owner's call: move the transport to one with no prohibited string, or leave People Nearby out.
 
+## People Nearby: Wi-Fi with Bonjour, not Bluetooth (2026-12-06, nearby-mpc lane)
+
+The owner chose to rebuild the transport without Bluetooth rather than leave People Nearby out
+(entry above). Research: `docs/research/nearby.md`.
+
+- **Network.framework Bonjour, not Multipeer Connectivity.** The iOS 27 SDK deprecates every
+  Multipeer class ("Use Network Framework instead"), and TN3151 says to avoid it in new code.
+  `NWListener` advertises `_plain-nearby._tcp` under the token, and `NWBrowser` finds it. Both use
+  `includePeerToPeer`, so two phones meet on a shared Wi-Fi network or on Apple's peer-to-peer
+  Wi-Fi. Wi-Fi Aware needs pairing first; Nearby Interaction needs a token exchanged first.
+- **Info.plist:** `NSBonjourServices` lists `_plain-nearby._tcp`. The Local Network string now
+  names People Nearby, since its prompt shows that string. Neither is on WebKit's prohibited
+  list (`DefaultWebBrowserChecks.mm`, main c489f044eb). The Bluetooth key stays out for good.
+  Proven on iPhone 17 (simulator, m6desk) before building: with the new keys, Dark Pages tests
+  and the post-frame captures (frame-*) passed and the log had no "prohibited usage string" line
+  among 42,062 WebKit lines. The same app with the Bluetooth key added logged it at once.
+- **Wired on the transport, not a key:** the row shows when `BonjourNearbyTransport.isAvailable`
+  (the Local Network string and the service listed), so Release ships it visible and working,
+  never dormant (guideline 2.5.19, store-ready B7). CoreBluetooth and its transport are deleted.
+  A Release build for iOS (macdesk, 2026-12-06) links no CoreBluetooth in the app or any
+  extension, with no `CBCentralManager`, `CBPeripheralManager` or `CBUUID` symbol (`otool -L`,
+  `nm -m`), so upload validation can't ask for a Bluetooth string (ITMS-90683, store-ready B4).
+- **Privacy manifest:** the transport's required-reason APIs are UserDefaults (the "asked" mark,
+  CA92.1) and `systemUptime` (check timing, 35F9.1). store-ready's `Plain/PrivacyInfo.xcprivacy`
+  already declares both.
+- **Permission:** iOS can't say whether Local Network is allowed (TN3179). The explanation shows
+  until the person has continued once (a UserDefaults mark). A refusal comes from the browser
+  (`kDNSServiceErr_PolicyDenied`) as "Local Network is off for Plain." with Open Settings. The
+  Bluetooth-only "restricted" state is gone.
+- **Presence by answer, not signal.** Bonjour has no RSSI and keeps a phone that walked off for
+  minutes, so a found phone counts as heard only when it answers a bare TCP handshake, every
+  10 s, at most 4 at once, 5 s timeout, at most 64 phones followed. Its listener closes every
+  connection unread. The −82 dBm floor, the scan duty cycle and the GATT read are gone. Advertising
+  keeps peer-to-peer Wi-Fi up anyway, so pausing the browser would save little.
+- **"Nearby" widens to one network.** On a shared Wi-Fi network anyone with the view open shows,
+  even across a big office. Mutual presence, sign-in, blocks and rate limits still hold. The
+  device test plan checks range.
+- **Privacy on the air:** the instance name is the token; no TXT record and no Multipeer display
+  name. Each token gets a fresh listener, so a fresh port. The phone's Bonjour host record and
+  addresses still tie successive tokens together for someone listening while the view is open.
+  Rotation limits what the server will name, not on-air linking; the Bluetooth build had the same
+  limit. The device plan records what the host record shows.
+- **Bounded against a flood** (Codex privacy round): the browser's list is read at most once a
+  second, at most 128 new names per read. Phones that answered lately are checked first, then
+  newcomers; one that missed 3 checks in a row is checked every 60 s and gives up its place first
+  when 64 are followed. The listener takes 16 connections a second (`newConnectionLimit`, topped
+  up each second). Values in `FixedChoices+Nearby.swift`.
+- **Own names are never heard:** the browser also finds this phone's service, and a rotated name
+  can linger, so the transport skips its last 8 names, kept across sessions. Without that, a
+  phone could resolve its own old token (the server excludes the caller, so it would not list
+  itself, but it would spend a request).
 ## App Store readiness: privacy manifests, the policy and terms pages, terms at sign-in (2026-12-06, store-ready lane)
 
 An audit of `messages` against Apple's current rules (`docs/app-store-readiness.md` has every

@@ -9,7 +9,7 @@ import PerfSignposts
 /// the view open too, asks the server who they are, and opens their cards. Closing stops the
 /// radio and ends the token at once.
 ///
-/// Nothing runs unless `open()` was called and `close()` was not: no scan, no advertisement,
+/// Nothing runs unless `open()` was called and `close()` was not: no browsing, no advertisement,
 /// no request.
 @MainActor
 @Observable
@@ -22,11 +22,10 @@ public final class NearbySession {
         /// Publishing and turning the radio on.
         case starting
         case looking
-        case bluetoothOff
-        /// Bluetooth is off for Plain in Settings.
+        /// Wi-Fi is off: no phone can be found.
+        case wifiOff
+        /// Local Network is off for Plain in Settings.
         case denied
-        /// Turned off by a profile or Screen Time: Settings can't change it.
-        case restricted
         case unsupported
         /// The server could not be reached or refused: a line and Try Again.
         case failed(Failure)
@@ -77,9 +76,6 @@ public final class NearbySession {
     @ObservationIgnored private var lastFailure: NearbyFailure?
     @ObservationIgnored private var publishing = false
     @ObservationIgnored private var radio: NearbyRadio?
-    @ObservationIgnored private var openedAt: TimeInterval = 0
-    @ObservationIgnored private var scanning = false
-    @ObservationIgnored private var scanChangedAt: TimeInterval = 0
     /// Heard tokens: when, and the person they named and when the server said so (nil: not
     /// asked yet, or nobody). A naming is trusted only for `nearbyNamingLife`: a token replayed
     /// from a recording is asked about again, and the server's answer decides.
@@ -121,7 +117,6 @@ public final class NearbySession {
         switch transport.authorization {
         case .notDetermined: phase = .explaining
         case .denied: phase = .denied
-        case .restricted: phase = .restricted
         case .allowed: begin()
         }
     }
@@ -155,7 +150,6 @@ public final class NearbySession {
         lastFailure = nil
         publishing = false
         radio = nil
-        scanning = false
         heard = [:]
         asked = [:]
         resolving = false
@@ -168,13 +162,11 @@ public final class NearbySession {
 
     private func begin() {
         phase = .starting
-        openedAt = now()
         let mine = generation
         transport.start { [weak self] event in
             guard let self, self.generation == mine else { return }
             self.handle(event)
         }
-        setScanning(true)
         if runsTimer {
             timer = Task { [weak self] in
                 while !Task.isCancelled {
@@ -269,8 +261,8 @@ public final class NearbySession {
     private var phaseForRadio: Phase {
         switch radio {
         case .ready?: .looking
-        case .off?: .bluetoothOff
-        case .unauthorized?: transport.authorization == .restricted ? .restricted : .denied
+        case .off?: .wifiOff
+        case .unauthorized?: .denied
         case .unsupported?: .unsupported
         case nil: token == nil ? .starting : .looking
         }
@@ -289,10 +281,8 @@ public final class NearbySession {
                 asked = [:]
             }
             if !isFailed || state != .ready { phase = phaseForRadio }
-        case .heard(_, let broadcast, let rssi):
-            guard rssi < 0, rssi >= FixedChoices.nearbySignalFloor, let heardToken = NearbyCard.token(fromBroadcast: broadcast),
-                  heardToken != token
-            else { return }
+        case .heard(let broadcast):
+            guard let heardToken = NearbyCard.token(fromBroadcast: broadcast), heardToken != token else { return }
             let t = now()
             var account = heard[heardToken]?.account
             let namedAt = heard[heardToken]?.namedAt ?? 0
@@ -307,8 +297,7 @@ public final class NearbySession {
 
     // MARK: The clock
 
-    /// Once a second while open: forget who went, pace the scan, rotate the token, ask about
-    /// what was heard.
+    /// Once a second while open: forget who went, rotate the token, ask about what was heard.
     public func tick() {
         guard phase != .idle, phase != .explaining else { return }
         let t = now()
@@ -316,11 +305,6 @@ public final class NearbySession {
         people.removeAll { t - $0.lastHeard > FixedChoices.nearbyForget }
         heard = heard.filter { t - $0.value.at <= FixedChoices.nearbyForget }
         asked = asked.filter { t - $0.value < FixedChoices.nearbyUnknownRetry }
-        // Scan: continuous at first, then on and off.
-        if t - openedAt >= FixedChoices.nearbyContinuousScan {
-            let span = scanning ? FixedChoices.nearbyScanOn : FixedChoices.nearbyScanOff
-            if t - scanChangedAt >= span { setScanning(!scanning) }
-        }
         // A token is never advertised past its hard end, even when no fresh one could be
         // published: an offline phone stops broadcasting instead of becoming trackable.
         if let current = token, t - tokenSince >= FixedChoices.nearbyAdvertiseMax {
@@ -344,12 +328,6 @@ public final class NearbySession {
 
     private var isFailedRetryable: Bool {
         if case .failed(let failure) = phase { failure != .other } else { false }
-    }
-
-    private func setScanning(_ on: Bool) {
-        scanning = on
-        scanChangedAt = now()
-        transport.scan(on)
     }
 
     // MARK: Asking the server

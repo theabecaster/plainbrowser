@@ -1,7 +1,7 @@
 import XCTest
 
 /// Captures of People Nearby's states in the Passport (`-PlainPassport nearby-<scene>`, a scripted
-/// radio and server: the simulator has no Bluetooth), for design review. Debug builds only; it
+/// radio and server: captures need people around), for design review. Debug builds only; it
 /// skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
 /// `scripts/matrix.sh --rows 17,17-dark,duo-inner,duo-inner-dark -only-testing:PlainUITests/NearbyCaptureTests`.
 @MainActor

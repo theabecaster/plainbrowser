@@ -8927,7 +8927,10 @@ M29 and the sending and interface minors).
 - **A read-only composer says why**: "You were removed from this group.", "You left this group."
   (left from another device: the last change is this account's own), "Can't verify this group."
 - **The composer counts down** from `messagesComposerCountdownFrom` (200) characters left of the
-  4,000; past the limit the count turns red and Send dims and stays off. Send's target is a
+  4,000, as "120 / left" stacked in Send's own column (a bare number made a first-time user guess;
+  words beside it would cover the text); past the limit it reads "23 / over" in red and Send dims
+  and stays off. The read-only reason keeps the secondary text's contrast (the field is no longer
+  dimmed) and shrinks, then truncates, in a narrow column (Codex design round). Send's target is a
   44-point square around its 30-point circle, routed by the composer (the field clipped it).
 - **Drafts follow the conversation across screens.** The interface's model keeps the draft as
   this process last wrote it, and a conversation reloads its field from it each time it comes on

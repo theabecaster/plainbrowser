@@ -289,6 +289,9 @@ final class DownloadsTests: XCTestCase {
 
         // Load the page afresh: the tab restored by the relaunch can show its links before it
         // is live, and a tap there starts no download (2026-12-06: the old 1 s wait floor hid it).
+        // Go by another page first: reloading /downloads in place, the old page's heading ends
+        // the wait at once and the tap lands while the new page is still loading.
+        app.go(to: server.address("/a"), heading: "Page A")
         downloadsPage(app)
         tapLink(app, "Attachment")
         expectToast(app, "plain-attachment 2.txt downloaded")

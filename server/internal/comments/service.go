@@ -16,7 +16,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/text/unicode/norm"
 
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/clock"
@@ -102,7 +101,7 @@ type Service struct {
 	OwnerPush func(ctx context.Context) error
 
 	mu           sync.RWMutex
-	words        []string            // normalized word-filter entries
+	words        *wordFilter         // the word filter
 	blockedHosts map[string]struct{} // link-filter hosts
 
 	reads readLimiter
@@ -118,12 +117,7 @@ func New(pool *pgxpool.Pool, c clock.Clock, log *slog.Logger, a *auth.Service, r
 
 // SetBlockedWords replaces the word filter's entries.
 func (s *Service) SetBlockedWords(entries []string) {
-	var words []string
-	for _, e := range entries {
-		if w := normalizeForFilter(e); w != "" {
-			words = append(words, w)
-		}
-	}
+	words := newWordFilter(entries)
 	s.mu.Lock()
 	s.words = words
 	s.mu.Unlock()
@@ -142,32 +136,13 @@ func (s *Service) SetBlockedHosts(hosts []string) {
 
 func (s *Service) now() time.Time { return s.Clock.Now() }
 
-// normalizeForFilter is §10's normal form: NFKC, lowercase, and every
-// character that is not a letter or digit removed.
-func normalizeForFilter(text string) string {
-	var sb strings.Builder
-	for _, r := range strings.ToLower(norm.NFKC.String(text)) {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			sb.WriteRune(r)
-		}
-	}
-	return sb.String()
-}
-
-// blockedWord reports whether a filter entry occurs in the body.
+// blockedWord reports whether a filter entry occurs in the body as whole
+// words (wordfilter.go).
 func (s *Service) blockedWord(body string) bool {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if len(s.words) == 0 {
-		return false
-	}
-	n := normalizeForFilter(body)
-	for _, w := range s.words {
-		if strings.Contains(n, w) {
-			return true
-		}
-	}
-	return false
+	f := s.words
+	s.mu.RUnlock()
+	return f.match(body)
 }
 
 // blockedLink reports whether the link's host, or a parent domain of it,

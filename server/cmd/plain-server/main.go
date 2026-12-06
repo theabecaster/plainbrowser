@@ -38,6 +38,16 @@ func run(args []string) int {
 		fmt.Print(ops.Usage)
 		return 0
 	}
+	if cmd == "check-config" {
+		// The start's first step alone (N1): every variable and both .p8 keys, no database.
+		// Prints names and reasons, never values.
+		if _, err := config.Load(os.Getenv); err != nil {
+			fmt.Fprintln(os.Stderr, "plain-server:", err)
+			return 2
+		}
+		fmt.Println("config ok")
+		return 0
+	}
 	if cmd != "serve" {
 		return command(args)
 	}

@@ -221,7 +221,7 @@ account's devices accepted, kept once per record id, numbered per account by `po
 | Method and path | Body | Answer |
 |---|---|---|
 | `POST /v1/history/records` | `{"records": [{"id": "<16 bytes, base64url>", "blob": "<base64url>"}]}`, 1 to 100 | 200 `{"head", "floor", "stored"}`. An id already stored or forgotten is skipped; new ones take the next `pos`. 400 `malformed` for an id not 16 bytes or a blob under 45 or over 32,829 bytes or not version 1. 507 `history_full` when the server's total would pass its cap |
-| `GET /v1/history/records?after=pos&limit=n` | — | 200 `{"records": [{"pos", "id", "blob"}], "head", "floor"}`: records above `after`, ascending, `limit` 1 to 500 (default 200), from one snapshot |
+| `GET /v1/history/records?after=pos&limit=n` | — | 200 `{"records": [{"pos", "id", "blob"}], "head", "floor"}`: records above `after`, ascending, `limit` 1 to 500 (default 200), from one snapshot. 429 `quota` past the day's read budget (below), with `retry_after_s` to the end of the UTC day |
 | `POST /v1/history/forget` | `{"ids": [...]}`, 1 to 200 | 204. The records go and their ids are never stored again. 507 `history_full` past 200,000 forgotten ids per account |
 
 - **Caller:** a bound session (`NeedBound`); 403 `device_required` otherwise. Each account sees
@@ -233,6 +233,14 @@ account's devices accepted, kept once per record id, numbered per account by `po
   `floor` becomes the highest `pos` cut. 8 GiB for the whole server, checked under one global
   advisory lock: above it uploads answer 507 and are logged; sending messages is not affected.
 - **Limits:** body 4 MiB; uploads and forgets 1,200 an hour, reads 600 an hour per account.
+- **Read budgets (review N17, 2026-12-06):** history bytes sent per UTC day, about what the pages
+  cost on the wire: 256 MiB per account (`PLAIN_HISTORY_READ_ACCOUNT_BYTES`, four full restores of
+  the 64 MiB cap) and 4 GiB for the whole service (`PLAIN_HISTORY_READ_TOTAL_BYTES`, egress inside
+  the cost cap). Checked before a read and counted after it, so a page can pass a budget by at most
+  its own size. Past either, reads answer 429 `quota` until the UTC day ends; uploads, forgets and
+  everything else go on. The app keeps its cursor and reads on at a later catch-up or `history`
+  event, signed in, with no error shown: history arrives late, never lost. `/readyz` shows
+  `history_reads` from 80 % of the service's budget (operations 9.2).
 - **Deletion:** the records, the forgotten ids and the head go with the account (operations 5.1).
 
 ## 5. Conversations, commits and bundles

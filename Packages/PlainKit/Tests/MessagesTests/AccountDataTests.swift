@@ -296,6 +296,30 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
+    /// The server's daily history budget (N17, api §4C): a read past it answers 429 `quota`. The
+    /// new phone stays signed in and keeps its cursor, and a later read takes up where it stopped.
+    @Test func historyWaitsOutTheDailyBudget() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("before the budget", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["before the budget"] }
+        try await eventually("in the log") { await server.historyCount("ana") >= 1 }
+
+        await server.refuse("GET /v1/history/records", times: 1000, status: 429, code: "quota")
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 asked") { await server.count("GET /v1/history/records") >= 1 }
+        await ana2.engine.readHistory()
+        #expect(await ana2.texts(in: chat).isEmpty)
+        #expect(await ana2.probe.account.isReady)
+
+        // The next day (the refusal ends): the next read restores it.
+        await server.refuse("GET /v1/history/records", times: 0, status: 429, code: "quota")
+        await ana2.engine.readHistory()
+        try await eventually("ana2 restored") { await ana2.texts(in: chat) == ["before the budget"] }
+        await stop(ana1, ana2, ben)
+    }
+
     /// A friend's new phone learns this account's name: it is sent again when the friend's device
     /// list grows (M25).
     @Test func aFriendsNewPhoneLearnsTheName() async throws {

@@ -9499,3 +9499,39 @@ user." Research: `docs/research/messages-key-change.md`.
   it); tighter spacing (the buttons stay low in one hand's reach, as on every sign-in part); a
   "Change in Settings" line under the Off row (the brief fixes the row as "Off", and its sheet
   says Open Settings).
+
+## Messages: promoting the server to production (2026-12-06, r2-prod-promote lane)
+
+Round 2's package 1 (`docs/research/messages-review-2026-12-06.md`: B1, N1, N17, two deploy
+minors). B1 closes when the lead promotes `server-prod` (`docs/messages-prod-deploy.md` §9).
+
+- **Keys parsed in `config.Load` (N1).** Both `.p8` keys and the Apple team and key ids are
+  checked before the database is opened, so a bad variable stops the start with nothing
+  migrated and the old build untouched. Before, the key failed in `app.Start` after the
+  migrations, and the old build could not restart on the newer schema. `app.Start` also refuses
+  unparsed keys and a prod start with no bucket before touching the database.
+  `cmd/plain-server`'s test reproduces production's 12-06 log line and checks the database
+  stays empty. `plain-server check-config` runs the check alone, with no database.
+- **Forms a key variable may take:** the PEM as downloaded, with literal `\n` for line breaks,
+  base64 of the whole file, or the bare base64 body. Railway's single-line variables lose line
+  breaks; accepting the common forms costs nothing and an error names the variable, never the
+  value. Not accepted: a PEM whose breaks became spaces (rare, and ambiguous to repair).
+- **History read budgets (N17).** Per UTC day, counted in KiB in `rate_counters` (per account,
+  and under the nil account id for the service): 256 MiB per account (four full restores of the
+  64 MiB log), 4 GiB for the service (about $6 a month of egress at $0.05/GB, inside the $20
+  cap). Checked before a read and counted after it, so a page passes a budget by at most its own
+  size (16 MiB at most): simpler than reserving a page's worst case, and bounded. Past either,
+  429 `quota` until the UTC day ends. The app needs no change: a failed read keeps its cursor
+  and reads on at the next catch-up or `history` event, signed in (engine test
+  `historyWaitsOutTheDailyBudget`). Alerts: `history_reads` at 80 % of the service's budget, and
+  `history_space` at 90 % of the 8 GiB stored-history cap (round 2's minor "no alert when the
+  8 GiB history total fills"). A failed count is logged and the page still goes out.
+- **0018 cascades account data (deploy minor).** A new migration, not an edit of 0017: dev has
+  applied 0017, and an edited migration fails its checksum. `ON DELETE CASCADE` on the four
+  0017 tables lets the old build's Delete Account work during the deploy overlap; the current
+  build still deletes them itself first.
+- **`server-prod` moves only by fast-forward from `origin/messages`** after the checklist
+  (`docs/messages-prod-deploy.md` §9): server first, then the client; fix forward, never restart
+  or roll back to a build older than the schema. The dry run is `TestUpgradeFromProduction`:
+  migrations 1-15 (production's state, same files, checksums enforced), then the rest, the old
+  build refused, its Delete Account checked. `prodVersion` moves with each promotion.

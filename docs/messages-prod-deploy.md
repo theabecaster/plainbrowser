@@ -1,17 +1,20 @@
 # Messages: production deploy checklist
 
-Status: 2026-12-05, package 1 of `docs/research/messages-review-2026-12-05.md` (B1, B2). The
-server code is ready; this is what the lead does by hand. Secret values never go in this file,
-a commit, a log or a chat: set them in Railway's variables only.
+Status: 2026-12-05, package 1 of `docs/research/messages-review-2026-12-05.md` (B1, B2); updated
+2026-12-06 for round 2's package 1 (B1, N1, N17): the `server-prod` branch, how to promote it
+(section 9), and the order (server first, then the client). The server code is ready; this is
+what the lead does by hand. Secret values never go in this file, a commit, a log or a chat: set
+them in Railway's variables only.
 
 ## 1. Railway
 
 - **Project** `plainbrowser-prod`, same workspace and plan as `plainbrowser-dev`. Set the
   usage alert and the hard usage limit (operations 9.1).
 - **Service** `plain-server`: GitHub repo, root directory `/server`, watch paths `/server/**`,
-  Railpack (`go build -o plain-server ./cmd/plain-server`), one replica. Branch: the one the
-  TestFlight build is cut from (`main` once Messages merges), never `messages`'s day-to-day
-  pushes.
+  Railpack (`go build -o plain-server ./cmd/plain-server`), one replica. Branch:
+  **`server-prod`**, never `messages` or `main` directly. `server-prod` moves only by a
+  fast-forward the lead pushes after the checklist in section 9, so `messages`'s day-to-day
+  pushes never reach production by themselves. (Dev's service follows `messages`.)
 - **Deploy healthcheck path: `/startz`** (Settings, Deploy). It answers 200 only after the
   migrations and startup finished, so a bad build never takes traffic and the last good one
   keeps serving. Timeout: the default 300 s. Change dev's path from `/healthz` to `/startz`
@@ -38,6 +41,13 @@ By name only. The server refuses to start in prod if a required one is missing, 
 | `PLAIN_TRUST_CLOUDFLARE` | `1` (the apex comes through the Cloudflare Worker; section 4) |
 | `PLAIN_APPLE_TEAM_ID`, `PLAIN_APPLE_KEY_ID`, `PLAIN_APPLE_PRIVATE_KEY` | Apple Developer, Keys: a new Sign in with Apple key for the prod App ID; the `.p8` text (required) |
 | `PLAIN_APNS_KEY_ID`, `PLAIN_APNS_PRIVATE_KEY` | Apple Developer, Keys: an APNs key enabled for production; the `.p8` text (required) |
+
+The `.p8` variables take any of: the file's text as downloaded, the same with its line breaks
+written as `\n`, the whole file base64-encoded (`base64 -i AuthKey_XXXX.p8 | tr -d '\n'`), or
+the base64 body without the BEGIN and END lines. The ids are 10 uppercase letters and digits.
+The server parses both keys before it touches the database (review N1), and names the variable
+that is wrong. On 12-06 production logged "apple: key is not PEM": a key that lost its line
+breaks. `plain-server check-config` runs that check alone (section 9).
 | `PLAIN_BUCKET_ENDPOINT`, `PLAIN_BUCKET_NAME`, `PLAIN_BUCKET_ACCESS_KEY_ID`, `PLAIN_BUCKET_SECRET_ACCESS_KEY`, `PLAIN_BUCKET_REGION`, `PLAIN_BUCKET_PATH_STYLE` | The prod bucket's credentials, as references; region and path style as on dev (required) |
 | `PLAIN_RESEND_API_KEY` | New Resend key (section 6) (required) |
 | `PLAIN_SUPPORT_EMAIL` | The published support address, as on dev (required) |
@@ -51,7 +61,8 @@ Leave unset (the prod defaults are right): `PORT` (Railway sets it), `PLAIN_ADDR
 `PLAIN_PASSKEY_RP_ID`, `PLAIN_PASSKEY_ORIGIN`, `PLAIN_AASA_APPS` (from the team id),
 `PLAIN_APNS_TEAM_ID`, `PLAIN_APNS_TOPIC` (the prod bundle id), `PLAIN_MAIL` (`resend`),
 `PLAIN_MAIL_FROM` (`Plain <signin@plainbrowser.com>`), `PLAIN_MAIL_DAILY_BUDGET` (90),
-`PLAIN_STORAGE_BUDGET_BYTES` (50 GiB), `PLAIN_DB_MAX_CONNS`, `PLAIN_LOG_LEVEL`,
+`PLAIN_STORAGE_BUDGET_BYTES` (50 GiB), `PLAIN_HISTORY_READ_ACCOUNT_BYTES` (256 MiB a day),
+`PLAIN_HISTORY_READ_TOTAL_BYTES` (4 GiB a day; review N17), `PLAIN_DB_MAX_CONNS`, `PLAIN_LOG_LEVEL`,
 `PLAIN_SHUTDOWN_GRACE_S`, `GET_PLAIN_AUTO`.
 
 Never set in prod: `PLAIN_DEV_AUTH_SECRET` (prod refuses to start with it). Set only by the
@@ -119,7 +130,10 @@ Cloudflare publishes new ranges, update that list.
 - `/startz`: Railway's deploy check (section 1).
 - `/healthz`: the process is up. `/readyz`: every check, with codes (operations 9.2); the
   monitor alerts on it. A fresh prod shows `{"status":"ok"}`.
-- Bad deploys: fix forward, never roll back past a migration (operations 9.6).
+- Bad deploys: fix forward, never roll back past a migration, never restart the old
+  deployment once a new one migrated (operations 9.6, section 9).
+- Round 2 adds `history_reads` (history downloads near the day's budget) and `history_space`
+  (stored history near its 8 GiB cap) to `/readyz`.
 
 ## 8. Smoke test after the deploy
 
@@ -155,3 +169,94 @@ Then in a TestFlight build, on a phone:
 3. Lock one phone and send to it: the notification arrives.
 4. Open an invite link and a `plainbrowser.com/@username` link from Messages: each opens Plain.
 5. `railway ssh -- plain-server status`: every job `ok`; the next day `expire_history` too.
+
+## 9. Promoting the server (`server-prod`)
+
+Production deploys the `server-prod` branch. On 12-06 it stood at `e7990a79`, at migration
+0015; `messages` adds 0016 (`ended_sessions`), 0017 (settings record and history log) and 0018
+(their foreign keys cascade), with the routes TestFlight builds need: `/v1/account/settings`,
+`/v1/history/*`, the session-end reasons and the unread reads.
+
+### Order
+
+1. **Server first.** Promote, wait for the deploy, run the smoke checks below.
+2. **Then the client.** Only after the new routes answer in production, cut or release a
+   TestFlight build from `messages`. A client newer than the server gets 404 for settings and
+   history (round 2, B1); a server newer than the client is fine: every change is additive.
+
+### What a deploy does
+
+Railway builds the commit, starts it beside the running build, and sends traffic over only when
+its `/startz` answers 200. At start, in this order: `config.Load` (every variable and both `.p8`
+keys; a failure stops here, with nothing migrated, and the old build keeps serving untouched),
+then the migrations (each in its own transaction, under an advisory lock), then the database
+check, then the API opens and `/startz` turns 200.
+
+During the overlap the old build still serves on the new schema. 0016 to 0018 are additive: new
+tables only, and 0018 changes only 0017's new foreign keys. The old build never reads them. Its
+Delete Account knows nothing of them, so 0018 makes their rows go with the account row (without
+it that delete failed on the new foreign keys; `TestUpgradeFromProduction` covers both). Its
+streams drop the new `history` and `settings` events; a phone catches up at its next sync.
+
+### Fix forward
+
+Once a deploy has migrated, the old build cannot start again (`db.ErrSchemaAhead`). So:
+- A deploy that fails **before** migrating (a config error): fix the variable, redeploy.
+- A deploy that fails **after** migrating: the old deployment keeps serving until it stops.
+  **Never restart, redeploy or roll back to it.** Fix forward on `messages`, run the checklist,
+  promote again.
+- A bug in a promoted build: fix on `messages`, promote. Never move `server-prod` backwards.
+
+### Pre-promote checklist (the lead, from a clean checkout)
+
+```sh
+cd ~/plainbrowser && git fetch origin
+# 1. A fast-forward, from what production runs. Prints "ff ok".
+git merge-base --is-ancestor origin/server-prod origin/messages && echo "ff ok"
+# 2. The schema production is at, and what this promotion adds. Expect 0015, then 0016-0018.
+git ls-tree --name-only origin/server-prod server/internal/db/migrations/ | tail -1
+git diff --stat origin/server-prod origin/messages -- server/internal/db/migrations/
+#    Any migration past 0018: read it first. It must be additive and safe for the old build
+#    during the overlap (no dropped or renamed column or table the old build uses, no new
+#    NOT NULL column without a default, no foreign key the old build's deletes would trip).
+# 3. Every server test, on a throwaway Postgres (the script makes and removes it).
+wt switch --create promote-check --base origin/messages --no-cd
+cd ~/plainbrowser/.claude/worktrees/promote-check/server
+scripts/test.sh -race ./...
+# 4. The dry run: production's state (0001-0015, the same files, checksums enforced), then every
+#    later migration; the old build refused on the new schema; its Delete Account still works.
+scripts/test.sh -v -run TestUpgradeFromProduction ./internal/db/
+# 5. Optional: production's variables parse (both keys, every required setting). Nothing is
+#    printed but "config ok" or the names of what is wrong; the database is not opened. A bad
+#    key fails the deploy before migrating anyway, so this only saves a failed deploy.
+railway run --environment production --service plain-server -- go run ./cmd/plain-server check-config
+cd ~/plainbrowser && wt remove promote-check; git branch -D promote-check 2>/dev/null   # nothing left behind
+```
+
+`TestUpgradeFromProduction` pins production at 0015 (`prodVersion` in
+`server/internal/db/db_test.go`). Move it to the newest migration after each promotion.
+
+### Promote
+
+```sh
+cd ~/plainbrowser && git fetch origin
+git push origin origin/messages:refs/heads/server-prod   # fast-forward only; never --force
+```
+
+The push is the commit the checklist ran on (`origin/messages`). If it is refused as not a
+fast-forward, stop: `server-prod` has a commit `messages` lacks. Then watch the deploy in Railway:
+`/startz` 200 within the 300 s healthcheck.
+
+### Smoke checks after the promotion
+
+```sh
+api=https://api.plainbrowser.com
+curl -s $api/startz; echo                                             # {"status":"ok"}
+curl -s $api/readyz; echo                                             # {"status":"ok"}
+for p in /v1/account/settings /v1/history/records; do                 # 401, no longer 404
+  printf '%s ' $p; curl -s -o /dev/null -w '%{http_code}\n' -H 'Plain-Client: ios/1/1' $api$p
+done
+```
+
+Then section 8's checks, and on a TestFlight build: Read Receipts on one phone shows on the
+other; a second phone signed in to the account gets the history.

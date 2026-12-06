@@ -9,6 +9,8 @@ import PlainSQLite
 extension MessagesEngine {
     /// The stream is up: everything that waited for the network goes now.
     func didConnect() async {
+        // The last batch's acknowledgement, if its answer was lost: no new row would repeat it.
+        await ackCommitted()
         await requeueUnanswered()
         if let pushToken, pushSentKey != pushKey(pushToken.token, sandbox: pushToken.sandbox) {
             await registerPushToken(pushToken.token, sandbox: pushToken.sandbox)
@@ -17,6 +19,8 @@ extension MessagesEngine {
         await refreshUnread()
         // Reports that waited for the network go now (review package 4).
         await flushReports()
+        // Notification replies that waited for their conversation become its draft (review N3).
+        await adoptWaitingReplies()
     }
 
     /// What `pushSentKey` holds for a token: the device, the token and its environment.

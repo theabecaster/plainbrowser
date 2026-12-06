@@ -83,12 +83,19 @@ extension FixedChoices {
     /// back, for messages sent within this long: a message from this morning still goes once the
     /// phone is online; one from last week waits for the person's Retry (it may no longer fit).
     public static let messagesOutboxAutoRetryWithin: TimeInterval = 24 * 60 * 60
+    /// A reply typed on a notification whose conversation this device could not find yet waits
+    /// this long to become that conversation's draft: the queue row that would bring the
+    /// conversation is gone after 30 days too (api §6 rule 4).
+    public static let messagesWaitingReplyKeep: TimeInterval = 30 * 24 * 60 * 60
     /// Queue rows asked for per page (api §6: at most 500; 200 is the server's default and keeps
     /// one page's decrypt-and-store transaction short).
     public static let messagesQueuePage = 200
     /// The "visible" signal's period while a conversation is on screen (api §7: a 15 s signal,
     /// repeated every 10 s).
     public static let messagesVisibleInterval: TimeInterval = 10
+    /// The "visible" signal's next try when the stream is not up yet (a return from the
+    /// background): soon enough that a push in the first seconds back is held.
+    public static let messagesVisibleRetry: TimeInterval = 1
     /// A card picture's inline stand-in: the protocol allows 2,048 bytes of JPEG; 32 px on the
     /// long side at low quality fits with room to spare and blurs well.
     public static let messagesCardThumbPixels = 32

@@ -109,6 +109,9 @@ Every text field lays out on every screen Plain supports with the keyboard up
   window closes to a band and the conversation steps aside; they come back with the keyboard down.
 - **Composers ride the keyboard** (`keyboardLayoutGuide`); their counter and context rows stay in
   them.
+- **A message's menu takes the screen from the keyboard**, as in Messages: a press on a message
+  while typing puts the keyboard down for the menu, and the keyboard comes back when the menu
+  closes, unless its action takes the field (Reply, Edit) or leaves the conversation (Open).
 - **iPad's number pad floats.** For the 6-digit code iPadOS shows a small floating number pad by
   the field, over the page and not under it: nothing moves for it, and the field and its line stay
   clear of it.

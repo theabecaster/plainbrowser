@@ -18,6 +18,7 @@ public final class MessagesPassportService: PassportService {
     }
 
     public var account: MessagesAccountState { messages.account }
+    public var bannedRule: Int? { messages.bannedRule }
     public var profile: MessagesProfile { messages.profile }
     public var requests: [FriendRequest] { messages.requests }
     public var codeFingerprint: String? { messages.codeFingerprint }
@@ -98,6 +99,7 @@ public final class MessagesPassportService: PassportService {
     public func delete(_ request: FriendRequest) async throws { try await messages.delete(request) }
     public func unblock(accountID: String) async throws { try await messages.unblock(accountID: accountID) }
     public func signOut() async { await messages.signOut() }
+    public func refreshBan() async { _ = try? await messages.banRule() }
     public func deleteAccount() async throws { try await messages.deleteAccount() }
 
     public var setupStep: MessagesSetupStep { messages.setupStep }

@@ -184,16 +184,28 @@ extension BrowserViewController {
         // Safety's menu items (Report, Block), where the engine is the real one.
         if let adapter = model as? MessagesServiceModel {
             let safety = MessagesSafety(engine: adapter.service)
-            controller.messageMenuItems = { [weak controller, weak adapter] conversation, message in
-                guard let item = adapter?.engineMessage(message, in: conversation) else { return [] }
-                return [safety.reportAction(for: .message(item), presenter: { controller })]
+            // A ban met while reporting or blocking: the Passport shows the notice.
+            safety.onBanned = { [weak controller] _ in
+                guard let controller else { return }
+                MessagesEntry.showPassport?(controller)
             }
-            controller.conversationMenuItems = { [weak controller, weak adapter] conversation in
+            // Sheets and confirmations go over whatever is on top (the Info sheet, a menu's
+            // own controller): presenting from a controller that already presents does nothing.
+            let presenter: () -> UIViewController? = { [weak controller] in
+                guard var top: UIViewController = controller else { return nil }
+                while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+                return top
+            }
+            controller.messageMenuItems = { [weak adapter] conversation, message in
+                guard let item = adapter?.engineMessage(message, in: conversation) else { return [] }
+                return [safety.reportAction(for: .message(item), presenter: presenter)]
+            }
+            controller.conversationMenuItems = { [weak adapter] conversation in
                 var items: [UIMenuElement] = [
-                    safety.reportAction(for: .conversation(id: MessagesServiceModel.string(conversation)), presenter: { controller }),
+                    safety.reportAction(for: .conversation(id: MessagesServiceModel.string(conversation)), presenter: presenter),
                 ]
                 if let peer = adapter?.enginePeer(of: conversation) {
-                    items.append(safety.blockAction(for: peer, presenter: { controller }))
+                    items.append(safety.blockAction(for: peer, presenter: presenter))
                 }
                 return items
             }
@@ -790,8 +802,9 @@ extension BrowserViewController {
         if !PassportHost.shared.isInstalled { installPassport(messages: service) }
         let passport: (UIViewController) -> Void = { _ in _ = PassportHost.shared.present() }
         if MessagesEntry.showPassport == nil { MessagesEntry.showPassport = passport }
-        if MessagesEntry.addFriend == nil { MessagesEntry.addFriend = passport }
-        if MessagesEntry.showRequests == nil { MessagesEntry.showRequests = passport }
+        // Each row opens the screen it names, not the Passport's home (review M27).
+        if MessagesEntry.addFriend == nil { MessagesEntry.addFriend = { _ in _ = PassportHost.shared.present(route: .addFriend) } }
+        if MessagesEntry.showRequests == nil { MessagesEntry.showRequests = { _ in _ = PassportHost.shared.present(route: .requests) } }
         if MessagesEntry.afterFirstSend == nil {
             MessagesEntry.afterFirstSend = { Task { await PassportNotifications.askAfterFirstSend() } }
         }

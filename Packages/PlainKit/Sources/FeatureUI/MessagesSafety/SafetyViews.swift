@@ -108,17 +108,18 @@ public struct MessagesPrivacyRows: View {
 
     public var body: some View {
         Group {
-            if model.notifications != .notAsked {
-                Section {
-                    Button {
-                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    } label: {
-                        ValueLabel(String(localized: "Notifications"), value: model.notificationsValue).foregroundStyle(Style.ink)
+            Section {
+                Button {
+                    // Not asked yet: iOS's question. Asked: Plain's page in the Settings app.
+                    if model.notifications == .notAsked {
+                        Task { await model.turnOnNotifications() }
+                    } else if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                        UIApplication.shared.open(url)
                     }
-                    .accessibilityIdentifier("passport.notifications")
+                } label: {
+                    ValueLabel(String(localized: "Notifications"), value: model.notificationsValue).foregroundStyle(Style.ink)
                 }
+                .accessibilityIdentifier("passport.notifications")
             }
             Section {
                 Toggle(String(localized: "Read Receipts"), isOn: Binding(
@@ -167,14 +168,30 @@ extension MessagesPrivacyModel {
 }
 
 /// The ban notice, and nothing else of Messages (moderation §7.4): the rule, its title, where to
-/// ask, Sign Out and Delete Account.
+/// ask, Sign Out and Delete Account. Both buttons work while banned (auth §7.3, App Store
+/// 5.1.1(v)); while one runs it shows progress and neither can be tapped again.
 public struct BannedNoticeView: View {
+    /// Which of the two buttons is running.
+    public enum Leaving: Equatable, Sendable { case signOut, delete }
+
     let rule: Int?
+    let supportURL: URL
+    let leaving: Leaving?
+    /// One line under the buttons after a failure.
+    let line: String?
     let onSignOut: () -> Void
     let onDeleteAccount: () -> Void
 
-    public init(rule: Int?, onSignOut: @escaping () -> Void, onDeleteAccount: @escaping () -> Void) {
+    /// - Parameter supportURL: the build's own server's support page
+    ///   (`PassportEnvironment.supportURL`): Plain Dev's never points at production.
+    public init(
+        rule: Int?, supportURL: URL, leaving: Leaving? = nil, line: String? = nil,
+        onSignOut: @escaping () -> Void, onDeleteAccount: @escaping () -> Void
+    ) {
         self.rule = rule
+        self.supportURL = supportURL
+        self.leaving = leaving
+        self.line = line
         self.onSignOut = onSignOut
         self.onDeleteAccount = onDeleteAccount
     }
@@ -193,7 +210,7 @@ public struct BannedNoticeView: View {
                     Text(reason).font(.body).foregroundStyle(Style.inkSecondary)
                 }
                 .accessibilityElement(children: .combine)
-                Link(destination: FixedChoices.messagesSupportURL) {
+                Link(destination: supportURL) {
                     Text(String(localized: "Think it's a mistake? Ask for a Review"))
                         .font(.subheadline)
                         .foregroundStyle(Style.accent)
@@ -203,20 +220,36 @@ public struct BannedNoticeView: View {
                 .tint(Style.accent)
                 .accessibilityIdentifier("banned.support")
                 VStack(spacing: Spacing.s) {
-                    Button(String(localized: "Sign Out"), action: onSignOut)
-                        .font(.headline)
+                    Button(action: onSignOut) {
+                        HStack(spacing: Spacing.s) {
+                            if leaving == .signOut { ProgressView().controlSize(.small) }
+                            Text(String(localized: "Sign Out"))
+                        }
                         .frame(maxWidth: 320)
+                    }
+                        .font(.headline)
                         .buttonStyle(.bordered)
                         .tint(Style.ink)
                         .accessibilityIdentifier("banned.signOut")
                     Button(role: .destructive, action: onDeleteAccount) {
-                        Text(String(localized: "Delete Account")).foregroundStyle(Style.destructive)
+                        HStack(spacing: Spacing.s) {
+                            if leaving == .delete { ProgressView().controlSize(.small) }
+                            Text(String(localized: "Delete Account")).foregroundStyle(Style.destructive)
+                        }
                     }
                         .font(.headline)
                         .buttonStyle(.borderless)
                         .tint(Style.destructive)
+                        .frame(minHeight: Metrics.tapTarget)
                         .accessibilityIdentifier("banned.deleteAccount")
+                    if let line {
+                        Text(line)
+                            .font(.footnote)
+                            .foregroundStyle(Style.ink)
+                            .accessibilityIdentifier("banned.line")
+                    }
                 }
+                .disabled(leaving != nil)
                 .padding(.top, Spacing.s)
             }
             .multilineTextAlignment(.center)

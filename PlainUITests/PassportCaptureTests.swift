@@ -15,7 +15,8 @@ final class PassportCaptureTests: XCTestCase {
     /// Sign-up, the card, add friend, scan, a found person, requests and the profile.
     func testCapture1Passport() throws {
         let scenes = ["offer", "offer-closed", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken",
-                      "print", "home", "mycode", "scanned", "add", "search:ben", "found:ben", "requests", "profile", "camera-off"]
+                      "print", "home", "mycode", "scanned", "add", "search:ben", "found:ben", "requests", "requests-busy",
+                      "requests-failed", "banned", "profile", "camera-off"]
         for scene in scenes {
             let app = XCUIApplication.introSeen()
             app.launchArguments += ["-PlainPassport", scene]
@@ -24,6 +25,36 @@ final class PassportCaptureTests: XCTestCase {
             pause(scene == "scanned" ? 6 : scene == "print" ? 2.2 : 4)
             shot("passport-\(scene.replacingOccurrences(of: ":", with: "-"))")
             if scene == "camera-off" { answerCameraPrompt() }
+            // A request's menu: Report and Block without accepting.
+            if scene == "requests" {
+                let more = app.buttons["requestMore"].firstMatch
+                if more.waitForExistence(timeout: 5) {
+                    more.tap()
+                    pause(1)
+                    shot("passport-requests-menu")
+                }
+            }
+            app.terminate()
+        }
+    }
+
+    /// The safety lane's scenes alone (review package 4): requests with their menu, progress and
+    /// failure line, the ban notice, and the card's Notifications row.
+    func testCapture5SafetyScenes() throws {
+        for scene in ["home", "requests", "requests-busy", "requests-failed", "banned"] {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainPassport", scene]
+            app.launch()
+            pause(4)
+            shot("passport-\(scene)")
+            if scene == "requests" {
+                let more = app.buttons["requestMore"].firstMatch
+                if more.waitForExistence(timeout: 5) {
+                    more.tap()
+                    pause(1)
+                    shot("passport-requests-menu")
+                }
+            }
             app.terminate()
         }
     }
@@ -79,7 +110,7 @@ final class PassportCaptureTests: XCTestCase {
 
     /// Report, block and the Blocked list, the privacy rows and the ban notice.
     func testCapture2Safety() throws {
-        for screen in ["report", "reportEmpty", "block", "blocked", "blockedEmpty", "privacy", "banned"] {
+        for screen in ["report", "reportEmpty", "block", "blocked", "blockedEmpty", "privacy", "notifications", "banned"] {
             let app = XCUIApplication.introSeen()
             app.launchArguments += ["-PlainDesign", "safety:\(screen)", "-PlainDesignDelay", "1"]
             app.launch()

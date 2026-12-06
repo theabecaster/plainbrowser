@@ -137,8 +137,9 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     /// and after a sign-in calls `signedIn(as:resuming:)`.
     @ObservationIgnored public var onNeedsPassport: (SiteCommentsIntent) -> Void = { _ in }
     @ObservationIgnored public var onSendInMessages: (SiteComment) -> Void = { _ in }
-    /// Block @ana: the Messages block of the comment's author.
-    @ObservationIgnored public var onBlock: (SiteComment) -> Void = { _ in }
+    /// Block @ana: the Messages block of the comment's author. True once the server has it; on
+    /// false the shell has said why, and the author's comments stay.
+    @ObservationIgnored public var onBlock: (SiteComment) async -> Bool = { _ in true }
     /// The first answer is on screen: rows, the empty state, a failure or an off state.
     @ObservationIgnored public var onFirstShown: (() -> Void)?
     /// The sheet is gone.
@@ -838,10 +839,18 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
         return true
     }
 
-    /// Blocks the author (the Messages block): their comments and replies leave the view.
+    /// Blocks the author (the Messages block): once the block has gone through, their comments
+    /// and replies leave the view. A failed block hides nothing (the shell says it failed).
     public func block(_ comment: SiteComment) {
+        guard comment.handle != nil else { return }
+        Task {
+            guard await onBlock(comment), !isClosed else { return }
+            hideAuthor(of: comment)
+        }
+    }
+
+    private func hideAuthor(of comment: SiteComment) {
         guard let handle = comment.handle else { return }
-        onBlock(comment)
         withAnimation(SiteCommentsMotion.reflow) {
             threads.removeAll { $0.root.handle == handle }
             for index in threads.indices {

@@ -28,6 +28,8 @@ extension FixedChoices {
     /// "Report sent. Thank you." stays this long before the sheet closes: long enough to read, short
     /// enough not to wait on.
     public static let messagesReportDoneHold: Duration = .milliseconds(900)
-    /// Where the ban notice sends people with a question or an appeal (moderation §7.4, §11).
-    public static let messagesSupportURL = URL(string: "https://plainbrowser.com/support")!
+    /// Where the ban notice sends people with a question or an appeal (moderation §7.4, §11): the
+    /// support page on the web host of the build's own server, so Plain Dev never sends a dev
+    /// account to production (review M16).
+    public static func messagesSupportURL(webHost: String) -> URL { URL(string: "https://\(webHost)/support")! }
 }

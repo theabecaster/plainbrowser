@@ -128,23 +128,16 @@ public final class ReportModel {
                 reportedAccountIDs: reported, chosenMessageIDs: selection.chosen, contextMessageIDs: selection.context,
                 seenThroughSeq: seenThroughSeq
             )
-            if alsoBlock, let person, !person.isBlocked {
-                // The report is safe on the device by now. A failed block is said on the done
-                // screen with Block again; the report is never sent twice.
-                do {
-                    try await engine.block(accountID: person.id)
-                    blocked = true
-                } catch MessagesError.banned {
-                    await banned()
-                    return
-                } catch {
-                    blockFailed = true
-                }
-            }
+            // The report is safe on the device by now. A failed block is said on the done screen
+            // with Block again; the report is never sent twice.
+            guard await blockAlong() else { return }
             Haptic.success.play()
             phase = .done(queued: !sent)
         } catch MessagesError.rateLimited {
+            // Over the daily limit: the report did not go and is not kept (the sheet says so),
+            // but the block asked for with it still happens.
             Haptic.failed.play()
+            guard await blockAlong() else { return }
             phase = .limited
         } catch MessagesError.banned {
             phase = .ready
@@ -153,6 +146,21 @@ public final class ReportModel {
             Haptic.failed.play()
             phase = .failed
         }
+    }
+
+    /// "Also block", once the report is done with: false when the account turned out banned.
+    private func blockAlong() async -> Bool {
+        guard alsoBlock, let person, !person.isBlocked, !blocked else { return true }
+        do {
+            try await engine.block(accountID: person.id)
+            blocked = true
+        } catch MessagesError.banned {
+            await banned()
+            return false
+        } catch {
+            blockFailed = true
+        }
+        return true
     }
 
     /// Block from the sheet: when a report can't go (none to send, over the limit), or again

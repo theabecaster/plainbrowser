@@ -178,7 +178,6 @@ final class ChatMessageCell: UICollectionViewCell {
             isAccessibilityElement = true
             accessibilityLabel = lineLabel.text
             accessibilityTraits = isNotice ? .staticText : .header
-            accessibilityCustomActions = nil
             return
         }
         let message = bubble.message
@@ -319,6 +318,31 @@ final class ChatMessageCell: UICollectionViewCell {
             self.cardView.setPicture(image, fades: true)
         }
     }
+
+    // MARK: VoiceOver (review M31)
+
+    /// The message's actions for VoiceOver: the conversation builds them from the same menu a
+    /// long press shows, only when VoiceOver asks, so scrolling never pays for them.
+    var accessibilityActionsProvider: (() -> [UIAccessibilityCustomAction])?
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get { message == nil ? nil : accessibilityActionsProvider?() }
+        set {}
+    }
+
+    /// A double tap lands on the bubble or the card, not on the row's empty half, so it opens
+    /// what a finger's tap would.
+    override var accessibilityActivationPoint: CGPoint {
+        get {
+            guard let view = focusView, view.window != nil else { return super.accessibilityActivationPoint }
+            let frame = UIAccessibility.convertToScreenCoordinates(view.bounds, in: view)
+            return CGPoint(x: frame.midX, y: frame.midY)
+        }
+        set {}
+    }
+
+    /// The web links in the message's text, in order.
+    var links: [URL] { layout?.links.map(\.url) ?? [] }
 
     // MARK: Hit testing
 

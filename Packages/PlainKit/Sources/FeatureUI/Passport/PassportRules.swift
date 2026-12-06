@@ -24,6 +24,8 @@ public nonisolated struct PassportEnvironment: Sendable, Equatable {
     public var isDev: Bool { webHost == FixedChoices.messagesDevWebHost }
     public var relyingParty: String { webHost }
     public var sharePlainURL: URL { FixedChoices.sharePlainURL(webHost: webHost) }
+    /// Support and ban appeals: this build's server, never a hard-coded host.
+    public var supportURL: URL { FixedChoices.messagesSupportURL(webHost: webHost) }
 
     /// This build's environment. The web host is the one of the server the engine talks to
     /// (`FixedChoices.MessagesServer.resolve`: Plain Dev and every Debug build use dev), so the

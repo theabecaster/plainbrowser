@@ -113,15 +113,21 @@ public struct FriendRequest: Identifiable, Hashable, Sendable {
     /// The one message a request may carry (text only), when it has arrived and opened.
     public var preview: String?
     public var receivedAt: Date
+    /// A group invite: `from` is the person who added this account.
     public var isGroup: Bool
+    /// A group invite's name, when it has arrived: "Ana added you to <title>".
+    public var groupTitle: String?
 
-    public init(id: String, direction: Direction, from: Friend, preview: String?, receivedAt: Date, isGroup: Bool = false) {
+    public init(
+        id: String, direction: Direction, from: Friend, preview: String?, receivedAt: Date, isGroup: Bool = false, groupTitle: String? = nil
+    ) {
         self.id = id
         self.direction = direction
         self.from = from
         self.preview = preview
         self.receivedAt = receivedAt
         self.isGroup = isGroup
+        self.groupTitle = groupTitle
     }
 }
 

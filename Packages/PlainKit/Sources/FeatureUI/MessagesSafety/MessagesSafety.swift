@@ -151,7 +151,10 @@ public final class MessagesSafety {
 
     /// The model for `MessagesPrivacyRows` (Notifications, Read Receipts, Blocked).
     public func privacyModel() -> MessagesPrivacyModel {
-        let model = MessagesPrivacyModel(engine: engine, notifications: { await MessagesPrivacyModel.systemNotifications() })
+        let model = MessagesPrivacyModel(
+            engine: engine, notifications: { await MessagesPrivacyModel.systemNotifications() },
+            ask: { _ = await PassportNotifications.ask() }
+        )
         model.onBanned = { [weak self] rule in self?.onBanned(rule) }
         return model
     }
@@ -165,8 +168,14 @@ public final class MessagesSafety {
     }
 
     /// The ban notice in place of Messages: the rule, where to ask, Sign Out and Delete Account.
-    public func bannedNotice(rule: Int?, onSignOut: @escaping () -> Void, onDeleteAccount: @escaping () -> Void) -> UIViewController {
-        let controller = UIHostingController(rootView: BannedNoticeView(rule: rule, onSignOut: onSignOut, onDeleteAccount: onDeleteAccount))
+    /// The Passport shows its own (`PassportBannedView`); this one is for captures.
+    public func bannedNotice(
+        rule: Int?, supportURL: URL = PassportEnvironment.current().supportURL,
+        onSignOut: @escaping () -> Void, onDeleteAccount: @escaping () -> Void
+    ) -> UIViewController {
+        let controller = UIHostingController(rootView: BannedNoticeView(
+            rule: rule, supportURL: supportURL, onSignOut: onSignOut, onDeleteAccount: onDeleteAccount
+        ))
         controller.view.accessibilityIdentifier = "bannedNotice"
         return controller
     }

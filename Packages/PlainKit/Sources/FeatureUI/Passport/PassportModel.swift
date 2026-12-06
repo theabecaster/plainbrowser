@@ -177,6 +177,8 @@ extension HandleProblem {
 @MainActor
 public protocol PassportService: AnyObject, Observable {
     var account: MessagesAccountState { get }
+    /// The rule a ban names (moderation §7.4) while `account` is `.banned`, once the server said.
+    var bannedRule: Int? { get }
     var profile: MessagesProfile { get }
     var requests: [FriendRequest] { get }
     /// `k` of this account's key (22 base64url characters); nil before the keys are published.
@@ -223,6 +225,8 @@ public protocol PassportService: AnyObject, Observable {
     func unblock(accountID: String) async throws
 
     func signOut() async
+    /// Asks the server for the ban's rule again (moderation §7.4), for the notice.
+    func refreshBan() async
     /// Throws `.reauthRequired` when the sign-in is not fresh: reauthenticate, then call again.
     func deleteAccount() async throws
 
@@ -319,6 +323,7 @@ public final class PassportFixtureService: PassportService {
 
     public var script = Script()
     public private(set) var account: MessagesAccountState
+    public var bannedRule: Int?
     public private(set) var profile = MessagesProfile()
     public private(set) var requests: [FriendRequest] = []
     public private(set) var codeFingerprint: String?
@@ -365,7 +370,20 @@ public final class PassportFixtureService: PassportService {
                 from: Friend(id: "00000000-0000-7000-8000-000000000004", handle: "leo"), preview: "Hey, it's Leo from the climbing gym.",
                 receivedAt: created.addingTimeInterval(3600)
             ),
+            FriendRequest(
+                id: "00000000-0000-7000-8000-000000000102", direction: .incoming,
+                from: Friend(id: "00000000-0000-7000-8000-000000000006", handle: "sam", name: "Sam"), preview: nil,
+                receivedAt: created.addingTimeInterval(1800), isGroup: true, groupTitle: "Climbing Saturdays"
+            ),
         ]
+        return service
+    }
+
+    /// A banned account, as the ban notice's captures show it.
+    public static func banned(rule: Int? = 3) -> PassportFixtureService {
+        let service = PassportFixtureService(account: .banned)
+        service.bannedRule = rule
+        service.signInMethod = .apple
         return service
     }
 
@@ -543,6 +561,8 @@ public final class PassportFixtureService: PassportService {
         signInMethod = nil
         unsentCount = 0
     }
+
+    public func refreshBan() async { calls.append("refreshBan") }
 
     public func signOut() async {
         calls.append("signOut")

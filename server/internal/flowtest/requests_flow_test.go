@@ -243,6 +243,60 @@ func TestDMRequests(t *testing.T) {
 	e.want(e.call("POST", "/v1/conversations/x/accept", btok, nil), 404, "not_found")
 }
 
+// Review M17: a DM request its recipient deleted three times is not started
+// again. The sender's next message is answered as usual, reaches none of the
+// recipient's devices and starts no request; the recipient writing first
+// opens the conversation again both ways.
+func TestDeletedRequestsStopRestarting(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	c := e.dmChat(ana, ad, ben)
+	path := "/v1/conversations/" + c.id.String()
+	// Ana's envelopes on Ben's devices.
+	envelopes := func() int {
+		return e.count(`SELECT count(*) FROM queue_rows q JOIN devices d USING (device_id)
+			WHERE d.account_id = $1 AND q.kind = 'envelope' AND q.sender_account = $2`, ben.account, ana.account)
+	}
+	for g := 1; g <= 3; g++ {
+		c.say(ana, atok, protocol.NotifyNormal)
+		r := e.want(e.call("GET", path, btok, nil), 200, "")
+		if e.stateOf(btok, c.id) != "request" || r.Body["generation"] != float64(g) {
+			t.Fatalf("request %d: %v", g, r.Body)
+		}
+		e.want(e.call("DELETE", path+"/request", btok, map[string]any{"generation": g}), 204, "")
+	}
+	// The fourth: Ana is answered as before; Ben gets nothing and no request.
+	c.say(ana, atok, protocol.NotifyNormal)
+	if s := e.stateOf(btok, c.id); s != "deleted" {
+		t.Fatalf("a fourth request started: %s", s)
+	}
+	if n := envelopes(); n != 0 {
+		t.Fatalf("%d envelope rows reached Ben", n)
+	}
+	if r := e.want(e.call("GET", path, btok, nil), 200, ""); r.Body["generation"] != float64(3) {
+		t.Fatalf("generation moved: %v", r.Body["generation"])
+	}
+	c.say(ana, atok, protocol.NotifyNormal)
+	// Control bundles (edits, reactions, unknown kinds) stop too.
+	e.want(c.send(ana, atok, protocol.ClassControl, protocol.NotifyNone), 200, "")
+	if n := envelopes(); n != 0 {
+		t.Fatalf("%d envelope rows reached Ben", n)
+	}
+	// Ben writes first: the conversation is his again, and Ana's messages arrive.
+	c.say(ben, btok, protocol.NotifyNormal)
+	if s := e.stateOf(btok, c.id); s != "accepted" {
+		t.Fatalf("after Ben wrote: %s", s)
+	}
+	c.say(ana, atok, protocol.NotifyNormal)
+	if n := envelopes(); n != 1 {
+		t.Fatalf("%d envelope rows after Ben wrote, want 1", n)
+	}
+}
+
 // Wire §8: a reply accepts, with the request_accepted row.
 func TestReplyAccepts(t *testing.T) {
 	e := newDeviceEnv(t)

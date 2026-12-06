@@ -88,6 +88,8 @@ public final class PassportHost {
     public var entries: () -> [PassportEntry] = { [] }
 
     private var service: (any PassportService)?
+    /// Report and Block for requests, and the ban notice's way back in (the engine's own only).
+    private var safety: MessagesSafety?
     private var authorizer: (any PassportAuthorizing)?
     private var presenter: (() -> UIViewController?)?
     private weak var presented: UIViewController?
@@ -101,6 +103,11 @@ public final class PassportHost {
     ///   root); asked each time, so it follows the active window.
     public func install(messages: MessagesService, presenter: @escaping () -> UIViewController?) {
         install(service: MessagesPassportService(messages), authorizer: PassportAuthorizer(), presenter: presenter)
+        let safety = MessagesSafety(engine: messages)
+        // A ban met while reporting or blocking: the Passport shows the notice (the account's
+        // state is already `.banned`).
+        safety.onBanned = { [weak self] _ in _ = self?.present() }
+        self.safety = safety
     }
 
     func install(service: any PassportService, authorizer: any PassportAuthorizing, presenter: @escaping () -> UIViewController?) {
@@ -116,10 +123,14 @@ public final class PassportHost {
     /// - Parameter onClosed: the caller's own way on (Site Comments' sheet under it): called once
     ///   the Passport has gone, signed in or not. A finished sign-in then closes the Passport and
     ///   goes back to the caller; `onSignedUp` and `onSignedIn` are not called.
+    /// - Parameter route: a screen to open on the signed-in Passport (Add a Friend, Requests).
     @discardableResult
-    public func present(link: PassportLink? = nil, onClosed: (@MainActor () -> Void)? = nil) -> PassportCoordinator? {
+    public func present(
+        link: PassportLink? = nil, route: PassportRoute? = nil, onClosed: (@MainActor () -> Void)? = nil
+    ) -> PassportCoordinator? {
         if let coordinator, presented?.presentingViewController != nil {
             if let link { coordinator.receive(link) }
+            if let route { coordinator.open(route) }
             return coordinator
         }
         guard let service, let authorizer, var top = presenter?() else { return nil }
@@ -131,6 +142,7 @@ public final class PassportHost {
         if let emailDraft { coordinator.flow.restore(emailDraft) }
         emailDraft = nil
         if let link { coordinator.receive(link) }
+        if let route { coordinator.open(route) }
         show(coordinator, over: top, onClosed: onClosed)
         return coordinator
     }
@@ -151,6 +163,16 @@ public final class PassportHost {
             guard let self else { return }
             if onClosed != nil { return self.dismiss() }
             self.dismiss { self.onSignedIn?() }
+        }
+        if let safety {
+            coordinator.onReportRequest = { [weak self] request in
+                guard let top = self?.topOfPassport() else { return }
+                top.present(safety.reportSheet(for: .person(Self.person(of: request))), animated: true)
+            }
+            coordinator.onBlockRequest = { [weak self] request in
+                guard let top = self?.topOfPassport() else { return }
+                safety.confirmBlock(Self.person(of: request), from: top)
+            }
         }
         let host = PassportSheetController(rootView: PassportView(coordinator: coordinator) { [weak self] in self?.dismiss() })
         // Gone by Done, a swipe, or a finished sign-in: the caller goes on, once.
@@ -197,6 +219,18 @@ public final class PassportHost {
         flow.closing()
     }
 
+    /// What is on top of the Passport's sheet now: where a request's report or block shows.
+    private func topOfPassport() -> UIViewController? {
+        guard var top = presented, top.presentingViewController != nil else { return nil }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        return top
+    }
+
+    /// The person a request is from, with the conversation the report reads.
+    private static func person(of request: FriendRequest) -> Friend {
+        Friend(id: request.from.id, handle: request.from.handle, name: request.from.name, conversationID: request.id)
+    }
+
     public func dismiss(completion: (() -> Void)? = nil) {
         guard let presented, presented.presentingViewController != nil else {
             completion?()
@@ -217,7 +251,8 @@ public final class PassportHost {
     ///
     /// `offer`, `offer-closed`, `email`, `email-typo`, `email-code`, `email-wrong`, `handle`,
     /// `handle-taken`, `print`, `home`, `code`,
-    /// `scanned`, `add`, `mycode`, `profile`, `requests`, `scanner`, `found:<handle>`,
+    /// `scanned`, `add`, `mycode`, `profile`, `requests`, `requests-busy`, `requests-failed`,
+    /// `banned`, `scanner`, `found:<handle>`,
     /// `link:<handle>`, `search:<handle>`, `camera-off`, `live` (the engine's own service,
     /// installed by the shell).
     public static let debugArgument = "-PlainPassport"
@@ -239,7 +274,8 @@ public final class PassportHost {
         let argument = parts.count > 1 ? parts[1] : "ben"
         let signedOut = ["offer", "offer-closed", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken", "print",
                          "again-replaced", "again-email", "deleted", "switch"].contains(name)
-        let service = signedOut ? PassportFixtureService() : PassportFixtureService.signedIn()
+        let service = name == "banned" ? PassportFixtureService.banned()
+            : signedOut ? PassportFixtureService() : PassportFixtureService.signedIn()
         // Setting up a phone without the account key, and why a session ended (review B3, M10,
         // M14): the engine's states, shown as they land.
         if let account = service.account.account, name.hasPrefix("setup-") {
@@ -255,6 +291,9 @@ public final class PassportHost {
         service.allowsDevelopmentSignIn = false
         install(service: service, authorizer: PassportFixtureAuthorizer(), presenter: presenter)
         guard let coordinator = present() else { return }
+        // The request menu's items, as the engine's Passport has them (they open nothing here).
+        coordinator.onReportRequest = { _ in }
+        coordinator.onBlockRequest = { _ in }
         let flow = coordinator.flow
         Task {
             if await Self.scriptSignIn(name, flow: flow, service: service) { return }
@@ -266,7 +305,13 @@ public final class PassportHost {
                 service.simulateScan(by: "leo")
             case "add": coordinator.path = [.addFriend]
             case "profile": coordinator.path = [.profile]
-            case "requests": coordinator.path = [.requests]
+            case "requests": coordinator.open(.requests)
+            case "requests-busy", "requests-failed":
+                coordinator.open(.requests)
+                guard let request = coordinator.home.incomingRequests.first else { return }
+                if name == "requests-busy" { service.script.delay = .seconds(60) } else { service.script.nextFailure = .server(code: "capture") }
+                try? await Task.sleep(for: .seconds(1))
+                await coordinator.home.accept(request)
             case "scanner", "camera-off": coordinator.scanTapped()
             case "found": coordinator.showFound(PassportCode(handle: argument, k: PassportFixtureService.fingerprint), source: .scan)
             case "link": coordinator.receive(.add(PassportCode(handle: argument, k: PassportFixtureService.fingerprint)))

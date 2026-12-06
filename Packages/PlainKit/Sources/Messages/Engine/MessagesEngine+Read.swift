@@ -99,7 +99,8 @@ extension MessagesEngine {
                     // A request from a blocked account is not shown (the server holds its rows too).
                     guard let from, !from.isBlocked else { continue }
                     out.requests.append(FriendRequest(
-                        id: id, direction: .incoming, from: from, preview: preview ?? (isGroup ? (r["title"] as String?) : nil), receivedAt: Self.date(r["last_activity_at"]), isGroup: isGroup
+                        id: id, direction: .incoming, from: from, preview: preview, receivedAt: Self.date(r["last_activity_at"]), isGroup: isGroup,
+                        groupTitle: isGroup ? (r["title"] as String?) : nil
                     ))
                     continue
                 }

@@ -446,6 +446,7 @@ actor FakeServer: MessagesTransport {
             guard let a = accounts.values.first(where: { $0.handle == parts[2] }) else { return error(404, "not_found") }
             return (200, ["account_id": a.id.uuidString, "handle": parts[2]])
         case ("GET", "blocks"): return (200, ["accounts": []])
+        case ("POST", "reports"): return (202, ["report_id": (body["report_id"] as? String) ?? "", "status": "received"])
         case ("GET", "unread"):
             // Unscripted, the fake keeps no counts: it says nothing rather than "nothing unread".
             guard let summary = unreadSummaries[session.name] else { return error(404, "not_found") }

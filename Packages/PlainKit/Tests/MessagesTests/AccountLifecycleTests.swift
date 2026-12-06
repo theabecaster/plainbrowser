@@ -231,6 +231,13 @@ import Testing
     @Test func lostPrekeyAnswerRetriesTheSameKeys() async throws {
         let pair = try await Pair.make(activate: false)
         let ana = pair.ana
+        // Sign-up starts both phones' loops anyway (`setHandle`), and each loop's start-up upkeep
+        // runs before its stream opens: both must be done before the clock jumps, or a late one
+        // counts as an upload here.
+        try await eventually("both phones started") {
+            let a = await ana.probe.connection, b = await pair.ben.probe.connection
+            return a == .connected && b == .connected
+        }
         let orphan = PrekeyPrivate()
         try ana.secrets.store(orphan)
         // Eight days on: one window is due.

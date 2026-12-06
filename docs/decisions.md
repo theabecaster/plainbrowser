@@ -9915,3 +9915,43 @@ other lane owns.
 - **Not covered:** sign-out tokens kept by an install that is then deleted before they are
   confirmed stay as orphaned Keychain items (the list went with the app; the Keychain has no
   listing call here). The server keeps the device as dormant and drops it after 35 days.
+
+## Messages: a pin that lands during a scan (2026-12-06, fix-trust-flake lane)
+
+- **`aChangeHeldForAnAcceptNeverAgesOut` failed about 1 run in 3 on a loaded test Mac:** `add`
+  threw `.notAllowed`. Ben's check of Ana's code ran before her DM's create commit reached his
+  stream, so it was a "not a contact" check. The stream then pinned Ana (`requirePins`, `tofu`)
+  before Add, and Add's first-contact path refused any pin that existed. Not from the r2-history /
+  r2-trust-policy merge; the window was there before.
+- **The same happens to a person:** Ana's message request lands while Ben's found card is up. Add
+  failed with "Couldn't check @ana's code." though nothing about her key had changed.
+- **Decided:** Add on a "not a contact" check goes on when a pin appeared since the check and holds
+  the very key that was checked (not `changed`): the pin becomes `verified` for a scan with a
+  code, as for a contact. A pin of another key, or a `changed` one, still ends the attempt, so the
+  seal is only ever for the scanned key (share-profile §5.2 step 6). The stored pin is read into
+  the cache first, so nothing awaits between that test and the save.
+- **Test:** `aPinThatLandsDuringTheScanKeepsTheAdd` puts the pin between check and Add on every
+  run, with the scanned key (Add goes on, verified on the account) and with another key (refused,
+  nothing verified).
+- **Other intermittent failures found while looping the suite (20 runs required clean):**
+  - **A deleted chat stayed in another phone's list (engine).** Delete reaches the account's other
+    phones two ways: the deleting phone's `sync` message and the settings record's `cleared`. The
+    record hid the chat; the `sync` message only cleared it. When the `sync` message came first,
+    the record then found the chat already cleared and skipped it, so an empty chat stayed listed.
+    The `sync` path now hides it the same way (`hideCleared`, used by both). Either path keeps the
+    chat listed while a message of this phone is still on its way there (no `seq` yet), so its
+    send stays visible (Codex). `aDeleteThatArrivesBeforeTheRecordHidesTheChat` holds the record
+    back so the `sync` message always comes first.
+  - **`lostPrekeyAnswerRetriesTheSameKeys` (test race):** sign-up starts both phones' loops even
+    with `activate: false`, and each loop's start-up prekey upkeep runs before its stream opens.
+    Ben's ran late, after the test moved the clock 8 days, and counted as a third upload. The test
+    now waits for both streams before moving the clock.
+  - **`cryptoRoundTripThroughTheStore` (test race):** a relaunched engine publishes its account
+    state before its conversation list (`addContinuation`), so the test waits for the list.
+  - **`historyFromBeforeTheLogComesAlong` (test race):** the test wrote the snapshot seeds, then
+    dropped the server's log. A flush already running could take the seeds and send the snapshot
+    before the drop, which then erased it, and nothing was left to send. The log now goes first.
+  - **The new-phone trust tests (test race):** Ana's new phone could send before it learned Ben's
+    new phone. The real server refuses a message that leaves out a current device (api §5 rule 7)
+    and the sender reseals; the scripted server does not check. The tests wait until Ana's phone
+    knows Ben's new device.

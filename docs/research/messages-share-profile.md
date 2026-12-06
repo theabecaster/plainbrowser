@@ -314,7 +314,9 @@ app-scheme = the environment's scheme (share-plain §4.3), exactly
    current is dropped without touching state. Before any pin or Accept the app re-reads, in the
    same storage transaction: the contact's state and keys (unchanged since the check), and the
    block list (not blocked). A difference ends the attempt with "Couldn't check @ben's code." and
-   Try Again. A camera authorization answer that arrives after the scanner closed is ignored.
+   Try Again. One exception: a pin that appeared since a "not a contact" check (their message
+   request landed meanwhile) is no difference when it holds the checked key and is not `changed`;
+   Add treats it as a contact (decisions.md, "a pin that lands during a scan"). A camera authorization answer that arrives after the scanner closed is ignored.
 7. Done in the found card's header returns to scanning (the camera restarts, focus returns to
    the viewfinder). Done in the scanner closes it; focus returns to the control that opened it.
 

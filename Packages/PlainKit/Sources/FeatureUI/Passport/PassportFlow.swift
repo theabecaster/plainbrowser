@@ -298,7 +298,10 @@ public final class PassportFlow {
             awaitingSignIn = false
             guard !isClosed else { return }
             // A sign-in makes Messages real on this device too: the Turn On card first, once.
-            if !offerNotifications(then: .signedIn) { onSignedIn?() }
+            offerNotifications(then: .signedIn) { [weak self] in
+                guard let self, !self.isClosed, self.service.account.account != nil else { return }
+                self.onSignedIn?()
+            }
         case .handle, .print, .notifications, .stopped:
             awaitingSignIn = false
         case .home, .name, .loading, .offer, .email:
@@ -871,9 +874,10 @@ public final class PassportFlow {
         music?.resolve()
         musicStage = .home
         // Messages is real now: the Turn On card first, once, while iOS has never asked.
-        if offerNotifications(then: .signedUp) { return }
-        sync()
-        onSignedUp?()
+        offerNotifications(then: .signedUp) { [weak self] in
+            self?.sync()
+            self?.onSignedUp?()
+        }
     }
 
     // MARK: Notifications
@@ -887,8 +891,23 @@ public final class PassportFlow {
         Task { await notifications.refresh() }
     }
 
-    /// Shows the Turn On card when the rules allow it: true when it shows.
-    private func offerNotifications(then next: NotificationsNext) -> Bool {
+    /// Shows the Turn On card when the rules allow it, else runs `otherwise`. iOS's answer not
+    /// read yet (the read started as the flow opened is still out): read first, then decide.
+    private func offerNotifications(then next: NotificationsNext, otherwise: @escaping () -> Void) {
+        guard notifications.hasStatus else {
+            let notifications = notifications
+            Task { [weak self] in
+                await notifications.refresh()
+                guard let self else { return }
+                if !self.showNotificationsCard(then: next) { otherwise() }
+            }
+            return
+        }
+        if !showNotificationsCard(then: next) { otherwise() }
+    }
+
+    /// The card, when the rules allow it: true when it shows.
+    private func showNotificationsCard(then next: NotificationsNext) -> Bool {
         guard !isClosed, notifications.offersStep, let account = service.account.account?.id else { return false }
         askingNotifications = (account, next)
         sync()

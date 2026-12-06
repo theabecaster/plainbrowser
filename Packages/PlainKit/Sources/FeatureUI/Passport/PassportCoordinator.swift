@@ -85,7 +85,7 @@ enum PassportCamera {
 /// sign-in (`PassportNotificationsAsk`), and iOS's question only on a Turn On. After a no, the
 /// Passport has one row, "Off", that opens Plain's notification settings.
 public enum PassportNotifications {
-    public enum State: Equatable, Sendable {
+    public nonisolated enum State: Equatable, Sendable {
         case notAsked, on
         /// Allowed with alerts off: "Delivered Quietly".
         case quiet

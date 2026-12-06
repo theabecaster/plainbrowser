@@ -12,8 +12,12 @@ final class ScriptedNotificationsAsk: PassportNotificationsAsking {
     private(set) var notNows = 0
     private(set) var refreshes = 0
 
+    var hasStatus = true
     var offersStep: Bool { offers }
-    func refresh() async { refreshes += 1 }
+    func refresh() async {
+        refreshes += 1
+        hasStatus = true
+    }
     func turnOn() async {
         turnOns += 1
         offers = false
@@ -193,6 +197,19 @@ final class ScriptedIOS {
         flow.closing()
         #expect(flow.stage == .home)
         #expect(ask.turnOns == 0 && ask.notNows == 0)
+        #expect(!signedUp)
+    }
+
+    /// iOS's answer still out when the print ends (review): read first, then the card.
+    @Test func unreadStatusIsReadBeforeDeciding() async {
+        let flow = flow()
+        var signedUp = false
+        flow.onSignedUp = { signedUp = true }
+        await signUp(flow)
+        ask.hasStatus = false
+        flow.finishPrint()
+        await settle { flow.stage == .notifications }
+        #expect(flow.stage == .notifications)
         #expect(!signedUp)
     }
 

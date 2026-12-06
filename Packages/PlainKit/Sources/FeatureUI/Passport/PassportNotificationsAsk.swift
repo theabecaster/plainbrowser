@@ -46,6 +46,8 @@ public nonisolated struct PassportNotificationsRules: Equatable, Sendable {
 public protocol PassportNotificationsAsking: AnyObject {
     /// The Turn On card should follow the sign-up or sign-in that just finished.
     var offersStep: Bool { get }
+    /// iOS's answer has been read at least once (else the flow reads it before deciding).
+    var hasStatus: Bool { get }
     /// Reads iOS's answer again (the flow calls it as it opens, so the card's decision is fresh).
     func refresh() async
     /// Turn On on the card: iOS's question, then its answer is read. The card counts as answered.
@@ -93,6 +95,7 @@ public final class PassportNotificationsAsk: PassportNotificationsAsking {
     }
 
     public var offersStep: Bool { rules.offersStep }
+    public var hasStatus: Bool { status != nil }
 
     /// At launch (where the app makes Messages): reads iOS's answer now and each time Plain
     /// becomes active (a change made in the Settings app). Once.
@@ -147,6 +150,7 @@ public final class PassportNotificationsAsk: PassportNotificationsAsking {
 @MainActor
 final class PassportNotificationsNever: PassportNotificationsAsking {
     var offersStep: Bool { false }
+    var hasStatus: Bool { true }
     func refresh() async {}
     func turnOn() async {}
     func notNow() {}

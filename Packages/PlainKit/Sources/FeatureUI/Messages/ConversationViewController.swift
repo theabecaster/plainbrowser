@@ -262,6 +262,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// The notifications' second chance (`PassportNotificationsAsk.takeLine`): one line over the
     /// composer, named for the other person in a one-to-one conversation.
+    /// The conversation is on screen (in the navigation, and Messages itself shows).
+    var isShowing: Bool { isVisible }
+
     func showNotificationsLine(onTurnOn: @escaping () -> Void, onClose: @escaping () -> Void) {
         guard isViewLoaded, let summary else { return }
         composer.showNotificationsLine(name: summary.isGroup ? nil : summary.title, onTurnOn: onTurnOn, onClose: onClose)

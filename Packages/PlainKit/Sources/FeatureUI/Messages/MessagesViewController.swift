@@ -1,6 +1,7 @@
 #if os(iOS)
 import BrowserCore
 import DesignSystem
+import Observation
 import PerfSignposts
 import SwiftUI
 import UIKit
@@ -256,12 +257,27 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         let ask = PassportNotificationsAsk.shared
         Task { [weak conversation] in
             if ask.status == nil { await ask.refresh() }
-            guard let conversation, conversation.viewIfLoaded?.window != nil, ask.takeLine() else { return }
+            guard let conversation, conversation.isShowing, ask.takeLine() else { return }
             conversation.showNotificationsLine(
                 onTurnOn: { Task { await ask.turnOnFromLine() } },
                 onClose: { Signposts.signposter.emitEvent(Signposts.passportNotifications, "lineClose") }
             )
+            Self.hideLineOnAnswer(in: conversation, ask: ask)
         }
+    }
+
+    /// iOS answered elsewhere (the Passport's row, the Settings app): the line has nothing left
+    /// to offer and goes.
+    private static func hideLineOnAnswer(in conversation: ConversationViewController, ask: PassportNotificationsAsk) {
+        let answered = withObservationTracking {
+            ask.status != .notAsked
+        } onChange: { [weak conversation] in
+            Task { @MainActor in
+                guard let conversation else { return }
+                hideLineOnAnswer(in: conversation, ask: ask)
+            }
+        }
+        if answered { conversation.composer.hideNotificationsLine() }
     }
 
     func conversationGoBack(_ conversation: ConversationViewController) {

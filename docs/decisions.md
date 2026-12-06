@@ -9312,8 +9312,13 @@ it doesn't break apart and make conversations incoherent."
 - **The report sheet ends at the keyboard** (`KeyboardFittingSheet`: the hosting view's bottom on
   `keyboardLayoutGuide`): presented as a plain `UIHostingController` form sheet, its list kept no
   room for the keyboard and the note stayed under it on every phone.
-- **Codex rounds:** code (four findings, all fixed: composed text and a hardware Return in Site
-  Comments, stale delayed scrolls, the spam line's growth, the heading check's padding); design on
+- **Messages sheets with a medium detent open to the large one** when their own field takes the
+  keyboard (`KeyboardExpandingSheet`): at AX3 on the Duo's outer screen the group's name sat
+  under the keyboard in the half sheet.
+- **Codex rounds:** code round 1 (four findings, all fixed: composed text and a hardware Return in
+  Site Comments, stale delayed scrolls, the spam line's growth, the heading check's padding); code
+  round 2 on the follow-ups (the sheet's observer across deinit isolation, Command/Control-Return
+  left to the system; both fixed); design on
   the contact sheets (no blocking issues; Not Now is a scroll away, peeking over the keyboard, where
   the form doesn't fit; Site Comments' "−12" over-limit count is left to that screen's lane).
 ## Messages: the Accept row (2026-12-06, fix-accept-row lane)

@@ -543,7 +543,7 @@ func TestSupport(t *testing.T) {
 	rec := do(s, "GET", "/support")
 	webHeaders(t, rec, false)
 	body := rec.Body.String()
-	if rec.Code != 200 || !strings.Contains(body, `<a href="mailto:help@example.com">help@example.com</a>`) ||
+	if rec.Code != 200 || !strings.Contains(body, `<!--email_off--><a href="mailto:help@example.com">help@example.com</a><!--/email_off-->`) ||
 		!strings.Contains(body, "<h1>Plain support</h1>") || strings.Contains(body, "<script") || strings.Contains(body, "/get/go") {
 		t.Fatalf("%d %s", rec.Code, body)
 	}

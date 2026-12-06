@@ -143,7 +143,7 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 {{if .Refresh}}<meta http-equiv="refresh" content="0; url=/get/go">
 {{end}}<style>{{.Style}}</style>
 </head>
-<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{if .Comment}} data-c="1"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Unavailable}}<p>Plain isn't available yet.</p>{{else}}{{if .Link}}<a href="/get/go">Get Plain</a>{{end}}{{end}}{{if .Email}}<p>Questions, reports and appeals: <a href="mailto:{{.Email}}">{{.Email}}</a></p>{{end}}{{if .Open}}<p id="t">Then come back here and tap Open in Plain.</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
+<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{if .Comment}} data-c="1"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Unavailable}}<p>Plain isn't available yet.</p>{{else}}{{if .Link}}<a href="/get/go">Get Plain</a>{{end}}{{end}}{{if .Email}}<p>Questions, reports and appeals: {{.Email}}</p>{{end}}{{if .Open}}<p id="t">Then come back here and tap Open in Plain.</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
 </html>
 `))
 
@@ -158,10 +158,20 @@ type pageData struct {
 	Scheme      string
 	Handle      string
 	Comment     bool
-	Email       string
+	Email       template.HTML // the support link, kept from Cloudflare's email obfuscation (supportLink)
 	Heading     string
 	Style       template.CSS
 	Script      template.JS
+}
+
+// supportLink is the mailto link on /support, inside Cloudflare's email_off markers. The zone's
+// Email Obfuscation would otherwise rewrite it to "[email protected]" plus a decoding script
+// that this page's CSP (no script-src) blocks, leaving neither address nor working link.
+// html/template drops comments from template text, so the markers are added here; the address
+// is already checked to be a plain one (no quotes, brackets or spaces), and escaped anyway.
+func supportLink(email string) template.HTML {
+	e := template.HTMLEscapeString(email)
+	return template.HTML(`<!--email_off--><a href="mailto:` + e + `">` + e + `</a><!--/email_off-->`)
 }
 
 // Site is the rendered web host.
@@ -209,7 +219,7 @@ func New(cfg Config) *Site {
 		// The published contact (moderation 11): the App Store support URL
 		// and the address on the ban notice.
 		s.support = s.render(pageData{Description: "Help with Plain.", Path: "/support", Heading: "Plain support",
-			Link: false, Email: cfg.SupportEmail})
+			Link: false, Email: supportLink(cfg.SupportEmail)})
 	}
 	// /c: one static page for every shared comment (site-comments §9). It
 	// shows no comment; the host and the id stay in the fragment, which no

@@ -185,8 +185,18 @@ struct PassportSignUpView: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
                 .visibleRoom($room)
+                #if DEBUG
+                .onScrollGeometryChange(for: [CGFloat].self) { g in
+                    [g.contentOffset.y, g.contentSize.height, g.containerSize.height, g.contentInsets.top, g.contentInsets.bottom].map { $0.rounded() }
+                } action: { _, v in
+                    PassportScrollTrace.shared.log("geo off=\(v[0]) content=\(v[1]) box=\(v[2]) inT=\(v[3]) inB=\(v[4]) short=\(isShort) head=\(showsHeading(isShort: isShort)) phase=\(flow.formPhase)")
+                }
+                #endif
             }
         }
+        #if DEBUG
+        .overlay(alignment: .topLeading) { PassportScrollTraceView() }
+        #endif
         .paperSheet()
         .sheetTitle("") { EmptyView() } trailing: {
             HStack(spacing: 0) {

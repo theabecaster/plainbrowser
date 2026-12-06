@@ -8828,3 +8828,12 @@ after each call returns) found these, now fixed:
   Apple sheet, a failed sign-in or an email sign-in clears the pending name, so an email account
   never gets an earlier Apple sheet's name; another account's profile starts with empty fields.
   The pending slot lives up to a day, so a restart that cut an Apple sign-up still finds it.
+- **Codex design round (same night), taken:** the intro's heading says "Your Profile" on the
+  profile (as the sheet does) and on the phone its line steps aside while a field is open, so the
+  heading stays in view over the keyboard; the last control of the open part keeps a little room
+  over the keyboard; the wrong-code line is "That code didn't match. Try the newest email."
+  **Not taken:** a "Send Code" text button (the arrow in the field and the keyboard's Send are
+  Apple's own pattern, and the line under the field says a code is coming); persistent labels over
+  the profile fields (the line under them names both, and the placeholders say Name (optional) and
+  username); a smaller blank card and a fixed top-aligned form (the card is the sign-up's
+  signature, written as the username is typed); darker field prompts (system placeholder color).

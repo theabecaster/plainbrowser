@@ -140,7 +140,7 @@ A closed Apple sheet shows nothing: closing is a choice, not an error.
 
 ## Accessibility
 
-- VoiceOver: the start screen reads title, line, lock line, then the buttons in order. The code
+- VoiceOver: the start screen reads title, line, then the buttons in order (lock line removed 2026-12-05). The code
   field is one element ("Code, 6 digits"); a failure is announced. Busy buttons say "In
   progress".
 - Large text: everything scrolls; buttons and the email wrap and grow; the card shrinks first,

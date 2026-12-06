@@ -146,7 +146,8 @@ reads `GET /v1/history/records?after=<cursor>` page by page to the head. For eac
 1. Skip ids it wrote or read before (`history_seen`).
 2. Open the blob: version 1, its `key_id`, the AEAD. Parse the plaintext. Check the record id
    equals the one computed from the opened fields, `recipient_account` is this account,
-   `SHA-256(body)` = `body_hash`, and `sender_ts` equals the client id's time. Any failure: the
+   `SHA-256(body)` = `body_hash`, `sender_ts` equals the client id's time, and the sender's
+   signature verifies under a key from the sender's list chain. Any failure: the
    record is skipped and logged. A blob under another `key_id` (a replaced account key) cannot be
    read by design (§6 rule 5): that history is gone, as for the profile.
 3. The conversation must be known (its commit chain bootstrapped from the queue). If it is not yet,

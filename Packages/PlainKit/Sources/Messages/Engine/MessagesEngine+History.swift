@@ -371,6 +371,13 @@ extension MessagesEngine {
                 return false
             }
             let plaintext = EnvelopePlaintext(header: h, headerBytes: e.headerBytes, body: e.body, sig: e.sig, bucket: MessagesRules.paddingBuckets[0])
+            // The sender's own signature, under a key of its account's list chain: the account
+            // key seals the log, but only the sender could have written the words.
+            guard let key = try await historyDeviceKey(h.senderAccount, h.senderDevice), plaintext.isSigned(by: key) else {
+                Self.log.error("history record skipped: signature")
+                await markSeen(id)
+                return false
+            }
             let opened = OpenedEnvelope(plaintext: plaintext, body: body, notify: h.notify)
             let fields = Wire.EnvelopeFields(q: 0, seq: e.seq, at: e.at, conversationID: conversation, header: h)
             try await applyBody(opened, fields: fields, heldID: nil, history: HistoryApply(recordID: id, old: e.at < enrolled))
@@ -378,6 +385,27 @@ extension MessagesEngine {
         case .snapshot(let s):
             return try await applySnapshot(s, id: id)
         }
+    }
+
+    /// A device key from any list of the account's chain, fetching the chain when this device has
+    /// not seen it. Nil when no list of the account ever held the device; throws when the server
+    /// could not be asked (the record waits).
+    private func historyDeviceKey(_ account: ID16, _ device: ID16) async throws -> Bytes32? {
+        await loadPins([account])
+        if let key = trust[account]?.historicalDeviceKey(device) { return key }
+        guard var t = trust[account] else { throw APIError.transport }
+        let page: Wire.ListHistoryResponse
+        do {
+            page = try await authed { token throws(APIError) in
+                try await self.api.call("GET", "/v1/accounts/\(account.uuidString)/devices/history?after=0&limit=100", token: token)
+            }
+        } catch {
+            // No answer: the record waits. A refusal: the chain is not there to be had.
+            if error.isUnknownOutcome { throw error }
+            return nil
+        }
+        if t.addHistory(page.lists.compactMap { try? $0.parsed() }) { trust[account] = t }
+        return trust[account]?.historicalDeviceKey(device)
     }
 
     /// A snapshot fills a message this device does not have; it never changes one it has.

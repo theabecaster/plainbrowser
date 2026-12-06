@@ -735,7 +735,8 @@ snapshot) to `forget`.
 device's cursor to the head, page by page; the cursor is saved after each page. Per record: skip an
 id seen before; open it (version, `key_id`, AEAD); check the id equals the one computed from the
 opened fields, `recipient_account` is this account, the header's conversation is the record's,
-`SHA-256(body)` = `body_hash`, and `sender_ts` is the client id's time; else skip it. A record
+`SHA-256(body)` = `body_hash`, `sender_ts` is the client id's time, and `sig` verifies under
+the sender device's key from any list of the sender's chain (fetched if needed); else skip it. A record
 whose conversation this device does not hold yet waits and is applied when it arrives. An envelope
 whose replay key exists is a duplicate. Otherwise it is applied as an envelope from the queue,
 without the queue cursor, receipts, read position or notification; a message older than the

@@ -46,7 +46,7 @@ extension MessagesEngine {
         let deadline = ContinuousClock.now + .seconds(seconds)
         while ContinuousClock.now < deadline, !Task.isCancelled {
             // A drain already running (the active loop's) is asked to look again instead.
-            await drainOutbox(waitingOnce: false)
+            await drainOutbox()
             if await dueMessages() == 0 { break }
             try? await Task.sleep(for: .milliseconds(200))
         }
@@ -61,7 +61,7 @@ extension MessagesEngine {
 
     /// Sends what is due, oldest first. One item at a time: a conversation's order is its
     /// messages' order. One drain runs at a time; a call while one runs makes it look again.
-    private func drainOutbox(waitingOnce: Bool = true) async {
+    private func drainOutbox() async {
         if draining {
             drainAgain = true
             return
@@ -70,11 +70,11 @@ extension MessagesEngine {
         defer { draining = false }
         repeat {
             drainAgain = false
-            await drainDue(scheduleWake: waitingOnce)
+            await drainDue()
         } while drainAgain && !Task.isCancelled
     }
 
-    private func drainDue(scheduleWake: Bool) async {
+    private func drainDue() async {
         while !Task.isCancelled, let store, token != nil, session?.enrolled == true {
             let now = nowMs
             let due = try? await store.read { db -> (item: OutboxItem?, next: Int64?) in
@@ -106,7 +106,8 @@ extension MessagesEngine {
             }
             guard let due, let item = due.item else {
                 // Nothing due now: come back when the earliest wait ends.
-                if scheduleWake, let next = due?.next, UInt64(next) > now {
+                // Only the active loop is woken; a background send waits in `sendDueNow`.
+                if outboxWake != nil, let next = due?.next, UInt64(next) > now {
                     let wait = Double(UInt64(next) - now) / 1000
                     Task { [weak self, sleep = config.sleep] in
                         await sleep(wait)

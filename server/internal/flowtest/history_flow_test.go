@@ -2,8 +2,13 @@ package flowtest_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
+	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"plainbrowser.com/server/internal/devices"
 )
@@ -217,5 +222,103 @@ func TestHistoryForgetCap(t *testing.T) {
 	e.want(e.call("POST", "/v1/history/forget", a1.token, map[string]any{"ids": []string{b(recordID())}}), 507, "history_full")
 	if n := e.count(`SELECT count(*) FROM history_forgotten WHERE account_id = $1`, ana.account); n != 1 {
 		t.Fatalf("forgotten rows: %d", n)
+	}
+}
+
+// N17: history reads have a daily byte budget per account and one for the whole service. Past
+// either, a read answers 429 quota with the wait until the UTC day ends (the app keeps its
+// cursor and reads on later); other accounts read on; the next day reads again. /readyz shows
+// history_reads at 80 % of the service's budget and history_space at 90 % of the stored cap.
+func TestHistoryReadBudget(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, tok := e.signUp("ana")
+	a1 := ana.first(tok)
+	ben, _, btok := e.signUp("ben")
+	b1 := ben.first(btok)
+	// About 1 MiB of history each: 32 records of 32 KiB.
+	for _, d := range []string{a1.token, b1.token} {
+		recs := []histRec{}
+		for i := 0; i < 32; i++ {
+			recs = append(recs, histRec{recordID(), historyBlob(32<<10, byte(i))})
+		}
+		e.want(e.call("POST", "/v1/history/records", d, histBody(recs...)), 200, "")
+	}
+
+	// Per account: 2 MiB a day. A whole read is about 1.4 MiB on the wire, so the first passes,
+	// the second passes too (the budget is checked before a read), and the third is refused.
+	e.app.Devs.History = devices.HistoryCaps{ReadAccount: 2 << 20}
+	for i := 0; i < 2; i++ {
+		if got, _, _ := e.histPage(a1.token, 0, 500); len(got) != 32 {
+			t.Fatalf("read %d: %d records", i, len(got))
+		}
+	}
+	r := e.want(e.call("GET", "/v1/history/records?after=0&limit=500", a1.token, nil), 429, "quota")
+	now := e.clock.Now()
+	midnight := now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	if r.Body["retry_after_s"] != float64(int(midnight.Sub(now)/time.Second)+1) || r.Header.Get("Retry-After") == "" {
+		t.Fatalf("retry after: %v %q", r.Body["retry_after_s"], r.Header.Get("Retry-After"))
+	}
+	// Writes and other calls go on; another account reads on.
+	e.want(e.call("POST", "/v1/history/records", a1.token, histBody(histRec{recordID(), historyBlob(45, 1)})), 200, "")
+	if got, _, _ := e.histPage(b1.token, 0, 500); len(got) != 32 {
+		t.Fatalf("ben: %d", len(got))
+	}
+	// The next UTC day reads again.
+	e.clock.Set(midnight)
+	if got, _, _ := e.histPage(a1.token, 0, 500); len(got) != 33 {
+		t.Fatalf("next day: %d", len(got))
+	}
+
+	// The whole service: 5 MiB a day, shared by everyone; the alert comes at 80 %. Today so far:
+	// ana's one read, about 1.3 MiB.
+	ctx := context.Background()
+	e.app.Devs.History = devices.HistoryCaps{ReadTotal: 5 << 20}
+	alert := func() bool {
+		e.app.Health.Evaluate(ctx)
+		return slices.Contains(e.app.Health.Codes(), "history_reads")
+	}
+	e.histPage(b1.token, 0, 500) // about 2.7 MiB
+	if alert() {
+		t.Fatalf("an alert at about half the budget: %v", e.app.Health.Codes())
+	}
+	e.histPage(a1.token, 0, 500) // about 4 MiB: past 80 %
+	if !alert() {
+		t.Fatalf("no alert near the service's budget: %v", e.app.Health.Codes())
+	}
+	e.histPage(b1.token, 0, 500) // still under: past 100 % after it
+	e.want(e.call("GET", "/v1/history/records?after=0", b1.token, nil), 429, "quota")
+	e.want(e.call("GET", "/v1/history/records?after=0", a1.token, nil), 429, "quota")
+
+	// Concurrent reads cannot pass the budget by more than one page: each charges its page's
+	// largest size before reading. 20 at once against a fresh 2 MiB day, about 1.3 MiB a page.
+	e.clock.Advance(24 * time.Hour)
+	e.app.Devs.History = devices.HistoryCaps{ReadAccount: 2 << 20}
+	var wg sync.WaitGroup
+	var passed atomic.Int32
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if e.call("GET", "/v1/history/records?after=0&limit=33", a1.token, nil).Status == 200 {
+				passed.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := passed.Load(); n < 1 || n > 2 {
+		t.Fatalf("%d concurrent reads passed a 2 MiB budget", n)
+	}
+
+	// The stored history near the server-wide cap: history_space.
+	e.app.Devs.History = devices.HistoryCaps{Total: 2 << 20}
+	e.app.Health.Evaluate(ctx)
+	if !slices.Contains(e.app.Health.Codes(), "history_space") {
+		t.Fatalf("no alert near the space cap: %v", e.app.Health.Codes())
+	}
+	e.app.Devs.History = devices.HistoryCaps{}
+	e.app.Health.Evaluate(ctx)
+	if c := e.app.Health.Codes(); slices.Contains(c, "history_space") || slices.Contains(c, "history_reads") {
+		t.Fatalf("alerts stayed at the defaults: %v", c)
 	}
 }

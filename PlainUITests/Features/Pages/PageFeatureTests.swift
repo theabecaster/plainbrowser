@@ -123,7 +123,10 @@ final class PageFeatureTests: XCTestCase {
         button.tap()
         XCTAssertTrue(app.webViews.staticTexts["The Saturday market"].waitFor(timeout: 10))
         // Once: another page in a language the user doesn't read gets no hint.
-        app.go(to: server.address("/french-article"), heading: "La page tranquille")
+        // The page may come translated already (the test translator marks it "[EN] …"): either.
+        app.submit(server.address("/french-article"))
+        let heading = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS 'La page tranquille'")).firstMatch
+        XCTAssertTrue(heading.waitFor(timeout: 15), "the second French page showed")
         XCTAssertFalse(button.waitFor(timeout: 4), "the hint shows only the first time")
     }
 

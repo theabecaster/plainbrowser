@@ -506,15 +506,26 @@ final class SidePaneGestures: NSObject, UIGestureRecognizerDelegate {
         guard gestureRecognizer is UISwipeGestureRecognizer, let browser, let divider = browser.sidePaneUI.divider else {
             return true
         }
-        if Self.isOnListRow(touch.view) { return false }
+        if Self.isOnListRow(touch.view, at: touch.location(in: nil)) { return false }
         return !divider.strip.contains(touch.location(in: browser.view))
     }
 
-    /// The view is in a list's row, whose swipes are its own.
-    static func isOnListRow(_ view: UIView?) -> Bool {
+    /// The touch is on a list's row, whose swipes are its own: in the row's views, or over a row
+    /// of the list it is in (a row whose actions were just put away is under the list's own
+    /// swipe views for a moment; the capture's swipe one way, a tap, then the other way, closed
+    /// the pane). `point` is in window coordinates.
+    static func isOnListRow(_ view: UIView?, at point: CGPoint? = nil) -> Bool {
         var view = view
         while let current = view {
             if current is UICollectionViewListCell || current is UITableViewCell { return true }
+            if let point, let list = current as? UICollectionView,
+               let indexPath = list.indexPathForItem(at: list.convert(point, from: nil)),
+               list.cellForItem(at: indexPath) is UICollectionViewListCell {
+                return true
+            }
+            if let point, let table = current as? UITableView, table.indexPathForRow(at: table.convert(point, from: nil)) != nil {
+                return true
+            }
             view = current.superview
         }
         return false

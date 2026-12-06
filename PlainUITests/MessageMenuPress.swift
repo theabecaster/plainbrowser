@@ -28,8 +28,9 @@ extension XCUIApplication {
             }
             let pick = clear.max { $0.frame.maxY < $1.frame.maxY }
             guard let pick else {
-                // Nothing wholly on screen: the history further up has some.
-                history.swipeDown()
+                // Nothing wholly on screen: back to the latest with Jump when it shows (the
+                // history was scrolled up, e.g. to put the keyboard away), else further up.
+                if jump.exists, jump.isHittable { jump.tap() } else { history.swipeDown() }
                 RunLoop.current.run(until: Date().addingTimeInterval(1.2))
                 continue
             }

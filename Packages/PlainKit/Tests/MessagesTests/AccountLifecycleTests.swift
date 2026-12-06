@@ -47,7 +47,7 @@ import Testing
         await #expect(throws: MessagesError.reauthRequired) { try await phone.engine.replaceAccountKey() }
         let account = try #require(ID16(uuidString: await phone.accountID))
         #expect(try newCloud.accountKey(account) == nil)
-        #expect(await phone.probe.setupStep == .keyMissing)
+        try await eventually("the choice again") { await phone.probe.setupStep == .keyMissing }
 
         // After the fresh sign-in, the same call goes through; the key syncs only now.
         try await phone.engine.replaceAccountKey()

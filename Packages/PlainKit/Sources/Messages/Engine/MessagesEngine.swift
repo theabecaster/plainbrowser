@@ -198,6 +198,8 @@ actor MessagesEngine: MessagesBackend {
     /// Counts block changes (Block, Unblock, a `block` row): a block list read meanwhile is read
     /// again (`syncBlocks`).
     var blockChanges = 0
+    /// Block or Unblock calls under way: a list read during one may be older than its change.
+    var blocksInFlight = 0
     var signOutRetrying = false
     /// The prekey upkeep is running: one at a time (a second would take the first's new keys
     /// for orphans).

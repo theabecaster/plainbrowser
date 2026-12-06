@@ -669,6 +669,11 @@ extension MessagesEngine {
         }
     }
 
+    /// No Block or Unblock of this phone is under way, and none finished since `changes`.
+    private func blocksSettled(since changes: Int) -> Bool {
+        blocksInFlight == 0 && blockChanges == changes
+    }
+
     /// False when it is done; true when the blocks changed while the list was read.
     private func syncBlocksOnce(token: String, unless changes: Int) async -> Bool {
         guard let store else { return false }
@@ -678,7 +683,7 @@ extension MessagesEngine {
             return false
         }
         guard self.token == token else { return false }
-        guard blockChanges == changes else { return true }
+        guard blocksSettled(since: changes) else { return true }
         let server = Set(answer.accounts.map(\.uuidString))
         let local = Set((try? await store.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }) ?? [])
         let seen = ((try? await store.read { db in try db.engineValue("blocks.restores") }) ?? nil)
@@ -687,6 +692,8 @@ extension MessagesEngine {
         var pushed = Set<String>()
         if restored {
             for account in local.subtracting(server) {
+                // An unblock made meanwhile is never put back from this older snapshot.
+                guard blocksSettled(since: changes) else { return true }
                 do {
                     try await api.run("PUT", "/v1/blocks/\(account)", token: token)
                     pushed.insert(account)
@@ -700,7 +707,7 @@ extension MessagesEngine {
         let now = nowMs
         let gone = restored ? [] : local.subtracting(server)
         let missing = server.subtracting(local)
-        guard blockChanges == changes else { return true }
+        guard blocksSettled(since: changes) else { return true }
         _ = try? await store.write { db in
             for account in missing {
                 try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [account, Int64(now)])

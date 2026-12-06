@@ -273,7 +273,8 @@ struct StoredNotice: Codable, Sendable, Equatable {
     /// The group's new name; empty when it was cleared.
     var renamed: String?
     /// The same name as the line before it (sent again to someone added, to a new device): kept,
-    /// so the lines stay right whatever order the names come in, and never shown.
+    /// so the lines stay right whatever order the names come in, and never shown (the message
+    /// window leaves out rows whose JSON holds `"repeated":true`).
     var repeated: Bool?
 }
 

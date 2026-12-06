@@ -219,9 +219,10 @@ extension MessagesEngine {
                       a.account_id, a.handle, a.display_name,
                       (SELECT o.state FROM outbox o WHERE o.message_id = m.id AND o.kind = 0) AS outbox_state
                     FROM message m JOIN contact a ON a.id = m.author_id
-                    WHERE m.conversation_id = ? ORDER BY m.sort_key DESC LIMIT ?
+                    WHERE m.conversation_id = ? AND NOT (m.kind = ? AND instr(CAST(m.card_data AS TEXT), '"repeated":true') > 0)
+                    ORDER BY m.sort_key DESC LIMIT ?
                     """,
-                arguments: [conversationRow, limit + 1]
+                arguments: [conversationRow, StoredMessageKind.system.rawValue, limit + 1]
             )
             let hasEarlier = rows.count > limit
             let window = rows.prefix(limit).reversed()

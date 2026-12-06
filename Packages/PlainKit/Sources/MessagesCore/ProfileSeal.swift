@@ -118,7 +118,7 @@ public enum ProfileSeal {
         guard (try? r.u8()) == format, let n = try? r.u32(), let json = try? r.bytes(Int(n)),
               let m = try? r.u32(), let photo = try? r.bytes(Int(m)), let rest = try? r.bytes(r.remaining),
               rest.allSatisfy({ $0 == 0 }), plain.count % padding == 0,
-              let value = try? JSONValue.parse(json), !value.hasOtherNumber,
+              let value = try? StrictJSON.parse(json), !value.hasOtherNumber,
               case .string(let raw)? = value.member("name"), case .int(let at)? = value.member("updated_at")
         else { return nil }
         let name = MessageText.sanitized(raw.precomposedStringWithCanonicalMapping)

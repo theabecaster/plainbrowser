@@ -240,7 +240,10 @@ struct PassportSignInForm: View {
                 .transition(.opacity)
             }
         }
-        .frame(minHeight: open ? 56 : MessagesButtons.height)
+        // Closed, exactly the height of Apple's button: its label fills the capsule for the tap,
+        // and must not stretch it into the room the page leaves (it did, to 250 pt, on the sheet
+        // and the intro: captures 2026-12-05).
+        .frame(minHeight: open ? 56 : MessagesButtons.height, maxHeight: open ? nil : MessagesButtons.height)
         .background { if open { shape.fill(Style.card) } }
         .overlay { shape.strokeBorder(ring, lineWidth: open && flow.failure == .emailInvalid ? 1.5 : 1) }
         .disabled(flow.busy != nil && flow.busy != .email)

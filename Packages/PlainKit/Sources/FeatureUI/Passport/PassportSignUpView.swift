@@ -112,7 +112,9 @@ struct PassportSignUpView: View {
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(spacing: 0) {
-                        if flow.stage == .print { Spacer(minLength: 0) }
+                        // With no card over it (a field is open on a short screen), the heading
+                        // sits with the form over the keyboard instead of alone at the top.
+                        if flow.stage == .print || !showsCard(isShort: isShort) { Spacer(minLength: 0) }
                         if showsCard(isShort: isShort) {
                             PassportSignUpCard(flow: flow, width: PassportCardMetrics.width(in: proxy.size.width) * (isShort ? 0.8 : 1))
                                 .padding(.top, isShort ? Spacing.m : Spacing.xl)
@@ -123,7 +125,11 @@ struct PassportSignUpView: View {
                                 .padding(.top, isShort ? Spacing.l : Spacing.xl)
                             // The start's buttons sit low, in one hand's reach; an open field
                             // rises with the keyboard and the room above it closes.
-                            Spacer(minLength: Spacing.xl)
+                            if showsCard(isShort: isShort) {
+                                Spacer(minLength: Spacing.xl)
+                            } else {
+                                Color.clear.frame(height: Spacing.xl)
+                            }
                             PassportSignInForm(flow: flow, place: .sheet, scroll: scroll)
                                 .padding(.bottom, Spacing.m)
                         }

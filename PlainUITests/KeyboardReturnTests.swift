@@ -88,14 +88,14 @@ final class KeyboardReturnTests: XCTestCase {
         try server.start()
         defer { server.stop() }
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainTestComments", "loaded", "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsOpen"]
+        app.launchArguments += ["-PlainTestComments", "replying", "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsOpen"]
         app.launch()
         let address = app.textFields["searchField"]
         XCTAssertTrue(address.waitForExistence(timeout: 20))
         address.typeText(server.address("/long") + "\n")
         let field = app.descendants(matching: .any)["siteComments.field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 30))
-        field.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "the composer shows")
+        if !field.hasKeyboardFocus { field.tap() }
         field.typeText("One\nTwo")
         XCTAssertEqual(field.value as? String, "One\nTwo", "the on-screen Return makes a new line")
         try app.typeKeyReachingPlain(XCUIKeyboardKey.return.rawValue, modifierFlags: .shift)

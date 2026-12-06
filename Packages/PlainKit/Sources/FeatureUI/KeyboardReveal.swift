@@ -64,9 +64,18 @@ private struct KeyboardReveal<ID: Hashable, Growth: Equatable>: ViewModifier {
 /// post or send leaves it to the text system. SwiftUI's fields don't say; the first responder does.
 @MainActor enum KeyboardComposition {
     static var isComposing: Bool {
+        (firstResponder as? UITextInput)?.markedTextRange != nil
+    }
+
+    /// A new line at the cursor of the field with the keyboard (Shift-Return in a composer).
+    static func insertNewLine() {
+        (firstResponder as? UIKeyInput)?.insertText("\n")
+    }
+
+    private static var firstResponder: UIResponder? {
         let finder = FirstResponderFinder()
         UIApplication.shared.sendAction(#selector(UIResponder.plainReportFirstResponder(_:)), to: nil, from: finder, for: nil)
-        return (finder.responder as? UITextInput)?.markedTextRange != nil
+        return finder.responder
     }
 }
 

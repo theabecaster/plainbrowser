@@ -398,39 +398,30 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
 /// The composer's text view: Return on a hardware keyboard sends (the Mac's and iPad Messages'
 /// rule), Shift-Return or Option-Return makes a new line, and the on-screen keyboard's Return makes
-/// a new line. Text still being composed (marked text, as in Japanese input) takes Return to
-/// confirm it.
+/// a new line. Key commands, which only hardware keyboards send, ahead of the text system; text
+/// still being composed (marked text, as in Japanese input) keeps Return to confirm it.
 final class ComposerTextView: UITextView {
     var onHardwareReturn: () -> Void = {}
 
-    enum ReturnAction { case send, newLine }
-
-    /// What a hardware Return does with these modifiers: nil leaves it to the text view (Command
-    /// and Control belong to the system and the app's shortcuts).
-    static func returnAction(_ modifiers: UIKeyModifierFlags, composing: Bool) -> ReturnAction? {
-        guard !composing else { return nil }
-        if !modifiers.intersection([.command, .control]).isEmpty { return nil }
-        return modifiers.intersection([.shift, .alternate]).isEmpty ? .send : .newLine
+    override var keyCommands: [UIKeyCommand]? {
+        let send = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(returnSends))
+        let shift = UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(returnMakesNewLine))
+        let option = UIKeyCommand(input: "\r", modifierFlags: .alternate, action: #selector(returnMakesNewLine))
+        for command in [send, shift, option] { command.wantsPriorityOverSystemBehavior = true }
+        return (super.keyCommands ?? []) + [send, shift, option]
     }
 
-    private func action(for presses: Set<UIPress>) -> ReturnAction? {
-        guard let key = presses.first?.key, key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter else { return nil }
-        return Self.returnAction(key.modifierFlags, composing: markedTextRange != nil)
-    }
-
-    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        switch action(for: presses) {
-        case .send: onHardwareReturn()
-        case .newLine: insertText("\n")
-        case nil: super.pressesBegan(presses, with: event)
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(returnSends) || action == #selector(returnMakesNewLine) {
+            // Composing: the text system's own Return confirms the text.
+            return markedTextRange == nil && isEditable
         }
+        return super.canPerformAction(action, withSender: sender)
     }
 
-    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        // The Return handled above is not handed on, or the field would add its line on the way up.
-        guard action(for: presses) == nil else { return }
-        super.pressesEnded(presses, with: event)
-    }
+    @objc private func returnSends() { onHardwareReturn() }
+
+    @objc private func returnMakesNewLine() { insertText("\n") }
 }
 
 /// What the next message answers or edits: a symbol, who or what, one line of it, and ×.

@@ -21,7 +21,7 @@ final class SuggestionTests: XCTestCase {
             XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 10))
         }
         // History is written in batches (FixedChoices.historyFlushInterval, 2 s).
-        Thread.sleep(forTimeInterval: 2.5)
+        pause(2.5)
 
         app.buttons["addressPill"].tap()
         XCTAssertTrue(field.waitFor(timeout: 2))
@@ -57,8 +57,7 @@ final class SuggestionTests: XCTestCase {
         field.typeText("wi")
         field.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue)
         XCTAssertTrue(tile.waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.5)
-        XCTAssertTrue(tile.isHittable)
+        XCTAssertTrue(waitUntil(timeout: 1) { tile.isHittable })
         tile.tap()
         let pill = app.buttons["addressPill"]
         let opened = NSPredicate { _, _ in (pill.value as? String)?.contains("wikipedia.org") == true }
@@ -70,6 +69,7 @@ final class SuggestionTests: XCTestCase {
     /// runs only when `PLAIN_CAPTURE=1` reaches the runner (`TEST_RUNNER_PLAIN_CAPTURE=1`).
     func testCaptureTypingGithub() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // Capture only: the pauses pace the recording.
         let app = XCUIApplication.isolated()
         app.launch()
         let field = app.textFields["searchField"]
@@ -78,24 +78,24 @@ final class SuggestionTests: XCTestCase {
         for address in ["github.com", "github.com/features", "docs.github.com"] {
             if !(field.exists && field.hasKeyboardFocus) { app.buttons["addressPill"].tap() }
             field.typeText(address + "\n")
-            Thread.sleep(forTimeInterval: 4)
+            pause(4)
         }
-        Thread.sleep(forTimeInterval: 2.5)
+        pause(2.5)
 
         // Twice: once cold, once with the engine's answers cached.
         for _ in 0..<2 {
             app.buttons["addressPill"].tap()
             XCTAssertTrue(field.waitFor(timeout: 2))
-            Thread.sleep(forTimeInterval: 1.5)
+            pause(1.5)
             for letter in "github" {
                 field.typeText(String(letter))
-                Thread.sleep(forTimeInterval: 0.15)
+                pause(0.15)
             }
-            Thread.sleep(forTimeInterval: 2)
+            pause(2)
             field.buttons.firstMatch.tap()
-            Thread.sleep(forTimeInterval: 0.5)
+            pause(0.5)
             app.closeSearchSheet()
-            Thread.sleep(forTimeInterval: 1)
+            pause(1)
         }
     }
 }

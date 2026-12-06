@@ -94,7 +94,7 @@ final class DuoTests: XCTestCase {
         // the address is the focused pane's, and the bar stays where it is when focus moves.
         XCTAssertLessThan(pill.frame.minX, headingB.frame.minX, "the bar spans the panes, not only the focused one")
         // The focus cue as drawn (the other pane dims a little), kept for review.
-        Thread.sleep(forTimeInterval: 0.4)
+        pause(0.4)
         attachEveryScreen("split-focus-second")
 
         // A touch on the first pane focuses it: the address shows its page; the bar still spans
@@ -104,7 +104,7 @@ final class DuoTests: XCTestCase {
         XCTAssertLessThan(pill.frame.minX, headingB.frame.minX, "the bar still spans both panes")
         XCTAssertGreaterThan(pill.frame.maxX, headingA.frame.maxX, "the bar still spans both panes")
         // The dim moved to the other pane; a touch on the dim pane reached its page (it focused).
-        Thread.sleep(forTimeInterval: 0.4)
+        pause(0.4)
         attachEveryScreen("split-focus-first")
 
         // Close Pane closes the focused one; its tab stays open, the other page fills the window.
@@ -281,7 +281,7 @@ final class DuoTests: XCTestCase {
                        "the sidebar moved to the right")
 
         // Settings are written at once.
-        Thread.sleep(forTimeInterval: 1)
+        pause(1)
         app.terminate()
         app = try launch(["-PlainTestStore"])
         let back = app.otherElements["sideTabs"]

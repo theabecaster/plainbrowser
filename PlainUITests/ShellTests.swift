@@ -54,7 +54,7 @@ final class ShellTests: XCTestCase {
         app.submit(server.address("/b"))
         app.waitForPage("Page B")
         // History is written in batches (FixedChoices.historyFlushInterval, 2 s).
-        Thread.sleep(forTimeInterval: 2.5)
+        pause(2.5)
 
         app.buttons["addressPill"].tap()
         let field = app.textFields["searchField"]

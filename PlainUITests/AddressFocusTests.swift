@@ -33,15 +33,11 @@ final class AddressFocusTests: XCTestCase {
         let copy = app.buttons["field.copy"]
         XCTAssertTrue(copy.waitFor(timeout: 2))
         // The sheet at rest: the field stops moving.
-        var last = field.frame
-        for _ in 0..<20 {
-            Thread.sleep(forTimeInterval: 0.1)
-            if field.frame == last { break }
-            last = field.frame
-        }
+        field.waitForStableFrame(timeout: 2, interval: 0.1)
         let x = copy.frame.minX - field.frame.minX - 10
         field.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: field.frame.height / 2)).tap()
-        Thread.sleep(forTimeInterval: 0.4)
+        // The caret lands before the caller types.
+        pause(0.4)
     }
 
     func testFocusOnAPageShowsItsAddressFavoritesAndRecentPages() throws {
@@ -106,7 +102,7 @@ final class AddressFocusTests: XCTestCase {
         XCTAssertFalse(address.exists, "the sheet went down as the field came up")
         XCTAssertTrue(app.buttons["field.copy"].exists, "Copy inside the field")
         // The caret waits at the end: what is typed edits this page, in its tab.
-        Thread.sleep(forTimeInterval: 0.6)
+        pause(0.6)
         field.typeText(XCUIKeyboardKey.delete.rawValue + "b\n")
         app.waitForPage("Page B", timeout: 15)
         app.buttons["back"].tap()
@@ -145,7 +141,8 @@ final class AddressFocusTests: XCTestCase {
         privateTab.tap()
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.5)
+        // Proves no history rows appear: nothing to wait for.
+        pause(0.5)
         let recent = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'suggestion.page.'"))
         XCTAssertEqual(recent.count, 0, "no history in a private tab")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'focus.closed.'")).firstMatch.exists)

@@ -159,7 +159,8 @@ final class AppLinkTests: XCTestCase {
         XCUIDevice.shared.system.open(components.url!)
         let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
         if confirm.waitFor(timeout: 3) { confirm.tap() }
-        Thread.sleep(forTimeInterval: 6)
+        // Proves no app takes the link: nothing to wait for.
+        pause(6)
         XCTAssertEqual(app.state, .runningForeground, "a link the user asked Plain for went to an app")
         expectTabCount(app, 2)
     }

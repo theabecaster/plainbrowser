@@ -102,7 +102,7 @@ final class SidePaneTests: XCTestCase {
         XCTAssertTrue(historyField.waitFor(timeout: 5), "History has its search field")
         let clear = pane.buttons["Clear…"]
         XCTAssertTrue(clear.waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.6)
+        clear.waitForStableFrame()
         let trailing = pane.frame.maxX - clear.frame.maxX
         XCTAssertEqual(trailing, 16, accuracy: 1.5, "Clear… ends on the pane's margin")
         attachEveryScreen("pane-history")
@@ -111,7 +111,7 @@ final class SidePaneTests: XCTestCase {
         app.segmentedControls["sidePane.picker"].buttons.element(boundBy: 1).tap()
         let findField = app.descendants(matching: .any)["sidePane.findField"]
         XCTAssertTrue(findField.waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.4)
+        findField.waitForStableFrame()
         // Both text fields sit after a magnifying glass inside a 36 pt capsule 16 pt from the edge.
         XCTAssertEqual(findField.frame.minX, historyFrame.minX, accuracy: 2, "the two fields' text starts at the same place")
         XCTAssertEqual(findField.frame.midY, historyFrame.midY, accuracy: 2, "the two fields sit at the same height")
@@ -127,7 +127,7 @@ final class SidePaneTests: XCTestCase {
         more(app, pick: "menu.history")
         let pane = app.otherElements["sidePane"]
         XCTAssertTrue(pane.waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.8)
+        pane.waitForStableFrame()
         let page = app.webViews.firstMatch
         let picker = app.segmentedControls["sidePane.picker"]
         XCTAssertLessThanOrEqual(pane.frame.minX, page.frame.maxX + 1, "no blank column between the page and the pane's paper")
@@ -185,20 +185,24 @@ final class SidePaneTests: XCTestCase {
         app.go(to: server.address("/article"), heading: "The Quiet Page")
         app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
         XCTAssertTrue(app.buttons["menu.newWindow"].waitFor(timeout: 3))
-        sleep(4)  // capture: the tabs menu with New Window
+        // Held for an outside capture: the tabs menu with New Window
+        pause(4)
         app.buttons["menu.newWindow"].tap()
         let field = app.textFields["searchField"]
         wait({ field.exists && field.hasKeyboardFocus && !app.webViews.staticTexts["The Quiet Page"].exists }, timeout: 10,
              "the new window opened on search")
         field.typeText(server.address("/long") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 10))
-        sleep(4)  // capture: the second window
+        // Held for an outside capture: the second window
+        pause(4)
         app.buttons["more"].firstMatch.tap()
         app.buttons["menu.otherWindows"].tap()
         XCTAssertTrue(app.buttons["menu.window.0"].waitFor(timeout: 3))
-        sleep(4)  // capture: Other Windows
+        // Held for an outside capture: Other Windows
+        pause(4)
         app.buttons["menu.window.0"].tap()
         XCTAssertTrue(app.webViews.staticTexts["The Quiet Page"].waitFor(timeout: 10))
-        sleep(4)  // capture: back in the first window
+        // Held for an outside capture: back in the first window
+        pause(4)
     }
 }

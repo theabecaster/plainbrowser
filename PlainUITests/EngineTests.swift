@@ -109,7 +109,8 @@ final class EngineTests: XCTestCase {
         XCTAssertTrue(app.buttons["back"].isEnabled)
         // Leaving the app saves every tab (the engine also saves a second after each load).
         XCUIApplication.leaveForAnotherApp()
-        Thread.sleep(forTimeInterval: 2)
+        // The app saves its tabs on leaving; nothing on screen shows when that is done.
+        pause(2)
         app.terminate()
 
         app = try launch(["-PlainTestStore"])

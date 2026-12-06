@@ -409,13 +409,16 @@ final class PrivateWideTests: XCTestCase {
             go(app, to: "/a", heading: "Page A")
             tabsMenu(app, pick: "New Tab")
             go(app, to: "/b", heading: "Page B")
-            settle(1)
+            // Settle before the shot.
+            pause(1)
             attachEveryScreen("\(tag)ow-\(name)-1-regular")
             tabsMenu(app, pick: "New Private Tab")
-            settle(1)
+            // Settle before the shot.
+            pause(1)
             attachEveryScreen("\(tag)ow-\(name)-2-sheet")
             closeSearch(app)
-            settle(0.8)
+            // Settle before the shot.
+            pause(0.8)
             attachEveryScreen("\(tag)ow-\(name)-3-closed")
             app.terminate()
         }
@@ -425,13 +428,16 @@ final class PrivateWideTests: XCTestCase {
         tabsMenu(app, pick: "New Tab")
         go(app, to: "/b", heading: "Page B")
         pageMenu(app, pick: "menu.otherPane")
-        settle(2)
+        // Settle before the shot.
+        pause(2)
         attachEveryScreen("\(tag)ow-split-1-regular")
         tabsMenu(app, pick: "New Private Tab")
-        settle(1)
+        // Settle before the shot.
+        pause(1)
         attachEveryScreen("\(tag)ow-split-2-sheet")
         closeSearch(app)
-        settle(0.8)
+        // Settle before the shot.
+        pause(0.8)
         attachEveryScreen("\(tag)ow-split-3-closed")
     }
 
@@ -470,7 +476,8 @@ final class PrivateWideTests: XCTestCase {
             let list = layout == "above" ? stripTabs(app) : sideRows(app)
             let listed = count > 1 ? count : 0
             wait("all \(count) private pages open", timeout: 40) { list.count == listed && self.isPrivate(app) }
-            settle(2)
+            // Settle before the shot.
+            pause(2)
             attachEveryScreen("\(tag)-\(name)-private")
             // Its regular twin, through the switcher (the one mode control): the same tabs open.
             // The tabs button opens it, except beside a sidebar (it shows and hides the sidebar
@@ -485,7 +492,8 @@ final class PrivateWideTests: XCTestCase {
                 app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
             }
             wait("out of private", timeout: 5) { !self.isPrivate(app) }
-            settle(1.5)
+            // Settle before the shot.
+            pause(1.5)
             attachEveryScreen("\(tag)-\(name)-regular")
             app.terminate()
         }
@@ -494,10 +502,12 @@ final class PrivateWideTests: XCTestCase {
         // entry from a regular page frame by frame (as fast as the runner can take them).
         var app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "above", "-PlainOpen", two])
         tabsMenu(app, pick: "New Private Tab")
-        settle(1.5)
+        // Settle before the shot.
+        pause(1.5)
         attachEveryScreen("\(tag)-focus-private")
         closeSearch(app)
-        settle(1)
+        // Settle before the shot.
+        pause(1)
         attachEveryScreen("\(tag)-start-private")
         app.buttons["start.regularTab"].tap()
         closeSearch(app)
@@ -505,7 +515,7 @@ final class PrivateWideTests: XCTestCase {
         if app.buttons["galleryRegular"].waitFor(timeout: 3) {
             app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
         }
-        settle(1)
+        app.buttons["newTab"].firstMatch.waitForStableFrame()
         app.buttons["newTab"].firstMatch.press(forDuration: 1.0)
         if app.buttons["newTabMenu.private"].waitFor(timeout: 3) { app.buttons["newTabMenu.private"].tap() }
         for index in 0..<4 { attachEveryScreen("\(tag)-entry-\(index)") }
@@ -519,13 +529,9 @@ final class PrivateWideTests: XCTestCase {
         ])
         let strip = stripTabs(app)
         wait("three private pages", timeout: 40) { strip.count == 3 && self.isPrivate(app) }
-        settle(4)
+        // Settle before the shot.
+        pause(4)
         attachEveryScreen("\(tag)-split-private")
         app.terminate()
     }
-
-    private func settle(_ seconds: TimeInterval) {
-        Thread.sleep(forTimeInterval: seconds)
-    }
-
 }

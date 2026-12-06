@@ -60,7 +60,8 @@ final class KeyCommandTests: XCTestCase {
 
         app.typeKey("\\", modifierFlags: [.command, .shift])
         XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 4), "Shift-Command-\\ did not open the switcher")
-        Thread.sleep(forTimeInterval: 1)
+        // The switcher's zoom lands before it takes keys; nothing shows when.
+        pause(1)
         app.typeKey("f", modifierFlags: .command)
         XCTAssertTrue(app.otherElements["tabSearchSheet"].waitFor(timeout: 4), "Command-F did not open Search Tabs")
         let search = app.searchFields["tabSearchField"]
@@ -93,7 +94,8 @@ final class KeyCommandTests: XCTestCase {
         confirm.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 3))
         XCTAssertTrue(app.webViews.staticTexts["Page C"].waitFor(timeout: 5))
-        Thread.sleep(forTimeInterval: 0.6)
+        // The close reaches the undo stack before Command-Z; nothing shows when.
+        pause(0.6)
         try app.typeKeyReachingPlain("z", modifierFlags: .command)
         app.buttons["tabs"].tap()
         let gallery = app.scrollViews["tabGallery"]

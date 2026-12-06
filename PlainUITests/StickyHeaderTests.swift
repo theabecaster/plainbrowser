@@ -25,7 +25,7 @@ final class StickyHeaderTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.webViews.staticTexts[title].waitFor(timeout: 20), "the page did not load")
         try XCTSkipUnless(app.buttons["topBand"].waitFor(timeout: 5), "no top bar here")
-        pause(1.5)
+        app.buttons["topBand"].waitForStableFrame()
         return app
     }
 
@@ -61,13 +61,14 @@ final class StickyHeaderTests: XCTestCase {
         }
         let result = fastWait(for: [XCTNSPredicateExpectation(predicate: state, object: nil)], timeout: 4)
         XCTAssertEqual(result, .completed, message, file: file, line: line)
+        // At rest: the checks after this read frames.
+        pill.waitForStableFrame()
     }
 
     /// Reading, a move up mid-page, the band's tap: the header follows the bar each time.
     private func followTheBar(_ app: XCUIApplication, hidesOnScroll: Bool = false) {
         drag(app, from: 0.75, to: 0.35)
         drag(app, from: 0.75, to: 0.35)
-        pause(1.5)
         waitForBar(app, collapsed: true, "reading")
         if !hidesOnScroll { assertHeaderUnderBar(app, "reading") }
         // A short move up: the bar comes back in its spring, the strip stays tucked.
@@ -75,17 +76,14 @@ final class StickyHeaderTests: XCTestCase {
         let page = app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
         for move in [30.0, 45, 60, 90] {
             page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: move)), withVelocity: .slow, thenHoldForDuration: 0)
-            pause(1.2)
-            if pill.frame.height > 42 { break }
+            if waitUntil(timeout: 1.2, { pill.frame.height > 42 }) { break }
         }
         waitForBar(app, collapsed: false, "a move up brings the bar back")
-        pause(0.8)
+        pill.waitForStableFrame()
         assertHeaderUnderBar(app, "bar back mid-page")
         drag(app, from: 0.75, to: 0.4)
-        pause(1.5)
         waitForBar(app, collapsed: true, "reading again")
         app.buttons["topBand"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
-        pause(1.5)
         waitForBar(app, collapsed: false, "the band's tap brings the whole bar back")
         // The app bar stays away: the page did not scroll up.
         if !hidesOnScroll { assertHeaderUnderBar(app, "whole bar back mid-page") }

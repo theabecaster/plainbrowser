@@ -104,7 +104,8 @@ final class StripSplitDragTests: XCTestCase {
         // Parked: the joined icons on their shared plate.
         tab(app, "Plain Test B").tap()
         wait("page B alone", timeout: 10) { self.heading(app, "B").exists && !self.heading(app, "A").exists }
-        Thread.sleep(forTimeInterval: 1)
+        // Settle before the shot.
+        pause(1)
         attachEveryScreen("parked")
     }
 
@@ -121,7 +122,8 @@ final class StripSplitDragTests: XCTestCase {
         )
         XCTAssertTrue(app.staticTexts["Drop a Tab on Another"].waitFor(timeout: 5), "the split tip shows after a drag")
         XCTAssertEqual(splits(app).count, 0, "a move made no split")
-        Thread.sleep(forTimeInterval: 0.8)
+        // Settle before the shot.
+        pause(0.8)
         attachEveryScreen("split-tip")
     }
 
@@ -131,13 +133,15 @@ final class StripSplitDragTests: XCTestCase {
         let split = combine(app)
         // Onto the split's entry: refused, nothing changes.
         drag(tab(app, "Plain Test B"), onto: split)
-        Thread.sleep(forTimeInterval: 1)
+        // Proves nothing changes.
+        pause(1)
         XCTAssertEqual(splits(app).count, 1)
         XCTAssertEqual(split.label, "Split, Plain Test C and Plain Test A", "the split keeps its two tabs")
         XCTAssertTrue(tab(app, "Plain Test B").exists && tabs(app).count == 1, "B is still a tab of its own")
         // The split dragged onto a tab: no split of three.
         drag(split, onto: tab(app, "Plain Test B"))
-        Thread.sleep(forTimeInterval: 1)
+        // Proves nothing changes.
+        pause(1)
         XCTAssertEqual(splits(app).count, 1)
         XCTAssertEqual(tabs(app).count, 1)
     }
@@ -148,7 +152,8 @@ final class StripSplitDragTests: XCTestCase {
         let split = combine(app)
         // A small pinch, under the line, changes nothing.
         split.pinch(withScale: 1.05, velocity: 0.5)
-        Thread.sleep(forTimeInterval: 1)
+        // Proves nothing changes.
+        pause(1)
         XCTAssertTrue(split.exists && tabs(app).count == 1, "a pinch under the line leaves the split")
         // XCUITest's fingers start a few points apart: scale 8 spreads them past the 28 pt line,
         // as a hand does.

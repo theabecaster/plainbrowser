@@ -62,7 +62,8 @@ final class TabCloseTests: XCTestCase {
         let field = app.textFields["searchField"]
         let closed = NSPredicate { _, _ in !(field.exists && field.hasKeyboardFocus) }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: closed, object: nil)], timeout: 3), .completed)
-        Thread.sleep(forTimeInterval: 0.5)
+        // The sheet slides away before the next tap lands.
+        pause(0.5)
     }
 
     /// The app under test's link scheme (`plainbrowser`, or `plainbrowser.dev`): `open?url=` is
@@ -148,7 +149,8 @@ final class TabCloseTests: XCTestCase {
         app.submit(server.address("/b"))
         app.waitForPage("Page B")
         XCUIApplication.leaveForAnotherApp()
-        Thread.sleep(forTimeInterval: 2)
+        // The app saves its tabs on leaving; nothing on screen shows when that is done.
+        pause(2)
         app.terminate()
 
         app = XCUIApplication.isolated()
@@ -283,7 +285,8 @@ final class TabCloseTests: XCTestCase {
         app.waitForPage("Page B")
         app.buttons["more"].tap()
         XCTAssertTrue(app.buttons["more.leavePrivate"].waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.8)
+        // Settle before the shot.
+        pause(0.8)
         attachEveryScreen("tabmodel-2-private-page-more")
         app.tapOutsideOverlay()
         XCTAssertTrue(app.buttons["more.leavePrivate"].waitForNonExistence(timeout: 3))
@@ -292,12 +295,14 @@ final class TabCloseTests: XCTestCase {
         app.waitForPage("Page C")
         app.buttons["tabs"].press(forDuration: 1.0)
         XCTAssertTrue(app.buttons["menu.closeAllPrivateTabs"].waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.6)
+        // Settle before the shot.
+        pause(0.6)
         attachEveryScreen("tabmodel-3-private-tabs-menu")
         app.buttons["menu.closeAllPrivateTabs"].tap()
         let confirm = app.buttons["confirm.closeAllTabs"].firstMatch
         XCTAssertTrue(confirm.waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.8)
+        // Settle before the shot.
+        pause(0.8)
         attachEveryScreen("tabmodel-4-private-close-all-question")
         confirm.tap()
         closeSearch(app)
@@ -311,7 +316,7 @@ final class TabCloseTests: XCTestCase {
     private func tapCloseThisTab(_ app: XCUIApplication) {
         let button = app.webViews.buttons["Close this tab"]
         XCTAssertTrue(button.waitFor(timeout: 5))
-        Thread.sleep(forTimeInterval: 0.8)
+        button.waitForStableFrame()
         button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
@@ -356,7 +361,8 @@ final class TabCloseTests: XCTestCase {
         app.waitForPage("Page B")
         app.buttons["back"].tap()
         app.waitForPage("Opener Page")
-        Thread.sleep(forTimeInterval: 0.6)
+        // The undo for the closed tab registers after the page shows; nothing shows when.
+        pause(0.6)
         app.typeKey("z", modifierFlags: .command)
         app.waitForPage("Page B")
 
@@ -366,7 +372,8 @@ final class TabCloseTests: XCTestCase {
         app.waitForPage("Closer Page")
         tapCloseThisTab(app)
         app.waitForPage("Closer Opener")
-        Thread.sleep(forTimeInterval: 0.6)
+        // The undo for the closed tab registers after the page shows; nothing shows when.
+        pause(0.6)
         app.typeKey("z", modifierFlags: .command)
         app.waitForPage("Closer Page")
     }
@@ -389,7 +396,7 @@ final class TabCloseTests: XCTestCase {
         let cardB = gallery.descendants(matching: .any).matching(identifier: "tabCard")
             .matching(NSPredicate(format: "label CONTAINS 'Plain Test B'")).firstMatch
         XCTAssertTrue(cardB.waitFor(timeout: 2), "Page B's card")
-        Thread.sleep(forTimeInterval: 0.8)
+        cardB.waitForStableFrame()
         cardB.swipeUp(velocity: .fast)
         XCTAssertTrue(waitForTabCount(gallery, 1))
         XCTAssertTrue(app.buttons["reopenTab"].waitFor(timeout: 2), "the switcher offers its Reopen")
@@ -472,7 +479,8 @@ final class TabCloseTests: XCTestCase {
         if count > 1 {
             XCTAssertTrue(confirm.waitFor(timeout: 3), "more than one: it asks", file: file, line: line)
             XCTAssertEqual(confirm.label, words, file: file, line: line)
-            Thread.sleep(forTimeInterval: 0.6)
+            // Settle before the shot.
+            pause(0.6)
             attachEveryScreen("closeothers-question")
             confirm.tap()
         } else {
@@ -499,7 +507,8 @@ final class TabCloseTests: XCTestCase {
         // or bottom to top as UIKit puts it next to the finger.
         let ys = [close, item, closeAll].map(\.frame.midY)
         XCTAssertTrue(ys == ys.sorted() || ys == ys.sorted().reversed(), "Close Other Tabs sits between Close Tab and Close All: \(ys)")
-        Thread.sleep(forTimeInterval: 0.6)
+        // Settle before the shot.
+        pause(0.6)
         attachEveryScreen("closeothers-tabs-menu")
         closeOthers(app, count: 2)
         let reopen = app.buttons["toastButton"]
@@ -550,10 +559,11 @@ final class TabCloseTests: XCTestCase {
         let cardB = gallery.descendants(matching: .any).matching(identifier: "tabCard")
             .matching(NSPredicate(format: "label CONTAINS 'Plain Test B'")).firstMatch
         XCTAssertTrue(cardB.waitFor(timeout: 3), "Page B's card")
-        Thread.sleep(forTimeInterval: 0.8)
+        cardB.waitForStableFrame()
         cardB.press(forDuration: 1.0)
         XCTAssertTrue(app.buttons["menu.closeOtherTabs"].waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.6)
+        // Settle before the shot.
+        pause(0.6)
         attachEveryScreen("closeothers-card-menu")
         closeOthers(app, count: 2)
         XCTAssertTrue(waitForTabCount(gallery, 1))
@@ -597,7 +607,8 @@ final class TabCloseTests: XCTestCase {
         waitUntil("three tabs in the strip") { tabs.count == 3 }
         tabs.element(boundBy: 0).press(forDuration: 1.0)
         XCTAssertTrue(app.buttons["menu.closeOtherTabs"].waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.6)
+        // Settle before the shot.
+        pause(0.6)
         attachEveryScreen("closeothers-strip-menu")
         closeOthers(app, count: 2)
         waitUntil("one tab left in the strip") { tabs.count == 1 }
@@ -615,7 +626,8 @@ final class TabCloseTests: XCTestCase {
         waitUntil("three rows") { rows.count == 3 }
         rows.element(boundBy: 1).press(forDuration: 1.0)
         XCTAssertTrue(app.buttons["menu.closeOtherTabs"].waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.6)
+        // Settle before the shot.
+        pause(0.6)
         attachEveryScreen("closeothers-sidebar-menu")
         closeOthers(app, count: 2)
         waitUntil("one row left") { rows.count == 1 }
@@ -633,7 +645,8 @@ final class TabCloseTests: XCTestCase {
         waitUntil("the split's entry beside one tab", timeout: 20) { splits.count == 1 && self.stripTabs(app).count == 1 }
         splits.firstMatch.press(forDuration: 1.0)
         XCTAssertTrue(app.buttons["menu.closeOtherTabs"].waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.6)
+        // Settle before the shot.
+        pause(0.6)
         attachEveryScreen("closeothers-split-menu")
         closeOthers(app, count: 1)
         waitUntil("only the split is left") { splits.count == 1 && self.stripTabs(app).count == 0 }

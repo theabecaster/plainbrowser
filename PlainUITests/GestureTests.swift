@@ -189,13 +189,13 @@ final class GestureTests: XCTestCase {
         let app = try launch()
         app.go(to: server.address("/long-count"), heading: "Long Count")
         let heading = app.webViews.staticTexts["Long Count"]
-        Thread.sleep(forTimeInterval: 1)
+        heading.waitForStableFrame()
         let top = heading.frame.minY
         let page = app.webViews.firstMatch
         // Down the page by a few paragraphs, resting there.
         let low = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
         low.press(forDuration: 0.05, thenDragTo: low.withOffset(CGVector(dx: 0, dy: -260)), withVelocity: .slow, thenHoldForDuration: 0.3)
-        Thread.sleep(forTimeInterval: 1.5)
+        heading.waitForStableFrame()
         XCTAssertGreaterThan(top - heading.frame.minY, 150, "the page left its top")
         let back = app.buttons["back"].firstMatch
         let couldGoBack = back.exists && back.isEnabled
@@ -203,7 +203,7 @@ final class GestureTests: XCTestCase {
         let high = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
         high.press(forDuration: 0.05, thenDragTo: high.withOffset(CGVector(dx: 0, dy: 520)), withVelocity: .fast, thenHoldForDuration: 0)
         app.waitForPage("Load 2")
-        Thread.sleep(forTimeInterval: 2)
+        heading.waitForStableFrame()
         XCTAssertTrue(heading.exists, "the reloaded page shows its heading")
         XCTAssertEqual(heading.frame.minY, top, accuracy: 4, "the reloaded page rests at its top")
         XCTAssertEqual(back.exists && back.isEnabled, couldGoBack, "the reload adds no step back")
@@ -224,7 +224,7 @@ final class GestureTests: XCTestCase {
         let app = try launch(["-PlainTestSummaries"])
         app.go(to: server.address("/pinch-article"), heading: "Pinch Article")
         // Summarize Page needs Reader to have checked the page.
-        Thread.sleep(forTimeInterval: 1.5)
+        pause(1.5)
         // On a block in the page, not on the web view: the web view runs under the bars, and a
         // pinch spread over all of it put a finger on a bar, so the page saw one.
         let area = app.webViews.images["Pinch area"]
@@ -252,7 +252,7 @@ final class GestureTests: XCTestCase {
         let app = try launch(["-PlainTestSummaries"])
         app.go(to: server.address("/pinch-article"), heading: "Pinch Article")
         // Show Reader waits for Reader's check of the page.
-        Thread.sleep(forTimeInterval: 1.5)
+        pause(1.5)
         let more = app.buttons["more"].firstMatch
         XCTAssertTrue(more.waitFor(timeout: 2))
         more.tap()
@@ -264,7 +264,7 @@ final class GestureTests: XCTestCase {
         // On a paragraph in the middle of the reader's page, clear of the bars.
         let paragraph = reader.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Paragraph 2 '")).firstMatch
         XCTAssertTrue(paragraph.waitFor(timeout: 5))
-        Thread.sleep(forTimeInterval: 0.8)
+        paragraph.waitForStableFrame()
         paragraph.pinch(withScale: 0.4, velocity: -1)
         XCTAssertTrue(app.staticTexts["Summary"].waitFor(timeout: 4), "the pinch in summarizes the reader's article")
         XCTAssertTrue(app.staticTexts["The short answer"].waitFor(timeout: 15))
@@ -298,7 +298,7 @@ final class GestureTests: XCTestCase {
         wait({ first.exists && second.exists && first.frame.maxX <= second.frame.minX }, timeout: 10, "the two pages side by side")
         wait({ (pill.value as? String)?.hasSuffix("/article") == true }, "the second pane has the focus")
         // Reader's check of both pages.
-        Thread.sleep(forTimeInterval: 1.5)
+        pause(1.5)
         return app
     }
 
@@ -333,11 +333,12 @@ final class GestureTests: XCTestCase {
     func testPinchStartingZoomedInStaysZoom() throws {
         let app = try launch(["-PlainTestSummaries"])
         app.go(to: server.address("/pinch-article"), heading: "Pinch Article")
-        Thread.sleep(forTimeInterval: 1.5)
+        // Reader's check of the page, as in the other pinch tests.
+        pause(1.5)
         let area = app.webViews.images["Pinch area"]
         XCTAssertTrue(area.waitFor(timeout: 3))
         area.pinch(withScale: 2.5, velocity: 2)
-        Thread.sleep(forTimeInterval: 0.8)
+        area.waitForStableFrame()
         area.pinch(withScale: 0.2, velocity: -1)
         XCTAssertFalse(app.staticTexts["Summary"].waitFor(timeout: 2), "a zoom out is not a summary")
     }
@@ -382,7 +383,8 @@ final class GestureTests: XCTestCase {
             forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)),
             withVelocity: .slow, thenHoldForDuration: 0.4
         )
-        Thread.sleep(forTimeInterval: 0.8)
+        // Proves a short swipe keeps the tab: nothing to wait for.
+        pause(0.8)
         XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "a short swipe keeps the tab")
         // Past a third of the width: back on the opener, live.
         edge.press(

@@ -48,7 +48,8 @@ final class TabReorderTests: XCTestCase {
             let now = stripTabs(app).allElementsBoundByIndex.sorted { $0.frame.minX < $1.frame.minX }.map(\.label)
             if now.count == count, now == last { return now }
             last = now
-            Thread.sleep(forTimeInterval: 0.3)
+            // Looks again until the order stops changing.
+            pause(0.3)
         }
         return last
     }

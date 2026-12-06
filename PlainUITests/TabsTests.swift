@@ -115,7 +115,7 @@ final class TabsTests: XCTestCase {
         let resting = cardB.frame
 
         dragUp(cardB, by: 90, speed: 400, hold: 0.4)
-        Thread.sleep(forTimeInterval: 0.8)
+        cardB.waitForStableFrame()
         XCTAssertTrue(waitForTabCount(gallery, 2), "a held, short drag keeps the tab")
         XCTAssertEqual(cardB.frame.minY, resting.minY, accuracy: 1, "the card springs back to its place")
 
@@ -173,7 +173,8 @@ final class TabsTests: XCTestCase {
         openTabs(app, [("/a", "Page A"), ("/b", "Page B"), ("/c", "Page C")])
         // Leaving the app writes the tab list and every tab's state.
         XCUIApplication.leaveForAnotherApp()
-        Thread.sleep(forTimeInterval: 2)
+        // The app saves its tabs on leaving; nothing on screen shows when that is done.
+        pause(2)
         app.terminate()
 
         app = try launch(["-PlainTestStore"])

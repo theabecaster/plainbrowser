@@ -76,7 +76,7 @@ final class PrivacyReportTests: XCTestCase {
         while Date() < deadline {
             _ = app.webViews.staticTexts["Tracker blocked"].waitFor(timeout: 15)
             // The page's report arrives a moment after the load (batched).
-            Thread.sleep(forTimeInterval: 1.5)
+            pause(1.5)
             openPageMenu(app)
             let site = app.buttons.matching(siteSettings).firstMatch
             XCTAssertTrue(site.waitFor(timeout: 2))
@@ -85,7 +85,8 @@ final class PrivacyReportTests: XCTestCase {
             if item.waitFor(timeout: 2) { return item }
             // Close Site Settings, then reload from the page sheet.
             app.tapOutsideOverlay()
-            Thread.sleep(forTimeInterval: 2)
+            // Site Settings closes; nothing on screen marks the end.
+            pause(2)
             let reload = app.buttons["menu.reload"]
             if !reload.exists { openPageMenu(app) }
             XCTAssertTrue(reload.waitFor(timeout: 2))
@@ -116,7 +117,8 @@ final class PrivacyReportTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["googletagmanager.com"].waitFor(timeout: 2))
         let last30 = app.buttons["privacyReport.last30Days"]
         XCTAssertTrue(last30.waitFor(timeout: 2))
-        Thread.sleep(forTimeInterval: 0.8)
+        // The screen settles before the shot.
+        pause(0.8)
         shot("p2-page-report", app)
         last30.tap()
         // Below the totals: off screen at the largest text sizes on a small phone.
@@ -126,7 +128,8 @@ final class PrivacyReportTests: XCTestCase {
         for _ in 0..<4 where !(tracker.exists && site.exists) { app.swipeUp() }
         XCTAssertTrue(tracker.waitFor(timeout: 2), "the tracker, in the last 30 days")
         XCTAssertTrue(site.exists, "the site it was blocked on")
-        Thread.sleep(forTimeInterval: 0.8)
+        // The screen settles before the shot.
+        pause(0.8)
         shot("p3-last-30-days", app)
         app.buttons["BackButton"].firstMatch.tap()
         XCTAssertTrue(last30.waitFor(timeout: 2))
@@ -136,7 +139,8 @@ final class PrivacyReportTests: XCTestCase {
         openPageMenu(app)
         app.buttons["menu.settings"].tap()
         _ = settingsRow(app)
-        Thread.sleep(forTimeInterval: 0.8)
+        // The screen settles before the shot.
+        pause(0.8)
         shot("p4-settings-row", app)
     }
 
@@ -152,7 +156,8 @@ final class PrivacyReportTests: XCTestCase {
         XCTAssertTrue(app.otherElements["privacyReportSheet"].waitFor(timeout: 3))
         XCTAssertTrue(app.staticTexts["googletagmanager.com"].waitFor(timeout: 2))
         XCTAssertFalse(app.buttons["privacyReport.last30Days"].exists, "a private tab never shows the last 30 days")
-        Thread.sleep(forTimeInterval: 0.8)
+        // The screen settles before the shot.
+        pause(0.8)
         shot("p6-private-page-report", app)
         app.buttons["Done"].firstMatch.tap()
 
@@ -160,7 +165,8 @@ final class PrivacyReportTests: XCTestCase {
         app.buttons["menu.settings"].tap()
         settingsRow(app).tap()
         XCTAssertTrue(app.descendants(matching: .any)["sheetEmptyState"].waitFor(timeout: 3), "nothing was stored")
-        Thread.sleep(forTimeInterval: 0.8)
+        // The screen settles before the shot.
+        pause(0.8)
         shot("p5-private-empty-report", app)
     }
 
@@ -172,26 +178,31 @@ final class PrivacyReportTests: XCTestCase {
         let app = try launch()
         loadUntilCounted(app).tap()
         XCTAssertTrue(app.otherElements["privacyReportSheet"].waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.8)
+        // The screen settles before the shot.
+        pause(0.8)
         shot("h1-privacy-report", app)
         app.buttons["Done"].firstMatch.tap()
         for (item, name) in [("menu.history", "h2-history"), ("menu.readingList", "h3-reading-list")] {
             openPageMenu(app)
             app.buttons[item].tap()
             XCTAssertTrue(app.buttons["Done"].firstMatch.waitFor(timeout: 3))
-            Thread.sleep(forTimeInterval: 0.8)
+            // The screen settles before the shot.
+            pause(0.8)
             shot(name, app)
             app.buttons["Done"].firstMatch.tap()
-            Thread.sleep(forTimeInterval: 0.6)
+            // The sheet slides away before the next menu opens; nothing on screen marks the end.
+            pause(0.6)
         }
         openPageMenu(app)
         app.buttons["menu.settings"].tap()
         XCTAssertTrue(app.otherElements["settingsSheet"].waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.8)
+        // The screen settles before the shot.
+        pause(0.8)
         shot("h4-settings", app)
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch.tap()
         XCTAssertTrue(app.buttons["BackButton"].firstMatch.waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.8)
+        // The screen settles before the shot.
+        pause(0.8)
         shot("h5-search-engine", app)
     }
 }

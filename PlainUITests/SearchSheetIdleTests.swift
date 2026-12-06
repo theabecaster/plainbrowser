@@ -29,7 +29,8 @@ final class SearchSheetIdleTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 20))
         field.typeText(server.address("/long") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 15))
-        Thread.sleep(forTimeInterval: 1)
+        // The page comes to rest before the timed taps.
+        pause(1)
         let width = app.windows.firstMatch.frame.width
         print("idle window width: \(width)")
 
@@ -39,9 +40,10 @@ final class SearchSheetIdleTests: XCTestCase {
         let closed = timed("tap the pill (sheet closed)") { pill.tap() }
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5))
         // Open and still for a moment: each keystroke waits for the app to idle first.
-        Thread.sleep(forTimeInterval: 1.5)
+        pause(1.5)
         let open1 = timed("type with the sheet open") { field.typeText("p") }
-        Thread.sleep(forTimeInterval: 1.5)
+        // Still again before the second timed keystroke.
+        pause(1.5)
         let open2 = timed("type again with the sheet open") { field.typeText("l") }
         XCTAssertLessThan(closed, idleBudget, "the app idles with the sheet closed")
         XCTAssertLessThan(open1, idleBudget, "the app idles with the search sheet open")

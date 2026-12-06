@@ -103,6 +103,7 @@ final class MediaTests: XCTestCase {
         waitForState(app, "Playing inline")
         let hapticsBefore = app.haptics().count
         tapPageButton(app, "Go Fullscreen")
+        // The system's player presents itself; Plain shows nothing to wait on.
         pause(2)
         shot("custom-player-native")
         // Swipes that move Plain's chrome when a page is on screen: from the left edge (back),
@@ -126,6 +127,7 @@ final class MediaTests: XCTestCase {
         let app = try launch()
         go(app, to: "/video-bare?exit=5")
         tapPageButton(app, "Play Video")
+        // The system's player presents itself; Plain shows nothing to wait on.
         pause(2)
         shot("bare-video")
         if isPad(app) {
@@ -182,12 +184,13 @@ final class MediaTests: XCTestCase {
         tapPageButton(app, "Play Video")
         waitForState(app, "Playing inline")
         tapPageButton(app, "Go Fullscreen")
+        // The system's player presents itself before the turn.
         pause(1.5)
         XCUIDevice.shared.orientation = .landscapeLeft
+        // The turn's animation; the player is the system's, with nothing to read.
         pause(2.5)
         shot("native-player-landscape")
         XCUIDevice.shared.orientation = .portrait
-        pause(1.5)
         waitForState(app, "Left native player, scroll kept", timeout: 15)
         let turned = app.webViews.staticTexts.matching(NSPredicate(format: "label ENDSWITH ', turned'")).firstMatch
         XCTAssertTrue(turned.exists, "the app never turned to landscape while the player was up")
@@ -207,6 +210,7 @@ final class MediaTests: XCTestCase {
         waitForState(app, "Playing inline")
         tapPageButton(app, "Start Picture in Picture")
         waitForState(app, "In picture in picture")
+        // Settle before the shot.
         pause(1)
         shot("pip-in-page")
         let tabs = app.buttons["tabs"]
@@ -219,6 +223,7 @@ final class MediaTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 3))
         field.typeText(server.address("/a") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
+        // Settle before the shot.
         pause(3)
         shot("pip-other-tab")
         app.buttons["tabs"].tap()
@@ -241,12 +246,15 @@ final class MediaTests: XCTestCase {
         tapPageButton(app, "Play Video")
         waitForState(app, "Playing inline")
         tapPageButton(app, "Go Fullscreen")
+        // The system's player presents itself before Home.
         pause(2.5)
         shot("native-before-home")
         XCUIDevice.shared.press(.home)
+        // Picture in picture starts in the system's UI, outside Plain.
         pause(3)
         shot("pip-home-screen")
         app.activate()
+        // Settle before the shot.
         pause(2)
         shot("pip-back-in-app")
         waitForState(app, "Kept playing in picture in picture")

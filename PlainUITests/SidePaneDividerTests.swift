@@ -43,7 +43,7 @@ final class SidePaneDividerTests: XCTestCase {
         XCTAssertTrue(pane.waitFor(timeout: 3))
         let divider = app.descendants(matching: .any)["sidePane.divider"]
         XCTAssertTrue(divider.waitFor(timeout: 3), "the divider's handle shows on the seam")
-        Thread.sleep(forTimeInterval: 0.6)
+        divider.waitForStableFrame()
         return (pane, divider)
     }
 
@@ -127,15 +127,15 @@ final class SidePaneDividerTests: XCTestCase {
         // `PLAIN_RTL=1`: a right-to-left layout.
         let app = try launch(ProcessInfo.processInfo.environment["PLAIN_RTL"] == "1" ? Self.rightToLeft : [])
         let (pane, divider) = openPane(app)
-        sleep(3)  // capture: at rest, Narrow
+        pause(3)  // capture: at rest, Narrow
         let wider: CGFloat = ProcessInfo.processInfo.environment["PLAIN_RTL"] == "1" ? 1 : -1
         // Wider, held between Narrow and Half; it settles on the nearer rest when the finger lifts.
         drag(divider, by: wider * 110, speed: 300, hold: 4)
-        sleep(2)
+        pause(2)  // capture: it settles on the nearer rest
         // Narrower, held short of the close line.
         let rest = app.descendants(matching: .any)["sidePane.divider"]
         drag(rest, by: -wider * 60, speed: 300, hold: 4)
-        sleep(2)
+        pause(2)  // capture: it springs back
         XCTAssertTrue(pane.exists)
     }
 
@@ -181,7 +181,7 @@ final class SidePaneDividerTests: XCTestCase {
         // The button hands it the whole width too, and a drag from the leading edge gives it back.
         app.buttons["sidePane.expand"].tap()
         wait({ abs(pane.frame.width - window.width) <= 1 }, "Full Width takes the whole width")
-        Thread.sleep(forTimeInterval: 0.5)
+        divider.waitForStableFrame()
         drag(divider, by: window.width * 0.62)
         wait({ !self.isWidth(pane, 1, of: window, minimum: 0) && pane.frame.minX > window.minX + 100 },
              "a drag from the leading edge gives the page back (\(pane.frame))")
@@ -240,7 +240,7 @@ final class SidePaneDividerTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["sidePane.findField"].waitFor(timeout: 2))
         XCTAssertTrue(isWidth(pane, 0.5, of: window), "Find keeps the width")
         picker.buttons.element(boundBy: 2).tap()
-        Thread.sleep(forTimeInterval: 0.5)
+        pane.waitForStableFrame()
         XCTAssertTrue(isWidth(pane, 0.5, of: window), "History keeps the width")
         // A double tap on the handle goes back to the opening width.
         divider.doubleTap()
@@ -280,7 +280,8 @@ final class SidePaneDividerTests: XCTestCase {
         try XCTSkipUnless(window.width * 0.5 >= 375, "no Half on this width")
         drag(divider, by: -(window.width * 0.5 - pane.frame.width))
         wait({ self.isWidth(pane, 0.5, of: window) }, "rests at Half")
-        Thread.sleep(forTimeInterval: 1)
+        // The app saves the width after the drag ends; nothing shows that it has.
+        pause(1)
         app.terminate()
         app = try launch(["-PlainTestStore"])
         let back = app.otherElements["sidePane"]
@@ -320,14 +321,14 @@ final class SidePaneDividerTests: XCTestCase {
         let app = try launch(["-PlainMeasureDivider"] + (live ? ["-PlainDividerLive"] : []))
         let (pane, divider) = openPane(app)
         let window = span(app)
-        sleep(2)  // capture: at rest, Narrow
+        pause(2)  // capture: at rest, Narrow
         drag(divider, by: -(window.width * 0.5 - pane.frame.width), speed: 300, hold: 0.6)
-        sleep(2)  // capture: Half
+        pause(2)  // capture: Half
         drag(divider, by: -(window.width * 0.5 - 100), speed: 400, hold: 0.8)
-        sleep(2)  // capture: the whole width
+        pause(2)  // capture: the whole width
         drag(divider, by: window.width * 0.5, speed: 500, hold: 0.3)
-        sleep(2)  // capture: back beside the page
+        pause(2)  // capture: back beside the page
         drag(divider, by: 120, speed: 2000, hold: 0)
-        sleep(2)  // capture: a flick closes it
+        pause(2)  // capture: a flick closes it
     }
 }

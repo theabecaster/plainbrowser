@@ -153,7 +153,7 @@ final class FeatureSheetTests: XCTestCase {
         row.swipeRight()
         XCTAssertTrue(app.buttons["Rename"].waitFor(timeout: 2), "a swipe offers Rename")
         row.swipeLeft()
-        Thread.sleep(forTimeInterval: 0.5)
+        row.waitForStableFrame()
         row.tap()
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10), "a tap opens the favorite")
         XCTAssertFalse(app.otherElements["favoritesSheet"].exists)
@@ -214,7 +214,7 @@ final class FeatureSheetTests: XCTestCase {
             XCTAssertTrue(sheet.waitFor(timeout: 3))
             let done = sheet.buttons["Done"]
             XCTAssertTrue(done.waitFor(timeout: 3))
-            Thread.sleep(forTimeInterval: 1)
+            done.waitForStableFrame()
             shotEveryScreen("done-\(identifier)")
             if identifier == "settingsSheet" {
                 let card = sheet.cells.firstMatch.frame
@@ -232,7 +232,7 @@ final class FeatureSheetTests: XCTestCase {
                 app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch.tap()
                 let back = sheet.buttons["BackButton"]
                 XCTAssertTrue(back.waitFor(timeout: 3), "Back is in the sheet's header")
-                Thread.sleep(forTimeInterval: 1)
+                back.waitForStableFrame()
                 shotEveryScreen("done-searchEngine")
                 print("SHEETFRAMES back=\(back.frame)")
                 XCTAssertEqual(back.frame.minX, edges.minX, accuracy: 4, "Back starts at \(back.frame.minX), the cards at \(edges.minX)")
@@ -251,7 +251,7 @@ final class FeatureSheetTests: XCTestCase {
                 if !app.buttons["All History"].waitForNonExistence(timeout: 2) {
                     app.tapInWindow(CGVector(dx: 0.5, dy: 0.85))
                 }
-                Thread.sleep(forTimeInterval: 0.5)
+                done.waitForStableFrame()
             }
             done.tap()
             XCTAssertTrue(sheet.waitForNonExistence(timeout: 3))

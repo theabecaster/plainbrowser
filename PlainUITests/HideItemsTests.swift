@@ -65,7 +65,8 @@ final class HideItemsTests: XCTestCase {
         // Remembered for the site: a reload doesn't bring it back.
         openPageMenu(app)
         app.buttons["menu.reload"].tap()
-        Thread.sleep(forTimeInterval: 1.5)
+        // The reload replaces the page, whose heading is the same before and after.
+        pause(1.5)
         XCTAssertTrue(app.webViews.staticTexts["Cluttered Page"].waitFor(timeout: 10))
         XCTAssertFalse(app.webViews.staticTexts["Big Promo Box"].exists, "still hidden after a reload")
 
@@ -100,7 +101,8 @@ final class HideItemsTests: XCTestCase {
         XCTAssertEqual(probeFullPage(app), "none", "the start screen has no full page")
         app.textFields["searchField"].typeText(server.address("/clutter") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Cluttered Page"].waitFor(timeout: 10))
-        Thread.sleep(forTimeInterval: 1)
+        // The page lays out in full before the full-page probe.
+        pause(1)
         XCTAssertTrue(probeFullPage(app).hasPrefix("pdf 1 0"), "one page, the editor opens at its top")
     }
 

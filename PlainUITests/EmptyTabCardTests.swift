@@ -73,7 +73,8 @@ final class EmptyTabCardTests: XCTestCase {
     private func cardImage(_ app: XCUIApplication) -> UIImage {
         let card = newTabCard(app)
         XCTAssertTrue(card.waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 1.2)
+        // The card's picture settles before it is compared.
+        pause(1.2)
         return card.screenshot().image
     }
 
@@ -153,7 +154,8 @@ final class EmptyTabCardTests: XCTestCase {
         newTabCard(app).tap()
         XCTAssertTrue(gallery(app).waitForNonExistence(timeout: 3))
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 1)
+        // The start screen comes to rest so the switcher's picture is of it at rest.
+        pause(1)
         app.buttons["tabs"].firstMatch.tap()
         let atRest = cardImage(app)
         let diff = difference(inset(underField), inset(atRest))
@@ -177,7 +179,8 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertGreaterThan(lightness(light), 0.6, "a light start screen to begin with")
         openPageCard(app)
         chooseAppearance(app, "Dark")
-        Thread.sleep(forTimeInterval: 2.5)
+        // The new appearance reaches the start screen before the switcher takes its picture.
+        pause(2.5)
         app.buttons["tabs"].firstMatch.tap()
         XCTAssertTrue(gallery(app).waitFor(timeout: 3))
         // Page A is selected: the New Tab card rests beside it, partly off screen.
@@ -202,12 +205,14 @@ final class EmptyTabCardTests: XCTestCase {
         app.buttons["tabs"].firstMatch.tap()
         openPageCard(app)
         XCUIApplication.leaveForAnotherApp()
-        Thread.sleep(forTimeInterval: 2)
+        // The app saves its tabs on leaving; nothing on screen shows when that is done.
+        pause(2)
         app.terminate()
 
         app = try launch(["-PlainTestStore"])
         XCTAssertTrue(app.webViews.staticTexts["Page A"].firstMatch.waitFor(timeout: 10))
-        Thread.sleep(forTimeInterval: 1.5)
+        // The relaunched tab comes to rest so the switcher's picture is of it at rest.
+        pause(1.5)
         app.buttons["tabs"].firstMatch.tap()
         XCTAssertTrue(gallery(app).waitFor(timeout: 3))
         // Page A is the selected card: the New Tab rests beside it, mostly off screen. A flick
@@ -218,7 +223,8 @@ final class EmptyTabCardTests: XCTestCase {
         newTabCard(app).tap()
         XCTAssertTrue(gallery(app).waitForNonExistence(timeout: 3))
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 1)
+        // The start screen comes to rest so the switcher's picture is of it at rest.
+        pause(1)
         app.buttons["tabs"].firstMatch.tap()
         let live = cardImage(app)
         // The selection ring moved to the New Tab: compare the inside of the card only.
@@ -244,7 +250,8 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertTrue(offer.waitFor(timeout: 3), "the card on the start screen")
         XCTAssertTrue(app.buttons["defaultBrowserCardClose"].exists)
         XCTAssertFalse(app.buttons["emptyTabAction"].exists, "the card's button in place of Search")
-        Thread.sleep(forTimeInterval: 1)
+        // The start screen comes to rest so the switcher's picture is of it at rest.
+        pause(1)
         app.buttons["tabs"].firstMatch.tap()
         let live = cardImage(app)
         let diff = difference(inset(drawn), inset(live))
@@ -255,14 +262,16 @@ final class EmptyTabCardTests: XCTestCase {
         app.buttons["defaultBrowserCardClose"].tap()
         XCTAssertTrue(offer.waitForNonExistence(timeout: 2), "closed, the card goes")
         XCTAssertTrue(app.buttons["emptyTabAction"].waitFor(timeout: 2), "Search is back")
-        Thread.sleep(forTimeInterval: 1.5)
+        // The start screen comes to rest so the switcher's picture is of it at rest.
+        pause(1.5)
         app.buttons["tabs"].firstMatch.tap()
         XCTAssertTrue(gallery(app).waitFor(timeout: 3))
         let closed = cardImage(app)
         newTabCard(app).tap()
         XCTAssertTrue(gallery(app).waitForNonExistence(timeout: 3))
         XCTAssertFalse(offer.waitFor(timeout: 1), "the card stays closed")
-        Thread.sleep(forTimeInterval: 1)
+        // The start screen comes to rest so the switcher's picture is of it at rest.
+        pause(1)
         app.buttons["tabs"].firstMatch.tap()
         let plain = cardImage(app)
         let after = difference(inset(closed), inset(plain))

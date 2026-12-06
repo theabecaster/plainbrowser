@@ -113,6 +113,27 @@ extension XCTestCase {
         add(attachment)
     }
 
+    // MARK: - Wide windows
+
+    /// Skips, before the app launches, a test that needs a wide window (the top bar, the strip,
+    /// the sidebar, a split, the side pane), where this run can never have one. A phone's window
+    /// is never wide, except the Duo's inner screen; a run on the Duo open sets `PLAIN_WIDE=1`
+    /// (the Wide test plan, or `TEST_RUNNER_PLAIN_WIDE=1` by hand). An iPad may always be wide.
+    /// The test's own width check after launch still decides on an iPad or the open Duo.
+    /// Checking here instead of after `launch()` saves a launch (5-7 s) per test on every phone.
+    @MainActor
+    func skipUnlessAWideWindowIsPossible() throws {
+        if ProcessInfo.processInfo.environment["PLAIN_WIDE"] == "1" { return }
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .phone,
+                      "needs a wide window: an iPad, or the Duo open with PLAIN_WIDE=1 (Wide test plan)")
+    }
+
+    /// Skips, before the app launches, a test that runs only on an iPad.
+    @MainActor
+    func skipUnlessIPad(_ why: String = "iPad only") throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, why)
+    }
+
     // MARK: - Test server
 
     /// A started local test server that stops when the test ends.
@@ -128,6 +149,13 @@ extension XCTestCase {
 
 @MainActor
 extension XCUIApplication {
+    /// Waits until the app has left the foreground (after `leaveForAnotherApp()`): it has resigned
+    /// active and its scene is in the background. Returns whether it did within `timeout`.
+    @discardableResult
+    func waitForBackground(timeout: TimeInterval = 5) -> Bool {
+        waitUntil(timeout: timeout) { state == .runningBackground || state == .runningBackgroundSuspended }
+    }
+
     /// Opens the address field (a tap on the pill, unless the field is already focused) and submits
     /// `address`.
     func submit(_ address: String, file: StaticString = #filePath, line: UInt = #line) {

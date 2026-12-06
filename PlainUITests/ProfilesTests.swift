@@ -121,6 +121,7 @@ final class ProfilesTests: XCTestCase {
     /// (see CaptureTests).
     func testCaptureProfiles() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // Capture: the pauses pace the shots.
         let app = try launch()
         app.submit(server.address("/a"))
         app.waitForPage("Page A", timeout: 25)
@@ -230,7 +231,7 @@ final class ProfilesTests: XCTestCase {
         func closeWorkCard() {
             let workCard = card(gallery, "Plain Test B")
             XCTAssertTrue(workCard.waitFor(timeout: 3))
-            Thread.sleep(forTimeInterval: 0.8)
+            workCard.waitForStableFrame()
             workCard.swipeUp(velocity: .fast)
             XCTAssertTrue(empty.waitFor(timeout: 3), "the switcher stays on Work's empty list")
             XCTAssertTrue(gallery.exists)
@@ -262,7 +263,8 @@ final class ProfilesTests: XCTestCase {
         app.waitForPage("Page A", timeout: 25)
         XCTAssertEqual(tabsValue(app), "1 tab, Personal")
         app.typeKey("z", modifierFlags: .command)
-        Thread.sleep(forTimeInterval: 1.0)
+        // Proves nothing comes back.
+        pause(1.0)
         XCTAssertFalse(app.webViews.staticTexts["Page B"].exists, "⌘Z does not bring Work's close here")
         XCTAssertEqual(tabsValue(app), "1 tab, Personal")
 

@@ -28,7 +28,7 @@ final class SearchSheetTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 2))
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 3))
         // The sheet at rest.
-        Thread.sleep(forTimeInterval: 0.6)
+        field.waitForStableFrame()
         return field
     }
 
@@ -88,7 +88,7 @@ final class SearchSheetTests: XCTestCase {
         let top = field.frame.minY
         let start = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.6))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 40)), withVelocity: 120, thenHoldForDuration: 0.3)
-        Thread.sleep(forTimeInterval: 0.8)
+        field.waitForStableFrame()
         XCTAssertTrue(field.hasKeyboardFocus)
         XCTAssertEqual(field.frame.minY, top, accuracy: 1, "the field is back at the top")
     }
@@ -157,7 +157,7 @@ final class SearchSheetTests: XCTestCase {
         handle.tap()
         app.buttons["addressPill"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.8)
+        field.waitForStableFrame()
         XCTAssertTrue(field.hasKeyboardFocus)
         XCTAssertLessThan(field.frame.midY, app.windows.firstMatch.frame.height * 0.4)
         XCTAssertTrue(app.otherElements["searchCard"].exists)
@@ -209,7 +209,7 @@ final class SearchSheetTests: XCTestCase {
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
             XCUIDevice.shared.orientation = orientation
-            Thread.sleep(forTimeInterval: 1.5)
+            app.otherElements["searchCard"].waitForStableFrame()
             let window = app.windows.firstMatch.frame
             let card = app.otherElements["searchCard"].frame
             XCTAssertTrue(field.hasKeyboardFocus, "the field keeps the keyboard")

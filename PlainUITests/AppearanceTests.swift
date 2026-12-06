@@ -133,7 +133,8 @@ final class AppearanceTests: XCTestCase {
         turnOnDarkPages(app)
         func run(_ label: String) {
             app.go(to: server.address("/light-site?\(label)"), heading: "Light Only")
-            Thread.sleep(forTimeInterval: 1)
+            // The darkened page settles before its frames are counted.
+            pause(1)
             let web = app.webViews.firstMatch
             for _ in 0..<4 {
                 web.swipeUp(velocity: .fast)
@@ -142,7 +143,8 @@ final class AppearanceTests: XCTestCase {
                 web.swipeDown(velocity: .fast)
             }
             for _ in 0..<4 { web.swipeUp(velocity: .fast) }
-            Thread.sleep(forTimeInterval: 1.5)
+            // The last swipe's frames reach the page's frame counter.
+            pause(1.5)
             let stats = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Frames:'")).firstMatch
             XCTAssertTrue(stats.waitFor(timeout: 5))
             print("[plain-measure] scroll \(label): \(stats.label)")
@@ -151,7 +153,8 @@ final class AppearanceTests: XCTestCase {
             add(attachment)
             // Back to the top, where the bar is expanded again.
             for _ in 0..<6 { web.swipeDown(velocity: .fast) }
-            Thread.sleep(forTimeInterval: 1)
+            // The bar expands again before the next run.
+            pause(1)
         }
         run("darkened")
         pickPageAppearance(app, "off")
@@ -174,7 +177,8 @@ final class AppearanceTests: XCTestCase {
         turnOnDarkPages(app)
         app.go(to: server.address("/light-site"), heading: "Light Only")
         if darkPagesOff { pickPageAppearance(app, "off") }
-        Thread.sleep(forTimeInterval: 1)
+        // The page settles before it is measured.
+        pause(1)
         let web = app.webViews.firstMatch
         let options = XCTMeasureOptions()
         options.iterationCount = 5
@@ -195,38 +199,48 @@ final class AppearanceTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch(["-PlainInMemoryStore", "-PlainSeedFavorites"])
         app.go(to: server.address("/light-site"), heading: "Light Only")
-        Thread.sleep(forTimeInterval: 1)
+        // Settle before the shot.
+        pause(1)
         attachMainScreen("a1-light-app-light-site")
         openSettings(app)
-        Thread.sleep(forTimeInterval: 1)
+        // Settle before the shot.
+        pause(1)
         attachMainScreen("a2-settings-light")
         appearanceRow(app).tap()
-        Thread.sleep(forTimeInterval: 0.8)
+        // Settle before the shot.
+        pause(0.8)
         attachMainScreen("a3-appearance-menu")
         app.buttons["Dark"].tap()
-        Thread.sleep(forTimeInterval: 1)
+        // Settle before the shot.
+        pause(1)
         attachMainScreen("a4-settings-dark")
         app.buttons["settings.pageAppearance"].tap()
         app.buttons["Dark"].tap()
         app.buttons["Done"].tap()
-        Thread.sleep(forTimeInterval: 1.2)
+        // Settle before the shot.
+        pause(1.2)
         attachMainScreen("a5-light-site-darkened")
         openPageMenu(app)
-        Thread.sleep(forTimeInterval: 0.8)
+        // Settle before the shot.
+        pause(0.8)
         attachMainScreen("a6-page-menu-dark-pages")
         app.tapInWindow(CGVector(dx: 0.5, dy: 0.1))
         pickPageAppearance(app, "off")
-        Thread.sleep(forTimeInterval: 1)
+        // Settle before the shot.
+        pause(1)
         attachMainScreen("a7-light-site-dark-pages-off")
         pickPageAppearance(app, "dark")
         app.go(to: server.address("/dark-site"), heading: "Own Dark Design")
-        Thread.sleep(forTimeInterval: 1)
+        // Settle before the shot.
+        pause(1)
         attachMainScreen("a8-own-dark-design")
         app.buttons["addressPill"].tap()
-        Thread.sleep(forTimeInterval: 1)
+        // Settle before the shot.
+        pause(1)
         attachMainScreen("a9-search-dark")
         app.closeSearchSheet()
-        Thread.sleep(forTimeInterval: 0.5)
+        // The sheet slides away before Settings opens.
+        pause(0.5)
         chooseAppearance(app, "System")
     }
 

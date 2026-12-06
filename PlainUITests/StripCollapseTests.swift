@@ -27,7 +27,7 @@ final class StripCollapseTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 20), "the long page did not load")
         let strip = app.otherElements["tabStrip"]
         try XCTSkipUnless(strip.waitFor(timeout: 5), "no tab strip here (no top bar, or Tab Layout is not Above)")
-        pause(1.5)
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForStableFrame(), "the page settled at its top")
         headingAtTop = app.webViews.staticTexts["Long Read"].frame.minY
         return app
     }
@@ -49,6 +49,7 @@ final class StripCollapseTests: XCTestCase {
                 start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: short + 14)),
                             withVelocity: .slow, thenHoldForDuration: 0.3)
             }
+            // The scroll decelerates; the heading may be off screen, so there is no frame to watch.
             pause(0.8)
         }
     }
@@ -83,6 +84,8 @@ final class StripCollapseTests: XCTestCase {
         }
         let result = fastWait(for: [XCTNSPredicateExpectation(predicate: state, object: nil)], timeout: 4)
         XCTAssertEqual(result, .completed, message, file: file, line: line)
+        // At rest: the checks after this read frames.
+        pill.waitForStableFrame()
     }
 
     /// Reading collapses the strip with the field; a move up mid-page brings the row back without
@@ -91,28 +94,23 @@ final class StripCollapseTests: XCTestCase {
         let app = try launch()
         XCTAssertGreaterThan(visibleStripTabs(app), 0, "the strip shows at the page's top")
         drag(app, from: 0.7, to: 0.35)
-        pause(1.5)
         waitForBar(app, collapsed: true, "reading: the field collapsed into the band")
         XCTAssertEqual(visibleStripTabs(app), 0, "reading: the strip collapsed with it")
         drag(app, from: 0.4, to: 0.6)
-        pause(1.5)
         waitForBar(app, collapsed: false, "a move up brings the bar back")
         XCTAssertEqual(visibleStripTabs(app), 0, "mid-page the strip stays under the band")
         backToTop(app)
-        pause(2)
-        XCTAssertGreaterThan(visibleStripTabs(app), 0, "the page's top brings the strip back")
+        XCTAssertTrue(waitUntil(timeout: 3) { visibleStripTabs(app) > 0 }, "the page's top brings the strip back")
     }
 
     /// A tap on the collapsed band brings the bar and the strip back, mid-page too.
     func testBandTapBringsTheStripBack() throws {
         let app = try launch()
         drag(app, from: 0.7, to: 0.35)
-        pause(1.5)
         let band = app.buttons["topBand"]
         waitForBar(app, collapsed: true, "reading")
         XCTAssertTrue(band.waitFor(timeout: 3))
         band.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
-        pause(1.5)
         waitForBar(app, collapsed: false, "the band's tap brings the bar back")
         XCTAssertGreaterThan(visibleStripTabs(app), 0, "and the strip with it, mid-page")
     }
@@ -121,6 +119,7 @@ final class StripCollapseTests: XCTestCase {
     /// scroll, a flick, a move up mid-page, a flick back to the top. `PLAIN_CAPTURE=1` only.
     func testCaptureStripCollapse() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // Capture: the pauses pace the shots and the recording.
         let app = try launch()
         attachEveryScreen("1-rest")
         // Slow: 1:1 with the finger, held at the end.
@@ -170,7 +169,6 @@ final class StripCollapseTests: XCTestCase {
         let app = try launch()
         drag(app, from: 0.7, to: 0.35)
         drag(app, from: 0.7, to: 0.35)
-        pause(1.5)
         waitForBar(app, collapsed: true, "reading")
         // The collapsed host's capsule ends just above the slim band's bottom.
         let collapsedBottom = barBottom(app)
@@ -185,10 +183,10 @@ final class StripCollapseTests: XCTestCase {
         let page = app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
         for move in [30.0, 45, 60, 90] {
             page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: move)), withVelocity: .slow, thenHoldForDuration: 0)
-            pause(1.2)
-            if pill.frame.height > 42 { break }
+            if waitUntil(timeout: 1.2, { pill.frame.height > 42 }) { break }
         }
         waitForBar(app, collapsed: false, "a move up brings the bar back")
+        // The bar's spring ends; the strip must stay under the band (a negative) and the lines are read at rest.
         pause(1)
         XCTAssertEqual(visibleStripTabs(app), 0, "mid-page the strip stays under the band")
         let after = paragraphTops(app)
@@ -203,6 +201,7 @@ final class StripCollapseTests: XCTestCase {
     /// tab switch during the bar's spring, then flicks to the page's top. `PLAIN_CAPTURE=1` only.
     func testCaptureRegrowMidPage() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // Capture: the pauses pace the shots and the recording.
         let app = try launch(paths: ["/long", "/b", "/long"])
         func readDeeper() {
             drag(app, from: 0.7, to: 0.35)
@@ -251,6 +250,7 @@ final class StripCollapseTests: XCTestCase {
     /// 56 pt collapse spans some 40 frames at 30 fps): for a recording's frames. `PLAIN_CAPTURE=1` only.
     func testCaptureAddressHandoff() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // Capture: the pauses pace the shots and the recording.
         let app = try launch()
         pause(1)
         let start = app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
@@ -267,6 +267,7 @@ final class StripCollapseTests: XCTestCase {
     /// For a recording's frames; `PLAIN_CAPTURE=1` only.
     func testCaptureStripReleaseOnTabSwitch() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // Capture: the pauses pace the shots and the recording.
         let app = try launch()
         drag(app, from: 0.7, to: 0.35)
         pause(1.5)
@@ -303,6 +304,7 @@ final class StripCollapseTests: XCTestCase {
     /// `PLAIN_CAPTURE=1` only.
     func testCaptureSmoothScrollToTop() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // Capture: the pauses pace the shots and the recording.
         let app = try launch(paths: ["/a", "/b", "/smooth-top"])
         drag(app, from: 0.7, to: 0.4)
         pause(1)
@@ -321,6 +323,7 @@ final class StripCollapseTests: XCTestCase {
     /// a recording's frames; `PLAIN_CAPTURE=1` only.
     func testCaptureReleaseThenDrag() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // Capture: the pauses pace the shots and the recording.
         let app = try launch(paths: ["/long-count", "/b", "/long"])
         drag(app, from: 0.7, to: 0.35)
         pause(1.5)
@@ -352,6 +355,7 @@ final class StripCollapseTests: XCTestCase {
             drag(app, from: 0.7, to: 0.35)
             drag(app, from: 0.4, to: 0.6)
             for _ in 0..<4 { page.swipeDown(velocity: .fast) }
+            // Each measured round starts from rest at the top.
             pause(1)
         }
     }

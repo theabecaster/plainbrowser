@@ -31,7 +31,7 @@ final class TabSearchTests: XCTestCase {
             XCTAssertTrue(pill.waitFor(timeout: 3))
             pill.tap()
             XCTAssertTrue(field.waitFor(timeout: 3))
-            Thread.sleep(forTimeInterval: 0.6)
+            field.waitForStableFrame()
         }
         field.typeText(text)
     }
@@ -64,7 +64,7 @@ final class TabSearchTests: XCTestCase {
         }
         XCTAssertTrue(gallery.exists, "the switcher opened")
         // The zoom lands before the bar's controls take touches.
-        Thread.sleep(forTimeInterval: 0.8)
+        pause(0.8)
         return gallery
     }
 
@@ -140,7 +140,8 @@ final class TabSearchTests: XCTestCase {
         card.tap()
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 4))
         type(app, "Plain Test C")
-        Thread.sleep(forTimeInterval: 1)
+        // Proves no row appears: nothing to wait for.
+        pause(1)
         XCTAssertFalse(app.buttons["suggestion.tab.0"].exists, "a private tab never shows in a regular field")
     }
 
@@ -173,7 +174,8 @@ final class TabSearchTests: XCTestCase {
         tabsMenu(app, pick: "New Tab")
         go(app, to: "/c", heading: "Page C")
         XCUIApplication.leaveForAnotherApp()
-        Thread.sleep(forTimeInterval: 2)
+        // The app saves its tabs on leaving; nothing on screen shows when that is done.
+        pause(2)
         app.terminate()
 
         // A week later: A and B are archived; C was on screen.
@@ -184,7 +186,8 @@ final class TabSearchTests: XCTestCase {
             (grabber.exists && grabber.isHittable ? grabber : cancel).tap()
         }
         XCTAssertTrue(app.webViews.staticTexts["Page C"].waitFor(timeout: 10))
-        Thread.sleep(forTimeInterval: 2)
+        // The relaunched session finishes restoring its tabs before the switcher opens.
+        pause(2)
         let gallery = openGallery(app)
         let field = openSearchTabs(app)
         field.typeText("plain test")
@@ -234,27 +237,33 @@ final class TabSearchTests: XCTestCase {
         go(app, to: "/c", heading: "Page C")
         type(app, "plain test")
         XCTAssertTrue(app.buttons["suggestion.tab.0"].waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 1)
+        // Settle before the shot.
+        pause(1)
         attachEveryScreen("tabfind-1-switch-rows")
         let close = app.buttons["search.close"], cancel = app.buttons["search.cancel"]
         (close.exists && close.isHittable ? close : cancel).tap()
-        Thread.sleep(forTimeInterval: 1)
+        // The sheet slides away before the switcher opens.
+        pause(1)
         _ = openGallery(app)
         let more = app.buttons["galleryMenu"]
         more.tap()
         XCTAssertTrue(app.buttons["gallery.searchTabs"].waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.6)
+        // Settle before the shot.
+        pause(0.6)
         attachEveryScreen("tabfind-2-more-menu")
         app.buttons["gallery.searchTabs"].tap()
         let field = app.searchFields["tabSearchField"]
         XCTAssertTrue(field.waitFor(timeout: 4))
-        Thread.sleep(forTimeInterval: 1.2)
+        // Settle before the shot.
+        pause(1.2)
         attachEveryScreen("tabfind-3-sheet-empty")
         field.typeText("plain test")
-        Thread.sleep(forTimeInterval: 1.2)
+        // Settle before the shot.
+        pause(1.2)
         attachEveryScreen("tabfind-4-sheet-results")
         field.typeText(" zzz")
-        Thread.sleep(forTimeInterval: 1.2)
+        // Settle before the shot.
+        pause(1.2)
         attachEveryScreen("tabfind-5-sheet-none")
     }
 

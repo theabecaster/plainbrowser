@@ -25,7 +25,7 @@ final class HapticsTests: XCTestCase {
     private func go(_ app: XCUIApplication, to path: String, heading: String) {
         app.go(to: server.address(path), heading: heading)
         // The bar at rest before a gesture starts on it.
-        Thread.sleep(forTimeInterval: 0.6)
+        pause(0.6)
     }
 
     private func newTab(_ app: XCUIApplication) {
@@ -68,7 +68,7 @@ final class HapticsTests: XCTestCase {
             drag(from: pillPoint(app, x: 0.1), by: CGVector(dx: width * 0.7, dy: 0), speed: 400, hold: 0.3)
         }
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 5))
-        Thread.sleep(forTimeInterval: 0.6)
+        app.buttons["addressPill"].firstMatch.waitForStableFrame()
         app.expectHaptics(["selection"]) {
             // Well short of half the width, lifted while moving: the projection carries it over.
             drag(from: pillPoint(app, x: 0.7), by: CGVector(dx: -min(140, width * 0.3), dy: 0), speed: 1200, hold: 0)
@@ -116,7 +116,7 @@ final class HapticsTests: XCTestCase {
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard")
             .matching(NSPredicate(format: "label BEGINSWITH 'Plain Test B'")).firstMatch
         XCTAssertTrue(card.waitFor(timeout: 2))
-        Thread.sleep(forTimeInterval: 0.6)
+        card.waitForStableFrame()
         let lift = card.frame.height * 0.7
         app.expectHaptics(["threshold", "close"]) {
             drag(from: card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)), by: CGVector(dx: 0, dy: -lift), speed: 400, hold: 0.4)
@@ -134,7 +134,7 @@ final class HapticsTests: XCTestCase {
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
         XCTAssertTrue(card.waitFor(timeout: 2))
-        Thread.sleep(forTimeInterval: 0.6)
+        card.waitForStableFrame()
         app.expectHaptics([]) {
             drag(from: card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)), by: CGVector(dx: 0, dy: -60), speed: 300, hold: 0.4)
         }
@@ -150,12 +150,12 @@ final class HapticsTests: XCTestCase {
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard")
             .matching(NSPredicate(format: "label BEGINSWITH 'Plain Test B'")).firstMatch
         XCTAssertTrue(card.waitFor(timeout: 2))
-        Thread.sleep(forTimeInterval: 0.6)
+        card.waitForStableFrame()
         // The flick's own haptic is testCardPastTheLineArmsThenClosesSoftly's.
         card.swipeUp(velocity: .fast)
         let reopen = app.buttons["reopenTab"]
         XCTAssertTrue(reopen.waitFor(timeout: 2))
-        Thread.sleep(forTimeInterval: 0.6)
+        reopen.waitForStableFrame()
         app.expectHaptics(["tap"]) { reopen.tap() }
         let two = NSPredicate(format: "value == '2 tabs'")
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: two, object: gallery)], timeout: 4), .completed)
@@ -167,7 +167,7 @@ final class HapticsTests: XCTestCase {
         twoTabs(app)
         app.buttons["tabs"].tap()
         XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.6)
+        app.buttons["galleryMenu"].waitForStableFrame()
         app.buttons["galleryMenu"].tap()
         let closeAll = app.buttons["gallery.closeAll"]
         XCTAssertTrue(closeAll.waitFor(timeout: 3))

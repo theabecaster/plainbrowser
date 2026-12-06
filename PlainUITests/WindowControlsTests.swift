@@ -26,7 +26,7 @@ final class WindowControlsTests: XCTestCase {
     }
 
     private func headingTop(_ app: XCUIApplication) -> CGFloat {
-        Thread.sleep(forTimeInterval: 1.5)
+        app.webViews.staticTexts["Long Read"].waitForStableFrame()
         return app.webViews.staticTexts["Long Read"].frame.minY - app.windows.firstMatch.frame.minY
     }
 

@@ -135,7 +135,8 @@ final class SidebarSplitDragTests: XCTestCase {
         wait("one split") { split.exists && self.rows(app).count == 1 }
         // Onto the split's row: refused, nothing changes.
         drag(row(app, "Plain Test B"), onto: tile(split))
-        Thread.sleep(forTimeInterval: 1)
+        // Proves nothing changes.
+        pause(1)
         XCTAssertEqual(splits(app).count, 1)
         XCTAssertEqual(split.label, "Split, Plain Test A and Plain Test C", "the split keeps its two tabs")
         XCTAssertTrue(row(app, "Plain Test B").exists && rows(app).count == 1, "B is still a tab of its own")
@@ -163,7 +164,7 @@ final class SidebarSplitDragTests: XCTestCase {
         wait("page B alone, the rows titled", timeout: 10) {
             self.heading(app, "B").exists && !self.heading(app, "A").exists && split.frame.width > 200
         }
-        Thread.sleep(forTimeInterval: 1)
+        split.waitForStableFrame()
     }
 
     func testPinchApartOnASplitRowSeparatesIt() throws {
@@ -193,7 +194,8 @@ final class SidebarSplitDragTests: XCTestCase {
         let isSplit = { self.splits(app).count == 1 && self.rows(app).count == 1 }
         let isSeparate = { self.splits(app).count == 0 && self.rows(app).count == 3 }
         wait("one split", until: isSplit)
-        Thread.sleep(forTimeInterval: 0.6)
+        // The change registers its undo as its animation ends; nothing on screen shows that.
+        pause(0.6)
         try app.typeKeyReachingPlain("z", modifierFlags: .command)
         wait("Undo Split: three tabs", until: isSeparate)
         try app.typeKeyReachingPlain("z", modifierFlags: [.command, .shift])
@@ -203,7 +205,8 @@ final class SidebarSplitDragTests: XCTestCase {
         parkSplit(app, split)
         split.pinch(withScale: 8, velocity: 8)
         wait("separated", until: isSeparate)
-        Thread.sleep(forTimeInterval: 0.6)
+        // The change registers its undo as its animation ends; nothing on screen shows that.
+        pause(0.6)
         try app.typeKeyReachingPlain("z", modifierFlags: .command)
         wait("Undo Separate: one split", until: isSplit)
         try app.typeKeyReachingPlain("z", modifierFlags: [.command, .shift])
@@ -216,7 +219,8 @@ final class SidebarSplitDragTests: XCTestCase {
         XCTAssertTrue(other.waitFor(timeout: 4), "the row's menu offers Open in Other Pane")
         other.tap()
         wait("Open in Other Pane: one split", until: isSplit)
-        Thread.sleep(forTimeInterval: 0.6)
+        // The change registers its undo as its animation ends; nothing on screen shows that.
+        pause(0.6)
         try app.typeKeyReachingPlain("z", modifierFlags: .command)
         wait("Undo Split: three tabs, B on screen alone") { isSeparate() && self.heading(app, "B").exists && !self.heading(app, "C").exists }
         try app.typeKeyReachingPlain("z", modifierFlags: [.command, .shift])
@@ -230,17 +234,20 @@ final class SidebarSplitDragTests: XCTestCase {
     func testCaptureTheRowsInRightToLeftAndAtTheLargestSize() throws {
         let app = try launch(extra: SidePaneDividerTests.rightToLeft)
         wait("three rows", timeout: 30) { self.rows(app).count == 3 }
-        Thread.sleep(forTimeInterval: 1.5)
+        // Settle before the shot.
+        pause(1.5)
         attachEveryScreen("rtl-expanded")
         app.buttons["sideTabs.titles"].tap()
         wait("the rail") { self.sidebar(app).frame.width < 80 }
-        Thread.sleep(forTimeInterval: 1)
+        // Settle before the shot.
+        pause(1)
         attachEveryScreen("rtl-rail")
         app.terminate()
 
         let large = try launch(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         wait("three rows", timeout: 30) { self.rows(large).count == 3 }
-        Thread.sleep(forTimeInterval: 1.5)
+        // Settle before the shot.
+        pause(1.5)
         attachEveryScreen("ax5-expanded")
     }
 
@@ -252,7 +259,8 @@ final class SidebarSplitDragTests: XCTestCase {
         wait("one split") { split.exists && self.rows(app).count == 1 }
         parkSplit(app, split)
         split.pinch(withScale: 1.05, velocity: 0.5)
-        Thread.sleep(forTimeInterval: 1)
+        // Proves nothing changes.
+        pause(1)
         XCTAssertTrue(split.exists && rows(app).count == 1, "a pinch under the line changes nothing")
     }
 }

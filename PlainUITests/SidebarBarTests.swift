@@ -135,7 +135,8 @@ final class SidebarBarTests: XCTestCase {
         let app = try launch("left", ["-PlainOpen", pages, "-PlainSidebar", "rail"])
         let rows = rows(app)
         wait("three rows", timeout: 20) { rows.count == 3 }
-        Thread.sleep(forTimeInterval: 2)
+        // Perf: the pauses pace each measured round the same way (the launch settles first).
+        pause(2)
         let toggle = app.buttons["tabs"]
         let page = app.webViews.firstMatch
         let signposts = [Signposts.sidebarState, Signposts.scrollStep].map {
@@ -146,16 +147,16 @@ final class SidebarBarTests: XCTestCase {
         options.iterationCount = 5
         measure(metrics: metrics, options: options) {
             toggle.tap()
-            Thread.sleep(forTimeInterval: 0.6)
+            pause(0.6)
             toggle.tap()
-            Thread.sleep(forTimeInterval: 0.6)
+            pause(0.6)
             rows.element(boundBy: 1).tap()
-            Thread.sleep(forTimeInterval: 0.5)
+            pause(0.5)
             rows.element(boundBy: 0).tap()
-            Thread.sleep(forTimeInterval: 0.5)
+            pause(0.5)
             page.swipeUp(velocity: .fast)
             page.swipeDown(velocity: .fast)
-            Thread.sleep(forTimeInterval: 0.5)
+            pause(0.5)
         }
     }
 
@@ -183,7 +184,8 @@ final class SidebarBarTests: XCTestCase {
             let end = window.coordinate(withNormalizedOffset: CGVector(dx: fromLeft ? 0.6 : 0.4, dy: 0.55))
             let swipe = { edge.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.05) }
             swipe()
-            Thread.sleep(forTimeInterval: 1.5)
+            // Proves the sidebar does not appear.
+            pause(1.5)
             XCTAssertFalse(sidebar.exists, "\(layout): the sidebar stays hidden while the edge has history")
             let target = fromLeft ? "Page A" : "Page B"
             // WebKit's own swipe: synthesized screen-edge drags don't always reach it on the

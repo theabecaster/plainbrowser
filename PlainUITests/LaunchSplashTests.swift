@@ -77,7 +77,8 @@ final class LaunchSplashTests: XCTestCase {
         field.typeText(server.address("/launch") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10))
         XCUIApplication.leaveForAnotherApp()
-        Thread.sleep(forTimeInterval: 3)
+        // The app saves its tabs and launch picture on leaving; nothing shows that from outside.
+        pause(3)
         app.terminate()
 
         app = launch(["-PlainTestStore"])
@@ -107,11 +108,13 @@ final class LaunchSplashTests: XCTestCase {
             var field = color(shot, x: 0.04, y: 0.25)
             let deadline = Date().addingTimeInterval(6)
             while !matches(field.red, field.green, field.blue), Date() < deadline {
-                Thread.sleep(forTimeInterval: 0.3)
+                // The loop polls the screen's pixels: the colour is only in a screenshot.
+                pause(0.3)
                 shot = XCUIScreen.main.screenshot()
                 field = color(shot, x: 0.04, y: 0.25)
             }
-            Thread.sleep(forTimeInterval: 0.4)
+            // The splash settles before its colour is read (a screenshot, not an element).
+            pause(0.4)
             shot = XCUIScreen.main.screenshot()
             field = color(shot, x: 0.04, y: 0.25)
             keep(shot, "splash \(icon)")
@@ -132,7 +135,8 @@ final class LaunchSplashTests: XCTestCase {
     /// A touch ends the splash at once and does nothing to the app underneath.
     func testATouchEndsItAndLeavesTheAppAsItWas() {
         let app = launch(["-PlainSplashHold", "20"])
-        Thread.sleep(forTimeInterval: 1)
+        // The held splash is up a moment before the checks; nothing on screen marks it.
+        pause(1)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch.exists, "the splash ended by itself")
         // The field has focus under the splash; its keyboard waits for the splash to open.
         XCTAssertTrue(app.textFields["searchField"].hasKeyboardFocus)

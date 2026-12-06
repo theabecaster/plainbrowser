@@ -200,7 +200,7 @@ final class SplitCardTests: XCTestCase {
         var app = try launch(extra: ["-PlainTestStore", "-PlainResetStore"])
         openSplit(app)
         // The session is written off the main thread, at once.
-        Thread.sleep(forTimeInterval: 1.5)
+        pause(1.5)
         app.terminate()
         app = try launch(pages: [], extra: ["-PlainTestStore"])
         if app.buttons["search.cancel"].waitFor(timeout: 3) { app.buttons["search.cancel"].tap() }

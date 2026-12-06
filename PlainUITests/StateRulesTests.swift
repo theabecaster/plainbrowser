@@ -26,7 +26,7 @@ final class StateRulesTests: XCTestCase {
         address.tap()
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 2))
-        Thread.sleep(forTimeInterval: 0.6)
+        field.waitForStableFrame()
         // Back to "http://" at the caret, then the new address: changes at the caret, an edit.
         let count = (field.value as? String ?? "").count
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: max(0, count - "http://".count)))
@@ -46,7 +46,7 @@ final class StateRulesTests: XCTestCase {
             app.tapOutsideOverlay()
         }
         XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 2))
-        Thread.sleep(forTimeInterval: 0.6)
+        app.buttons["addressPill"].waitForStableFrame()
     }
 
     /// Closes a New Tab's field; the empty tab stays (since 2026-11-30 it stays untouched too).
@@ -274,7 +274,8 @@ final class StateRulesTests: XCTestCase {
         let start = app.buttons["addressPill"].coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 30, dy: 0)),
                     withVelocity: .slow, thenHoldForDuration: 8)
-        Thread.sleep(forTimeInterval: 1.5)
+        // The bar's log takes in the end of the held drag.
+        pause(1.5)
         let (after, recent) = barLog(log)
         return Array(recent.suffix(max(0, min(after - before, recent.count))))
     }
@@ -307,7 +308,8 @@ final class StateRulesTests: XCTestCase {
             && abs(back.frame.midY - pill.frame.midY) > 60
         try XCTSkipIf(window.width >= 640 || pill.frame.midY < window.height / 2 || inColumn,
                       "the Duo's vertical bar and top bar keep their own buttons")
-        Thread.sleep(forTimeInterval: 0.8)
+        // Proves no + and no Forward appear: nothing to wait for.
+        pause(0.8)
         XCTAssertFalse(app.buttons["newTab"].exists, "no + in the phone bar")
         XCTAssertFalse(forward.exists, "no Forward, and no slot for it, with nowhere forward")
         let rest = (back: back.frame, pill: pill.frame, tabs: tabs.frame, more: more.frame)
@@ -329,7 +331,8 @@ final class StateRulesTests: XCTestCase {
         back.tap()
         app.waitForPage("Page A")
         XCTAssertTrue(forward.waitFor(timeout: 3), "Forward joins Back")
-        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertTrue(pill.waitForStableFrame(), "the bar settled")
+        XCTAssertTrue(forward.waitForStableFrame(), "Forward settled")
         XCTAssertEqual(back.frame, rest.back, "Back never moves")
         XCTAssertEqual(tabs.frame, rest.tabs, "Tabs never moves")
         XCTAssertEqual(more.frame, rest.more, "More never moves")
@@ -343,7 +346,7 @@ final class StateRulesTests: XCTestCase {
         app.waitForPage("Page B")
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: forward)
         XCTAssertEqual(fastWait(for: [gone], timeout: 3), .completed, "Forward leaves with nowhere forward")
-        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertTrue(pill.waitForStableFrame(), "the pill settled")
         XCTAssertEqual(pill.frame, rest.pill, "the pill is back where it rested")
         XCTAssertEqual(back.frame, rest.back)
 
@@ -379,7 +382,7 @@ final class StateRulesTests: XCTestCase {
         back.tap()
         app.waitForPage("Page A")
         XCTAssertTrue(app.buttons["forward"].firstMatch.waitFor(timeout: 3), "Forward shows")
-        Thread.sleep(forTimeInterval: 0.8)
+        app.buttons["forward"].firstMatch.waitForStableFrame()
         let row = app.otherElements["chromeRow"]
         XCTAssertTrue(row.waitFor(timeout: 3), app.debugDescription)
         let pillIDs = ["addressPill", "addressPillGroup"]
@@ -499,7 +502,8 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(app.buttons["menu.newPrivateTab"].exists)
         XCTAssertTrue(app.buttons["menu.closeTab"].exists, "an empty tab closes like any tab")
         closeMenu(app, app.buttons["menu.newTab"])
-        Thread.sleep(forTimeInterval: 0.5)
+        // The menu fades out before Tabs takes the tap.
+        pause(0.5)
         // The switcher: Page A and the New Tab card.
         app.buttons["tabs"].tap()
         let gallery = app.scrollViews["tabGallery"]
@@ -546,7 +550,7 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
         XCUIApplication.leaveForAnotherApp()
         // The session write lands off the main thread.
-        Thread.sleep(forTimeInterval: 2)
+        pause(2)
         app.terminate()
 
         app = XCUIApplication.introSeen()
@@ -666,14 +670,16 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(app.buttons["menu.reload"].waitFor(timeout: 3))
         XCTAssertFalse(app.buttons["menu.stop"].exists)
         app.buttons["menu.reload"].tap()
-        Thread.sleep(forTimeInterval: 1)
+        // The reload runs before the address is edited; it changes nothing on screen.
+        pause(1)
 
         // In the same tab: edit the page's address.
         // `/held` answers only when released, so the page is still loading when the menu opens,
         // however long the steps before it take (a slow host's idle waits outlasted `/slow`'s 8 s).
         addTeardownBlock { [server] in server?.releaseHeld() }
         edit(app, to: "/held")
-        Thread.sleep(forTimeInterval: 1)
+        // The held load starts before More opens, so the menu shows Stop.
+        pause(1)
         app.buttons["more"].tap()
         let stop = app.buttons["menu.stop"]
         XCTAssertTrue(stop.waitFor(timeout: 3), "Stop shows while the page loads")

@@ -88,7 +88,8 @@ final class IPadSplitTests: XCTestCase {
         a.tap()
         let pill = app.buttons["addressPill"]
         wait("the touched pane has the focus", file: file, line: line) { (pill.value as? String)?.hasSuffix("/a") == true }
-        Thread.sleep(forTimeInterval: 0.4)
+        // Settle before the shot (the focus fade).
+        pause(0.4)
         attachEveryScreen("split-focus-first-\(Int(window.width))x\(Int(window.height))")
         b.tap()
         wait("focus back on the second pane", file: file, line: line) { (pill.value as? String)?.hasSuffix("/b") == true }
@@ -235,7 +236,8 @@ final class IPadSplitTests: XCTestCase {
     /// screenshot of its web view, after the focus fade has ended. Its pixels' order does not
     /// matter, so neither does the orientation the screenshot comes in.
     private func brightness(_ app: XCUIApplication, page: String, file: StaticString = #filePath, line: UInt = #line) -> CGFloat {
-        Thread.sleep(forTimeInterval: 0.8)
+        // The focus fade ends before the pixels are read.
+        pause(0.8)
         let webView = app.webViews.containing(.staticText, identifier: page).firstMatch
         XCTAssertTrue(webView.exists, "\(page) is on screen", file: file, line: line)
         guard let cgImage = webView.screenshot().image.cgImage else {

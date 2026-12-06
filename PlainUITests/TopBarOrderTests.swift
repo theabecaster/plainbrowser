@@ -28,7 +28,7 @@ final class TopBarOrderTests: XCTestCase {
     /// the transition just run. The log keeps the last 8, so each transition is read on its own.
     private func check(_ app: XCUIApplication, after transition: String, file: StaticString = #filePath, line: UInt = #line) {
         // The transition's springs settle.
-        Thread.sleep(forTimeInterval: 1.2)
+        pause(1.2)
         let log = app.descendants(matching: .any).matching(identifier: "plainBarLog").firstMatch
         XCTAssertTrue(log.waitFor(timeout: 2), "the bar log is on", file: file, line: line)
         let parts = (log.value as? String ?? "0").split(separator: " ", maxSplits: 1)
@@ -89,7 +89,7 @@ final class TopBarOrderTests: XCTestCase {
         addTeardownBlock { XCUIDevice.shared.orientation = start }
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft, start] {
             XCUIDevice.shared.orientation = orientation
-            Thread.sleep(forTimeInterval: 1)
+            app.windows.firstMatch.waitForStableFrame()
             guard app.chromeOnTop else { continue }
             check(app, after: "rotation to \(orientation.rawValue)")
         }

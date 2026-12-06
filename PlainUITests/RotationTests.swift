@@ -49,7 +49,8 @@ final class RotationTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Turn"].waitFor(timeout: 10))
         let page = app.webViews.firstMatch
         for _ in 0..<3 { page.swipeUp(velocity: .slow) }
-        Thread.sleep(forTimeInterval: 2)
+        // The scroll's momentum ends; the page's report (read next) only updates at rest.
+        pause(2)
         let before = try XCTUnwrap(rest(app), "the page never reported where it is")
         XCTAssertGreaterThan(before.scroll, 300, "read well into the page first")
         attach("turn-1-before")
@@ -59,13 +60,15 @@ final class RotationTests: XCTestCase {
         if external {
             print("TURNMARK now")
             // The job turns the simulator four times, a quarter each, ending upright.
-            Thread.sleep(forTimeInterval: 40)
+            pause(40)
         } else {
             XCUIDevice.shared.orientation = .landscapeLeft
-            Thread.sleep(forTimeInterval: 2.5)
+            // The turn's animation and the page's relayout; the page reports its rest only after.
+            pause(2.5)
             attach("turn-2-side")
             XCUIDevice.shared.orientation = .portrait
-            Thread.sleep(forTimeInterval: 2.5)
+            // The turn back, the same.
+            pause(2.5)
         }
         attach("turn-3-back")
         let after = try XCTUnwrap(rest(app))
@@ -100,7 +103,8 @@ final class RotationTests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         for (orientation, name) in [(UIDeviceOrientation.landscapeLeft, "left"), (.landscapeRight, "right")] {
             XCUIDevice.shared.orientation = orientation
-            Thread.sleep(forTimeInterval: 2.5)
+            // The turn's animation and the page's relayout; the page reports its rest only after.
+            pause(2.5)
             attach("side-\(name)")
             let band = app.webViews.images["Turn band"]
             XCTAssertTrue(band.waitFor(timeout: 5))

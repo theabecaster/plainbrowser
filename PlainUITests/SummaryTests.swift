@@ -50,7 +50,8 @@ final class SummaryTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Browse for Me"].waitFor(timeout: 3) || screen.waitFor(timeout: 1))
         XCTAssertTrue(app.staticTexts["field-notes.example"].waitFor(timeout: 3), "the sites being read are named")
         XCTAssertFalse(app.staticTexts["youtube.com"].exists, "a video site is never read")
-        Thread.sleep(forTimeInterval: 0.6)
+        // The screen settles before the shot.
+        pause(0.6)
         attachMainScreen("b2-reading")
 
         XCTAssertTrue(app.staticTexts["The short answer"].waitFor(timeout: 15), "the summary streams in")
@@ -95,7 +96,8 @@ final class SummaryTests: XCTestCase {
         let sheet = app.otherElements["summarySheet"]
         (sheet.exists ? sheet : app.windows.firstMatch).swipeDown(velocity: .fast)
         XCTAssertFalse(app.staticTexts["field-notes.example"].waitFor(timeout: 2), "the sheet closed")
-        Thread.sleep(forTimeInterval: 8)
+        // Proves a cancelled run shows nothing later: as long as the scripted run would take.
+        pause(8)
         XCTAssertFalse(app.staticTexts["The short answer"].exists, "a cancelled run shows nothing later")
     }
 
@@ -106,10 +108,12 @@ final class SummaryTests: XCTestCase {
         openPageMenu(app)
         XCTAssertFalse(app.buttons["menu.summarize"].exists, "a page with no article has nothing to summarize")
         app.tapOutsideOverlay()
-        Thread.sleep(forTimeInterval: 0.5)
+        // The menu fades out; nothing on screen marks the end.
+        pause(0.5)
 
         app.go(to: server.address("/article"), heading: "The Quiet Page")
-        Thread.sleep(forTimeInterval: 1)
+        // Summarize waits for the page's article check, which shows nowhere before the menu opens.
+        pause(1)
         openPageMenu(app)
         let summarize = app.buttons["menu.summarize"]
         XCTAssertTrue(summarize.waitFor(timeout: 3))
@@ -129,7 +133,8 @@ final class SummaryTests: XCTestCase {
         ] {
             let app = try launch(["-PlainTestSummaries", "-PlainSummaryFailure", failure])
             app.go(to: server.address("/article"), heading: "The Quiet Page")
-            Thread.sleep(forTimeInterval: 1)
+            // Summarize waits for the page's article check, which shows nowhere before the menu opens.
+            pause(1)
             openPageMenu(app)
             let summarize = app.buttons["menu.summarize"]
             XCTAssertTrue(summarize.waitFor(timeout: 3))
@@ -138,7 +143,8 @@ final class SummaryTests: XCTestCase {
             XCTAssertTrue(message.waitFor(timeout: 8))
             XCTAssertEqual(message.label, line)
             XCTAssertEqual(app.buttons["summaryTryAgain"].exists, retries)
-            Thread.sleep(forTimeInterval: 0.6)
+            // The screen settles before the shot.
+            pause(0.6)
             attachMainScreen("f-\(failure)")
             app.terminate()
         }
@@ -149,7 +155,8 @@ final class SummaryTests: XCTestCase {
     func testPinchTipInTheSummarySheet() throws {
         let app = try launch(["-PlainTestSummaries", "-PlainShowTip", "pinch"])
         app.go(to: server.address("/article"), heading: "The Quiet Page")
-        Thread.sleep(forTimeInterval: 1)
+        // Summarize waits for the page's article check, which shows nowhere before the menu opens.
+        pause(1)
         openPageMenu(app)
         let summarize = app.buttons["menu.summarize"]
         XCTAssertTrue(summarize.waitFor(timeout: 3))
@@ -168,7 +175,8 @@ final class SummaryTests: XCTestCase {
         attachMainScreen("u1-no-row")
         app.textFields["searchField"].clearText()
         app.go(to: server.address("/article"), heading: "The Quiet Page")
-        Thread.sleep(forTimeInterval: 1)
+        // Summarize waits for the page's article check, which shows nowhere before the menu opens.
+        pause(1)
         openPageMenu(app)
         XCTAssertTrue(app.buttons["menu.reader"].waitFor(timeout: 2))
         XCTAssertFalse(app.buttons["menu.summarize"].exists)
@@ -185,10 +193,12 @@ final class SummaryTests: XCTestCase {
         let row = app.buttons["browseForMe"]
         guard row.waitFor(timeout: 5) else { throw XCTSkip("Apple Intelligence isn't available here") }
         row.tap()
-        Thread.sleep(forTimeInterval: 2.5)
+        // The screen settles before the shot.
+        pause(2.5)
         attachMainScreen("live1-reading")
         XCTAssertTrue(app.otherElements["summaryText"].firstMatch.waitFor(timeout: 40))
-        Thread.sleep(forTimeInterval: 1.5)
+        // The screen settles before the shot.
+        pause(1.5)
         attachMainScreen("live2-writing")
         XCTAssertTrue(app.otherElements["summarySources"].firstMatch.waitFor(timeout: 60))
         attachMainScreen("live3-done")
@@ -201,7 +211,8 @@ final class SummaryTests: XCTestCase {
     func testForeignArticleOffersTranslateNotSummarize() throws {
         let app = try launch(["-PlainTestSummaries", "-PlainTestTranslator", "-PlainTranslateHintShown", "YES"])
         app.go(to: server.address("/french-article"), heading: "La page tranquille")
-        Thread.sleep(forTimeInterval: 1.5)
+        // Translate Page waits for the page's language check, which shows nowhere before the menu opens.
+        pause(1.5)
         openPageMenu(app)
         XCTAssertTrue(app.buttons["menu.translate"].waitFor(timeout: 3))
         XCTAssertFalse(app.buttons["menu.summarize"].exists)

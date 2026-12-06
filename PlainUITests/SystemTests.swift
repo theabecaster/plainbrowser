@@ -101,7 +101,8 @@ final class SystemTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         // Leaving the app writes the tab list.
         XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 2)
+        // The app saves its tabs on leaving; nothing on screen shows when that is done.
+        pause(2)
         app.terminate()
 
         app = XCUIApplication.introSeen()
@@ -123,7 +124,8 @@ final class SystemTests: XCTestCase {
         field.typeText(server.address("/a") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 2)
+        // The app saves its tabs on leaving; nothing on screen shows when that is done.
+        pause(2)
         app.terminate()
 
         app = XCUIApplication.introSeen()
@@ -134,7 +136,7 @@ final class SystemTests: XCTestCase {
         XCTAssertTrue(searchField.waitFor(timeout: 10))
         XCTAssertTrue(waitFor(10) { searchField.hasKeyboardFocus }, "the later command (search) is the one that ran")
         // The switcher would have opened by now if Show Tabs had survived the later command.
-        Thread.sleep(forTimeInterval: 2)
+        pause(2)
         XCTAssertFalse(app.scrollViews["tabGallery"].exists, "Show Tabs does not open after a later command")
     }
 

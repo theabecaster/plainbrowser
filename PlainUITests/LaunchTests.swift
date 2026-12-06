@@ -46,7 +46,7 @@ final class LaunchTests: XCTestCase {
         keep(XCUIScreen.main.screenshot(), "left on")
         XCUIApplication.leaveForAnotherApp()
         // The picture has up to 2 s to come back, then is encoded and written.
-        Thread.sleep(forTimeInterval: 3)
+        pause(3)
         app.terminate()
     }
 
@@ -102,7 +102,8 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(close.waitFor(timeout: 3))
         close.tap()
         XCUIApplication.leaveForAnotherApp()
-        Thread.sleep(forTimeInterval: 2)
+        // The app saves its tabs on leaving; nothing shows that from outside.
+        pause(2)
         app.terminate()
 
         app = try launch(["-PlainTestStore"])
@@ -128,7 +129,7 @@ final class LaunchTests: XCTestCase {
         XCTAssertFalse((field.value as? String ?? "").contains("/launch"), "the fresh search starts empty")
 
         // A swipe down goes back to the tab, as it was.
-        Thread.sleep(forTimeInterval: 1)
+        app.otherElements["searchCard"].waitForStableFrame()
         app.otherElements["searchCard"].swipeDown()
         let gone = NSPredicate { _, _ in !app.keyboards.firstMatch.exists }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 3), .completed)
@@ -142,7 +143,7 @@ final class LaunchTests: XCTestCase {
         type(app, "/launch")
         app.waitForPage("Launch Page")
         XCUIApplication.leaveForAnotherApp()
-        Thread.sleep(forTimeInterval: 1)
+        app.waitForBackground()
         app.activate()
 
         let field = app.textFields["searchField"]
@@ -162,7 +163,7 @@ final class LaunchTests: XCTestCase {
         type(app, "/launch")
         app.waitForPage("Launch Page")
         XCUIApplication.leaveForAnotherApp()
-        Thread.sleep(forTimeInterval: 1)
+        app.waitForBackground()
         app.activate()
         app.waitForPage("Launch Page")
         XCTAssertFalse(app.keyboards.firstMatch.waitFor(timeout: 1), "a short break comes back to the page as it was")

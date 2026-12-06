@@ -153,15 +153,12 @@ final class DarkPagesUITests: XCTestCase {
             XCUIApplication(bundleIdentifier: "com.apple.Preferences").launch()
             XCTAssertTrue(leftForeground(app, timeout: 10), "the app went to the background")
         }
-        Thread.sleep(forTimeInterval: 1)
         app.activate()
         XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 5))
     }
 
     private func leftForeground(_ app: XCUIApplication, timeout: TimeInterval = 5) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while app.state == .runningForeground, Date() < deadline { Thread.sleep(forTimeInterval: 0.25) }
-        return app.state != .runningForeground
+        waitUntil(timeout: timeout) { app.state != .runningForeground }
     }
 
     func testTurnOnMakesDarkTheDefaultAndASiteKeepsItsOwnChoice() throws {
@@ -254,7 +251,7 @@ final class DarkPagesUITests: XCTestCase {
         let strip = app.otherElements["tabStrip"]
         XCTAssertTrue(strip.waitFor(timeout: 3), "two tabs: the strip shows")
         XCTAssertTrue(suggestion(app).waitFor(timeout: suggestionWait), "a light page in dark colors suggests it")
-        Thread.sleep(forTimeInterval: 0.6)
+        suggestion(app).waitForStableFrame()
         XCTAssertEqual(suggestionWords(app).count, 1, "one card, in the window looked at")
         // The card's glass, padding and all; its sentence and buttons where VoiceOver shows no frame.
         let card = suggestionFrame(app)
@@ -293,7 +290,7 @@ final class DarkPagesUITests: XCTestCase {
         app.go(to: server.address("/dark-only-site"), heading: "Dark Only", timeout: 15)
         XCTAssertFalse(control(app).exists, "nothing chosen: nothing changed, nothing to show")
         XCTAssertTrue(suggestion(app).waitFor(timeout: suggestionWait), "a dark page in light colors suggests Light")
-        Thread.sleep(forTimeInterval: 0.6)
+        suggestion(app).waitForStableFrame()
         XCTAssertEqual(suggestion(app).label, "Use Light")
         XCTAssertEqual(suggestionWords(app, "Page Appearance. Show every website light").count, 1, "one card, in the same words")
         let window = app.windows.firstMatch.frame
@@ -304,7 +301,8 @@ final class DarkPagesUITests: XCTestCase {
         attachEveryScreen("pt-light-suggestion")
         suggestion(app).tap()
         XCTAssertTrue(waitForValue(shown(app), "Light, all sites"), "the control shows the default it applies")
-        Thread.sleep(forTimeInterval: 0.8)
+        // Settle before the shot.
+        pause(0.8)
         attachEveryScreen("pt-light-applied")
 
         // Plain's own Appearance is untouched: still Light, in its own row.
@@ -343,7 +341,8 @@ final class DarkPagesUITests: XCTestCase {
             XCTAssertTrue(button.isEnabled, "\(item) is offered on a site made only in dark")
             XCTAssertTrue(button.label.contains(line), "\(item) says what it does: \(button.label)")
         }
-        Thread.sleep(forTimeInterval: 0.6)
+        // Settle before the shot.
+        pause(0.6)
         attachEveryScreen("pt-light-menu")
         app.buttons["pageAppearance.light"].tap()
         XCTAssertTrue(waitForValue(shown(app), "Light, all sites"))
@@ -354,6 +353,7 @@ final class DarkPagesUITests: XCTestCase {
     /// and Settings. Runs on request (`TEST_RUNNER_PLAIN_CAPTURE=1`).
     func testCapturePageThemes() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // Capture: the pauses pace the shots.
         // A run's first launch on a slow simulator (the iPad Pro's) stays busy for minutes: every
         // action then waits 60 s for the app to idle, and the card (8 s) is gone before the test
         // looks. That launch is spent here, and the test runs on the next one.
@@ -363,7 +363,8 @@ final class DarkPagesUITests: XCTestCase {
         chooseAppearance(app, "Light")
         app.go(to: server.address("/dark-only-site"), heading: "Dark Only", timeout: 15)
         XCTAssertTrue(suggestion(app).waitFor(timeout: suggestionWait), "the card shows for the capture")
-        Thread.sleep(forTimeInterval: 0.6)
+        // Settle before the shot.
+        pause(0.6)
         attachEveryScreen("pt-app-light-0-suggestion")
         app.buttons["darkPagesSuggestion.noThanks"].tap()
         // A default of Off chosen by hand, so each pick below is for its site only.
@@ -378,25 +379,31 @@ final class DarkPagesUITests: XCTestCase {
                     pick(app, "off")
                     XCTAssertTrue(control(app).waitForNonExistence(timeout: 5), "Off is the default: nothing to show")
                 }
-                Thread.sleep(forTimeInterval: 1.0)
+                // Settle before the shot.
+                pause(1.0)
                 attachEveryScreen("pt-\(tag)-\(site)-1-off")
                 pickFromSiteSettings(app, "light")
                 XCTAssertTrue(waitForValue(shown(app), "Light, this site"))
-                Thread.sleep(forTimeInterval: 1.0)
+                // Settle before the shot.
+                pause(1.0)
                 attachEveryScreen("pt-\(tag)-\(site)-2-light")
                 pick(app, "dark")
                 XCTAssertTrue(waitForValue(shown(app), "Dark, this site"))
-                Thread.sleep(forTimeInterval: 1.0)
+                // Settle before the shot.
+                pause(1.0)
                 attachEveryScreen("pt-\(tag)-\(site)-3-dark")
             }
             control(app).tap()
-            Thread.sleep(forTimeInterval: 0.8)
+            // Settle before the shot.
+            pause(0.8)
             attachEveryScreen("pt-\(tag)-4-menu")
             app.buttons["pageAppearance.dark"].tap()
-            Thread.sleep(forTimeInterval: 0.6)
+            // Settle before the shot.
+            pause(0.6)
             openSettings(app)
             XCTAssertTrue(pageAppearanceRow(app).waitFor(timeout: 3))
-            Thread.sleep(forTimeInterval: 0.8)
+            // Settle before the shot.
+            pause(0.8)
             attachEveryScreen("pt-\(tag)-5-settings")
             app.buttons["Done"].tap()
         }
@@ -425,20 +432,23 @@ final class DarkPagesUITests: XCTestCase {
                 XCTAssertTrue(field.waitFor(timeout: 2))
             }
             field.typeText(address + "\n")
-            Thread.sleep(forTimeInterval: name == "live" ? 6 : 2)
+            // The page paints; brightness comes from a screenshot, with no state to wait on.
+            pause(name == "live" ? 6 : 2)
             attachEveryScreen("status-\(name)-top")
             print("status-area: \(name) top \(statusAreaBrightness(app))")
             let page = app.webViews.firstMatch
             let start = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: .slow, thenHoldForDuration: 0.3)
-            Thread.sleep(forTimeInterval: 1.5)
+            // The page paints; brightness comes from a screenshot, with no state to wait on.
+            pause(1.5)
             attachEveryScreen("status-\(name)-scrolled")
             let brightness = statusAreaBrightness(app)
             print("status-area: \(name) scrolled \(brightness)")
             XCTAssertLessThan(brightness, 0.35, "the status area over \(name) is dark (\(brightness))")
             // The bar back for the next address.
             page.swipeDown(velocity: .fast)
-            Thread.sleep(forTimeInterval: 1)
+            // The page paints; brightness comes from a screenshot, with no state to wait on.
+            pause(1)
         }
     }
 
@@ -463,29 +473,36 @@ final class DarkPagesUITests: XCTestCase {
                 XCTAssertTrue(field.waitFor(timeout: 2))
             }
             field.typeText(address + "\n")
-            Thread.sleep(forTimeInterval: name == "live" ? 6 : 2)
+            // The page paints; brightness comes from a screenshot, with no state to wait on.
+            pause(name == "live" ? 6 : 2)
             let page = app.webViews.firstMatch
             let start = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: .slow, thenHoldForDuration: 0.3)
-            Thread.sleep(forTimeInterval: 1.5)
+            // The page paints; brightness comes from a screenshot, with no state to wait on.
+            pause(1.5)
             print("status-area: inplace-\(name) light \(statusAreaBrightness(app))")
             page.swipeDown(velocity: .fast)
-            Thread.sleep(forTimeInterval: 1)
+            // The page paints; brightness comes from a screenshot, with no state to wait on.
+            pause(1)
             choosePageDefault(app, "Dark")
-            Thread.sleep(forTimeInterval: 2.5)
+            // The page paints; brightness comes from a screenshot, with no state to wait on.
+            pause(2.5)
             attachEveryScreen("status-inplace-\(name)-dark")
             let top = statusAreaBrightness(app)
             print("status-area: inplace-\(name) darkened top \(top)")
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: .slow, thenHoldForDuration: 0.3)
-            Thread.sleep(forTimeInterval: 1.5)
+            // The page paints; brightness comes from a screenshot, with no state to wait on.
+            pause(1.5)
             attachEveryScreen("status-inplace-\(name)-dark-scrolled")
             let scrolled = statusAreaBrightness(app)
             print("status-area: inplace-\(name) darkened scrolled \(scrolled)")
             XCTAssertLessThan(max(top, scrolled), 0.35, "the status area over \(name), darkened in place, is dark")
             page.swipeDown(velocity: .fast)
-            Thread.sleep(forTimeInterval: 1)
+            // The page paints; brightness comes from a screenshot, with no state to wait on.
+            pause(1)
             chooseAppearance(app, "Dark")
-            Thread.sleep(forTimeInterval: 2.5)
+            // The page paints; brightness comes from a screenshot, with no state to wait on.
+            pause(2.5)
             attachEveryScreen("status-inplace-\(name)-plain-dark")
             let both = statusAreaBrightness(app)
             print("status-area: inplace-\(name) plain-dark \(both)")
@@ -505,16 +522,19 @@ final class DarkPagesUITests: XCTestCase {
         chooseAppearance(app, "Light")
         choosePageDefault(app, "Off")
         app.go(to: server.address("/light-sticky-glass"), heading: "Sticky Nav", timeout: 15)
-        Thread.sleep(forTimeInterval: 1)
+        // The page paints; brightness comes from a screenshot, with no state to wait on.
+        pause(1)
         print("status-area: bfcache first \(statusAreaBrightness(app))")
         app.go(to: server.address("/light-sticky"), heading: "Sticky Nav", timeout: 15)
         // The same heading as the first page: give the second time to replace it.
-        Thread.sleep(forTimeInterval: 2)
+        pause(2)
         choosePageDefault(app, "Dark")
-        Thread.sleep(forTimeInterval: 2.5)
+        // The page paints; brightness comes from a screenshot, with no state to wait on.
+        pause(2.5)
         attachEveryScreen("status-bfcache-next-dark")
         app.buttons["back"].firstMatch.tap()
-        Thread.sleep(forTimeInterval: 3)
+        // The page paints; brightness comes from a screenshot, with no state to wait on.
+        pause(3)
         attachEveryScreen("status-bfcache-back")
         let back = statusAreaBrightness(app)
         print("status-area: bfcache back \(back)")
@@ -534,9 +554,11 @@ final class DarkPagesUITests: XCTestCase {
         chooseAppearance(app, "Light")
         choosePageDefault(app, "Off")
         app.go(to: server.address("/light-sticky-glass"), heading: "Sticky Nav", timeout: 15)
-        Thread.sleep(forTimeInterval: 1)
+        // The page paints; brightness comes from a screenshot, with no state to wait on.
+        pause(1)
         choosePageDefault(app, "Dark")
-        Thread.sleep(forTimeInterval: 2.5)
+        // The page paints; brightness comes from a screenshot, with no state to wait on.
+        pause(2.5)
         // A second tab, a dark page of its own.
         let tabs = app.buttons["tabs"].firstMatch
         XCTAssertTrue(tabs.waitFor(timeout: 2))
@@ -545,7 +567,8 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()
         app.go(to: server.address("/dark-header"), heading: "Dark Header Page", timeout: 15)
-        Thread.sleep(forTimeInterval: 2)
+        // The page paints; brightness comes from a screenshot, with no state to wait on.
+        pause(2)
         attachEveryScreen("status-swipe-0-second")
         // Toward the first tab (a finger moving right), held a third of the way, then let go:
         // it springs back.
@@ -555,10 +578,12 @@ final class DarkPagesUITests: XCTestCase {
             forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: window.frame.width * 0.35, dy: 0)),
             withVelocity: XCUIGestureVelocity(800), thenHoldForDuration: 1.5
         )
-        Thread.sleep(forTimeInterval: 1)
+        // The page paints; brightness comes from a screenshot, with no state to wait on.
+        pause(1)
         // All the way over.
         pill.swipeRight(velocity: .slow)
-        Thread.sleep(forTimeInterval: 1.5)
+        // The page paints; brightness comes from a screenshot, with no state to wait on.
+        pause(1.5)
         attachEveryScreen("status-swipe-1-first")
         let landed = statusAreaBrightness(app)
         print("status-area: swipe landed \(landed)")

@@ -172,7 +172,8 @@ final class SplitEntryTests: XCTestCase {
                 attachEveryScreen("strip-gone")
                 return XCTFail("the strip hid when \(what)", file: file, line: line)
             }
-            usleep(500_000)
+            // The strip must keep showing for three seconds: a look every half second.
+            pause(0.5)
         }
     }
 
@@ -370,7 +371,7 @@ final class SplitEntryTests: XCTestCase {
             self.heading(app, "A").exists && !self.heading(app, "B").exists && split.frame.width > 200
         }
         // The sidebar's spring back to its titled width.
-        Thread.sleep(forTimeInterval: 1)
+        split.waitForStableFrame()
         split.coordinate(withNormalizedOffset: CGVector(dx: (split.frame.width - 26) / split.frame.width, dy: 0.5)).tap()
         let reopen = app.buttons["toastButton"]
         XCTAssertTrue(reopen.waitFor(timeout: 3.5), "Close Split offers Reopen")
@@ -404,8 +405,8 @@ final class SplitEntryTests: XCTestCase {
         stripTab(app, "Plain Test A").tap()
         let a = heading(app, "A")
         wait("page A alone") { a.exists && !self.heading(app, "B").exists }
-        // The session is written off the main thread, at once.
-        Thread.sleep(forTimeInterval: 1.5)
+        // The session is written off the main thread, at once; nothing shows when it is done.
+        pause(1.5)
         app.terminate()
         app = try launch(pages: [], extra: ["-PlainTestStore"])
         let entry = stripSplits(app).firstMatch

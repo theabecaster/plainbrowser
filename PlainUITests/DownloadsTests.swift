@@ -69,7 +69,8 @@ final class DownloadsTests: XCTestCase {
         // test Mac) is not in it. Open it once more before calling it missing.
         if !row.waitFor(timeout: 3) {
             app.tapOutsideOverlay()
-            Thread.sleep(forTimeInterval: 2)
+            // The sheet closes before it opens again; nothing on screen marks the end.
+            pause(2)
             openPageSheet(app, file: file, line: line)
         }
         if !row.waitFor(timeout: 3) { attachMainScreen("no-downloads-row") }
@@ -171,7 +172,7 @@ final class DownloadsTests: XCTestCase {
         // The slow file (6 MB over about 30 s), so it is still running when the sheet is up.
         tapLink(app, "Slow file")
         // The row appears once WebKit hands the download over; the page sheet lists it from then.
-        Thread.sleep(forTimeInterval: 1.5)
+        pause(1.5)
         let sheet = openDownloads(app)
         XCTAssertTrue(sheet.buttons["downloads.cancel"].waitFor(timeout: 5), "Cancel while it runs")
         wait("bytes so far of the total") {
@@ -207,7 +208,7 @@ final class DownloadsTests: XCTestCase {
         downloadsPage(app)
         tapLink(app, "Slow file")
         // The row appears once WebKit hands the download over; the page sheet lists it from then.
-        Thread.sleep(forTimeInterval: 1.5)
+        pause(1.5)
         let sheet = openDownloads(app)
         let cancel = sheet.buttons["downloads.cancel"]
         XCTAssertTrue(cancel.waitFor(timeout: 5))
@@ -237,9 +238,11 @@ final class DownloadsTests: XCTestCase {
         let app = try launch()
         downloadsPage(app)
         tapLink(app, "Big file")
-        Thread.sleep(forTimeInterval: 1)
+        // The download starts before the app leaves.
+        pause(1)
         XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 8)
+        // The download runs on while the app is away: this time away is the test.
+        pause(8)
         app.activate()
         let sheet = openDownloads(app)
         XCTAssertTrue(finishedRow(sheet, "big.zip").waitFor(timeout: 20), "finished after coming back")
@@ -252,20 +255,22 @@ final class DownloadsTests: XCTestCase {
         downloadsPage(app)
         tapLink(app, "Attachment")
         expectToast(app, "plain-attachment.txt downloaded")
-        Thread.sleep(forTimeInterval: 1)
+        // The finished download is saved before the app is killed; nothing shows that from outside.
+        pause(1)
         app.terminate()
 
         app = try launch(["-PlainTestStore"])
         // The kept list is read after the first frame, once the database is open.
         let marker = app.descendants(matching: .any).matching(identifier: IsolatedApplication.markerIdentifier).firstMatch
         wait("the store is open", timeout: 10) { (marker.value as? String)?.contains(IsolatedApplication.storeReadyValue) == true }
-        Thread.sleep(forTimeInterval: 1)
+        // The kept list loads a moment after the store opens; it shows only once the sheet opens.
+        pause(1)
         // A relaunch opens with the search field up: close it first, as PrivateModeTests does.
         let field = app.textFields["searchField"]
         if field.exists, field.hasKeyboardFocus {
             app.closeSearchSheet()
             XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 3))
-            Thread.sleep(forTimeInterval: 0.6)
+            app.buttons["addressPill"].waitForStableFrame()
         }
         let sheet = openDownloads(app)
         XCTAssertTrue(finishedRow(sheet, "plain-attachment.txt").waitFor(timeout: 5), "kept across the relaunch")
@@ -346,9 +351,9 @@ final class DownloadsTests: XCTestCase {
         let leave = app.buttons["start.regularTab"]
         XCTAssertTrue(leave.waitFor(timeout: 5), "the private start screen")
         leave.tap()
-        Thread.sleep(forTimeInterval: 1)
-        if field.exists, field.hasKeyboardFocus { app.closeSearchSheet() }
-        Thread.sleep(forTimeInterval: 0.6)
+        // The regular tab's field may come up after the tap, focused: up to the 1 s this used to wait.
+        if waitUntil(timeout: 1, { field.exists && field.hasKeyboardFocus }) { app.closeSearchSheet() }
+        app.buttons["addressPill"].waitForStableFrame()
         openPageSheet(app)
         XCTAssertFalse(app.buttons["menu.downloads"].waitFor(timeout: 2), "the private download left the list")
     }
@@ -377,10 +382,12 @@ final class DownloadsTests: XCTestCase {
             ? app.sheets.buttons["Clear History and Data"] : clear.element(boundBy: clear.count - 1)
         XCTAssertTrue(confirm.waitFor(timeout: 3), "the confirmation")
         confirm.tap()
-        Thread.sleep(forTimeInterval: 2)
+        // The clear runs; nothing on screen marks its end.
+        pause(2)
         let done = app.buttons["Done"].firstMatch
         if done.exists { done.tap() } else { app.tapOutsideOverlay() }
-        Thread.sleep(forTimeInterval: 1)
+        // The settings sheet slides away; nothing on screen marks the end.
+        pause(1)
         openPageSheet(app)
         XCTAssertFalse(app.buttons["menu.downloads"].waitFor(timeout: 2), "the list is empty")
     }
@@ -450,10 +457,11 @@ final class DownloadsTests: XCTestCase {
         attachMainScreen("toast-failed")
         tapLink(app, "Slow file")
         // The row appears once WebKit hands the download over; the page sheet lists it from then.
-        Thread.sleep(forTimeInterval: 1.5)
+        pause(1.5)
         let sheet = openDownloads(app)
         XCTAssertTrue(sheet.buttons["downloads.cancel"].waitFor(timeout: 5))
-        Thread.sleep(forTimeInterval: 1)
+        // Capture only: the list settles before the shot.
+        pause(1)
         attachMainScreen("list")
         sheet.buttons["downloads.cancel"].tap()
         closeDownloads(app)
@@ -468,7 +476,8 @@ final class DownloadsTests: XCTestCase {
         expectToast(app, "plain-attachment.txt downloaded")
         attachMainScreen("private-toast")
         openDownloads(app)
-        Thread.sleep(forTimeInterval: 1)
+        // Capture only: the list settles before the shot.
+        pause(1)
         attachMainScreen("private-list")
     }
 }

@@ -45,7 +45,7 @@ final class PillReloadTests: XCTestCase {
             app.tapInWindow(CGVector(dx: 0.5, dy: 0.12))
         }
         XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 2))
-        Thread.sleep(forTimeInterval: 0.6)
+        app.buttons["addressPill"].waitForStableFrame()
     }
 
     func testTheGlyphReloadsAndItsLongPressReloadsWithoutCache() throws {
@@ -126,7 +126,8 @@ final class PillReloadTests: XCTestCase {
                 opened = true
             } else {
                 app.tapInWindow(CGVector(dx: 0.5, dy: 0.08))
-                Thread.sleep(forTimeInterval: 1)
+                // The sheet closes before the next try; nothing on screen marks the end.
+                pause(1)
             }
         }
         XCTAssertTrue(app.webViews["readerView"].waitFor(timeout: 5), "the reader did not open")
@@ -247,6 +248,7 @@ final class PillReloadTests: XCTestCase {
 @MainActor
 final class PillReloadCaptureTests: XCTestCase {
     private var tag = ""
+    // Capture only: the pauses in this class pace the shots.
 
     func testCapturePillReload() throws {
         let environment = ProcessInfo.processInfo.environment

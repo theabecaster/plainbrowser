@@ -29,7 +29,8 @@ final class PageFeatureTests: XCTestCase {
 
     private func closeMenu(_ app: XCUIApplication) {
         app.tapOutsideOverlay()
-        Thread.sleep(forTimeInterval: 0.5)
+        // The menu fades out; nothing on screen marks the end
+        pause(0.5)
     }
 
     func testTranslatePageAndShowOriginal() throws {
@@ -40,7 +41,8 @@ final class PageFeatureTests: XCTestCase {
         closeMenu(app)
 
         app.go(to: server.address("/french"), heading: "Le marché du samedi")
-        Thread.sleep(forTimeInterval: 1)
+        // Translate Page waits for the page's language check, which shows nowhere before the menu opens
+        pause(1)
         openPageMenu(app)
         let translate = app.buttons["menu.translate"]
         XCTAssertTrue(translate.waitFor(timeout: 3), "a French page offers Translate Page")
@@ -51,7 +53,8 @@ final class PageFeatureTests: XCTestCase {
         translate.tap()
         XCTAssertTrue(app.webViews.staticTexts["The Saturday market"].waitFor(timeout: 10), "the page is translated")
         XCTAssertTrue(app.webViews.links["Read more"].exists, "links keep working, translated")
-        Thread.sleep(forTimeInterval: 0.8)
+        // The screen settles before the shot
+        pause(0.8)
         attachEveryScreen("t2-translated")
 
         openPageMenu(app)
@@ -61,7 +64,8 @@ final class PageFeatureTests: XCTestCase {
         attachEveryScreen("t3-menu-show-original")
         original.tap()
         XCTAssertTrue(app.webViews.staticTexts["Le marché du samedi"].waitFor(timeout: 5), "the original is back")
-        Thread.sleep(forTimeInterval: 0.5)
+        // The screen settles before the shot
+        pause(0.5)
         attachEveryScreen("t4-original")
     }
 
@@ -71,7 +75,7 @@ final class PageFeatureTests: XCTestCase {
         let app = try launch()
         app.go(to: server.address("/french-article"), heading: "La page tranquille")
         // Show Reader waits for the article check, Translate Page for the language check.
-        Thread.sleep(forTimeInterval: 2)
+        pause(2)
         openPageMenu(app)
         let reader = app.buttons["menu.reader"]
         XCTAssertTrue(reader.waitFor(timeout: 3))
@@ -80,7 +84,8 @@ final class PageFeatureTests: XCTestCase {
         XCTAssertTrue(readerView.waitFor(timeout: 5))
         let paragraph = readerView.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Paragraphe 1 '")).firstMatch
         XCTAssertTrue(paragraph.waitFor(timeout: 5), "the reader shows the article")
-        Thread.sleep(forTimeInterval: 0.6)
+        // Translate Page waits for the reader's language check, which shows nowhere before the menu opens
+        pause(0.6)
 
         openPageMenu(app)
         let translate = app.buttons["menu.translate"]
@@ -90,7 +95,8 @@ final class PageFeatureTests: XCTestCase {
         translate.tap()
         let translated = readerView.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '[EN] Paragraphe 1 '")).firstMatch
         XCTAssertTrue(translated.waitFor(timeout: 10), "the reader's article is translated")
-        Thread.sleep(forTimeInterval: 0.8)
+        // The screen settles before the shot
+        pause(0.8)
         attachEveryScreen("r2-reader-translated")
 
         openPageMenu(app)
@@ -133,11 +139,12 @@ final class PageFeatureTests: XCTestCase {
         // The system print sheet: a preview with its Print button.
         let printButton = app.buttons.matching(NSPredicate(format: "label == 'Print'")).firstMatch
         XCTAssertTrue(printButton.waitFor(timeout: 10), "the print sheet shows")
-        Thread.sleep(forTimeInterval: 1.5)
+        // The screen settles before the shot
+        pause(1.5)
         attachEveryScreen("p2-print-sheet")
         let cancel = app.buttons.matching(NSPredicate(format: "label == 'Cancel' OR label == 'Close'")).firstMatch
         if cancel.exists { cancel.tap() } else { app.swipeDown(velocity: .fast) }
-        Thread.sleep(forTimeInterval: 1)
+        _ = printButton.waitForAbsence(timeout: 3)
 
         openShareSheet(app)
         let save = shareActivity(app, "Save as PDF")
@@ -146,7 +153,8 @@ final class PageFeatureTests: XCTestCase {
         // The share sheet with the PDF: Save to Files is one of its actions.
         let files = app.cells.matching(NSPredicate(format: "label CONTAINS 'Save to Files'")).firstMatch
         XCTAssertTrue(files.waitFor(timeout: 10), "the share sheet offers the PDF")
-        Thread.sleep(forTimeInterval: 1)
+        // The screen settles before the shot
+        pause(1)
         attachEveryScreen("p3-pdf-share")
     }
 
@@ -165,7 +173,7 @@ final class PageFeatureTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 5))
         app.go(to: server.address("/french-article"), heading: "La page tranquille")
         // Show Reader waits for the article check, Translate Page for the language check.
-        Thread.sleep(forTimeInterval: 2)
+        pause(2)
         openPageMenu(app)
         let ids = ["pageSheet.address", "menu.copyLink", "menu.reload", "menu.find", "menu.reader", "menu.translate",
                    "menu.share", "menu.zoomIn", "menu.favorite", "menu.readLater", "menu.siteSettings", "more.newPrivateTab", "more.reopenClosedTab",
@@ -173,7 +181,8 @@ final class PageFeatureTests: XCTestCase {
         for id in ids {
             XCTAssertTrue(app.buttons[id].waitFor(timeout: 3), "\(id) is in the page sheet")
         }
-        Thread.sleep(forTimeInterval: 0.6)
+        // The sheet settles before the shot and the frame checks
+        pause(0.6)
         attachEveryScreen("m1-menu-tallest")
         // Every item on screen at once, without scrolling the sheet.
         let window = app.windows.firstMatch.frame
@@ -205,7 +214,8 @@ final class PageFeatureTests: XCTestCase {
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: accept)
         XCTAssertEqual(fastWait(for: [gone], timeout: 10), .completed, "the cookie banner is gone")
         XCTAssertFalse(app.webViews.staticTexts["Cookies accepted"].exists)
-        Thread.sleep(forTimeInterval: 0.5)
+        // The screen settles before the shot
+        pause(0.5)
         attachEveryScreen("c1-banner-gone")
 
         openPageMenu(app)
@@ -218,7 +228,8 @@ final class PageFeatureTests: XCTestCase {
         XCTAssertTrue(toggle.isSelected, "checked: on for the site")
         attachEveryScreen("c2-site-settings")
         toggle.tap()
-        Thread.sleep(forTimeInterval: 1.5)
+        // The site setting is applied and the menu closes; nothing on screen marks the end
+        pause(1.5)
         openPageMenu(app)
         site.tap()
         XCTAssertTrue(app.buttons["menu.cookieBanners"].waitFor(timeout: 2))
@@ -232,11 +243,12 @@ final class PageFeatureTests: XCTestCase {
     /// the reader translated, and on a regular width (the Duo's inner screen) the side pane's
     /// reader at its narrow width and at Full Width.
     func testCaptureReader() throws {
+        // Capture only: the pauses pace the shots.
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         var app = try launch()
         // The side pane's reader first, where the screen has room for the pane (its own launch).
         app.go(to: server.address("/article"), heading: "The Quiet Page")
-        Thread.sleep(forTimeInterval: 1.5)
+        pause(1.5)
         openPageMenu(app)
         let sidePane = app.buttons["menu.sidePane"]
         if sidePane.waitFor(timeout: 2) {
@@ -245,18 +257,18 @@ final class PageFeatureTests: XCTestCase {
             XCTAssertTrue(picker.waitFor(timeout: 3))
             picker.buttons.element(boundBy: 0).tap()
             XCTAssertTrue(app.webViews["sidePane.readerView"].waitFor(timeout: 10))
-            Thread.sleep(forTimeInterval: 1.2)
+            pause(1.2)
             attachEveryScreen("pane-reader")
             let full = app.buttons.matching(NSPredicate(format: "label == 'Full Width'")).firstMatch
             if full.waitFor(timeout: 2) {
                 full.tap()
-                Thread.sleep(forTimeInterval: 1.2)
+                pause(1.2)
                 attachEveryScreen("pane-reader-full-width")
             }
             app.terminate()
             app = try launch()
             app.go(to: server.address("/article"), heading: "The Quiet Page")
-            Thread.sleep(forTimeInterval: 1.5)
+            pause(1.5)
         } else {
             closeMenu(app)
         }
@@ -267,35 +279,35 @@ final class PageFeatureTests: XCTestCase {
         app.buttons["menu.reader"].tap()
         let readerView = app.webViews["readerView"]
         if readerView.waitFor(timeout: 10) {
-            Thread.sleep(forTimeInterval: 1)
+            pause(1)
             attachEveryScreen("reader-article")
         }
 
         app.go(to: server.address("/french-article"), heading: "La page tranquille")
-        Thread.sleep(forTimeInterval: 2)
+        pause(2)
         openPageMenu(app)
         XCTAssertTrue(app.buttons["menu.translate"].waitFor(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.6)
+        pause(0.6)
         attachEveryScreen("sheet-translate-pair")
         app.buttons["menu.reader"].tap()
         let translated = readerView.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '[EN] '")).firstMatch
         if readerView.waitFor(timeout: 10) {
-            Thread.sleep(forTimeInterval: 0.8)
+            pause(0.8)
             openPageMenu(app)
             XCTAssertTrue(app.buttons["menu.translate"].waitFor(timeout: 3))
-            Thread.sleep(forTimeInterval: 0.6)
+            pause(0.6)
             attachEveryScreen("reader-sheet-translate")
             app.buttons["menu.translate"].tap()
             if translated.waitFor(timeout: 10) {
-                Thread.sleep(forTimeInterval: 0.8)
+                pause(0.8)
                 attachEveryScreen("reader-translated")
             }
             openPageMenu(app)
             app.buttons["menu.translate"].tap()
-            Thread.sleep(forTimeInterval: 0.5)
+            pause(0.5)
             openPageMenu(app)
             app.buttons["menu.reader"].tap()
-            Thread.sleep(forTimeInterval: 0.8)
+            pause(0.8)
         } else {
             closeMenu(app)
         }

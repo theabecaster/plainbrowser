@@ -31,7 +31,7 @@ final class TypeInPlaceTests: XCTestCase {
             app.buttons["addressPill"].tap()
             XCTAssertTrue(field.waitFor(timeout: 3))
         }
-        Thread.sleep(forTimeInterval: 0.8)
+        field.waitForStableFrame()
         return field
     }
 
@@ -74,7 +74,8 @@ final class TypeInPlaceTests: XCTestCase {
         shot("1-address-selected")
         field.typeText(server.address("/b") + "\n")
         app.waitForPage("Page B", timeout: 15)
-        Thread.sleep(forTimeInterval: 0.8)
+        // Settle before the shot.
+        pause(0.8)
         shot("2-typed-same-tab")
         expectSameTab(app)
     }
@@ -90,14 +91,16 @@ final class TypeInPlaceTests: XCTestCase {
         let chip = app.buttons["more.newTab"]
         XCTAssertTrue(chip.waitFor(timeout: 3), "the page sheet has New Tab")
         XCTAssertTrue(chip.isHittable, "in sight without scrolling")
-        Thread.sleep(forTimeInterval: 0.6)
+        // Settle before the shot.
+        pause(0.6)
         shot("3-page-sheet-new-tab")
         app.tapOutsideOverlay()
         XCTAssertTrue(chip.waitForNonExistence(timeout: 3))
         app.buttons["tabs"].firstMatch.press(forDuration: 1)
         let item = app.buttons["menu.newTab"]
         XCTAssertTrue(item.waitFor(timeout: 3), "the tabs menu has New Tab")
-        Thread.sleep(forTimeInterval: 0.6)
+        // Settle before the shot.
+        pause(0.6)
         shot("4-tabs-menu-new-tab")
         item.tap()
         let field = app.textFields["searchField"]
@@ -147,7 +150,8 @@ final class TypeInPlaceTests: XCTestCase {
         let pill = app.buttons["addressPill"].firstMatch
         XCTAssertTrue(pill.waitFor(timeout: 5))
         XCTAssertFalse(field.exists && field.hasKeyboardFocus, "the field closed on the submit")
-        Thread.sleep(forTimeInterval: 1)
+        // Proves no tab is added: nothing to wait for.
+        pause(1)
         expectTabs(app, "1 tab", "no tab was added")
     }
 
@@ -174,7 +178,7 @@ final class TypeInPlaceTests: XCTestCase {
         XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 5))
         // The favorite is a site on the web, which may not load here: the tab count is asserted
         // (a new tab would make it 2), not its history.
-        Thread.sleep(forTimeInterval: 1)
+        pause(1)
         expectTabs(app, "1 tab", "no tab was added")
     }
 

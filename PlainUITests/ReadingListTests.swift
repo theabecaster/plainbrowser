@@ -31,7 +31,8 @@ final class ReadingListTests: XCTestCase {
         XCTAssertTrue(readLater.waitFor(timeout: 3))
         XCTAssertTrue(readLater.label.hasPrefix("Read Later"), readLater.label)
         readLater.tap()
-        Thread.sleep(forTimeInterval: 1)
+        // The save lands and the menu closes; nothing on screen marks the end.
+        pause(1)
     }
 
     private func openReadingList(_ app: XCUIApplication) -> XCUIElement {
@@ -46,7 +47,7 @@ final class ReadingListTests: XCTestCase {
         let app = try launch()
         app.go(to: server.address("/article"), heading: "The Quiet Page")
         // Show Reader waits for the article check; Read Later saves the article with it.
-        Thread.sleep(forTimeInterval: 1.5)
+        pause(1.5)
         save(app)
         app.go(to: server.address("/a"), heading: "Page A")
         save(app)
@@ -86,7 +87,8 @@ final class ReadingListTests: XCTestCase {
     func testSavedPagesRankInTheAddressBar() throws {
         let app = try launch()
         app.go(to: server.address("/article"), heading: "The Quiet Page")
-        Thread.sleep(forTimeInterval: 1.5)
+        // Show Reader waits for the article check; Read Later saves the article with it.
+        pause(1.5)
         save(app)
         app.buttons["addressPill"].tap()
         let field = app.textFields["searchField"]
@@ -101,7 +103,8 @@ final class ReadingListTests: XCTestCase {
     func testTheSavedCopyOpensWhenThePageCannotLoad() throws {
         let app = try launch()
         app.go(to: server.address("/article"), heading: "The Quiet Page")
-        Thread.sleep(forTimeInterval: 1.5)
+        // Show Reader waits for the article check; Read Later saves the article with it.
+        pause(1.5)
         save(app)
         app.go(to: server.address("/a"), heading: "Page A")
         // The site goes away: opening the saved page fails, and its copy shows in the reader.

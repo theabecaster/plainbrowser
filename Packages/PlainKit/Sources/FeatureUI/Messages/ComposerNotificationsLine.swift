@@ -56,35 +56,41 @@ final class ComposerNotificationsLine: UIView {
         close.accessibilityIdentifier = "chat.notifications.close"
         close.addAction(UIAction { [weak self] _ in self?.onClose() }, for: .primaryActionTriggered)
 
-        let row = UIStackView(arrangedSubviews: [symbol, label, turnOn, close])
-        row.spacing = Spacing.s
-        row.alignment = .center
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
+        // Plain constraints, not a stack view: a wrapping label in a horizontal stack wrapped
+        // after two words with room to spare.
+        for view in [symbol, label, turnOn, close] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: topAnchor),
-            row.bottomAnchor.constraint(equalTo: bottomAnchor),
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Spacing.s),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            symbol.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Spacing.s),
+            symbol.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: symbol.trailingAnchor, constant: Spacing.s),
+            label.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: Spacing.xs),
+            label.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -Spacing.xs),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            turnOn.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: Spacing.s),
+            turnOn.centerYAnchor.constraint(equalTo: centerYAnchor),
             turnOn.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            turnOn.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
+            turnOn.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
+            close.leadingAnchor.constraint(equalTo: turnOn.trailingAnchor),
+            close.trailingAnchor.constraint(equalTo: trailingAnchor),
+            close.centerYAnchor.constraint(equalTo: centerYAnchor),
             close.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
             close.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            close.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
+            close.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
         ])
+        // As short as its tallest part allows.
+        let fit = heightAnchor.constraint(equalToConstant: 0)
+        fit.priority = .fittingSizeLevel
+        fit.isActive = true
         accessibilityIdentifier = "chat.notifications"
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    /// The line wraps at its own width: a width measured while the row was hidden (zero) wrapped
-    /// it after two words with room to spare.
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let width = label.bounds.width
-        guard width > 0, label.preferredMaxLayoutWidth != width else { return }
-        label.preferredMaxLayoutWidth = width
-        super.layoutSubviews()
-    }
 
     /// - Parameter name: the other person in a one-to-one conversation; nil for a group.
     func show(name: String?) {

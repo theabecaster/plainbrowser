@@ -226,6 +226,9 @@ public final class PassportFlow {
         }
         // A print belongs to the account it was made for: a session that ends takes it along.
         if service.account.account == nil { printingAccount = nil }
+        // Signed in, however late the event: the email part is done (signed out later, the
+        // start shows, not an old code).
+        if service.account.account != nil, emailOpen { closeEmailState() }
         if service.account.isReady { saveKeptName() }
         // A username saved keeps Continue busy until its account event lands (`setHandle`).
         if busy == .handle, next != .handle { busy = nil }

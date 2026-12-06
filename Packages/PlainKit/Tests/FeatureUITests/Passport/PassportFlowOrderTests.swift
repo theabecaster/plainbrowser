@@ -101,6 +101,22 @@ import Testing
         #expect(signedIn == 1)
     }
 
+    /// An email sign-in whose event lands after the wait: the code part closes when it does.
+    @Test func anEmailEventPastTheWaitClosesTheCode() async {
+        service.script.accountDelay = .milliseconds(200)
+        let flow = flow(sessionWait: .milliseconds(30))
+        flow.startEmail()
+        flow.setEmailText("ana@example.com")
+        await flow.sendCode()
+        flow.setCodeText("123456")
+        await settle { flow.stage == .handle }
+        #expect(flow.emailStep == .address)
+        #expect(flow.codeText.isEmpty)
+        await service.signOut()
+        await settle { flow.stage != .handle }
+        #expect(flow.stage == .offer)
+    }
+
     // MARK: The username
 
     /// The username's event lands late too: Continue stays busy until it does, a second tap

@@ -13,7 +13,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   fail if a list loses that. A page a `$document` rule blocks says "Plain's ad and tracker blocking
   stopped this page." with Go Back and Open Anyway; Open Anyway is remembered for the site (private
   tabs: that session only), the page's ads stay blocked, and Site Settings can forget it
-  (docs/decisions.md, "Content blocking lists").
+  (docs/decisions.md, "Content blocking lists"). Device check done 2026-12-06 on the Duo inner
+  screen (`BlockedPageCaptureTests` on the device): the message, Go Back to the page left, and Open
+  Anyway opening the page all pass. A performance follow-up (perf-top-frame: the migration's
+  first-page wait, a pointless recompile of list 02, the private Open Anyway cache) is in progress.
 
 - **The intro on the inner screen is a blown-up phone (2026-12-03):** built, to check on the
   device. Owner: "on boarding doesn't have a duo specific inner screen layout. it just looks blown

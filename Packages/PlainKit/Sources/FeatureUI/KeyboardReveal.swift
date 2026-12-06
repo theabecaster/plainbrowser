@@ -106,6 +106,14 @@ final class KeyboardFittingSheet<Content: View>: UIViewController {
         // The view already ends at the keyboard: SwiftUI makes no second room for it.
         hosting.safeAreaRegions = .container
     }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // A keyboard left up by the screen underneath (a chat's composer, the search field) would
+        // cover the sheet's foot with no field of its own to scroll to: it goes as the sheet
+        // comes, and the sheet's own field brings it back where it is needed.
+        presentingViewController?.view.window?.endEditing(true)
+    }
 }
 
 /// A page sheet with a medium detent that opens to its large one when a field in it takes the

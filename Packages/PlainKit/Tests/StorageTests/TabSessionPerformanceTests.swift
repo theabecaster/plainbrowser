@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import PlainSQLite
+import PlainTestSupport
 @testable import Storage
 import Testing
 
@@ -68,7 +69,9 @@ import Testing
     @Test func fullArchiveReadAndPruneAreQuick() async throws {
         var reads: [Duration] = []
         var prunes: [Duration] = []
-        for _ in 0 ..< 10 {
+        // The counts are checked on every run; the timing medians need ten, so one by default and
+        // ten with PLAIN_SLOW_TESTS=1 (each run seeds 1,000 rows).
+        for _ in 0 ..< (SlowTests.enabled ? 10 : 1) {
             let folder = FileManager.default.temporaryDirectory.appending(path: "plain-archive-perf-\(UUID())")
             defer { try? FileManager.default.removeItem(at: folder) }
             let database = try await AppDatabase.open(

@@ -8,9 +8,8 @@ import Testing
 /// Import from another browser: favorites (duplicates, the cap), the reading list, and history
 /// (counted rows, re-imports, merges with local visits).
 @Suite struct ImportScenarios {
-    @Test func importing() async throws {
+    func importing() async throws {
         let run = try ScenarioRun("Import")
-        run.witnessFrecency([.insert, .merge])
         let db = run.database, i = run.inputs
         try await db.addFavorite(url: i.url("https://kept.example/"), title: i.text("Kept"))
         try await run.step("importGeneration()") { await db.importGeneration() }

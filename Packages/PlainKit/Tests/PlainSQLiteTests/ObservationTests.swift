@@ -1,5 +1,6 @@
 import Foundation
 @testable import PlainSQLite
+import PlainTestSupport
 import Synchronization
 import Testing
 

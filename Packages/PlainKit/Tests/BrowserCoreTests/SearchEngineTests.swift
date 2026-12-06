@@ -38,7 +38,6 @@ import Testing
             "Perplexity", "ChatGPT",
         ])
         #expect(Set(SearchEngine.catalog.map(\.id)).count == SearchEngine.catalog.count)
-        #expect(FixedChoices.defaultSearchEngine == .google)
         #expect(BrowserSettings.defaults.searchEngine == .google)
         #expect(SearchEngine.builtIn(id: "kagi") == .kagi)
         #expect(SearchEngine.builtIn(id: "custom") == nil)

@@ -23,14 +23,13 @@ import WidgetKit
     }
 }
 
-/// Renders the widget faces to PNGs for review (docs/workflow.md, design review). The folder is
-/// `PLAIN_WIDGET_SHOTS` (pass `TEST_RUNNER_PLAIN_WIDGET_SHOTS` to xcodebuild), else a temporary one;
-/// the path is printed.
-@MainActor @Suite struct WidgetFaceRenders {
+/// Renders the widget faces to PNGs for review (docs/workflow.md, design review) into the folder
+/// `PLAIN_WIDGET_SHOTS` (pass `TEST_RUNNER_PLAIN_WIDGET_SHOTS` to xcodebuild); the path is printed.
+/// A tool, not a test: without the folder it doesn't run (and writes nothing).
+@MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["PLAIN_WIDGET_SHOTS"] != nil, "writes screenshots; set PLAIN_WIDGET_SHOTS to a folder"))
+struct WidgetFaceRenders {
     private static let folder: URL = {
-        let path = ProcessInfo.processInfo.environment["PLAIN_WIDGET_SHOTS"]
-        let url = path.map { URL(filePath: $0, directoryHint: .isDirectory) }
-            ?? FileManager.default.temporaryDirectory.appending(path: "PlainWidgetShots", directoryHint: .isDirectory)
+        let url = URL(filePath: ProcessInfo.processInfo.environment["PLAIN_WIDGET_SHOTS"] ?? "", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }()

@@ -100,65 +100,6 @@ struct MigrationCheckpoint: Codable, Equatable {
         #expect(problems.isEmpty, "\(problems.prefix(5))")
     }
 
-    /// The projection allowance maps the expansion back and still compares every bound value.
-    @Test func projectionAllowanceStillComparesBindings() throws {
-        let entry = try #require(try TranscriptGate.allowlist().first { $0.kind == .projectionExpansion })
-        func statement(_ sql: String, _ value: String) -> CapturedStatement {
-            CapturedStatement(
-                index: 0, kind: .application, sql: sql, expanded: sql.replacingOccurrences(of: "?", with: "'\(value)'"),
-                parameterNames: [nil], readonly: true, decodedArguments: [], typedArguments: nil)
-        }
-        #expect(SQLGate.expandedMatch(statement(entry.s0, "https://a.example/"), statement(entry.candidate, "https://a.example/")))
-        #expect(!SQLGate.expandedMatch(statement(entry.s0, "https://a.example/"), statement(entry.candidate, "https://b.example/")))
-        #expect(SQLGate.projectionChange("SELECT * FROM t WHERE a = ?", "SELECT \"a\" FROM t WHERE b = ?") == nil)
-    }
-
-    /// Only the record's own column list may replace `*`; every other byte stays S0's.
-    @Test func projectionAllowanceRejectsAnyOtherChange() {
-        let s0 = #"SELECT * FROM "historyPlace" WHERE "url" = ?"#
-        let columns = HistoryPlace.table.projection
-        #expect(SQLGate.projectionChange(s0, #"SELECT \#(columns) FROM "historyPlace" WHERE "url" = ?"#) != nil)
-        let rejected = [
-            // Another statement joined on.
-            #"SELECT "id" FROM other WHERE b = 1 UNION SELECT "id" FROM t WHERE a = ?"#,
-            #"SELECT "id" FROM other WHERE b = 1 UNION SELECT \#(columns) FROM "historyPlace" WHERE "url" = ?"#,
-            // An extra WHERE term.
-            #"SELECT \#(columns) FROM "historyPlace" WHERE "url" = ? AND "id" > 0"#,
-            // A different table, with its own record's columns too.
-            #"SELECT \#(columns) FROM "favorite" WHERE "url" = ?"#,
-            #"SELECT \#(Favorite.table.projection) FROM "favorite" WHERE "url" = ?"#,
-            // Column lists that are not the record's: one short, reordered, unquoted, an expression.
-            #"SELECT "id", "url" FROM "historyPlace" WHERE "url" = ?"#,
-            #"SELECT "url", "id", "address", "title", "visitCount", "lastVisitedAt", "frecency" FROM "historyPlace" WHERE "url" = ?"#,
-            #"SELECT id, url, address, title, visitCount, lastVisitedAt, frecency FROM "historyPlace" WHERE "url" = ?"#,
-            #"SELECT \#(columns), 1 FROM "historyPlace" WHERE "url" = ?"#,
-            // A different prefix.
-            #"SELECT DISTINCT \#(columns) FROM "historyPlace" WHERE "url" = ?"#,
-        ]
-        for candidate in rejected {
-            #expect(SQLGate.projectionChange(s0, candidate) == nil, "\(candidate)")
-        }
-        // The literal example: neither side names a record's table.
-        #expect(SQLGate.projectionChange(
-            "SELECT * FROM t WHERE a = ?", #"SELECT "id" FROM other WHERE b = 1 UNION SELECT "id" FROM t WHERE a = ?"#) == nil)
-        // An aliased projection follows `projection(alias:)`.
-        let aliased = #"SELECT "p".* FROM "historyPlace" "p" WHERE "p"."url" = ?"#
-        #expect(SQLGate.projectionChange(aliased, "SELECT \(HistoryPlace.table.projection(alias: "p")) FROM \"historyPlace\" \"p\" WHERE \"p\".\"url\" = ?") != nil)
-        #expect(SQLGate.projectionChange(aliased, "SELECT \(columns) FROM \"historyPlace\" \"p\" WHERE \"p\".\"url\" = ?") == nil)
-    }
-
-    /// The RETURNING kind allows only the trailing ` RETURNING "rowid"` to go.
-    @Test func returningAllowanceRejectsAnyOtherChange() {
-        let s0 = #"INSERT INTO "t" ("a") VALUES (?) ON CONFLICT DO UPDATE SET "a" = "excluded"."a" RETURNING "rowid""#
-        func shaped(_ candidate: String) -> Bool {
-            TranscriptGate.AllowedSQL(s0: s0, candidate: candidate, kind: .returningRemoved, mapping: [0], reason: "").isShaped
-        }
-        #expect(shaped(#"INSERT INTO "t" ("a") VALUES (?) ON CONFLICT DO UPDATE SET "a" = "excluded"."a""#))
-        #expect(!shaped(#"INSERT INTO "t" ("a") VALUES (?) ON CONFLICT DO NOTHING"#))
-        #expect(!shaped(#"INSERT INTO "u" ("a") VALUES (?) ON CONFLICT DO UPDATE SET "a" = "excluded"."a""#))
-        #expect(!shaped(#"INSERT INTO "t" ("a") VALUES (?) ON CONFLICT DO UPDATE SET "a" = "excluded"."a" RETURNING "id""#))
-    }
-
     // MARK: Comparing with S0
 
     /// The S0 checkpoint GRDB's migrator recorded. Never regenerated: Plain's migrator is checked

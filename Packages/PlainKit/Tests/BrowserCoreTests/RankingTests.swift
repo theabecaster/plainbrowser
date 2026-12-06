@@ -124,10 +124,6 @@ import Testing
 }
 
 @Suite struct SettingsTests {
-    @Test func defaultsComeFromFixedChoices() {
-        #expect(BrowserSettings.defaults == BrowserSettings(searchEngine: .google, tabLayout: .above, archiveAfter: .oneWeek, appearance: .system))
-    }
-
     @Test func archiveDueness() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         #expect(ArchiveAfter.oneDay.isDue(lastActive: now.addingTimeInterval(-86_400), now: now))

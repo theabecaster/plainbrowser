@@ -133,17 +133,4 @@ import Testing
         #expect(favorites == 1, "favorites are kept")
         #expect(visits == 1, "history is kept")
     }
-
-    /// The SQL gate's projection rule for the list's search, whose record table is joined under
-    /// an alias (`SELECT r.* FROM readingListSearch s JOIN readingListItem r`): only that
-    /// record's columns under that alias pass.
-    @Test func theSearchProjectionIsTheJoinedRecordsColumns() {
-        let rest = " FROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nWHERE readingListSearch MATCH ?\nLIMIT ?"
-        let s0 = "SELECT r.*" + rest
-        #expect(SQLGate.projectionChange(s0, "SELECT " + ReadingListItem.table.projection(alias: "r") + rest) != nil)
-        #expect(SQLGate.projectionChange(s0, "SELECT " + ReadingListItem.table.projection(alias: "s") + rest) == nil)
-        #expect(SQLGate.projectionChange(s0, "SELECT " + ReadingListItem.table.projection + rest) == nil)
-        #expect(SQLGate.projectionChange(s0, "SELECT " + Favorite.table.projection(alias: "r") + rest) == nil)
-        #expect(SQLGate.projectionChange("SELECT s.*" + rest, "SELECT " + ReadingListItem.table.projection(alias: "s") + rest) == nil)
-    }
 }

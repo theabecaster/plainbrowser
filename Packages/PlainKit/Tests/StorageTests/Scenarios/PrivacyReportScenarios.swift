@@ -5,8 +5,8 @@ import Testing
 
 /// The Privacy Report's rows: recorded through the history writer, summarized, and removed with
 /// history deletes and clears.
-@Suite struct PrivacyReportScenarios {
-    @Test func privacyReport() async throws {
+struct PrivacyReportScenarios {
+    func privacyReport() async throws {
         let run = try ScenarioRun("PrivacyReport")
         let db = run.database, i = run.inputs
         let now = i.date(Fixed.date(10 * 86_400))

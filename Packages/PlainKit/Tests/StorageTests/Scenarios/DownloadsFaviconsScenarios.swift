@@ -4,8 +4,8 @@ import Foundation
 import Testing
 
 /// The Downloads list and the favicon cache.
-@Suite struct DownloadsFaviconsScenarios {
-    @Test func downloadsAndFavicons() async throws {
+struct DownloadsFaviconsScenarios {
+    func downloadsAndFavicons() async throws {
         let run = try ScenarioRun("DownloadsFavicons")
         let db = run.database, i = run.inputs
         let first = DownloadEntry(

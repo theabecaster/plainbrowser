@@ -5,7 +5,7 @@ import Testing
 /// Profiles in `TabStore`: each profile's own tab list inside a window, the window's profile
 /// following the tab on screen, and deletion (docs/decisions.md, "Profiles, no tab groups").
 @MainActor
-@Suite struct ProfileStoreTests {
+@Suite struct TabStoreProfilesTests {
     let clock = TestClock()
     let persistence = RecordingPersistence()
 

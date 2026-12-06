@@ -151,7 +151,11 @@ let package = Package(
         // The widget extension's views (iOS only; empty on macOS). DesignSystem: the brand colors.
         .target(name: "WidgetUI", dependencies: ["PlainShared", "DesignSystem"]),
 
-        .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore"]),
+        // Test-only helpers shared by the test targets (Foundation only, never linked by the app):
+        // `SlowTests`, the PLAIN_SLOW_TESTS switch for long sweeps, stress, benchmarks and budgets.
+        .target(name: "PlainTestSupport", path: "Tests/PlainTestSupport"),
+
+        .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore", "PlainTestSupport"]),
         // Record mapping and every sync rule against a fake transport (no iCloud), on macOS.
         .testTarget(
             name: "CloudSyncTests",
@@ -160,19 +164,21 @@ let package = Package(
         ),
         // Links, the shared favorites file, the Spotlight sync with a fake index (macOS), and the
         // widget's timeline and rendered faces (iOS simulator, xcodebuild).
-        .testTarget(name: "SystemIntegrationTests", dependencies: ["PlainShared", "SystemSync", "Storage", "WidgetUI"]),
-        // The paper texture's generator: seamless, faint, centered on the Paper colors.
-        .testTarget(name: "DesignSystemTests", dependencies: ["DesignSystem"]),
+        .testTarget(name: "SystemIntegrationTests", dependencies: ["PlainShared", "SystemSync", "Storage", "WidgetUI", "PlainTestSupport"]),
+        // The paper texture's generator, haptics, colors and menus (macOS); ink contrast (WCAG) and
+        // the paper layer (iOS simulator, xcodebuild).
+        .testTarget(name: "DesignSystemTests", dependencies: ["DesignSystem", "PlainTestSupport"]),
         .testTarget(name: "FeatureUITests", dependencies: ["FeatureUI", "Storage", "BrowserCore", "DesignSystem", "BrowserImport"]),
         // Import: zip, bookmark and history files (synthetic fixtures built in the tests), and the
         // merge into a database.
-        .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore"]),
-        // Goldens and Fixtures: the step-0 oracle of the GRDB removal (docs/research/own-sqlite-design.md,
-        // section 8), recorded on GRDB 7.12 and frozen: transcripts, schema and migration
-        // checkpoints, query plans, typed bindings, and database files GRDB wrote.
+        .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore", "PlainTestSupport"]),
+        // Goldens and Fixtures: what is left of the step-0 oracle of the GRDB removal
+        // (docs/research/own-sqlite-design.md, section 8), recorded on GRDB 7.12 and frozen: the
+        // upgrade guards (schema and migration checkpoints, database files GRDB wrote) and the
+        // query plans. The SQL transcripts and typed bindings retired once parity was proven.
         .testTarget(
             name: "StorageTests",
-            dependencies: ["Storage", "PlainSQLite"],
+            dependencies: ["Storage", "PlainSQLite", "PlainTestSupport"],
             resources: [.copy("Goldens"), .copy("Fixtures")],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
@@ -180,31 +186,34 @@ let package = Package(
         // concurrency stress and the fuzz findings' reproducers.
         .testTarget(
             name: "PlainSQLiteTests",
-            dependencies: ["PlainSQLite"],
+            dependencies: ["PlainSQLite", "PlainTestSupport"],
             // Values: the value and date-parser goldens GRDB 7.12 recorded in step 0, frozen.
             resources: [.copy("Values")],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
-        // WebKit tests; they run on an iOS simulator (xcodebuild) and are empty on macOS.
-        .testTarget(name: "ContentBlockingTests", dependencies: ["ContentBlocking"]),
+        // The bundled lists' invariants and the cookie banner rules run on macOS; the WebKit tests
+        // (compiled lists, pages) run on an iOS simulator (xcodebuild).
+        .testTarget(name: "ContentBlockingTests", dependencies: ["ContentBlocking", "PlainTestSupport"]),
         // The shell's chrome rules (collapse, pull to refresh, geometry) and the address bar's
-        // data seam; plain values, so they run on macOS.
+        // data seam run on macOS; the UIKit pieces (address pill, toasts, popovers, per-site
+        // settings clear) run on an iOS simulator (xcodebuild).
         .testTarget(name: "ShellUITests", dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI"]),
         // The gallery's geometry and flick rules run on macOS; its UIKit behavior and the 100-tab
         // scroll perf test run on an iOS simulator (xcodebuild), like the WebKit tests.
-        .testTarget(name: "TabGalleryUITests", dependencies: ["TabGalleryUI", "WebEngine", "DesignSystem", "PerfSignposts"]),
+        .testTarget(name: "TabGalleryUITests", dependencies: ["TabGalleryUI", "WebEngine", "DesignSystem", "PerfSignposts", "PlainTestSupport"]),
         // The summary pipeline with a scripted model and pages (macOS); the hidden views reading
         // saved results pages and articles from a local server (iOS simulator, xcodebuild).
         .testTarget(
             name: "IntelligenceTests", dependencies: ["Intelligence", "Reader", "WebEngine", "BrowserCore"],
             resources: [.copy("Fixtures")]
         ),
-        // Reader extraction and rendering on saved article pages; iOS simulator only, like above.
-        .testTarget(name: "ReaderTests", dependencies: ["Reader"], resources: [.copy("Fixtures")]),
+        // The reader page's template and escaping (macOS); extraction and rendering on saved
+        // article pages (iOS simulator, xcodebuild).
+        .testTarget(name: "ReaderTests", dependencies: ["Reader", "PlainTestSupport"], resources: [.copy("Fixtures")]),
         // WebKit tests against a local HTTP server; they run on an iOS simulator (xcodebuild).
         // On macOS only the pure navigation rules run. Fixtures: the dark pages test sites.
         .testTarget(
-            name: "WebEngineTests", dependencies: ["WebEngine", "Storage", "BrowserCore"], resources: [.copy("Fixtures")]
+            name: "WebEngineTests", dependencies: ["WebEngine", "Storage", "BrowserCore", "PlainTestSupport"], resources: [.copy("Fixtures")]
         ),
     ]
 )

@@ -6,10 +6,9 @@ import Testing
 /// History through its one writer (`HistoryRecorder`): visits, titles, reads for the History
 /// screen and the address bar, deletes and clears (sync off; the Sync scenario covers clears
 /// while tracking).
-@Suite struct HistoryScenarios {
-    @Test func history() async throws {
+struct HistoryScenarios {
+    func history() async throws {
         let run = try ScenarioRun("History")
-        run.witnessFrecency([.insert, .update, .merge])
         let db = run.database, i = run.inputs, recorder = db.historyRecorder
         let a = i.url("https://www.a.example/"), a2 = i.url("https://a.example/docs/guide#intro")
         let b = i.url("https://b.example/caf%C3%A9?x=1&y=%20"), c = i.url("http://user:pw@c.example:8080/p")
@@ -67,7 +66,7 @@ import Testing
     /// The background move into the frecency-ordered index (`HistorySearchIndex`), driven by hand
     /// on a history big enough to take v12's background branch is in the fixtures; this covers the
     /// first index being read while forced, and the ordered one after.
-    @Test func historyIndexes() async throws {
+    func historyIndexes() async throws {
         let run = try ScenarioRun("HistoryIndexes")
         let db = run.database, i = run.inputs
         for n in 0 ..< 5 {

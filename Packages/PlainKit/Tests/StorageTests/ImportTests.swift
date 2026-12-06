@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import PlainSQLite
+import PlainTestSupport
 @testable import Storage
 import Testing
 
@@ -305,11 +306,12 @@ import Testing
             ImportedFavorite(url: url("https://site\($0).example/path/\($0)"), title: "Bookmark number \($0)")
         }
         _ = try await database.importFavorites(favorites)
-        let clock = ContinuousClock()
+        // Thread CPU time: the read is synchronous on the database's queue, and host load must
+        // not fail it.
         let worst = try await database.writer.read { db in
             try ["s", "si", "sit", "site1", "bookmark 12"].map { text in
                 var matched = 0
-                let time = try clock.measure { matched = try AppDatabase.favoriteMatches(text, in: db).count }
+                let time = try ThreadCPU.measure { matched = try AppDatabase.favoriteMatches(text, in: db).count }
                 #expect(matched > 0, "\(text)")
                 return time
             }.max() ?? .zero

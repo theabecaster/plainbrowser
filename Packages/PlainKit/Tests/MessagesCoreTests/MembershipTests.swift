@@ -177,8 +177,7 @@ struct TestGroup {
         let add = g.sign(.add, by: a, after: m.receiveState, targets: [c], members: [admin(a), member(b), member(c)])
         let key = g.actorKey(a, g.accounts[a]!.firstDevice)
         // The commit at seq 4 waits; an envelope at seq 6 is admitted meanwhile.
-        #expect(m.admit(rowSeq: 4))
-        #expect(m.admit(rowSeq: 6))
+        #expect({ m.admit(rowSeq: 4) && m.admit(rowSeq: 6) }())
         #expect({ m.applyCommitRow(add, seq: 4, actorKey: key) == .refusedSeq }())
         #expect({ m.applyCommitRow(add, seq: 4, actorKey: key, admitted: true) == .applied }())
         #expect(m.lastRowSeq == 6)

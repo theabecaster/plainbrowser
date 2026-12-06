@@ -98,10 +98,16 @@ actor FakeServer: MessagesTransport {
     /// lists, and a `message` bundle that seals to them without naming them excluded is a 409
     /// `devices_changed` carrying the older list.
     var behind: [ID16: [String: Any]] = [:]
-    func setBehind(_ account: ID16, list: [String: Any]?) { behind[account] = list }
+    private var remembered: [String: [String: Any]] = [:]
 
-    /// The list an account published last, as the server holds it.
-    func list(of account: String) -> [String: Any]? { accounts[account]?.list }
+    /// Keeps the list an account published last, for `restoreList`.
+    func rememberList(of name: String) { remembered[name] = accounts[name]?.list }
+
+    /// The server goes back to the list `rememberList` kept for that account.
+    func restoreList(of name: String) {
+        guard let id = accounts[name]?.id else { return }
+        behind[id] = remembered[name]
+    }
 
     // MARK: Transport
 

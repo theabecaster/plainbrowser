@@ -35,7 +35,7 @@ import Testing
         let conversation = try await ben.engine.openConversation(withAccount: anaID)
         _ = await ben.send("hello", in: conversation)
         try await eventually("Ana has it") { await ana.texts(in: conversation) == ["hello"] }
-        let firstList = try #require(await server.list(of: "ana"))
+        await server.rememberList(of: "ana")
         // Ben scans Ana's code while her first key is current; he adds her later.
         let firstKey = try #require(try ana.secrets.accountKey(anaAccount))
         let scan = try await ben.engine.check(handle: "ana", k: SafetyNumber.codeFingerprint(accountKey: firstKey.publicKey), scanned: true)
@@ -84,7 +84,7 @@ import Testing
 
         // A server restored to before the change shows Ana's first list (operations 7.7): the
         // send leaves her out and says so, instead of resealing to her until it fails.
-        await server.setBehind(anaAccount, list: firstList)
+        await server.restoreList(of: "ana")
         let posts = await server.count("POST /v1/bundles")
         _ = await again.send("during restore", in: conversation)
         try await eventually("left out once, said so") { await again.item("during restore", in: conversation)?.notDeliveredTo == ["ana"] }
@@ -191,7 +191,7 @@ import Testing
         let anaAccount = try #require(ID16(uuidString: await pair.ana.accountID))
         let anaDevice = try #require(await pair.ana.engine.own?.device)
         let key = try #require(try pair.ana.secrets.read(.snapshotKey))
-        func benVersion() -> UInt64? {
+        @Sendable func benVersion() -> UInt64? {
             guard let file = try? Data(contentsOf: shared.trustSnapshot) else { return nil }
             return TrustSnapshot.read(file: file, key: key, account: anaAccount, device: anaDevice)?.contact(benAccount)?.list.list.version
         }

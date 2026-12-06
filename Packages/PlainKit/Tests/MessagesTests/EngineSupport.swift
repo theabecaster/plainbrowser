@@ -213,8 +213,8 @@ struct Pair {
     /// sees "identity changed" and can Accept.
     func replaceKey(of name: String) async throws -> TestDevice {
         let sleeps = sleeps, clock = clock
-        let phone = await TestDevice.make(
-            transport: server, baseURL: Self.base, secret: "x",
+        return try await Self.replaceKey(
+            of: name, on: server,
             sleep: { seconds in
                 sleeps.record(seconds)
                 clock.advance(seconds)
@@ -222,6 +222,15 @@ struct Pair {
             },
             now: { clock.now }
         )
+    }
+
+    /// The same live replace path for tests that build their own devices on `server` (the trust
+    /// end-to-end test): a new phone without the account key, Set Up Again, active.
+    static func replaceKey(
+        of name: String, on server: FakeServer,
+        sleep: (@Sendable (TimeInterval) async -> Void)? = nil, now: (@Sendable () -> UInt64)? = nil
+    ) async throws -> TestDevice {
+        let phone = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: now)
         try await phone.engine.signInForDevelopment(name: name)
         try await eventually("\(name)'s choice") { await phone.probe.setupStep == .keyMissing }
         try await phone.engine.replaceAccountKey()

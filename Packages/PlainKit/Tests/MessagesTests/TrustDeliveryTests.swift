@@ -17,7 +17,7 @@ import Testing
     /// Review B4, M1, M3 and the restore loop: Ana's new phone replaces her key; Ben's held
     /// message shows after Accept, his own message waits and then reaches her, a relaunch keeps
     /// the change accepted, and a server restored to her old list leaves her out once, saying so.
-    /// Written on the replace path enrollment takes today (no account key on the new phone).
+    /// Runs on the live replace path (Pair.replaceKey, review B3).
     @Test func anAcceptedKeyChangeHoldsAcrossARelaunch() async throws {
         let server = FakeServer()
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
@@ -41,13 +41,11 @@ import Testing
         let scan = try await ben.engine.check(handle: "ana", k: SafetyNumber.codeFingerprint(accountKey: firstKey.publicKey), scanned: true)
         #expect(scan.state == .contact && scan.verified)
 
-        // Ana's new phone has no account key: enrollment replaces it (protocol §6).
+        // Ana's new phone has no account key: she picks Set Up Again and the server takes the
+        // new key (protocol §6 "Asking first", review B3).
         await ana.engine.setActive(false)
         await ana.probe.stop()
-        let ana2 = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
-        try await ana2.engine.signInForDevelopment(name: "ana")
-        try await eventually("Ana's new phone is ready") { await ana2.probe.account.isReady }
-        await ana2.engine.setActive(true)
+        let ana2 = try await Pair.replaceKey(of: "ana", on: server)
         #expect(try await ana2.engine.openConversation(withAccount: await ben.accountID) == conversation)
         _ = await ana2.send("new phone", in: conversation)
         try await eventually("held at Ben until he accepts") { await count(ben, "SELECT count(*) FROM held_envelope") == 1 }

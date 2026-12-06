@@ -114,6 +114,16 @@ final class KeyboardFittingSheet<Content: View>: UIViewController {
         center.addObserver(self, selector: #selector(revealFocusedField), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         center.addObserver(self, selector: #selector(fieldBegan), name: UITextView.textDidBeginEditingNotification, object: nil)
         center.addObserver(self, selector: #selector(fieldBegan), name: UITextField.textDidBeginEditingNotification, object: nil)
+        // A note that wraps to another line grows under the keyboard: it follows the growth.
+        center.addObserver(self, selector: #selector(fieldGrew), name: UITextView.textDidChangeNotification, object: nil)
+    }
+
+    /// After the field's own layout for the new line.
+    @objc private func fieldGrew() {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(50))
+            self?.revealFocusedField()
+        }
     }
 
     /// A field began editing with the keyboard already up: no keyboard notification follows.

@@ -135,7 +135,8 @@ final class KeyboardReturnTests: XCTestCase {
         }
         XCTAssertTrue(note.exists, "the note is there")
         note.tap()
-        note.typeText("They keep sending this after I asked them to stop.")
+        // Long enough to wrap: the note grows a line under the keyboard unless it follows.
+        note.typeText("They keep sending this after I asked them to stop, and then again this morning.")
         pause(2)
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.exists, "the keyboard is up")

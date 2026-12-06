@@ -52,7 +52,7 @@ final class BlockedPageCaptureTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             let pill = app.buttons["addressPill"]
-            if pill.exists && pill.isHittable { pill.tap() } else { field.tap() }
+            if pill.waitForExistence(timeout: 3) { pill.tap() } else { field.tap() }
             XCTAssertTrue(field.waitForExistence(timeout: 3))
         }
         field.typeText(address + "\n")

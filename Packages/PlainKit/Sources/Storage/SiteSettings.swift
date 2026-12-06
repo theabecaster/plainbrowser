@@ -148,6 +148,30 @@ extension AppDatabase {
         }
     }
 
+    // MARK: Pages opened anyway
+
+    /// The sites where the user chose Open Anyway on a page Plain's lists blocked. A small set
+    /// (one line per site in the settings table, so no new table), read once at launch.
+    public func openedBlockedPages() async throws -> Set<String> {
+        try await writer.read { db in
+            let raw = try String.fetchOne(
+                db, sql: "SELECT value FROM \(Schema.setting) WHERE key = ?",
+                arguments: [SettingKey.openedBlockedPages.rawValue]
+            )
+            return Set((raw ?? "").split(separator: "\n").map(String.init))
+        }
+    }
+
+    /// Replaces the whole set; the content blocker saves it whole after each change.
+    public func saveOpenedBlockedPages(_ sites: Set<String>) async throws {
+        try await writer.write { db in
+            try db.execute(
+                sql: "INSERT INTO \(Schema.setting) (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                arguments: [SettingKey.openedBlockedPages.rawValue, sites.sorted().joined(separator: "\n")]
+            )
+        }
+    }
+
     // MARK: Page appearance per site
 
     /// Each site's own page appearance. Read once at launch: the engine builds each page's script

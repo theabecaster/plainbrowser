@@ -1725,6 +1725,13 @@ public final class WebViewPool {
         return NavigationRules.contentMode(forPaneSize: paneSize(of: tab), widePanesGetDesktop: widePanesGetDesktop)
     }
 
+    /// The page under a failed load shows again (`Tab.leaveFailedLoad`): the rules for it, not
+    /// for the destination that failed. Not a navigation, so `mainFrameDecidedAt` stays.
+    func reapplyContentRules(for tab: Tab, mainFrameURL: URL) {
+        guard let slot = slot(for: tab) else { return }
+        contentRules?.apply(to: slot.controller, forMainFrameURL: mainFrameURL, isPrivate: tab.isPrivate)
+    }
+
     func applyContentRules(_ slot: Slot, mainFrameURL: URL, isPrivate: Bool) {
         contentRules?.apply(to: slot.controller, forMainFrameURL: mainFrameURL, isPrivate: isPrivate)
         // Before the page's own navigation starts: its documents begin after this.

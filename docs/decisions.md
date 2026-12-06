@@ -122,6 +122,68 @@ Each entry: what was chosen, and why. Newest last.
   persist through the small `SiteAllowListStore` protocol, which a Storage adapter implements.
 - **Perf cost:** 16 MB of JSON in the app bundle (about 8x smaller compressed in the IPA). The JSON is
   read only to compile, never on a warm launch.
+- **The page the user opened is never blocked unless a rule says `$document` (2026-12-05).**
+  Owner report: an Instagram ad link to `https://www.olive-verse.com/adv/christmas2?fbclid=…`
+  showed "This site is restricted on this iPhone." in Plain and opened in Safari. EasyList's
+  `.com/adv/` has no type, and WebKit applies a rule without `resource-type` to every load, the
+  page itself included (about 24k such block rules per network list, also EasyPrivacy's click
+  trackers in 01). Adblock's own meaning is that a filter without `$document` never blocks the
+  top-level document, so that is what Plain does now. `tools/blocklists` puts one rule into every
+  list with block rules: `ignore-previous-rules` for `url-filter .*`, `resource-type document`,
+  `load-context top-frame`, after the untyped and multi-type block rules and before the
+  `document`-only blocks and the exceptions. Hiding rules stay where the converter put them:
+  WebKit doesn't undo a page's hiding with that rule, generic or per-site (measured,
+  `TopFrameTests.hidingAboveTheTopFrameRuleStays`). The converter's leading exceptions (nothing
+  above them, so they did nothing) are dropped, and `$important` rules that could match a page
+  are split into the same rule for every other load. The tool fails on a list that breaks this
+  order, and `BundledListTests.everyListKeepsThePageTheUserOpened` checks the bundled lists the
+  same way, so a regenerate or a converter update can't ship without it. The tracker index skips
+  the rule (it never reaches a tracker load).
+  - **Trade-off:** a page whose own address matches an ad or tracker pattern (a click-tracking
+    redirect, an ad landing page) now opens, as in Safari with an Adblock extension; its ads and
+    trackers are still blocked. `$document` rules still block pages.
+  - **WebKit's 104 is Plain's own blocker,** FrameLoadBlockedByContentBlocker; Screen Time is 105
+    and 106 (`WKErrorRef.h`). Plain had read 104 as Screen Time ("This site is restricted on this
+    iPhone."), which is what the owner saw.
+- **Open Anyway on a page Plain blocked (owner, 2026-12-05).** The user must get past a
+  `$document` block without turning ad blocking off for the site (uBlock Origin's strict-blocking
+  page offers Proceed and "don't warn me again"; Plain remembers per site without a checkbox).
+  The error page says "Plain's ad and tracker blocking stopped this page." with
+  Go Back (to the page the blocked load left, or as Back) and Open Anyway. Open Anyway remembers the site (`SiteKey`: no
+  `www.`, subdomains included; a private tab's choice is the private session's only) and loads the
+  page; Site Settings shows "Open Blocked Pages", checked, to forget it.
+  - **Mechanism: a pages list that is detached, not recompiled.** The tool moves every block rule
+    for pages only (type `document`, top frame) into `blocklist-pages` (kind `pages`, 2.9k rules
+    narrowed to `load-context top-frame`, plus the 1.9k shared exceptions); a rule that also
+    blocked iframes leaves an iframe-only copy (`child-frame`) in its blocking list, so Open
+    Anyway never lets those iframes in (code review round 1). `ContentBlocker` attaches it like the blocking lists, but
+    not on a site the user opened anyway, the same per-navigation detaching as Content Blocking
+    off, so the other lists keep blocking that page's ads and trackers. The lead's first idea was
+    appending one ignore-previous-rules per opened site to that list and recompiling it; detaching
+    needs no compile (instant, no wait before the page loads), keeps private choices out of the
+    on-disk rule store, and uses the path per-site off already relies on. The sites are saved as one setting (`openedBlockedPages`,
+    no new table); Clear History and Data forgets them. The Privacy Report's index and counting
+    token ignore the pages list (its rules block documents, never tracker loads). Go Back to the
+    page a blocked load left sets the content rules for that page again (they were set for the
+    failed destination). The cookie lists are named `blocklist-cookies-01`, ... and the pages list
+    `blocklist-pages`, so an old compiled copy standing in during an update keeps its kind (an
+    old pages list also leaves an Open Anyway site).
+  - **Stand-ins only while compiling (code review round 1).** Old compiled lists stand in while
+    new ones compile, then go, after a failed compile too: that list is off until the next
+    launch retries, rather than an old copy that may still block the page the user opened.
+    Manifest format 2 goes into every compiled identifier (`blocklist-01-f2-<hash>`), and a list
+    compiled from an older format never stands in at all (code review round 2): it could block
+    the page the user opened, and its kind is unknown (the old cookie list was `blocklist-06`).
+    It is removed once the new lists are in. So the first launch after this update blocks
+    nothing until `blocklist-01` compiles (about 0.7 s on the simulator); accepted by the lead.
+  - **Applied without new downloads:** the cached sources were gone, and fetching would have
+    changed every list, so `plain-blocklists --reprocess` ran both steps on the bundled lists
+    (01 35,000 to 34,832 rules, 03–05 about 167 fewer each, the cookie list 06, now
+    `blocklist-cookies-01`, one more, the new pages list 4,785;
+    02 unchanged). Devices recompile 01, 03–06 and the pages list once on the update, off the
+    main thread with the old lists standing in. Cold compile on the iOS 27.2 simulator (iPhone
+    17, `ContentBlockerTests.compileTimePerList`): 01 0.88 s, 03–05 0.99–1.15 s, pages 0.40 s,
+    06 1.30 s, about 5.8 s for the changed lists (02, unchanged, 0.83 s in the same run).
 
 ## Shell chrome: bottom pill, vertical bar, no-relayout collapse (2026-11-26)
 

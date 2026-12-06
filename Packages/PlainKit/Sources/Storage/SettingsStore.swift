@@ -16,6 +16,8 @@ extension AppDatabase {
         case archiveAfter
         case appearance
         case pageAppearance
+        /// Sites where the user chose Open Anyway on a page Plain blocked, one per line.
+        case openedBlockedPages
     }
 
     private struct StoredCustomEngine: Codable {

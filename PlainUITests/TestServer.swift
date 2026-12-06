@@ -402,6 +402,9 @@ final class TestServer: @unchecked Sendable {
             return ("200 OK", html(title, "<h1>Titled \(n)</h1><p>\(title)</p>"))
         }
         switch path {
+        case "/_meetups/r.php":
+            // An address the bundled pages list blocks (`$document`: `/_meetups/r.php?click_id=`).
+            return ("200 OK", html("Plain Ad Landing", "<h1>Ad Landing</h1><p>Opened anyway.</p>"))
         case "/a":
             return ("200 OK", html("Plain Test A", "<h1>Page A</h1><p><a href=\"/b\">Go to B</a></p>"))
         case "/opener":

@@ -46,6 +46,7 @@ struct Rule: Decodable {
         let unlessDomain: [String]?
         let loadType: [String]?
         let resourceType: [String]?
+        let loadContext: [String]?
         let other: Set<String>
 
         private struct Key: CodingKey {
@@ -62,6 +63,7 @@ struct Rule: Decodable {
             unlessDomain = try container.decodeIfPresent([String].self, forKey: Key(stringValue: "unless-domain"))
             loadType = try container.decodeIfPresent([String].self, forKey: Key(stringValue: "load-type"))
             resourceType = try container.decodeIfPresent([String].self, forKey: Key(stringValue: "resource-type"))
+            loadContext = try container.decodeIfPresent([String].self, forKey: Key(stringValue: "load-context"))
             other = Set(container.allKeys.map(\.stringValue)).subtracting(["url-filter", "if-domain", "unless-domain", "load-type"])
         }
     }
@@ -162,6 +164,9 @@ func run() throws {
                 rulesByHost[anchored.host, default: []].insert(
                     options.isEmpty && anchored.bare ? "" : options.joined(separator: ";") + "\t" + rest)
             case "ignore-previous-rules":
+                // An exception for the page the user opened (plain-blocklists' top-frame rule)
+                // never reaches a tracker load, which is never the top-frame document.
+                if trigger.resourceType == ["document"], trigger.loadContext == ["top-frame"] { continue }
                 exceptionRules.append(trigger)
             default:
                 continue

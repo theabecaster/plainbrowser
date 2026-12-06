@@ -96,7 +96,6 @@ struct PassportNotificationsButtons: View {
 /// The sheet's page: the banner, the heading and its line, the buttons low in one hand's reach.
 struct PassportNotificationsPage: View {
     var flow: PassportFlow
-    var onDone: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -131,11 +130,10 @@ struct PassportNotificationsPage: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .paperSheet()
+        // No Done beside Not Now (design round): Not Now is the way on, and a swipe down still
+        // closes the sheet without counting an answer.
         .sheetTitle("") { EmptyView() } trailing: {
-            HStack(spacing: 0) {
-                MusicToggle(on: .paper)
-                SheetDone(onDone: onDone)
-            }
+            MusicToggle(on: .paper)
         }
         .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 12)))
         .accessibilityIdentifier("passportNotifications")

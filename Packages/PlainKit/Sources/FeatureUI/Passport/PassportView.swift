@@ -32,7 +32,7 @@ public struct PassportView: View {
                 case .stopped where coordinator.flow.isBanned:
                     PassportBannedView(coordinator: coordinator, onDone: onDone)
                 case .notifications:
-                    PassportNotificationsPage(flow: coordinator.flow, onDone: onDone)
+                    PassportNotificationsPage(flow: coordinator.flow)
                 default:
                     PassportSignUpView(flow: coordinator.flow, onDone: onDone)
                 }

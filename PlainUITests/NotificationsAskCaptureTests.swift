@@ -58,14 +58,12 @@ final class NotificationsAskCaptureTests: XCTestCase {
     /// The second chance: a message sent, then the one line over the composer.
     func testCapture4ConversationLine() throws {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list", "-PlainSystemAccess", "notifications=notAsked"]
+        app.launchArguments += [
+            "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:0", "-PlainSystemAccess", "notifications=notAsked",
+        ]
         app.launch()
-        let row = app.descendants(matching: .any).matching(identifier: "messages.row").element(boundBy: 0)
-        XCTAssertTrue(row.waitForExistence(timeout: 30), "Messages opens on its list")
-        let pinned = app.descendants(matching: .any).matching(identifier: "messages.pinned").element(boundBy: 0)
-        if pinned.exists { pinned.tap() } else { row.tap() }
         let field = app.textViews["chat.composer.field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "the conversation opens")
         field.tap()
         field.typeText("See you at 8")
         app.buttons["chat.composer.send"].firstMatch.tap()

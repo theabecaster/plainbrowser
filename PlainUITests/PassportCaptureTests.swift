@@ -38,6 +38,27 @@ final class PassportCaptureTests: XCTestCase {
         }
     }
 
+    /// The safety lane's scenes alone (review package 4): requests with their menu, progress and
+    /// failure line, the ban notice, and the card's Notifications row.
+    func testCapture5SafetyScenes() throws {
+        for scene in ["home", "requests", "requests-busy", "requests-failed", "banned"] {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainPassport", scene]
+            app.launch()
+            pause(4)
+            shot("passport-\(scene)")
+            if scene == "requests" {
+                let more = app.buttons["requestMore"].firstMatch
+                if more.waitForExistence(timeout: 5) {
+                    more.tap()
+                    pause(1)
+                    shot("passport-requests-menu")
+                }
+            }
+            app.terminate()
+        }
+    }
+
     /// The camera scene asks for the camera: answered at once, or the system's alert sits over
     /// every later capture.
     private func answerCameraPrompt() {

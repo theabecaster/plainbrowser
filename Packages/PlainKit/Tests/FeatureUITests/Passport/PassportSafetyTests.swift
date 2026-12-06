@@ -9,7 +9,7 @@ import Testing
 /// progress and wording, and the rows that open the screen they name.
 @MainActor
 @Suite struct PassportSafetyTests {
-    private func coordinator(_ service: PassportFixtureService, environment: PassportEnvironment = .prod) -> PassportCoordinator {
+    private func make(_ service: PassportFixtureService, environment: PassportEnvironment = .prod) -> PassportCoordinator {
         PassportCoordinator(service: service, authorizer: ScriptedAuthorizer(), environment: environment)
     }
 
@@ -19,7 +19,7 @@ import Testing
     /// sign-in first, then the account is gone.
     @Test func aBannedAccountCanStillDeleteAndSignOut() async {
         let service = PassportFixtureService.banned(rule: 6)
-        let coordinator = coordinator(service)
+        let coordinator = make(service)
         #expect(coordinator.flow.isBanned)
         if case .stopped = coordinator.flow.stage {} else { Issue.record("stage \(coordinator.flow.stage)") }
         #expect(service.bannedRule == 6)
@@ -29,7 +29,7 @@ import Testing
         #expect(coordinator.home.leaveLine == nil)
 
         let other = PassportFixtureService.banned()
-        await coordinator(other).home.signOut()
+        await make(other).home.signOut()
         #expect(other.account == .signedOut)
     }
 
@@ -45,7 +45,7 @@ import Testing
     @Test func aRequestAnswersOneAtATimeWithProgress() async throws {
         let service = PassportFixtureService.signedIn()
         service.script.delay = .milliseconds(300)
-        let home = coordinator(service).home
+        let home = make(service).home
         let request = try #require(home.incomingRequests.first)
         let accepting = Task { await home.accept(request) }
         for _ in 0..<100 where home.requestWork[request.id] == nil { try await Task.sleep(for: .milliseconds(5)) }
@@ -59,7 +59,7 @@ import Testing
     /// A failure is one line under that request, never only a vibration; the next try clears it.
     @Test func aFailedAnswerSaysSoInOneLine() async throws {
         let service = PassportFixtureService.signedIn()
-        let home = coordinator(service).home
+        let home = make(service).home
         let request = try #require(home.incomingRequests.first)
         service.script.nextFailure = .server(code: "boom")
         #expect(await home.accept(request) == false)
@@ -91,12 +91,12 @@ import Testing
 
     /// Add a Friend and Requests open their own screen, and only once signed in.
     @Test func rowsOpenTheScreenTheyName() {
-        let signedIn = coordinator(PassportFixtureService.signedIn())
+        let signedIn = make(PassportFixtureService.signedIn())
         signedIn.open(.addFriend)
         #expect(signedIn.path == [.addFriend])
         signedIn.open(.requests)
         #expect(signedIn.path == [.requests])
-        let signedOut = coordinator(PassportFixtureService())
+        let signedOut = make(PassportFixtureService())
         signedOut.open(.requests)
         #expect(signedOut.path.isEmpty)
     }

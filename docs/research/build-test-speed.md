@@ -270,7 +270,7 @@ Measured on the test Macs on 2026-12-06 (audit: build/ empty at every job start,
   the next run; the rounds job then waited 40 min for both slots while holding neither (other
   lanes' jobs, one of 1.5 h, kept one slot busy), refused with exit 3 and removed its folder.
   A complete A/B under the new flow is still to be timed on a quieter host.
-- **Simulator template v2** (`scripts/lib/sim.zsh`): 30 Apple Intelligence, Siri, speech,
+- **Simulator template v3** (`scripts/lib/sim.zsh`; v2 lacked the poster fix): 30 Apple Intelligence, Siri, speech,
   Fitness, photo analysis and similar daemons disabled with `launchctl disable`, and the wallpaper
   (poster) extensions turned off with `pluginkit -e ignore`; both survive reboots and clones.
   Idle booted iPhone 17 simulator, CPU-seconds used per minute (macdesk, 45 s after boot): 178

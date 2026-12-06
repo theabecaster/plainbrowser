@@ -336,12 +336,12 @@ get your own set. Delete yours when you finish
 
 Templates: a brand-new simulator spends its first boot setting itself up, minutes of CPU on a
 loaded test Mac. `scripts/test.sh` and `scripts/matrix.sh` therefore make their simulators with
-`sim_new` (`scripts/lib/sim.zsh`): a clone of `plain-template-v2-<device type>-<runtime>`, a
-simulator made once per Mac, booted once until its setup was done, and shut down. v2 templates
+`sim_new` (`scripts/lib/sim.zsh`): a clone of `plain-template-v3-<device type>-<runtime>`, a
+simulator made once per Mac, booted once until its setup was done, and shut down. v3 templates
 disable background daemons no job needs (Apple Intelligence, Siri, speech, Fitness, photo
 analysis: `SIM_QUIET_LABELS`) and the wallpaper (poster) extensions the iOS 27.2 runtime keeps
 relaunching; clones inherit it. An idle booted simulator went from 178 to about 8 CPU-seconds per
-minute (macdesk, 2026-12-06), and Settings, the Home Screen and screenshots still work. Below 25 GB free no v2 is made and an existing v1 template is
+minute (macdesk, 2026-12-06), and Settings, the Home Screen and screenshots still work. Below 25 GB free no v3 is made and an existing v1 template is
 cloned instead. Each clone is
 its own full copy; nothing boots or changes a template after it is made, so no state is shared
 between jobs. Your own scripts can do the same: `source scripts/lib/sim.zsh; udid=$(sim_new

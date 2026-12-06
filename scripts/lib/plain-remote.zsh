@@ -69,25 +69,35 @@ held_check='for f in /tmp/plain-priority.*; do [ -e "$f" ] || continue; [ "$f" =
 inner='slot=$1 dir=$2 lane=$3 queued=$4 cmd=$5 ran=$6
 : >"$ran"
 rm -f "/tmp/plain-priority.$lane" 2>/dev/null
-# A lease while the job runs: the lane reaper never removes a lane with a live one.
-lease=""
-if [ "$slot" != local ]; then mkdir -p "$HOME/plain-lanes/.leases" && lease=$HOME/plain-lanes/.leases/$lane.$$ && : >"$lease"; fi
 case $dir in /*) ;; *) dir=$HOME/$dir ;; esac
-cd "$dir" || { echo "plain-remote: no folder $dir" >&2; exit 1; }
 if [ "$slot" = local ]; then log=$HOME/Library/Logs/plain-queue.log; else log=$HOME/plain-lanes/.queue.log; fi
 start=$(date +%s)
-[ -f .plain-lane ] && touch .plain-lane
+# A lease while the job runs (.leases/<lane>.<pid>): the lane reaper never removes a lane with a
+# live one. Taking and dropping it, and refreshing the lane mark, happen under the reaper lock, so
+# the reaper sees either the lease or a fresh mark, never neither.
+lease=""
+reaplock() { /usr/bin/lockf -k -t 120 /tmp/plain-lanes-reap.lock /bin/sh -c "$1" lease "$lease" "$dir"; }
+release() {
+  [ -n "$lease" ] || return 0
+  reaplock '\''[ -f "$2/.plain-lane" ] && touch "$2/.plain-lane"; rm -f "$1"'\''
+  lease=""
+}
 done_job() {
-  [ -n "$lease" ] && rm -f "$lease"
+  release
   end=$(date +%s); h=$(hostname -s)
   mkdir -p "${log%/*}" 2>/dev/null
   printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$lane" "$h" "$slot" "$queued" "$start" "$end" $((start - queued)) $((end - start)) "$1" >>"$log" 2>/dev/null
-  [ -f .plain-lane ] && touch .plain-lane
   echo "plain-remote: $h slot $slot: waited $((start - queued))s, ran $((end - start))s, exit $1" >&2
 }
 trap "done_job 129; exit 129" HUP
 trap "done_job 130; exit 130" INT
 trap "done_job 143; exit 143" TERM
+if [ "$slot" != local ]; then
+  mkdir -p "$HOME/plain-lanes/.leases"
+  lease=$HOME/plain-lanes/.leases/$lane.$$
+  reaplock '\'': >"$1"; [ -f "$2/.plain-lane" ] && touch "$2/.plain-lane"; true'\'' || { lease=""; echo "plain-remote: no lease" >&2; exit 1; }
+fi
+cd "$dir" || { echo "plain-remote: no folder $dir" >&2; done_job 1; exit 1; }
 zsh -lc "$cmd"; r=$?
 trap - HUP INT TERM
 done_job $r
@@ -230,7 +240,17 @@ while true; do
     ssh "$h" "/bin/sh -c ${(qq)outer} outer ${(qq)inner} $slots $ran ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}"
     r=$?
     # 75: busy, or the command itself exited 75 (then it ran: pass it on, never run it again).
-    if (( r == 75 )) && ssh -o ConnectTimeout=10 "$h" "test -e $ran && rm -f $ran"; then echo "plain-remote: ran on $h" >&2; exit 75; fi
+    if (( r == 75 )); then
+      # Did the command run (and exit 75) or was the slot busy? Only a clear "busy" allows another
+      # try; an answer that never comes ends the job (exit 1), so nothing ever runs twice.
+      st=""
+      for i in 1 2 3; do
+        st=$(ssh -o ConnectTimeout=10 "$h" "if [ -e $ran ]; then rm -f $ran; echo ran; else echo busy; fi" 2>/dev/null) && [[ -n $st ]] && break
+        st=""; sleep 5
+      done
+      [[ $st == ran ]] && { echo "plain-remote: ran on $h" >&2; exit 75; }
+      [[ $st == busy ]] || { echo "plain-remote: $h: lost contact after exit 75; the job may have run, not retrying" >&2; exit 1; }
+    fi
     [[ $r -ne 75 ]] && { [[ ${#hosts} -gt 1 ]] && echo "plain-remote: ran on $h" >&2; exit $r; }
     remark
   done

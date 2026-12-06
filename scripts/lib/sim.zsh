@@ -8,13 +8,14 @@
 # still gets its own, unshared device; only the post-setup starting point is shared, and nothing
 # ever boots or changes the template after it is made.
 #
-# Templates are named plain-template-v2-<device type>-<runtime>, stay on the Mac on purpose, and
+# Templates are named plain-template-v3-<device type>-<runtime>, stay on the Mac on purpose, and
 # are made or rebuilt under /tmp/plain-sim-template.lock, so two jobs never make the same one.
 # A template whose runtime is gone (an Xcode update) is deleted and made again. With under 25 GB
 # free on the disk no new template is made (about 2 GB each). PLAIN_SIM_TEMPLATES=0
 # skips templates and creates every simulator from scratch, as before.
 #
-# v2 (2026-12-06): before it is shut down, the template disables the background daemons below in
+# v2 and v3 (2026-12-06; v3 adds the wallpaper extensions, so a v2 made before them is never
+# reused): before it is shut down, the template disables the background daemons below in
 # its launchd (`launchctl disable`, kept across boots and copied into every clone). A booted
 # simulator otherwise runs Apple Intelligence, Siri, Fitness and photo analysis work at 40-75%
 # CPU each, which loads a shared test Mac and every other lane's job on it. Plain and its tests use
@@ -22,9 +23,9 @@
 # relaunching (about 3 cores per booted simulator, measured 2026-12-06: 178 CPU-seconds per
 # minute of an idle booted simulator before, 8 after). Apple Intelligence is fixed by
 # -PlainAIAvailability in isolated runs and the summaries are scripted; Spotlight, App Intents
-# (siriactionsd), translation, the keyboard, the model catalog and PosterBoard itself stay on. Where a v2 template can't be made (under 25 GB free), an
-# existing v1 template is still cloned. docs/development.md, "Simulators".
-SIM_TEMPLATE_VERSION=v2
+# (siriactionsd), translation, the keyboard, the model catalog and PosterBoard itself stay on.
+# Where a v3 template can't be made (under 25 GB free), an existing v1 template is still cloned. docs/development.md, "Simulators".
+SIM_TEMPLATE_VERSION=v3
 SIM_QUIET_LABELS=(
   com.apple.intelligenceflowd com.apple.intelligenceplatformd com.apple.intelligencecontextd
   com.apple.intelligencetasksd com.apple.generativeexperiencesd com.apple.GenerativeFunctions.agentstored
@@ -56,7 +57,7 @@ with_timeout() {
 sim_template() {
   local type=$1 runtime=$2 u
   u=$(sim_template_of $SIM_TEMPLATE_VERSION 1 $type $runtime)
-  # No v2 (low disk): a v1 template that is already there, never a new one.
+  # No v3 (low disk): a v1 template that is already there, never a new one.
   [[ -z $u && $SIM_TEMPLATE_VERSION != v1 ]] && u=$(sim_template_of v1 0 $type $runtime)
   print -r -- $u
 }

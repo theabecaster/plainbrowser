@@ -876,9 +876,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     ) {
         guard keyboardBeforeMenu else { return }
         keyboardBeforeMenu = false
-        let restore = { [weak self] in
+        let restore = {
             // A turn later: an action's own work (a sheet, Reply's focus) has run by then.
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
                 guard let self, !menuLeftConversation, view.window != nil, presentedViewController == nil,
                       composer.textView.isEditable, !composer.textView.isFirstResponder else { return }
                 composer.textView.becomeFirstResponder()

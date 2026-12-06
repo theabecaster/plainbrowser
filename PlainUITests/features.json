@@ -535,6 +535,7 @@
         "Packages/PlainKit/Sources/ShellUI/BrowserSession.swift",
         "Packages/PlainKit/Sources/ShellUI/AppStores.swift",
         "Packages/PlainKit/Sources/ShellUI/SiteStores.swift",
+        "Packages/PlainKit/Sources/ShellUI/SiteChoiceStores.swift",
         "Packages/PlainKit/Sources/ShellUI/FeatureTips.swift",
         "Packages/PlainKit/Sources/ShellUI/DatabaseMemoryRelease.swift",
         "Packages/PlainKit/Sources/DesignSystem/**",
@@ -545,8 +546,7 @@
         "Plain/TestKeyboard.swift",
         "project.yml",
         "Brand/**",
-        "PlainUITests/SmokeTests.swift",
-        "PlainUITests/TestServer.swift",
+        "PlainUITests/Support/**",
         "PlainUITests/Info.plist",
         "PlainUITests/Check.xctestplan"
       ],

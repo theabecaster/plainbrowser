@@ -29,7 +29,7 @@ UI_MODULES = {"ShellUI", "FeatureUI", "TabGalleryUI", "DesignSystem", "WidgetUI"
 NO_TESTS = ["docs/**", "*.md", "**/*.md", "LICENSE*", "scripts/**", "tools/**", ".github/**", "perf/**",
             "ci_scripts/**", ".gitignore", "**/.gitignore", "Brand/tools/**", f"{UI_DIR}/features.json",
             f"{UI_DIR}/quarantine.txt", f"{UI_DIR}/Smoke.xctestplan", f"{UI_DIR}/Perf.xctestplan",
-            f"{UI_DIR}/PerfTests.swift", f"{UI_DIR}/SplitPerfTests.swift", ".claude/**", "AGENTS.md", "CLAUDE.md"]
+            f"{UI_DIR}/PerfTests.swift", ".claude/**", "AGENTS.md", "CLAUDE.md"]
 # Files under these paths change what the app does: the simulator perf A/B applies (docs/testing.md).
 APP_SOURCES = [f"{PKG}/Sources/**", "Plain/**", "PlainWidgets/**", "project.yml", f"{PKG}/Package.swift"]
 
@@ -124,13 +124,15 @@ def ios_test_targets(targets):
 # --- UI tests ----------------------------------------------------------------------------------
 
 def ui_classes():
-    """{class: (file, [test names])} for every XCTestCase subclass in PlainUITests."""
+    """{class: (file, [test names])} for every XCTestCase subclass in PlainUITests and its
+    subfolders; file is the path below PlainUITests (Features/Tabs/TabsTests.swift)."""
     out = {}
-    for f in sorted(os.listdir(os.path.join(ROOT, UI_DIR))):
-        if not f.endswith(".swift"):
-            continue
+    top = os.path.join(ROOT, UI_DIR)
+    paths = sorted(os.path.relpath(os.path.join(base, f), top)
+                   for base, _, files in os.walk(top) for f in files if f.endswith(".swift"))
+    for f in paths:
         cls = None
-        for line in open(os.path.join(ROOT, UI_DIR, f), errors="ignore"):
+        for line in open(os.path.join(top, f), errors="ignore"):
             m = re.match(r"\s*(?:(?:final|public|open|internal|@MainActor)\s+)*class\s+(\w+)\s*:\s*XCTestCase", line)
             if m:
                 cls = m.group(1)
@@ -233,7 +235,7 @@ def select(tier, files, want_wide):
             why.append("features " + ", ".join(hits))
         if f.startswith(UI_DIR + "/") and f.endswith(".swift"):
             # A changed UI test file always runs its own classes, whatever else it selects.
-            own = [c for c, (file, _) in classes.items() if file == os.path.basename(f)]
+            own = [c for c, (file, _) in classes.items() if file == f[len(UI_DIR) + 1:]]
             ui.update(own)
             why.append("its classes " + ", ".join(own) if own else "no test class")
         elif hits:

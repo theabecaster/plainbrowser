@@ -94,7 +94,6 @@ sim_template_of() {
     # What took, kept beside the template for a reader (a label a later runtime renamed is skipped).
     xcrun simctl spawn $udid launchctl print-disabled system 2>/dev/null | grep -F "=> disabled" \
       >$devices/$udid/plain-template-disabled.txt
-    print -u2 "sim_template: $name: $(wc -l <$devices/$udid/plain-template-disabled.txt | tr -d " ") of ${#quiet} daemons disabled"
     xcrun simctl shutdown $udid || { xcrun simctl delete $udid 2>/dev/null; exit 1; }
     # Xcode 27.2 release notes: cloning a 27.2 device can fail on the permissions of these files; the
     # documented workaround removes them from the source device.

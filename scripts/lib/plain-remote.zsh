@@ -69,12 +69,16 @@ held_check='for f in /tmp/plain-priority.*; do [ -e "$f" ] || continue; [ "$f" =
 inner='slot=$1 dir=$2 lane=$3 queued=$4 cmd=$5 ran=$6
 : >"$ran"
 rm -f "/tmp/plain-priority.$lane" 2>/dev/null
+# A lease while the job runs: the lane reaper never removes a lane with a live one.
+lease=""
+if [ "$slot" != local ]; then mkdir -p "$HOME/plain-lanes/.leases" && lease=$HOME/plain-lanes/.leases/$lane.$$ && : >"$lease"; fi
 case $dir in /*) ;; *) dir=$HOME/$dir ;; esac
 cd "$dir" || { echo "plain-remote: no folder $dir" >&2; exit 1; }
 if [ "$slot" = local ]; then log=$HOME/Library/Logs/plain-queue.log; else log=$HOME/plain-lanes/.queue.log; fi
 start=$(date +%s)
 [ -f .plain-lane ] && touch .plain-lane
 done_job() {
+  [ -n "$lease" ] && rm -f "$lease"
   end=$(date +%s); h=$(hostname -s)
   mkdir -p "${log%/*}" 2>/dev/null
   printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "$lane" "$h" "$slot" "$queued" "$start" "$end" $((start - queued)) $((end - start)) "$1" >>"$log" 2>/dev/null
@@ -90,19 +94,18 @@ done_job $r
 exit $r'
 
 # On a test Mac: takes a free slot (or both, $2 = 2) without waiting and runs inner there;
-# exit 75 = no slot (lockf -t 0 exits 75 when the lock is taken), 175 = the command ran and
-# itself exited 75 (the caller then exits 75 without trying again).
-# $1 inner, $2 slots, then inner's folder, lane, queued, command
-outer='inner=$1 n=$2; shift 2
-ran=$(mktemp /tmp/plain-remote-ran.XXXXXX) || exit 1
-rm -f "$ran"
-end() { if [ "$1" = 75 ] && [ -e "$ran" ]; then rm -f "$ran"; exit 175; fi; rm -f "$ran"; exit "$1"; }
+# exit 75 = no slot (lockf -t 0 exits 75 when the lock is taken) or the command's own 75: the job
+# creates $3 when it starts, and the caller asks for it after a 75 (ran_remote), so any exit
+# status of the command passes through unchanged.
+# $1 inner, $2 slots, $3 the started-path, then inner's folder, lane, queued, command
+outer='inner=$1 n=$2 ran=$3; shift 3
 if [ "$n" = 2 ]; then
   /usr/bin/lockf -s -t 0 -k /tmp/plain-sim-1.lock /usr/bin/lockf -s -t 0 -k /tmp/plain-sim-2.lock /bin/sh -c "$inner" inner 1+2 "$@" "$ran"
-  end $?
+  r=$?; [ $r -ne 75 ] && rm -f "$ran"; exit $r
 fi
-for s in 1 2; do /usr/bin/lockf -s -t 0 -k /tmp/plain-sim-$s.lock /bin/sh -c "$inner" inner $s "$@" "$ran"; r=$?; [ $r -ne 75 ] && end $r; [ -e "$ran" ] && end 75; done
-end 75'
+for s in 1 2; do /usr/bin/lockf -s -t 0 -k /tmp/plain-sim-$s.lock /bin/sh -c "$inner" inner $s "$@" "$ran"; r=$?
+  [ $r -ne 75 ] && { rm -f "$ran"; exit $r; }; [ -e "$ran" ] && exit 75; done
+exit 75'
 
 # fold: jobs that fold or rotate the Duo through Device Hub run on this Mac's slot or m6desk's,
 # whichever frees first (macdesk can't script Device Hub). Treated as auto with m6desk only.
@@ -179,13 +182,14 @@ if [[ $host == auto:* ]]; then
   elif [[ $pref == macdesk ]]; then hosts=(macdesk m6desk); else hosts=(m6desk macdesk); fi
 fi
 synced=()
-# Removes lanes whose .plain-lane mark is over 2 days old (no job since). Under the lock it checks
-# the age again and moves the lane aside, so a sync that marked it in the meantime keeps it; the
-# slow delete runs after the lock. $1: the caller's own lane, never removed.
+# Removes lanes whose .plain-lane mark is over 2 days old (no job since) and that hold no live
+# lease (.leases/<lane>.<pid>, one per running job). Under the lock it checks again and moves the
+# lane aside, so a sync that marked it in the meantime (under the same lock) keeps it; the slow
+# delete runs after the lock. $1: the caller's own lane, never removed.
 reap='cd "$HOME/plain-lanes" || exit 0
 old=$(find . -mindepth 2 -maxdepth 2 -name .plain-lane -mmin +2880 2>/dev/null | cut -d/ -f2)
 [ -n "$old" ] || exit 0
-gone=$(/usr/bin/lockf -k -t 60 /tmp/plain-lanes-reap.lock /bin/sh -c '\''for l in $2; do [ "$l" = "$1" ] && continue; [ -n "$(find "$l/.plain-lane" -mmin +2880 2>/dev/null)" ] || continue; mv "$l" ".reaped-$l-$$" && echo ".reaped-$l-$$"; done'\'' reap-lock "$1" "$old")
+gone=$(/usr/bin/lockf -k -t 60 /tmp/plain-lanes-reap.lock /bin/sh -c '\''for l in $2; do [ "$l" = "$1" ] && continue; [ -n "$(find "$l/.plain-lane" -mmin +2880 2>/dev/null)" ] || continue; live=0; for f in .leases/$l.*; do [ -e "$f" ] || continue; if kill -0 "${f##*.}" 2>/dev/null; then live=1; else rm -f "$f"; fi; done; [ $live = 0 ] || continue; mv "$l" ".reaped-$l-$$" && echo ".reaped-$l-$$"; done'\'' reap-lock "$1" "$old")
 for d in $gone; do rm -rf "$d"; done'
 # Sources only. build/ (Xcode), .build (SwiftPM), the generated project and the lane's own .git
 # are excluded, and so kept on the host between jobs (rsync --delete leaves excluded files alone).
@@ -199,7 +203,7 @@ sync_to() {
   ssh "$h" "mkdir -p ~/plain-lanes/$lane && /usr/bin/lockf -k -t 60 /tmp/plain-lanes-reap.lock touch ~/plain-lanes/$lane/.plain-lane" || return 1
   rsync -az --delete --exclude build --exclude .build --exclude '*.xcodeproj' --exclude .git \
     --exclude 'scripts/local.env' --exclude /.claude --exclude .swiftpm --exclude DerivedData \
-    --exclude node_modules --exclude .DS_Store "$src/" "$h:plain-lanes/$lane/" || return 1
+    --exclude node_modules --exclude .DS_Store --exclude /.plain-lane "$src/" "$h:plain-lanes/$lane/" || return 1
   [[ -n $main && -f $main/Config/Signing.local.xcconfig ]] && rsync -az $main/Config/Signing.local.xcconfig "$h:plain-lanes/$lane/Config/"
   ssh "$h" "cd ~/plain-lanes/$lane && rm -rf .claude && { [ -d .git ] || git init -q; git add -A >/dev/null 2>&1; git -c user.email=lane@local -c user.name=lane commit -qm snapshot >/dev/null 2>&1 || true; }
     /bin/sh -c ${(qq)reap} reap $lane; true"
@@ -222,9 +226,11 @@ while true; do
     if (( sync )); then sync_to $h || continue; fi
     unmark_others $h
     gone
-    ssh "$h" "/bin/sh -c ${(qq)outer} outer ${(qq)inner} $slots ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}"
+    ran=/tmp/plain-remote-ran.$lane.$queued.$$
+    ssh "$h" "/bin/sh -c ${(qq)outer} outer ${(qq)inner} $slots $ran ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}"
     r=$?
-    (( r == 175 )) && r=75 && { echo "plain-remote: ran on $h" >&2; exit 75; }
+    # 75: busy, or the command itself exited 75 (then it ran: pass it on, never run it again).
+    if (( r == 75 )) && ssh -o ConnectTimeout=10 "$h" "test -e $ran && rm -f $ran"; then echo "plain-remote: ran on $h" >&2; exit 75; fi
     [[ $r -ne 75 ]] && { [[ ${#hosts} -gt 1 ]] && echo "plain-remote: ran on $h" >&2; exit $r; }
     remark
   done

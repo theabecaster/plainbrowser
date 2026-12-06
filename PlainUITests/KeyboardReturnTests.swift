@@ -124,13 +124,16 @@ final class KeyboardReturnTests: XCTestCase {
         // sheet comes).
         app.launchArguments += ["-PlainDesign", "safety:report", "-PlainDesignDelay", "1"]
         app.launch()
-        let note = app.descendants(matching: .any)["report.note"].firstMatch
-        XCTAssertTrue(note.waitForExistence(timeout: 20))
+        let sheet = app.descendants(matching: .any)["reportSheet"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 20))
         pause(1)
-        for _ in 0..<5 where !note.isHittable {
-            app.descendants(matching: .any)["reportSheet"].firstMatch.swipeUp()
+        // The list makes the note's row only once it scrolls near (the accessibility sizes).
+        let note = app.descendants(matching: .any)["report.note"].firstMatch
+        for _ in 0..<8 where !(note.exists && note.isHittable) {
+            sheet.swipeUp()
             pause(0.6)
         }
+        XCTAssertTrue(note.exists, "the note is there")
         note.tap()
         note.typeText("They keep sending this after I asked them to stop.")
         pause(2)

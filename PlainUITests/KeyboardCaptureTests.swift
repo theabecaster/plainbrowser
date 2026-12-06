@@ -161,13 +161,14 @@ final class KeyboardCaptureTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainDesign", "safety:report", "-PlainDesignDelay", "1"]
         app.launch()
+        let sheet = app.descendants(matching: .any)["reportSheet"].firstMatch
         let note = app.descendants(matching: .any)["report.note"].firstMatch
-        if note.waitForExistence(timeout: 20) {
+        if sheet.waitForExistence(timeout: 20) {
             pause(1)
-            // The harness opens the report over the start page with its search keyboard up: the
-            // note is a scroll away, as a person would reach it.
-            for _ in 0..<5 where !note.isHittable {
-                app.descendants(matching: .any)["reportSheet"].firstMatch.swipeUp()
+            // The note is a scroll away, as a person would reach it; at the accessibility sizes
+            // the list makes its row only once it scrolls near.
+            for _ in 0..<8 where !(note.exists && note.isHittable) {
+                sheet.swipeUp()
                 pause(0.6)
             }
             note.tap()

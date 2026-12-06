@@ -1,0 +1,53 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import SwiftUI
+
+// Keeping a field in view with the keyboard up (docs/ui-reference.md, "Forms with the keyboard
+// up"). SwiftUI scrolls a focused field into view by itself only when it can tell where the field
+// is: a growing multi-line field in a List, or a field in a sheet the keyboard rises over, can end
+// up under the keys (the report's note on the iPhone SE, 2026-12-05). These scroll the field (and
+// what belongs under it) clear of the keyboard once it has risen, from the scroll view's own room.
+
+extension View {
+    /// When `focused` turns true, and as `growth` changes while it stays true (the text wrapping
+    /// to another line), scrolls `target` to `anchor` in `scroll` once the keyboard has risen.
+    /// `.top` keeps what follows the field (its line, the next controls) in view as well.
+    func revealsAboveKeyboard<ID: Hashable, Growth: Equatable>(
+        _ target: ID, in scroll: ScrollViewProxy, anchor: UnitPoint = .top, when focused: Bool, growth: Growth
+    ) -> some View {
+        modifier(KeyboardReveal(target: target, scroll: scroll, anchor: anchor, focused: focused, growth: growth))
+    }
+}
+
+private struct KeyboardReveal<ID: Hashable, Growth: Equatable>: ViewModifier {
+    let target: ID
+    let scroll: ScrollViewProxy
+    let anchor: UnitPoint
+    let focused: Bool
+    let growth: Growth
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: focused) { _, focused in
+                guard focused else { return }
+                reveal(after: FixedChoices.passportKeyboardSettle)
+            }
+            .onChange(of: growth) {
+                guard focused else { return }
+                reveal(after: 0)
+            }
+    }
+
+    private func reveal(after delay: TimeInterval) {
+        let target = target, scroll = scroll, anchor = anchor
+        let animation = reduceMotion ? Animation.easeInOut(duration: 0.2) : Motion.reveal
+        Task { @MainActor in
+            // After the keyboard's own rise, so the room it leaves is known.
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            withAnimation(animation) { scroll.scrollTo(target, anchor: anchor) }
+        }
+    }
+}
+#endif

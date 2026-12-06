@@ -25,7 +25,7 @@ final class KeyboardCaptureTests: XCTestCase {
             app.launch()
             _ = app.buttons["introNotNow"].waitForExistence(timeout: 20)
             pause(4)
-            shot("kb-intro-\(scene)")
+            shot("kb-intro-\(scene)", app)
             app.terminate()
         }
     }
@@ -34,11 +34,11 @@ final class KeyboardCaptureTests: XCTestCase {
     func testKeyboard2UpdateIntro() throws {
         for scene in ["email-typo", "email-late", "handle-taken"] where wanted("kb-update-\(scene)") {
             let app = XCUIApplication.isolated()
-            app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainShowUpdateIntro", "-PlainIntroPassport", scene]
+            app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainShowUpdateIntro", "-PlainSplash", "-PlainIntroPassport", scene]
             app.launch()
             _ = app.staticTexts["updateIntroNewInPlain"].waitForExistence(timeout: 20)
             pause(4)
-            shot("kb-update-\(scene)")
+            shot("kb-update-\(scene)", app)
             app.terminate()
         }
     }
@@ -50,7 +50,7 @@ final class KeyboardCaptureTests: XCTestCase {
             app.launchArguments += ["-PlainPassport", scene]
             app.launch()
             pause(4.5)
-            shot("kb-sheet-\(scene)")
+            shot("kb-sheet-\(scene)", app)
             app.terminate()
         }
     }
@@ -66,7 +66,7 @@ final class KeyboardCaptureTests: XCTestCase {
                 field.tap()
                 pause(1.5)
             }
-            shot("kb-profile-name")
+            shot("kb-profile-name", app)
             app.terminate()
         }
         if wanted("kb-add-friend") {
@@ -79,53 +79,57 @@ final class KeyboardCaptureTests: XCTestCase {
                 field.typeText("ben")
                 pause(1.5)
             }
-            shot("kb-add-friend")
+            shot("kb-add-friend", app)
             app.terminate()
         }
     }
 
     /// The chat composer: empty, replying, editing, near and over the limit, and a group's name.
     func testKeyboard5Chat() throws {
-        if wanted("kb-chat-empty") || wanted("kb-chat-reply") || wanted("kb-chat-edit") || wanted("kb-group-name") {
+        if wanted("kb-chat-empty") || wanted("kb-chat-reply") || wanted("kb-chat-edit") {
             let app = launchMessages("standard", open: "list")
-            let pinned = app.descendants(matching: .any).matching(identifier: "messages.pinned")
-            XCTAssertTrue(pinned.firstMatch.waitForExistence(timeout: 30), "the list shows")
-            pause(1)
-            pinned.element(boundBy: 0).tap()
+            XCTAssertTrue(open("Ana Reyes", in: app), "Ana's conversation opens")
             let field = app.textViews["chat.composer.field"].firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 10))
             pause(1)
-            field.tap()
-            pause(1.5)
-            shot("kb-chat-empty")
-            // Reply and edit come from the menu on the last own message.
-            for (action, name) in [("chat.menu.reply", "kb-chat-reply"), ("chat.menu.edit", "kb-chat-edit")] {
-                let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own").allElementsBoundByIndex.last
-                guard let own, own.exists else { continue }
+            // Reply and edit come from the menu on the last own message, before the keyboard
+            // covers it; each raises the keyboard itself.
+            for (action, name) in [("chat.menu.reply", "kb-chat-reply"), ("chat.menu.edit", "kb-chat-edit")] where wanted(name) {
+                if app.keyboards.firstMatch.exists {
+                    app.descendants(matching: .any)["chat.messages"].firstMatch.swipeDown()
+                    pause(1)
+                }
+                let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own").allElementsBoundByIndex.last { $0.isHittable }
+                guard let own else { continue }
                 own.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).press(forDuration: 1.0)
                 let button = app.buttons[action].firstMatch
                 if button.waitForExistence(timeout: 5) {
                     button.tap()
                     pause(1.5)
                     if !app.keyboards.firstMatch.exists { field.tap(); pause(1) }
-                    shot(name)
+                    shot(name, app)
                 }
                 let close = app.buttons["chat.composer.context.close"].firstMatch
                 if close.exists, close.isHittable { close.tap(); pause(0.6) }
             }
-            if wanted("kb-group-name") {
-                app.buttons["chat.back"].firstMatch.tap()
-                pause(1)
-                pinned.element(boundBy: 1).tap()
+            if wanted("kb-chat-empty") {
+                if !app.keyboards.firstMatch.exists { field.tap() }
                 pause(1.5)
-                app.descendants(matching: .any)["chat.title"].firstMatch.tap()
-                let name = app.textFields["chat.info.name"].firstMatch
-                if name.waitForExistence(timeout: 8) {
-                    name.tap()
-                    pause(1.5)
-                }
-                shot("kb-group-name")
+                shot("kb-chat-empty", app)
             }
+            app.terminate()
+        }
+        if wanted("kb-group-name") {
+            let app = launchMessages("standard", open: "list")
+            XCTAssertTrue(open("Run club", in: app), "the group opens")
+            pause(1.5)
+            app.descendants(matching: .any)["chat.title"].firstMatch.tap()
+            let name = app.textFields["chat.info.name"].firstMatch
+            if name.waitForExistence(timeout: 8) {
+                name.tap()
+                pause(1.5)
+            }
+            shot("kb-group-name", app)
             app.terminate()
         }
         for (title, name) in [("Leo Park", "kb-chat-near-limit"), ("Dad", "kb-chat-over-limit")] where wanted(name) {
@@ -146,7 +150,7 @@ final class KeyboardCaptureTests: XCTestCase {
                 app.textViews["chat.composer.field"].firstMatch.tap()
                 pause(1.5)
             }
-            shot(name)
+            shot(name, app)
             app.terminate()
         }
     }
@@ -164,7 +168,7 @@ final class KeyboardCaptureTests: XCTestCase {
             note.typeText("They keep sending this after I asked them to stop.")
             pause(1.5)
         }
-        shot("kb-report")
+        shot("kb-report", app)
         app.terminate()
     }
 
@@ -192,7 +196,7 @@ final class KeyboardCaptureTests: XCTestCase {
                 let composer = app.textViews.firstMatch
                 if composer.exists { composer.tap(); pause(1.5) }
             }
-            shot("kb-comments-\(state)")
+            shot("kb-comments-\(state)", app)
             app.terminate()
         }
     }
@@ -215,7 +219,7 @@ final class KeyboardCaptureTests: XCTestCase {
             app.descendants(matching: .any)["addressPill"].firstMatch.tap()
         }
         pause(1.5)
-        shot("kb-address-messages")
+        shot("kb-address-messages", app)
         app.terminate()
     }
 
@@ -228,12 +232,34 @@ final class KeyboardCaptureTests: XCTestCase {
         return app
     }
 
+    /// Opens the conversation titled `title` from the list (pinned or a row).
+    private func open(_ title: String, in app: XCUIApplication) -> Bool {
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        guard list.waitForExistence(timeout: 30) else { return false }
+        pause(1)
+        let match = NSPredicate(format: "label BEGINSWITH %@", title)
+        let pinned = app.descendants(matching: .any).matching(identifier: "messages.pinned").matching(match).firstMatch
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row").matching(match).firstMatch
+        for _ in 0..<4 where !(pinned.exists && pinned.isHittable) && !(row.exists && row.isHittable) {
+            list.swipeUp()
+            pause(0.5)
+        }
+        if pinned.exists, pinned.isHittable { pinned.tap() } else if row.exists { row.tap() } else { return false }
+        return app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 10)
+    }
+
     private func wanted(_ name: String) -> Bool {
         let picked = ProcessInfo.processInfo.environment["PLAIN_KEYBOARD_SCENES"] ?? ""
         return picked.isEmpty || picked.split(separator: ",").contains { name.hasPrefix($0) }
     }
 
-    private func shot(_ name: String) {
+    private func shot(_ name: String, _ app: XCUIApplication) {
+        // A new simulator's first keyboard shows its slide-to-type introduction over the keys.
+        let slide = app.keyboards.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Speed up your typing")).firstMatch
+        if slide.exists {
+            app.keyboards.buttons["Continue"].firstMatch.tap()
+            pause(1)
+        }
         for screen in XCUIScreen.screens {
             let image = screen.screenshot()
             let size = image.image.size

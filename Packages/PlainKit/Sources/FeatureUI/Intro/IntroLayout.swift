@@ -115,12 +115,17 @@ enum IntroLayout {
         min(max(value, low), high)
     }
 
-    static func isBand(_ step: IntroModel.Step) -> Bool {
-        step == .inside || step == .icon || step == .blocking || step == .browseForMe
+    /// `typing`: a field of the Messages step is open on the phone's layout (the keyboard is up).
+    static func isBand(_ step: IntroModel.Step, typing: Bool = false) -> Bool {
+        step == .inside || step == .icon || step == .blocking || step == .browseForMe || (step == .messages && typing)
     }
 
     /// The window's height on each step.
-    static func windowHeight(_ step: IntroModel.Step, safeHeight: CGFloat, wide: Bool = false) -> CGFloat {
+    static func windowHeight(_ step: IntroModel.Step, safeHeight: CGFloat, wide: Bool = false, typing: Bool = false) -> CGFloat {
+        // While a Messages field is open on a phone the window closes to a band: the keyboard takes
+        // half the screen or more (most of the Duo's outer screen), and the fields, their line and
+        // the buttons need the room (keyboard pass, 2026-12-05). It opens again with the keyboard.
+        if step == .messages, typing, !wide { return clamp(safeHeight * 0.085, 56, 76) }
         if wide {
             // Beside the words the window is the art: tall on the promise step (down to the
             // mark's foot), on the Messages and default steps down to the room their picture
@@ -156,15 +161,16 @@ enum IntroLayout {
 
     /// The room a step leaves under its top row for the window, and on the promise step for the
     /// part of the mark below the sill.
-    static func reserve(_ step: IntroModel.Step, safeHeight: CGFloat, wide: Bool = false) -> CGFloat {
-        let window = windowTop + windowHeight(step, safeHeight: safeHeight, wide: wide) - rowTop(step, safeHeight: safeHeight, wide: wide) - topRow
+    static func reserve(_ step: IntroModel.Step, safeHeight: CGFloat, wide: Bool = false, typing: Bool = false) -> CGFloat {
+        let window = windowTop + windowHeight(step, safeHeight: safeHeight, wide: wide, typing: typing)
+            - rowTop(step, safeHeight: safeHeight, wide: wide, typing: typing) - topRow
         return step == .promise ? window + markSize / 2 - markLift : window
     }
 
     /// The room above the top row: the window's gap, then `rowInset`, or less on a band so the
     /// row stays in its middle.
-    static func rowTop(_ step: IntroModel.Step, safeHeight: CGFloat, wide: Bool = false) -> CGFloat {
-        let height = windowHeight(step, safeHeight: safeHeight, wide: wide)
+    static func rowTop(_ step: IntroModel.Step, safeHeight: CGFloat, wide: Bool = false, typing: Bool = false) -> CGFloat {
+        let height = windowHeight(step, safeHeight: safeHeight, wide: wide, typing: typing)
         return windowTop + min(rowInset, max(0, (height - topRow) / 2))
     }
 
@@ -190,7 +196,9 @@ enum IntroLayout {
     /// The dawn window on a step. `safe` is the safe area, or in the wide layout the spread.
     /// - Parameter trailingControls: the width the top row's glyph and Skip take at the window's
     ///   right edge (0 with no glyph, and in a right-to-left layout, where they are on the left).
-    static func scene(_ step: IntroModel.Step, safe: CGRect, mode: Mode = .phone, trailingControls: CGFloat = 0) -> DawnView.Scene {
+    static func scene(
+        _ step: IntroModel.Step, safe: CGRect, mode: Mode = .phone, trailingControls: CGFloat = 0, typing: Bool = false
+    ) -> DawnView.Scene {
         var width = min(safe.width - 2 * windowInset, windowWidthLimit(mode))
         var midX = safe.midX
         if case let .wide(_, picture) = mode {
@@ -198,10 +206,10 @@ enum IntroLayout {
             width = picture.upperBound - picture.lowerBound
             midX = (picture.lowerBound + picture.upperBound) / 2
         }
-        let band = isBand(step)
+        let band = isBand(step, typing: typing)
         return DawnView.Scene(
             frame: CGRect(x: midX - width / 2, y: safe.minY + windowTop, width: width,
-                          height: windowHeight(step, safeHeight: safe.height, wide: mode.isWide)),
+                          height: windowHeight(step, safeHeight: safe.height, wide: mode.isWide, typing: typing)),
             cornerRadius: band ? bandCorner : windowCorner,
             rise: rise(step),
             horizon: band ? 0.8 : 0.72,

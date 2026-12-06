@@ -11,6 +11,7 @@ struct ReportView: View {
     @Bindable var model: ReportModel
     let onClose: () -> Void
     @FocusState private var noteFocused: Bool
+    @State private var noteHeight: CGFloat = 0
     /// The context messages are listed in full on a tap: the reported ones first, so the sheet
     /// opens on what was long-pressed.
     @State private var showsContext = false
@@ -73,6 +74,7 @@ struct ReportView: View {
     private var motion: Animation { reduceMotion ? .easeInOut(duration: 0.2) : .snappy(duration: 0.3) }
 
     private var form: some View {
+        ScrollViewReader { scroll in
         List {
             Group {
                 Section {
@@ -143,6 +145,11 @@ struct ReportView: View {
                             }
                         }
                         .accessibilityIdentifier("report.note")
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noteHeight = $0 }
+                        // The note, and Block under it, above the keyboard (it rose over them on
+                        // the iPhone SE).
+                        .id(ReportField.note)
+                        .revealsAboveKeyboard(ReportField.note, in: scroll, when: noteFocused, growth: noteHeight)
                 }
 
                 if let person = model.person, !person.isBlocked {
@@ -164,7 +171,10 @@ struct ReportView: View {
             .paperRows()
         }
         .scrollDismissesKeyboard(.interactively)
+        }
     }
+
+    private enum ReportField: Hashable { case note }
 
     /// "Plain gets this message and 10 nearby ones, so it can see what happened." The nearby
     /// ones go whether or not they are shown; a tap on one reports it too.

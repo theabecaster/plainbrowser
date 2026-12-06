@@ -339,6 +339,7 @@ public final class PassportHost {
             flow.restore(PassportFlow.EmailDraft(email: "ana@example.com", sentAt: Date().addingTimeInterval(-40)))
         case "email-retry":
             // The code was not checked (offline): the failure line and Try Again under it.
+            flow.startEmail()
             flow.setEmailText("ana@example.com")
             await flow.sendCode()
             service.script.nextFailure = .offline

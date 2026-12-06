@@ -13,11 +13,14 @@ struct SiteCommentReportView: View {
     @State private var note = ""
     @State private var isSending = false
     @State private var failed = false
+    @FocusState private var noteFocused: Bool
+    @State private var noteHeight: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { scroll in
             List {
                 // What Plain will read: the comment, as it is now.
                 Section {
@@ -58,6 +61,11 @@ struct SiteCommentReportView: View {
                             }
                         }
                         .accessibilityIdentifier("siteCommentReport.note")
+                        .focused($noteFocused)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noteHeight = $0 }
+                        // The note and its line under it above the keyboard.
+                        .id(NoteField.note)
+                        .revealsAboveKeyboard(NoteField.note, in: scroll, when: noteFocused, growth: noteHeight)
                 } footer: {
                     Text(failed ? String(localized: "Couldn't send the report.") : String(localized: "Plain reads every report within 24 hours."))
                         .foregroundStyle(failed ? Style.ink : Style.inkSecondary)
@@ -74,11 +82,14 @@ struct SiteCommentReportView: View {
                     .disabled(category == nil || isSending)
                     .accessibilityIdentifier("siteCommentReport.send")
             }
+            }
         }
         .tint(Style.accent)
         .presentationSizing(.form)
         .accessibilityIdentifier("siteCommentReportSheet")
     }
+
+    private enum NoteField: Hashable { case note }
 
     private func send() {
         guard let category, !isSending else { return }

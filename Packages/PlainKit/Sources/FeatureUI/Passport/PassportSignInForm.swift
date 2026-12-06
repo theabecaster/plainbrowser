@@ -39,6 +39,17 @@ private enum PassportFormAnchor: Hashable {
     case email, code
     /// The username row (kept in view with the name over it) and the profile's Continue.
     case handle, profileEnd
+    /// The form's foot, under its last control (the intro's Not Now): kept in view whenever the
+    /// whole form fits over the keyboard, so nothing it offers hides under the keys.
+    case end
+}
+
+/// The form's height and the room its scroll view has over the keyboard, read when the scroll
+/// runs (after the keyboard's rise), not when the focus changed.
+@MainActor private final class PassportFormFit {
+    var height: CGFloat = 0
+    var room: CGFloat = 0
+    var fits: Bool { room > 0 && height > 0 && height <= room }
 }
 
 struct PassportSignInForm: View {
@@ -46,11 +57,15 @@ struct PassportSignInForm: View {
     var place: PassportFormPlace
     /// The scroll view the form is in: the active part is scrolled clear of the keyboard.
     var scroll: ScrollViewProxy?
+    /// The scroll view's visible height (with the keyboard up, what is left over it): where the
+    /// whole form fits, all of it is kept in view, else the active field and what follows it.
+    var room: CGFloat = 0
 
     @FocusState private var focus: PassportFormField?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = 0
     @State private var confirmsNewAccount = false
+    @State private var fit = PassportFormFit()
 
     private var phase: PassportFlow.FormPhase { flow.formPhase }
     private var reveal: Animation { reduceMotion ? IntroMotion.crossfade : Motion.reveal }
@@ -100,8 +115,16 @@ struct PassportSignInForm: View {
                 }
                 .accessibilityIdentifier("introNotNow")
             }
+            Color.clear.frame(height: 0).id(PassportFormAnchor.end)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            width = size.width
+            fit.height = size.height
+        }
+        .onChange(of: room, initial: true) { _, room in fit.room = room }
+        // A line, the suggestion or a button arriving under the open field (a failure, the typo
+        // check, Resend) is kept in view too.
+        .onChange(of: revealShape) { keepInView(focus, after: 0.05) }
         .animation(reveal, value: phase)
         .animation(reveal, value: flow.stage == .print)
         .onChange(of: phase, initial: true) { _, phase in focusFor(phase) }
@@ -490,8 +513,20 @@ struct PassportSignInForm: View {
     /// is scrolled clear of it, with what follows it.
     private func fieldFocused(_ field: PassportFormField?) {
         if field == .email, flow.emailStep == .code, flow.stage == .email { changeEmail() }
+        // After the keyboard's own rise, so the room it leaves is known.
+        keepInView(field, after: FixedChoices.passportKeyboardSettle)
+    }
+
+    /// What can change under the open field while it is open: a new value scrolls again.
+    private var revealShape: [String] {
+        [flow.emailSuggestion ?? "", flow.failure?.line ?? "", flow.codeResent ? "resent" : "", flow.handleStatus.line ?? ""]
+    }
+
+    /// Keeps the open field in view: the whole form when it fits over the keyboard (the intro's Not
+    /// Now with it), else the field with its line and the controls under it.
+    private func keepInView(_ field: PassportFormField?, after delay: TimeInterval) {
         guard let field, let scroll else { return }
-        let anchor: PassportFormAnchor = switch field {
+        let own: PassportFormAnchor = switch field {
         case .email: .email
         case .code: .code
         // The name with the username under it (or, alone, its Continue); the username with its
@@ -500,8 +535,8 @@ struct PassportSignInForm: View {
         case .handle: .profileEnd
         }
         Task { @MainActor in
-            // After the keyboard's own rise, so the room it leaves is known.
-            try? await Task.sleep(for: .seconds(FixedChoices.passportKeyboardSettle))
+            try? await Task.sleep(for: .seconds(delay))
+            let anchor = fit.fits ? PassportFormAnchor.end : own
             withAnimation(reveal) { scroll.scrollTo(anchor, anchor: .bottom) }
         }
     }

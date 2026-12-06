@@ -27,6 +27,7 @@ struct StepView: View {
     @Bindable var model: IntroModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The regular layouts' headline, for VoiceOver after a layout change (`IntroWideSteps`).
     @AccessibilityFocusState var headingFocused: Bool
     @Environment(\.introPartsShowAtOnce) var rebuiltByLayoutChange
@@ -50,7 +51,7 @@ struct StepView: View {
                 // On the promise step it waits for the window to open under it (white on paper otherwise).
                 .entrance(step == .promise ? 4 : 0)
             Color.clear
-                .frame(height: max(0, IntroLayout.reserve(step, safeHeight: model.safeHeight)))
+                .frame(height: max(0, IntroLayout.reserve(step, safeHeight: model.safeHeight, typing: model.typingOnPhone)))
             content
                 .frame(maxWidth: IntroStyle.contentWidth, maxHeight: .infinity)
                 .padding(.horizontal, 24)
@@ -68,6 +69,10 @@ struct StepView: View {
         .foregroundStyle(IntroStyle.text)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("intro.\(step.rawValue)")
+        // The window closes to a band while a Messages field is open, and the page moves up with
+        // it, on the keyboard's curve.
+        .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: model.typingOnPhone)
+        .onChange(of: model.typingOnPhone) { model.onTypingChange?() }
     }
 
     /// The step rings, the music's glyph and Skip, in white on the dawn window's sky. An
@@ -96,7 +101,7 @@ struct StepView: View {
         .frame(maxWidth: IntroLayout.windowWidthLimit(model.mode))
         .padding(.horizontal, IntroLayout.windowInset)
         // Below the window's top edge by `rowInset` (centered on a band).
-        .padding(.top, IntroLayout.rowTop(step, safeHeight: model.spreadHeight, wide: model.mode.isWide))
+        .padding(.top, IntroLayout.rowTop(step, safeHeight: model.spreadHeight, wide: model.mode.isWide, typing: model.typingOnPhone))
     }
 
     /// Skip: white on the window's sky, ink on paper (the wide layout's words column). The frame

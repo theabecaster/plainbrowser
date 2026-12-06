@@ -130,7 +130,7 @@ struct PassportSignUpView: View {
                             } else {
                                 Color.clear.frame(height: Spacing.xl)
                             }
-                            PassportSignInForm(flow: flow, place: .sheet, scroll: scroll)
+                            PassportSignInForm(flow: flow, place: .sheet, scroll: scroll, room: proxy.size.height)
                                 .padding(.bottom, Spacing.m)
                         }
                         if flow.stage == .print { Spacer(minLength: 0) }

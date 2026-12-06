@@ -62,7 +62,7 @@ struct MessagesPage: View {
                                 .transition(.opacity)
                         }
                         Spacer(minLength: 12)
-                        MessagesForm(model: model, scroll: scroll)
+                        MessagesForm(model: model, scroll: scroll, room: proxy.size.height)
                             .padding(.top, 14)
                             .padding(.bottom, 12)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
@@ -89,6 +89,8 @@ struct MessagesPage: View {
 struct MessagesForm: View {
     @Bindable var model: IntroModel
     var scroll: ScrollViewProxy?
+    /// The page's visible height over the keyboard (`PassportSignInForm.room`).
+    var room: CGFloat = 0
 
     var body: some View {
         if let flow = model.messagesFlow {
@@ -99,7 +101,8 @@ struct MessagesForm: View {
                     notNow: { model.messagesNotNow() },
                     finished: { model.passportEnded(.finished, generation: generation) }
                 ),
-                scroll: scroll
+                scroll: scroll,
+                room: room
             )
             .onChange(of: flow.stage, initial: true) { _, stage in
                 // A banned account ends the step (and an update intro) at once.

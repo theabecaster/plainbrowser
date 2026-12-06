@@ -27,7 +27,7 @@ extension StepView {
                 MessagesScrollPage { scroll, height in
                     VStack(spacing: 0) {
                         Spacer(minLength: 16)
-                        stack(buttonsInside: true, scroll: scroll)
+                        stack(buttonsInside: true, scroll: scroll, room: height)
                         Spacer(minLength: 16)
                     }
                     .frame(minHeight: height)
@@ -63,7 +63,7 @@ extension StepView {
     }
 
     /// The one-column group: the words, the picture, its notes and (when it all fits) the buttons.
-    private func stack(buttonsInside: Bool, scroll: ScrollViewProxy? = nil) -> some View {
+    private func stack(buttonsInside: Bool, scroll: ScrollViewProxy? = nil, room: CGFloat = 0) -> some View {
         VStack(spacing: 0) {
             heading
             // With a field open the conversation steps aside for it.
@@ -74,7 +74,7 @@ extension StepView {
                     .transition(.opacity)
             }
             notes
-            if buttonsInside { actions(scroll: scroll).padding(.top, 14) }
+            if buttonsInside { actions(scroll: scroll, room: room).padding(.top, 14) }
         }
         .frame(maxWidth: IntroStyle.contentWidth)
         .frame(maxWidth: .infinity)
@@ -166,7 +166,7 @@ extension StepView {
                 MessagesScrollPage { scroll, height in
                     CenteredAboveFoot(minHeight: height) {
                         wordsStack
-                        actions(scroll: scroll)
+                        actions(scroll: scroll, room: height)
                     }
                 }
             } else {
@@ -321,13 +321,13 @@ extension StepView {
     }
 
     /// The buttons, no wider than `FixedChoices.introButtonMaxWidth`, last for VoiceOver.
-    private var actions: some View { actions(scroll: nil) }
+    private var actions: some View { actions(scroll: nil, room: 0) }
 
     /// The same, with the Messages step's sign-in told the page it scrolls in.
-    @ViewBuilder private func actions(scroll: ScrollViewProxy?) -> some View {
+    @ViewBuilder private func actions(scroll: ScrollViewProxy?, room: CGFloat) -> some View {
         Group {
             if step == .messages {
-                MessagesForm(model: model, scroll: scroll).entrance(4)
+                MessagesForm(model: model, scroll: scroll, room: room).entrance(4)
             } else {
                 buttons
             }

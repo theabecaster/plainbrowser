@@ -20,8 +20,11 @@ type creation struct {
 	// addrKey is the source address's key, for the "accounts created"
 	// limits.
 	addrKey []byte
-	// tag is the new method's tombstone tag.
-	tag []byte
+	// tag is the new method's tombstone tag; also are more tags a ban
+	// of another form of the same identifier left (an email's canonical
+	// form, without its +tag).
+	tag  []byte
+	also [][]byte
 	// userID is the WebAuthn user handle; nil makes a new one.
 	userID []byte
 	// method inserts the sign-in method row and returns the session's
@@ -66,10 +69,12 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, c creation, now 
 			return nil, err
 		}
 	}
-	if banned, err := tombstoned(ctx, tx, c.tag); err != nil {
-		return nil, err
-	} else if banned {
-		return nil, errAccountBanned
+	for _, tag := range append([][]byte{c.tag}, c.also...) {
+		if banned, err := tombstoned(ctx, tx, tag); err != nil {
+			return nil, err
+		} else if banned {
+			return nil, errAccountBanned
+		}
 	}
 	userID := c.userID
 	if userID == nil {
@@ -84,6 +89,8 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, c creation, now 
 	if err != nil {
 		return nil, err
 	}
+	// The counter row is the creation lock and counts every account; the
+	// cap itself counts accounts with a handle (readGate, M20).
 	if _, err := tx.Exec(ctx, `UPDATE account_counter SET n = n + 1`); err != nil {
 		return nil, err
 	}

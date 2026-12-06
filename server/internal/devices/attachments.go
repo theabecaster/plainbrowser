@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -41,6 +42,35 @@ var (
 )
 
 func finalKey(id ids.ID) string { return finalPrefix + id.String() }
+
+// errStorageFull is the answer when the bucket holds its budget: the
+// quota code the app already shows, retried in an hour, when expiry has
+// freed space.
+var errStorageFull = &httpx.Error{Status: http.StatusTooManyRequests, Code: "quota", Message: "storage is full", RetryAfter: 3600}
+
+// storedBytes is the attachment bytes the bucket holds: rows whose objects
+// are not gone.
+func (s *Service) storedBytes(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) (int64, error) {
+	var n int64
+	err := q.QueryRow(ctx, `SELECT coalesce(sum(size), 0)::bigint FROM attachments WHERE objects_gone_at IS NULL`).Scan(&n)
+	return n, err
+}
+
+// StorageCheck reports "storage" once the bucket holds 90 % of the budget.
+func (s *Service) StorageCheck() func(ctx context.Context) []string {
+	return func(ctx context.Context) []string {
+		if s.StorageBudget <= 0 {
+			return nil
+		}
+		n, err := s.storedBytes(ctx, s.Pool)
+		if err == nil && n*10 >= s.StorageBudget*9 {
+			return []string{"storage"}
+		}
+		return nil
+	}
+}
 
 // quota is 429 quota until the UTC day ends.
 func quota(now time.Time) *httpx.Error {
@@ -152,6 +182,18 @@ func (s *Service) HandleReserve(w http.ResponseWriter, r *http.Request) error {
 		}
 		if usedBytes+req.Size > dayQuotaBytes || usedN+1 > dayQuotaCount {
 			return nil, quota(now)
+		}
+		// The service's storage budget: a few heavy senders cannot push the
+		// bucket past the cost cap. Soft: two reserves at once may both pass.
+		if s.StorageBudget > 0 {
+			stored, err := s.storedBytes(ctx, tx)
+			if err != nil {
+				return nil, err
+			}
+			if stored+req.Size > s.StorageBudget {
+				s.Log.Error("storage budget used", slog.String("kind", "storage"))
+				return nil, errStorageFull
+			}
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO upload_counters (account_id, day, bytes, n) VALUES ($1, $2, $3, 1)
 			ON CONFLICT (account_id, day) DO UPDATE SET bytes = upload_counters.bytes + $3, n = upload_counters.n + 1`,

@@ -141,6 +141,13 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	a.Health.Register(health.ErrorsCheck(a.Stats, deps.Clock.Now))
 	a.Health.Register(a.Devs.ObjectsCheck())
 	a.Health.Register(a.Devs.PushCheck())
+	a.Health.Register(pushOffCheck(cfg.Env, a.Devs.Push != nil))
+	a.Health.Register(health.DiskCheck(a.Pool, cfg.DBVolumeBytes))
+	a.Health.Register(health.ArchiveCheck(a.Pool))
+	a.Health.Register(a.Devs.DeletesCheck())
+	a.Health.Register(a.Devs.StorageCheck())
+	a.Health.Register(a.Auth.CapCheck())
+	a.Health.Register(a.Auth.EmailBudgetCheck())
 	if !deps.ManualJobs {
 		// Not in tests: they set the fake bucket's failure hooks while the
 		// health loop would be reading them.
@@ -220,7 +227,8 @@ func (a *App) open(ctx context.Context) {
 	case <-ctx.Done():
 	}
 
-	mw := &httpx.Middleware{Log: deps.Log, Now: deps.Clock.Now, Stats: a.Stats, TrustProxy: cfg.TrustProxyHeader}
+	mw := &httpx.Middleware{Log: deps.Log, Now: deps.Clock.Now, Stats: a.Stats, TrustProxy: cfg.TrustProxyHeader,
+		TrustCloudflare: cfg.TrustCloudflare}
 	var h http.Handler = mw.Wrap(a.routes())
 	a.api.Store(&h)
 	a.Health.APIOpen()
@@ -258,6 +266,7 @@ func (a *App) healthMux(rest http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.Health.Healthz)
 	mux.HandleFunc("GET /readyz", a.Health.Readyz)
+	mux.HandleFunc("GET /startz", a.Health.Startz)
 	mux.Handle("/", rest)
 	return mux
 }
@@ -429,7 +438,7 @@ func (a *App) buildAuth() error {
 		Cfg: auth.Config{Env: cfg.Env, AppleAudiences: cfg.AppleAudiences,
 			Passkey:      webauthn.Params{RPID: cfg.PasskeyRPID, Origin: cfg.PasskeyOrigin},
 			TombstoneKey: cfg.TombstoneKey, RateKey: cfg.RateKey, DevAuthSecret: cfg.DevAuthSecret,
-			MailDomain: mailDomain(cfg)},
+			MailDomain: mailDomain(cfg), MailDailyBudget: cfg.MailDailyBudget},
 		Keys: apple.NewKeyCache(deps.AppleKeys, deps.Clock.Now), Apple: deps.Apple,
 		Bucket: deps.Bucket, Hooks: deps.Hooks, Mail: deps.Mail,
 		Sleep: func(ctx context.Context, d time.Duration) {
@@ -453,7 +462,9 @@ func (a *App) buildAuth() error {
 		deps.Push = client
 	}
 	a.Devs = &devices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, Shutdown: a.streamCtx,
-		Bucket: deps.Bucket, Push: deps.Push, PushTopic: cfg.APNs.Topic, JoinBase: "https://" + cfg.WebHost}
+		Bucket: deps.Bucket, Push: deps.Push, PushTopic: cfg.APNs.Topic, JoinBase: "https://" + cfg.WebHost,
+		StorageBudget: cfg.StorageBudgetBytes}
+	a.Auth.NotifyDeletes = a.Devs.NotifyDeletes
 	// The hub's listening connection is its own, never one of the pool's.
 	a.Devs.Hub = devices.NewHub(func(ctx context.Context) (*pgx.Conn, error) {
 		return pgx.ConnectConfig(ctx, a.Pool.Config().ConnConfig.Copy())
@@ -474,6 +485,7 @@ func (a *App) buildAuth() error {
 	a.Jobs.Add(jobs.Job{Name: "tick", Interval: time.Minute, Run: a.tick})
 	a.Jobs.Add(jobs.Job{Name: "attachments", Interval: time.Minute, Run: a.Devs.RunAttachments})
 	a.Jobs.Add(jobs.Job{Name: "sweep", Interval: 24 * time.Hour, Run: a.Devs.Sweep})
+	a.Jobs.Add(jobs.Job{Name: "expire_history", Interval: 24 * time.Hour, Run: a.Devs.ExpireHistory})
 	a.Jobs.Add(jobs.Job{Name: "expire_queue", Interval: 10 * time.Minute, Run: a.Devs.ExpireQueue})
 	a.Jobs.Add(jobs.Job{Name: "expire_keys", Interval: 24 * time.Hour, Run: func(ctx context.Context) error {
 		if _, err := a.Pool.Exec(ctx, `DELETE FROM idempotency_keys WHERE created_at < $1`, deps.Clock.Now().Add(-24*time.Hour)); err != nil {
@@ -503,6 +515,18 @@ func (a *App) buildAuth() error {
 	}})
 	a.deps = deps
 	return nil
+}
+
+// pushOffCheck reports "apns_off" in prod while no push provider is
+// configured (M32): config refuses to start prod without the key, so this
+// is the second line, for a sender that failed to build or was left out.
+func pushOffCheck(env string, configured bool) health.Check {
+	return func(context.Context) []string {
+		if env == "prod" && !configured {
+			return []string{"apns_off"}
+		}
+		return nil
+	}
 }
 
 // mailDomain is the host the sign-in email's code is bound to: the web

@@ -292,21 +292,24 @@ func TestInviteRedemptionAtCommit(t *testing.T) {
 		t.Fatal("invited_by not recorded")
 	}
 
-	// Two creations at max_accounts − 1: one succeeds.
+	// Two first handles at max_accounts − 1 (M20: the cap counts accounts
+	// with a handle): both count, under the counter's lock, and the cap
+	// then closes sign-up. Activation itself is never refused, so nobody
+	// is left without a handle half-way.
+	e.setHandle(inviterTok, "inviter")
+	e.setHandle(tok, "invited")
 	e.exec(`UPDATE settings SET max_accounts = 3`)
-	b1 := e.want(e.passkeyRegisterBegin("sign_up", "", fresh()), 200, "")
-	b2 := e.want(e.passkeyRegisterBegin("sign_up", "", fresh()), 200, "")
+	_, t1, r1 := e.passkeySignUp(fresh())
+	_, t2, r2 := e.passkeySignUp(fresh())
+	e.want(r1, 201, "")
+	e.want(r2, 201, "")
 	var wg sync.WaitGroup
-	var r1, r2 resp
 	wg.Add(2)
-	go func() { defer wg.Done(); r1 = e.passkeyRegisterFinish(newPasskey(), b1, "") }()
-	go func() { defer wg.Done(); r2 = e.passkeyRegisterFinish(newPasskey(), b2, "") }()
+	go func() { defer wg.Done(); e.setHandle(t1, "one") }()
+	go func() { defer wg.Done(); e.setHandle(t2, "two") }()
 	wg.Wait()
-	if !((r1.Status == 201 && r2.code() == "invite_required") || (r2.Status == 201 && r1.code() == "invite_required")) {
-		t.Fatalf("at the cap: %d %q / %d %q", r1.Status, r1.code(), r2.Status, r2.code())
-	}
-	if e.count(`SELECT count(*) FROM accounts`) != 3 || e.count(`SELECT n FROM account_counter`) != 3 {
-		t.Fatal("the cap was passed")
+	if e.count(`SELECT count(*) FROM accounts`) != 4 || e.count(`SELECT n FROM account_counter`) != 4 {
+		t.Fatalf("the counter lost a handle: %d", e.count(`SELECT n FROM account_counter`))
 	}
 	// At the cap, begin already answers invite_required.
 	e.want(e.passkeyRegisterBegin("sign_up", "", fresh()), 403, "invite_required")

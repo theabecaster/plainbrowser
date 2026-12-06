@@ -2,383 +2,193 @@ package devices
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
 	"errors"
-	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
-	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/db"
-	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
-	"plainbrowser.com/server/internal/ratelimit"
+	"plainbrowser.com/server/internal/protocol"
 )
 
-// The account's history log and settings record (wire §4B, §4C; protocol §9B, §9C;
-// docs/messages-account-data.md). Both are sealed on the phone; the server checks sizes and the
-// version byte, numbers the log, keeps one copy of each record id, and orders the settings by
-// revision.
-const (
-	historyBlobMin      = 1 + 16 + 12 + 16 // version, key_id, nonce, tag
-	historyBlobMax      = 32829            // the largest bucket (32,768) + 45
-	historyIDLen        = 16
-	historyBatch        = 100
-	historyForgetBatch  = 200
-	historyBodyLimit    = 4 << 20
-	historyPageMax      = 500
-	historyPageDefault  = 200
-	historyAccountCap   = 64 << 20
-	historyTotalCap     = 8 << 30
-	settingsBlobMin     = historyBlobMin
-	settingsBlobMax     = 65536
-	settingsBodyLimit   = 128 << 10
-	settingsBlobVersion = 1
-	historyBlobVersion  = 1
-)
+// historyLife is how long a deleted account's public keys stay at least
+// (protocol §2; operations 4): 90 days after the deletion.
+const historyLife = 90 * 24 * time.Hour
 
-var (
-	limHistoryWrite = ratelimit.Rule{Bucket: "history_write", Limit: 1200, Window: time.Hour}
-	limHistoryRead  = ratelimit.Rule{Bucket: "history_read", Limit: 600, Window: time.Hour}
-	limSettingsGet  = ratelimit.Rule{Bucket: "settings_get", Limit: 240, Window: time.Hour}
-	limSettingsPut  = ratelimit.Rule{Bucket: "settings_put", Limit: 120, Window: time.Hour}
+// historyBatch bounds one run's work; the job runs daily and catches up.
+const historyBatch = 500
 
-	errHistoryFull = httpx.E(http.StatusInsufficientStorage, "history_full", "the server's history space is full")
-)
-
-// HistoryCaps are the size caps of the log; zero values take the defaults (tests lower them).
-type HistoryCaps struct {
-	Account int64
-	Total   int64
-}
-
-func (s *Service) historyCaps() (account, total int64) {
-	account, total = s.History.Account, s.History.Total
-	if account <= 0 {
-		account = historyAccountCap
+// ExpireHistory is the daily expire_history job (operations 5.4, M19):
+//
+//  1. A conversation goes, with its commits, member rows and counting
+//     rows, once no account that was ever a member exists: every account
+//     in its member list (deleted accounts stay there, protocol §10) and
+//     every former member is gone.
+//  2. Then a deleted account's identity row, list history and device rows
+//     go once it was deleted more than 90 days ago, signed no remaining
+//     commit, and no report names it.
+func (s *Service) ExpireHistory(ctx context.Context) error {
+	if err := s.expireConversations(ctx); err != nil {
+		return err
 	}
-	if total <= 0 {
-		total = historyTotalCap
-	}
-	return account, total
+	return s.expireIdentities(ctx)
 }
 
-// leafLock is an advisory lock taken last in its transaction, for state no other lock covers (an
-// account's settings row before it exists, its history head).
-func leafLock(ctx context.Context, tx pgx.Tx, what string, account ids.ID) error {
-	sum := sha256.Sum256(append([]byte(what+"\x00"), account[:]...))
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(binary.BigEndian.Uint64(sum[:8])))
-	return err
-}
-
-// accountTx runs fn for a bound session's account under its lock 3 (shared) and a live session
-// check, so nothing is written for a session or an account that has ended (wire §3).
-func (s *Service) accountTx(ctx context.Context, sess *auth.Session, fn func(tx pgx.Tx, now time.Time) error) error {
-	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		now := s.now()
-		if err := lockIdentities(ctx, tx, []ids.ID{sess.Account}); err != nil {
-			return err
-		}
-		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
-			return err
-		}
-		return fn(tx, now)
-	})
-}
-
-type historyRecord struct {
-	ID   B64 `json:"id"`
-	Blob B64 `json:"blob"`
-}
-
-// HandleHistoryPost is POST /v1/history/records: up to 100 sealed records. A record id already
-// stored or forgotten is skipped; new ones take the next positions. The account's other streams
-// get a history event when anything was stored.
-func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) error {
-	ctx := r.Context()
-	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
+func (s *Service) expireConversations(ctx context.Context) error {
+	rows, err := s.Pool.Query(ctx, `SELECT c.id FROM conversations c
+		WHERE NOT EXISTS (SELECT 1 FROM conversation_members m JOIN accounts a ON a.id = m.account_id WHERE m.conversation_id = c.id)
+		  AND NOT EXISTS (SELECT 1 FROM former_members f JOIN accounts a ON a.id = f.account_id WHERE f.conversation_id = c.id)
+		ORDER BY c.id LIMIT $1`, historyBatch)
 	if err != nil {
 		return err
 	}
-	var req struct {
-		Records []historyRecord `json:"records"`
-	}
-	if err := httpx.Body(w, r, historyBodyLimit, &req); err != nil {
+	gone, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
+	if err != nil {
 		return err
 	}
-	if len(req.Records) == 0 || len(req.Records) > historyBatch {
-		return httpx.ErrMalformed
-	}
-	var size int64
-	for _, rec := range req.Records {
-		if len(rec.ID) != historyIDLen || len(rec.Blob) < historyBlobMin || len(rec.Blob) > historyBlobMax || rec.Blob[0] != historyBlobVersion {
-			return httpx.ErrMalformed
-		}
-		size += int64(len(rec.Blob))
-	}
-	if err := ratelimit.HitAll(ctx, s.Pool, s.now(), sess.Account[:], limHistoryWrite); err != nil {
-		return err
-	}
-	accountCap, totalCap := s.historyCaps()
-	var head, floor int64
-	var stored int
-	err = s.accountTx(ctx, sess, func(tx pgx.Tx, now time.Time) error {
-		head, floor, stored = 0, 0, 0
-		if err := leafLock(ctx, tx, "history", sess.Account); err != nil {
-			return err
-		}
-		var total int64
-		if err := tx.QueryRow(ctx, `SELECT coalesce(sum(bytes), 0) FROM history_logs`).Scan(&total); err != nil {
-			return err
-		}
-		if total+size > totalCap {
-			s.Log.Error("history space full", "total", total)
-			return errHistoryFull
-		}
-		var bytes int64
-		err := tx.QueryRow(ctx, `INSERT INTO history_logs (account_id) VALUES ($1)
-			ON CONFLICT (account_id) DO UPDATE SET account_id = excluded.account_id
-			RETURNING head, floor, bytes`, sess.Account).Scan(&head, &floor, &bytes)
-		if err != nil {
-			return err
-		}
-		for _, rec := range req.Records {
-			tag, err := tx.Exec(ctx, `INSERT INTO history_records (account_id, pos, record_id, blob)
-				SELECT $1, $2, $3, $4 WHERE NOT EXISTS (SELECT 1 FROM history_forgotten WHERE account_id = $1 AND record_id = $3)
-				ON CONFLICT (account_id, record_id) DO NOTHING`, sess.Account, head+1, []byte(rec.ID), []byte(rec.Blob))
-			if err != nil {
+	for _, conv := range gone {
+		err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			// Checked again under the conversation's lock: an account id is
+			// never reused, so nobody can join a conversation whose every
+			// member is gone, but the check costs nothing.
+			var alive bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM conversations WHERE id = $1 FOR UPDATE)
+				AND (EXISTS (SELECT 1 FROM conversation_members m JOIN accounts a ON a.id = m.account_id WHERE m.conversation_id = $1)
+				  OR EXISTS (SELECT 1 FROM former_members f JOIN accounts a ON a.id = f.account_id WHERE f.conversation_id = $1))`,
+				conv).Scan(&alive); err != nil || alive {
 				return err
 			}
-			if tag.RowsAffected() == 1 {
-				head++
-				bytes += int64(len(rec.Blob))
-				stored++
+			for _, q := range []string{
+				`DELETE FROM commits WHERE conversation_id = $1`,
+				`DELETE FROM request_messages WHERE conversation_id = $1`,
+				`DELETE FROM conversation_members WHERE conversation_id = $1`,
+				`DELETE FROM former_members WHERE conversation_id = $1`,
+				`DELETE FROM sent_bundles WHERE conversation_id = $1`,
+				`DELETE FROM unread_items WHERE conversation_id = $1`,
+				`DELETE FROM account_reads WHERE conversation_id = $1`,
+				`DELETE FROM device_reads WHERE conversation_id = $1`,
+				`DELETE FROM visible WHERE conversation_id = $1`,
+				`DELETE FROM push_rows WHERE conversation_id = $1`,
+				`DELETE FROM push_jobs WHERE conversation_id = $1`,
+				`DELETE FROM typing_marks WHERE conversation_id = $1`,
+				// Its attachment rows stay: section 8 removes their objects
+				// by their own 30-day life.
+				`DELETE FROM conversations WHERE id = $1`,
+			} {
+				if _, err := tx.Exec(ctx, q, conv); err != nil {
+					return err
+				}
 			}
-		}
-		// Over the account's cap: the oldest records go first, just enough of them; floor says
-		// where the log now starts.
-		if bytes > accountCap {
-			var cut, freed int64
-			err := tx.QueryRow(ctx, `WITH run AS (
-					SELECT pos, sum(octet_length(blob)) OVER (ORDER BY pos) AS total FROM history_records WHERE account_id = $1),
-				edge AS (SELECT min(pos) AS pos FROM run WHERE total >= $2),
-				gone AS (DELETE FROM history_records WHERE account_id = $1 AND pos <= (SELECT pos FROM edge)
-					RETURNING pos, octet_length(blob) AS n)
-				SELECT coalesce(max(pos), 0), coalesce(sum(n), 0) FROM gone`, sess.Account, bytes-accountCap).Scan(&cut, &freed)
-			if err != nil {
-				return err
-			}
-			bytes -= freed
-			floor = max(floor, cut)
-		}
-		if _, err := tx.Exec(ctx, `UPDATE history_logs SET head = $2, floor = $3, bytes = $4 WHERE account_id = $1`,
-			sess.Account, head, floor, bytes); err != nil {
-			return err
-		}
-		if stored == 0 {
-			return nil
-		}
-		return s.tellOthers(ctx, tx, sess, "history", map[string]any{"head": head})
-	})
-	if err != nil {
-		return err
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"head": head, "floor": floor, "stored": stored})
-	return nil
-}
-
-// tellOthers sends an ephemeral event to the account's other devices' open streams.
-func (s *Service) tellOthers(ctx context.Context, tx pgx.Tx, sess *auth.Session, name string, data map[string]any) error {
-	others, err := devicesOf(ctx, tx, sess.Account, sess.Device)
-	if err != nil {
-		return err
-	}
-	events := make([]ephemeral, 0, len(others))
-	for _, d := range others {
-		events = append(events, ephemeral{device: d, name: name, data: data})
-	}
-	return publish(ctx, tx, events)
-}
-
-// HandleHistoryGet is GET /v1/history/records?after=pos&limit=n: the account's records above
-// pos, ascending, with head and floor from the same snapshot.
-func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error {
-	ctx := r.Context()
-	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
-	if err != nil {
-		return err
-	}
-	after, ok := queryInt(r, "after", 0, 0, httpx.MaxSafeInt)
-	limit, ok2 := queryInt(r, "limit", historyPageDefault, 1, historyPageMax)
-	if !ok || !ok2 {
-		return httpx.ErrMalformed
-	}
-	if err := ratelimit.HitAll(ctx, s.Pool, s.now(), sess.Account[:], limHistoryRead); err != nil {
-		return err
-	}
-	type out struct {
-		Pos  int64 `json:"pos"`
-		ID   B64   `json:"id"`
-		Blob B64   `json:"blob"`
-	}
-	records := []out{}
-	var head, floor int64
-	err = db.Tx(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		records = records[:0]
-		err := tx.QueryRow(ctx, `SELECT head, floor FROM history_logs WHERE account_id = $1`, sess.Account).Scan(&head, &floor)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		rows, err := tx.Query(ctx, `SELECT pos, record_id, blob FROM history_records WHERE account_id = $1 AND pos > $2
-			ORDER BY pos LIMIT $3`, sess.Account, after, limit)
-		if err != nil {
-			return err
-		}
-		var o out
-		_, err = pgx.ForEachRow(rows, []any{&o.Pos, &o.ID, &o.Blob}, func() error {
-			records = append(records, o)
 			return nil
 		})
-		return err
-	})
-	if err != nil {
-		return err
+		if err != nil {
+			return err
+		}
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"records": records, "head": head, "floor": floor})
 	return nil
 }
 
-// HandleHistoryForget is POST /v1/history/forget {"ids": [...]}: the records go and their ids are
-// never stored again (an unsend, a deleted conversation).
-func (s *Service) HandleHistoryForget(w http.ResponseWriter, r *http.Request) error {
-	ctx := r.Context()
-	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
-	if err != nil {
-		return err
-	}
-	var req struct {
-		IDs []B64 `json:"ids"`
-	}
-	if err := httpx.Body(w, r, httpx.DefaultBodyLimit, &req); err != nil {
-		return err
-	}
-	if len(req.IDs) == 0 || len(req.IDs) > historyForgetBatch {
-		return httpx.ErrMalformed
-	}
-	list := make([][]byte, 0, len(req.IDs))
-	for _, id := range req.IDs {
-		if len(id) != historyIDLen {
-			return httpx.ErrMalformed
-		}
-		list = append(list, id)
-	}
-	if err := ratelimit.HitAll(ctx, s.Pool, s.now(), sess.Account[:], limHistoryWrite); err != nil {
-		return err
-	}
-	err = s.accountTx(ctx, sess, func(tx pgx.Tx, now time.Time) error {
-		if err := leafLock(ctx, tx, "history", sess.Account); err != nil {
+// expireIdentities walks every candidate in pages by id, so identities
+// that must stay (they signed a remaining commit) never hold later ones
+// back.
+func (s *Service) expireIdentities(ctx context.Context) error {
+	after := ids.Nil
+	for {
+		rows, err := s.Pool.Query(ctx, `SELECT i.account_id FROM account_identity i
+			WHERE i.account_id > $3 AND i.deleted_at IS NOT NULL AND i.deleted_at < $1
+			  AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = i.account_id)
+			  AND NOT EXISTS (SELECT 1 FROM reports r WHERE i.account_id = ANY (r.reported))
+			ORDER BY i.account_id LIMIT $2`, s.now().Add(-historyLife), historyBatch, after)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO history_forgotten (account_id, record_id) SELECT $1, unnest($2::bytea[])
-			ON CONFLICT DO NOTHING`, sess.Account, list); err != nil {
+		page, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
+		if err != nil {
 			return err
 		}
-		var freed int64
-		if err := tx.QueryRow(ctx, `WITH gone AS (DELETE FROM history_records WHERE account_id = $1 AND record_id = ANY($2)
-			RETURNING octet_length(blob) AS n) SELECT coalesce(sum(n), 0) FROM gone`, sess.Account, list).Scan(&freed); err != nil {
+		if len(page) == 0 {
+			return nil
+		}
+		after = page[len(page)-1]
+		if err := s.expirePage(ctx, page); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE history_logs SET bytes = bytes - $2 WHERE account_id = $1`, sess.Account, freed)
-		return err
-	})
-	if err != nil {
-		return err
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
-	noContent(w)
-	return nil
 }
 
-// HandleSettingsGet is GET /v1/account/settings. None stored answers revision 0 and null.
-func (s *Service) HandleSettingsGet(w http.ResponseWriter, r *http.Request) error {
-	ctx := r.Context()
-	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
-	if err != nil {
-		return err
-	}
-	if err := ratelimit.HitAll(ctx, s.Pool, s.now(), sess.Account[:], limSettingsGet); err != nil {
-		return err
-	}
-	var revision int64
-	var blob []byte
-	err = s.Pool.QueryRow(ctx, `SELECT revision, blob FROM account_settings WHERE account_id = $1`, sess.Account).Scan(&revision, &blob)
-	if errors.Is(err, pgx.ErrNoRows) {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"revision": 0, "blob": nil})
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"revision": revision, "blob": B64(blob)})
-	return nil
-}
-
-// HandleSettingsPut is PUT /v1/account/settings {"base", "blob"}: stored only when base is the
-// current revision (a repeat of the write that made it answers it again). The account's other
-// streams get a settings event.
-func (s *Service) HandleSettingsPut(w http.ResponseWriter, r *http.Request) error {
-	ctx := r.Context()
-	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
-	if err != nil {
-		return err
-	}
-	var req struct {
-		Base *int64 `json:"base"`
-		Blob *B64   `json:"blob"`
-	}
-	if err := httpx.Body(w, r, settingsBodyLimit, &req); err != nil {
-		return err
-	}
-	if req.Base == nil || req.Blob == nil {
-		return httpx.ErrMalformed
-	}
-	base, blob := *req.Base, []byte(*req.Blob)
-	if base < 0 || base > httpx.MaxSafeInt-1 || len(blob) < settingsBlobMin || len(blob) > settingsBlobMax || blob[0] != settingsBlobVersion {
-		return httpx.ErrMalformed
-	}
-	if err := ratelimit.HitAll(ctx, s.Pool, s.now(), sess.Account[:], limSettingsPut); err != nil {
-		return err
-	}
-	var revision int64
-	err = s.accountTx(ctx, sess, func(tx pgx.Tx, now time.Time) error {
-		if err := leafLock(ctx, tx, "settings", sess.Account); err != nil {
+func (s *Service) expirePage(ctx context.Context, candidates []ids.ID) error {
+	for _, account := range candidates {
+		signed, err := s.signedACommit(ctx, account)
+		if err != nil {
 			return err
 		}
-		var current int64
-		var stored []byte
-		err := tx.QueryRow(ctx, `SELECT revision, blob FROM account_settings WHERE account_id = $1`, sess.Account).Scan(&current, &stored)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
+		if signed {
+			continue
 		}
-		if base != current {
-			if base+1 == current && string(blob) == string(stored) {
-				revision = current
+		err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			// A report naming the account may be committing now: SHARE on
+			// reports waits for it and holds new ones back for this short
+			// transaction, so the check below sees every report. Taken
+			// before lock 3; a report never locks an identity row.
+			if _, err := tx.Exec(ctx, `LOCK TABLE reports IN SHARE MODE`); err != nil {
+				return err
+			}
+			var deleted, reported bool
+			err := tx.QueryRow(ctx, `SELECT deleted_at IS NOT NULL,
+					EXISTS (SELECT 1 FROM reports r WHERE $1 = ANY (r.reported))
+				FROM account_identity WHERE account_id = $1 FOR UPDATE`, account).Scan(&deleted, &reported)
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!deleted || reported)) {
 				return nil
 			}
-			return httpx.E(http.StatusConflict, "revision_conflict", "the settings changed").With("revision", current)
-		}
-		revision = current + 1
-		if _, err := tx.Exec(ctx, `INSERT INTO account_settings (account_id, revision, blob, updated_at) VALUES ($1, $2, $3, $4)
-			ON CONFLICT (account_id) DO UPDATE SET revision = excluded.revision, blob = excluded.blob, updated_at = excluded.updated_at`,
-			sess.Account, revision, blob, now); err != nil {
+			if err != nil {
+				return err
+			}
+			for _, q := range []string{
+				`DELETE FROM device_lists WHERE account_id = $1`,
+				`DELETE FROM retired_account_keys WHERE account_id = $1`,
+				`DELETE FROM prekeys WHERE account_id = $1`,
+				`DELETE FROM devices WHERE account_id = $1`,
+				`DELETE FROM account_identity WHERE account_id = $1`,
+			} {
+				if _, err := tx.Exec(ctx, q, account); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
 			return err
 		}
-		return s.tellOthers(ctx, tx, sess, "settings", map[string]any{"revision": revision})
-	})
-	if err != nil {
-		return err
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"revision": revision})
 	return nil
+}
+
+// signedACommit reports whether a remaining commit names account as its
+// actor. Only the conversations it is or was a member of can hold one.
+func (s *Service) signedACommit(ctx context.Context, account ids.ID) (bool, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT k.commit FROM commits k
+		WHERE k.conversation_id IN (SELECT conversation_id FROM conversation_members WHERE account_id = $1
+			UNION SELECT conversation_id FROM former_members WHERE account_id = $1)`, account)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return false, err
+		}
+		k, err := protocol.ParseCommit(raw)
+		if err != nil {
+			return true, nil // unreadable: keep the history, never guess
+		}
+		if k.ActorAccount == account {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }

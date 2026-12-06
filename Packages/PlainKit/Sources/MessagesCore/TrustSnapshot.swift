@@ -254,8 +254,9 @@ public enum NSEOutcome: Equatable, Sendable {
     /// Any failure of a message push: the passive generic "New message" with no sound.
     case generic
     /// A filtered unsend push: remove the conversation's rows that show the unsent message, and
-    /// rebuild the row from `previous` only when it is given here.
-    case unsend(conversation: ID16, target: ID16, rebuild: Body.UnsendPrevious?)
+    /// rebuild the row from `previous` only when it is given here. `targetSeq` is the sender's
+    /// signed word for the message's place, never the push's plain `s`, which the server chose.
+    case unsend(conversation: ID16, target: ID16, targetSeq: UInt64, rebuild: Body.UnsendPrevious?)
     /// A clear or unsend push that fails a step changes nothing.
     case nothing
 }
@@ -316,12 +317,12 @@ public enum NSEOpening {
               EnvelopeMatrix.allows(kind: body.kind, envelopeClass: h.envelopeClass, notify: h.notify)
         else { return failure }
         switch (kind, body) {
-        case (.unsend, .unsend(let target, _, let previous)):
+        case (.unsend, .unsend(let target, let targetSeq, let previous)):
             guard h.envelopeClass == .control, h.notify == .retract else { return .nothing }
             // 9. Rebuild only from the unsender's own previous message (a sender can vouch only
             // for its own words), and only when it is above the push's `rs`.
             let rebuild = previous.flatMap { $0.sender == h.senderAccount && $0.seq > rs ? $0 : nil }
-            return .unsend(conversation: h.conversationID, target: target, rebuild: rebuild)
+            return .unsend(conversation: h.conversationID, target: target, targetSeq: targetSeq, rebuild: rebuild)
         case (.messages, .text), (.messages, .card), (.messages, .media), (.messages, .reaction),
              (.mentions, .text), (.mentions, .card), (.mentions, .media), (.mentions, .reaction):
             guard h.envelopeClass == .message else { return .generic }

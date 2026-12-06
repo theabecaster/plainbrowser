@@ -262,6 +262,8 @@ import Testing
         #expect(rebuilt.body == "Ana: before" && !rebuilt.sound && rebuilt.passive && rebuilt.shownSeq == 41)
         #expect(await w.decide(w.push(try unsend(previousBy: w.ben, seq: 41), k: "x", conversation: w.dm, rs: 40)) == .unsend(thread: ref, seq: 42, rebuild: nil))
         #expect(await w.decide(w.push(try unsend(previousBy: w.ana, seq: 40), k: "x", conversation: w.dm, rs: 40)) == .unsend(thread: ref, seq: 42, rebuild: nil))
+        // The rows go by the signed target's place, never the push's plain `s` (round 2 minor).
+        #expect(await w.decide(w.push(try unsend(previousBy: w.ben, seq: 41), k: "x", conversation: w.dm, s: 7, rs: 40)) == .unsend(thread: ref, seq: 42, rebuild: nil))
         // A forged unsend changes nothing.
         let body = #"{"t":"unsend","target":""# + ID16.random().uuidString + #"","target_seq":42}"#
         let forged = try w.seal(body, from: w.ana, in: w.dm, notify: .retract, class: .control, key: DeviceKey())

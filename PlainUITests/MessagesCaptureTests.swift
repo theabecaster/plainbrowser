@@ -304,8 +304,9 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// A friend's key change: the list's mark, the DM's row and waiting composer, Accept and the
-    /// settled line with what waited, the same change in a group, and an earlier one accepted.
+    /// A friend's key change: a verified friend's (the list's mark, the DM's card and waiting
+    /// composer, Accept and the settled line with what waited, the same change in a group), and
+    /// an unverified friend's, taken by itself with the quiet notice.
     func testCapture8KeyChange() throws {
         let app = launch(scenario: "keychange", open: "list")
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
@@ -349,7 +350,11 @@ final class MessagesCaptureTests: XCTestCase {
         back()
         shot("keychange-list-accepted")
         open("Dad")
-        shot("keychange-earlier")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.keyChange.quiet"].firstMatch.waitForExistence(timeout: 5), "the quiet notice")
+        XCTAssertTrue(app.buttons["chat.keyChange.quietCheck"].firstMatch.exists, "with Check Code")
+        XCTAssertFalse(app.buttons["chat.keyChange.accept"].firstMatch.exists, "and nothing to accept")
+        XCTAssertEqual(app.textViews["chat.composer.field"].firstMatch.label, "Message", "nothing waits")
+        shot("keychange-quiet")
         back()
         app.terminate()
 

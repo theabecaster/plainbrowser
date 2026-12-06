@@ -228,10 +228,14 @@ nonisolated public struct ChatKeyChange: Hashable, Sendable {
     /// The same key with another set of devices ("Ana's devices changed."): only Accept settles
     /// it, a code can't.
     public var isDevicesOnly: Bool
+    /// Taken by itself (a friend nobody on the account verified): the quiet notice, "Leo's key
+    /// changed." with Check Code. Nothing waits, so there is no Accept.
+    public var isQuiet: Bool
 
-    public init(isPending: Bool, isDevicesOnly: Bool = false) {
+    public init(isPending: Bool, isDevicesOnly: Bool = false, isQuiet: Bool = false) {
         self.isPending = isPending
         self.isDevicesOnly = isDevicesOnly
+        self.isQuiet = isQuiet
     }
 }
 

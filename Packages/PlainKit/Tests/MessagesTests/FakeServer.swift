@@ -143,6 +143,51 @@ actor FakeServer: MessagesTransport {
     var behind: [ID16: [String: Any]] = [:]
     private var remembered: [String: [String: Any]] = [:]
 
+    /// Every list each account published, by name, for `GET .../devices/history` (api §4).
+    private var listLog: [String: [[String: Any]]] = [:]
+
+    /// A hostile server: the account's list history comes back in reverse order.
+    func reverseListHistory(_ name: String) { reversedHistory.insert(name) }
+    private var reversedHistory: Set<String> = []
+
+    private func logList(_ name: String, _ list: [String: Any]?) {
+        guard let list else { return }
+        listLog[name, default: []].append(list)
+    }
+
+    /// A hostile server: the next `times` bundles to `conversation` are answered 409
+    /// `membership_stale` with these commits above the bundle's version (review N14).
+    private var staleAnswers: [ID16: (times: Int, version: UInt64, commits: [[String: Any]])] = [:]
+
+    func answerStale(_ conversation: ID16, version: UInt64, commits: [(seq: UInt64, commit: SignedCommit)], times: Int) {
+        staleAnswers[conversation] = (times, version, commits.map {
+            ["seq": $0.seq, "commit": Base64URL.encode($0.commit.c), "sig": Base64URL.encode($0.commit.sig)]
+        })
+    }
+
+    /// Commits the server shows for a conversation beyond its first, with their `seq`, from
+    /// `GET .../commits` (a gap, rule 4). A hostile server may show ones it never queued.
+    private var extraCommits: [ID16: [(seq: UInt64, version: UInt64, commit: [String: Any])]] = [:]
+
+    /// A gap (review N14): `missing` are shown only by `GET .../commits`, each at the next
+    /// `seq`; then `row` is queued to `account` at the `seq` after them.
+    func injectGap(_ conversation: ID16, missing: [SignedCommit], row: SignedCommit, to account: String) {
+        guard var c = conversations[conversation] else { return }
+        for m in missing {
+            c.seq += 1
+            extraCommits[conversation, default: []].append((c.seq, m.commit.newVersion, [
+                "seq": c.seq, "commit": Base64URL.encode(m.c), "sig": Base64URL.encode(m.sig),
+            ]))
+        }
+        conversations[conversation] = c
+        injectCommit(conversation, commit: row, to: account)
+        if let last = conversations[conversation] {
+            extraCommits[conversation, default: []].append((last.seq, row.commit.newVersion, [
+                "seq": last.seq, "commit": Base64URL.encode(row.c), "sig": Base64URL.encode(row.sig),
+            ]))
+        }
+    }
+
     /// Keeps the list an account published last, for `restoreList`.
     func rememberList(of name: String) { remembered[name] = accounts[name]?.list }
 
@@ -344,6 +389,7 @@ actor FakeServer: MessagesTransport {
             guard let device = (body["device_id"] as? String).flatMap(ID16.init(uuidString:)) else { return error(400, "malformed") }
             me.list = body["list"] as? [String: Any]
             noteList(me.list, of: session.name)
+            logList(session.name, me.list)
             me.devices[device] = body["prekeys"] as? [[String: Any]] ?? []
             accounts[session.name] = me
             sessions[auth] = (session.name, device)
@@ -356,6 +402,7 @@ actor FakeServer: MessagesTransport {
             let before = Self.listDevices(me.list)
             me.list = body["list"] as? [String: Any]
             noteList(me.list, of: session.name)
+            logList(session.name, me.list)
             let removed = before.subtracting(Self.listDevices(me.list))
             if path.hasSuffix("replace") { me.devices = [:] }
             for d in removed { me.devices[d] = nil }
@@ -379,6 +426,7 @@ actor FakeServer: MessagesTransport {
             let before = Self.listDevices(me.list)
             me.list = body["list"] as? [String: Any]
             noteList(me.list, of: session.name)
+            logList(session.name, me.list)
             let removed = before.subtracting(Self.listDevices(me.list))
             for d in removed { me.devices[d] = nil }
             accounts[session.name] = me
@@ -504,13 +552,14 @@ actor FakeServer: MessagesTransport {
             ])
         case ("GET", "accounts") where parts.count == 5 && parts[3] == "devices" && parts[4] == "history":
             // A deleted account's lists go with it here: the fake removes its keys at once, as the
-            // server does 90 days after the deletion (review N8).
+            // server does 90 days after the deletion (review N8). A server may also serve them out
+            // of order (`reversedHistory`, the trust policy's hostile-chain tests).
             guard let id = ID16(uuidString: parts[2]), let name = byID[id] else { return error(404, "not_found") }
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let after = UInt64(query.first { $0.name == "after" }?.value ?? "0") ?? 0
             let limit = min(100, Int(query.first { $0.name == "limit" }?.value ?? "100") ?? 100)
-            let page = (lists[name] ?? []).filter { Self.listVersion($0) > after }.prefix(limit)
-            return (200, ["lists": Array(page)])
+            let page = Array((lists[name] ?? []).filter { Self.listVersion($0) > after }.prefix(limit))
+            return (200, ["lists": reversedHistory.contains(name) ? Array(page.reversed()) : page])
         case ("GET", "handles") where parts.count == 3:
             guard let a = accounts.values.first(where: { $0.handle == parts[2] }) else { return error(404, "not_found") }
             return (200, ["account_id": a.id.uuidString, "handle": parts[2]])
@@ -541,6 +590,10 @@ actor FakeServer: MessagesTransport {
             guard let device = session.device, let data = request.httpBody, let bundle = try? Wire.decode(Wire.BundleRequest.self, from: data),
                   var conversation = conversations[bundle.conversationID]
             else { return error(400, "malformed") }
+            if let stale = staleAnswers[bundle.conversationID], stale.times > 0 {
+                staleAnswers[bundle.conversationID]?.times -= 1
+                return (409, ["error": "membership_stale", "message": "", "membership_version": stale.version, "commits": stale.commits])
+            }
             for (account, list) in behind where conversation.members.contains(account) && !bundle.excluded.contains(account)
                 && bundle.envelopes.contains(where: { $0.envelopeClass == .message }) {
                 guard let name = byID[account], let a = accounts[name] else { continue }
@@ -595,7 +648,14 @@ actor FakeServer: MessagesTransport {
                 return (200, ["seq": 1, "membership_version": 1, "bundle_seq": NSNull(), "duplicate": false])
             }
             guard let conversation = conversations[id] else { return error(404, "not_found") }
-            if method == "GET", tail == "commits" { return (200, ["membership_version": 1, "commits": [conversation.commit]]) }
+            if method == "GET", tail == "commits" {
+                let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                let after = UInt64(query.first { $0.name == "after" }?.value ?? "0") ?? 0
+                let through = UInt64(query.first { $0.name == "through" }?.value ?? "") ?? .max
+                let extra = (extraCommits[id] ?? []).filter { $0.version > after && $0.version <= through }.map(\.commit)
+                let all = (after == 0 ? [conversation.commit] : []) + extra
+                return (200, ["membership_version": (extraCommits[id]?.last?.version ?? 1), "commits": all])
+            }
             if method == "GET", tail.isEmpty {
                 return (200, [
                     "id": id.uuidString, "kind": "dm", "membership_version": 1, "last_seq": conversation.seq, "muted_until": NSNull(),

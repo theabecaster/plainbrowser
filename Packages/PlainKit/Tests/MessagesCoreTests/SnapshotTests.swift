@@ -164,14 +164,14 @@ import Testing
             #","previous":{"seq":"# + String(seq) + #","sender":""# + sender.uuidString + #"","text":"before"}"#
         }
         let t = ID16(uuidString: target)!
-        guard case .unsend(let conversation, let named, let rebuilt) = try unsend(previous: previous(sender: w.ana.id, seq: 43)) else {
+        guard case .unsend(let conversation, let named, 44, let rebuilt) = try unsend(previous: previous(sender: w.ana.id, seq: 43)) else {
             Issue.record("no unsend"); return
         }
         #expect(conversation == w.conversation && named == t && rebuilt?.text == "before")
         // Another sender's words, a previous at or below the read position, or none: removed, not rebuilt.
-        #expect(try unsend(previous: previous(sender: w.cat.id, seq: 43)) == .unsend(conversation: w.conversation, target: t, rebuild: nil))
-        #expect(try unsend(previous: previous(sender: w.ana.id, seq: 41)) == .unsend(conversation: w.conversation, target: t, rebuild: nil))
-        #expect(try unsend(previous: "") == .unsend(conversation: w.conversation, target: t, rebuild: nil))
+        #expect(try unsend(previous: previous(sender: w.cat.id, seq: 43)) == .unsend(conversation: w.conversation, target: t, targetSeq: 44, rebuild: nil))
+        #expect(try unsend(previous: previous(sender: w.ana.id, seq: 41)) == .unsend(conversation: w.conversation, target: t, targetSeq: 44, rebuild: nil))
+        #expect(try unsend(previous: "") == .unsend(conversation: w.conversation, target: t, targetSeq: 44, rebuild: nil))
         // An unsend push that fails a step changes nothing; a message push that carries an unsend is generic.
         let sealed = try w.seal(#"{"t":"unsend","target":""# + target + #"","target_seq":44}"#, from: w.ana, at: now, class: .control, notify: .retract)
         #expect(NSEOpening.open(sealed, kind: .unsend, ref: "x", rs: 41, prekey: w.prekey, snapshot: snapshot, pushSecret: pushSecret, nowMs: now) == .nothing)

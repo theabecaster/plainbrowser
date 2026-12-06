@@ -24,6 +24,7 @@ extension MessagesEngine {
             let run = streamRun
             streamTask = Task { [weak self] in
                 await self?.resumeParked()
+                await self?.applyKeyPolicyToHeld()
                 await self?.resumeHeld(from: nil)
                 await self?.maintainPrekeys()
                 await self?.flushReports()
@@ -421,8 +422,11 @@ extension MessagesEngine {
         }
         if case .gap(let after, let through) = outcome {
             let missing = try await fetchCommits(chain.conversationID, after: after, through: through)
-            await loadPins(missing.map(\.commit.commit.actorAccount))
-            if chain.fillGap(missing, before: seq, actorKey: { [trust] a, d in trust[a]?.historicalDeviceKey(d) }) {
+            // Commits fetched outside the queue: their actors by the current lists only (N14).
+            // One whose actor waits on an identity change waits with it, and so does this row.
+            let version = chain.receiveState.version
+            guard await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else { return nil }
+            if chain.fillGap(missing, before: seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
                 outcome = chain.applyCommitRow(commit, seq: seq, actorKey: actorKey, admitted: admitted)
             } else {
                 outcome = .invalid
@@ -576,7 +580,7 @@ extension MessagesEngine {
         // A DM holds only its create commits; the row is the one that counts.
         if commit.commit.kind == .dm { chainToBuild = fetched.filter { $0.commit.commitHash == commit.commitHash } }
         guard let chain = MembershipChain(
-            bootstrap: chainToBuild, row: commit, rowSeq: row.seq, actorKey: { [trust] a, d in trust[a]?.historicalDeviceKey(d) }
+            bootstrap: chainToBuild, row: commit, rowSeq: row.seq, actorKey: { [trust] a, d in trust[a]?.bootstrapDeviceKey(d) }
         ) else {
             // Everything it needed answered: the chain itself does not verify.
             Self.log.error("conversation chain did not verify; row dropped")
@@ -716,8 +720,14 @@ extension MessagesEngine {
         }
         if outcome == .needCommits, var c = chain {
             let missing = try await fetchCommits(conversation, after: c.receiveState.version, through: plaintext.header.membershipVersion)
-            await loadPins(missing.map(\.commit.commit.actorAccount))
-            if c.fillGap(missing, before: row.seq, actorKey: { [trust] a, d in trust[a]?.historicalDeviceKey(d) }) {
+            // Their actors by the current lists only (N14). An actor that waits on an identity
+            // change keeps the envelope waiting with it, re-checked after the Accept.
+            let version = c.receiveState.version
+            guard await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else {
+                try await holdEnvelope(row, plaintext, reason: 2)
+                return nil
+            }
+            if c.fillGap(missing, before: row.seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
                 chain = c
                 chains[conversation] = c
                 outcome = check()
@@ -869,6 +879,8 @@ extension MessagesEngine {
         if let account {
             await recheckHeld(.sender(account))
             for conversation in moved { await recheckHeld(.conversation(conversation)) }
+            // Envelopes that waited on commits whose actor was this account (N14).
+            await recheckHeld(.behindCommits)
         } else {
             await recheckHeld(.all)
         }
@@ -887,10 +899,23 @@ extension MessagesEngine {
             let change: Data
         }
         // A commit that waited past the limit will not be applied: its conversation can't be
-        // verified (and says so) rather than waiting without end.
+        // verified (and says so) rather than waiting without end. One whose conversation waits
+        // on a person's identity change waits for that choice, however long it takes (review
+        // N12); the Accept starts its clock again.
         let oldest = nowMs - min(nowMs, UInt64(FixedChoices.messagesHeldCommitMaxAge * 1000))
         let stale = (try? await store.write { db -> [String] in
-            let stale = try String.fetchAll(db, sql: "SELECT DISTINCT conversation_server_id FROM held_commit WHERE received_at < ?", arguments: [Int64(oldest)])
+            let stale = try String.fetchAll(
+                db,
+                sql: """
+                    SELECT DISTINCT h.conversation_server_id FROM held_commit h WHERE h.received_at < ? AND NOT EXISTS (
+                      SELECT 1 FROM held_commit w JOIN contact p ON p.account_id = w.actor_account
+                      WHERE w.conversation_server_id = h.conversation_server_id AND p.key_state = 2)
+                    AND NOT EXISTS (
+                      SELECT 1 FROM conversation c JOIN member m ON m.conversation_id = c.id JOIN contact p ON p.id = m.contact_id
+                      WHERE c.server_id = h.conversation_server_id AND m.left_version IS NULL AND p.key_state = 2)
+                    """,
+                arguments: [Int64(oldest)]
+            )
             for conversation in stale {
                 try Self.dropHeld(conversation, in: db)
                 try db.execute(
@@ -962,6 +987,8 @@ extension MessagesEngine {
     enum HeldScope: Sendable {
         case sender(ID16)
         case conversation(ID16)
+        /// Envelopes that wait behind commits (reason 2).
+        case behindCommits
         case all
     }
 
@@ -976,6 +1003,7 @@ extension MessagesEngine {
         let (filter, arguments): (String, [String]) = switch scope {
         case .sender(let account): ("sender_account = ?", [account.uuidString])
         case .conversation(let conversation): ("conversation_server_id = ?", [conversation.uuidString])
+        case .behindCommits: ("reason = 2", [])
         case .all: ("1", [])
         }
         let rows = (try? await store.read { db in
@@ -1017,9 +1045,12 @@ extension MessagesEngine {
             var outcome = check(chain)
             if outcome == .needCommits, var c = Optional(chain),
                let missing = try? await fetchCommits(conversation, after: c.receiveState.version, through: h.membershipVersion) {
-                // Its commits expired from the queue (rule 4): fetched and checked, then it is.
-                await loadPins(missing.map(\.commit.commit.actorAccount))
-                if c.fillGap(missing, before: held.seq, actorKey: { [trust] a, d in trust[a]?.historicalDeviceKey(d) }) {
+                // Its commits expired from the queue (rule 4): fetched and checked, their actors
+                // by the current lists only (N14), then it is. Behind a pending identity change
+                // it stays.
+                let version = c.receiveState.version
+                guard await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else { continue }
+                if c.fillGap(missing, before: held.seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
                     chains[conversation] = c
                     let moved = c, account = own.account
                     _ = try? await store.write { db in try self.saveChain(moved, in: db, nowMs: now, own: account) }

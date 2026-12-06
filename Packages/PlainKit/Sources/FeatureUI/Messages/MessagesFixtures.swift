@@ -524,12 +524,13 @@ extension MessagesFixtureModel {
         let leo = ChatPerson(id: Self.id(2), name: "Leo Park", handle: "leo")
         let dad = ChatPerson(id: Self.id(4), name: "Dad", handle: "ramon")
         let morning = Calendar.current.date(bySettingHour: 9, minute: 2, second: 0, of: now) ?? now
-        func keyRow(_ id: Int, _ person: ChatPerson, _ date: Date, pending: Bool) -> ChatMessage {
+        func keyRow(_ id: Int, _ person: ChatPerson, _ date: Date, pending: Bool, quiet: Bool = false) -> ChatMessage {
             var row = ChatMessage(id: Self.id(id), kind: .keyChange, sender: person, isOwn: false, text: "", date: date)
-            row.keyChange = ChatKeyChange(isPending: pending)
+            row.keyChange = ChatKeyChange(isPending: pending, isQuiet: quiet)
             return row
         }
-        // Leo's DM: the change, then the user's message that waits for Accept.
+        // Leo's DM (a friend the user verified): the change, then the user's message that waits
+        // for Accept.
         history[Conversation.leo, default: []].append(keyRow(9101, leo, morning, pending: true))
         var waiting = ChatMessage(
             id: Self.id(9102), sender: me, isOwn: true, text: "Did you get home ok", date: morning.addingTimeInterval(240),
@@ -555,9 +556,10 @@ extension MessagesFixtureModel {
             held[leo.id]?[Conversation.runClub] = late
         }
         update(Conversation.runClub) { $0.keyChanged = [leo] }
-        // Dad's change was accepted on another of the user's devices: the settled line.
+        // Dad, whom nobody verified, got a new phone: his key was taken by itself, and the chat
+        // says so quietly ("hold only verified friends").
         if var chat = history[Conversation.dad], chat.count >= 2 {
-            chat.insert(keyRow(9105, dad, chat[1].date.addingTimeInterval(-600), pending: false), at: 1)
+            chat.insert(keyRow(9105, dad, chat[1].date.addingTimeInterval(-600), pending: false, quiet: true), at: 1)
             history[Conversation.dad] = chat
         }
         refreshSummary(Conversation.leo)

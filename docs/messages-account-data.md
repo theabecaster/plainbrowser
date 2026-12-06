@@ -64,7 +64,7 @@ blob (ChaChaPoly, random nonce, aad with its own label), padded to a multiple of
 | `pins` | ordered conversation ids, at most 9 | per op: pin moves to the front, unpin removes |
 | `unread_marks` | conversation ids | per op: add or remove |
 | `cleared` | conversation id → `through_seq` | the larger `through_seq` wins |
-| `trust` | account id → `{"key": fingerprint of the accepted account key, "verified": bool}` | last writer per account |
+| `trust` | account id → `{"key": fingerprint of the accepted account key, "verified": bool, "auto": bool}` | last writer per account, except that a key taken by itself (`auto`, "hold only verified friends", protocol §6) never replaces an entry someone verified |
 
 **Writes are operations, not snapshots.** A device keeps its pending operations (pin, unpin, mark,
 unmark, clear, read receipts, trust) until the server takes a write. To write, it reads the record,

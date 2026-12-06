@@ -141,6 +141,9 @@ extension MessagesEngine {
                         Task { await self.syncSettings() }
                     case .history:
                         Task { await self.readHistory() }
+                    case .profile:
+                        // Renamed on another phone: this one shows and sends the new name (N9).
+                        Task { await self.syncProfile(force: true) }
                     case .rollover: return .rollover
                     case .resync: return .resync
                     case .replaced: return .replaced
@@ -187,12 +190,14 @@ extension MessagesEngine {
         return true
     }
 
-    /// Rows up to `expiredThrough` are gone (api §6 rule 3): the cursor moves past them.
+    /// Rows up to `expiredThrough` are gone (api §6 rule 3): the cursor moves past them. Blocks
+    /// and unblocks made on another phone may have been among them: the list is read again.
     private func skipExpired(through: UInt64) async {
         guard let store else { return }
         _ = try? await store.write { db in
             try db.execute(sql: "UPDATE account SET queue_committed = max(queue_committed, ?) WHERE id = 1", arguments: [Int64(through)])
         }
+        if let token { Task { await self.syncBlocks(token: token) } }
     }
 
     private func noteRetired(_ retired: [Wire.RetiredPrekey]) async {
@@ -223,6 +228,8 @@ extension MessagesEngine {
 
     private func processNow(_ rows: [Wire.QueueRow]) async -> Bool {
         guard let store, !rows.isEmpty else { return true }
+        // The session these rows are read under: a late error never ends a newer one.
+        let used = token ?? ""
         var cursor = await committedQueue()
         var touched = Set<ID16>()
         var ok = true
@@ -232,7 +239,7 @@ extension MessagesEngine {
             do {
                 if let conversation = try await handle(row) { touched.insert(conversation) }
             } catch {
-                handleSessionError(error)
+                handleSessionError(error, token: used)
                 Self.log.error("queue row \(row.q) (\(row.kind, privacy: .public)) waits: \(String(describing: error), privacy: .public)")
                 ok = false
                 break

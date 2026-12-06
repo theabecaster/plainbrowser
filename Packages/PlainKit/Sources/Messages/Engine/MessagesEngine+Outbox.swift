@@ -326,8 +326,21 @@ extension MessagesEngine {
                 }
                 // An own edit the server took has its place: a snapshot from another device that
                 // is older than it can no longer set the words back (the echo only confirms it).
+                // An edit from another phone of the account that came in meanwhile with a lower
+                // place set its words: this one is newer, and its words come back (sync minors).
                 if let message, item.kind == .edit, seq > 0 {
-                    try db.execute(sql: "UPDATE message SET last_effect_seq = max(last_effect_seq, ?) WHERE id = ?", arguments: [Int64(seq), message])
+                    let effect = try db.int("SELECT last_effect_seq FROM message WHERE id = ?", [message]) ?? 0
+                    if item.content.audience != .account, Int64(seq) > effect, try !Self.laterOwnEdit(message: message, after: item.createdAt, in: db),
+                       case .editText(_, let text)? = try? Body.parse(item.content.body) {
+                        try db.execute(sql: "UPDATE message SET body = ?, last_effect_seq = ? WHERE id = ?", arguments: [text, Int64(seq), message])
+                    } else {
+                        try db.execute(sql: "UPDATE message SET last_effect_seq = max(last_effect_seq, ?) WHERE id = ?", arguments: [Int64(seq), message])
+                    }
+                }
+                // An own reaction the server took has its place: one from another phone of the
+                // account below it no longer replaces it (sync minors).
+                if item.kind == .reaction, seq > 0 {
+                    try db.execute(sql: "UPDATE reaction SET seq = max(seq, ?) WHERE client_id = ?", arguments: [Int64(seq), item.clientID.bytes])
                 }
                 if let message, item.kind == .message, seq > 0 {
                     try db.execute(

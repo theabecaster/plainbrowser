@@ -147,4 +147,9 @@ extension FixedChoices {
     /// snapshots: a restore goes back at most 34 days (`restore_too_old`), so these cover every
     /// record the restore can have lost. Older ones are in the restored log already.
     public static let messagesHistoryReseedWindow: TimeInterval = 35 * 86_400
+    /// The account's profile is read again at every connect (an activation, a reconnect), at
+    /// most this often: a rename on another phone also arrives as a stream event, so this only
+    /// covers an event the phone missed while away, and it keeps quick app switching far inside
+    /// the server's 120 reads an hour (review N9).
+    public static let messagesProfileRecheck: TimeInterval = 30
 }

@@ -47,6 +47,12 @@ actor FakeServer: MessagesTransport {
     private var accountReads: [String: [ID16: UInt64]] = [:]
     /// Queue rows a device lost to the 30-day expiry (api §6 `expired_through`).
     private var expired: [ID16: UInt64] = [:]
+    /// Each account's blocks (api §8), by account name, and how many restores the server had.
+    private(set) var blocks: [String: Set<ID16>] = [:]
+    private(set) var restores: UInt64 = 0
+    /// A server before the `profile` event (api §4A): a profile write tells no other device.
+    private(set) var profileEvents = true
+    func sendProfileEvents(_ on: Bool) { profileEvents = on }
 
     /// Serves the account's previous settings blob again under a newer revision (a rollback).
     func rollBackSettings(_ name: String) {
@@ -244,7 +250,9 @@ actor FakeServer: MessagesTransport {
     /// A point-in-time restore of the database (operations 7.4) as an account sees it: its history
     /// log goes back to its first `keep` records (the rest were written after the restore point),
     /// and every session and queue row is gone, so each phone signs in again as a new device.
-    func restore(_ name: String, keepHistory keep: Int) {
+    func restore(_ name: String, keepHistory keep: Int, keepBlocks: Set<ID16>? = nil) {
+        restores += 1
+        if let keepBlocks { blocks[name] = keepBlocks }
         let kept = Array((history[name] ?? []).prefix(keep))
         history[name] = kept
         historyHeads[name] = kept.last?.pos ?? 0
@@ -518,6 +526,7 @@ actor FakeServer: MessagesTransport {
                 return (409, ["error": "revision_conflict", "message": "", "revision": current])
             }
             profiles[session.name] = (current + 1, blob)
+            if profileEvents { publish("profile", ["revision": current + 1], to: otherDevices(of: session.name, except: session.device)) }
             return (200, ["revision": current + 1])
         case ("POST", "devices") where path == "/v1/devices/me/prekeys":
             // Protocol §7 rule 2: an identical prekey is a no-op; another one over a held window
@@ -563,7 +572,20 @@ actor FakeServer: MessagesTransport {
         case ("GET", "handles") where parts.count == 3:
             guard let a = accounts.values.first(where: { $0.handle == parts[2] }) else { return error(404, "not_found") }
             return (200, ["account_id": a.id.uuidString, "handle": parts[2]])
-        case ("GET", "blocks"): return (200, ["accounts": []])
+        case ("GET", "blocks"):
+            guard session.device != nil else { return error(403, "device_required") }
+            return (200, ["accounts": (blocks[session.name] ?? []).map(\.uuidString).sorted(), "restores": restores])
+        case ("PUT", "blocks") where parts.count == 3, ("DELETE", "blocks") where parts.count == 3:
+            guard let other = ID16(uuidString: parts[2]), byID[other] != nil else { return error(404, "not_found") }
+            let blocked = method == "PUT"
+            let changed = blocked ? blocks[session.name, default: []].insert(other).inserted : blocks[session.name]?.remove(other) != nil
+            // Mirrored to the account's other devices as a `block` row (api §8).
+            if changed {
+                for d in otherDevices(of: session.name, except: session.device).sorted() {
+                    enqueue(["kind": "block", "at": nowMs(), "account_id": other.uuidString, "blocked": blocked], to: d)
+                }
+            }
+            return (204, nil)
         case ("POST", "reports"): return (202, ["report_id": (body["report_id"] as? String) ?? "", "status": "received"])
         case ("GET", "unread"):
             // Unscripted, the fake keeps no counts: it says nothing rather than "nothing unread".

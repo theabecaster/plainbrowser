@@ -138,7 +138,7 @@ extension MessagesEngine {
                 do {
                     let _: HistoryWire.Uploaded = try await api.call("POST", "/v1/history/records", token: token, body: HistoryWire.Upload(records: upload))
                 } catch {
-                    handleSessionError(error)
+                    handleSessionError(error, token: token)
                     if error.code == "history_full" { Self.log.error("history log full on the server") }
                     return
                 }
@@ -160,7 +160,7 @@ extension MessagesEngine {
             do {
                 try await api.run("POST", "/v1/history/forget", token: token, body: HistoryWire.Forget(ids: ids.map { Wire.B64($0) }))
             } catch {
-                handleSessionError(error)
+                handleSessionError(error, token: token)
                 return
             }
             _ = try? await store.write { db in
@@ -396,17 +396,17 @@ extension MessagesEngine {
 
     /// Restored messages count as unread past the account's read position, the same rule and the
     /// same count as on the account's other devices (docs/messages-account-data.md §4.4). The
-    /// position is read first, so a new phone never shows old history as unread, even briefly.
+    /// position is read first, so a new phone never shows old history as unread, even briefly:
+    /// the conversations wait in `history.recount` until a read of the positions answers (now,
+    /// or at the next connect), and only then are counted. A failed read never counts them
+    /// against a position this phone does not have yet.
     private func recountRestored(_ touched: Set<ID16>) async {
         guard let store, !touched.isEmpty else { return }
-        await refreshUnread()
-        let ids = touched.map(\.uuidString)
         _ = try? await store.write { db in
-            for id in ids {
-                if let row = try db.int("SELECT id FROM conversation WHERE server_id = ?", [id]) { try Self.recountUnread(row, in: db) }
-            }
+            let ids = Set(try Self.restoredToRecount(db).map(\.uuidString)).union(touched.map(\.uuidString)).sorted()
+            try db.setEngineValue("history.recount", try JSONEncoder().encode(ids))
         }
-        await publishAll()
+        await refreshUnread()
     }
 
     /// Parked effects whose target can no longer come (storage S13.3).

@@ -151,6 +151,10 @@ actor MessagesEngine: MessagesBackend {
     var profilePhoto: Data?
     var profilePhotoLoaded = false
     var profileSyncing = false
+    /// A read asked for while one was running: it runs again after (a `profile` event).
+    var profileAgain = false
+    /// When the profile was last read from the server.
+    var profileReadAt: UInt64?
     /// Counts the person's saves, so a write or read that was out during one never settles it.
     var profileEdits = 0
 
@@ -189,6 +193,8 @@ actor MessagesEngine: MessagesBackend {
     /// The ids of sign-outs the server has not confirmed (their tokens are Keychain items), when
     /// there is no folder to keep them in (tests).
     var memorySignOuts: [String] = []
+    /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
+    var memoryLeftovers: [String: Data] = [:]
     var signOutRetrying = false
     /// The prekey upkeep is running: one at a time (a second would take the first's new keys
     /// for orphans).
@@ -393,17 +399,10 @@ actor MessagesEngine: MessagesBackend {
                 return
             }
         }
-        // A save the server has not taken, or a device that never read its account's profile
-        // (signed in before §9A): one try per start, beside the loops.
-        if self.session?.profilePending != nil || self.session?.profileRevision == nil {
-            Task { await self.syncProfile() }
-        }
-        // The account's settings, and history this device holds that the log does not have yet
-        // (docs/messages-account-data.md): once per start, beside the loops.
-        Task {
-            await self.syncSettings()
-            await self.flushHistory()
-        }
+        // The account's profile and settings, and history this device holds that the log does not
+        // have yet (docs/messages-account-data.md), go with every connect (`didConnect`): each
+        // activation and each reconnect, so what another phone changed while this one was away,
+        // and a write that failed, are settled (review N9, sync minors).
         startLoops()
     }
 
@@ -413,7 +412,8 @@ actor MessagesEngine: MessagesBackend {
     /// late error for an old sign-in never ends a new one).
     func handleSessionError(_ error: any Error, token used: String? = nil) {
         guard let error = error as? APIError, let code = error.code else { return }
-        if let used, used != token { return }
+        // Only "this build is too old" holds whatever session the call carried.
+        if let used, used != token, code != "upgrade_required" { return }
         switch code {
         case "session_invalid":
             guard session != nil, session?.invalid != true else { return }

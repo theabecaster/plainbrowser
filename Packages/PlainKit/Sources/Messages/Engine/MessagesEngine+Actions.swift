@@ -593,7 +593,7 @@ extension MessagesEngine {
         } catch {
             // No answer: the next connect sends it again (`resendReadPositions`). A refusal is
             // final (the conversation is gone for this account): it is not asked again.
-            handleSessionError(error)
+            handleSessionError(error, token: token)
             if error.isUnknownOutcome || ["session_invalid", "account_banned", "upgrade_required", "device_required", "rate_limited"].contains(error.code ?? "") {
                 return
             }
@@ -752,9 +752,10 @@ extension MessagesEngine {
         wakeOutbox()
     }
 
+    /// The switch as it is in force on this phone: Off on a new phone until it has read the
+    /// account's choice, exactly as `readReceiptsOn` treats it (sync minors).
     func readReceipts() async -> Bool {
-        guard let store else { return true }
-        return ((try? await store.read { db in try db.int("SELECT read_receipts FROM account WHERE id = 1") } ?? 1) ?? 1) == 1
+        await readReceiptsOn()
     }
 
     /// The switch belongs to the account (its settings record, protocol §9B): every device

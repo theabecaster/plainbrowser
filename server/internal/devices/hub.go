@@ -192,7 +192,7 @@ func (h *Hub) dispatch(channel, payload string) {
 		dev, rest, ok := strings.Cut(payload, " ")
 		name, data, ok2 := strings.Cut(rest, " ")
 		id, err := ids.Parse(dev)
-		if !ok || !ok2 || err != nil || (name != "typing" && name != "read" && name != "history" && name != "settings") {
+		if !ok || !ok2 || err != nil || (name != "typing" && name != "read" && name != "history" && name != "settings" && name != "profile") {
 			return
 		}
 		for st := range h.byDevice[id] {

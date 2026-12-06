@@ -118,10 +118,15 @@ func (s *Service) HandleProfilePut(w http.ResponseWriter, r *http.Request) error
 			return e409("revision_conflict").With("revision", current)
 		}
 		revision = current + 1
-		_, err = tx.Exec(ctx, `INSERT INTO account_profiles (account_id, revision, blob, updated_at) VALUES ($1, $2, $3, $4)
+		if _, err := tx.Exec(ctx, `INSERT INTO account_profiles (account_id, revision, blob, updated_at) VALUES ($1, $2, $3, $4)
 			ON CONFLICT (account_id) DO UPDATE SET revision = excluded.revision, blob = excluded.blob, updated_at = excluded.updated_at`,
-			a.ID, revision, blob, now)
-		return err
+			a.ID, revision, blob, now); err != nil {
+			return err
+		}
+		if s.ProfileStep != nil {
+			return s.ProfileStep(ctx, tx, sess, revision)
+		}
+		return nil
 	})
 	if err != nil {
 		return err

@@ -149,6 +149,15 @@ final class MessagesStore: Sendable {
             // ("Leo's key changed." with Check Code), never the Accept card.
             try db.execute(sql: "ALTER TABLE key_notice ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0")
         }
+        m.registerMigration("m7.name-versions") { db in
+            // Friends' names and group names keep the newest one, not the one applied last: a
+            // name's server time (`name_at`, a friend's name comes in many conversations) and a
+            // group name's `seq` (`title_seq`) (review round 2, sync minors).
+            try db.execute(sql: """
+                ALTER TABLE contact ADD COLUMN name_at INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE conversation ADD COLUMN title_seq INTEGER NOT NULL DEFAULT 0;
+                """)
+        }
         return m
     }
 

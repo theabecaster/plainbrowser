@@ -474,6 +474,7 @@ func (a *App) buildAuth() error {
 		StorageBudget: cfg.StorageBudgetBytes,
 		History:       devices.HistoryCaps{ReadAccount: cfg.HistoryReadAccountBytes, ReadTotal: cfg.HistoryReadTotalBytes}}
 	a.Auth.NotifyDeletes = a.Devs.NotifyDeletes
+	a.Auth.ProfileStep = a.Devs.ProfileChanged
 	// The hub's listening connection is its own, never one of the pool's.
 	a.Devs.Hub = devices.NewHub(func(ctx context.Context) (*pgx.Conn, error) {
 		return pgx.ConnectConfig(ctx, a.Pool.Config().ConnConfig.Copy())

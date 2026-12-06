@@ -260,14 +260,24 @@ extension MessagesEngine {
                 guard (message["state"] as Int64) != StoredMessageState.unsent.rawValue else { return result }
                 let id: Int64 = message["id"]
                 if fromThisDevice {
-                    // Shown when it was sent; the copy gives it its place, unless a newer own
-                    // reaction already replaced it.
-                    try db.execute(
-                        sql: "UPDATE reaction SET seq = ? WHERE message_id = ? AND reactor_id = ? AND client_id = ?",
-                        arguments: [Int64(fields.seq), id, author, fields.clientID.bytes]
-                    )
                     try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
-                    return result
+                    let shown = try Row.fetchOne(db, sql: "SELECT client_id FROM reaction WHERE message_id = ? AND reactor_id = ?", arguments: [id, author])
+                    let shownClient = shown?["client_id"] as Data?
+                    // Shown when it was sent; the copy gives it its place.
+                    if shownClient == fields.clientID.bytes {
+                        try db.execute(sql: "UPDATE reaction SET seq = ? WHERE message_id = ? AND reactor_id = ?", arguments: [Int64(fields.seq), id, author])
+                        return result
+                    }
+                    // A newer reaction of this phone, still on its way, replaced it: that one
+                    // comes later, above this place, which it takes meanwhile.
+                    if let shownClient, try db.int("SELECT 1 FROM outbox WHERE client_id = ?", [shownClient]) != nil {
+                        try db.execute(
+                            sql: "UPDATE reaction SET seq = max(seq, ?) WHERE message_id = ? AND reactor_id = ?", arguments: [Int64(fields.seq), id, author]
+                        )
+                        return result
+                    }
+                    // Replaced by one from another phone of the account: the newer of the two
+                    // wins, as on that phone (sync minors: two phones reacting at once).
                 }
                 let last = try db.int("SELECT seq FROM reaction WHERE message_id = ? AND reactor_id = ?", [id, author])
                 // The newest reaction of a person wins, by `seq` (S6.6).
@@ -289,9 +299,18 @@ extension MessagesEngine {
                 let id: Int64 = message["id"]
                 if try dropIfUnsent(message) { return result }
                 if fromThisDevice {
-                    // Applied when it was sent; the copy only gives it its place.
-                    try db.execute(sql: "UPDATE message SET last_effect_seq = max(last_effect_seq, ?) WHERE id = ?", arguments: [Int64(fields.seq), id])
+                    // Applied when it was sent; the copy gives it its place. An edit from another
+                    // phone of the account that came in meanwhile, with a lower place, set its
+                    // words: this one is newer and its words come back, as on that phone (sync
+                    // minors), unless a later edit of this phone is still on its way.
                     try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
+                    if Int64(fields.seq) > (message["last_effect_seq"] as Int64),
+                       try !Self.laterOwnEdit(message: id, after: header.senderTs, in: db) {
+                        try db.execute(sql: "UPDATE message SET body = ?, last_effect_seq = ? WHERE id = ?", arguments: [text, Int64(fields.seq), id])
+                        result.changed = true
+                    } else {
+                        try db.execute(sql: "UPDATE message SET last_effect_seq = max(last_effect_seq, ?) WHERE id = ?", arguments: [Int64(fields.seq), id])
+                    }
                     return result
                 }
                 let sentAt = UInt64(message["sent_at"] as Int64)
@@ -413,15 +432,37 @@ extension MessagesEngine {
                 result.changed = true
 
             case .profile(let name, _):
-                guard !fromMe else { return result }
-                try db.execute(sql: "UPDATE contact SET display_name = ? WHERE id = ?", arguments: [name.isEmpty ? nil : name, author])
+                guard !fromMe else {
+                    // The account's own name from another of its phones: a cue to read the
+                    // account's profile (a rename made there, review N9).
+                    if !fromThisDevice, history == nil { result.ownName = name }
+                    return result
+                }
+                // The newest name wins, by the server's time, whatever order the queue and the
+                // history log bring them in (a friend's name comes in every shared conversation).
+                try db.execute(
+                    sql: "UPDATE contact SET display_name = ?, name_at = ? WHERE id = ? AND name_at <= ?",
+                    arguments: [name.isEmpty ? nil : name, Int64(fields.at), author, Int64(fields.at)]
+                )
                 result.changed = true
 
             case .groupMeta(_, let name, _):
-                try db.execute(sql: "UPDATE conversation SET title = ? WHERE id = ?", arguments: [name.isEmpty ? nil : name, conversationID])
-                // The new name is also a line in the conversation, where it happened (a `system`
-                // row: never unread, never the list's preview).
-                if try target(fields.clientID, author: fields.senderAccount) == nil {
+                // The newest name wins, by `seq`, whatever order the queue and the history log
+                // bring them in (sync minors).
+                try db.execute(
+                    sql: "UPDATE conversation SET title = ?, title_seq = ? WHERE id = ? AND title_seq < ?",
+                    arguments: [name.isEmpty ? nil : name, Int64(fields.seq), conversationID, Int64(fields.seq)]
+                )
+                // A new name is also a line in the conversation, where it happened (a `system`
+                // row: never unread, never the list's preview). The same name sent again (to
+                // someone just added, to a member's new phone) is not a new name: a line shows
+                // only where the name differs from the one before it, so every phone of the
+                // account ends with the same lines in whatever order the names came (sync minors).
+                let around = try Self.renameLines(conversationID, around: fields.seq, in: db)
+                if try target(fields.clientID, author: fields.senderAccount) == nil, (around.before?.name ?? "") != name {
+                    if let after = around.after, after.name == name {
+                        try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [after.id])
+                    }
                     try db.execute(
                         sql: """
                             INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind,
@@ -448,11 +489,7 @@ extension MessagesEngine {
                     }
                 case .deleteConversation(let target, let throughSeq):
                     if let id = try db.conversationRowID(target) {
-                        result.forget += try Self.forgetTargets(id, server: target, through: throughSeq, in: db)
-                        try db.execute(sql: "UPDATE conversation SET cleared_seq = max(cleared_seq, ?) WHERE id = ?", arguments: [Int64(throughSeq), id])
-                        try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(throughSeq)])
-                        try Self.clearKeyNotices(id, through: Int64(throughSeq), in: db)
-                        try Self.recountUnread(id, in: db)
+                        result.forget += try Self.applyClear(id, server: target, through: throughSeq, in: db)
                     }
                 case .markUnread(let target, let unread):
                     try db.execute(sql: "UPDATE conversation SET marked_unread = ? WHERE server_id = ?", arguments: [unread, target.uuidString])
@@ -466,6 +503,7 @@ extension MessagesEngine {
         }
 
         if !result.forget.isEmpty { await forget(result.forget) }
+        if let name = result.ownName, Self.cleanName(name) != session?.profileName { Task { await self.syncProfile(force: true) } }
         if let sender = result.deliveredTo {
             pendingDelivered[fields.conversationID, default: [:]][sender, default: []].append(fields.clientID)
             // Read as it landed in the conversation on screen: `read` goes with the batch's
@@ -561,6 +599,8 @@ extension MessagesEngine {
         /// Written to `history_out`: the uploader runs after the batch.
         var recorded = false
         var forget: [ForgetTarget] = []
+        /// The name in a `profile` body from another phone of this account.
+        var ownName: String?
     }
 
     /// A new message's effect on its conversation row: order, time, preview, unread. A message at
@@ -603,6 +643,50 @@ extension MessagesEngine {
         try db.execute(sql: "DELETE FROM attachment WHERE message_id = ?", arguments: [id])
         // What was kept to copy to someone the message left out goes with it.
         try db.execute(sql: "UPDATE message_exclusion SET content = NULL, delivered = 1 WHERE message_id = ?", arguments: [id])
+    }
+
+    /// An edit of this phone to the message made after `sentAt` that is still on its way (copies
+    /// for people the message left out are made at the edit's own time).
+    nonisolated static func laterOwnEdit(message: Int64, after sentAt: UInt64, in db: Database) throws -> Bool {
+        try db.int(
+            "SELECT 1 FROM outbox WHERE message_id = ? AND kind = ? AND created_at > ?", [message, StoredOutboxKind.edit.rawValue, Int64(sentAt)]
+        ) != nil
+    }
+
+    /// One deletion rule (review N10) for both ways a delete reaches a phone: the settings
+    /// record's `cleared` and the deleting phone's `sync` message. The messages through `through`
+    /// go, and the chat leaves the list when nothing past them is left (`last_seq <= cleared_seq`)
+    /// and nothing of this phone's is on its way there. Whichever of the two comes first, the
+    /// other then changes nothing. The words to forget in the history log come back.
+    nonisolated static func applyClear(_ id: Int64, server: ID16, through: UInt64, in db: Database) throws -> [ForgetTarget] {
+        guard let row = try Row.fetchOne(db, sql: "SELECT cleared_seq, last_seq FROM conversation WHERE id = ?", arguments: [id]),
+              UInt64(row["cleared_seq"] as Int64) < through
+        else { return [] }
+        // The deleted words leave this device's log uploads and the server's copy too.
+        let forget = try forgetTargets(id, server: server, through: through, in: db)
+        try db.execute(sql: "UPDATE conversation SET cleared_seq = ? WHERE id = ?", arguments: [Int64(through), id])
+        try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
+        try clearKeyNotices(id, through: Int64(through), in: db)
+        if UInt64(row["last_seq"] as Int64) <= through, try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND seq IS NULL", [id]) == nil {
+            try db.execute(sql: "UPDATE conversation SET state = 3, unread_count = 0 WHERE id = ? AND state IN (0, 1)", arguments: [id])
+        }
+        try recountUnread(id, in: db)
+        return forget
+    }
+
+    /// The group's name lines next to `seq`: the last one before it and the first one after it.
+    nonisolated static func renameLines(_ conversation: Int64, around seq: UInt64, in db: Database) throws -> (
+        before: (id: Int64, name: String)?, after: (id: Int64, name: String)?
+    ) {
+        func line(_ sql: String) throws -> (id: Int64, name: String)? {
+            guard let row = try Row.fetchOne(db, sql: sql, arguments: [conversation, StoredMessageKind.system.rawValue, Int64(seq)]) else { return nil }
+            let notice = (row["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredNotice.self, from: $0) }
+            return (row["id"], notice?.renamed ?? "")
+        }
+        return (
+            try line("SELECT id, card_data FROM message WHERE conversation_id = ? AND kind = ? AND seq < ? ORDER BY seq DESC LIMIT 1"),
+            try line("SELECT id, card_data FROM message WHERE conversation_id = ? AND kind = ? AND seq > ? ORDER BY seq LIMIT 1")
+        )
     }
 
     /// Delete on this account: every message goes; replay keys and `cleared_seq` keep them gone.

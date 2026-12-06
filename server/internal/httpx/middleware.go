@@ -147,6 +147,11 @@ type Middleware struct {
 	Now        func() time.Time
 	Stats      *Stats
 	TrustProxy bool
+	// TrustCloudflare reads CF-Connecting-IP, but only when the peer the
+	// edge saw is in Cloudflare's published ranges (the plainbrowser.com
+	// Worker in front of the web host). A request from anywhere else keeps
+	// its own address, whatever header it sends.
+	TrustCloudflare bool
 }
 
 // Wrap returns next wrapped.
@@ -246,9 +251,21 @@ func typeName(v any) string {
 }
 
 func (m *Middleware) addr(r *http.Request) netip.Addr {
+	peer := m.peer(r)
+	if m.TrustCloudflare && FromCloudflare(peer) {
+		if a, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); err == nil {
+			return a.Unmap().WithZone("")
+		}
+	}
+	return peer
+}
+
+// peer is the address the trusted edge saw (X-Real-IP behind Railway), or
+// the connection's own.
+func (m *Middleware) peer(r *http.Request) netip.Addr {
 	if m.TrustProxy {
 		if a, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get("X-Real-IP"))); err == nil {
-			return a.Unmap()
+			return a.Unmap().WithZone("")
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)

@@ -177,9 +177,10 @@ final class MediaTests: XCTestCase {
     /// Turned sideways, the native player fills the landscape screen, and back upright the page
     /// is where it was.
     func testNativePlayerRotatesToLandscapeAndBack() throws {
-        let app = try launch()
-        // The Duo (two screens) turns only with Device Hub (scripts/duo-fold.sh), not XCUIDevice.
+        // The Duo (two screens) turns only with Device Hub (scripts/duo-fold.sh), not XCUIDevice:
+        // skipped before the launch.
         try XCTSkipIf(XCUIScreen.screens.count > 1, "the Duo turns with Device Hub, not XCUIDevice")
+        let app = try launch()
         go(app, to: "/video?exit=12&slack=24")
         tapPageButton(app, "Play Video")
         waitForState(app, "Playing inline")
@@ -201,6 +202,10 @@ final class MediaTests: XCTestCase {
     /// Picture in picture keeps playing while the user is in another tab, and the tab is still
     /// there when they come back.
     func testPictureInPictureKeepsPlayingInAnotherTab() throws {
+        // The simulator has no picture in picture: skipped before the launch (a device run checks it).
+        #if targetEnvironment(simulator)
+        throw XCTSkip("no picture in picture on the simulator")
+        #else
         let app = try launch()
         go(app, to: "/video")
         try requirePictureInPicture(app)
@@ -235,11 +240,16 @@ final class MediaTests: XCTestCase {
         card.tap()
         waitForState(app, "Kept playing in picture in picture")
         expectPageBack(app, at: "/video")
+        #endif
     }
 
     /// Leaving the app with a video fullscreen moves it to picture in picture by itself (iOS's
     /// standard player, with Plain's background audio mode), as Safari does.
     func testLeavingTheAppFromFullscreenStartsPictureInPicture() throws {
+        // The simulator has no picture in picture: skipped before the launch (a device run checks it).
+        #if targetEnvironment(simulator)
+        throw XCTSkip("no picture in picture on the simulator")
+        #else
         let app = try launch()
         go(app, to: "/video")
         try requirePictureInPicture(app)
@@ -258,6 +268,7 @@ final class MediaTests: XCTestCase {
         pause(2)
         shot("pip-back-in-app")
         waitForState(app, "Kept playing in picture in picture")
+        #endif
     }
 
     /// Every screen (the Duo's inner one is the largest), as CaptureTests does.

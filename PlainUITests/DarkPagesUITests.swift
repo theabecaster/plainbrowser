@@ -239,6 +239,7 @@ final class DarkPagesUITests: XCTestCase {
     /// once, under the top bar and the tab strip, centered on the pill, in the upper half.
     /// Elsewhere (an iPhone, the outer screen) it skips.
     func testInnerScreenSuggestionShowsOnceUnderTheTopBarAndStrip() throws {
+        try skipUnlessAWideWindowIsPossible()
         let app = try launch()
         let window = app.windows.firstMatch.frame
         try XCTSkipUnless(window.width >= 900, "needs the Duo's inner screen in landscape (window is \(Int(window.width)) pt wide)")

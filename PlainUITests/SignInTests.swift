@@ -32,6 +32,10 @@ final class SignInTests: XCTestCase {
     /// docs/research/sign-in.md). With the entitlement (2026-12-02) the simulator still shows none,
     /// so this skips there and the device checks cover the button.
     func testLoginFieldBringsUpTheKeyboard() throws {
+        // The simulator has no AutoFill button, where the test ends: skipped before the launch.
+        #if targetEnvironment(simulator)
+        throw XCTSkip("No AutoFill button on the simulator; checked on the device")
+        #else
         let app = try launch()
         app.submit(server.address("/login"))
         // The username field, not the password one: iOS blanks the keyboard in screenshots while a
@@ -49,5 +53,6 @@ final class SignInTests: XCTestCase {
             // The device check in docs/research/sign-in.md ("After the grant") covers it.
             throw XCTSkip("No AutoFill button on the simulator; checked on the device")
         }
+        #endif
     }
 }

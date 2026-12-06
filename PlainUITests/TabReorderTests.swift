@@ -12,6 +12,7 @@ final class TabReorderTests: XCTestCase {
     private var server: TestServer!
 
     private func launch() throws -> XCUIApplication {
+        try skipUnlessAWideWindowIsPossible()
         continueAfterFailure = false
         // Six pages typed and a dozen held drags: over the default allowance on a slow simulator.
         executionTimeAllowance = 300

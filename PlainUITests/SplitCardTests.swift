@@ -17,6 +17,7 @@ final class SplitCardTests: XCTestCase {
     /// `dragsCards`: the cards keep their drag lift (a test that drags); otherwise a card's menu
     /// opens without it, which XCUITest would wait 60 s on (`TestIsolation.disablesMenuDrag`).
     private func launch(pages: [String] = ["/a", "/b", "/c"], extra: [String] = [], dragsCards: Bool = false) throws -> XCUIApplication {
+        try skipUnlessAWideWindowIsPossible()
         continueAfterFailure = false
         if server == nil {
             server = try startTestServer()

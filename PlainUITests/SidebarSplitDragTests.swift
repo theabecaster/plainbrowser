@@ -18,6 +18,7 @@ final class SidebarSplitDragTests: XCTestCase {
     private func launch(
         pages: [String] = ["/a", "/b", "/c"], privatePages: [String] = [], extra: [String] = []
     ) throws -> XCUIApplication {
+        try skipUnlessAWideWindowIsPossible()
         continueAfterFailure = false
         if server == nil {
             server = try startTestServer()

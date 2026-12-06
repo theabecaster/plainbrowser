@@ -11,6 +11,7 @@ final class StickyHeaderTests: XCTestCase {
     private var server: TestServer!
 
     private func launch(_ page: String, title: String, layout: String = "above") throws -> XCUIApplication {
+        try skipUnlessAWideWindowIsPossible()
         continueAfterFailure = false
         server = try startTestServer()
         let app = XCUIApplication.isolated()

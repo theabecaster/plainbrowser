@@ -16,6 +16,7 @@ final class StripSplitDragTests: XCTestCase {
     private func url(_ path: String) -> String { "http://" + server.address(path) }
 
     private func launch(_ extra: [String] = []) throws -> XCUIApplication {
+        try skipUnlessAWideWindowIsPossible()
         continueAfterFailure = false
         server = try startTestServer()
         if UIDevice.current.userInterfaceIdiom == .pad {

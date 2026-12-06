@@ -199,6 +199,7 @@ final class TypeInPlaceTests: XCTestCase {
 
     /// The Duo's inner screen (the top bar): the same tab.
     func testTypingOnTheDuoInnerScreenLoadsInTheSameTab() throws {
+        try skipUnlessAWideWindowIsPossible()
         let app = try launch()
         let width = app.windows.firstMatch.frame.width
         try XCTSkipUnless(width >= 900, "needs the Duo's inner screen in landscape (window is \(Int(width)) pt wide)")

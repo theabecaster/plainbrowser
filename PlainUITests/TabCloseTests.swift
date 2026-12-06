@@ -600,6 +600,7 @@ final class TabCloseTests: XCTestCase {
 
     /// A strip tab's menu (Tab Layout Above, wide screens): the tab kept off screen takes the window.
     func testCloseOtherTabsFromAStripTab() throws {
+        try skipUnlessAWideWindowIsPossible()
         let app = try launchOpen(["/a", "/b", "/c"], layout: "above")
         app.waitForPage("Page C")
         try XCTSkipUnless(app.otherElements["tabStrip"].waitFor(timeout: 3), "no strip on this screen")
@@ -618,6 +619,7 @@ final class TabCloseTests: XCTestCase {
 
     /// A sidebar row's menu (Tab Layout Left).
     func testCloseOtherTabsFromASidebarRow() throws {
+        try skipUnlessAWideWindowIsPossible()
         let app = try launchOpen(["/a", "/b", "/c"], layout: "left")
         app.waitForPage("Page C")
         let sidebar = app.otherElements["sideTabs"]
@@ -637,6 +639,7 @@ final class TabCloseTests: XCTestCase {
     /// A split keeps its partner: Close Other Tabs on the split's entry closes only the tab
     /// outside it, at once (one to close), and both pages stay side by side.
     func testCloseOtherTabsKeepsTheSplitPartner() throws {
+        try skipUnlessAWideWindowIsPossible()
         let app = try launchOpen(["/a", "/b", "/c"], layout: "above", split: true)
         let width = app.windows.firstMatch.frame.width
         try XCTSkipUnless(width >= 900, "needs a window a split fits in (window is \(Int(width)) pt wide)")

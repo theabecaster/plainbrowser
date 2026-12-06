@@ -10,6 +10,7 @@ final class StripEdgeTests: XCTestCase {
     private var server: TestServer!
 
     private func launch(_ paths: [String]) throws -> XCUIApplication {
+        try skipUnlessAWideWindowIsPossible()
         continueAfterFailure = false
         if server == nil {
             server = try startTestServer()

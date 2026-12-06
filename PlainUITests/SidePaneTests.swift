@@ -11,6 +11,7 @@ final class SidePaneTests: XCTestCase {
     private var server: TestServer!
 
     private func launch() throws -> XCUIApplication {
+        try skipUnlessAWideWindowIsPossible()
         continueAfterFailure = false
         if server == nil {
             server = try startTestServer()

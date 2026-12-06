@@ -293,6 +293,7 @@ final class PrivateLockTests: XCTestCase {
     /// A private split comes back as a split after a relaunch, locked like the other private
     /// tabs (owner, 2026-12-03). Wide windows only (a split needs two panes): an iPad.
     func testRelaunchKeepsAPrivateSplit() throws {
+        try skipUnlessAWideWindowIsPossible()
         try startServer()
         var app = try launch([
             "-PlainTestStore", "-PlainResetStore", "-PlainPrivateLock", "faceID", "-PlainSplit",

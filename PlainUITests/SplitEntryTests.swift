@@ -20,6 +20,7 @@ final class SplitEntryTests: XCTestCase {
         pages: [String] = ["/a", "/b", "/c"], privatePages: [String] = [], layout: String = "above", extra: [String] = [],
         dragsFromMenus: Bool = false
     ) throws -> XCUIApplication {
+        try skipUnlessAWideWindowIsPossible()
         continueAfterFailure = false
         if server == nil {
             server = try startTestServer()

@@ -12,6 +12,7 @@ final class StripCollapseTests: XCTestCase {
     private var headingAtTop: CGFloat = 0
 
     private func launch(_ extra: [String] = [], paths: [String] = ["/a", "/b", "/long"]) throws -> XCUIApplication {
+        try skipUnlessAWideWindowIsPossible()
         continueAfterFailure = false
         server = try startTestServer()
         let app = XCUIApplication.isolated()

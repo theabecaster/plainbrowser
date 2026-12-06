@@ -32,6 +32,8 @@ final class WindowControlsTests: XCTestCase {
 
     /// The Duo's outer screen (466 x 678 pt).
     func testDuoOuterPageStartsAtTheTop() throws {
+        // Only the Duo has two screens: other phones skip before the launch.
+        try XCTSkipUnless(XCUIScreen.screens.count > 1, "the Duo's outer screen only")
         let app = try openLongRead()
         let window = app.windows.firstMatch.frame
         try XCTSkipUnless(window.width < 500 && window.height < 700, "the Duo's outer screen only (window \(window.size))")
@@ -41,6 +43,8 @@ final class WindowControlsTests: XCTestCase {
 
     /// An iPhone on its side: no status bar, the Dynamic Island in a side corner.
     func testPhoneLandscapePageStartsAtTheTop() throws {
+        // The Duo (two screens) has no tall iPhone window: skipped before the launch.
+        try XCTSkipIf(XCUIScreen.screens.count > 1, "iPhones only")
         let app = try openLongRead()
         let window = app.windows.firstMatch.frame
         try XCTSkipUnless(window.width < 500 && window.height > 700, "iPhones only (window \(window.size))")

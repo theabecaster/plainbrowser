@@ -77,6 +77,7 @@ final class DuoTests: XCTestCase {
     }
 
     func testSplitOpensFromThePageMenuFocusesByTouchAndCloses() throws {
+        try skipUnlessAWideWindowIsPossible()
         let app = try launch()
         try requireInnerLandscape(app)
         app.go(to: server.address("/a"), heading: "Page A")
@@ -143,6 +144,7 @@ final class DuoTests: XCTestCase {
     /// switch relayouts neither. The unit tests cover the inset values; this reads them off the
     /// web views on screen.
     func testSplitPanesShareInsetsAndHideEdgeEffects() throws {
+        try skipUnlessAWideWindowIsPossible()
         let app = try launch(["-PlainInMemoryStore", "-PlainPaneProbe"])
         try requireInnerLandscape(app)
         app.go(to: server.address("/a"), heading: "Page A")
@@ -211,6 +213,7 @@ final class DuoTests: XCTestCase {
     }
 
     func testOpenInOtherPaneFromTheLinkMenu() throws {
+        try skipUnlessAWideWindowIsPossible()
         let app = try launch()
         try requireInnerLandscape(app)
         app.go(to: server.address("/a"), heading: "Page A")
@@ -241,6 +244,7 @@ final class DuoTests: XCTestCase {
     }
 
     func testTabLayoutAboveByDefaultThenLeftThenRightAndItSurvivesRelaunch() throws {
+        try skipUnlessAWideWindowIsPossible()
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         try requireInnerLandscape(app)
         app.go(to: server.address("/a"), heading: "Page A")
@@ -298,6 +302,7 @@ final class DuoTests: XCTestCase {
     /// The sidebar is a rail of site icons that widens to titles (Show Titles at its foot), and
     /// it stays through a rotation to portrait, where the titles open as a drawer over the page.
     func testSidebarWidensToTitlesAndStaysInPortrait() throws {
+        try skipUnlessAWideWindowIsPossible()
         let app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "left"])
         try requireInnerLandscape(app)
         app.go(to: server.address("/a"), heading: "Page A")
@@ -349,6 +354,7 @@ final class DuoTests: XCTestCase {
     /// (`FixedChoices.sidebarShowsWithOneTab`). Its toggle on the bar hides it: the page then has
     /// the whole width.
     func testSidebarShowsFromTheFirstTab() throws {
+        try skipUnlessAWideWindowIsPossible()
         let app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "left"])
         try requireInnerLandscape(app)
         app.go(to: server.address("/a"), heading: "Page A")
@@ -369,6 +375,7 @@ final class DuoTests: XCTestCase {
     }
 
     func testSidebarAndStripListTheTabsAndSwitchThem() throws {
+        try skipUnlessAWideWindowIsPossible()
         let app = try launch()
         try requireInnerLandscape(app)
         app.go(to: server.address("/a"), heading: "Page A")

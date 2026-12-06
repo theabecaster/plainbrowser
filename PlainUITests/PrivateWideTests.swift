@@ -12,6 +12,7 @@ final class PrivateWideTests: XCTestCase {
     private var server: TestServer!
 
     private func launch(_ arguments: [String] = ["-PlainInMemoryStore"]) throws -> XCUIApplication {
+        try skipUnlessAWideWindowIsPossible()
         continueAfterFailure = false
         if server == nil {
             server = try startTestServer()

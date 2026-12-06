@@ -14,6 +14,7 @@ final class SidebarBarTests: XCTestCase {
     private var server: TestServer!
 
     private func launch(_ layout: String, _ arguments: [String] = []) throws -> XCUIApplication {
+        try skipUnlessAWideWindowIsPossible()
         continueAfterFailure = false
         if server == nil {
             server = try startTestServer()

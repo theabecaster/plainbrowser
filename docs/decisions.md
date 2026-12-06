@@ -9274,6 +9274,26 @@ it doesn't break apart and make conversations incoherent."
   budget, design §5); the group-name and verified-mark paths have no fake-server test (the fake
   server is DM-only and has no scanner).
 
+## Messages test flakes: one test race, three engine races (2026-12-05, fix-history-flake lane)
+
+- **`aNewPhoneGetsTheHistory` was a test race, not a sync bug.** Ben's reply and Ana's next
+  message were in flight at once; the server gave Ana's the earlier `seq` about 1 run in 10. Every
+  phone, and a new phone reading the log, showed that same order; the test expected the other one.
+  Ana now answers once she has Ben's reply. `messagesInFlightTogetherTakeTheServersOrder` holds
+  Ben's bundles so the reversed order is checked on every phone.
+- **An outbox item is named by its row number and its client id.** `outbox.id` and `message.id`
+  are rowids, and SQLite gives a deleted row's number to the next insert. A message unsent while
+  it was being sealed, then another message: the seal wrote the first one's bundle into the second
+  one's row, so the unsent message reached the friend and the new one never left, though it showed
+  Sent. Every write on an item's row now also matches its `client_id` (never reused), and its
+  message writes check the message's `client_id` read with the item.
+- **A reply that races its conversation's arrival is not dropped.** The stream could store the
+  conversation between the reply's first try and the check for it; the reply was then refused. It
+  now reads the queue and tries once more whenever the first try fails.
+- **A stopped stream takes no more rows.** A row that reached the stream while it was busy with
+  another was still taken after Plain went to the background. It now waits for the queue.
+- **The convergence test waits for the end state** (Ben's Read on every phone), not the first
+  moment Ana's phones agree, when Delivered could still be on its way.
 ## Messages: the Accept row (2026-12-06, fix-accept-row lane)
 
 A friend's key change (a new phone without the account key, a reset, a reinstall) held their

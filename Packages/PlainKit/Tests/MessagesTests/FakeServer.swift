@@ -68,6 +68,19 @@ actor FakeServer: MessagesTransport {
     func setUnread(_ account: String, _ summary: [String: Any]) { unreadSummaries[account] = summary }
 
     func fail(_ path: String, times: Int) { failures[path] = times }
+    /// Accounts, by name, whose bundles fail in transport until released: orders deliveries.
+    private var heldSenders: Set<String> = []
+    func holdBundles(of name: String, _ held: Bool) { if held { heldSenders.insert(name) } else { heldSenders.remove(name) } }
+    /// Requests whose path contains a held key (from that account's devices, when named) wait,
+    /// unanswered, until it is released.
+    private var heldPaths: [String: String?] = [:]
+    private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
+    func hold(_ path: String, of name: String? = nil) { heldPaths[path] = name }
+    func release(_ path: String) {
+        heldPaths[path] = nil
+        for c in waiting.removeValue(forKey: path) ?? [] { c.resume() }
+    }
+    func waitingCount(_ path: String) -> Int { waiting[path]?.count ?? 0 }
     func loseAnswer(_ path: String, times: Int) { lostAnswers[path] = times }
     func refuse(_ path: String, times: Int, status: Int, code: String) { refusals[path] = (times, status, code) }
     func count(_ path: String) -> Int { requests.filter { $0.contains(path) }.count }
@@ -172,10 +185,14 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
+        if let key = heldPaths.first(where: { path.contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
+            await withCheckedContinuation { waiting[key, default: []].append($0) }
+        }
         for (key, left) in failures where left > 0 && path.contains(key) {
             failures[key] = left - 1
             throw URLError(.notConnectedToInternet)
         }
+        if path == "/v1/bundles", let name = session(request)?.name, heldSenders.contains(name) { throw URLError(.notConnectedToInternet) }
         // A refusal's key may name the method too ("PUT /v1/…").
         for (key, r) in refusals where r.count > 0 && "\(method) \(path)".contains(key) {
             refusals[key] = (r.count - 1, r.status, r.code)

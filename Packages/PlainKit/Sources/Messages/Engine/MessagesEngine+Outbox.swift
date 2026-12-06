@@ -21,6 +21,24 @@ extension MessagesEngine {
         let attempts: Int
         let createdAt: UInt64
         let bundle: Data?
+        /// The client id of `messageID`'s message when the item was read (see `stillHeld`).
+        let messageClient: Data?
+
+        /// SQLite gives a deleted row's number to the next row inserted. An item removed while it
+        /// was being sealed or posted (an unsend before it left, a deleted chat) must never touch
+        /// the outbox row or message that took its number, so every write names the row by its
+        /// number and its client id, which is never reused.
+        static let row = "id = ? AND client_id = ?"
+        /// `values`, then the row's number and client id for `row`.
+        func rowArguments(after values: (any DatabaseValueConvertible)?...) -> StatementArguments {
+            StatementArguments(values + [id, clientID.bytes])
+        }
+
+        /// `messageID` when it is still the message this item was read with.
+        func message(in db: Database) throws -> Int64? {
+            guard let messageID, let messageClient else { return nil }
+            return try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [messageID, messageClient]) == nil ? nil : messageID
+        }
     }
 
     /// The outbox wait for the nth attempt without an answer.
@@ -92,8 +110,8 @@ extension MessagesEngine {
                     db,
                     sql: """
                         SELECT o.id, o.client_id, o.conversation_id, o.message_id, o.kind, o.content, o.state, o.attempts, o.created_at, o.bundle,
-                          c.server_id
-                        FROM outbox o JOIN conversation c ON c.id = o.conversation_id
+                          c.server_id, m.client_id AS message_client
+                        FROM outbox o JOIN conversation c ON c.id = o.conversation_id LEFT JOIN message m ON m.id = o.message_id
                         WHERE o.state IN (1, 2) AND o.next_attempt_at <= ?
                           AND NOT EXISTS (SELECT 1 FROM outbox e WHERE e.conversation_id = o.conversation_id AND e.id < o.id AND e.state IN (0, 1, 2) AND e.kind IN (0, 1, 2, 3) AND o.kind IN (0, 1, 2, 3))
                         ORDER BY o.id LIMIT 1
@@ -109,7 +127,7 @@ extension MessagesEngine {
                         id: row["id"], clientID: client, conversation: conversation, conversationRow: row["conversation_id"],
                         messageID: row["message_id"], kind: StoredOutboxKind(rawValue: row["kind"]) ?? .message, content: content,
                         state: StoredOutboxState(rawValue: row["state"]) ?? .ready, attempts: Int(row["attempts"] as Int64),
-                        createdAt: UInt64(row["created_at"] as Int64), bundle: row["bundle"]
+                        createdAt: UInt64(row["created_at"] as Int64), bundle: row["bundle"], messageClient: row["message_client"]
                     ),
                     next
                 )
@@ -247,8 +265,8 @@ extension MessagesEngine {
     private func storeBundle(_ item: OutboxItem, _ data: Data) async -> Bool {
         guard let store else { return false }
         return (try? await store.write { db in
-            try db.execute(sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE id = ? AND state IN (1, 2)", arguments: [data, item.id])
-            return try db.int("SELECT 1 FROM outbox WHERE id = ? AND state = 2", [item.id]) != nil
+            try db.execute(sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE \(OutboxItem.row) AND state IN (1, 2)", arguments: item.rowArguments(after: data))
+            return try db.int("SELECT 1 FROM outbox WHERE \(OutboxItem.row) AND state = 2", item.rowArguments()) != nil
         }) ?? false
     }
 
@@ -259,7 +277,8 @@ extension MessagesEngine {
         switch outcome {
         case .sent(let seq, let at, let excluded):
             _ = try? await store.write { db in
-                if let message = item.messageID, item.kind == .message {
+                let message = try item.message(in: db)
+                if let message, item.kind == .message {
                     if item.content.audience == .account, let to = item.content.toAccount.flatMap(ID16.init(uuidString:)) {
                         // A copy for an account the message left out: it has it now, unless that
                         // account was left out again (its key changed once more): the next
@@ -292,7 +311,7 @@ extension MessagesEngine {
                         try Self.noteExclusions(message: message, excluded: excluded, content: item.content, nowMs: now, in: db)
                     }
                 }
-                if let message = item.messageID, item.kind == .message, seq > 0 {
+                if let message, item.kind == .message, seq > 0 {
                     try db.execute(
                         sql: "UPDATE message SET seq = coalesce(seq, ?), sort_key = CASE WHEN seq IS NULL THEN ? ELSE sort_key END, server_at = coalesce(server_at, ?), state = CASE WHEN state IN (0, 2) THEN 1 ELSE state END WHERE id = ?",
                         arguments: [Int64(seq), Int64(seq), Int64(at), message]
@@ -310,7 +329,7 @@ extension MessagesEngine {
                         )
                     }
                 }
-                try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [item.id])
+                try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
             }
             // The first message of a new DM is the request the other side sees.
         case .retry(let after):
@@ -321,32 +340,32 @@ extension MessagesEngine {
             if after == nil, age >= FixedChoices.messagesOutboxGiveUpAfter, tried, item.kind != .receipt {
                 await markFailed(item, error: "no_answer")
             } else if item.kind == .receipt, age >= FixedChoices.messagesOutboxGiveUpAfter {
-                _ = try? await store.write { db in try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [item.id]) }
+                _ = try? await store.write { db in try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments()) }
             } else {
                 let wait = after ?? Self.outboxDelay(attempts: item.attempts + 1)
                 _ = try? await store.write { db in
                     try db.execute(
-                        sql: "UPDATE outbox SET attempts = attempts + 1, next_attempt_at = ? WHERE id = ?",
-                        arguments: [Int64(now + UInt64(wait * 1000)), item.id]
+                        sql: "UPDATE outbox SET attempts = attempts + 1, next_attempt_at = ? WHERE \(OutboxItem.row)",
+                        arguments: item.rowArguments(after: Int64(now + UInt64(wait * 1000)))
                     )
                 }
                 changed = false
             }
         case .waitForKey(let excluded):
             _ = try? await store.write { db in
-                try db.execute(sql: "UPDATE outbox SET state = 0, bundle = NULL WHERE id = ?", arguments: [item.id])
-                if let message = item.messageID {
+                try db.execute(sql: "UPDATE outbox SET state = 0, bundle = NULL WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+                if let message = try item.message(in: db) {
                     try Self.noteExclusions(message: message, excluded: excluded, content: item.content, nowMs: now, in: db)
                 }
             }
         case .waitForAccept:
             _ = try? await store.write { db in
-                try db.execute(sql: "UPDATE outbox SET state = 0, bundle = NULL WHERE id = ?", arguments: [item.id])
+                try db.execute(sql: "UPDATE outbox SET state = 0, bundle = NULL WHERE \(OutboxItem.row)", arguments: item.rowArguments())
                 try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE id = ?", arguments: [item.conversationRow])
             }
         case .failed(let why):
             if item.kind == .receipt || item.kind == .control {
-                _ = try? await store.write { db in try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [item.id]) }
+                _ = try? await store.write { db in try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments()) }
                 changed = false
             } else {
                 await markFailed(item, error: why)
@@ -366,14 +385,14 @@ extension MessagesEngine {
         _ = try? await store.write { db in
             // No answer is not a refusal: the identical bundle is what a retry resends (api §14).
             try db.execute(
-                sql: "UPDATE outbox SET state = 3, last_error = ?, bundle = CASE WHEN ? THEN bundle ELSE NULL END WHERE id = ?",
-                arguments: [error, error == "no_answer", item.id]
+                sql: "UPDATE outbox SET state = 3, last_error = ?, bundle = CASE WHEN ? THEN bundle ELSE NULL END WHERE \(OutboxItem.row)",
+                arguments: item.rowArguments(after: error, error == "no_answer")
             )
-            if let message = item.messageID, item.kind == .message {
+            if let message = try item.message(in: db), item.kind == .message {
                 try db.execute(sql: "UPDATE message SET state = 2 WHERE id = ? AND state = 0", arguments: [message])
                 // Unsent while it was on its way and never delivered: nothing is left to keep.
                 if try db.int("SELECT 1 FROM message WHERE id = ? AND state = ? AND seq IS NULL", [message, StoredMessageState.unsent.rawValue]) != nil {
-                    try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [item.id])
+                    try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
                     try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [message])
                 }
             }

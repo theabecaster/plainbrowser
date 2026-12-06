@@ -19,7 +19,7 @@ import Testing
     @Test func migrationsApplyInOrderAndOnce() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data"])
+        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys", "m4.trust", "m4.account-data", "m5.key-notice"])
         // Every table of the spec exists, and the engine's own.
         let tables = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         for name in ["account", "contact", "contact_list", "contact_device", "own_prekey", "conversation", "member", "membership_change",
@@ -367,6 +367,28 @@ import Testing
             return ben.filter { $0 != "<unsent>" } == ["this one"] && waiting == 0
         }
         #expect(await pair.ana.texts(in: pair.conversation).contains("never mind") == false)
+        await pair.stop()
+    }
+
+    /// Unsent while it was being sealed, then another message: the first is never sent, and the
+    /// second, whose outbox row and message row take the numbers the first left free, goes as
+    /// itself. (The seal used to write the first one's bundle into the second one's row.)
+    @Test func unsendWhileSealingSendsNeither() async throws {
+        let pair = try await Pair.make()
+        let ben = try #require(ID16(uuidString: await pair.ben.accountID))
+        // Ben's keys are over an hour old: the seal asks the server again, and waits there.
+        pair.clock.advance(2 * 3600)
+        let devices = "/v1/accounts/\(ben.uuidString)/devices"
+        await pair.server.hold(devices)
+        let id = await pair.ana.send("never mind", in: pair.conversation)
+        try await eventually("sealing") { await pair.server.waitingCount(devices) > 0 }
+        try await pair.ana.engine.unsend(messageID: id, conversationID: pair.conversation)
+        _ = await pair.ana.send("this one", in: pair.conversation)
+        await pair.server.release(devices)
+        try await eventually("the second arrives") { await pair.ben.texts(in: pair.conversation) == ["this one"] }
+        try await eventually("sent") { await pair.ana.item("this one", in: pair.conversation)?.delivery ?? .sending >= .sent }
+        #expect(await pair.ana.texts(in: pair.conversation) == ["this one"])
+        #expect(await pair.ben.texts(in: pair.conversation) == ["this one"])
         await pair.stop()
     }
 

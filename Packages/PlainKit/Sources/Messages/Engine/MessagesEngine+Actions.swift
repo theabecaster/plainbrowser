@@ -179,12 +179,14 @@ extension MessagesEngine {
 
     @discardableResult
     func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> Bool {
-        if await store(message, id: id, conversationID: conversationID) { return true }
         // A reply to a conversation this device has not read from its queue yet (a push showed
-        // its first message while Plain was closed): the queue first, then once more.
-        guard token != nil, let database = self.store, let conversation = ID16(uuidString: conversationID),
-              (try? await database.read({ db in try db.conversationRowID(conversation) == nil })) == true
-        else { return false }
+        // its first message while Plain was closed): the queue first, then once more. Whether it
+        // was here is read before the first try: the stream may store it just after that try, so
+        // a look afterwards would find it and give up.
+        guard let conversation = ID16(uuidString: conversationID) else { return false }
+        let known = (try? await self.store?.read { db in try db.conversationRowID(conversation) != nil }) ?? false
+        if await store(message, id: id, conversationID: conversationID) { return true }
+        guard token != nil, !known else { return false }
         _ = await drainQueue()
         return await store(message, id: id, conversationID: conversationID)
     }

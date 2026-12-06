@@ -67,6 +67,11 @@ public struct Audience: Equatable, Sendable {
     public let targets: [SealTarget]
     /// Accounts the bundle names as excluded, shown "Not delivered to Ana" (§6 rule 2).
     public let excluded: [ID16]
+
+    public init(targets: [SealTarget], excluded: [ID16]) {
+        self.targets = targets
+        self.excluded = excluded
+    }
 }
 
 public enum AudienceFailure: Error, Equatable, Sendable {

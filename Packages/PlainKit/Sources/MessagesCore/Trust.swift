@@ -469,6 +469,197 @@ public struct ContactTrust: Equatable, Sendable {
     public var sendDevices: [DeviceList.Entry]? { state == .changed || deleted ? nil : head.list.devices }
 }
 
+// MARK: - The stored pin
+
+/// What a stored pin failed on: the record is not one this code wrote, or it does not agree
+/// with itself. The caller falls back to the stored chain.
+public enum TrustRecordError: Error, Equatable, Sendable { case malformed }
+
+extension ContactTrust {
+    private struct ListRecord: Codable {
+        var dl: Data
+        var sig: Data
+    }
+
+    /// A `ListSource` and a `Removal` share the same two shapes: a queue number, or a time.
+    private struct PlaceRecord: Codable {
+        var q: UInt64?
+        var at: UInt64?
+    }
+
+    private struct CandidateRecord: Codable {
+        var chain: [ListRecord]
+        var source: PlaceRecord
+        var prompt: String
+        var positions: [String: PlaceRecord]
+        var baseVersion: UInt64
+    }
+
+    private struct Record: Codable {
+        var v: Int
+        var account: String
+        var pinnedKey: Data
+        var state: String
+        var chain: [ListRecord]
+        var history: [ListRecord]
+        var removed: [String: PlaceRecord]
+        var known: [String: Data]
+        var historyDevices: [String: Data]
+        var retired: [Data]
+        var candidate: CandidateRecord?
+        var deleted: Bool
+    }
+
+    private static let recordVersion = 1
+
+    /// The whole pin as this device stores it (`contact.trust_record`, docs/decisions.md "Messages
+    /// trust: the stored pin"): the accepted chain, the key state, every removal with its place in
+    /// the queue, the retired keys and the candidate. A relaunch reads it back as it was; nothing is
+    /// replayed through `offer`, so an accepted replacement stays accepted.
+    public func record() -> Data {
+        func list(_ l: SignedDeviceList) -> ListRecord { ListRecord(dl: l.dl, sig: l.sig) }
+        func place(_ s: ListSource) -> PlaceRecord {
+            switch s {
+            case .queueRow(let q): PlaceRecord(q: q)
+            case .outOfBand(let now): PlaceRecord(at: now)
+            }
+        }
+        let record = Record(
+            v: Self.recordVersion, account: accountID.uuidString, pinnedKey: pinnedKey.raw, state: state.rawValue,
+            chain: chain.map(list), history: history.map(list),
+            removed: Dictionary(uniqueKeysWithValues: removed.map { device, removal in
+                switch removal {
+                case .atQueue(let q): (device.uuidString, PlaceRecord(q: q))
+                case .pending(let at): (device.uuidString, PlaceRecord(at: at))
+                }
+            }),
+            known: Dictionary(uniqueKeysWithValues: knownDevices.map { ($0.key.uuidString, $0.value.raw) }),
+            historyDevices: Dictionary(uniqueKeysWithValues: historyDevices.map { ($0.key.uuidString, $0.value.raw) }),
+            retired: retiredKeys.map(\.raw).sorted { $0.lexicographicallyPrecedes($1) },
+            candidate: candidate.map { c in
+                CandidateRecord(
+                    chain: c.chain.map(list), source: place(c.source), prompt: c.prompt == .identityChanged ? "identity" : "devices",
+                    positions: Dictionary(uniqueKeysWithValues: c.positions.map { (String($0.key), place($0.value)) }),
+                    baseVersion: c.baseVersion
+                )
+            },
+            deleted: deleted
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return (try? encoder.encode(record)) ?? Data()
+    }
+
+    /// A pin read back from `record()`. Every list must parse and verify under its own key, each
+    /// chain must link version by version, and the pinned key must be the accepted head's.
+    public init(record data: Data) throws {
+        guard let r = try? JSONDecoder().decode(Record.self, from: data), r.v == Self.recordVersion,
+              let account = ID16(uuidString: r.account), let pinned = Bytes32(r.pinnedKey), let state = KeyState(rawValue: r.state)
+        else { throw TrustRecordError.malformed }
+        func lists(_ records: [ListRecord]) throws -> [SignedDeviceList] {
+            let out = try records.map { try SignedDeviceList(dl: $0.dl, sig: $0.sig) }
+            guard out.allSatisfy({ $0.list.accountID == account && $0.isSignedByOwnKey }) else { throw TrustRecordError.malformed }
+            for (a, b) in zip(out, out.dropFirst()) where b.list.version != a.list.version + 1 || b.list.prevHash != a.listHash {
+                throw TrustRecordError.malformed
+            }
+            return out
+        }
+        func place(_ p: PlaceRecord) throws -> ListSource {
+            if let q = p.q { return .queueRow(q: q) }
+            if let at = p.at { return .outOfBand(nowMs: at) }
+            throw TrustRecordError.malformed
+        }
+        func devices(_ map: [String: Data]) throws -> [ID16: Bytes32] {
+            var out = [ID16: Bytes32]()
+            for (k, v) in map {
+                guard let d = ID16(uuidString: k), let key = Bytes32(v) else { throw TrustRecordError.malformed }
+                out[d] = key
+            }
+            return out
+        }
+        let chain = try lists(r.chain)
+        guard let head = chain.last, head.list.accountKey == pinned else { throw TrustRecordError.malformed }
+        let history = try lists(r.history)
+        if let last = history.last, last.list.version + 1 != chain[0].list.version || chain[0].list.prevHash != last.listHash {
+            throw TrustRecordError.malformed
+        }
+        var removed = [ID16: Removal]()
+        for (k, p) in r.removed {
+            guard let d = ID16(uuidString: k) else { throw TrustRecordError.malformed }
+            removed[d] = try place(p).removal
+        }
+        var retired = Set<Bytes32>()
+        for raw in r.retired {
+            guard let key = Bytes32(raw) else { throw TrustRecordError.malformed }
+            retired.insert(key)
+        }
+        var candidate: Candidate?
+        if let c = r.candidate {
+            let candidateChain = try lists(c.chain)
+            guard !candidateChain.isEmpty, c.prompt == "identity" || c.prompt == "devices" else { throw TrustRecordError.malformed }
+            var positions = [UInt64: ListSource]()
+            for (k, p) in c.positions {
+                guard let version = UInt64(k) else { throw TrustRecordError.malformed }
+                positions[version] = try place(p)
+            }
+            candidate = Candidate(
+                chain: candidateChain, source: try place(c.source), prompt: c.prompt == "identity" ? .identityChanged : .devicesChanged,
+                positions: positions, baseVersion: c.baseVersion
+            )
+        }
+        // A candidate is what `changed` waits on; a `changed` pin without one is held as changed.
+        guard candidate == nil || state == .changed else { throw TrustRecordError.malformed }
+        accountID = account
+        pinnedKey = pinned
+        self.state = state
+        self.chain = chain
+        self.history = history
+        self.removed = removed
+        knownDevices = try devices(r.known)
+        historyDevices = try devices(r.historyDevices)
+        retiredKeys = retired
+        self.candidate = candidate
+        deleted = r.deleted
+        // What the signed lists say, the record must agree with: a device's key is the one its
+        // lists give it; a device the head holds is not removed; every earlier key of the
+        // accepted chain is retired. (The rest, such as a removal's place, is this device's own
+        // record; the database is not a party a pin defends against.)
+        // The candidate is checked on its own: a fork may give a device id another key.
+        for list in history + chain {
+            for d in list.list.devices {
+                if let key = knownDevices[d.deviceID] ?? historyDevices[d.deviceID], key != d.deviceKey { throw TrustRecordError.malformed }
+            }
+        }
+        for list in chain { for d in list.list.devices where knownDevices[d.deviceID] == nil { knownDevices[d.deviceID] = d.deviceKey } }
+        let live = Set(head.list.devices.map(\.deviceID))
+        for d in live where removed[d] != nil { throw TrustRecordError.malformed }
+        let earlier = Set(chain.map(\.list.accountKey)).subtracting([pinnedKey])
+        guard !retiredKeys.contains(pinnedKey), earlier.isSubset(of: retiredKeys) else { throw TrustRecordError.malformed }
+    }
+
+    /// A pin stored before `trust_record` existed: the stored chain is the accepted one as it
+    /// stands. It is never replayed through `offer`, which would turn an accepted replacement back
+    /// into a candidate. Devices the stored rows mark removed, and devices the chain dropped, count
+    /// as removed from now on (their place in the queue was not stored).
+    public init(storedChain chain: [SignedDeviceList], state: KeyState, removed: Set<ID16>) throws {
+        guard let first = chain.first, first.isSignedByOwnKey else { throw TrustRecordError.malformed }
+        for (a, b) in zip(chain, chain.dropFirst())
+        where b.list.accountID != a.list.accountID || b.list.version != a.list.version + 1 || b.list.prevHash != a.listHash
+            || !b.isSignedByOwnKey
+        {
+            throw TrustRecordError.malformed
+        }
+        try self.init(firstContact: first)
+        self.chain = chain
+        pinnedKey = head.list.accountKey
+        retiredKeys = Set(chain.map(\.list.accountKey)).subtracting([pinnedKey])
+        for list in chain { for d in list.list.devices { knownDevices[d.deviceID] = d.deviceKey } }
+        let live = Set(head.list.devices.map(\.deviceID))
+        for d in knownDevices.keys where !live.contains(d) || removed.contains(d) { self.removed[d] = .pending(learnedAtMs: 0) }
+        self.state = state
+    }
+}
+
 public enum DeviceListBuildError: Error, Equatable, Sendable {
     /// More than 5: the user picks a device to replace (§5 "Adding a device").
     case tooManyDevices([ID16])

@@ -151,12 +151,30 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 	if _, err := tx.Exec(ctx, `DELETE FROM account_profiles WHERE account_id = $1`, a.ID); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE account_id = $1 RETURNING id`, a.ID)
+	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE account_id = $1 RETURNING id, token_hash`, a.ID)
 	if err != nil {
 		return err
 	}
-	sessions, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
+	type ended struct {
+		id   ids.ID
+		hash []byte
+	}
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ended, error) {
+		var e ended
+		return e, r.Scan(&e.id, &e.hash)
+	})
 	if err != nil {
+		return err
+	}
+	sessions := make([]ids.ID, 0, len(list))
+	hashes := make([][]byte, 0, len(list))
+	for _, e := range list {
+		sessions = append(sessions, e.id)
+		hashes = append(hashes, e.hash)
+	}
+	// Every phone still signed in learns that the account is gone and
+	// erases what it holds (auth §7.6, review M14).
+	if err := recordEnded(ctx, tx, hashes, EndDeleted, now); err != nil {
 		return err
 	}
 	for _, id := range sessions {

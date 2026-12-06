@@ -45,6 +45,19 @@ extension FixedChoices {
         }
     }
 
+    /// How long a new phone waits for the account key to arrive through iCloud Keychain before
+    /// it asks the person what to do (review B3). iCloud Keychain usually brings it within
+    /// seconds of signing in; a minute covers a slow first sync without leaving a first-time
+    /// user staring at a spinner, and Keep Waiting waits again.
+    public static let messagesAccountKeyWait: TimeInterval = 60
+    /// How often the wait above looks for the key: a Keychain read is cheap and off the main
+    /// thread, and two seconds is quicker than a person notices.
+    public static let messagesAccountKeyPoll: TimeInterval = 2
+    /// The background refresh asks iOS for a wake-up at most this often (review: prekeys only
+    /// refreshed while Plain is open). A prekey window lasts 7 days and 5 are kept ahead, so a
+    /// daily wake keeps a phone reachable through months unopened; iOS decides the real times.
+    public static let messagesBackgroundRefresh: TimeInterval = 24 * 60 * 60
+
     /// One request's time limit. Long enough for a slow cellular link to finish a 4 MiB bundle,
     /// short enough that the outbox's own retry takes over instead of a hung request.
     public static let messagesRequestTimeout: TimeInterval = 20
@@ -66,6 +79,10 @@ extension FixedChoices {
     /// instead of "Sending" forever. The server refuses a bundle older than 30 days anyway; a
     /// person wants to know within minutes.
     public static let messagesOutboxGiveUpAfter: TimeInterval = 10 * 60
+    /// "Not Delivered" for want of an answer is tried again by itself when the connection comes
+    /// back, for messages sent within this long: a message from this morning still goes once the
+    /// phone is online; one from last week waits for the person's Retry (it may no longer fit).
+    public static let messagesOutboxAutoRetryWithin: TimeInterval = 24 * 60 * 60
     /// Queue rows asked for per page (api §6: at most 500; 200 is the server's default and keeps
     /// one page's decrypt-and-store transaction short).
     public static let messagesQueuePage = 200
@@ -88,4 +105,21 @@ extension FixedChoices {
     /// or lost the network mid-upload): a card picture is a few hundred KB, a minute covers a
     /// slow link, and a person never waits longer to see their own message leave.
     public static let messagesCardUploadWait: TimeInterval = 60
+}
+
+extension FixedChoices {
+    /// Commit rows one conversation may hold while they wait for their actor's key (review M2).
+    /// A real group changes a few times between an identity change and its Accept; more than this
+    /// is a server filling the device, and the conversation then says it can't be verified.
+    public static let messagesHeldCommitsPerConversation = 64
+    /// How long a commit row waits for its actor's key: the 30 days a removal learned out of
+    /// band takes to become final (protocol §5). Past it the conversation can't be verified.
+    public static let messagesHeldCommitMaxAge: TimeInterval = 30 * 86_400
+}
+
+extension FixedChoices {
+    /// Envelopes one conversation may hold behind a commit that waits for its actor's key. A busy
+    /// group writes a few hundred messages in the days an Accept may take; past this the server is
+    /// filling the device, and the rest show as messages that couldn't be opened.
+    public static let messagesHeldEnvelopesPerConversation = 1000
 }

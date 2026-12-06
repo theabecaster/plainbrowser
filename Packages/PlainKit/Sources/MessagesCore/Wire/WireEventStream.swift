@@ -47,6 +47,10 @@ extension Wire {
         case row(QueueRow)
         case typing(TypingEvent)
         case read(ReadEvent)
+        /// Another device of the account wrote the settings record (wire §4B).
+        case settings(revision: UInt64)
+        /// Another device of the account added history records (wire §4C).
+        case history(head: UInt64)
         /// The `: hb` comment, every 25 s without other bytes.
         case heartbeat
         case rollover
@@ -58,6 +62,7 @@ extension Wire {
 
         private struct Head: Decodable { let head: UInt64 }
         private struct Generation: Decodable { let generation: UInt64 }
+        private struct Revision: Decodable { let revision: UInt64 }
         private struct Empty: Decodable {}
 
         init(name: String, data: Data) {
@@ -67,6 +72,8 @@ extension Wire {
                 case "row": self = .row(try Wire.decode(QueueRow.self, from: data))
                 case "typing": self = .typing(try Wire.decode(TypingEvent.self, from: data))
                 case "read": self = .read(try Wire.decode(ReadEvent.self, from: data))
+                case "settings": self = .settings(revision: try Wire.decode(Revision.self, from: data).revision)
+                case "history": self = .history(head: try Wire.decode(Head.self, from: data).head)
                 case "rollover":
                     _ = try Wire.decode(Empty.self, from: data)
                     self = .rollover

@@ -524,7 +524,9 @@ func TestAccountKeyReplacement(t *testing.T) {
 			"prekeys": np.prekeys(d, l.Version, e.clock.Now(), 5)})
 		return d, l, r
 	}
-	// It needs a re-authentication under 5 minutes old.
+	// It needs a re-authentication under 5 minutes old: the sign-in's own
+	// grant (auth §5.5) has gone stale.
+	e.clock.Advance(5*time.Minute + time.Second)
 	_, _, r = replace(d1.token)
 	e.want(r, 403, "reauth_required")
 	e.passkeyReauth(pk, d1.token)

@@ -307,6 +307,12 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         ])
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: ConversationListViewController, _) in
             controller.refresh(animated: false)
+            // Every row lays out again at the new size now (a row's name takes its own line at
+            // the accessibility sizes), not only the rows whose content changes next.
+            var snapshot = controller.dataSource.snapshot()
+            snapshot.reconfigureItems(snapshot.itemIdentifiers)
+            controller.dataSource.apply(snapshot, animatingDifferences: false)
+            controller.collectionView.collectionViewLayout.invalidateLayout()
         }
         MessagesObservation.track(self) { [weak self] in self?.refresh(animated: self?.hasDrawn ?? false) }
     }

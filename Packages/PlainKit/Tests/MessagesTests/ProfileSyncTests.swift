@@ -78,8 +78,9 @@ import Testing
         #expect(await server.count("PUT /v1/account/profile") == 1)
     }
 
-    /// No account key on the new phone (iCloud Keychain off): the key is replaced, the old blob
-    /// cannot open, and the name is asked once. The answer is the new blob, under the new key.
+    /// No account key on the new phone (iCloud Keychain off): after the wait the person chooses
+    /// Set Up Again, the key is replaced, the old blob cannot open, and the name is asked once.
+    /// The answer is the new blob, under the new key.
     @Test func withoutTheAccountKeyTheNameIsAskedOnce() async throws {
         let first = await device()
         try await first.engine.signInForDevelopment(name: "ana")
@@ -91,7 +92,10 @@ import Testing
 
         let keys = InMemorySecretStore()
         let phone = await device(keys)
-        try await signIn(phone, name: "ana")
+        try await phone.engine.signInForDevelopment(name: "ana")
+        try await eventually("the choice") { await phone.probe.setupStep == .keyMissing }
+        try await phone.engine.replaceAccountKey()
+        try await eventually("ready") { await phone.probe.account.isReady }
         #expect(await phone.probe.profileWhenReady == MessagesProfile(needsName: true))
         try await phone.engine.setProfile(MessagesProfile(name: "Ana B", photoJPEG: nil))
         try await eventually("the new name") { await phone.probe.profile == MessagesProfile(name: "Ana B") }
@@ -113,7 +117,10 @@ import Testing
         try await first.signUp(name: "ana", handle: "ana")
         await first.probe.stop()
         let phone = await device()
-        try await signIn(phone, name: "ana")
+        try await phone.engine.signInForDevelopment(name: "ana")
+        try await eventually("the choice") { await phone.probe.setupStep == .keyMissing }
+        try await phone.engine.replaceAccountKey()
+        try await eventually("ready") { await phone.probe.account.isReady }
         #expect(await phone.probe.profile.needsName)
         await phone.engine.declineProfileName()
         try await eventually("declined") { await phone.probe.profile.needsName == false }

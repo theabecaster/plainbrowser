@@ -49,7 +49,7 @@ extension MessageItem {
         case .text(let text): text
         case .card(let card, let text):
             [card.title ?? card.caption ?? card.url.host(), text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        case .unsent, .unreadable, .unsupported: nil
+        case .unsent, .unreadable, .unsupported, .notice: nil
         }
     }
 

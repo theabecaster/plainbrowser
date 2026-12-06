@@ -21,6 +21,8 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     private let placeholder = UILabel()
     private let field = UIView()
     private let sendButton = ChatSendButton(type: .system)
+    /// Characters left, once few are (`messagesComposerCountdownFrom`); below zero Send is off.
+    private let countdown = UILabel()
     private let stack = UIStackView()
     private let contextRow = ComposerContextRow()
     private let cardRow = ComposerCardRow()
@@ -66,6 +68,10 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         placeholder.adjustsFontForContentSizeCategory = true
         placeholder.textColor = Palette.placeholderInk
         placeholder.isAccessibilityElement = false
+        // A read-only reason is longer than "Message": in a narrow column it shrinks a little,
+        // then ends with an ellipsis, never runs past the field.
+        placeholder.adjustsFontSizeToFitWidth = true
+        placeholder.minimumScaleFactor = 0.75
 
         var configuration = UIButton.Configuration.filled()
         configuration.image = UIImage(systemName: "arrow.up")
@@ -79,6 +85,14 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         sendButton.accessibilityIdentifier = "chat.composer.send"
         sendButton.addAction(UIAction { [weak self] _ in self?.send() }, for: .primaryActionTriggered)
 
+        countdown.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(for: .monospacedDigitSystemFont(ofSize: 11, weight: .semibold))
+        countdown.adjustsFontForContentSizeCategory = true
+        countdown.textColor = Palette.inkSecondary
+        countdown.textAlignment = .center
+        countdown.numberOfLines = 2
+        countdown.alpha = 0
+        countdown.accessibilityIdentifier = "chat.composer.countdown"
+
         stack.axis = .vertical
         stack.spacing = Spacing.s
         contextRow.isHidden = true
@@ -86,7 +100,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         contextRow.onClose = { [weak self] in self?.onCancelContext() }
         cardRow.onClose = { [weak self] in self?.dropCard() }
         for view in [contextRow, cardRow, field] { stack.addArrangedSubview(view) }
-        for view in [textView, placeholder, sendButton] {
+        for view in [textView, placeholder, sendButton, countdown] {
             view.translatesAutoresizingMaskIntoConstraints = false
             field.addSubview(view)
         }
@@ -111,10 +125,15 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             textHeight,
             placeholder.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: 15),
             placeholder.topAnchor.constraint(equalTo: textView.topAnchor, constant: 9),
+            placeholder.trailingAnchor.constraint(lessThanOrEqualTo: field.trailingAnchor, constant: -Spacing.m),
             sendButton.trailingAnchor.constraint(equalTo: field.trailingAnchor, constant: -5),
             sendButton.bottomAnchor.constraint(equalTo: field.bottomAnchor, constant: -5),
             sendButton.widthAnchor.constraint(equalToConstant: 30),
             sendButton.heightAnchor.constraint(equalToConstant: 30),
+            // Over Send, in the room the field has once its text runs to several lines.
+            countdown.centerXAnchor.constraint(equalTo: sendButton.centerXAnchor),
+            countdown.bottomAnchor.constraint(equalTo: sendButton.topAnchor, constant: -Spacing.xs),
+            countdown.widthAnchor.constraint(greaterThanOrEqualToConstant: 30),
         ])
         refresh(animated: false)
     }
@@ -133,7 +152,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     }
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canSend: Bool { !trimmed.isEmpty || (card != nil && !isEditingMessage) }
+    /// Characters left of what one message holds (the protocol counts Unicode scalars).
+    private var remaining: Int { MessagesTextLimit.scalars - trimmed.unicodeScalars.count }
+    private var canSend: Bool { (!trimmed.isEmpty || (card != nil && !isEditingMessage)) && remaining >= 0 }
 
     func textViewDidChange(_ textView: UITextView) {
         textChanged(byHand: true)
@@ -165,25 +186,56 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     private func refresh(animated: Bool) {
         placeholder.isHidden = !text.isEmpty
-        let shows = canSend
-        sendButton.isEnabled = shows
+        let left = remaining
+        // Past the limit Send stays in place, dimmed: the count above it says why.
+        let over = left < 0
+        let shows = canSend || over
+        sendButton.isEnabled = canSend
+        let counts = left <= FixedChoices.messagesComposerCountdownFrom
+        if counts {
+            // The number and what it means, stacked in Send's own column (words beside it would
+            // cover the text).
+            countdown.text = over ? String(localized: "\((-left).formatted())\nover") : String(localized: "\(left.formatted())\nleft")
+            countdown.textColor = over ? MessagesDesign.failed : Palette.inkSecondary
+            countdown.accessibilityLabel = over
+                ? String(localized: "\(-left) characters over the limit") : String(localized: "\(left) characters left")
+        }
+        countdown.isAccessibilityElement = counts
         let changes = {
-            self.sendButton.alpha = shows ? 1 : 0
+            self.sendButton.alpha = shows ? (over ? 0.35 : 1) : 0
             self.sendButton.transform = shows ? .identity : CGAffineTransform(scaleX: 0.6, y: 0.6)
+            self.countdown.alpha = counts ? 1 : 0
         }
         if animated, window != nil { Motion.animate(Motion.quick, changes: changes) } else { changes() }
     }
 
-    /// Nothing can be sent here: the field says so and takes no text.
-    func setReadOnly(_ readOnly: Bool) {
-        guard textView.isEditable == readOnly else { return }
+    /// Send's target is at least `Metrics.tapTarget` square around its 30 pt circle. The field
+    /// would clip it (a touch outside a view never reaches its subviews), so the composer takes
+    /// the touch for it: the extra room is the field's rim and the composer's own margin, never
+    /// the text.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if sendButton.isEnabled, sendButton.alpha > 0.5, !sendButton.isHidden {
+            let center = sendButton.convert(CGPoint(x: sendButton.bounds.midX, y: sendButton.bounds.midY), to: self)
+            let half = max(Metrics.tapTarget, sendButton.bounds.width) / 2
+            let target = CGRect(x: center.x - half, y: center.y - half, width: half * 2, height: half * 2)
+            if target.contains(point) { return sendButton }
+        }
+        return super.hitTest(point, with: event)
+    }
+
+    /// Nothing can be sent here: the field says why and takes no text.
+    func setReadOnly(_ readOnly: Bool, reason: ChatReadOnlyReason? = nil) {
+        let line = readOnly ? MessagesWording.readOnly(reason) : MessagesWording.messagePlaceholder
+        guard textView.isEditable == readOnly || placeholder.text != line else { return }
         textView.isEditable = !readOnly
         textView.isSelectable = !readOnly
         if readOnly { textView.resignFirstResponder() }
-        placeholder.text = readOnly ? MessagesWording.readOnly : MessagesWording.messagePlaceholder
+        placeholder.text = line
         textView.accessibilityLabel = placeholder.text
         if readOnly, !text.isEmpty { text = "" }
-        field.alpha = readOnly ? 0.6 : 1
+        // The reason is read, not typed over: it keeps the secondary text's contrast, and the
+        // field says "nothing to type here" by its empty, unfocusable state.
+        placeholder.textColor = readOnly ? Palette.inkSecondary : Palette.placeholderInk
     }
 
     /// A hairline above the composer while messages are under it.
@@ -466,14 +518,13 @@ final class ComposerCardRow: UIView {
     }
 }
 
-/// Send: a 30 pt circle drawn, a larger target to press, taken only from room the field gives it
-/// for nothing: the 4 pt gap before it (never the text), the 5 pt rim after and under it, and
-/// up to `Metrics.tapTarget` above it, where the text view never reaches.
+/// Send: a 30 pt circle drawn, with a `Metrics.tapTarget` square to press (the composer's
+/// `hitTest` routes touches around it here). A touch the composer hands it counts as inside, so
+/// the press tracks and the action fires.
 final class ChatSendButton: UIButton {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let above = max(0, Metrics.tapTarget - bounds.height)
-        let target = bounds.inset(by: UIEdgeInsets(top: -above, left: -Spacing.xs, bottom: -5, right: -5))
-        return target.contains(point)
+        let grow = max(0, (Metrics.tapTarget - min(bounds.width, bounds.height)) / 2)
+        return bounds.insetBy(dx: -grow, dy: -grow).contains(point)
     }
 }
 #endif

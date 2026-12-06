@@ -36,9 +36,55 @@ extension MessagesEngine {
         }
     }
 
+    /// Sends what is due now, outside the loop that runs while Plain is active: an inline reply
+    /// from a notification, with Plain in the background or not running (notifications §5).
+    /// Returns once nothing due is left or `seconds` have passed; true when no own message is
+    /// still on its way.
+    func sendDueNow(within seconds: TimeInterval) async -> Bool {
+        await boot()
+        guard store != nil, token != nil, session?.enrolled == true else { return false }
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        // The drain runs beside the wait, so the deadline bounds the wait even when a send is
+        // slow; at the deadline it is cancelled (an item cut off mid-send stays in the outbox).
+        let drain = Task { [weak self] in
+            while !Task.isCancelled {
+                // A drain already running (the active loop's) is asked to look again instead.
+                await self?.drainOutbox()
+                guard let self, await self.dueMessages() > 0 else { return }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+        while ContinuousClock.now < deadline, !Task.isCancelled, await dueMessages() > 0 {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        drain.cancel()
+        return await dueMessages() == 0
+    }
+
+    /// Own messages that are due or on their way (not held for an accept, not failed).
+    private func dueMessages() async -> Int64 {
+        guard let store else { return 0 }
+        return (try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (1, 2)") } ?? 0) ?? 0
+    }
+
     /// Sends what is due, oldest first. One item at a time: a conversation's order is its
-    /// messages' order.
+    /// messages' order. One drain runs at a time; a call while one runs makes it look again.
     private func drainOutbox() async {
+        if draining {
+            drainAgain = true
+            return
+        }
+        draining = true
+        defer { draining = false }
+        repeat {
+            drainAgain = false
+            await drainDue()
+        } while drainAgain && !Task.isCancelled
+        // Cut off with a request waiting: the loop takes it.
+        if drainAgain { wakeOutbox() }
+    }
+
+    private func drainDue() async {
         while !Task.isCancelled, let store, token != nil, session?.enrolled == true {
             let now = nowMs
             let due = try? await store.read { db -> (item: OutboxItem?, next: Int64?) in
@@ -70,7 +116,8 @@ extension MessagesEngine {
             }
             guard let due, let item = due.item else {
                 // Nothing due now: come back when the earliest wait ends.
-                if let next = due?.next, UInt64(next) > now {
+                // Only the active loop is woken; a background send waits in `sendDueNow`.
+                if outboxWake != nil, let next = due?.next, UInt64(next) > now {
                     let wait = Double(UInt64(next) - now) / 1000
                     Task { [weak self, sleep = config.sleep] in
                         await sleep(wait)
@@ -87,7 +134,11 @@ extension MessagesEngine {
     }
 
     enum SendOutcome: Sendable {
-        case sent(seq: UInt64, at: UInt64)
+        /// `excluded`: the member accounts the bundle left out ("Not delivered to Ana").
+        case sent(seq: UInt64, at: UInt64, excluded: [ID16])
+        /// A DM whose other side waits for an Accept of its identity change: the message waits
+        /// whole, under its own id, and goes when the change is accepted (review M3).
+        case waitForKey([ID16])
         /// No answer, or the server asked for a wait: try again after it.
         case retry(after: TimeInterval?)
         /// The other side has not accepted the request: hold until it does.
@@ -105,12 +156,16 @@ extension MessagesEngine {
         guard let token else { return .stop }
         // An item with no answer yet resends the identical stored bundle (the reseal rule).
         var bundle: Wire.BundleRequest? = item.state == .sealed ? item.bundle.flatMap { try? Wire.decode(Wire.BundleRequest.self, from: $0) } : nil
+        // Accounts this send leaves out after the server showed a list this device refuses (a
+        // server that is behind, a fork) or a key change: api §14 `devices_changed`.
+        var leftOut = Set<ID16>()
         for _ in 0..<4 {
             if bundle == nil {
-                do { bundle = try await seal(item) } catch let refusal as SealRefusal {
+                do { bundle = try await seal(item, leaving: leftOut) } catch let refusal as SealRefusal {
                     switch refusal {
                     case .offline: return .retry(after: nil)
                     case .cannotSend(let why): return .failed(why)
+                    case .waitForKey(let accounts): return .waitForKey(accounts)
                     }
                 } catch { return .failed("seal") }
                 // The item is marked sealed before anything is posted; one removed meanwhile
@@ -120,7 +175,7 @@ extension MessagesEngine {
             guard let request = bundle else { return .failed("seal") }
             do {
                 let answer: Wire.BundleResponse = try await api.call("POST", "/v1/bundles", token: token, body: request)
-                return .sent(seq: answer.seq, at: answer.acceptedAt)
+                return .sent(seq: answer.seq, at: answer.acceptedAt, excluded: request.excluded)
             } catch {
                 if error.isUnknownOutcome { return .retry(after: nil) }
                 let wire = error.wire
@@ -137,8 +192,19 @@ extension MessagesEngine {
                     bundle = nil
                 case "devices_changed":
                     for account in wire?.accounts ?? [] {
-                        if let list = try? account.list.parsed() { await offerList(list, of: account.accountID, source: .outOfBand(nowMs: nowMs)) }
+                        var outcome = ListOutcome.unchanged
+                        if let list = try? account.list.parsed() {
+                            outcome = await offerList(list, of: account.accountID, source: .outOfBand(nowMs: nowMs))
+                        }
                         noteOffered(account.accountID, account.devices)
+                        // A list this device refuses, or a key change: the account is left out and
+                        // shown "Not delivered to Ana", never sealed to again and again (the loop
+                        // that otherwise ends in "Not Delivered" for everyone).
+                        var refused = false
+                        if case .refused = outcome { refused = true }
+                        if refused || trust[account.accountID]?.state == .changed, account.accountID != own?.account {
+                            leftOut.insert(account.accountID)
+                        }
                     }
                     bundle = nil
                 case "prekey_stale":
@@ -157,14 +223,14 @@ extension MessagesEngine {
                 case "request_pending": return .waitForAccept
                 case "id_reused":
                     // A bundle with this id is committed: the item is sent (api §14).
-                    return .sent(seq: wire?.seq ?? 0, at: nowMs)
+                    return .sent(seq: wire?.seq ?? 0, at: nowMs, excluded: request.excluded)
                 case "rate_limited", "quota":
                     if case .http(_, _, _, let retry) = error { return .retry(after: retry ?? 5) }
                     return .retry(after: 5)
                 case "clock_ahead": return .retry(after: 60)
                 case "idempotency_in_progress": return .retry(after: 1)
                 case "session_invalid", "account_banned", "upgrade_required", "device_required":
-                    handleSessionError(error)
+                    handleSessionError(error, token: token)
                     return .stop
                 case "not_member":
                     _ = await drainQueue()
@@ -191,8 +257,41 @@ extension MessagesEngine {
         let now = nowMs
         var changed = true
         switch outcome {
-        case .sent(let seq, let at):
+        case .sent(let seq, let at, let excluded):
             _ = try? await store.write { db in
+                if let message = item.messageID, item.kind == .message {
+                    if item.content.audience == .account, let to = item.content.toAccount.flatMap(ID16.init(uuidString:)) {
+                        // A copy for an account the message left out: it has it now, unless that
+                        // account was left out again (its key changed once more): the next
+                        // Accept makes another copy. The copy's id stays, so its self copy here
+                        // is still known.
+                        let reached = !excluded.contains(to)
+                        try db.execute(
+                            sql: """
+                                UPDATE message_exclusion SET delivered = ?, copy_seq = CASE WHEN ? THEN ? END,
+                                  content = CASE WHEN ? THEN NULL ELSE content END
+                                WHERE message_id = ? AND copy_client_id = ? AND contact_id = (SELECT id FROM contact WHERE account_id = ?)
+                                """,
+                            arguments: [reached, reached, Int64(seq), reached, message, item.clientID.bytes, to.uuidString]
+                        )
+                        // Edited while the copy was on its way: the copy gets the edit too.
+                        if reached, seq > 0, let edited = try Row.fetchOne(
+                            db, sql: "SELECT body FROM message WHERE id = ? AND kind = ? AND state != ? AND edited_at > ?",
+                            arguments: [message, StoredMessageKind.text.rawValue, StoredMessageState.unsent.rawValue, Int64(item.createdAt)]
+                        ), let body: String = edited["body"] {
+                            let content = OutboxContent(
+                                body: BodyEncoder.editText(target: item.clientID, text: body), envelopeClass: EnvelopeClass.control.rawValue,
+                                audience: .account, toAccount: to.uuidString
+                            )
+                            try Self.enqueue(
+                                content, kind: .edit, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: item.conversationRow,
+                                messageID: message, nowMs: now, in: db
+                            )
+                        }
+                    } else {
+                        try Self.noteExclusions(message: message, excluded: excluded, content: item.content, nowMs: now, in: db)
+                    }
+                }
                 if let message = item.messageID, item.kind == .message, seq > 0 {
                     try db.execute(
                         sql: "UPDATE message SET seq = coalesce(seq, ?), sort_key = CASE WHEN seq IS NULL THEN ? ELSE sort_key END, server_at = coalesce(server_at, ?), state = CASE WHEN state IN (0, 2) THEN 1 ELSE state END WHERE id = ?",
@@ -216,7 +315,10 @@ extension MessagesEngine {
             // The first message of a new DM is the request the other side sees.
         case .retry(let after):
             let age = Double(now - min(now, item.createdAt)) / 1000
-            if after == nil, age >= FixedChoices.messagesOutboxGiveUpAfter, item.kind != .receipt {
+            // "Not Delivered" only after a run of real tries: an item that waited while Plain was
+            // closed gets its tries before it gives up (and comes back on the next connect).
+            let tried = item.attempts + 1 >= FixedChoices.messagesOutboxBackoff.count
+            if after == nil, age >= FixedChoices.messagesOutboxGiveUpAfter, tried, item.kind != .receipt {
                 await markFailed(item, error: "no_answer")
             } else if item.kind == .receipt, age >= FixedChoices.messagesOutboxGiveUpAfter {
                 _ = try? await store.write { db in try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [item.id]) }
@@ -229,6 +331,13 @@ extension MessagesEngine {
                     )
                 }
                 changed = false
+            }
+        case .waitForKey(let excluded):
+            _ = try? await store.write { db in
+                try db.execute(sql: "UPDATE outbox SET state = 0, bundle = NULL WHERE id = ?", arguments: [item.id])
+                if let message = item.messageID {
+                    try Self.noteExclusions(message: message, excluded: excluded, content: item.content, nowMs: now, in: db)
+                }
             }
         case .waitForAccept:
             _ = try? await store.write { db in
@@ -273,23 +382,29 @@ extension MessagesEngine {
 
     // MARK: Sealing (protocol §8 "Signing and sealing")
 
-    enum SealRefusal: Error { case offline, cannotSend(String) }
+    enum SealRefusal: Error { case offline, cannotSend(String), waitForKey([ID16]) }
 
     /// Builds the bundle of an item: the audience at the conversation's send state, one envelope
     /// per device, each signed by this device and sealed to that device's current prekey.
-    private func seal(_ item: OutboxItem) async throws -> Wire.BundleRequest {
+    /// `leaving`: accounts left out of this send whatever their pin says (a refused list).
+    private func seal(_ item: OutboxItem, leaving: Set<ID16> = []) async throws -> Wire.BundleRequest {
         guard let own, let deviceKey else { throw SealRefusal.cannotSend("no_device") }
         guard let chain = await chain(of: item.conversation) else { throw SealRefusal.cannotSend("no_conversation") }
         if let refusal = chain.sendRefusal(for: own.account) {
             throw SealRefusal.cannotSend(refusal == .notMember ? "not_member" : "cannot_verify")
         }
         let state = chain.sendState
-        let content = item.content
+        let content = Self.sealedContent(item.content, kind: item.kind, at: state.hash)
+        // A copy for an account a message left out (`resendExcluded`) is a `message` bundle: the
+        // server takes exactly every required device, so it goes to that account and to this
+        // account's own devices, and names every other member excluded (api §5 check 7).
+        let copyTo = item.kind == .message && content.audience == .account ? content.toAccount.flatMap(ID16.init(uuidString:)) : nil
         let members: [ID16] = switch content.audience {
         case .everyone, .members: state.members.map(\.account)
-        case .account: [content.toAccount.flatMap(ID16.init(uuidString:))].compactMap { $0 }
+        case .account: copyTo.map { [own.account, $0] } ?? [content.toAccount.flatMap(ID16.init(uuidString:))].compactMap { $0 }
         case .own: [own.account]
         }
+        let others = copyTo.map { to in state.members.map(\.account).filter { $0 != to && $0 != own.account } } ?? []
         // Lists and prekeys: fetched when unknown or older than an hour (a prekey window is a week).
         let now = nowMs
         for account in members {
@@ -314,7 +429,16 @@ extension MessagesEngine {
                 offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now
             )
         }
-        guard case .success(let audience) = plan else { throw SealRefusal.cannotSend("no_keys") }
+        guard case .success(let planned) = plan else { throw SealRefusal.cannotSend("no_keys") }
+        let leftOut = leaving.intersection(members).subtracting([own.account])
+        let audience = Audience(
+            targets: planned.targets.filter { !leftOut.contains($0.account) }, excluded: Array(Set(planned.excluded).union(leftOut)).sorted()
+        )
+        // A DM's message to someone whose identity change waits for Accept waits whole: nothing
+        // is sent to only this account's own devices, and Accept sends it as it is.
+        if chain.kind == .dm, content.audience == .everyone, !planned.excluded.isEmpty {
+            throw SealRefusal.waitForKey(planned.excluded)
+        }
         guard !audience.targets.isEmpty else { throw SealRefusal.cannotSend("no_devices") }
 
         guard let senderTs = Identifiers.clientIDTimestamp(item.clientID),
@@ -359,9 +483,21 @@ extension MessagesEngine {
         }
         let input = BundleHashInput(
             clientID: item.clientID, conversationID: item.conversation, membershipVersion: state.version, membershipHash: state.hash,
-            retractSeq: content.retractSeq, excluded: content.audience == .everyone ? audience.excluded : [], envelopes: envelopes
+            retractSeq: content.retractSeq,
+            excluded: content.audience == .everyone ? audience.excluded : copyTo != nil ? Array(Set(others + audience.excluded)).sorted() : [],
+            envelopes: envelopes
         )
         do { return try Wire.BundleRequest(input) } catch { throw SealRefusal.cannotSend("bundle") }
+    }
+
+    /// What an item seals at a membership state. A group name describes the commit its envelope
+    /// is sealed at (protocol §9 `group_meta`): one queued before a membership change, or resealed
+    /// after a 409, names the state it is sealed at now, or every recipient refuses it.
+    nonisolated static func sealedContent(_ content: OutboxContent, kind: StoredOutboxKind, at hash: Bytes32) -> OutboxContent {
+        guard kind == .control, case .groupMeta(let commit, let name, nil)? = try? Body.parse(content.body), commit != hash else { return content }
+        var rebound = content
+        rebound.body = BodyEncoder.groupMeta(commit: hash, name: name)
+        return rebound
     }
 
     // MARK: Enqueue
@@ -380,10 +516,157 @@ extension MessagesEngine {
         )
     }
 
+    /// The connection is back: items that gave up for want of an answer try again by themselves,
+    /// with their stored bundle (the reseal rule), within a day of their send.
+    func requeueUnanswered() async {
+        guard let store else { return }
+        let now = nowMs
+        let since = Int64(now) - Int64(FixedChoices.messagesOutboxAutoRetryWithin * 1000)
+        let moved = (try? await store.write { db -> Int in
+            let ids = try Int64.fetchAll(
+                db,
+                sql: """
+                    SELECT o.id FROM outbox o LEFT JOIN message m ON m.id = o.message_id
+                    WHERE o.state = 3 AND o.last_error = 'no_answer' AND o.kind != 4 AND coalesce(m.sent_at, o.created_at) >= ?
+                    """,
+                arguments: [since]
+            )
+            for id in ids {
+                try db.execute(
+                    sql: """
+                        UPDATE outbox SET state = CASE WHEN bundle IS NULL THEN 1 ELSE 2 END, attempts = 0, next_attempt_at = ?, created_at = ?,
+                          last_error = NULL WHERE id = ?
+                        """,
+                    arguments: [Int64(now), Int64(now), id]
+                )
+                try db.execute(sql: "UPDATE message SET state = 0 WHERE state = 2 AND id = (SELECT message_id FROM outbox WHERE id = ? AND kind = 0)", arguments: [id])
+            }
+            return ids.count
+        }) ?? 0
+        guard moved > 0 else { return }
+        await publishAll()
+        for conversation in (try? await store.read({ db in try String.fetchAll(db, sql: "SELECT DISTINCT c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.state IN (1, 2)") })) ?? [] {
+            emit(.messagesChanged(conversationID: conversation))
+        }
+        wakeOutbox()
+    }
+
     func publishUnsent() async {
         guard let store else { return }
         let count = (try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (0, 1, 2)") } ?? 0) ?? 0
         emit(.unsentCount(Int(count)))
+    }
+
+    // MARK: Left out ("Not delivered to Ana", protocol §6 rule 2; review M3)
+
+    /// Records who a message send left out, with what was sent, in the send's transaction. The
+    /// accounts it reached are delivered; a copy already made for an account stays as it is.
+    nonisolated static func noteExclusions(message: Int64, excluded: [ID16], content: OutboxContent, nowMs: UInt64, in db: Database) throws {
+        let contacts = try excluded.map { try db.contactID($0, nowMs: nowMs) }
+        let marks = contacts.map { _ in "?" }.joined(separator: ",")
+        try db.execute(
+            sql: "UPDATE message_exclusion SET delivered = 1, content = NULL WHERE message_id = ? AND copy_client_id IS NULL"
+                + (contacts.isEmpty ? "" : " AND contact_id NOT IN (\(marks))"),
+            arguments: StatementArguments([message] + contacts)
+        )
+        let stored = try JSONEncoder().encode(content)
+        for contact in contacts {
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO message_exclusion (message_id, contact_id, content) VALUES (?, ?, ?)",
+                arguments: [message, contact, stored]
+            )
+        }
+    }
+
+    /// After Accept, or when a left-out account publishes a list again: what it was left out of
+    /// goes to it. A DM's waiting message is sent as it is. A message that went to everyone else
+    /// gets a copy to this account alone, for messages inside the resend window still there.
+    func resendExcluded(to account: ID16) async {
+        guard let store else { return }
+        let now = nowMs
+        _ = try? await store.write { db in
+            // Past the resend window nothing more is copied: what was kept to copy goes.
+            try db.execute(
+                sql: "UPDATE message_exclusion SET content = NULL WHERE content IS NOT NULL AND message_id IN (SELECT id FROM message WHERE sent_at < ?)",
+                arguments: [Int64(now - min(now, MessagesRules.resendRequestWindowMs))]
+            )
+            guard let contact = try db.int("SELECT id FROM contact WHERE account_id = ?", [account.uuidString]) else { return }
+            try db.execute(
+                sql: """
+                    UPDATE outbox SET state = 1, next_attempt_at = ? WHERE state = 0 AND kind = 0
+                      AND message_id IN (SELECT message_id FROM message_exclusion WHERE contact_id = ? AND delivered = 0)
+                    """,
+                arguments: [Int64(now), contact]
+            )
+            let rows = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT x.message_id, x.content, m.conversation_id, m.state, m.kind, m.body, m.edit_count, m.sent_at FROM message_exclusion x
+                    JOIN message m ON m.id = x.message_id
+                    WHERE x.contact_id = ? AND x.delivered = 0 AND m.seq IS NOT NULL
+                      AND (x.copy_client_id IS NULL OR (x.copy_seq IS NULL AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.client_id = x.copy_client_id)))
+                    ORDER BY m.sort_key
+                    """,
+                arguments: [contact]
+            )
+            for r in rows {
+                let sentAt = UInt64(r["sent_at"] as Int64)
+                guard (r["state"] as Int64) != StoredMessageState.unsent.rawValue, now - min(now, sentAt) <= MessagesRules.resendRequestWindowMs,
+                      let data = r["content"] as Data?, var copy = try? JSONDecoder().decode(OutboxContent.self, from: data)
+                else { continue }
+                copy.audience = .account
+                copy.toAccount = account.uuidString
+                copy.pingAccounts = copy.pingAccounts.filter { $0 == account.uuidString }
+                // An edit made meanwhile: the copy carries the text as it is now.
+                if (r["kind"] as Int64) == StoredMessageKind.text.rawValue, (r["edit_count"] as Int64) > 0, let body = r["body"] as String? {
+                    copy.body = BodyEncoder.text(body, mentions: copy.pingAccounts.compactMap(ID16.init(uuidString:)))
+                }
+                let client = Identifiers.makeClientID(nowMs: now)
+                let message: Int64 = r["message_id"]
+                try Self.enqueue(copy, kind: .message, clientID: client, conversationRow: r["conversation_id"], messageID: message, nowMs: now, in: db)
+                try db.execute(
+                    sql: "UPDATE message_exclusion SET copy_client_id = ? WHERE message_id = ? AND contact_id = ?",
+                    arguments: [client.bytes, message, contact]
+                )
+            }
+        }
+        wakeOutbox()
+    }
+
+    /// An unsend or an edit of a message also reaches the copies made for accounts it left out:
+    /// each copy is its own message on that account's devices.
+    nonisolated static func followCopies(
+        of message: Int64, conversationRow: Int64, kind: StoredOutboxKind, editedText: String? = nil, nowMs: UInt64, in db: Database,
+        body: (_ copy: ID16, _ copySeq: UInt64) -> (body: Data, retractSeq: UInt64?)
+    ) throws {
+        // A copy not sealed yet: an unsend takes it back; an edit sends the copy with the new text.
+        if kind == .unsend {
+            try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind = 0 AND state IN (0, 1, 3)", arguments: [message])
+            try db.execute(sql: "UPDATE message_exclusion SET delivered = 1 WHERE message_id = ?", arguments: [message])
+        } else if let editedText {
+            for r in try Row.fetchAll(db, sql: "SELECT id, content FROM outbox WHERE message_id = ? AND kind = 0 AND state IN (0, 1)", arguments: [message]) {
+                guard var copy = try? JSONDecoder().decode(OutboxContent.self, from: r["content"] as Data), copy.audience == .account else { continue }
+                copy.body = BodyEncoder.text(editedText, mentions: copy.pingAccounts.compactMap(ID16.init(uuidString:)))
+                try db.execute(sql: "UPDATE outbox SET content = ? WHERE id = ?", arguments: [try JSONEncoder().encode(copy), r["id"] as Int64])
+            }
+        }
+        let copies = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT x.copy_client_id, x.copy_seq, c.account_id FROM message_exclusion x JOIN contact c ON c.id = x.contact_id
+                WHERE x.message_id = ? AND x.delivered = 1 AND x.copy_client_id IS NOT NULL AND x.copy_seq IS NOT NULL
+                """,
+            arguments: [message]
+        )
+        for r in copies {
+            guard let copy = ID16(blob: r["copy_client_id"] as Data) else { continue }
+            let made = body(copy, UInt64(r["copy_seq"] as Int64))
+            let content = OutboxContent(
+                body: made.body, envelopeClass: EnvelopeClass.control.rawValue, audience: .account, toAccount: r["account_id"],
+                retractSeq: made.retractSeq
+            )
+            try enqueue(content, kind: kind, clientID: Identifiers.makeClientID(nowMs: nowMs), conversationRow: conversationRow, messageID: message, nowMs: nowMs, in: db)
+        }
     }
 
     // MARK: Conversations

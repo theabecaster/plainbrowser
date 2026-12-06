@@ -157,11 +157,17 @@ extension MessagesEngine {
             if decision == .reseal { chains[conversation] = chain }
             let moved = chain
             let left = op == .leave
-            try await store.write { db in
+            let title = try await store.write { db -> String? in
                 if decision == .reseal { try self.saveChain(moved, in: db, nowMs: now, own: account) }
-                guard left, let row = try db.conversationRowID(conversation) else { return }
+                guard let row = try db.conversationRowID(conversation) else { return nil }
+                guard left else { return try String.fetchOne(db, sql: "SELECT title FROM conversation WHERE id = ?", arguments: [row]) }
                 try Self.clearConversation(row, in: db)
                 try db.execute(sql: "UPDATE conversation SET state = 3 WHERE id = ?", arguments: [row])
+                return nil
+            }
+            // People just added see the group's name, not a list of handles (M25).
+            if op == .add, decision == .reseal, let title, !title.isEmpty {
+                await sendGroupName(title, conversation: conversation, hash: signed.commitHash)
             }
             await publishAll()
             emit(.messagesChanged(conversationID: conversationID))

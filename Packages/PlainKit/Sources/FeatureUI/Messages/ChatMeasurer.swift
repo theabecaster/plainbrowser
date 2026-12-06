@@ -153,6 +153,8 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var footer: CGRect?
     var footerText: String?
     var footerRetries = false
+    /// The footer says something went wrong, with no action ("Not delivered to Ana").
+    var footerWarns = false
     /// The time at the row's trailing edge, pulled into view with the timestamps.
     var time: String?
 
@@ -334,6 +336,9 @@ nonisolated enum ChatMeasurer {
             // A message on its way says nothing: the bubble is there. It says so only when it waits.
             if delivery == .sending { break }
             footerParts.append(MessagesWording.delivery(delivery))
+        case .notDelivered(let names):
+            footerParts.append(MessagesWording.notDelivered(to: names))
+            layout.footerWarns = true
         case nil:
             break
         }

@@ -34,6 +34,79 @@ final class MessagesStore: Sendable {
             // Who added this account to a group: the person a group request is from.
             try db.execute(sql: "ALTER TABLE conversation ADD COLUMN added_by_contact_id INTEGER")
         }
+        m.registerMigration("m4.pending_prekeys") { db in
+            // A prekey signed and stored before its upload (state 3) keeps the bytes it was sent
+            // with, so a lost answer retries the very same keys (review M13).
+            try db.execute(sql: """
+                ALTER TABLE own_prekey ADD COLUMN signed_pk BLOB;
+                ALTER TABLE own_prekey ADD COLUMN signed_sig BLOB;
+                """)
+        }
+        m.registerMigration("m4.trust") { db in
+            // The whole pin, read back as stored (docs/decisions.md "Messages trust: the stored
+            // pin"); commit rows that wait for their actor's key; the accounts a sent message left
+            // out ("Not delivered to Ana") until it reaches them.
+            try db.execute(sql: """
+                ALTER TABLE contact ADD COLUMN trust_record BLOB;
+                CREATE TABLE held_commit (
+                  id INTEGER PRIMARY KEY,
+                  queue_number INTEGER NOT NULL,
+                  seq INTEGER NOT NULL,
+                  conversation_server_id TEXT NOT NULL,
+                  actor_account TEXT NOT NULL,
+                  change BLOB NOT NULL,
+                  received_at INTEGER NOT NULL
+                );
+                CREATE INDEX held_commit_on_conversation ON held_commit(conversation_server_id, queue_number);
+                CREATE TABLE message_exclusion (
+                  message_id INTEGER NOT NULL REFERENCES message(id) ON DELETE CASCADE,
+                  contact_id INTEGER NOT NULL REFERENCES contact(id) ON DELETE CASCADE,
+                  content BLOB,
+                  copy_client_id BLOB,
+                  copy_seq INTEGER,
+                  delivered INTEGER NOT NULL DEFAULT 0,
+                  PRIMARY KEY (message_id, contact_id)
+                ) WITHOUT ROWID;
+                """)
+        }
+        m.registerMigration("m4.account-data") { db in
+            // Account data follows the account (docs/messages-account-data.md): the history log's
+            // records waiting to go up, the ids this device has written or read, records whose
+            // conversation is not here yet, ids to forget on the server, and the messages stored
+            // before the log existed (each becomes one snapshot record).
+            try db.execute(sql: """
+                CREATE TABLE history_out (
+                  record_id BLOB PRIMARY KEY NOT NULL,
+                  record BLOB NOT NULL,
+                  created_at INTEGER NOT NULL
+                ) WITHOUT ROWID;
+                CREATE TABLE history_seen (
+                  record_id BLOB PRIMARY KEY NOT NULL
+                ) WITHOUT ROWID;
+                CREATE TABLE history_inbox (
+                  record_id BLOB PRIMARY KEY NOT NULL,
+                  conversation_server_id TEXT NOT NULL,
+                  seq INTEGER NOT NULL,
+                  record BLOB NOT NULL,
+                  received_at INTEGER NOT NULL
+                ) WITHOUT ROWID;
+                CREATE INDEX history_inbox_on_conversation ON history_inbox(conversation_server_id, seq);
+                CREATE TABLE history_forget (
+                  record_id BLOB PRIMARY KEY NOT NULL
+                ) WITHOUT ROWID;
+                CREATE TABLE history_seed (
+                  message_id INTEGER PRIMARY KEY NOT NULL
+                );
+                CREATE TABLE history_ref (
+                  target BLOB NOT NULL,
+                  record_id BLOB NOT NULL,
+                  PRIMARY KEY (target, record_id)
+                ) WITHOUT ROWID;
+                INSERT INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL AND state != 4 AND kind IN (0, 2, 5);
+                ALTER TABLE message ADD COLUMN author_device TEXT;
+                ALTER TABLE message ADD COLUMN snapshot_seq INTEGER NOT NULL DEFAULT 0;
+                """)
+        }
         return m
     }
 
@@ -142,6 +215,12 @@ struct StoredCardData: Codable, Sendable, Equatable {
     var imageAspect: Double?
     var thumb: Data?
     var attachmentRowID: Int64?
+}
+
+/// What a `system` message row says (`message.card_data`): today only a group's new name.
+struct StoredNotice: Codable, Sendable, Equatable {
+    /// The group's new name; empty when it was cleared.
+    var renamed: String?
 }
 
 extension ID16 {

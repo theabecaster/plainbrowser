@@ -154,6 +154,7 @@ actor PreviewBackend: MessagesBackend {
         case .unsent: "Message unsent"
         case .unreadable: "Message could not be decrypted"
         case .unsupported: "Update Plain to see this message."
+        case .notice: ""
         }
     }
 
@@ -375,6 +376,12 @@ actor PreviewBackend: MessagesBackend {
     }
 
     func deleteAccount() { signOut() }
+    func replaceAccountKey() {}
+    func retrySetup() {}
+    func clearSessionEnd() {}
+    func confirmAccountSwitch() {}
+    func cancelAccountSwitch() {}
+    func backgroundRefresh() {}
     func reauthenticateWithApple(identityToken: String, authorizationCode: String, nonce: String) {}
 
     func setProfile(_ value: MessagesProfile) {
@@ -508,8 +515,11 @@ actor PreviewBackend: MessagesBackend {
         return (Array(all.suffix(limit)), all.count > limit, Int64(all.count))
     }
 
-    func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) {
-        guard var c = byID[conversationID], let me = account.account else { return }
+    func sendDueNow(within seconds: TimeInterval) -> Bool { true }
+
+    @discardableResult
+    func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) -> Bool {
+        guard var c = byID[conversationID], let me = account.account else { return false }
         let quote = message.replyTo.flatMap { target in
             c.messages.first { $0.id == target }.map { MessageItem.ReplyQuote(messageID: target, sender: $0.sender, text: $0.text) }
         }
@@ -525,6 +535,7 @@ actor PreviewBackend: MessagesBackend {
         byID[conversationID] = c
         drafts[conversationID] = nil
         touch(conversationID)
+        return true
     }
 
     func retry(messageID: String, conversationID: String) {
@@ -602,6 +613,16 @@ actor PreviewBackend: MessagesBackend {
     func setMuted(until: Date?, conversationID: String) throws {
         guard byID[conversationID] != nil else { throw MessagesError.notFound }
         byID[conversationID]?.summary.mutedUntil = until
+        publishLists()
+    }
+
+    func setPinned(_ pinned: Bool, conversationID: String) {
+        byID[conversationID]?.summary.isPinned = pinned
+        publishLists()
+    }
+
+    func setMarkedUnread(_ unread: Bool, conversationID: String) {
+        byID[conversationID]?.summary.isMarkedUnread = unread
         publishLists()
     }
 

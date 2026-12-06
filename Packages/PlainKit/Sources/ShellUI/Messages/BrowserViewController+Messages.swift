@@ -131,6 +131,22 @@ extension BrowserViewController {
         showMessages()
     }
 
+    /// The window has finished launching and is on screen: a notification's open can land.
+    public var canOpenMessages: Bool { tabsUI.isLaunchDone && view.window != nil && messagesUI.zoom == nil }
+
+    /// A notification's tap: whatever sheet is up closes first, then the conversation opens
+    /// (a tap never does nothing because something else was on screen).
+    public func openMessagesFromNotification(conversationID: String?) {
+        let open = { [weak self] in
+            guard let self else { return }
+            if let conversationID { self.openMessages(conversationID: conversationID) } else { self.showMessages() }
+        }
+        let root = navigationController ?? self
+        if isEditingAddress { endAddressEditing() }
+        guard root.presentedViewController != nil else { return open() }
+        root.dismiss(animated: true, completion: open)
+    }
+
     /// A connection that is still gone a few seconds after Messages opens is said in the list;
     /// the moment it takes to connect is not.
     private func noteMessagesActive(_ model: MessagesServiceModel) {
@@ -724,12 +740,45 @@ extension BrowserViewController {
         let host = SendPageView.makeController(
             model: model, url: card.url, title: card.title, card: post,
             onCancel: { [weak presenter] in presenter?.dismiss(animated: true) },
-            onSent: { [weak presenter] _ in
-                Haptic.success.play()
+            onSent: { [weak self, weak presenter] sent in
                 presenter?.dismiss(animated: true)
+                self?.confirmSends(sent)
             }
         )
         presenter.present(host, animated: true)
+    }
+
+    /// Send in Plain's line, once the messages have left (or could not): "Sent" is never said
+    /// for a message still on this phone.
+    func confirmSends(_ sent: [ChatSend]) {
+        guard let model = messagesModel, let first = sent.first else { return }
+        Task { [weak self] in
+            let deadline = ContinuousClock.now + FixedChoices.messagesSendConfirmWait
+            @MainActor func deliveries() -> [ChatDelivery?] {
+                sent.map { s in model.messages(in: s.conversation).first { $0.id == s.message }?.delivery }
+            }
+            while ContinuousClock.now < deadline, deliveries().contains(where: { $0 == nil || $0 == .sending }) {
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+            guard let self else { return }
+            let states = deliveries()
+            let line: String
+            var haptic: Haptic? = .success
+            if let failed = zip(sent, states).first(where: { $0.1 == .failed })?.0 {
+                line = String(localized: "Not sent to \(failed.name)")
+                haptic = .failed
+            } else if let held = zip(sent, states).first(where: { $0.1 == .waitingForAccept })?.0 {
+                // Held until the other side accepts: it has not reached them.
+                line = String(localized: "Waiting for \(held.name) to accept")
+                haptic = nil
+            } else if states.contains(where: { $0 == nil || $0 == .sending }) {
+                line = sent.count == 1 ? String(localized: "Waiting to send to \(first.name)") : String(localized: "Waiting to send")
+                haptic = nil
+            } else {
+                line = sent.count == 1 ? String(localized: "Sent to \(first.name)") : String(localized: "Sent to \(sent.count) conversations")
+            }
+            self.showToastWhenFree { [weak self] in self?.tabsUI.toast.show(line, haptic: haptic) }
+        }
     }
 
     /// The Passport and Site Comments meet Messages here, once per window, when the app gave a
@@ -765,13 +814,8 @@ extension BrowserViewController {
         let host = SendPageView.makeController(
             model: model, url: url, title: title,
             onCancel: { [weak self] in self?.closeSheet() },
-            onSent: { [weak self] names in
-                self?.closeSheet {
-                    guard let self, let first = names.first else { return }
-                    let message = names.count == 1
-                        ? String(localized: "Sent to \(first)") : String(localized: "Sent to \(names.count) conversations")
-                    self.showToastWhenFree { [weak self] in self?.tabsUI.toast.show(message, haptic: .success) }
-                }
+            onSent: { [weak self] sent in
+                self?.closeSheet { [weak self] in self?.confirmSends(sent) }
             }
         )
         present(host, signpost: Signposts.messagesSendPage)

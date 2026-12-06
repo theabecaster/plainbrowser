@@ -28,6 +28,8 @@ nonisolated struct ChatTimeline: Sendable {
         case delivery(ChatDelivery)
         /// Not sent: the line carries Retry.
         case failed
+        /// Sent, but not to these people yet: on every such message, not only the last.
+        case notDelivered([String])
     }
 
     nonisolated enum Row: Hashable, Sendable {
@@ -78,6 +80,8 @@ nonisolated struct ChatTimeline: Sendable {
                 if message.isOwn, let delivery = message.delivery {
                     if delivery == .failed {
                         status = .failed
+                    } else if !message.notDeliveredTo.isEmpty {
+                        status = .notDelivered(message.notDeliveredTo)
                     } else if index == lastOwn {
                         status = .delivery(delivery)
                     }

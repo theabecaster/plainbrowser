@@ -18,7 +18,31 @@ enum MessagesPushWiring {
             secrets: environment.map { KeychainSecretStore.make(configuration: $0.keychain, process: .app) },
             environment: environment,
             registerForRemote: { UIApplication.shared.registerForRemoteNotifications() },
+            keepAlive: {
+                // An inline reply's send runs to its end even when iOS would suspend Plain.
+                let task = ReplyBackgroundTask()
+                return { task.end() }
+            },
             open: open
         )
+    }
+}
+
+/// One background task for an inline reply's send: begun when made, ended once (by the send or
+/// by iOS's expiry, whichever comes first).
+@MainActor
+private final class ReplyBackgroundTask {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init() {
+        id = UIApplication.shared.beginBackgroundTask(withName: "Messages reply") { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }

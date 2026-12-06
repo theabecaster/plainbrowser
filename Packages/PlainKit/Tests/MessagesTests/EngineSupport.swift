@@ -16,6 +16,10 @@ actor Probe {
     private(set) var unsent = 0
     private(set) var changes = 0
     private(set) var profile = MessagesProfile()
+    private(set) var setupStep = MessagesSetupStep.publishing
+    /// Every setup step seen, in order.
+    private(set) var setupSteps: [MessagesSetupStep] = []
+    private(set) var sessionEnd: MessagesSessionEnd?
     /// The profile as it stood when the account first showed as ready.
     private(set) var profileWhenReady: MessagesProfile?
     private var task: Task<Void, Never>?
@@ -35,6 +39,10 @@ actor Probe {
             account = v
             if v.isReady, profileWhenReady == nil { profileWhenReady = profile }
         case .profile(let v): profile = v
+        case .setupStep(let v):
+            setupStep = v
+            if setupSteps.last != v { setupSteps.append(v) }
+        case .sessionEnd(let v): sessionEnd = v
         case .connection(let v): connection = v
         case .conversations(let v): conversations = v
         case .requests(let v): requests = v
@@ -71,11 +79,16 @@ struct TestDevice: Sendable {
     static func make(
         transport: any MessagesTransport, baseURL: URL, secret: String?, secrets: InMemorySecretStore = InMemorySecretStore(),
         directory: URL? = nil, sleep: (@Sendable (TimeInterval) async -> Void)? = nil, now: (@Sendable () -> UInt64)? = nil,
-        shared: MessagesSharedFiles? = nil
+        shared: MessagesSharedFiles? = nil, cloud: InMemorySecretStore? = nil, keyWait: TimeInterval = 0.4
     ) async -> TestDevice {
+        // With `cloud`, the account key lives in a store the person's devices share (iCloud
+        // Keychain); everything else stays in `secrets`.
+        let store: any SecretStore = cloud.map { SyncedSecretStore(local: secrets, cloud: $0) } ?? secrets
         var config = MessagesEngineConfiguration(
-            server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: secrets, transport: transport, devAuthSecret: secret
+            server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: store, transport: transport, devAuthSecret: secret
         )
+        config.accountKeyWait = keyWait
+        config.accountKeyPoll = 0.05
         config.baseURL = baseURL
         config.shared = shared
         if let sleep { config.sleep = sleep }
@@ -106,6 +119,7 @@ struct TestDevice: Sendable {
             case .unsent: "<unsent>"
             case .unreadable: "<unreadable>"
             case .unsupported: "<unsupported>"
+            case .notice(let n): "<notice:\(n)>"
             }
         }
     }
@@ -119,6 +133,25 @@ struct TestDevice: Sendable {
         await engine.send(OutgoingMessage(text: text, replyTo: replyTo), id: id, sentAt: Date(), conversationID: conversation)
         return id
     }
+}
+
+/// A device's Keychain under iCloud Keychain: the account key, the one item that syncs, is in
+/// `cloud`, which the person's devices share; the rest is this device's own.
+final class SyncedSecretStore: SecretStore, @unchecked Sendable {
+    let local: InMemorySecretStore
+    let cloud: InMemorySecretStore
+
+    init(local: InMemorySecretStore, cloud: InMemorySecretStore) {
+        self.local = local
+        self.cloud = cloud
+    }
+
+    private func store(_ item: SecretItem) -> InMemorySecretStore { item.synchronizable ? cloud : local }
+    func read(_ item: SecretItem) throws -> Data? { try store(item).read(item) }
+    func write(_ item: SecretItem, _ value: Data) throws { try store(item).write(item, value) }
+    func delete(_ item: SecretItem) throws { try store(item).delete(item) }
+    func prekeyIDs() throws -> [ID16] { try local.prekeyIDs() }
+    func deleteDeviceItems() throws { try local.deleteDeviceItems() }
 }
 
 /// Two people on the scripted server, signed up, with an accepted DM between them.
@@ -172,6 +205,39 @@ struct Pair {
             out += "\(name): conn=\(await d.probe.connection) outbox=\(rows) texts=\(await d.texts(in: conversation)) "
         }
         return out + "bundles=\(await server.count("POST /v1/bundles"))"
+    }
+
+    /// For trust tests (review B4, package 3): `name` ("ana" or "ben") sets Messages up again on a
+    /// new phone without the account key, the live way (protocol §6 "Asking first"): the phone
+    /// waits, reaches the choice, picks Set Up Again, and the server takes the new key. The old
+    /// phone is signed out (`device_replaced`). Returns the new phone, active; the friend then
+    /// sees "identity changed" and can Accept.
+    func replaceKey(of name: String) async throws -> TestDevice {
+        let sleeps = sleeps, clock = clock
+        return try await Self.replaceKey(
+            of: name, on: server,
+            sleep: { seconds in
+                sleeps.record(seconds)
+                clock.advance(seconds)
+                try? await Task.sleep(for: .milliseconds(5))
+            },
+            now: { clock.now }
+        )
+    }
+
+    /// The same live replace path for tests that build their own devices on `server` (the trust
+    /// end-to-end test): a new phone without the account key, Set Up Again, active.
+    static func replaceKey(
+        of name: String, on server: FakeServer,
+        sleep: (@Sendable (TimeInterval) async -> Void)? = nil, now: (@Sendable () -> UInt64)? = nil
+    ) async throws -> TestDevice {
+        let phone = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: now)
+        try await phone.engine.signInForDevelopment(name: name)
+        try await eventually("\(name)'s choice") { await phone.probe.setupStep == .keyMissing }
+        try await phone.engine.replaceAccountKey()
+        try await eventually("\(name)'s new phone is ready") { await phone.probe.account.isReady }
+        await phone.engine.setActive(true)
+        return phone
     }
 
     func stop() async {

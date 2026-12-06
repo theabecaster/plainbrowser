@@ -24,20 +24,13 @@ extension MessagesService {
         let bundleID = bundle.bundleIdentifier ?? "dev.abrahamgonzalez.plainbrowser"
         let shared = MessagesSharedEnvironment.current(bundle: bundle, api: server.apiBaseURL, bundlePrefix: bundleID)
         let secrets = liveSecretStore(bundle: bundle, server: server)
-        let root: URL
-        if TestIsolation.isActive {
-            // Fails closed: an isolated run never falls through to the owner's folder.
-            root = TestIsolation.folder("Messages")
-                ?? FileManager.default.temporaryDirectory.appending(path: "PlainIsolatedMessages", directoryHint: .isDirectory)
-        } else {
-            root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        }
+        let directory = liveDirectory(server: server)
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
         // Debug builds only carry the dev sign-in secret (project.yml, PlainDevAuthSecret).
         let secret = ProcessInfo.processInfo.environment["PLAIN_DEV_AUTH_SECRET"]
             ?? bundle.object(forInfoDictionaryKey: "PlainDevAuthSecret") as? String
         var configuration = MessagesEngineConfiguration(
-            server: server, directory: root.appending(path: server.storeName, directoryHint: .isDirectory),
+            server: server, directory: directory,
             clientHeader: "ios/\(build)/\(MessagesRules.protocolVersion)", secrets: secrets, transport: URLSessionTransport(),
             devAuthSecret: server == .dev ? secret.flatMap { $0.isEmpty ? nil : $0 } : nil
         )
@@ -59,6 +52,20 @@ extension MessagesService {
         let keychain = shared?.keychain ?? KeychainConfiguration(
             bundlePrefix: bundleID, appGroup: MessagesSharedEnvironment.appKeychainGroup(shared: group, bundlePrefix: bundleID), sharedGroup: group
         )
-        return FreshInstallSecrets(KeychainSecretStore.make(configuration: keychain, process: .app))
+        return FreshInstallSecrets(KeychainSecretStore.make(configuration: keychain, process: .app), directory: liveDirectory(server: server))
+    }
+
+    /// Messages' folder for this build's server: `Application Support/<storeName>`, or the test
+    /// run's own folder in an isolated run.
+    nonisolated static func liveDirectory(server: FixedChoices.MessagesServer) -> URL {
+        let root: URL
+        if TestIsolation.isActive {
+            // Fails closed: an isolated run never falls through to the owner's folder.
+            root = TestIsolation.folder("Messages")
+                ?? FileManager.default.temporaryDirectory.appending(path: "PlainIsolatedMessages", directoryHint: .isDirectory)
+        } else {
+            root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        }
+        return root.appending(path: server.storeName, directoryHint: .isDirectory)
     }
 }

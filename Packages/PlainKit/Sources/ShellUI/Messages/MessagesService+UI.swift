@@ -3,6 +3,7 @@ import BrowserCore
 import FeatureUI
 import Foundation
 import Messages
+import Network
 import Observation
 
 /// `MessagesService` as the Messages interface reads it (`FeatureUI.MessagesUIModel`): the one
@@ -10,7 +11,8 @@ import Observation
 /// side and `UUID`s on the interface's. What the engine does not have yet is kept here, on the
 /// device, or left out through `capabilities`:
 ///
-/// - pins and "marked unread" live on this device (`UserDefaults`, memory);
+/// - pins and "marked unread" belong to the account (the engine keeps them in its settings
+///   record, so every device shows the same);
 /// - a group's members are read from the engine when its conversation or info shows, and kept
 ///   here for the screens' synchronous reads.
 @Observable
@@ -21,19 +23,26 @@ final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored private var threads: [UUID: MessagesThread] = [:]
     @ObservationIgnored private let builder = CardBuilder()
     @ObservationIgnored private let defaults: UserDefaults
-    private var pinned: Set<UUID>
-    private var markedUnread: Set<UUID> = []
     /// Members by group, as last read from the engine.
     private var memberLists: [UUID: [ChatMember]] = [:]
     @ObservationIgnored private var memberLoads: Set<UUID> = []
+    @ObservationIgnored private var drafts: [UUID: String] = [:]
     private(set) var failure: ChatFailure?
 
+    /// Where pins lived before they belonged to the account: moved to the account once.
     private static let pinnedKey = "messages.pinned"
 
     init(service: MessagesService, defaults: UserDefaults = TestIsolation.defaults) {
         self.service = service
         self.defaults = defaults
-        pinned = Set((defaults.stringArray(forKey: Self.pinnedKey) ?? []).compactMap(UUID.init(uuidString:)))
+    }
+
+    /// Pins this device kept before they belonged to the account go to the account, once it is
+    /// ready to take them.
+    private func movePinsToAccount() {
+        guard service.account.isReady, let old = defaults.stringArray(forKey: Self.pinnedKey) else { return }
+        defaults.removeObject(forKey: Self.pinnedKey)
+        for id in old where UUID(uuidString: id) != nil { service.setPinned(true, conversationID: id.lowercased()) }
     }
 
     // MARK: Reads
@@ -46,7 +55,8 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     var conversations: [ChatSummary] {
-        service.conversations.compactMap { summary in
+        movePinsToAccount()
+        return service.conversations.compactMap { summary in
             guard let id = UUID(uuidString: summary.id) else { return nil }
             let delivery = summary.previewIsOwn ? summary.previewDelivery : nil
             let preview = summary.preview ?? ""
@@ -55,10 +65,16 @@ final class MessagesServiceModel: MessagesUIModel {
                 memberCount: summary.memberCount,
                 preview: summary.previewIsOwn && !preview.isEmpty ? String(localized: "You: \(preview)") : preview,
                 date: summary.lastActivity, unreadCount: summary.unreadCount,
-                isMarkedUnread: markedUnread.contains(id), mutedUntil: summary.mutedUntil, isPinned: pinned.contains(id),
+                isMarkedUnread: summary.isMarkedUnread, mutedUntil: summary.mutedUntil, isPinned: summary.isPinned,
                 isWaitingToSend: delivery == .sending, hasFailed: delivery == .failed, draft: summary.draft
             )
             row.isReadOnly = summary.isReadOnly
+            row.readOnlyReason = switch summary.readOnlyReason {
+            case .left?: .left
+            case .removed?: .removed
+            case .unverifiable?: .unverifiable
+            case nil: summary.isReadOnly ? .removed : nil
+            }
             return row
         }
     }
@@ -67,9 +83,18 @@ final class MessagesServiceModel: MessagesUIModel {
     var requestCount: Int { service.requests.filter { $0.direction == .incoming }.count }
 
     var connection: ChatConnection {
-        // "Connecting" is quiet: only a connection that is gone is said.
-        service.connection == .offline && service.account.isReady && isActive ? .offline : .online
+        // "Connecting" is quiet: only a connection that is gone is said, and why: no network
+        // here, cellular off for Plain, or a network that does not reach Messages' server.
+        guard service.connection == .offline, service.account.isReady, isActive else { return .online }
+        switch network.state {
+        case .online: return .unreachable
+        case .cellularOff: return .cellularOff
+        case .offline, .unknown: return .offline
+        }
     }
+
+    /// Whether this phone has a network at all, for the line above (`MessagesNetwork`).
+    @ObservationIgnored private let network = MessagesNetwork()
 
     /// Set by the shell with the app's state: before the first `setActive(true)` the stream is
     /// off by design, and that is no reason to say "You're offline."
@@ -82,7 +107,6 @@ final class MessagesServiceModel: MessagesUIModel {
     func setVisible(_ visible: Bool, conversation: UUID) {
         service.setVisible(visible, conversationID: Self.string(conversation))
         if visible {
-            markedUnread.remove(conversation)
             service.markRead(Self.string(conversation))
             loadMembers(of: conversation)
         }
@@ -104,10 +128,13 @@ final class MessagesServiceModel: MessagesUIModel {
     func hasEarlier(in conversation: UUID) -> Bool { thread(conversation).hasEarlier }
     func loadEarlier(in conversation: UUID) async { await thread(conversation).loadEarlier() }
 
-    /// What was last read; asking also reads it again, so the info sheet fills in a moment.
+    /// What was last read. A list that no longer matches the group's size (someone joined or
+    /// left since) is read again, so the info sheet follows in a moment.
     func members(of conversation: UUID) -> [ChatMember] {
-        if memberLists[conversation] == nil { loadMembers(of: conversation) }
-        return memberLists[conversation] ?? []
+        let cached = memberLists[conversation]
+        let count = service.conversations.first { $0.id == Self.string(conversation) }?.memberCount
+        if cached == nil || (count != nil && cached?.count != count) { loadMembers(of: conversation) }
+        return cached ?? []
     }
 
     private func loadMembers(of conversation: UUID) {
@@ -123,11 +150,16 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
+    /// The draft as this process last set it, else as the engine last published it: a write
+    /// reaches the published list a moment later, and a conversation opening in that moment (the
+    /// Duo folding moves it to another screen) must not get the older text.
     func draft(in conversation: UUID) -> String {
-        service.conversations.first { $0.id == Self.string(conversation) }?.draft ?? ""
+        if let mine = drafts[conversation] { return mine }
+        return service.conversations.first { $0.id == Self.string(conversation) }?.draft ?? ""
     }
 
     func setDraft(_ text: String, in conversation: UUID) {
+        drafts[conversation] = text
         service.setDraft(text, for: Self.string(conversation))
     }
 
@@ -169,9 +201,15 @@ final class MessagesServiceModel: MessagesUIModel {
         run { try await self.service.react(mine == emoji ? nil : emoji, to: item) }
     }
 
-    func edit(_ message: UUID, text: String, in conversation: UUID) {
-        guard let item = item(message, in: conversation) else { return }
-        run { try await self.service.edit(item, text: text) }
+    func edit(_ message: UUID, text: String, in conversation: UUID) async -> Bool {
+        guard let item = item(message, in: conversation) else { return false }
+        do {
+            try await service.edit(item, text: text)
+            return true
+        } catch {
+            failure = Self.failure(error)
+            return false
+        }
     }
 
     func unsend(_ message: UUID, in conversation: UUID) {
@@ -184,25 +222,28 @@ final class MessagesServiceModel: MessagesUIModel {
         Task { [weak self] in
             do {
                 try await action()
-            } catch MessagesError.tooLate {
-                self?.failure = .tooLate
-            } catch MessagesError.offline {
-                self?.failure = .offline
             } catch {
-                self?.failure = .other
+                self?.failure = Self.failure(error)
             }
+        }
+    }
+
+    private nonisolated static func failure(_ error: any Error) -> ChatFailure {
+        switch error as? MessagesError {
+        case .tooLate?: .tooLate
+        case .offline?: .offline
+        default: .other
         }
     }
 
     // MARK: Conversations
 
     func markRead(_ conversation: UUID) {
-        markedUnread.remove(conversation)
         service.markRead(Self.string(conversation))
     }
 
     func markUnread(_ conversation: UUID) {
-        markedUnread.insert(conversation)
+        service.setMarkedUnread(true, conversationID: Self.string(conversation))
     }
 
     func setMute(_ mute: ChatMute?, for conversation: UUID) {
@@ -210,12 +251,12 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     func setPinned(_ isPinned: Bool, for conversation: UUID) {
-        if isPinned { pinned.insert(conversation) } else { pinned.remove(conversation) }
-        defaults.set(pinned.map(Self.string), forKey: Self.pinnedKey)
+        service.setPinned(isPinned, conversationID: Self.string(conversation))
     }
 
     func delete(_ conversation: UUID) {
         threads[conversation] = nil
+        drafts[conversation] = nil
         setPinned(false, for: conversation)
         run { try await self.service.deleteConversation(Self.string(conversation)) }
     }
@@ -256,6 +297,7 @@ final class MessagesServiceModel: MessagesUIModel {
 
     func leave(_ conversation: UUID) {
         threads[conversation] = nil
+        drafts[conversation] = nil
         setPinned(false, for: conversation)
         run { try await self.service.leaveGroup(Self.string(conversation)) }
     }
@@ -268,7 +310,8 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     func card(for url: URL, textReady: @escaping @MainActor (PostCard) -> Void) async -> PostCard? {
-        guard LinkFetchRules.isAllowed(url) else { return nil }
+        // A card carries only an https page (protocol §9 `card`): any other link stays text.
+        guard url.scheme?.lowercased() == "https", LinkFetchRules.isAllowed(url) else { return nil }
         let build = await builder.build(url) { build in
             guard !build.card.isFallback else { return }
             Task { @MainActor in textReady(build.card) }
@@ -318,6 +361,7 @@ final class MessagesServiceModel: MessagesUIModel {
             reactions: item.reactions.map { ChatReaction(emoji: $0.emoji, count: $0.count, isMine: $0.includesMe) },
             isEdited: item.isEdited, canEdit: item.canEdit, canUnsend: item.canUnsend
         )
+        message.notDeliveredTo = item.notDeliveredTo
         switch item.content {
         case .text(let text):
             message.text = text
@@ -341,8 +385,59 @@ final class MessagesServiceModel: MessagesUIModel {
         case .unsupported:
             message.kind = .notice
             message.text = String(localized: "Update Plain to see this message.")
+        case .notice(let notice):
+            message.kind = .notice
+            message.delivery = nil
+            message.text = noticeText(notice, by: item.sender)
         }
         return message
     }
+
+    /// A group's notice row as one sentence: who did what, "you" for this account.
+    nonisolated static func noticeText(_ notice: MessageItem.Notice, by actor: MessageItem.Sender) -> String {
+        let who = actor.shownName
+        func names(_ people: [MessageItem.Sender]) -> String {
+            let shown = people.map { $0.isMe ? String(localized: "you") : $0.shownName }
+            return ListFormatter.localizedString(byJoining: shown)
+        }
+        switch notice {
+        case .created:
+            return actor.isMe ? String(localized: "You created the group.") : String(localized: "\(who) created the group.")
+        case .added(let people):
+            return actor.isMe ? String(localized: "You added \(names(people)).") : String(localized: "\(who) added \(names(people)).")
+        case .removed(let people):
+            return actor.isMe ? String(localized: "You removed \(names(people)).") : String(localized: "\(who) removed \(names(people)).")
+        case .left:
+            return actor.isMe ? String(localized: "You left the group.") : String(localized: "\(who) left the group.")
+        case .renamed(let name?):
+            return actor.isMe ? String(localized: "You named the group “\(name)”.") : String(localized: "\(who) named the group “\(name)”.")
+        case .renamed(nil):
+            return actor.isMe ? String(localized: "You removed the group's name.") : String(localized: "\(who) removed the group's name.")
+        }
+    }
+}
+/// The phone's network path, followed for Messages' connection line: "You're offline." only when
+/// there is no network; with one, a gone connection means the server can't be reached.
+@Observable
+@MainActor
+final class MessagesNetwork {
+    enum State { case unknown, online, offline, cellularOff }
+    private(set) var state = State.unknown
+    @ObservationIgnored private let monitor = NWPathMonitor()
+
+    init() {
+        // On a queue of its own: the handler is @Sendable and hops to the main actor.
+        monitor.pathUpdateHandler = { @Sendable [weak self] path in
+            let state: State = path.status == .satisfied ? .online
+                : path.unsatisfiedReason == .cellularDenied ? .cellularOff : .offline
+            Task { @MainActor in
+                guard let self, self.state != state else { return }
+                self.state = state
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "Plain.Messages.path", qos: .utility))
+    }
+
+    isolated deinit { monitor.cancel() }
 }
 #endif

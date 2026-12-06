@@ -59,6 +59,8 @@ final class AppServices {
     private(set) var cloudSync: CloudKitSync?
     /// Messages' engine: nil until after the first frame (`startMessages`, AppMessages.swift).
     var messages: MessagesService?
+    /// A notification's tap waiting for the window and the account (`openFromNotification`).
+    var notificationOpen: Task<Void, Never>?
     /// The windows Messages has met (`connectMessages`), once each.
     let messagesWindows = NSHashTable<BrowserViewController>.weakObjects()
     private lazy var syncHost = AppSyncHost(services: self)

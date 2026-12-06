@@ -17,6 +17,8 @@ public enum MessagesRules {
     public static let prekeyWindowMs: UInt64 = 604_800_000
     public static let prekeyWindowsAhead = 5
     public static let prekeyGraceMs: UInt64 = 600_000
+    /// One `POST /v1/devices/me/prekeys` carries 1 to 10 prekeys (wire §4).
+    public static let maxPrekeyUpload = 10
     /// A private prekey goes this long after its `not_after`, whatever the server says (§7 rule 6).
     public static let prekeyHardDeleteMs: UInt64 = 30 * dayMs + hourMs
     public static let clockSkewAheadMs: UInt64 = 600_000

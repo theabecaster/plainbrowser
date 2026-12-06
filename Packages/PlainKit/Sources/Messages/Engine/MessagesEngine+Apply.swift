@@ -10,7 +10,9 @@ extension MessagesEngine {
         try await applyBody(opened, fields: Wire.EnvelopeFields(row), heldID: nil)
     }
 
-    func applyBody(_ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?) async throws {
+    /// `heldID`: nil for a queue row, a held envelope's id, or -1 for a parked effect applied
+    /// again. `history`: a record from the account's history log (no queue, no receipts).
+    func applyBody(_ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil) async throws {
         guard let store, let own else { return }
         let now = nowMs
         let header = opened.header
@@ -19,6 +21,10 @@ extension MessagesEngine {
         let evidence = SignedBlob.encode(opened.plaintext.headerBytes, SignedBlob.encode(opened.plaintext.body, opened.plaintext.sig))
         let notify = opened.notify
         let body = opened.body
+        // What this device accepted goes to the account's history log, once (§9C); a record read
+        // from the log is not written again.
+        let record = history == nil && heldID != -1 ? historyRecord(opened, fields: fields) : nil
+        let old = history?.old ?? false
 
         let result = try await store.write { db -> ApplyResult in
             var result = ApplyResult()
@@ -28,12 +34,28 @@ extension MessagesEngine {
                 sql: "INSERT OR IGNORE INTO replay (sender_account, sender_device, client_id, sent_at) VALUES (?, ?, ?, ?)",
                 arguments: [fields.senderAccount.uuidString, fields.senderDevice.uuidString, fields.clientID.bytes, Int64(header.senderTs)]
             )
-            if let heldID {
+            // R1: a record already there is a duplicate, whoever checked first: no other effect.
+            // The replay key claims the effect: the queue and the history log may bring the same
+            // envelope at once, and only the first applies it (a parked effect applied again
+            // already holds its key).
+            let claimed = db.changesCount > 0 || heldID == -1
+            if let history {
+                try Self.noteIngest(fields.conversationID, seq: fields.seq, in: db)
+                try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [history.recordID])
+            } else if let heldID {
                 try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [heldID])
             } else {
                 try Self.noteIngest(fields.conversationID, seq: fields.seq, in: db)
                 try self.commitQueue(fields.q, in: db)
             }
+            if let record {
+                try db.execute(
+                    sql: "INSERT OR IGNORE INTO history_out (record_id, record, created_at) VALUES (?, ?, ?)", arguments: [record.id, record.plain, Int64(now)]
+                )
+                try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [record.id])
+                result.recorded = true
+            }
+            guard claimed else { return result }
             guard let conversation = try Row.fetchOne(
                 db, sql: "SELECT id, state, cleared_seq, kind FROM conversation WHERE server_id = ?", arguments: [fields.conversationID.uuidString]
             ) else { return result }
@@ -47,9 +69,33 @@ extension MessagesEngine {
             func target(_ client: ID16, author targetAuthor: ID16) throws -> Row? {
                 let contact = try db.contactID(targetAuthor, nowMs: now)
                 return try Row.fetchOne(
-                    db, sql: "SELECT id, state, kind, sent_at, edit_count, last_effect_seq, body, seq FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?",
+                    db,
+                    sql: """
+                        SELECT id, state, kind, sent_at, edit_count, last_effect_seq, snapshot_seq, body, seq, author_device FROM message
+                        WHERE conversation_id = ? AND author_id = ? AND client_id = ?
+                        """,
                     arguments: [conversationID, contact, client.bytes]
                 )
+            }
+
+            // The log records whose words concern a message (its edits): forgotten with it.
+            func noteRef(_ targetClient: ID16, author targetAuthor: ID16) throws {
+                guard let id = record?.id ?? history?.recordID else { return }
+                try db.execute(
+                    sql: "INSERT OR IGNORE INTO history_ref (target, record_id) VALUES (?, ?)",
+                    arguments: [Self.historyTarget(fields.conversationID, targetAuthor, targetClient), id]
+                )
+            }
+
+            // An edit of a message already unsent keeps no words in the log.
+            func dropIfUnsent(_ message: Row) throws -> Bool {
+                guard (message["state"] as Int64) == StoredMessageState.unsent.rawValue else { return false }
+                if let id = record?.id {
+                    try db.execute(sql: "DELETE FROM history_out WHERE record_id = ?", arguments: [id])
+                    try db.execute(sql: "INSERT OR IGNORE INTO history_forget (record_id) VALUES (?)", arguments: [id])
+                    result.wake = true
+                }
+                return true
             }
 
             func park(_ targetClient: ID16, author targetAuthor: ID16) throws {
@@ -64,7 +110,7 @@ extension MessagesEngine {
             case .text, .card, .media, .unknown:
                 if metN != nil {
                     // `met` shows as nothing (share-profile §5.4).
-                    result.metFrom = fromMe ? nil : fields.senderAccount
+                    result.metFrom = fromMe || history != nil ? nil : fields.senderAccount
                     return result
                 }
                 var kind = StoredMessageKind.unsupported
@@ -87,9 +133,32 @@ extension MessagesEngine {
                     )
                 }
                 let existing = try target(fields.clientID, author: fields.senderAccount)
+                if let existing, (existing["kind"] as Int64) == StoredMessageKind.undecryptable.rawValue, kind != .undecryptable {
+                    // A placeholder this device could not open, filled from another device's copy
+                    // (the history log): the words arrive where the bubble already stands.
+                    try db.execute(
+                        sql: """
+                            UPDATE message SET kind = ?, body = ?, card_url = ?, card_title = ?, card_caption = ?, card_author = ?, card_data = ?,
+                              sent_at = ?, membership_version = ?, author_device = ? WHERE id = ?
+                            """,
+                        arguments: [
+                            kind.rawValue, text, card?.url, card?.title, card?.caption, card?.author, cardExtras.flatMap { try? JSONEncoder().encode($0) },
+                            Int64(header.senderTs), Int64(header.membershipVersion), fields.senderDevice.uuidString, existing["id"] as Int64,
+                        ]
+                    )
+                    try db.execute(
+                        sql: "DELETE FROM receive_failure WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
+                        arguments: [fields.senderAccount.uuidString, fields.senderDevice.uuidString, fields.clientID.bytes]
+                    )
+                    result.changed = true
+                    return result
+                }
                 if let existing {
                     // The own message's self copy, or a repeat: only its place becomes known.
                     let id: Int64 = existing["id"]
+                    if (existing["author_device"] as String?) == nil {
+                        try db.execute(sql: "UPDATE message SET author_device = ? WHERE id = ?", arguments: [fields.senderDevice.uuidString, id])
+                    }
                     if (existing["seq"] as Int64?) == nil {
                         try db.execute(
                             sql: "UPDATE message SET seq = ?, sort_key = ?, server_at = ?, state = CASE WHEN state IN (0, 2) THEN 1 ELSE state END WHERE id = ?",
@@ -114,6 +183,11 @@ extension MessagesEngine {
                     result.changed = true
                     return result
                 }
+                // The self copy of a copy this account sent to someone a message left out: the
+                // message is already here under its own id.
+                if fromMe, try db.int("SELECT 1 FROM message_exclusion WHERE copy_client_id = ?", [fields.clientID.bytes]) != nil {
+                    return result
+                }
                 var replyID: Int64?
                 var replyAuthor: Int64?
                 if let reply = header.reply {
@@ -123,20 +197,22 @@ extension MessagesEngine {
                         [conversationID, replyAuthor, reply.clientID.bytes]
                     )
                 }
-                let counts = !fromMe
+                // A message from the log that is older than this device counts as read.
+                let counts = !fromMe && !old
                 try db.execute(
                     sql: """
                         INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state,
                           body, card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id,
-                          notify, mentions_me, counted)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                          notify, mentions_me, counted, author_device)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                     arguments: [
                         conversationID, author, fields.clientID.bytes, Int64(fields.seq), Int64(fields.seq), Int64(header.membershipVersion),
                         Int64(header.senderTs), Int64(fields.at), kind.rawValue,
                         (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
                         text, card?.url, card?.title, card?.caption, card?.author, cardExtras.flatMap { try? JSONEncoder().encode($0) },
-                        replyID, replyAuthor, header.reply?.clientID.bytes, Int64(notify.rawValue), notify == .ping, counts,
+                        replyID, replyAuthor, header.reply?.clientID.bytes, Int64(notify.rawValue), notify == .ping && counts, counts,
+                        fields.senderDevice.uuidString,
                     ]
                 )
                 let messageID = db.lastInsertedRowID
@@ -145,14 +221,16 @@ extension MessagesEngine {
                         sql: "INSERT INTO message_evidence (message_id, seq, author_device, evidence, keep_until) VALUES (?, ?, ?, ?, ?)",
                         arguments: [messageID, Int64(fields.seq), fields.senderDevice.uuidString, evidence, Int64(now + 30 * MessagesRules.dayMs)]
                     )
-                    result.deliveredTo = fields.senderAccount
+                    result.deliveredTo = history == nil ? fields.senderAccount : nil
                     result.image = card?.image.map { (messageID, $0) }
                 }
                 // A new message brings a deleted conversation back, without what was cleared.
                 try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 3", arguments: [conversationID])
-                // A message the conversation shows on screen is read as it lands.
-                try Self.bumpConversation(conversationID, seq: fields.seq, at: fields.at, unread: !fromMe && !visible, in: db)
-                if !fromMe, visible {
+                // A message the conversation shows on screen is read as it lands. One from the log
+                // counts by the read position, which may already be past it.
+                try Self.bumpConversation(conversationID, seq: fields.seq, at: fields.at, unread: counts && !visible && history == nil, in: db)
+                if history != nil, counts { try Self.recountUnread(conversationID, in: db) }
+                if !fromMe, visible, history == nil {
                     try db.execute(sql: "UPDATE conversation SET read_seq = max(read_seq, ?) WHERE id = ?", arguments: [Int64(fields.seq), conversationID])
                     result.readNow = true
                 }
@@ -195,12 +273,14 @@ extension MessagesEngine {
                 result.changed = true
 
             case .editText(let targetClient, let text):
+                try noteRef(targetClient, author: fields.senderAccount)
                 // Only the target's author edits it (the target is looked up under the sender).
                 guard let message = try target(targetClient, author: fields.senderAccount) else {
                     try park(targetClient, author: fields.senderAccount)
                     return result
                 }
                 let id: Int64 = message["id"]
+                if try dropIfUnsent(message) { return result }
                 if fromThisDevice {
                     // Applied when it was sent; the copy only gives it its place.
                     try db.execute(sql: "UPDATE message SET last_effect_seq = max(last_effect_seq, ?) WHERE id = ?", arguments: [Int64(fields.seq), id])
@@ -209,6 +289,8 @@ extension MessagesEngine {
                 }
                 let sentAt = UInt64(message["sent_at"] as Int64)
                 let count: Int64 = message["edit_count"]
+                // A message restored from a snapshot already holds the edits up to its effect seq.
+                guard Int64(fields.seq) > (message["snapshot_seq"] as Int64) else { return result }
                 guard (message["state"] as Int64) != StoredMessageState.unsent.rawValue,
                       (message["kind"] as Int64) == StoredMessageKind.text.rawValue,
                       header.senderTs >= sentAt, header.senderTs - sentAt <= MessagesRules.editWindowMs, count < Int64(MessagesRules.maxEdits)
@@ -235,8 +317,13 @@ extension MessagesEngine {
                 result.changed = true
 
             case .editCard(let targetClient, let card):
-                guard let message = try target(targetClient, author: fields.senderAccount) else { return result }
+                try noteRef(targetClient, author: fields.senderAccount)
+                guard let message = try target(targetClient, author: fields.senderAccount) else {
+                    try park(targetClient, author: fields.senderAccount)
+                    return result
+                }
                 let id: Int64 = message["id"]
+                if try dropIfUnsent(message) { return result }
                 // Once per target, within 24 h, only a card with nothing but its address.
                 let row = try Row.fetchOne(db, sql: "SELECT card_url, card_title, card_caption, card_author, card_data FROM message WHERE id = ?", arguments: [id])
                 guard (message["kind"] as Int64) == StoredMessageKind.card.rawValue, let row, (row["card_url"] as String?) == card.url,
@@ -260,13 +347,37 @@ extension MessagesEngine {
                 }
                 result.changed = true
 
-            case .unsend(let targetClient, _, _):
+            case .unsend(let targetClient, let targetSeq, _):
                 guard let message = try target(targetClient, author: fields.senderAccount) else {
+                    if history != nil, targetSeq > UInt64(conversation["cleared_seq"] as Int64) {
+                        // From the log, whose copy of the target was forgotten: the bubble stands
+                        // as "Message unsent" at the target's place, as on the devices that saw it.
+                        try db.execute(
+                            sql: """
+                                INSERT OR IGNORE INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at,
+                                  server_at, kind, state)
+                                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+                                """,
+                            arguments: [
+                                conversationID, author, targetClient.bytes, Int64(targetSeq), Int64(targetSeq),
+                                Int64(Identifiers.clientIDTimestamp(targetClient) ?? header.senderTs), Int64(fields.at),
+                                StoredMessageKind.text.rawValue, StoredMessageState.unsent.rawValue,
+                            ]
+                        )
+                        try Self.bumpConversation(conversationID, seq: targetSeq, at: fields.at, unread: false, in: db)
+                        result.changed = true
+                        return result
+                    }
                     try park(targetClient, author: fields.senderAccount)
                     return result
                 }
                 let sentAt = UInt64(message["sent_at"] as Int64)
                 guard header.senderTs - min(header.senderTs, sentAt) <= MessagesRules.unsendWindowMs else { return result }
+                // Its words leave the account's history log too (§4.3a).
+                result.forget.append(ForgetTarget(
+                    conversation: fields.conversationID, seq: (message["seq"] as Int64?).map { UInt64($0) }, author: fields.senderAccount,
+                    device: (message["author_device"] as String?).flatMap(ID16.init(uuidString:)), client: targetClient
+                ))
                 try Self.eraseMessage(message["id"], in: db)
                 result.erased = true
                 try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
@@ -278,8 +389,17 @@ extension MessagesEngine {
                 guard !fromMe else { return result }
                 let me = try db.contactID(own.account, nowMs: now)
                 for client in targets {
+                    // From the log, a receipt can come before its message: it waits for it.
+                    if history != nil, heldID != -1, try db.int(
+                        "SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, me, client.bytes]
+                    ) == nil {
+                        try park(client, author: own.account)
+                        continue
+                    }
                     try db.execute(
-                        sql: "UPDATE message SET delivered = 1, read = max(read, ?) WHERE conversation_id = ? AND author_id = ? AND client_id = ?",
+                        // An unsent message keeps no receipts: the same on every device, whenever
+                        // its receipts came.
+                        sql: "UPDATE message SET delivered = 1, read = max(read, ?) WHERE conversation_id = ? AND author_id = ? AND client_id = ? AND state != 4",
                         arguments: [state == .read ? 1 : 0, conversationID, me, client.bytes]
                     )
                 }
@@ -292,15 +412,36 @@ extension MessagesEngine {
 
             case .groupMeta(_, let name, _):
                 try db.execute(sql: "UPDATE conversation SET title = ? WHERE id = ?", arguments: [name.isEmpty ? nil : name, conversationID])
+                // The new name is also a line in the conversation, where it happened (a `system`
+                // row: never unread, never the list's preview).
+                if try target(fields.clientID, author: fields.senderAccount) == nil {
+                    try db.execute(
+                        sql: """
+                            INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind,
+                              state, card_data)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                        arguments: [
+                            conversationID, author, fields.clientID.bytes, Int64(fields.seq), Int64(fields.seq), Int64(header.membershipVersion),
+                            Int64(header.senderTs), Int64(fields.at), StoredMessageKind.system.rawValue,
+                            (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
+                            try JSONEncoder().encode(StoredNotice(renamed: name)),
+                        ]
+                    )
+                }
                 result.changed = true
 
             case .sync(let op):
                 guard fromMe, !fromThisDevice else { return result }
                 switch op {
                 case .prefs(let readReceipts):
-                    try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [readReceipts])
+                    // An older Plain's switch; the account's settings record decides once read.
+                    if try db.engineValue("settings.restored") == nil {
+                        try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [readReceipts])
+                    }
                 case .deleteConversation(let target, let throughSeq):
                     if let id = try db.conversationRowID(target) {
+                        result.forget += try Self.forgetTargets(id, server: target, through: throughSeq, in: db)
                         try db.execute(sql: "UPDATE conversation SET cleared_seq = max(cleared_seq, ?) WHERE id = ?", arguments: [Int64(throughSeq), id])
                         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(throughSeq)])
                         try Self.recountUnread(id, in: db)
@@ -316,12 +457,13 @@ extension MessagesEngine {
             return result
         }
 
+        if !result.forget.isEmpty { await forget(result.forget) }
         if let sender = result.deliveredTo {
             pendingDelivered[fields.conversationID, default: [:]][sender, default: []].append(fields.clientID)
         }
         if let metFrom = result.metFrom, let n = metN { await noteScan(n: n, from: metFrom, conversation: fields.conversationID) }
         if let (messageID, ref) = result.image { fetchCardImage(messageID: messageID, ref: ref, conversation: fields.conversationID) }
-        if result.readNow { await sendReadPosition(fields.conversationID) }
+        if result.readNow, history == nil { await sendReadPosition(fields.conversationID) }
         if result.wake { wakeOutbox() }
         if result.erased { await sweepAttachmentFiles() }
         await applyParked(result.parked, conversation: fields.conversationID)
@@ -382,6 +524,11 @@ extension MessagesEngine {
         }
     }
 
+    /// A message's key in `history_ref`: conversation, author, client id.
+    nonisolated static func historyTarget(_ conversation: ID16, _ author: ID16, _ client: ID16) -> Data {
+        conversation.bytes + author.bytes + client.bytes
+    }
+
     struct ParkedEffect: Sendable {
         let id: Int64
         let bytes: Data
@@ -397,16 +544,20 @@ extension MessagesEngine {
         var wake = false
         var erased = false
         var image: (Int64, AttachmentRef)?
+        /// Written to `history_out`: the uploader runs after the batch.
+        var recorded = false
+        var forget: [ForgetTarget] = []
     }
 
-    /// A new message's effect on its conversation row: order, time, preview, unread.
+    /// A new message's effect on its conversation row: order, time, preview, unread. A message at
+    /// or below the read position (the account read past it on another device first) is not unread.
     nonisolated static func bumpConversation(_ id: Int64, seq: UInt64, at: UInt64, unread: Bool, in db: Database) throws {
         try db.execute(
             sql: """
-                UPDATE conversation SET last_seq = max(last_seq, ?), last_activity_at = max(last_activity_at, ?),
-                  unread_count = unread_count + ? WHERE id = ?
+                UPDATE conversation SET unread_count = unread_count + CASE WHEN ? AND ? > read_seq THEN 1 ELSE 0 END,
+                  last_seq = max(last_seq, ?), last_activity_at = max(last_activity_at, ?) WHERE id = ?
                 """,
-            arguments: [Int64(seq), Int64(at), unread ? 1 : 0, id]
+            arguments: [unread, Int64(seq), Int64(seq), Int64(at), id]
         )
     }
 
@@ -427,7 +578,8 @@ extension MessagesEngine {
         try db.execute(
             sql: """
                 UPDATE message SET state = 4, body = NULL, card_url = NULL, card_title = NULL, card_caption = NULL, card_author = NULL,
-                  card_data = NULL, reply_to_id = NULL, reply_to_author_id = NULL, reply_to_client_id = NULL, counted = 0 WHERE id = ?
+                  card_data = NULL, reply_to_id = NULL, reply_to_author_id = NULL, reply_to_client_id = NULL, counted = 0,
+                  delivered = 0, read = 0, edit_count = 0, edited_at = NULL WHERE id = ?
                 """,
             arguments: [id]
         )
@@ -435,6 +587,8 @@ extension MessagesEngine {
         try db.execute(sql: "DELETE FROM message_edit WHERE message_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM message_evidence WHERE message_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM attachment WHERE message_id = ?", arguments: [id])
+        // What was kept to copy to someone the message left out goes with it.
+        try db.execute(sql: "UPDATE message_exclusion SET content = NULL, delivered = 1 WHERE message_id = ?", arguments: [id])
     }
 
     /// Delete on this account: every message goes; replay keys and `cleared_seq` keep them gone.

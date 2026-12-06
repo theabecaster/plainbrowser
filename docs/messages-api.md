@@ -588,7 +588,7 @@ data, over `{"name", "handle", "k"}`. The server never sees the token or the car
 |---|---|---|---|
 | `PUT /v1/nearby` | bound | `{"id", "card"}`: 32 bytes, 1 to 512 bytes, base64url | 200 `{"expires_at"}` (10 minutes on). The caller's other tokens stop at once. An id another account holds, or any ended or expired id until it is swept (1 hour after it expired), is 409 `exists`. 60 an hour per account |
 | `POST /v1/nearby/resolve` | bound | `{"ids": [...]}`: 1 to 16 ids | 200 `{"people": [{"id", "account_id", "handle", "card"}]}` for each live id of an active, unbanned account with an active handle, not the caller, and with no block between them either way; other ids are left out. A caller with no live token of its own is 403 `not_allowed` (the app publishes again). 600 ids an hour per account |
-| `DELETE /v1/nearby` | bound | — | 204: the caller's tokens end (kept, ended, until swept) |
+| `DELETE /v1/nearby/{id}` | bound | — | 204: that id ends if it is the caller's (kept, ended, until swept); anyone else's is left alone, with the same 204. Only the one id, so a late end from an earlier session never ends a newer one |
 
 The app checks that the card opens under the heard token and that its handle is the answer's.
 No resolution is stored or logged. Delete Account ends the account's rows and clears their

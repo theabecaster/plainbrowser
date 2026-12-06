@@ -1,6 +1,7 @@
 import BrowserCore
 import CoreBluetooth
 import Foundation
+import MessagesCore
 
 /// People Nearby over Bluetooth LE (docs/research/nearby.md): this phone advertises Plain's
 /// service with its token as the local name and scans for the service, both only while the
@@ -27,9 +28,14 @@ public final class BluetoothNearbyTransport: NSObject, NearbyTransport, @uncheck
     private var wantsScan = false
     private var serviceAdded = false
     private var lastRadio: NearbyRadio?
-    /// GATT reads under way, with the signal the peer was heard at.
-    private var reads: [UUID: (peripheral: CBPeripheral, rssi: Int)] = [:]
+    /// GATT reads under way: the peer, the signal it was heard at, and the attempt (a late
+    /// timeout or callback from an earlier attempt ends nothing).
+    private var reads: [UUID: (peripheral: CBPeripheral, rssi: Int, attempt: Int)] = [:]
+    private var attempts = 0
     private var lastRead: [UUID: TimeInterval] = [:]
+    /// What a GATT read last gave per peer, so its later advertisements count as heard between
+    /// reads (a name cut short by the advertisement's size is never trusted).
+    private var readTokens: [UUID: (broadcast: String, at: TimeInterval)] = [:]
 
     override public init() { super.init() }
 
@@ -73,6 +79,7 @@ public final class BluetoothNearbyTransport: NSObject, NearbyTransport, @uncheck
             for read in reads.values { central?.cancelPeripheralConnection(read.peripheral) }
             reads.removeAll()
             lastRead.removeAll()
+            readTokens.removeAll()
             server?.stopAdvertising()
             server?.removeAllServices()
             central?.delegate = nil
@@ -140,15 +147,19 @@ public final class BluetoothNearbyTransport: NSObject, NearbyTransport, @uncheck
         else { return }
         lastRead[id] = now
         if lastRead.count > 256, let oldest = lastRead.min(by: { $0.value < $1.value }) { lastRead[oldest.key] = nil }
-        reads[id] = (peripheral, rssi)
+        attempts += 1
+        let attempt = attempts
+        reads[id] = (peripheral, rssi, attempt)
         peripheral.delegate = self
         central?.connect(peripheral, options: nil)
         // A read that does not finish in 5 seconds is given up.
-        queue.asyncAfter(deadline: .now() + 5) { [weak self] in self?.finishRead(id) }
+        queue.asyncAfter(deadline: .now() + 5) { [weak self] in self?.finishRead(id, attempt: attempt) }
     }
 
-    private func finishRead(_ id: UUID) {
-        guard let read = reads.removeValue(forKey: id) else { return }
+    /// Ends a read: this attempt's only, when `attempt` is given.
+    private func finishRead(_ id: UUID, attempt: Int? = nil) {
+        guard let read = reads[id], attempt == nil || read.attempt == attempt else { return }
+        reads[id] = nil
         read.peripheral.delegate = nil
         central?.cancelPeripheralConnection(read.peripheral)
     }
@@ -203,35 +214,44 @@ extension BluetoothNearbyTransport: CBCentralManagerDelegate, CBPeripheralManage
         let rssi = RSSI.intValue
         // 127: no reading.
         guard rssi < 0, rssi >= FixedChoices.nearbySignalFloor else { return }
-        if let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String, !name.isEmpty {
-            emit(.heard(peer: peripheral.identifier, broadcast: name, rssi: rssi))
-        } else {
-            read(peripheral, rssi: rssi)
+        let id = peripheral.identifier
+        // The name is used only when it is a whole token: a 128-bit service id leaves little
+        // room in the advertisement, and iOS may cut the name. Anything else is read over GATT.
+        if let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String, NearbyCard.token(fromBroadcast: name) != nil {
+            emit(.heard(peer: id, broadcast: name, rssi: rssi))
+            return
         }
+        if let known = readTokens[id], now - known.at < FixedChoices.nearbyReadRetry * 2 {
+            emit(.heard(peer: id, broadcast: known.broadcast, rssi: rssi))
+        }
+        // Read again once in a while: the peer's token rotates.
+        read(peripheral, rssi: rssi)
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        guard central === self.central, reads[peripheral.identifier] != nil else { return }
+        guard central === self.central, reads[peripheral.identifier]?.peripheral === peripheral else { return }
         peripheral.discoverServices([Self.serviceID])
     }
 
     public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: (any Error)?) {
+        guard central === self.central, reads[peripheral.identifier]?.peripheral === peripheral else { return }
         finishRead(peripheral.identifier)
     }
 
     public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: (any Error)?) {
+        guard central === self.central, reads[peripheral.identifier]?.peripheral === peripheral else { return }
         finishRead(peripheral.identifier)
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: (any Error)?) {
-        guard reads[peripheral.identifier] != nil,
+        guard reads[peripheral.identifier]?.peripheral === peripheral,
               let service = peripheral.services?.first(where: { $0.uuid == Self.serviceID })
         else { return finishRead(peripheral.identifier) }
         peripheral.discoverCharacteristics([Self.tokenID], for: service)
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: (any Error)?) {
-        guard reads[peripheral.identifier] != nil,
+        guard reads[peripheral.identifier]?.peripheral === peripheral,
               let token = service.characteristics?.first(where: { $0.uuid == Self.tokenID })
         else { return finishRead(peripheral.identifier) }
         peripheral.readValue(for: token)
@@ -239,10 +259,14 @@ extension BluetoothNearbyTransport: CBCentralManagerDelegate, CBPeripheralManage
 
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: (any Error)?) {
         let id = peripheral.identifier
-        defer { finishRead(id) }
-        guard let read = reads[id], error == nil, characteristic.uuid == Self.tokenID,
-              let value = characteristic.value, value.count <= 64, let name = String(data: value, encoding: .utf8)
+        guard let read = reads[id], read.peripheral === peripheral else { return }
+        defer { finishRead(id, attempt: read.attempt) }
+        guard error == nil, characteristic.uuid == Self.tokenID,
+              let value = characteristic.value, value.count <= 64, let name = String(data: value, encoding: .utf8),
+              NearbyCard.token(fromBroadcast: name) != nil
         else { return }
+        readTokens[id] = (name, now)
+        if readTokens.count > 256, let oldest = readTokens.min(by: { $0.value.at < $1.value.at }) { readTokens[oldest.key] = nil }
         emit(.heard(peer: id, broadcast: name, rssi: read.rssi))
     }
 }

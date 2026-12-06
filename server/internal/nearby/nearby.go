@@ -130,15 +130,21 @@ func (s *Service) HandlePublish(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// HandleEnd is DELETE /v1/nearby: the view closed. The rows stay, ended,
-// until the sweep.
+// HandleEnd is DELETE /v1/nearby/{id}: the view closed, or the id was never
+// advertised. Only that id of the caller's ends, so a late end from an earlier
+// session never ends a newer one. The row stays, ended, until the sweep. An id
+// that is not the caller's changes nothing (still 204: nothing is learned).
 func (s *Service) HandleEnd(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
 	if err != nil {
 		return err
 	}
-	if _, err := s.Pool.Exec(ctx, `UPDATE nearby_presence SET ended = true WHERE account_id = $1 AND NOT ended`, sess.Account); err != nil {
+	id, ok := decode(r.PathValue("id"), IDLen, IDLen)
+	if !ok {
+		return httpx.ErrMalformed
+	}
+	if _, err := s.Pool.Exec(ctx, `UPDATE nearby_presence SET ended = true WHERE id = $1 AND account_id = $2 AND NOT ended`, id, sess.Account); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

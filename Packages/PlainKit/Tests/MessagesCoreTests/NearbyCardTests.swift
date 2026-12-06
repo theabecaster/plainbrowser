@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 @testable import MessagesCore
 import Testing
@@ -58,8 +59,6 @@ import Testing
         #expect(shown.handle == "ana")
     }
 }
-
-import CryptoKit
 
 /// Seals bytes as `NearbyCard.seal` would, without its checks: a card another client wrote.
 enum ChaChaPolyFixture {

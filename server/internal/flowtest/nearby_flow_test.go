@@ -107,8 +107,16 @@ func TestNearby(t *testing.T) {
 	// The old id stays Ben's: nobody else may publish it.
 	e.want(e.nearbyPublish(ctok, benID), 409, "exists")
 
+	// Someone else's end changes nothing; Ben's own end of an old id leaves
+	// his live one alone.
+	e.want(e.call("DELETE", "/v1/nearby/"+benNew, atok, nil), 204, "")
+	e.want(e.call("DELETE", "/v1/nearby/"+benID, btok, nil), 204, "")
+	if got := nearbyHandles(e.want(e.nearbyResolve(atok, benNew), 200, "")); !sameHandles(got, "ben") {
+		t.Fatalf("an end of another id ended Ben's: %v", got)
+	}
+	e.want(e.call("DELETE", "/v1/nearby/c2hvcnQ", btok, nil), 400, "malformed")
 	// Ben closes the view: he is gone for Ana, and he can't ask either.
-	e.want(e.call("DELETE", "/v1/nearby", btok, nil), 204, "")
+	e.want(e.call("DELETE", "/v1/nearby/"+benNew, btok, nil), 204, "")
 	if got := nearbyHandles(e.want(e.nearbyResolve(atok, benNew), 200, "")); len(got) != 0 {
 		t.Fatalf("Ben closed the view but resolves: %v", got)
 	}

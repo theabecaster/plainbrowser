@@ -54,7 +54,7 @@ import Testing
         await settle()
         #expect(radio.calls.last == .stop)
         #expect(s.phase == .idle)
-        #expect(await server.ended == 1)
+        #expect(await server.ended == [published[0]])
         // Closed: the clock does nothing.
         let calls = radio.calls.count
         await step(60, s)
@@ -108,10 +108,11 @@ import Testing
         radio.emit(.radio(.ready))
         radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
         radio.emit(.heard(peer: UUID(), broadcast: ben, rssi: -60))
+        await settle()
         await step(1, s)
-        #expect(s.people.map(\.handle) == ["ana", "ben"] || s.people.map(\.handle) == ["ben", "ana"])
+        #expect(s.people.map(\.handle) == ["ana", "ben"])
         #expect(s.people.first { $0.handle == "ana" }?.name == "Ana Ruiz")
-        // One request for both, and the same tokens are not asked again.
+        // The same tokens are not asked again.
         let asks = await server.resolved.count
         radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
         await step(1, s)
@@ -239,6 +240,66 @@ import Testing
         await step(1, s)
         #expect(await server.published.count == 2)
         await server.setResolveFailure(nil)
+        radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
+        await step(1, s)
+        #expect(s.people.map(\.handle) == ["ana"])
+    }
+
+    @Test func aReplayedTokenIsAskedAgainAndTheServerDecides() async {
+        let ana = await server.add(name: "Ana", handle: "ana", accountID: "ana-id")
+        let s = session()
+        s.open()
+        await settle()
+        radio.emit(.radio(.ready))
+        radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
+        await step(1, s)
+        #expect(s.people.map(\.handle) == ["ana"])
+        // Her token no longer names her at the server (a block, or a recording replayed later).
+        await server.hide("ana-id")
+        for _ in 0..<Int((FixedChoices.nearbyNamingLife + FixedChoices.nearbyForget) / 5) + 2 {
+            radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
+            await step(5, s)
+        }
+        #expect(s.people.isEmpty)
+        #expect(await server.resolved.count >= 2)
+    }
+
+    @Test func anOfflinePhoneStopsBroadcastingAtTheTokensEnd() async {
+        let s = session()
+        s.open()
+        await settle()
+        radio.emit(.radio(.ready))
+        #expect(await server.published.count == 1)
+        await server.setPublishFailure(.offline)
+        await step(FixedChoices.nearbyTokenRotation, s)
+        // Failed rotations are paced, never one a second.
+        for _ in 0..<30 { await step(1, s) }
+        // The first publish, then one try every 10 s: 1240, 1250, 1260, 1270.
+        #expect(await server.publishAttempts <= 5)
+        #expect(s.phase == .looking)
+        await step(FixedChoices.nearbyAdvertiseMax - FixedChoices.nearbyTokenRotation - 30, s)
+        #expect(radio.calls.last { if case .advertise = $0 { true } else { false } } == .advertise(nil))
+        #expect(s.phase == .failed(.offline))
+        #expect(await server.ended.count == 1)
+        // Back online: a fresh token, advertised again.
+        await server.setPublishFailure(nil)
+        await step(FixedChoices.nearbyRetryInterval, s)
+        #expect(s.phase == .looking)
+        #expect(radio.calls.last { if case .advertise = $0 { true } else { false } } != .advertise(nil))
+    }
+
+    @Test func peopleComeBackWithTheRadio() async {
+        let ana = await server.add(name: "Ana", handle: "ana")
+        let s = session()
+        s.open()
+        await settle()
+        radio.emit(.radio(.ready))
+        radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
+        await step(1, s)
+        #expect(s.people.count == 1)
+        radio.emit(.radio(.off))
+        #expect(s.people.isEmpty)
+        radio.emit(.radio(.ready))
         radio.emit(.heard(peer: UUID(), broadcast: ana, rssi: -50))
         await step(1, s)
         #expect(s.people.map(\.handle) == ["ana"])

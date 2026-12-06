@@ -83,8 +83,10 @@ public actor ScriptedNearbyDirectory: NearbyDirectory {
 
     public private(set) var people: [Person] = []
     public private(set) var published: [Data] = []
+    /// Every publish asked for, failed ones too.
+    public private(set) var publishAttempts = 0
     public private(set) var resolved: [[Data]] = []
-    public private(set) var ended = 0
+    public private(set) var ended: [Data] = []
     public var publishFailure: NearbyFailure?
     public var resolveFailure: NearbyFailure?
     /// Accounts the server leaves out (a block).
@@ -108,6 +110,7 @@ public actor ScriptedNearbyDirectory: NearbyDirectory {
     public func setSwapsHandles(_ on: Bool) { swapsHandles = on }
 
     public func publish(id: Data, card: Data) async throws(NearbyFailure) {
+        publishAttempts += 1
         if let publishFailure { throw publishFailure }
         published.append(id)
     }
@@ -124,6 +127,6 @@ public actor ScriptedNearbyDirectory: NearbyDirectory {
         }
     }
 
-    public func end() async { ended += 1 }
+    public func end(id: Data) async { ended.append(id) }
 }
 #endif

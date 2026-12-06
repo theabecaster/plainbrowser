@@ -6,6 +6,13 @@ extension FixedChoices {
     /// A broadcast token is replaced this often while the view is open: a token heard once soon
     /// stops naming anyone, and the server's 10-minute life covers a slow publish.
     public static let nearbyTokenRotation: TimeInterval = 240
+    /// A token is never advertised longer than this, even when no fresh one could be published
+    /// (offline): a minute inside the server's 10-minute life, so a phone that can't rotate stops
+    /// broadcasting rather than carrying one token for as long as it is open.
+    public static let nearbyAdvertiseMax: TimeInterval = 540
+    /// What the server said a heard token names is trusted this long, then asked again: a little
+    /// over one rotation, so a recorded token replayed later can't keep someone on the list.
+    public static let nearbyNamingLife: TimeInterval = 300
     /// "Close range": a phone heard weaker than this is left out. About one room in practice
     /// (-60 at arm's length, -80 across a large room); farther away is not "nearby".
     public static let nearbySignalFloor = -82

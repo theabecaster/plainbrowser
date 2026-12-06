@@ -73,13 +73,17 @@ public final class NearbySession {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var token: Data?
     @ObservationIgnored private var tokenSince: TimeInterval = 0
+    /// Why the last publish failed, for the line when the token runs out with no fresh one.
+    @ObservationIgnored private var lastFailure: NearbyFailure?
     @ObservationIgnored private var publishing = false
     @ObservationIgnored private var radio: NearbyRadio?
     @ObservationIgnored private var openedAt: TimeInterval = 0
     @ObservationIgnored private var scanning = false
     @ObservationIgnored private var scanChangedAt: TimeInterval = 0
-    /// Heard tokens: when, and the person they named (nil: not asked yet, or nobody).
-    @ObservationIgnored private var heard: [Data: (at: TimeInterval, account: String?)] = [:]
+    /// Heard tokens: when, and the person they named and when the server said so (nil: not
+    /// asked yet, or nobody). A naming is trusted only for `nearbyNamingLife`: a token replayed
+    /// from a recording is asked about again, and the server's answer decides.
+    @ObservationIgnored private var heard: [Data: (at: TimeInterval, account: String?, namedAt: TimeInterval)] = [:]
     @ObservationIgnored private var asked: [Data: TimeInterval] = [:]
     @ObservationIgnored private var resolving = false
     @ObservationIgnored private var lastResolve: TimeInterval = -.infinity
@@ -134,23 +138,21 @@ public final class NearbySession {
         guard case .failed = phase else { return }
         holdUntil = 0
         phase = .starting
-        Task { await rotate() }
+        rotateSoon()
     }
 
     /// The drop-down closed, the Passport went, or the app left the front: everything stops.
     public func close() {
         guard phase != .idle else { return }
         Signposts.signposter.emitEvent(Signposts.nearbyToggle, "close")
-        let hadToken = token != nil
+        let ending = token.map(NearbyCard.id)
         generation += 1
         timer?.cancel()
         timer = nil
         transport.stop()
-        if hadToken {
-            let directory = directory
-            Task.detached { await directory.end() }
-        }
+        if let ending { end(ending) }
         token = nil
+        lastFailure = nil
         publishing = false
         radio = nil
         scanning = false
@@ -182,22 +184,34 @@ public final class NearbySession {
                 }
             }
         }
-        Task { await rotate() }
+        rotateSoon()
+    }
+
+    /// Ends one published id at the server, off the main actor. Only that id: an earlier
+    /// session's end never ends a newer one.
+    private func end(_ id: Data) {
+        let directory = directory
+        Task.detached { await directory.end(id: id) }
     }
 
     // MARK: The token
 
+    /// Schedules a rotation for this session only: a close before it runs cancels it.
+    private func rotateSoon() {
+        let mine = generation
+        Task { await rotate(generation: mine) }
+    }
+
     /// A fresh token: sealed and published first, advertised only once the server holds its id,
     /// so nobody can take the id after hearing it.
-    func rotate() async {
-        guard !publishing else { return }
+    func rotate(generation mine: Int) async {
+        guard generation == mine, !publishing else { return }
         guard let me = me() else {
             phase = .failed(.other)
             return
         }
         publishing = true
         lastPublish = now()
-        let mine = generation
         let interval = Signposts.signposter.beginInterval(Signposts.nearbyPublish)
         var outcome: Result<Data, NearbyFailure> = .failure(.taken)
         // A taken id (vanishingly rare) gets one more fresh token.
@@ -209,8 +223,11 @@ public final class NearbySession {
                 return (token, NearbyCard.id(token), card)
             }.value
             guard let sealed else { outcome = .failure(.server); break }
+            guard generation == mine else { break }
             do {
                 try await directory.publish(id: sealed.id, card: sealed.card)
+                // Closed while it was on its way: this id was never advertised; it ends now.
+                guard generation == mine else { end(sealed.id); return }
                 outcome = .success(sealed.token)
                 break
             } catch .taken {
@@ -227,10 +244,13 @@ public final class NearbySession {
         case .success(let fresh):
             token = fresh
             tokenSince = now()
+            lastFailure = nil
             transport.advertise(NearbyCard.broadcast(fresh))
             if phase == .starting || isFailed { phase = phaseForRadio }
         case .failure(let failure):
-            // A phone already looking keeps its list; the token is tried again on the next tick.
+            // A phone already looking keeps its list and its token until the token's hard end
+            // (`tick`); the publish is tried again after `nearbyRetryInterval`.
+            lastFailure = failure
             if token == nil { phase = .failed(Self.failure(failure)) }
             if case .rateLimited(let seconds) = failure { holdUntil = now() + TimeInterval(seconds) }
         }
@@ -262,15 +282,22 @@ public final class NearbySession {
         switch event {
         case .radio(let state):
             radio = state
-            if state != .ready { people = [] }
+            if state != .ready {
+                // Everyone is asked about again when the radio is back.
+                people = []
+                heard = [:]
+                asked = [:]
+            }
             if !isFailed || state != .ready { phase = phaseForRadio }
         case .heard(_, let broadcast, let rssi):
             guard rssi < 0, rssi >= FixedChoices.nearbySignalFloor, let heardToken = NearbyCard.token(fromBroadcast: broadcast),
                   heardToken != token
             else { return }
             let t = now()
-            let account = heard[heardToken]?.account
-            heard[heardToken] = (t, account)
+            var account = heard[heardToken]?.account
+            let namedAt = heard[heardToken]?.namedAt ?? 0
+            if account != nil, t - namedAt > FixedChoices.nearbyNamingLife { account = nil }
+            heard[heardToken] = (t, account, namedAt)
             if let account, let index = people.firstIndex(where: { $0.accountID == account }) {
                 people[index].lastHeard = t
             }
@@ -294,13 +321,22 @@ public final class NearbySession {
             let span = scanning ? FixedChoices.nearbyScanOn : FixedChoices.nearbyScanOff
             if t - scanChangedAt >= span { setScanning(!scanning) }
         }
+        // A token is never advertised past its hard end, even when no fresh one could be
+        // published: an offline phone stops broadcasting instead of becoming trackable.
+        if let current = token, t - tokenSince >= FixedChoices.nearbyAdvertiseMax {
+            transport.advertise(nil)
+            end(NearbyCard.id(current))
+            token = nil
+            people = []
+            phase = .failed(Self.failure(lastFailure ?? .offline))
+        }
         // Rotate when due; after a failure that can pass (offline, busy), try again by itself
         // every few seconds once the server's wait is over. Try Again does it at once.
-        if !publishing, t >= holdUntil {
+        if !publishing, t >= holdUntil, t - lastPublish >= FixedChoices.nearbyRetryInterval {
             if token != nil, t - tokenSince >= FixedChoices.nearbyTokenRotation {
-                Task { await rotate() }
-            } else if token == nil, isFailedRetryable, t - lastPublish >= FixedChoices.nearbyRetryInterval {
-                Task { await rotate() }
+                rotateSoon()
+            } else if token == nil, isFailedRetryable {
+                rotateSoon()
             }
         }
         resolveSoon()
@@ -347,7 +383,7 @@ public final class NearbySession {
         case .failure(.notOnView):
             // This phone's own token lapsed (the app was held up): publish again, then ask again.
             for token in tokens { asked[token] = nil }
-            await rotate()
+            await rotate(generation: mine)
         case .failure(.rateLimited(let seconds)):
             holdUntil = now() + TimeInterval(seconds)
             for token in tokens { asked[token] = nil }
@@ -367,7 +403,7 @@ public final class NearbySession {
             let t = now()
             for (token, entry, card) in opened {
                 guard let seen = heard[token] else { continue }
-                heard[token] = (seen.at, entry.accountID)
+                heard[token] = (seen.at, entry.accountID, t)
                 if let index = people.firstIndex(where: { $0.accountID == entry.accountID }) {
                     people[index].name = card.name
                     people[index].k = card.k

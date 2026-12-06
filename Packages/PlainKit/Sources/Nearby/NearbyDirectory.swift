@@ -32,8 +32,8 @@ public enum NearbyFailure: Error, Equatable, Sendable {
 public protocol NearbyDirectory: Sendable {
     func publish(id: Data, card: Data) async throws(NearbyFailure)
     func resolve(_ ids: [Data]) async throws(NearbyFailure) -> [NearbyEntry]
-    /// The view closed. Best effort: the token expires by itself.
-    func end() async
+    /// The view closed, or this id was never advertised. Best effort: the token expires by itself.
+    func end(id: Data) async
 }
 
 /// Messages' signed-in session, as People Nearby uses it.
@@ -73,8 +73,8 @@ public struct NearbyServerDirectory: NearbyDirectory {
         }
     }
 
-    public func end() async {
-        _ = try? await send("DELETE", "/v1/nearby", nil)
+    public func end(id: Data) async {
+        _ = try? await send("DELETE", "/v1/nearby/" + Base64URL.encode(id), nil)
     }
 
     private func send(_ method: String, _ path: String, _ body: [String: Any]?) async throws(NearbyFailure) -> Data {

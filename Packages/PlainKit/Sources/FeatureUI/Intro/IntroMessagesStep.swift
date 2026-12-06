@@ -84,7 +84,8 @@ struct MessagesPage: View {
     /// the form: cut in half under the dawn window it read as broken (keyboard pass, 2026-12-05).
     private func showsHeading(in height: CGFloat) -> Bool {
         guard model.messagesEngaged, height > 0, headingHeight > 0 else { return true }
-        return 24 + headingHeight + 12 + 14 + formHeight + 12 <= height
+        // The form's height has its own padding in it.
+        return 24 + headingHeight + 12 + formHeight <= height
     }
 
     /// The conversation shows at the start, when the headline, it and the form all fit.

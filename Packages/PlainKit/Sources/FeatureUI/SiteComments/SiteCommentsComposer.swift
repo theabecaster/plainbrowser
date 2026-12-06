@@ -62,7 +62,8 @@ struct SiteCommentsComposer: View {
                 // Return on a hardware keyboard posts, and Shift-Return makes the new line. Key
                 // presses reach here from hardware keyboards only.
                 .onKeyPress(.return, phases: .down) { press in
-                    guard press.modifiers.isDisjoint(with: [.shift, .option, .command, .control]) else { return .ignored }
+                    guard press.modifiers.isDisjoint(with: [.shift, .option, .command, .control]),
+                          !KeyboardComposition.isComposing else { return .ignored }
                     if model.canPost { model.post() }
                     return .handled
                 }

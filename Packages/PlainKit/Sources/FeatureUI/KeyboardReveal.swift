@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import SwiftUI
+import UIKit
 
 // Keeping a field in view with the keyboard up (docs/ui-reference.md, "Forms with the keyboard
 // up"). SwiftUI scrolls a focused field into view by itself only when it can tell where the field
@@ -27,11 +28,16 @@ private struct KeyboardReveal<ID: Hashable, Growth: Equatable>: ViewModifier {
     let focused: Bool
     let growth: Growth
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The scroll waiting for the keyboard: a newer one replaces it; losing focus cancels it.
+    @State private var pending: Task<Void, Never>?
 
     func body(content: Content) -> some View {
         content
             .onChange(of: focused) { _, focused in
-                guard focused else { return }
+                guard focused else {
+                    pending?.cancel()
+                    return
+                }
                 reveal(after: FixedChoices.passportKeyboardSettle)
             }
             .onChange(of: growth) {
@@ -43,11 +49,34 @@ private struct KeyboardReveal<ID: Hashable, Growth: Equatable>: ViewModifier {
     private func reveal(after delay: TimeInterval) {
         let target = target, scroll = scroll, anchor = anchor
         let animation = reduceMotion ? Animation.easeInOut(duration: 0.2) : Motion.reveal
-        Task { @MainActor in
+        pending?.cancel()
+        pending = Task { @MainActor in
             // After the keyboard's own rise, so the room it leaves is known.
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard !Task.isCancelled else { return }
             withAnimation(animation) { scroll.scrollTo(target, anchor: anchor) }
         }
+    }
+}
+
+/// Whether the field with the keyboard holds text still being composed (marked text, as in
+/// Japanese or Chinese input): its Return confirms the text, so a hardware Return that would
+/// post or send leaves it to the text system. SwiftUI's fields don't say; the first responder does.
+@MainActor enum KeyboardComposition {
+    static var isComposing: Bool {
+        let finder = FirstResponderFinder()
+        UIApplication.shared.sendAction(#selector(UIResponder.plainReportFirstResponder(_:)), to: nil, from: finder, for: nil)
+        return (finder.responder as? UITextInput)?.markedTextRange != nil
+    }
+}
+
+private final class FirstResponderFinder: NSObject {
+    weak var responder: UIResponder?
+}
+
+extension UIResponder {
+    @objc fileprivate func plainReportFirstResponder(_ sender: Any?) {
+        (sender as? FirstResponderFinder)?.responder = self
     }
 }
 #endif

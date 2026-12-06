@@ -50,6 +50,9 @@ private enum PassportFormAnchor: Hashable {
     var height: CGFloat = 0
     var room: CGFloat = 0
     var fits: Bool { room > 0 && height > 0 && height <= room }
+    /// The scroll waiting for the keyboard: a newer one (another field, the form growing)
+    /// replaces it, and the keyboard going down cancels it.
+    var pending: Task<Void, Never>?
 }
 
 struct PassportSignInForm: View {
@@ -119,12 +122,13 @@ struct PassportSignInForm: View {
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
             width = size.width
+            let grew = abs(size.height - fit.height) > 1
             fit.height = size.height
+            // A line, the suggestion or a button arriving under the open field (a failure, the
+            // typo check, Resend, the spam line when the wait ends) is kept in view too.
+            if grew, focus != nil { keepInView(focus, after: 0.1) }
         }
         .onChange(of: room, initial: true) { _, room in fit.room = room }
-        // A line, the suggestion or a button arriving under the open field (a failure, the typo
-        // check, Resend) is kept in view too.
-        .onChange(of: revealShape) { keepInView(focus, after: 0.05) }
         .animation(reveal, value: phase)
         .animation(reveal, value: flow.stage == .print)
         .onChange(of: phase, initial: true) { _, phase in focusFor(phase) }
@@ -517,14 +521,10 @@ struct PassportSignInForm: View {
         keepInView(field, after: FixedChoices.passportKeyboardSettle)
     }
 
-    /// What can change under the open field while it is open: a new value scrolls again.
-    private var revealShape: [String] {
-        [flow.emailSuggestion ?? "", flow.failure?.line ?? "", flow.codeResent ? "resent" : "", flow.handleStatus.line ?? ""]
-    }
-
     /// Keeps the open field in view: the whole form when it fits over the keyboard (the intro's Not
     /// Now with it), else the field with its line and the controls under it.
     private func keepInView(_ field: PassportFormField?, after delay: TimeInterval) {
+        fit.pending?.cancel()
         guard let field, let scroll else { return }
         let own: PassportFormAnchor = switch field {
         case .email: .email
@@ -534,8 +534,9 @@ struct PassportSignInForm: View {
         case .name: flow.stage == .name ? .profileEnd : .handle
         case .handle: .profileEnd
         }
-        Task { @MainActor in
+        fit.pending = Task { @MainActor in
             try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
             let anchor = fit.fits ? PassportFormAnchor.end : own
             withAnimation(reveal) { scroll.scrollTo(anchor, anchor: .bottom) }
         }

@@ -61,6 +61,10 @@ extension Signposts {
     public static let messagesSendPage: StaticString = "messages.sendPage"
     /// Event: the page sent from the Send in Plain composer.
     public static let messagesSendPageSent: StaticString = "messages.sendPage.sent"
+    /// Event: Accept on a key change row ("Ana's identity changed.").
+    public static let messagesAcceptKey: StaticString = "messages.acceptKey"
+    /// Event: Check Code on a key change row (the Passport's scanner opens).
+    public static let messagesCheckCode: StaticString = "messages.checkCode"
 
     // The card builder (`Messages.CardBuilder`). The names keep the proofs' prefix: the proofs'
     // drivers and their results read them.

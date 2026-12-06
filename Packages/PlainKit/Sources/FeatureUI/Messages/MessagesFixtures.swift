@@ -22,6 +22,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// The standard world with the delivery states: a group the user was removed from, the
         /// server out of reach, and drafts at and past the text limit.
         case delivery
+        /// The standard world with key changes: Leo's waits for Accept (his DM and Run club),
+        /// Dad's was accepted earlier. Accept releases what Leo sent meanwhile.
+        case keychange
     }
 
     public private(set) var me: ChatPerson
@@ -35,6 +38,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     private var history: [UUID: [ChatMessage]] = [:]
     private var membership: [UUID: [ChatMember]] = [:]
     private var drafts: [UUID: String] = [:]
+    /// What a person sent while their key change waited, shown on Accept, by conversation.
+    private var held: [UUID: [UUID: [ChatMessage]]] = [:]
     /// Fixed "now": captures do not change from run to run. Sends use the real clock.
     @ObservationIgnored private let now: Date
     /// How long a made-up send takes to leave and to arrive.
@@ -51,6 +56,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         connection = scenario == .offline ? .offline : scenario == .delivery ? .unreachable : .online
         build()
         if scenario == .delivery { buildDelivery() }
+        if scenario == .keychange { buildKeyChange() }
         loadPictures()
     }
 
@@ -220,6 +226,26 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     public func leave(_ conversation: UUID) {
         delete(conversation)
+    }
+
+    public func acceptKeyChange(of person: UUID, change: ChatKeyChange, in conversation: UUID) {
+        for summary in conversations where summary.keyChanged.contains(where: { $0.id == person }) {
+            update(summary.id) { $0.keyChanged.removeAll { $0.id == person } }
+            guard var messages = history[summary.id] else { continue }
+            for index in messages.indices where messages[index].kind == .keyChange && messages[index].sender.id == person {
+                messages[index].keyChange?.isPending = false
+            }
+            // What waited goes; what they sent meanwhile shows, in its place.
+            for index in messages.indices where messages[index].isOwn && !messages[index].notDeliveredTo.isEmpty {
+                messages[index].notDeliveredTo = []
+                if messages[index].delivery == .waitingForAccept { messages[index].delivery = .delivered }
+            }
+            messages += held[person]?[summary.id] ?? []
+            messages.sort { $0.date < $1.date }
+            history[summary.id] = messages
+            refreshSummary(summary.id)
+        }
+        held[person] = nil
     }
 
     public func card(for url: URL, textReady: @escaping @MainActor (PostCard) -> Void) async -> PostCard? {
@@ -491,6 +517,50 @@ extension MessagesFixtureModel {
         update(Conversation.leo) { $0.draft = near }
         drafts[Conversation.dad] = over
         update(Conversation.dad) { $0.draft = over }
+    }
+
+    /// The key change scenario's extras, over the standard world.
+    private func buildKeyChange() {
+        let leo = ChatPerson(id: Self.id(2), name: "Leo Park", handle: "leo")
+        let dad = ChatPerson(id: Self.id(4), name: "Dad", handle: "ramon")
+        let morning = Calendar.current.date(bySettingHour: 9, minute: 2, second: 0, of: now) ?? now
+        func keyRow(_ id: Int, _ person: ChatPerson, _ date: Date, pending: Bool) -> ChatMessage {
+            var row = ChatMessage(id: Self.id(id), kind: .keyChange, sender: person, isOwn: false, text: "", date: date)
+            row.keyChange = ChatKeyChange(isPending: pending)
+            return row
+        }
+        // Leo's DM: the change, then the user's message that waits for Accept.
+        history[Conversation.leo, default: []].append(keyRow(9101, leo, morning, pending: true))
+        var waiting = ChatMessage(
+            id: Self.id(9102), sender: me, isOwn: true, text: "Did you get home ok", date: morning.addingTimeInterval(240),
+            delivery: .waitingForAccept
+        )
+        waiting.notDeliveredTo = [leo.name]
+        history[Conversation.leo, default: []].append(waiting)
+        drafts[Conversation.leo] = nil
+        update(Conversation.leo) {
+            $0.draft = nil
+            $0.keyChanged = [leo]
+        }
+        held[leo.id] = [Conversation.leo: [
+            ChatMessage(id: Self.id(9103), sender: leo, isOwn: false, text: "New phone! Same me.", date: morning.addingTimeInterval(120)),
+        ]]
+        // Run club: the same change, as a row among the group's messages.
+        // What Leo sent there since waits for Accept too.
+        if var group = history[Conversation.runClub], let index = group.firstIndex(where: { $0.text == "In." }) {
+            group.insert(keyRow(9104, leo, group[index].date.addingTimeInterval(-60), pending: true), at: index)
+            let late = group.filter { $0.sender.id == leo.id && !$0.isOwn && $0.kind == .message }
+            group.removeAll { $0.sender.id == leo.id && !$0.isOwn && $0.kind == .message }
+            history[Conversation.runClub] = group
+            held[leo.id]?[Conversation.runClub] = late
+        }
+        update(Conversation.runClub) { $0.keyChanged = [leo] }
+        // Dad's change was accepted on another of the user's devices: the settled line.
+        if var chat = history[Conversation.dad], chat.count >= 2 {
+            chat.insert(keyRow(9105, dad, chat[1].date.addingTimeInterval(-600), pending: false), at: 1)
+            history[Conversation.dad] = chat
+        }
+        refreshSummary(Conversation.leo)
     }
 
     private func add(

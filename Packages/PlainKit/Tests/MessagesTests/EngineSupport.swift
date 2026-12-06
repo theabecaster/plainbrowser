@@ -112,7 +112,8 @@ struct TestDevice: Sendable {
     }
 
     func texts(in conversation: String) async -> [String] {
-        await engine.messages(conversationID: conversation, limit: 200).items.map { item in
+        // A key change row is this device's own line, not a message (KeyChangeRowTests reads it).
+        await engine.messages(conversationID: conversation, limit: 200).items.filter { !$0.isKeyChangeRow }.map { item in
             switch item.content {
             case .text(let t): t
             case .card(let c, let t): "card:\(c.url.absoluteString):\(t ?? "")"
@@ -133,6 +134,14 @@ struct TestDevice: Sendable {
         await engine.send(OutgoingMessage(text: text, replyTo: replyTo), id: id, sentAt: Date(), conversationID: conversation)
         return id
     }
+}
+
+extension MessageItem {
+    /// "Ana's identity changed." / "You accepted Ana's new key.": this device's own line.
+    var isKeyChangeRow: Bool { if case .notice(.keyChanged) = content { true } else { false } }
+
+    /// The key change row's state, nil for any other item.
+    var keyChange: MessageItem.KeyChange? { if case .notice(.keyChanged(let change)) = content { change } else { nil } }
 }
 
 /// A device's Keychain under iCloud Keychain: the account key, the one item that syncs, is in

@@ -348,6 +348,22 @@ actor PreviewBackend: MessagesBackend {
         publishLists()
     }
 
+    func acceptKeyChange(accountID: String, devicesOnly: Bool) {
+        for id in order {
+            guard var entry = byID[id], entry.summary.keyChanged.contains(where: { $0.id == accountID }) else { continue }
+            entry.summary.keyChanged.removeAll { $0.id == accountID }
+            for index in entry.messages.indices {
+                if entry.messages[index].sender.accountID == accountID, case .notice(.keyChanged(var change)) = entry.messages[index].content {
+                    change.isPending = false
+                    entry.messages[index].content = .notice(.keyChanged(change))
+                }
+            }
+            byID[id] = entry
+            emit(.messagesChanged(conversationID: id))
+        }
+        publishLists()
+    }
+
     // MARK: Passkeys, Delete Account, profile, share profile, invites
 
     func passkeySignInBegin(purpose: AuthPurpose) -> PasskeyChallenge {

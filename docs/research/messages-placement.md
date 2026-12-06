@@ -202,7 +202,7 @@ for.
 
 | State | Shown | Action | Retry |
 |---|---|---|---|
-| Identity changed | A row in the conversation: "Ana's identity changed." The composer reads "Accept to send" | Accept, or Verify (compare codes) | Never automatic across an unaccepted change |
+| Identity changed | A row in the conversation where it happened: "Ana's identity changed." and why ("Usually a new phone or a reinstall. Accept, and waiting messages go through."). A DM's composer reads "Waiting for you to accept Ana's new key"; the list row shows a key mark. Once accepted, on any of the account's devices: "You accepted Ana's new key." | Accept, or Check Code (the scanner; a match accepts as verified) | Never automatic across an unaccepted change |
 | New device | Row: "Ana added a device." | None | — |
 | Message can't be opened | Bubble: "Waiting for this message." Plain asks Ana's phone to send it again | Automatic re-request | Bounded; after 7 days, "This message couldn't be opened." |
 | History not on this phone | Top of the conversation: "Earlier messages aren't on this iPhone." | None | — |

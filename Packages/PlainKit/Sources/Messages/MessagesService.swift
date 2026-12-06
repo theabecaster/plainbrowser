@@ -338,6 +338,14 @@ public final class MessagesService {
         Task { await backend.deleteLocally(messageID: message.id, conversationID: message.conversationID) }
     }
 
+    /// Accept on a key change row ("Ana's identity changed."): her new key is trusted, what
+    /// she sent meanwhile shows, and what waited for her goes. Every device of the account
+    /// follows.
+    /// `devicesOnly`: what the row showed ("Ana's devices changed.").
+    public func acceptKeyChange(of accountID: String, devicesOnly: Bool) {
+        Task { await backend.acceptKeyChange(accountID: accountID, devicesOnly: devicesOnly) }
+    }
+
     // MARK: Conversation state
 
     public func draft(for conversationID: String) async -> String { await backend.draft(conversationID: conversationID) }

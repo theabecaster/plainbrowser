@@ -133,6 +133,7 @@ func TestAccountProfileEvent(t *testing.T) {
 	e.want(r, 200, "")
 	s1 := e.open(a1.token, 0, false)
 	s1.want("meta")
+	s1.want("row") // a2's device_list
 	s2 := e.open(a2.token, 0, false)
 	s2.want("meta")
 

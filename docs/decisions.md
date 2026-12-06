@@ -10072,3 +10072,10 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
   `SidePaneSwipeTests`. The captures' message menu press is shared (`openOwnMessageMenu`): on a
   plain own message, clear of Jump to Latest, which had caught the press on the iPhone SE.
   `testComposerReturn` finds Ana as a tile or a row (rows at the accessibility sizes).
+- **The Passport's privacy rows never wait for the blocked list.** Read Receipts and Notifications
+  showed no value on the Duo's inner screen in dark (People Nearby captures) while light showed
+  "Off" and "Not set up". Their values waited for `isLoaded`, which is set only after the blocked
+  list, a server call, comes back; a slow call left both rows blank, and which capture hit it was
+  timing. Each value now shows once its own read lands (`readReceiptsLoaded`,
+  `notificationsLoaded`), and the Read Receipts switch waits only for its own value. Test:
+  `privacyValuesNeverWaitForTheBlockedList`.

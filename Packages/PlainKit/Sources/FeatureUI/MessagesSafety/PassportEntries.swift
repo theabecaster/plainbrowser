@@ -41,7 +41,7 @@ extension MessagesSafety {
             ),
             MessagesSafetyEntry(
                 id: "messages.readReceipts", title: String(localized: "Read Receipts"), systemImage: "checkmark.message",
-                value: { model.isLoaded ? (model.readReceipts ? String(localized: "On") : String(localized: "Off")) : nil },
+                value: { model.readReceiptsLoaded ? (model.readReceipts ? String(localized: "On") : String(localized: "Off")) : nil },
                 makeViewController: {
                     sheet { dismiss in ReadReceiptsView(model: model, onDone: dismiss) }
                 }
@@ -50,7 +50,7 @@ extension MessagesSafety {
         // "Not set up" until iOS has asked, never "On" (review M30); its sheet asks.
         entries.append(MessagesSafetyEntry(
             id: "messages.notifications", title: String(localized: "Notifications"), systemImage: "bell",
-            value: { model.isLoaded ? model.notificationsValue : nil },
+            value: { model.notificationsLoaded ? model.notificationsValue : nil },
             makeViewController: {
                 sheet { dismiss in NotificationsView(model: model, onDone: dismiss) }
             }
@@ -91,7 +91,7 @@ private struct ReadReceiptsView: View {
                     get: { model.readReceipts }, set: { on in Task { await model.setReadReceipts(on) } }
                 ))
                 .tint(Style.accent)
-                .disabled(!model.isLoaded || model.isSavingReadReceipts)
+                .disabled(!model.readReceiptsLoaded || model.isSavingReadReceipts)
                 .accessibilityIdentifier("passport.readReceipts")
             } footer: {
                 SettingsFooter(model.readReceiptsFailed
@@ -102,7 +102,7 @@ private struct ReadReceiptsView: View {
         }
         .paperSheet()
         .sheetTitle(String(localized: "Read Receipts"), onDone: onDone)
-        .task { if !model.isLoaded { await model.load() } }
+        .task { if !model.readReceiptsLoaded { await model.load() } }
     }
 }
 

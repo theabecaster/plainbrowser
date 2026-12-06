@@ -73,6 +73,11 @@ public final class MessagesPrivacyModel {
     public private(set) var notifications: Notifications = .notAsked
     public private(set) var readReceipts = true
     public private(set) var isLoaded = false
+    /// Each row's own value has been read: Read Receipts and Notifications never wait for the
+    /// blocked list, a server call (their rows stayed blank while it was out, People Nearby
+    /// captures on the Duo, 2026-12-06).
+    public private(set) var readReceiptsLoaded = false
+    public private(set) var notificationsLoaded = false
     public private(set) var readReceiptsFailed = false
     /// A Read Receipts change is on its way: the switch waits for it.
     public private(set) var isSavingReadReceipts = false
@@ -98,7 +103,9 @@ public final class MessagesPrivacyModel {
 
     public func load() async {
         readReceipts = await engine.readReceipts()
+        readReceiptsLoaded = true
         notifications = await readNotifications()
+        notificationsLoaded = true
         await blocked.load()
         isLoaded = true
     }

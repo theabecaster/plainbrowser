@@ -311,6 +311,11 @@ extension MessagesEngine {
                         try Self.noteExclusions(message: message, excluded: excluded, content: item.content, nowMs: now, in: db)
                     }
                 }
+                // An own edit the server took has its place: a snapshot from another device that
+                // is older than it can no longer set the words back (the echo only confirms it).
+                if let message, item.kind == .edit, seq > 0 {
+                    try db.execute(sql: "UPDATE message SET last_effect_seq = max(last_effect_seq, ?) WHERE id = ?", arguments: [Int64(seq), message])
+                }
                 if let message, item.kind == .message, seq > 0 {
                     try db.execute(
                         sql: "UPDATE message SET seq = coalesce(seq, ?), sort_key = CASE WHEN seq IS NULL THEN ? ELSE sort_key END, server_at = coalesce(server_at, ?), state = CASE WHEN state IN (0, 2) THEN 1 ELSE state END WHERE id = ?",

@@ -240,8 +240,8 @@ extension MessagesEngine {
         }
         await ackCommitted(through: cursor)
         await flushReceipts()
-        // What this batch accepted goes to the account's history log.
-        Task { await self.flushHistory() }
+        // What this batch accepted goes to the account's history log, with the batches after it.
+        scheduleHistoryFlush()
         if !touched.isEmpty {
             await publishAll()
             for conversation in touched { emit(.messagesChanged(conversationID: conversation.uuidString)) }

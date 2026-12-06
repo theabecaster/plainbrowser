@@ -126,6 +126,23 @@ final class MessagesStore: Sendable {
                 CREATE INDEX key_notice_on_contact ON key_notice(contact_id) WHERE accepted_at IS NULL;
                 """)
         }
+        m.registerMigration("m6.history-wait") { db in
+            // History records whose sender device this phone has not learned yet, or whose
+            // sender's new key waits for Accept: kept, and tried again when that sender's pin
+            // moves (`ready`), instead of being lost (review N7). A parked effect keeps when it
+            // was parked, so one whose target never comes expires (storage S13.3).
+            try db.execute(sql: """
+                CREATE TABLE history_wait (
+                  record_id BLOB PRIMARY KEY NOT NULL,
+                  sender_account TEXT NOT NULL,
+                  record BLOB NOT NULL,
+                  ready INTEGER NOT NULL DEFAULT 0,
+                  parked_at INTEGER NOT NULL
+                ) WITHOUT ROWID;
+                CREATE INDEX history_wait_on_sender ON history_wait(sender_account, ready);
+                ALTER TABLE pending_effect ADD COLUMN parked_at INTEGER NOT NULL DEFAULT 0;
+                """)
+        }
         return m
     }
 

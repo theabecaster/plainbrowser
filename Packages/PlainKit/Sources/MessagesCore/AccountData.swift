@@ -110,7 +110,19 @@ public enum AccountData {
                 envelopeRecordID(conversation: e.conversation, seq: e.seq, sender: e.header.senderAccount, senderDevice: e.header.senderDevice, client: e.header.clientID)
             case .snapshot(let s):
                 snapshotRecordID(conversation: s.conversation, author: s.author, client: s.client)
+            case .unsent(let u):
+                unsentRecordID(conversation: u.conversation, author: u.author, client: u.client)
             }
+        }
+
+        /// The record id of an unsent message's place.
+        public func unsentRecordID(conversation: ID16, author: ID16, client: ID16) -> Data {
+            var w = ByteWriter(capacity: 80)
+            w.label("plain.historyunsent.v1")
+            w.id(conversation)
+            w.id(author)
+            w.id(client)
+            return Data(HMAC<SHA256>.authenticationCode(for: w.data, using: historyID)).prefix(16)
         }
 
         public func sealRecord(_ record: HistoryRecord) throws -> (id: Data, blob: Data) {
@@ -224,13 +236,34 @@ public enum HistoryRecord: Equatable, Sendable {
         }
     }
 
+    /// An unsent message's place, without its words (§9C "Unsent places"): a phone that never
+    /// saw the message nor its unsend (a log restored to before them) still shows "Message
+    /// unsent" where it stood. Its own id, never the snapshot's: the unsend forgot that one.
+    public struct Unsent: Equatable, Sendable {
+        public let conversation: ID16
+        public let seq: UInt64
+        public let at: UInt64
+        public let author: ID16
+        public let client: ID16
+
+        public init(conversation: ID16, seq: UInt64, at: UInt64, author: ID16, client: ID16) {
+            self.conversation = conversation
+            self.seq = seq
+            self.at = at
+            self.author = author
+            self.client = client
+        }
+    }
+
     case envelope(Envelope)
     case snapshot(Snapshot)
+    case unsent(Unsent)
 
     public var conversation: ID16 {
         switch self {
         case .envelope(let e): e.conversation
         case .snapshot(let s): s.conversation
+        case .unsent(let u): u.conversation
         }
     }
 
@@ -238,6 +271,7 @@ public enum HistoryRecord: Equatable, Sendable {
         switch self {
         case .envelope(let e): e.seq
         case .snapshot(let s): s.seq
+        case .unsent(let u): u.seq
         }
     }
 
@@ -266,6 +300,13 @@ public enum HistoryRecord: Equatable, Sendable {
             w.id(s.client)
             w.u32(UInt32(s.json.count))
             w.bytes(s.json)
+        case .unsent(let u):
+            w.u8(3)
+            w.id(u.conversation)
+            w.u64(u.seq)
+            w.u64(u.at)
+            w.id(u.author)
+            w.id(u.client)
         }
         var data = w.data
         guard let bucket = AccountData.historyBuckets.first(where: { $0 >= data.count }) else { throw AccountData.SealError.tooLarge }
@@ -289,6 +330,9 @@ public enum HistoryRecord: Equatable, Sendable {
         case 2:
             guard let author = try? r.id(), let client = try? r.id(), let n = try? r.u32(), let json = try? r.bytes(Int(n)) else { return nil }
             record = .snapshot(Snapshot(conversation: conversation, seq: seq, at: at, author: author, client: client, json: json))
+        case 3:
+            guard let author = try? r.id(), let client = try? r.id() else { return nil }
+            record = .unsent(Unsent(conversation: conversation, seq: seq, at: at, author: author, client: client))
         default:
             return nil
         }

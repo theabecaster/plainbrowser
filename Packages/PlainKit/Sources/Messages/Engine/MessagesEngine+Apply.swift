@@ -26,7 +26,6 @@ extension MessagesEngine {
         // What this device accepted goes to the account's history log, once (§9C); a record read
         // from the log is not written again.
         let record = history == nil && heldID != -1 ? historyRecord(opened, fields: fields) : nil
-        let old = history?.old ?? false
 
         let result = try await store.write { db -> ApplyResult in
             var result = ApplyResult()
@@ -42,7 +41,9 @@ extension MessagesEngine {
             // already holds its key).
             let claimed = db.changesCount > 0 || heldID == -1
             if let history {
-                try Self.noteIngest(fields.conversationID, seq: fields.seq, in: db)
+                // Not `ingest_seq`: that is the queue's own place, which a membership chain read
+                // back from the store trusts (a record from the log moving it would make later
+                // queue rows look old). `last_seq` follows the message.
                 try db.execute(sql: "INSERT OR IGNORE INTO history_seen (record_id) VALUES (?)", arguments: [history.recordID])
             } else if let heldID {
                 try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [heldID])
@@ -103,8 +104,11 @@ extension MessagesEngine {
             func park(_ targetClient: ID16, author targetAuthor: ID16) throws {
                 let contact = try db.contactID(targetAuthor, nowMs: now)
                 try db.execute(
-                    sql: "INSERT INTO pending_effect (conversation_id, target_author_id, target_client_id, seq, sent_at, effect) VALUES (?, ?, ?, ?, ?, ?)",
-                    arguments: [conversationID, contact, targetClient.bytes, Int64(fields.seq), Int64(header.senderTs), evidence]
+                    sql: """
+                        INSERT INTO pending_effect (conversation_id, target_author_id, target_client_id, seq, sent_at, effect, parked_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                    arguments: [conversationID, contact, targetClient.bytes, Int64(fields.seq), Int64(header.senderTs), evidence, Int64(now)]
                 )
             }
 
@@ -199,8 +203,10 @@ extension MessagesEngine {
                         [conversationID, replyAuthor, reply.clientID.bytes]
                     )
                 }
-                // A message from the log that is older than this device counts as read.
-                let counts = !fromMe && !old
+                // Others' messages count toward unread, from the queue or the log alike. One from
+                // the log is unread only past the account's read position, the same on every
+                // device; the history pass recounts once it has that position (§4.4).
+                let counts = !fromMe
                 try db.execute(
                     sql: """
                         INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state,
@@ -231,10 +237,9 @@ extension MessagesEngine {
                 // A message the conversation shows on screen is read as it lands: its read position
                 // moves with its `read` receipt at the end of the batch (`flushReceipts`), in one
                 // transaction, so a quit in between leaves it unread, never read without a receipt
-                // (review N2). One from the log counts by the read position, which may already be
-                // past it.
+                // (review N2). One from the log counts by the account's read position: the history
+                // pass reads it, then recounts (`recountRestored`).
                 try Self.bumpConversation(conversationID, seq: fields.seq, at: fields.at, unread: counts && history == nil, in: db)
-                if history != nil, counts { try Self.recountUnread(conversationID, in: db) }
                 if !fromMe, visible, history == nil { result.readNow = true }
                 // Replies that arrived before their target now point at it.
                 try db.execute(

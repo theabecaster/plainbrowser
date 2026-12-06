@@ -82,6 +82,22 @@ import Testing
         return try await a.engine.openConversation(withAccount: friend.id)
     }
 
+    /// The history records a phone parked until its sender's pin moves (review N7).
+    private func parked(_ d: TestDevice) async -> Int {
+        let store = await d.engine.store
+        return Int((try? await store?.read { db in try db.int("SELECT count(*) FROM history_wait") ?? 0 }) ?? 0)
+    }
+
+    /// Records a phone accepted and has not sent up yet.
+    private func unsent(_ d: TestDevice) async -> Int {
+        let store = await d.engine.store
+        return Int((try? await store?.read { db in try db.int("SELECT count(*) FROM history_out") ?? 0 }) ?? 0)
+    }
+
+    private func unread(_ d: TestDevice, _ conversation: String) async -> Int? {
+        await d.probe.conversations.first { $0.id == conversation }?.unreadCount
+    }
+
     private func stop(_ devices: TestDevice...) async {
         for d in devices {
             await d.engine.setActive(false)
@@ -201,6 +217,11 @@ import Testing
         try await eventually("ben settled") { await ben.texts(in: chat) == settled }
         try await eventually("the log has it") { await server.historyCount("ana") >= 6 }
 
+        // Ana read the chat on her first phone: the account's read position covers it.
+        await ana1.engine.markRead(conversationID: chat)
+        let chatID = try #require(ID16(uuidString: chat))
+        try await eventually("the read position is on the server") { await server.accountRead("ana", chatID) > 0 }
+
         let ana2 = try await phone(of: ana1, name: "ana")
         do {
             try await eventually("ana2 backfilled", seconds: 20) { await same(ana2, ana1, chat) }
@@ -209,8 +230,8 @@ import Testing
             throw error
         }
         #expect(await ana2.texts(in: chat) == settled)
-        // Backfilled history is read: no badge for old messages.
-        #expect(await ana2.probe.conversations.first { $0.id == chat }?.unreadCount == 0)
+        // Backfilled history the account read is read here too: no badge for old messages.
+        try await eventually("no badge") { await ana2.probe.conversations.first { $0.id == chat }?.unreadCount == 0 }
         // The server's copies hold no words in the clear, and the unsent ones are forgotten.
         try await eventually("the log forgot the unsent words") {
             let keys = await ana1.engine.accountDataKeys()
@@ -337,6 +358,110 @@ import Testing
         await stop(ana, ben1, ben2)
     }
 
+    // MARK: History completeness (review round 2, package 3)
+
+    /// N8: a friend deleted her account and the server removed her keys. Her records in the log
+    /// can never be checked: a new phone skips them and reads on, instead of stopping there.
+    @Test func aDeletedAccountsRecordsNeverStopTheLog() async throws {
+        let ana1 = try await signUp("ana")
+        let cy = try await signUp("cy")
+        let ben = try await signUp("ben")
+        let cyChat = try await dm(ana1, with: "cy")
+        _ = await ana1.send("to cy", in: cyChat)
+        try await eventually("cy has it") { await cy.texts(in: cyChat).count == 1 }
+        _ = await cy.send("from cy", in: cyChat)
+        try await eventually("ana1 has cy's") { await ana1.texts(in: cyChat).count == 2 }
+        try await cy.engine.deleteAccount()
+        await stop(cy)
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("after cy left", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat).count == 1 }
+        _ = await ben.send("still here", in: chat)
+        try await eventually("ana1 has ben's") { await ana1.texts(in: chat).count == 2 }
+        try await eventually("uploaded") { await unsent(ana1) == 0 }
+
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 read past cy's records", seconds: 20) { await same(ana2, ana1, chat) }
+        #expect(await ana2.texts(in: cyChat).contains("to cy"))
+        await stop(ana1, ana2, ben)
+    }
+
+    /// N7: a friend added a phone while this one was away past the queue's 30 days. Its records
+    /// are from a device this phone never heard of: it fetches the friend's list and applies
+    /// them. A record from the log never moves the queue's own `ingest_seq`.
+    @Test func recordsFromADeviceLearnedLaterArrive() async throws {
+        let ana1 = try await signUp("ana")
+        let ben1 = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("hello", in: chat)
+        try await eventually("ben1 has it") { await ben1.texts(in: chat).count == 1 }
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 has it") { await ana2.texts(in: chat).count == 1 }
+        let away = try #require(await ana2.engine.own?.device)
+        await ana2.engine.setActive(false)
+
+        let ben2 = try await phone(of: ben1, name: "ben")
+        try await eventually("ben2 knows the chat") { await ben2.probe.conversations.contains { $0.id == chat } }
+        _ = await ben2.send("from ben's second phone", in: chat)
+        try await eventually("ana1 has it") { await ana1.texts(in: chat).count == 2 }
+        try await eventually("uploaded") { await unsent(ana1) == 0 }
+        await server.expireQueue(of: away)
+        try await online(ana2)
+        try await eventually("ana2 has ben2's message", seconds: 20) { await same(ana2, ana1, chat) }
+        #expect(await parked(ana2) == 0)
+        let store = try #require(await ana2.engine.store)
+        let seqs = try await store.read { db in
+            try Row.fetchOne(db, sql: "SELECT ingest_seq, last_seq FROM conversation WHERE server_id = ?", arguments: [chat])
+                .map { (ingest: $0["ingest_seq"] as Int64, last: $0["last_seq"] as Int64) }
+        }
+        #expect((seqs?.ingest ?? 0) < (seqs?.last ?? 0), "\(String(describing: seqs))")
+        await stop(ana1, ana2, ben1, ben2)
+    }
+
+    /// Storage S13.3: an effect parked for a message that never comes is dropped 61 days after it
+    /// was parked (a receipt from the log whose message was unsent, say).
+    @Test func parkedEffectsExpire() async throws {
+        let ana = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana, with: "ben")
+        _ = await ana.send("hello", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat).count == 1 }
+        let store = try #require(await ana.engine.store)
+        let now = Int64(await ana.engine.nowMs)
+        let old = now - Int64(62 * 86_400_000)
+        _ = try await store.write { db in
+            let c = try #require(try db.int("SELECT id FROM conversation WHERE server_id = ?", [chat]))
+            let me = try #require(try db.int("SELECT self_contact_id FROM account WHERE id = 1"))
+            for (parked, sent) in [(old, now), (now, old)] {
+                try db.execute(
+                    sql: """
+                        INSERT INTO pending_effect (conversation_id, target_author_id, target_client_id, seq, sent_at, effect, parked_at)
+                        VALUES (?, ?, ?, 1, ?, x'00', ?)
+                        """,
+                    arguments: [c, me, ID16.random().bytes, sent, parked]
+                )
+            }
+        }
+        await ana.engine.readHistory()
+        let left = try await store.read { db in try Int64.fetchAll(db, sql: "SELECT parked_at FROM pending_effect") }
+        // The one parked long ago goes; the one parked now stays, however old its message.
+        #expect(left == [now])
+
+        // An unsent message's place is its own record kind, under an id the unsend never forgot.
+        let keys = try #require(await ana.engine.accountDataKeys())
+        let chatID = try #require(ID16(uuidString: chat))
+        let author = ID16.random(), client = ID16.random()
+        let place = HistoryRecord.unsent(.init(conversation: chatID, seq: 7, at: 9, author: author, client: client))
+        let sealed = try keys.sealRecord(place)
+        #expect(sealed.id != keys.snapshotRecordID(conversation: chatID, author: author, client: client))
+        guard case .record(let opened) = keys.openRecord(id: sealed.id, blob: sealed.blob) else {
+            Issue.record("the place did not open")
+            return
+        }
+        #expect(opened == place)
+        await stop(ana, ben)
+    }
+
     // MARK: Convergence (owner, 2026-12-05)
 
     /// "for the chat history accounts need to sync across devices and ensure it doesn't break
@@ -441,5 +566,161 @@ import Testing
             #expect(mine.allSatisfy { $0.delivery == .read }, "\(name): \(mine.map { "\($0.text ?? ""):\(String(describing: $0.delivery))" })")
         }
         await stop(ana1b, ana2, ana3, ben)
+    }
+
+    /// The owner's rule under the hard cases (review round 2, package 3): one of Ana's phones is
+    /// offline past the queue's 30 days while Ben changes his key and Ana adds a phone; a friend
+    /// deletes her account and the server drops her keys; the server is restored to an earlier
+    /// point; a new phone joins after all of it. Every phone of Ana ends with the same transcript,
+    /// in the server's order, with the same edits, reactions, unsends, receipts and unread count.
+    @Test func convergesThroughOutagesKeyChangesDeletionAndRestore() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let cy = try await signUp("cy")
+        let anaID = await ana1.accountID
+        // Cy: a chat Ana started, then Cy deletes her account and the server removes her keys
+        // (the fake does at once what the server does 90 days later). Her records stay early in
+        // Ana's log, where a new phone meets them first (review N8).
+        let cyChat = try await dm(ana1, with: "cy")
+        _ = await ana1.send("a1: hi Cy", in: cyChat)
+        try await eventually("cy has it") { await cy.texts(in: cyChat).count == 1 }
+        _ = await cy.send("c1: hi Ana, bye soon", in: cyChat)
+        try await eventually("ana1 has cy's") { await ana1.texts(in: cyChat).count == 2 }
+        try await eventually("cy's words are in the log") {
+            let left = await unsent(ana1), logged = await server.historyCount("ana")
+            return left == 0 && logged >= 2
+        }
+        try await cy.engine.deleteAccount()
+        await stop(cy)
+
+        let chat = try await dm(ana1, with: "ben")
+        var ids = [String]()
+        ids.append(await ana1.send("a1: hi Ben", in: chat))
+        try await eventually("ben has a1") { await ben.texts(in: chat).count == 1 }
+        ids.append(await ben.send("b1: hi Ana", in: chat))
+        let ana2 = try await phone(of: ana1, name: "ana")
+        ids.append(await ana2.send("a2: from my other phone", in: chat))
+        try await eventually("ben has three") { await ben.texts(in: chat).count == 3 }
+        try await eventually("ana2 has three") { await ana2.texts(in: chat).count == 3 }
+        try await ana2.engine.react(emoji: "😀", messageID: ids[1], conversationID: chat)
+        try await ana1.engine.edit(messageID: ids[2], conversationID: chat, text: "a2: edited on the first")
+        try await eventually("ana2 settled before going") {
+            await ana2.texts(in: chat).contains("a2: edited on the first")
+        }
+
+        // ana2 goes away for longer than the queue keeps rows. Meanwhile Ben writes, then moves
+        // to a new phone with a new key; Ana adds a third phone; everyone keeps writing.
+        let ana2Device = try #require(await ana2.engine.own?.device)
+        await ana2.engine.setActive(false)
+        ids.append(await ben.send("b2: before my new phone", in: chat))
+        try await eventually("ana1 has b2") { await ana1.texts(in: chat).contains("b2: before my new phone") }
+        let ana3 = try await phone(of: ana1, name: "ana")
+        ids.append(await ana3.send("a3: the third phone", in: chat))
+        try await eventually("ben has a3") { await ben.texts(in: chat).contains("a3: the third phone") }
+        await stop(ben)
+        let benNew = try await Pair.replaceKey(of: "ben", on: server)
+        let benID = await benNew.accountID
+        let benAccount = try #require(ID16(uuidString: benID))
+        for d in [ana1, ana3] {
+            try await eventually("Ana sees Ben's new key") { await d.engine.pin(of: benAccount)?.candidate != nil }
+            await d.engine.acceptKeyChange(accountID: benID, devicesOnly: false)
+        }
+        try await eventually("benNew can write") { await benNew.probe.conversations.contains { $0.id == chat } }
+        ids.append(await benNew.send("b3: from my new phone", in: chat))
+        try await eventually("ana1 has b3") { await ana1.texts(in: chat).contains("b3: from my new phone") }
+        let oops = await ana1.send("a1: oops", in: chat)
+        try await eventually("ana3 has oops") { await ana3.texts(in: chat).contains("a1: oops") }
+        try await ana3.engine.unsend(messageID: oops, conversationID: chat)
+        ids.append(await ana1.send("a1: welcome back Ben", in: chat))
+        try await eventually("benNew has it") { await benNew.texts(in: chat).contains("a1: welcome back Ben") }
+        // Ana reads the chat on her third phone: the account's read position moves.
+        try await eventually("ana3 has everything so far") { await ana3.texts(in: chat).contains("a1: welcome back Ben") }
+        await ana3.engine.markRead(conversationID: chat)
+        let chatID = try #require(ID16(uuidString: chat))
+        try await eventually("the read position is on the server") { await server.accountRead("ana", chatID) > 0 }
+        ids.append(await benNew.send("b4: unread after your read", in: chat))
+        try await eventually("the log has it all") {
+            let a = await unsent(ana1), c = await unsent(ana3)
+            let all = await ana1.texts(in: chat).contains("b4: unread after your read")
+            return a == 0 && c == 0 && all
+        }
+
+        // ana2 returns past the window: its queue is gone. Everything comes from the log: Ana's
+        // third phone (a device it never heard of), Ben's old phone, and Ben's new phone, which
+        // waits for Ana's Accept on this phone too.
+        await server.expireQueue(of: ana2Device)
+        try await online(ana2)
+        try await eventually("ana2 parked Ben's new phone's records", seconds: 20) { await parked(ana2) > 0 }
+        #expect(await ana2.texts(in: chat).contains("a3: the third phone"))
+        #expect(await ana2.texts(in: chat).contains("b2: before my new phone"))
+        #expect(!(await ana2.texts(in: chat).contains("b3: from my new phone")))
+        await ana2.engine.acceptKeyChange(accountID: benID, devicesOnly: false)
+        try await eventually("ana2 caught up after Accept", seconds: 20) { await ana2.texts(in: chat).contains("b4: unread after your read") }
+
+        let phones = [("ana1", ana1), ("ana2", ana2), ("ana3", ana3)]
+        try await agree(phones, chat, count: 9, "before the restore")
+
+        // The server is restored to an earlier point: the log loses its last records, and every
+        // phone signs in again under a new device id. Ana and Ben keep writing; a fourth phone
+        // joins after it all and must get everything, Cy's chat included.
+        try await eventually("uploads settled") {
+            var n = 0
+            for (_, d) in phones { n += await unsent(d) }
+            return n == 0
+        }
+        let logged = await server.historyCount("ana")
+        await server.restore("ana", keepHistory: max(1, logged - 8))
+        for (name, d) in phones {
+            try await eventually("\(name) asks to sign in again") { await d.probe.account == .signInAgain }
+            try await d.engine.signInForDevelopment(name: "ana")
+            try await eventually("\(name) is back") { await d.probe.account.isReady }
+            try await online(d)
+        }
+        ids.append(await benNew.send("b5: after the restore", in: chat))
+        try await eventually("ana2 has b5") { await ana2.texts(in: chat).contains("b5: after the restore") }
+        ids.append(await ana2.send("a2: me too", in: chat))
+        try await eventually("benNew has a2") { await benNew.texts(in: chat).contains("a2: me too") }
+        let ana4 = try await phone(of: ana1, name: "ana")
+        let all = [("ana1", ana1), ("ana2", ana2), ("ana3", ana3), ("ana4", ana4)]
+        try await agree(all, chat, count: 11, "after the restore")
+        try await agree(all, cyChat, count: 2, "Cy's chat")
+
+        // One badge for the account: Ben's messages after the read on ana3, on every phone.
+        do {
+            try await eventually("the same unread count everywhere", seconds: 20) {
+                var counts = [Int?]()
+                for (_, d) in all { counts.append(await unread(d, chat)) }
+                return counts.allSatisfy { $0 == 2 }
+            }
+        } catch {
+            var counts = [String]()
+            for (name, d) in all { counts.append("\(name)=\(String(describing: await unread(d, chat)))") }
+            Issue.record("unread: \(counts) read on the server \(await server.accountRead("ana", try #require(ID16(uuidString: chat))))")
+            throw error
+        }
+        let expected = await transcript(ana4, chat)
+        #expect(expected.contains { $0.contains("a2: edited on the first") && $0.contains("|e1|") })
+        #expect(expected.contains { $0.hasPrefix(oops) && $0.contains("<unsent>") })
+        #expect(expected.contains { $0.hasPrefix(ids[1]) && $0.contains("😀") })
+        #expect(!expected.isEmpty && anaID != "")
+        await stop(ana1, ana2, ana3, ana4, benNew)
+    }
+
+    /// Waits until every phone shows the same `count` lines of `conversation`, receipts included.
+    private func agree(_ phones: [(String, TestDevice)], _ conversation: String, count: Int, _ what: String) async throws {
+        do {
+            try await eventually("Ana's phones agree \(what)", seconds: 45) {
+                guard let first = phones.first else { return true }
+                let a = await transcript(first.1, conversation, delivery: true)
+                guard a.count == count else { return false }
+                for (_, d) in phones.dropFirst() where await transcript(d, conversation, delivery: true) != a { return false }
+                return true
+            }
+        } catch {
+            var dump = ""
+            for (name, d) in phones { dump += "\n\(name): \(await transcript(d, conversation, delivery: true).joined(separator: "\n  "))" }
+            Issue.record("\(what): \(error)\(dump)")
+            throw error
+        }
     }
 }

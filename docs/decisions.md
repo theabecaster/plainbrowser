@@ -9380,3 +9380,13 @@ user." Research: `docs/research/messages-key-change.md`.
 - **Registration:** a grant runs the existing path (`PassportNotifications.onAuthorized`, which is
   `MessagesPush.registerIfAuthorized`).
 - **Signpost:** `passport.notifications` (turnOn, notNow, line, lineTurnOn, lineClose).
+- **Codex code round, taken (3 minor, none blocking):** iOS's answer still unread when the print
+  ends or a sign-in lands is read first, then the card decides; the conversation's line shows only
+  while that conversation is on screen; the line goes when iOS answers elsewhere (the Passport's
+  row, Settings).
+- **Codex design round, taken:** no Done beside Not Now on the sheet's card (a swipe down still
+  closes it, counting nothing). **Not taken:** an "Example" label on the preview banner (the
+  intro's conversation picture uses the same made-up Ana with no label, and the heading frames
+  it); tighter spacing (the buttons stay low in one hand's reach, as on every sign-in part); a
+  "Change in Settings" line under the Off row (the brief fixes the row as "Off", and its sheet
+  says Open Settings).

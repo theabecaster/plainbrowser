@@ -79,15 +79,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The udid of <prefix>-<device>, made when missing.
+# Sets udid to <prefix>-<device>'s, made when missing (not in a subshell: `created` must keep it).
 sim_for() {
-  local name=$PREFIX-$1 udid
+  local name=$PREFIX-$1
   udid=$(sim_udid $name)
   if [[ -z $udid ]]; then
     udid=$(sim_new $name ${=TYPES[$1]})
     created+=$name
   fi
-  print -r -- $udid
 }
 
 # Every UI test launch must use throwaway state, wherever it runs. Refuse otherwise.
@@ -187,7 +186,7 @@ timeouts=(-test-timeouts-enabled YES -default-test-execution-time-allowance 120 
 
 # --- PlainKit on an iOS simulator ---
 if [[ $pkg_ios != none ]]; then
-  udid=$(sim_for ${devices[1]})
+  sim_for ${devices[1]}
   targets=()
   [[ $pkg_ios != all ]] && targets=(${^${(s:,:)pkg_ios}/#/-only-testing:})
   # The package builds into its own derived data: its scheme is not the app's.
@@ -201,7 +200,7 @@ fi
 if (( ui )); then
   scripts/build.sh
   for d in $devices; do
-    udid=$(sim_for $d)
+    sim_for $d
     run_tests "UI $plan on $PREFIX-$d${only:+ (${#only} ids)}" \
       build/test/$plan-$d.xcresult build/test/$plan-$d.log \
       xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $plan -destination "id=$udid" \

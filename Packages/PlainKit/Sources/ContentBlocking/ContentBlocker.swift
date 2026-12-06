@@ -19,13 +19,16 @@ import WebKit
 /// 2. After the first frame, call `prepare()`. It looks each bundled list up in the
 ///    `WKContentRuleListStore` by `<name>-f<format>-<hash>` and compiles only the ones that are
 ///    missing (first launch, or after an app update that changed a list), then removes old
-///    versions. Disk reads and hashing run off the main thread; WebKit compiles on its own queue.
+///    versions. Each list found is attached as soon as its lookup returns. Disk reads and hashing
+///    run off the main thread; WebKit compiles on its own queue, after parsing the JSON on the
+///    main thread (see `compile`).
 ///    - **No gap on update:** while new lists compile, the previously compiled `blocklist-*`
 ///      lists of the same format (`RuleListManifest.formatVersion`) stay attached as stand-ins,
 ///      each as the kind its name says (`RuleListManifest.Kind(inferredFrom:)`), so an old pages
 ///      list leaves an Open Anyway site too. A list of an older format never stands in (it could
 ///      block what a fix opened, and its kind is unknown); after a format change the first
-///      launch blocks nothing until the priority list compiles (about 0.7 s). When the compiles
+///      launch blocks nothing but the lists the change left alone
+///      (`RuleListManifest.keptIdentifiers`) until the priority list compiles. When the compiles
 ///      end, the stand-ins are detached in one step. Swapping all at once, not list by list,
 ///      matters because an update can move rules between lists. After every compile succeeded,
 ///      every old list is deleted from the store; if one failed, that list stays off until the
@@ -82,18 +85,16 @@ public final class ContentBlocker {
     private let logger = Logger(subsystem: Signposts.subsystem, category: "contentBlocking")
 
     private var allowedSites: Set<String> = []
-    /// Private tabs' own choices, in the order made, replayed over `allowedSites`. Memory only.
-    private var privateEdits: [(site: String, enabled: Bool)] = []
-    /// `allowedSites` with `privateEdits` applied; read only while `privateEdits` has any.
-    private var privateAllowedSites: Set<String> = []
+    /// Private tabs' own choices over `allowedSites`, kept applied. Memory only.
+    private var privateAllowed = SiteOverlay()
     /// Each list's kind, by identifier: the manifest's, or a stand-in's from its name.
     private var listKinds: [String: RuleListManifest.Kind] = [:]
     private var allowListLoaded = false
     /// Sites where the user chose Open Anyway (`openPageAnyway`), as `SiteKey` entries; saved.
     private var openedSites: Set<String> = []
-    /// Private tabs' Open Anyway choices, in the order made, replayed over `openedSites`. Memory
-    /// only, gone with the private session.
-    private var privateOpenedEdits: [(site: String, opened: Bool)] = []
+    /// Private tabs' Open Anyway choices over `openedSites`, kept applied. Memory only, gone with
+    /// the private session.
+    private var privateOpened = SiteOverlay()
     private var openedSaveTask: Task<Void, Never>?
     /// Allow-list edits made before the stored list finished loading, replayed on top of it.
     private var editsBeforeLoad: [(inout Set<String>) -> Void] = []
@@ -154,10 +155,13 @@ public final class ContentBlocker {
         let start = clock.now
         var report = PrepareReport()
 
-        await ensureAllowListLoaded()
+        // The stored choices load beside the manifest and the lookups. Nothing is attached before
+        // they are in, so a site with blocking off never gets the lists for a moment.
+        startAllowListLoad()
 
         guard let directory = resourceDirectory ?? RuleListManifest.bundledDirectory else {
             report.failures.append("resources: \(ContentBlockerError.missingResources)")
+            await ensureAllowListLoaded()
             return finish(report, start: start)
         }
         let manifest: RuleListManifest
@@ -165,6 +169,7 @@ public final class ContentBlocker {
             manifest = try await RuleListManifest.load(from: directory)
         } catch {
             report.failures.append("manifest: \(error)")
+            await ensureAllowListLoaded()
             return finish(report, start: start)
         }
 
@@ -174,7 +179,8 @@ public final class ContentBlocker {
         blockingIdentifiers = Set(manifest.lists.filter { $0.kind == .blocking }.map(\.identifier))
         let currentIdentifiers = Set(manifest.lists.map(\.identifier))
 
-        // 1. Every list already compiled is attached at once.
+        // 1. Every list already compiled is attached as soon as its lookup returns. A restored
+        //    page waits for all of them (`firstRulesAttached`): together they take about 1 ms.
         var ready: [String: WKContentRuleList] = [:]
         var missing: [RuleListManifest.List] = []
         for list in ordered {
@@ -184,14 +190,17 @@ public final class ContentBlocker {
                 report.lists.append(.init(
                     identifier: list.identifier, ruleCount: list.ruleCount, compiled: false,
                     duration: clock.now - lookupStart))
+                if !allowListLoaded { await ensureAllowListLoaded() }
+                publish(ordered.compactMap { ready[$0.identifier] })
             } else {
                 missing.append(list)
             }
         }
+        await ensureAllowListLoaded()
 
         // 2. While anything has to compile, the previous versions of the same format stand in, so
         //    pages stay blocked during an ordinary update. After a format change nothing stands in
-        //    until the first list compiles (docs/decisions.md).
+        //    until the priority list compiles (docs/decisions.md).
         var standIns: [WKContentRuleList] = []
         if !missing.isEmpty {
             // Only lists of the current format: an older one could block what a fix opened.
@@ -204,15 +213,21 @@ public final class ContentBlocker {
             }
             report.standIns = standIns.compactMap(\.identifier)
         }
-        publish(ordered.compactMap { ready[$0.identifier] } + standIns)
+        // A restored page may load now when nothing has to compile, when the previous lists stand
+        // in, or when the priority list was found; not with only a later list such as the
+        // cosmetic one (kept across a format change, `RuleListManifest.keptIdentifiers`).
+        let priorityFound = ordered.first.map { ready[$0.identifier] != nil } ?? false
+        publish(
+            ordered.compactMap { ready[$0.identifier] } + standIns,
+            releasingWaiters: missing.isEmpty || !standIns.isEmpty || priorityFound)
 
-        // 3. Compile what is missing, most valuable first, attaching each as it lands.
+        // 3. Compile what is missing, most valuable first, attaching each as it lands. The first
+        //    compile, the priority list's unless it was found, lets a waiting restored page load.
         var compileFailed = false
         for list in missing {
             let listStart = clock.now
             do {
                 ready[list.identifier] = try await compile(list, in: directory)
-                publish(ordered.compactMap { ready[$0.identifier] } + standIns)
                 report.lists.append(.init(
                     identifier: list.identifier, ruleCount: list.ruleCount, compiled: true,
                     duration: clock.now - listStart))
@@ -221,6 +236,7 @@ public final class ContentBlocker {
                 report.failures.append("\(list.name): \(error)")
                 logger.error("Content rule list \(list.identifier, privacy: .public) failed: \(error)")
             }
+            publish(ordered.compactMap { ready[$0.identifier] } + standIns, releasingWaiters: true)
         }
 
         // 4. Swap: the compiles are over, so the stand-ins go, after a failure too (that list is
@@ -246,20 +262,21 @@ public final class ContentBlocker {
         return lists.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
     }
 
-    /// Makes `lists` the attached set for every managed controller.
-    private func publish(_ lists: [WKContentRuleList]) {
+    /// Makes `lists` the attached set for every managed controller. With `releasingWaiters`, a
+    /// load waiting in `firstRulesAttached()` goes on, once any list is attached.
+    private func publish(_ lists: [WKContentRuleList], releasingWaiters: Bool = false) {
         ruleLists = lists
         syncAllControllers()
-        if !lists.isEmpty { resumeWaitersForFirstRules() }
+        if releasingWaiters && !lists.isEmpty { resumeWaitersForFirstRules() }
     }
 
     /// Waiting for `firstRulesAttached()`.
     private var firstRulesWaiters: [CheckedContinuation<Void, Never>] = []
     private var hasPublishedRules = false
 
-    /// Returns once the first lists are attached (on a warm launch, right after the lookups, about
-    /// 1 ms; during an update, the previous lists standing in), or once `prepare()` has finished
-    /// without any. Starts `prepare()` if it has not run. For loads that must not go out
+    /// Returns once the first lists are attached (on a warm launch, every list, right after the
+    /// lookups, about 1 ms; during an update, the previous lists standing in; after a format
+    /// change, the priority list once compiled), or once `prepare()` has finished without any. Starts `prepare()` if it has not run. For loads that must not go out
     /// unblocked, such as a tab restored at launch.
     public func firstRulesAttached() async {
         if hasPublishedRules || isReady { return }
@@ -425,7 +442,8 @@ public final class ContentBlocker {
     /// too; `SiteKey`): the pages list stays off there. In a private tab, the private session's
     /// choices over the regular ones.
     public func isPageOpenedAnyway(_ url: URL?, isPrivate: Bool = false) -> Bool {
-        SiteKey.host(url?.host(), isIn: isPrivate ? privateOpenedSites : openedSites)
+        let sites = isPrivate && privateOpened.isActive ? privateOpened.sites : openedSites
+        return SiteKey.host(url?.host(), isIn: sites)
     }
 
     /// Open Anyway on a page the pages list blocked (WebKit error 104): the pages list stays off
@@ -447,19 +465,17 @@ public final class ContentBlocker {
         let signpost = Signposts.signposter.beginInterval(Signposts.openPageAnyway)
         defer { Signposts.signposter.endInterval(Signposts.openPageAnyway, signpost) }
         if isPrivate {
-            privateOpenedEdits.append((site, opened))
+            if opened {
+                privateOpened.insert(site, over: openedSites)
+            } else {
+                privateOpened.removeEntries(covering: site, over: openedSites)
+            }
         } else {
             Self.applyChoice(!opened, site: site, to: &openedSites)
+            privateOpened.rebase(openedSites)
             persistOpenedSites()
         }
         syncAllControllers()
-    }
-
-    /// `openedSites` with the private session's choices applied.
-    private var privateOpenedSites: Set<String> {
-        var sites = openedSites
-        for edit in privateOpenedEdits { Self.applyChoice(!edit.opened, site: edit.site, to: &sites) }
-        return sites
     }
 
     /// Saves the current set after any save already running, so saves land in order.
@@ -483,7 +499,7 @@ public final class ContentBlocker {
     /// False when the user turned blocking off for this URL's site (in a private tab: the
     /// private session's choice, else the regular one).
     public func isBlockingEnabled(for url: URL?, isPrivate: Bool = false) -> Bool {
-        let sites = isPrivate && !privateEdits.isEmpty ? privateAllowedSites : allowedSites
+        let sites = isPrivate && privateAllowed.isActive ? privateAllowed.sites : allowedSites
         return !SiteKey.host(url?.host(), isIn: sites)
     }
 
@@ -498,8 +514,11 @@ public final class ContentBlocker {
         let signpost = Signposts.signposter.beginInterval(Signposts.contentBlockingSiteToggle)
         defer { Signposts.signposter.endInterval(Signposts.contentBlockingSiteToggle, signpost) }
         if isPrivate {
-            privateEdits.append((site, enabled))
-            recomputePrivateSites()
+            if enabled {
+                privateAllowed.removeEntries(covering: site, over: allowedSites)
+            } else {
+                privateAllowed.insert(site, over: allowedSites)
+            }
             syncAllControllers()
             return
         }
@@ -510,16 +529,15 @@ public final class ContentBlocker {
         } else {
             editsBeforeLoad.append(edit)
         }
-        recomputePrivateSites()
+        privateAllowed.rebase(allowedSites)
         syncAllControllers()
     }
 
     /// The private session ended: its choices go with it.
     public func endPrivateSession() {
-        guard !privateEdits.isEmpty || !privateOpenedEdits.isEmpty else { return }
-        privateEdits = []
-        privateAllowedSites = []
-        privateOpenedEdits = []
+        guard privateAllowed.isActive || privateOpened.isActive else { return }
+        privateAllowed.removeAll()
+        privateOpened.removeAll()
         syncAllControllers()
     }
 
@@ -528,10 +546,9 @@ public final class ContentBlocker {
     /// empty list is saved after any save already running, so no earlier save lands over it.
     public func removeAllSiteChoices() {
         allowedSites = []
-        privateEdits = []
-        privateAllowedSites = []
+        privateAllowed.removeAll()
         openedSites = []
-        privateOpenedEdits = []
+        privateOpened.removeAll()
         persistOpenedSites()
         if allowListLoaded {
             persistAllowList()
@@ -546,20 +563,13 @@ public final class ContentBlocker {
         syncAllControllers()
     }
 
-    /// One choice applied to a set of allow-list entries.
+    /// One choice applied to a set of allow-list entries: one lookup per label of `site`.
     private nonisolated static func applyChoice(_ enabled: Bool, site: String, to sites: inout Set<String>) {
         if enabled {
-            sites = sites.filter { !SiteKey.host(site, isIn: [$0]) }
+            SiteKey.removeEntries(covering: site, from: &sites)
         } else {
             sites.insert(site)
         }
-    }
-
-    private func recomputePrivateSites() {
-        guard !privateEdits.isEmpty else { return }
-        var sites = allowedSites
-        for edit in privateEdits { Self.applyChoice(edit.enabled, site: edit.site, to: &sites) }
-        privateAllowedSites = sites
     }
 
     /// Waits until every allow-list change so far is saved. For tests and app suspension. Loads
@@ -571,10 +581,14 @@ public final class ContentBlocker {
     }
 
     private func ensureAllowListLoaded() async {
+        startAllowListLoad()
+        await allowListTask?.value
+    }
+
+    private func startAllowListLoad() {
         if allowListTask == nil {
             allowListTask = Task { await loadAllowList() }
         }
-        await allowListTask?.value
     }
 
     private func loadAllowList() async {
@@ -595,7 +609,8 @@ public final class ContentBlocker {
         editsBeforeLoad = []
         allowListLoaded = true
         if hadEdits { persistAllowList() }
-        recomputePrivateSites()
+        privateAllowed.rebase(allowedSites)
+        privateOpened.rebase(openedSites)
         syncAllControllers()
     }
 

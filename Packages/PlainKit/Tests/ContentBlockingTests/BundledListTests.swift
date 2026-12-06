@@ -149,4 +149,29 @@ import Testing
         let order = ContentBlocker.compileOrder(["blocklist-04", "blocklist-02", "blocklist-03", "blocklist-01"].map(list))
         #expect(order.map(\.name) == ["blocklist-01", "blocklist-02", "blocklist-04", "blocklist-03"])
     }
+
+    /// The cosmetic list came out of format 2 byte for byte as format 1 had it, so it keeps its
+    /// format-1 identifier and an update looks it up instead of compiling it. Every kept entry
+    /// must name a bundled list with exactly that content: a changed list gets a new identifier,
+    /// and its entry is dead and goes.
+    @Test func keptIdentifiersNameUnchangedBundledLists() async throws {
+        let manifest = try await RuleListManifest.load(from: directory)
+        for (key, identifier) in RuleListManifest.keptIdentifiers {
+            let list = try #require(manifest.lists.first { $0.name == key.name }, "\(key.name) is not bundled")
+            #expect(list.sha256 == key.sha256, "\(key.name) changed: remove its kept identifier")
+            #expect(list.identifier == identifier)
+            #expect(identifier == "\(key.name)-\(key.sha256.prefix(16))", "a format-1 identifier")
+        }
+        let cosmetic = try #require(manifest.lists.first { $0.name == FixedChoices.cosmeticBlocklist })
+        #expect(cosmetic.identifier == "blocklist-02-01780d703678a0d0")
+        // Same name, other bytes: the current format's identifier.
+        let changed = RuleListManifest.List(
+            name: cosmetic.name, file: cosmetic.file, sha256: String(repeating: "a", count: 64), ruleCount: 1)
+        #expect(changed.identifier == "blocklist-02-f\(RuleListManifest.formatVersion)-aaaaaaaaaaaaaaaa")
+        // Every other list has the current format's.
+        for list in manifest.lists where list.name != cosmetic.name {
+            #expect(RuleListManifest.isCurrentFormat(list.identifier), "\(list.name)")
+        }
+    }
 }
+

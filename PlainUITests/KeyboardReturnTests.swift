@@ -101,10 +101,9 @@ final class KeyboardReturnTests: XCTestCase {
         address.typeText(server.address("/long") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 30))
         XCTAssertTrue(app.descendants(matching: .any)["siteCommentsSheet"].firstMatch.waitForExistence(timeout: 30), "the thread opens")
-        // The composer's multi-line field: the sheet's one text view.
-        let field = app.textViews.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "the composer shows")
-        if !field.hasKeyboardFocus { field.tap() }
+        // The reply opens with the composer's field focused: the element with the keyboard.
+        let field = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the composer has the keyboard")
         field.typeText("One\nTwo")
         XCTAssertEqual(field.value as? String, "One\nTwo", "the on-screen Return makes a new line")
         try app.typeKeyReachingPlain(XCUIKeyboardKey.return.rawValue, modifierFlags: .shift)

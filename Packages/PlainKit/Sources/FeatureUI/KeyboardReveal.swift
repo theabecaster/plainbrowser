@@ -74,8 +74,11 @@ private struct KeyboardReveal<ID: Hashable, Growth: Equatable>: ViewModifier {
 
 /// A SwiftUI sheet presented from UIKit whose content ends at the keyboard's top
 /// (`keyboardLayoutGuide`), so a list in it scrolls its focused field clear of the keyboard. A
-/// plain `UIHostingController` sheet gave the report's list no room for the keyboard.
-final class KeyboardFittingSheet<Content: View>: UIViewController {
+/// plain `UIHostingController` sheet gave the report's list no room for the keyboard, and counted
+/// the keyboard twice in the Passport's sign-in: SwiftUI shortened the page for it and also inset
+/// the scroll view by its whole height, so the form thought 84 pt were left over a number pad on
+/// the iPhone 17 and scrolled Continue with Apple under the header (final batch, 2026-12-06).
+class KeyboardFittingSheet<Content: View>: UIViewController {
     private let hosting: UIHostingController<Content>
 
     init(rootView: Content) {

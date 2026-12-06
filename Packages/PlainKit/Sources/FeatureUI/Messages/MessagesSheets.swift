@@ -342,6 +342,10 @@ nonisolated struct PeoplePicking: Equatable, Sendable {
         }
     }
 
+    /// Return on the group's name makes the group once Create can (owner, 2026-12-05: Return
+    /// performs the form's action). Before two people are picked it only closes the keyboard.
+    var returnCreates: Bool { mode == .new && canConfirm }
+
     mutating func tap(_ id: UUID) -> Outcome {
         guard picksSeveral else { return .open(id) }
         if let index = picked.firstIndex(of: id) {
@@ -420,8 +424,10 @@ struct PeoplePickerView: View {
             if picking.isGroup {
                 Section {
                     TextField(MessagesWording.groupNameOptional, text: $groupName)
-                        // Return closes the keyboard; Create starts the group.
+                        // Return is Create once two people are picked; before that it closes the
+                        // keyboard, and the line under the field says what Create waits for.
                         .submitLabel(.done)
+                        .onSubmit { if picking.returnCreates, starting == nil { confirm() } }
                         .accessibilityIdentifier("messages.people.groupName")
                 } footer: {
                     // What Create waits for, then how many are picked: one line that stays.

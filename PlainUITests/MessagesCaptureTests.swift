@@ -50,25 +50,11 @@ final class MessagesCaptureTests: XCTestCase {
         pause(2)
         shot("conversation")
 
-        // The last own bubble wholly on screen: a press on one cut by the header scrolls instead.
-        let history = onScreen(app.descendants(matching: .any).matching(identifier: "chat.messages"))
-        func ownOnScreen() -> XCUIElement? {
-            app.descendants(matching: .any).matching(identifier: "chat.bubble.own").allElementsBoundByIndex
-                .last { $0.isHittable && history.frame.contains($0.frame) }
-        }
-        if ownOnScreen() == nil {
-            history.swipeDown()
-            pause(1)
-        }
-        let own = ownOnScreen()
-        if let own, own.exists {
-            // On the bubble itself, at the row's trailing end: the rest of the row is paper.
-            own.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).press(forDuration: 1.0)
+        // An own message's menu, from a press on its text (`openOwnMessageMenu`).
+        if app.openOwnMessageMenu(showing: "chat.menu.reply") {
             pause(1.2)
             shot("conversation-menu")
-            let reply = app.buttons["chat.menu.reply"].firstMatch
-            XCTAssertTrue(reply.waitForExistence(timeout: 5), "the menu has Reply")
-            reply.tap()
+            app.buttons["chat.menu.reply"].firstMatch.tap()
             pause(1)
             XCTAssertTrue(app.descendants(matching: .any)["chat.composer.context"].firstMatch.exists, "Reply shows what it answers")
         }

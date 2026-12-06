@@ -99,11 +99,10 @@ final class KeyboardCaptureTests: XCTestCase {
                     app.descendants(matching: .any)["chat.messages"].firstMatch.swipeDown()
                     pause(1)
                 }
-                let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own").allElementsBoundByIndex.last { $0.isHittable }
-                guard let own else { continue }
-                own.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).press(forDuration: 1.0)
                 let button = app.descendants(matching: .any)[action].firstMatch
-                if button.waitForExistence(timeout: 5) {
+                // Edit is only on a recent message, which the keyboard can keep off screen: its
+                // shot is taken when the menu offers it.
+                if app.openOwnMessageMenu(showing: action, required: action == "chat.menu.reply") {
                     button.tap()
                     pause(1.5)
                     if !app.keyboards.firstMatch.exists { field.tap(); pause(1) }
@@ -277,6 +276,16 @@ final class KeyboardCaptureTests: XCTestCase {
             people.element(boundBy: 1).tap()
             pause(0.6)
             let name = app.textFields["messages.people.groupName"].firstMatch
+            // At the accessibility sizes the picks scroll the name away: back up to it, with the
+            // search's keyboard put away first, so the name takes the keyboard.
+            if app.keyboards.firstMatch.exists, let first = people.allElementsBoundByIndex.first(where: { $0.isHittable }) {
+                first.swipeDown()
+                pause(0.6)
+            }
+            for _ in 0..<4 where !(name.exists && name.isHittable) {
+                app.descendants(matching: .any).matching(identifier: "messages.people.row").firstMatch.swipeDown()
+                pause(0.6)
+            }
             if name.waitForExistence(timeout: 5) {
                 name.tap()
                 name.typeText("Run club")

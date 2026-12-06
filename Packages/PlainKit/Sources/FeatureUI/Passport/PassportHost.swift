@@ -39,7 +39,9 @@ public final class PassportLinkCenter {
 }
 
 /// The Passport's sheet: it tells when it has gone, however it went (Done, a swipe, a sign-in).
-private final class PassportSheetController<Content: View>: UIHostingController<Content> {
+/// The sheet ends at the keyboard's top (`KeyboardFittingSheet`): the sign-in's scroll view sees
+/// the room it really has over the keyboard.
+private final class PassportSheetController<Content: View>: KeyboardFittingSheet<Content> {
     var onGone: (@MainActor () -> Void)?
 
     override func viewDidDisappear(_ animated: Bool) {

@@ -54,6 +54,55 @@ private enum PassportFormAnchor: Hashable {
     /// The scroll waiting for the keyboard: a newer one (another field, the form growing)
     /// replaces it, and the keyboard going down cancels it.
     var pending: Task<Void, Never>?
+    /// Each field's top in the form: where the whole form doesn't fit, the part from the open
+    /// field to the form's end may (the intro's code, with Not Now under it).
+    var tops: [PassportFormField: CGFloat] = [:]
+    /// Each anchor's bottom in the form (the open field's line and controls).
+    var bottoms: [PassportFormAnchor: CGFloat] = [:]
+    /// From `field`'s top to `anchor`'s bottom fits under a margin: the field can sit at the top.
+    func controlsFit(from field: PassportFormField, to anchor: PassportFormAnchor) -> Bool {
+        guard room > 0, let top = tops[field], let bottom = bottoms[anchor] else { return false }
+        return bottom - top + Spacing.m <= room
+    }
+    /// The part from `field` to the form's end fits over the keyboard, with a margin over it.
+    func tailFits(from field: PassportFormField) -> Bool {
+        guard room > 0, height > 0, let top = tops[field] else { return false }
+        return height - top + Spacing.m <= room
+    }
+
+    /// The room left under the form's end once `field` sits at the top of the room: the form
+    /// makes it below itself, so the controls over the field go wholly out of view, never half
+    /// under the header or the dawn window (design round, 2026-12-06).
+    func slack(under field: PassportFormField) -> CGFloat {
+        guard let top = tops[field] else { return 0 }
+        return max(0, room - (height - top) - Spacing.m)
+    }
+}
+
+/// Where the open field's top is, a margin above it: the scroll's target when the form doesn't
+/// fit but the field and all under it do.
+private struct FieldTop: Hashable {
+    let field: PassportFormField
+}
+
+private let passportFormSpace = "passportForm"
+
+private extension View {
+    /// Records this anchor's bottom in the form (`PassportFormFit.bottoms`).
+    func formBottom(of anchor: PassportFormAnchor, in fit: PassportFormFit) -> some View {
+        onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(passportFormSpace)).maxY } action: { fit.bottoms[anchor] = $0 }
+    }
+
+    /// Records this field's top in the form (`PassportFormFit.tops`).
+    func formTop(of field: PassportFormField, in fit: PassportFormFit) -> some View {
+        onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(passportFormSpace)).minY } action: { fit.tops[field] = $0 }
+            .overlay(alignment: .top) {
+                Color.clear.frame(height: 1)
+                    .alignmentGuide(.top) { $0[.top] + Spacing.m }
+                    .accessibilityHidden(true)
+                    .id(FieldTop(field: field))
+            }
+    }
 }
 
 struct PassportSignInForm: View {
@@ -70,6 +119,12 @@ struct PassportSignInForm: View {
     @State private var width: CGFloat = 0
     @State private var confirmsNewAccount = false
     @State private var fit = PassportFormFit()
+    /// Room under the form so the open field can sit at the top of the room (`slack(under:)`).
+    @State private var slack: CGFloat = 0
+    /// Not Now steps out of sight while a field is open and it can't be whole over the keyboard
+    /// (the accessibility sizes): it is never half under the keys. Its room stays, so nothing
+    /// moves; Skip is the way out meanwhile, and it is back with the keyboard down.
+    @State private var hidesNotNow = false
 
     private var phase: PassportFlow.FormPhase { flow.formPhase }
     private var reveal: Animation { reduceMotion ? IntroMotion.crossfade : Motion.reveal }
@@ -149,9 +204,14 @@ struct PassportSignInForm: View {
                         .contentShape(.rect)
                 }
                 .accessibilityIdentifier("introNotNow")
+                .opacity(hidesNotNow ? 0 : 1)
+                .disabled(hidesNotNow)
+                .accessibilityHidden(hidesNotNow)
+                .animation(Motion.quick, value: hidesNotNow)
             }
             Color.clear.frame(height: 0).id(PassportFormAnchor.end)
         }
+        .coordinateSpace(.named(passportFormSpace))
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
             width = size.width
             let grew = abs(size.height - fit.height) > 1
@@ -160,6 +220,8 @@ struct PassportSignInForm: View {
             // typo check, Resend, the spam line when the wait ends) is kept in view too.
             if grew, focus != nil { keepInView(focus, after: 0.1) }
         }
+        // Outside the measured height: the form's own size never counts it.
+        .padding(.bottom, slack)
         .onChange(of: room, initial: true) { _, room in
             fit.room = room
             // The keyboard rising or settling changes the room: scroll again for the room it leaves.
@@ -230,7 +292,7 @@ struct PassportSignInForm: View {
                 // A failure with no words of its own (another account, asked about above) is no problem line.
                 PassportLine(text: line, isProblem: flow.failure?.line != nil)
                     .accessibilityIdentifier(lineID)
-                    .id(PassportFormAnchor.email)
+                    .id(PassportFormAnchor.email).formBottom(of: .email, in: fit)
                 if flow.failure == .noAccount {
                     // "Sign in again" with a method no account uses: the way to a new account,
                     // after one confirmation (review M10).
@@ -258,7 +320,7 @@ struct PassportSignInForm: View {
                 }
                 if phase == .code {
                     // The anchor's room under it keeps the last control clear of the keyboard.
-                    CodeHelp(flow: flow).padding(.bottom, Spacing.s).id(PassportFormAnchor.code).transition(arrival)
+                    CodeHelp(flow: flow).padding(.bottom, Spacing.s).id(PassportFormAnchor.code).formBottom(of: .code, in: fit).transition(arrival)
                 }
             }
             developmentButtons
@@ -303,13 +365,14 @@ struct PassportSignInForm: View {
             Style.hairline
         }
         return ZStack {
-            if open {
+            if phase == .code {
+                sentTo
+                    .padding(.leading, Spacing.l)
+                    .padding(.trailing, Spacing.s)
+                    .transition(.opacity)
+            } else if open {
                 HStack(spacing: Spacing.s) {
-                    // With the code out, the address it went to.
-                    TextField("Email", text: Binding(
-                        get: { phase == .code ? flow.sentTo ?? flow.emailText : flow.emailText },
-                        set: { flow.setEmailText($0) }
-                    ))
+                    TextField("Email", text: Binding(get: { flow.emailText }, set: { flow.setEmailText($0) }))
                         .textContentType(.emailAddress)
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
@@ -317,7 +380,7 @@ struct PassportSignInForm: View {
                         // Return sends the code; an address that can't be one says so in the line.
                         .submitLabel(.continue)
                         .font(.body)
-                        .foregroundStyle(phase == .code ? Style.inkSecondary : Style.ink)
+                        .foregroundStyle(Style.ink)
                         .focused($focus, equals: .email)
                         .onSubmit {
                             // The keyboard stays: the code takes it next, or the address is fixed here.
@@ -350,22 +413,52 @@ struct PassportSignInForm: View {
         // and must not stretch it into the room the page leaves (it did, to 250 pt, on the sheet
         // and the intro: captures 2026-12-05).
         .frame(minHeight: open ? 56 : MessagesButtons.height, maxHeight: open ? nil : MessagesButtons.height)
+        .formTop(of: .email, in: fit)
         .background { if open { shape.fill(Style.card) } }
         .overlay { shape.strokeBorder(ring, lineWidth: open && flow.failure == .emailInvalid ? 1.5 : 1) }
         .disabled(flow.busy != nil && flow.busy != .email)
     }
 
-    /// At the field's end: the arrow that sends the code (a spinner while it goes), or with the
-    /// code out, Change.
+    /// With the code out, the address it went to, whole: it wraps rather than cut off (it read
+    /// "ana@exa…" at the accessibility sizes, final batch 2026-12-06), with Change beside it, or
+    /// under it where the two don't fit on one line. A tap on the address changes it too.
+    private var sentTo: some View {
+        let address = Button { changeEmail() } label: {
+            Text(flow.sentTo ?? flow.emailText)
+                .font(.body)
+                .foregroundStyle(Style.inkSecondary)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: Metrics.tapTarget, alignment: .leading)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Email")
+        .accessibilityValue(flow.sentTo ?? flow.emailText)
+        .accessibilityHint("Changes the address")
+        .accessibilityIdentifier("passportSentTo")
+        let change = Button("Change") { changeEmail() }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Style.accent)
+            .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+            .accessibilityIdentifier("passportChangeEmail")
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.s) {
+                address.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                change
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                address
+                change
+            }
+            .padding(.vertical, Spacing.xs)
+        }
+    }
+
+    /// At the field's end: the arrow that sends the code, or a spinner while it goes.
     @ViewBuilder private var emailTrailing: some View {
-        if phase == .code {
-            Button("Change") { changeEmail() }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Style.accent)
-                .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
-                .accessibilityIdentifier("passportChangeEmail")
-                .transition(.opacity)
-        } else if flow.busy == .email {
+        if flow.busy == .email {
             ProgressView()
                 .controlSize(.regular)
                 .frame(width: Metrics.tapTarget, height: Metrics.tapTarget)
@@ -407,6 +500,7 @@ struct PassportSignInForm: View {
             if flow.busy == .code { ProgressView().controlSize(.small).accessibilityLabel("Checking code") }
         }
         .passportField(ring: flow.failure == .codeWrong || flow.failure == .codeExpired ? .problem : .rest)
+        .formTop(of: .code, in: fit)
     }
 
     @ViewBuilder private var developmentButtons: some View {
@@ -446,6 +540,7 @@ struct PassportSignInForm: View {
                 .accessibilityLabel("Name, optional")
                 .accessibilityIdentifier("passportNameField")
                 .passportField(ring: .rest)
+                .formTop(of: .name, in: fit)
             HStack(spacing: 2) {
                 Text("@").foregroundStyle(Style.inkSecondary).accessibilityHidden(true)
                 TextField("username", text: Binding(get: { flow.handleText }, set: { flow.setHandleText($0) }))
@@ -468,14 +563,15 @@ struct PassportSignInForm: View {
             }
             .font(.system(.title3, design: .serif).weight(.semibold))
             .passportField(ring: handleRing)
-            .id(PassportFormAnchor.handle)
+            .formTop(of: .handle, in: fit)
+            .id(PassportFormAnchor.handle).formBottom(of: .handle, in: fit)
             PassportLine(
                 text: flow.handleStatus.line ?? flow.failure?.line
                     ?? (flow.handleText.isEmpty ? "Choose a username so friends can find you." : "People you message see your name and username."),
                 isProblem: flow.handleStatus.isUnavailable || flow.failure != nil
             )
             .accessibilityIdentifier("passportHandleLine")
-            .id(PassportFormAnchor.handleLine)
+            .id(PassportFormAnchor.handleLine).formBottom(of: .handleLine, in: fit)
             if case .failed = flow.handleStatus {
                 Button("Try Again") { flow.retryHandleCheck() }
                     .font(.subheadline.weight(.semibold))
@@ -510,10 +606,11 @@ struct PassportSignInForm: View {
                 .accessibilityLabel("Name, optional")
                 .accessibilityIdentifier("passportNameField")
                 .passportField(ring: .rest)
-                .id(PassportFormAnchor.handle)
+                .formTop(of: .name, in: fit)
+                .id(PassportFormAnchor.handle).formBottom(of: .handle, in: fit)
             PassportLine(text: flow.failure?.line ?? "People you message see your name.", isProblem: flow.failure != nil)
                 .accessibilityIdentifier("passportNameLine")
-                .id(PassportFormAnchor.nameLine)
+                .id(PassportFormAnchor.nameLine).formBottom(of: .nameLine, in: fit)
             Button { Task { await flow.saveName() } } label: {
                 PassportButtonLabel(title: "Continue", isBusy: flow.busy == .name)
             }
@@ -553,10 +650,8 @@ struct PassportSignInForm: View {
         }
     }
 
-    /// A tap on the address while the code is out changes it; any field that takes the keyboard
-    /// is scrolled clear of it, with what follows it.
+    /// Any field that takes the keyboard is scrolled clear of it, with what follows it.
     private func fieldFocused(_ field: PassportFormField?) {
-        if field == .email, flow.emailStep == .code, flow.stage == .email { changeEmail() }
         // After the keyboard's own rise, so the room it leaves is known.
         keepInView(field, after: FixedChoices.passportKeyboardSettle)
     }
@@ -565,7 +660,11 @@ struct PassportSignInForm: View {
     /// Now with it), else the field with its line and the controls under it.
     private func keepInView(_ field: PassportFormField?, after delay: TimeInterval) {
         fit.pending?.cancel()
-        guard let field, let scroll else { return }
+        guard let field, let scroll else {
+            if slack != 0 { withAnimation(reveal) { slack = 0 } }
+            hidesNotNow = false
+            return
+        }
         let own: PassportFormAnchor = switch field {
         case .email: .email
         case .code: .code
@@ -578,6 +677,22 @@ struct PassportSignInForm: View {
         fit.pending = Task { @MainActor in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
+            // The whole form, or where it doesn't fit, the open field and all under it (the
+            // intro's Not Now whole, never cut by the keyboard's edge), else the field, its line
+            // and the controls under it.
+            // What follows the field's controls can't all be whole: Not Now steps out of sight.
+            hidesNotNow = !fit.fits && !fit.tailFits(from: field)
+            if !fit.fits, fit.tailFits(from: field) || fit.controlsFit(from: field, to: own) {
+                // The field at the top of the room, everything under it whole (or at least its
+                // line and controls), and what is over it wholly out of view: never half under the
+                // header or the dawn window.
+                slack = fit.slack(under: field)
+                try? await Task.sleep(for: .milliseconds(30))
+                guard !Task.isCancelled else { return }
+                withAnimation(reveal) { scroll.scrollTo(FieldTop(field: field), anchor: .top) }
+                return
+            }
+            slack = 0
             let anchor = fit.fits ? PassportFormAnchor.end : own
             withAnimation(reveal) { scroll.scrollTo(anchor, anchor: .bottom) }
         }

@@ -10037,6 +10037,55 @@ People Nearby is wired only when the key is present, so the row stays hidden and
 CoreBluetooth without its usage string. The code, server routes and tests stay. Next step is the
 owner's call: move the transport to one with no prohibited string, or leave People Nearby out.
 
+## Messages UI polish from the final iOS batch (2026-12-06, ui-polish lane)
+
+- **The keyboard was counted twice in the sign-in.** A scroll trace on the iPhone 17 (17 and
+  17-dark alike) showed the Passport sheet's scroll view shortened for the number pad (716 to 448
+  pt) and also inset by the pad's whole height (302 pt). The form read 84 pt of room, judged that
+  it did not fit, and SwiftUI's own scroll to the focused field put the code at the top of that
+  phantom strip, so Continue with Apple went under the header. Timing decided whether that scroll
+  landed, which is why it showed in dark on one run and light on another. The intro's Messages
+  step had the same double count on the iPhone SE (104 pt read, about 350 real), which left Not
+  Now half over the keys. Fix: the Passport sheet is a `KeyboardFittingSheet` (its content ends at
+  the keyboard's top, and SwiftUI makes no room of its own), and the intro's steps view ends at the
+  keyboard's top the same way (`keyboardLayoutGuide`, `safeAreaRegions = .container`). No other
+  intro step has a field; a floating keyboard moves nothing.
+- **Not Now is whole or under the keys; nothing is half under the header.** Where the whole form
+  doesn't fit over the keyboard but the open field and everything under it do
+  (`PassportFormFit.tailFits`), the field sits at the top of the room with all under it in view,
+  Not Now included, and the controls over it go wholly out of view: the form makes the room for
+  that scroll under itself (`slack(under:)`), since Continue with Apple was left half under the
+  intro's dawn window (Codex design round). Otherwise (the accessibility sizes) the field sits at
+  the top with its line and controls, and Not Now steps out of sight while the keyboard is up
+  (its room kept, so nothing moves; Skip is the way out meanwhile).
+- **The address on the code step wraps.** It is no longer a text field in that step: it is the
+  address as text, a tap on it or Change goes back to the email, and at the accessibility sizes
+  Change moves under it, so the whole address reads ("ana@exa…" at AX3).
+- **Info opens tall in a short window.** Below 800 pt of window height (the iPhone SE, the Duo's
+  two screens) Info opens at full height, and so it does at the accessibility text sizes (as Send in Plain); half held only the avatar
+  (`FixedChoices.messagesInfoTallBelowHeight`).
+- **New Group's Return creates.** With two or more people picked, Return on the name is Create;
+  with fewer it closes the keyboard (owner's Return rule).
+- **A row's swipe in the side pane is the row's.** On the Duo's inner screen a swipe toward the
+  edge on a Messages row closed the whole pane instead of showing Pin and Read. The pane's swipe
+  now ignores touches on a list's row. This was the "list goes missing" in capture 1 on duo-inner:
+  an app bug, not a test fault. Still open: after a trailing swipe on a row and a tap that puts
+  its actions away, a leading swipe on that row still leaves the pane closed in the simulator,
+  and the pane's swipe handler is not what closes it (a diagnostic run, 2026-12-06). Capture 1
+  on duo-inner keeps failing at that step until it is found.
+- **Tests:** `KeyboardLayoutTests` (the sheet's top and field, the intro's Not Now),
+  `KeyboardReturnTests.testNewGroupNameReturn`, `SidePaneTests.testARowsSwipeTowardTheEdgeKeepsThePane`,
+  unit tests `returnOnTheGroupNameCreatesWithTwoPeople`, `infoOpensTallInAShortWindow` and
+  `SidePaneSwipeTests`. The captures' message menu press is shared (`openOwnMessageMenu`): on a
+  plain own message, clear of Jump to Latest, which had caught the press on the iPhone SE.
+  `testComposerReturn` finds Ana as a tile or a row (rows at the accessibility sizes).
+- **The Passport's privacy rows never wait for the blocked list.** Read Receipts and Notifications
+  showed no value on the Duo's inner screen in dark (People Nearby captures) while light showed
+  "Off" and "Not set up". Their values waited for `isLoaded`, which is set only after the blocked
+  list, a server call, comes back; a slow call left both rows blank, and which capture hit it was
+  timing. Each value now shows once its own read lands (`readReceiptsLoaded`,
+  `notificationsLoaded`), and the Read Receipts switch waits only for its own value. Test:
+  `privacyValuesNeverWaitForTheBlockedList`.
 ## People Nearby: Wi-Fi with Bonjour, not Bluetooth (2026-12-06, nearby-mpc lane)
 
 The owner chose to rebuild the transport without Bluetooth rather than leave People Nearby out

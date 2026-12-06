@@ -210,6 +210,23 @@ import Testing
         #expect(PassportNotifications.rowValue(.notAsked) == "Not set up")
         #expect(PassportNotifications.rowValue(.on) == nil)
     }
+
+    /// Read Receipts and Notifications show their values while the blocked list is still on its
+    /// way (their rows were blank on the Duo while it was out, 2026-12-06).
+    @Test func privacyValuesNeverWaitForTheBlockedList() async throws {
+        let engine = FakeEngine()
+        engine.holdsBlocked = true
+        let model = MessagesPrivacyModel(engine: engine, notifications: { .notAsked })
+        let loading = Task { await model.load() }
+        for _ in 0..<100 where !(model.readReceiptsLoaded && model.notificationsLoaded) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(model.readReceiptsLoaded && model.notificationsLoaded, "the rows' values are in")
+        #expect(!model.isLoaded, "the blocked list is still on its way")
+        #expect(model.notificationsValue == "Not set up")
+        loading.cancel()
+        await loading.value
+    }
     #endif
 
     @Test func aFailedSendCanBeSentAgain() async throws {
@@ -304,7 +321,12 @@ private final class FakeEngine: MessagesSafetyEngine {
         blockedIDs.removeAll { $0 == accountID }
         extraBlocked.removeAll { $0.id == accountID }
     }
-    func blockedPeople() async throws -> [Friend] { extraBlocked }
+    /// The blocked list is slow to come (the server): it waits until the caller is cancelled.
+    var holdsBlocked = false
+    func blockedPeople() async throws -> [Friend] {
+        if holdsBlocked { try await Task.sleep(for: .seconds(60)) }
+        return extraBlocked
+    }
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
         contextMessageIDs: [String], seenThroughSeq: Int64?

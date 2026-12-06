@@ -59,20 +59,59 @@ final class KeyboardReturnTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.exists, "the keyboard stays up")
     }
 
+    /// New Group's name: with fewer than two people Return only closes the keyboard; with two it
+    /// creates the group, which opens (owner: Return performs the form's action).
+    func testNewGroupNameReturn() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
+        if app.keyboards.firstMatch.exists {
+            app.closeSearchSheet()
+            pause(1)
+        }
+        let new = app.buttons.matching(identifier: "messages.new")
+        XCTAssertTrue(new.firstMatch.waitForExistence(timeout: 10))
+        (new.allElementsBoundByIndex.first { $0.isHittable } ?? new.firstMatch).tap()
+        let newGroup = app.buttons["messages.people.newGroup"].firstMatch
+        XCTAssertTrue(newGroup.waitForExistence(timeout: 8))
+        newGroup.tap()
+        let people = app.descendants(matching: .any).matching(identifier: "messages.people.row")
+        XCTAssertTrue(people.firstMatch.waitForExistence(timeout: 5))
+        people.element(boundBy: 0).tap()
+        let name = app.textFields["messages.people.groupName"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Run club 2\n")
+        pause(1)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "one person: Return closes the keyboard")
+        XCTAssertTrue(name.exists, "and the sheet stays")
+        people.element(boundBy: 1).tap()
+        name.tap()
+        waitForFocus(name)
+        name.typeText("\n")
+        XCTAssertTrue(waitForGone(name, timeout: 10), "two people: Return creates the group")
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 10), "and it opens")
+    }
+
     /// The chat composer: the on-screen Return makes a new line; a hardware Return sends and
     /// Shift-Return makes a new line.
     func testComposerReturn() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
         app.launch()
-        let pinned = app.descendants(matching: .any).matching(identifier: "messages.pinned").firstMatch
-        XCTAssertTrue(pinned.waitForExistence(timeout: 30))
+        // Ana's conversation: a pinned tile, or a row where the tiles give way to rows (the
+        // accessibility text sizes).
+        let ana = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "(identifier == 'messages.pinned' OR identifier == 'messages.row') AND label BEGINSWITH 'Ana'"))
+            .firstMatch
+        XCTAssertTrue(ana.waitForExistence(timeout: 30))
         // On a wide window the start page's search can hold the keyboard over the pane.
         if app.keyboards.firstMatch.exists {
             app.closeSearchSheet()
             RunLoop.current.run(until: Date().addingTimeInterval(1))
         }
-        pinned.tap()
+        ana.tap()
         let field = app.textViews["chat.composer.field"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()

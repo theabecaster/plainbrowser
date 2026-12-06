@@ -498,12 +498,44 @@ final class SidePaneGestures: NSObject, UIGestureRecognizerDelegate {
         return browser?.sidePaneSwipeMayBegin ?? false
     }
 
-    /// A touch on the divider's strip is the divider's, not the pane's swipe toward the edge.
+    /// A touch on the divider's strip is the divider's, not the pane's swipe toward the edge. A
+    /// touch on a list's row is the row's: its swipe toward the edge shows the row's leading
+    /// actions (Messages' Pin and Read). It closed the whole pane instead (final batch,
+    /// 2026-12-06, the Duo's inner screen).
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer is UISwipeGestureRecognizer, let browser, let divider = browser.sidePaneUI.divider else {
             return true
         }
+        if Self.isOnListRow(touch.view) { return false }
+        if let pane = browser.sidePaneUI.controller?.view, Self.listRow(at: touch.location(in: pane), in: pane) { return false }
         return !divider.strip.contains(touch.location(in: browser.view))
+    }
+
+    /// The view is in a list's row, whose swipes are its own.
+    static func isOnListRow(_ view: UIView?) -> Bool {
+        var view = view
+        while let current = view {
+            if current is UICollectionViewListCell || current is UITableViewCell { return true }
+            view = current.superview
+        }
+        return false
+    }
+
+    /// A list's row is under `point` (in `view`'s coordinates), whatever view the touch landed
+    /// on: a row whose actions were just put away sits under the list's own swipe views for a
+    /// moment, and the capture's swipe one way, a tap, then the other way still closed the pane.
+    static func listRow(at point: CGPoint, in view: UIView) -> Bool {
+        for subview in view.subviews where !subview.isHidden && subview.alpha > 0.01 {
+            let local = subview.convert(point, from: view)
+            guard subview.bounds.contains(local) else { continue }
+            if let list = subview as? UICollectionView, let indexPath = list.indexPathForItem(at: local),
+               list.cellForItem(at: indexPath) is UICollectionViewListCell {
+                return true
+            }
+            if let table = subview as? UITableView, table.indexPathForRow(at: local) != nil { return true }
+            if listRow(at: local, in: subview) { return true }
+        }
+        return false
     }
 
     /// WebKit's own edge swipe (forward, from the right edge) waits for this one to fail.

@@ -126,7 +126,7 @@ public struct MessagesPrivacyRows: View {
                     get: { model.readReceipts }, set: { on in Task { await model.setReadReceipts(on) } }
                 ))
                 .tint(Style.accent)
-                .disabled(!model.isLoaded || model.isSavingReadReceipts)
+                .disabled(!model.readReceiptsLoaded || model.isSavingReadReceipts)
                 .accessibilityIdentifier("passport.readReceipts")
             } footer: {
                 SettingsFooter(model.readReceiptsFailed
@@ -143,7 +143,7 @@ public struct MessagesPrivacyRows: View {
             }
         }
         .paperRows()
-        .task { if !model.isLoaded { await model.load() } }
+        .task { if !model.readReceiptsLoaded { await model.load() } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.refreshNotifications() } }
         }

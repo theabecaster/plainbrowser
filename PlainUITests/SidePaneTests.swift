@@ -213,4 +213,28 @@ final class SidePaneTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["The Quiet Page"].waitForExistence(timeout: 10))
         sleep(4)  // capture: back in the first window
     }
+
+    /// A swipe toward the edge on a Messages row shows the row's leading actions; the pane stays
+    /// (it closed the whole pane, final batch 2026-12-06). Elsewhere on the pane the swipe closes it.
+    func testARowsSwipeTowardTheEdgeKeepsThePane() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
+        app.launch()
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 30))
+        try XCTSkipUnless(app.windows.firstMatch.frame.width >= 600, "needs the Duo's inner screen, where Messages is the side pane")
+        if app.keyboards.firstMatch.exists {
+            app.closeSearchSheet()
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+        }
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row").element(boundBy: 0)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.swipeRight()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertTrue(list.exists && list.isHittable, "the pane stays open")
+        // Its leading actions: Pin or Unpin, Mark Read or Mark Unread.
+        let leading = app.buttons.matching(NSPredicate(format: "label IN %@", ["Pin", "Unpin", "Mark Read", "Mark Unread"])).firstMatch
+        XCTAssertTrue(leading.waitForExistence(timeout: 3) && leading.isHittable, "the row's leading actions show")
+    }
 }

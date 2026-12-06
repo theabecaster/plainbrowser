@@ -391,6 +391,12 @@ extension FakeServer {
             if let d = s.device, devices.contains(d) {
                 ended[token] = reason
                 sessions[token] = nil
+                // Its open stream ends with `revoked`, as the server's does (api §6).
+                for c in streams[d]?.values ?? [:].values {
+                    c.yield(Data("event: revoked\ndata: {}\n\n".utf8))
+                    c.finish()
+                }
+                streams[d] = nil
             }
         }
     }

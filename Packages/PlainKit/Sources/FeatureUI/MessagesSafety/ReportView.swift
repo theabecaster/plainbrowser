@@ -75,102 +75,102 @@ struct ReportView: View {
 
     private var form: some View {
         ScrollViewReader { scroll in
-        List {
-            Group {
-                Section {
-                    ForEach(showsContext ? model.sent : model.sent.filter { model.selection.isChosen($0.id) }) { message in
-                        ReportMessageRow(message: message, isChosen: model.selection.isChosen(message.id)) {
-                            model.toggle(message.id)
-                        }
-                    }
-                    let context = model.selection.context.count
-                    if context > 0 {
-                        Button {
-                            withAnimation(motion) { showsContext.toggle() }
-                        } label: {
-                            HStack {
-                                // What goes with the report, said as what it is: the messages next to the
-                                // ones picked, so Plain sees what led up to them.
-                                Text(showsContext ? String(localized: "Hide Nearby Messages") : String(localized: "Show Nearby Messages"))
-                                    .foregroundStyle(Style.accent)
-                                Spacer(minLength: Spacing.s)
-                                Image(systemName: "chevron.down")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(Style.inkSecondary)
-                                    .rotationEffect(.degrees(showsContext ? 180 : 0))
+            List {
+                Group {
+                    Section {
+                        ForEach(showsContext ? model.sent : model.sent.filter { model.selection.isChosen($0.id) }) { message in
+                            ReportMessageRow(message: message, isChosen: model.selection.isChosen(message.id)) {
+                                model.toggle(message.id)
                             }
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityValue(showsContext ? String(localized: "Shown") : String(localized: "Hidden"))
-                        .accessibilityIdentifier("report.context")
+                        let context = model.selection.context.count
+                        if context > 0 {
+                            Button {
+                                withAnimation(motion) { showsContext.toggle() }
+                            } label: {
+                                HStack {
+                                    // What goes with the report, said as what it is: the messages next to the
+                                    // ones picked, so Plain sees what led up to them.
+                                    Text(showsContext ? String(localized: "Hide Nearby Messages") : String(localized: "Show Nearby Messages"))
+                                        .foregroundStyle(Style.accent)
+                                    Spacer(minLength: Spacing.s)
+                                    Image(systemName: "chevron.down")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(Style.inkSecondary)
+                                        .rotationEffect(.degrees(showsContext ? 180 : 0))
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityValue(showsContext ? String(localized: "Shown") : String(localized: "Hidden"))
+                            .accessibilityIdentifier("report.context")
+                        }
+                    } header: {
+                        Text(String(localized: "What Plain gets"))
+                    } footer: {
+                        // Said before Send: what leaves the conversation, in numbers.
+                        Text(sentLine).foregroundStyle(Style.inkSecondary)
                     }
-                } header: {
-                    Text(String(localized: "What Plain gets"))
-                } footer: {
-                    // Said before Send: what leaves the conversation, in numbers.
-                    Text(sentLine).foregroundStyle(Style.inkSecondary)
-                }
 
-                Section {
-                    ForEach(ReportCategory.allCases) { item in
-                        Button { model.category = item } label: {
-                            HStack {
-                                Text(item.title).foregroundStyle(Style.ink)
-                                Spacer(minLength: Spacing.s)
-                                if model.category == item {
-                                    Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Style.accent)
+                    Section {
+                        ForEach(ReportCategory.allCases) { item in
+                            Button { model.category = item } label: {
+                                HStack {
+                                    Text(item.title).foregroundStyle(Style.ink)
+                                    Spacer(minLength: Spacing.s)
+                                    if model.category == item {
+                                        Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Style.accent)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(model.category == item ? .isSelected : [])
+                            .accessibilityIdentifier("report.category.\(item.rawValue)")
+                        }
+                    } header: {
+                        // Send stays dimmed until a reason is picked: the question says what to do.
+                        Text(String(localized: "Why are you reporting this?"))
+                    }
+
+                    Section {
+                        TextField(text: $model.note, prompt: Text(String(localized: "Add a note (optional)")).foregroundStyle(Style.inkSecondary), axis: .vertical) {
+                            Text(String(localized: "Note"))
+                        }
+                            .lineLimit(2...4)
+                            .focused($noteFocused)
+                            .onChange(of: model.note) { _, text in
+                                if text.unicodeScalars.count > FixedChoices.messagesReportNoteScalars {
+                                    model.note = String(String.UnicodeScalarView(text.unicodeScalars.prefix(FixedChoices.messagesReportNoteScalars)))
                                 }
                             }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(model.category == item ? .isSelected : [])
-                        .accessibilityIdentifier("report.category.\(item.rawValue)")
+                            .accessibilityIdentifier("report.note")
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noteHeight = $0 }
+                            // The note, and Block under it, above the keyboard (it rose over them on
+                            // the iPhone SE).
+                            .id(ReportField.note)
+                            .revealsAboveKeyboard(ReportField.note, in: scroll, when: noteFocused, growth: noteHeight)
                     }
-                } header: {
-                    // Send stays dimmed until a reason is picked: the question says what to do.
-                    Text(String(localized: "Why are you reporting this?"))
-                }
 
-                Section {
-                    TextField(text: $model.note, prompt: Text(String(localized: "Add a note (optional)")).foregroundStyle(Style.inkSecondary), axis: .vertical) {
-                        Text(String(localized: "Note"))
-                    }
-                        .lineLimit(2...4)
-                        .focused($noteFocused)
-                        .onChange(of: model.note) { _, text in
-                            if text.unicodeScalars.count > FixedChoices.messagesReportNoteScalars {
-                                model.note = String(String.UnicodeScalarView(text.unicodeScalars.prefix(FixedChoices.messagesReportNoteScalars)))
+                    if let person = model.person, !person.isBlocked {
+                        Section {
+                            if model.phase == .limited {
+                                blockButton(person)
+                            } else {
+                                Toggle(String(localized: "Block \(person.atHandle)"), isOn: $model.alsoBlock)
+                                    .tint(Style.accent)
+                                    .accessibilityIdentifier("report.alsoBlock")
                             }
+                        } footer: {
+                            footer
                         }
-                        .accessibilityIdentifier("report.note")
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noteHeight = $0 }
-                        // The note, and Block under it, above the keyboard (it rose over them on
-                        // the iPhone SE).
-                        .id(ReportField.note)
-                        .revealsAboveKeyboard(ReportField.note, in: scroll, when: noteFocused, growth: noteHeight)
-                }
-
-                if let person = model.person, !person.isBlocked {
-                    Section {
-                        if model.phase == .limited {
-                            blockButton(person)
-                        } else {
-                            Toggle(String(localized: "Block \(person.atHandle)"), isOn: $model.alsoBlock)
-                                .tint(Style.accent)
-                                .accessibilityIdentifier("report.alsoBlock")
-                        }
-                    } footer: {
-                        footer
+                    } else {
+                        Section {} footer: { footer }
                     }
-                } else {
-                    Section {} footer: { footer }
                 }
+                .paperRows()
             }
-            .paperRows()
-        }
-        .scrollDismissesKeyboard(.interactively)
+            .scrollDismissesKeyboard(.interactively)
         }
     }
 

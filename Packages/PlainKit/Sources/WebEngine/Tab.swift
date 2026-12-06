@@ -267,9 +267,12 @@ public final class Tab: Identifiable {
     }
 
     /// Leaves a failed load's error page for the page still under it, as Stop before commit does
-    /// (docs/state-rules.md §7): its address and controls come back, nothing loads again.
+    /// (docs/state-rules.md §7): its address and controls come back, nothing loads again. The
+    /// content rules were set for the failed destination when it started, so they are set for
+    /// the page shown again (an Open Anyway site keeps its pages list off, and the other way round).
     public func leaveFailedLoad() {
         guard let url = pageUnderFailedLoad else { return }
+        pool?.reapplyContentRules(for: self, mainFrameURL: url)
         set(\.url, url)
         set(\.loadError, nil)
     }

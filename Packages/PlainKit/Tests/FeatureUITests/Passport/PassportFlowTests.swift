@@ -390,9 +390,12 @@ final class RecordedMusic: PassportMusic {
 
     @Test func requests() async {
         let home = home()
+        let before = home.incomingRequests.count
         let request = home.incomingRequests[0]
-        await home.accept(request)
-        #expect(home.incomingRequests.isEmpty)
+        #expect(await home.accept(request))
+        // The sample has a DM request and a group invite (safety, 2026-12-06): only the accepted one goes.
+        #expect(!home.incomingRequests.contains { $0.id == request.id })
+        #expect(home.incomingRequests.count == before - 1)
     }
 }
 

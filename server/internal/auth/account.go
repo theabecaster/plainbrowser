@@ -222,6 +222,20 @@ func (s *Service) HandleHandleSet(w http.ResponseWriter, r *http.Request) error 
 	now := s.now()
 	var out *account
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		// The first handle counts the account (M20): the counter (lock 1)
+		// before the account (3). An account is pending only until its
+		// first handle, so a state read before the lock can only be stale
+		// towards active, never towards pending.
+		var state string
+		if err := tx.QueryRow(ctx, `SELECT state FROM accounts WHERE id = $1`, sess.Account).Scan(&state); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		counted := state == "pending_handle"
+		if counted {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM account_counter FOR UPDATE`); err != nil {
+				return err
+			}
+		}
 		a, err := lockAccount(ctx, tx, sess.Account)
 		if err != nil {
 			return err
@@ -274,6 +288,11 @@ func (s *Service) HandleHandleSet(w http.ResponseWriter, r *http.Request) error 
 		if _, err := tx.Exec(ctx, `UPDATE accounts SET handle = $2, state = 'active', handle_changed_at = coalesce($3, handle_changed_at)
 			WHERE id = $1`, a.ID, h, changed); err != nil {
 			return err
+		}
+		if counted && a.State == "pending_handle" {
+			if _, err := tx.Exec(ctx, `UPDATE account_counter SET n = n + 1`); err != nil {
+				return err
+			}
 		}
 		a.Handle, a.State = &h, "active"
 		return nil
@@ -338,6 +357,20 @@ func (s *Service) removeMethod(w http.ResponseWriter, r *http.Request, credentia
 	}
 	now := s.now()
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		// The first handle counts the account (M20): the counter (lock 1)
+		// before the account (3). An account is pending only until its
+		// first handle, so a state read before the lock can only be stale
+		// towards active, never towards pending.
+		var state string
+		if err := tx.QueryRow(ctx, `SELECT state FROM accounts WHERE id = $1`, sess.Account).Scan(&state); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		counted := state == "pending_handle"
+		if counted {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM account_counter FOR UPDATE`); err != nil {
+				return err
+			}
+		}
 		a, err := lockAccount(ctx, tx, sess.Account)
 		if err != nil {
 			return err

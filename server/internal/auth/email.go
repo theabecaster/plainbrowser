@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -36,10 +37,18 @@ const (
 	emailMaxLen       = 254
 )
 
+// The email limits (M21). Each per-address rule is kept per purpose, so
+// sign-ins someone else starts for an address never use up, replace or
+// lock out its Delete Account code. A send is counted only when a code is
+// really sent: a start refused by the 30-second wait counts nothing.
 var (
 	limEmailStartAddr = ratelimit.Rule{Bucket: "email_start_addr", Limit: 20, Window: time.Hour}
 	limEmailStartTo   = ratelimit.Rule{Bucket: "email_start_to", Limit: 5, Window: time.Hour}
-	limEmailFailTo    = ratelimit.Rule{Bucket: "email_fail_to", Limit: 15, Window: time.Hour}
+	limEmailDayTo     = ratelimit.Rule{Bucket: "email_day_to", Limit: 10, Window: 24 * time.Hour}
+	// Wrong codes, per address, purpose and source: a stranger's guesses
+	// never lock the owner out. Guessing stays bounded by the 5 tries of
+	// each code and the sends above (at most 50 tries a day in 10^6).
+	limEmailFailTo = ratelimit.Rule{Bucket: "email_fail_to", Limit: 15, Window: time.Hour}
 
 	errEmailInvalid     = httpx.E(http.StatusBadRequest, "email_invalid", "email_invalid")
 	errEmailCodeWrong   = e401("email_code_wrong")
@@ -104,6 +113,37 @@ func (s *Service) emailKey(email string) []byte {
 	return m.Sum(nil)
 }
 
+// emailLimitKey keys an address's limits per purpose. sign_in keeps the
+// original key.
+func (s *Service) emailLimitKey(purpose, email string) []byte {
+	if purpose == "sign_in" {
+		return s.emailKey(email)
+	}
+	return s.emailKey(purpose + "\x00" + email)
+}
+
+// emailSendBudget is the whole service's daily send limit (M21).
+func (s *Service) emailSendBudget() ratelimit.Rule {
+	n := s.Cfg.MailDailyBudget
+	if n <= 0 {
+		n = 90
+	}
+	return ratelimit.Rule{Bucket: "email_send_all", Limit: n, Window: 24 * time.Hour}
+}
+
+// EmailBudgetCheck reports "email_budget" once today's sign-in emails pass
+// 80 % of the daily budget, so the owner hears before email sign-in stops.
+func (s *Service) EmailBudgetCheck() func(ctx context.Context) []string {
+	return func(ctx context.Context) []string {
+		rule := s.emailSendBudget()
+		n, err := ratelimit.Current(ctx, s.Pool, s.now(), rule, serviceKey)
+		if err == nil && n*5 >= rule.Limit*4 {
+			return []string{"email_budget"}
+		}
+		return nil
+	}
+}
+
 func (s *Service) emailCodeHash(email, code string) []byte {
 	m := hmac.New(sha256.New, s.Cfg.RateKey)
 	m.Write([]byte("plain-email-code-v1\x00"))
@@ -111,6 +151,42 @@ func (s *Service) emailCodeHash(email, code string) []byte {
 	m.Write([]byte{0})
 	m.Write([]byte(code))
 	return m.Sum(nil)
+}
+
+// CanonicalEmail is the mailbox an address reaches, for bans only (the
+// sign-in identity stays as typed): the local part loses a "+tag" on every
+// domain, and Gmail's also loses its dots, with googlemail.com as
+// gmail.com. A ban of one form so covers the others (M21's minor: "+tag"
+// got around an email ban).
+func CanonicalEmail(email string) string {
+	at := strings.LastIndexByte(email, '@')
+	if at <= 0 {
+		return email
+	}
+	local, domain := email[:at], email[at+1:]
+	if i := strings.IndexByte(local, '+'); i > 0 {
+		local = local[:i]
+	}
+	if domain == "googlemail.com" {
+		domain = "gmail.com"
+	}
+	if domain == "gmail.com" {
+		local = strings.ReplaceAll(local, ".", "")
+	}
+	if local == "" {
+		return email
+	}
+	return local + "@" + domain
+}
+
+// emailTags are the tombstone tags of an address: its own and, when it
+// differs, its canonical form's.
+func (s *Service) emailTags(email string) [][]byte {
+	tags := [][]byte{s.emailTag(email)}
+	if c := CanonicalEmail(email); c != email {
+		tags = append(tags, s.emailTag(c))
+	}
+	return tags
 }
 
 func (s *Service) emailTag(email string) []byte {
@@ -199,28 +275,51 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	default:
 		return errBadRequest
 	}
-	if err := s.hit(ctx, s.emailKey(email), limEmailStartTo); err != nil {
+	// The address's hour and day, and the service's day, are looked at
+	// first and counted only once a code is really sent.
+	toKey, budget := s.emailLimitKey(purpose, email), s.emailSendBudget()
+	if err := s.check(ctx, limEmailStartTo, toKey); err != nil {
 		return err
 	}
+	if err := s.check(ctx, limEmailDayTo, toKey); err != nil {
+		return err
+	}
+	if err := s.check(ctx, budget, serviceKey); err != nil {
+		s.Log.Error("email budget used", slog.String("kind", "email_budget"))
+		return errEmailUnavailable
+	}
 	// One code a resend interval, held in one statement: two starts at once cannot both
-	// replace the code. A used code's row keeps its send time until the sweep.
+	// replace the code. A used code's row keeps its send time until the sweep. Each
+	// purpose has its own row, so a sign-in never replaces a Delete Account code.
 	code := newEmailCode()
 	var replaced bool
 	err := s.Pool.QueryRow(ctx, `INSERT INTO email_codes (email, code_hash, purpose, session_id, attempts, created_at, expires_at)
 		VALUES ($1, $2, $3, $4, 0, $5, $6)
-		ON CONFLICT (email) DO UPDATE SET code_hash = $2, purpose = $3, session_id = $4, attempts = 0, created_at = $5, expires_at = $6
+		ON CONFLICT (email, purpose) DO UPDATE SET code_hash = $2, session_id = $4, attempts = 0, created_at = $5, expires_at = $6
 		WHERE email_codes.created_at <= $5 - $7::interval
 		RETURNING true`,
 		email, s.emailCodeHash(email, code), purpose, session, now, now.Add(emailCodeLife), fmt.Sprintf("%d seconds", int(emailResendAfter.Seconds()))).Scan(&replaced)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var last time.Time
-		if err := s.Pool.QueryRow(ctx, `SELECT created_at FROM email_codes WHERE email = $1`, email).Scan(&last); err != nil {
+		if err := s.Pool.QueryRow(ctx, `SELECT created_at FROM email_codes WHERE email = $1 AND purpose = $2`, email, purpose).Scan(&last); err != nil {
 			return err
 		}
 		return httpx.RateLimited(max(1, int((emailResendAfter-now.Sub(last)).Seconds())+1))
 	} else if err != nil {
 		return err
 	}
+	// Counted now. The service's budget is taken atomically: past it, the
+	// code goes again and nothing is sent.
+	if err := ratelimit.Hit(ctx, s.Pool, now, budget, serviceKey); err != nil {
+		_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `DELETE FROM email_codes WHERE email = $1 AND purpose = $2 AND created_at = $3`, email, purpose, now)
+		if errors.As(err, new(*httpx.Error)) {
+			s.Log.Error("email budget used", slog.String("kind", "email_budget"))
+			return errEmailUnavailable
+		}
+		return err
+	}
+	s.count(ctx, limEmailStartTo, toKey)
+	s.count(ctx, limEmailDayTo, toKey)
 	if s.DevAuthEnabled() {
 		s.devCodes.put(email, code)
 	}
@@ -229,7 +328,7 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	if err := s.mailer().Send(sendCtx, EmailCodeMessage(email, code, s.Cfg.MailDomain)); err != nil {
 		s.Log.Error("email code not sent", "err", err)
 		// The code cannot arrive: it goes, so a resend is not held back.
-		_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `DELETE FROM email_codes WHERE email = $1 AND created_at = $2`, email, now)
+		_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `DELETE FROM email_codes WHERE email = $1 AND purpose = $2 AND created_at = $3`, email, purpose, now)
 		if errors.Is(err, mail.ErrUnavailable) {
 			return errEmailUnavailable
 		}
@@ -358,7 +457,12 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 	default:
 		return nil, errBadRequest
 	}
-	key := s.emailKey(email)
+	wantPurpose := "sign_in"
+	if sess != nil {
+		wantPurpose = "reauth"
+	}
+	// Wrong codes count per address, purpose and source (M21).
+	key := s.emailKey(wantPurpose + "\x00fail\x00" + email + "\x00" + string(s.addrKey(r)))
 	if err := s.check(ctx, limEmailFailTo, key); err != nil {
 		return nil, err
 	}
@@ -373,15 +477,11 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 			var attempts int
 			var expires time.Time
 			err := tx.QueryRow(ctx, `SELECT code_hash, purpose, session_id, attempts, expires_at FROM email_codes
-				WHERE email = $1 FOR UPDATE`, email).Scan(&hash, &purpose, &session, &attempts, &expires)
+				WHERE email = $1 AND purpose = $2 FOR UPDATE`, email, wantPurpose).Scan(&hash, &purpose, &session, &attempts, &expires)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errEmailCodeExpired
 			} else if err != nil {
 				return err
-			}
-			wantPurpose := "sign_in"
-			if sess != nil {
-				wantPurpose = "reauth"
 			}
 			if !now.Before(expires) || attempts >= emailCodeAttempts || purpose != wantPurpose ||
 				(sess != nil && (session == nil || *session != sess.ID)) {
@@ -390,12 +490,12 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 			if subtle.ConstantTimeCompare(hash, s.emailCodeHash(email, code)) != 1 {
 				// Counted and committed: the fifth wrong code ends the code.
 				wrong = true
-				_, err := tx.Exec(ctx, `UPDATE email_codes SET attempts = attempts + 1 WHERE email = $1`, email)
+				_, err := tx.Exec(ctx, `UPDATE email_codes SET attempts = attempts + 1 WHERE email = $1 AND purpose = $2`, email, wantPurpose)
 				return err
 			}
 			// Used: dead at once, but its send time stays for the resend wait.
-			if _, err := tx.Exec(ctx, `UPDATE email_codes SET attempts = $2, expires_at = $3 WHERE email = $1`,
-				email, emailCodeAttempts, now); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE email_codes SET attempts = $2, expires_at = $3 WHERE email = $1 AND purpose = $4`,
+				email, emailCodeAttempts, now, wantPurpose); err != nil {
 				return err
 			}
 			if sess != nil {
@@ -464,6 +564,7 @@ func (s *Service) emailAdoptTx(ctx context.Context, tx pgx.Tx, email string, add
 	return s.createAccount(ctx, tx, creation{
 		addrKey: addrKey,
 		tag:     s.emailTag(email),
+		also:    s.emailTags(email)[1:],
 		method: func(ctx context.Context, tx pgx.Tx, account ids.ID) (string, error) {
 			_, err := tx.Exec(ctx, `INSERT INTO email_identities (account_id, email, created_at, verified_at)
 				VALUES ($1, $2, $3, $3)`, account, email, now)

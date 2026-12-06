@@ -329,3 +329,36 @@ func TestNoHostRouting(t *testing.T) {
 		t.Fatalf("%d %s", code, body)
 	}
 }
+
+// B2: every apex path the app and the emails use answers on the web host,
+// as the plainbrowser.com Worker passes it through (Host kept). M33: the
+// deploy check answers on every host once startup finished.
+func TestApexPaths(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.HostRouting, cfg.APIHost, cfg.WebHost = true, "api.plainbrowser.com", "plainbrowser.com"
+	cfg.GetPlainURL, cfg.GetPlainAuto, cfg.AppScheme = "https://testflight.apple.com/join/AbCd1234", true, "plainbrowser"
+	cfg.SupportEmail, cfg.AASAApps = "help@example.com", []string{"TEAM123456.dev.abrahamgonzalez.plainbrowser"}
+	a := start(t, cfg, nil)
+	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	call := func(host, path string) int {
+		req, _ := http.NewRequest("GET", "http://"+a.Addr()+path, nil)
+		req.Host = host
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	for path, want := range map[string]int{
+		"/get": 200, "/get/go": 302, "/get.png": 200, "/join": 200, "/@ana": 200, "/support": 200, "/c": 200,
+		"/brand/mark@2x.png": 200, "/.well-known/apple-app-site-association": 200, "/startz": 200,
+	} {
+		if got := call("plainbrowser.com", path); got != want {
+			t.Errorf("%s on the apex: %d, want %d", path, got, want)
+		}
+	}
+	if got := call("healthcheck.railway.app", "/startz"); got != 200 {
+		t.Errorf("/startz for Railway's check: %d", got)
+	}
+}

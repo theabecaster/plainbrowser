@@ -1,0 +1,274 @@
+package flowtest_test
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"plainbrowser.com/server/internal/config"
+)
+
+// Operations 5.1 (review minor): the account_deleted rows leave the delete
+// transaction for finish_deletes, which sets notified_at; a row left
+// unnotified for an hour shows as "deletes".
+func TestDeletionNotice(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, pk, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	e.dmChat(ana, ad, ben)
+	before := len(rowsOf(e.queue(btok, 0)))
+	e.passkeyReauth(pk, atok)
+	e.want(e.call("POST", "/v1/account/delete", atok, map[string]any{}), 200, "")
+	if rows := rowsOf(e.queue(btok, 0)); len(rows) != before {
+		t.Fatalf("the delete transaction wrote to ben's queue: %v", rows)
+	}
+	if e.count(`SELECT count(*) FROM deletion_list WHERE account_id = $1 AND notified_at IS NULL`, ana.account) != 1 {
+		t.Fatal("no unnotified deletion_list row")
+	}
+	ctx := context.Background()
+	e.clock.Advance(61 * time.Minute)
+	e.app.Health.Evaluate(ctx)
+	if !slices.Contains(e.app.Health.Codes(), "deletes") {
+		t.Fatalf("an hour unnotified: %v", e.app.Health.Codes())
+	}
+	e.run("finish_deletes")
+	rows := rowsOf(e.queue(btok, 0))
+	if len(rows) != before+1 || rows[len(rows)-1]["kind"] != "account_deleted" || rows[len(rows)-1]["account_id"] != ana.account.String() {
+		t.Fatalf("after finish_deletes: %v", rows)
+	}
+	if e.count(`SELECT count(*) FROM deletion_list WHERE account_id = $1 AND notified_at IS NOT NULL`, ana.account) != 1 {
+		t.Fatal("notified_at not set")
+	}
+	e.run("finish_deletes")
+	if n := len(rowsOf(e.queue(btok, 0))); n != before+1 {
+		t.Fatalf("a second run notified again: %d rows", n)
+	}
+	e.app.Health.Evaluate(ctx)
+	if slices.Contains(e.app.Health.Codes(), "deletes") {
+		t.Fatal("deletes stayed after the fan-out")
+	}
+}
+
+// M19: expire_history removes a conversation once every account that was
+// ever in it is gone, then a deleted account's keys 90 days after its
+// deletion unless a remaining commit is signed by it.
+func TestExpireHistory(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ctx := context.Background()
+	ana, apk, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	cat, cpk, ctok := e.signUp("cat")
+	cat.first(ctok)
+	c := e.dmChat(ana, ad, ben) // ana signs the create
+	identity := func(p *person) int {
+		return e.count(`SELECT count(*) FROM account_identity WHERE account_id = $1`, p.account) +
+			e.count(`SELECT count(*) FROM device_lists WHERE account_id = $1`, p.account) +
+			e.count(`SELECT count(*) FROM devices WHERE account_id = $1`, p.account)
+	}
+	e.passkeyReauth(apk, atok)
+	e.want(e.call("POST", "/v1/account/delete", atok, map[string]any{}), 200, "")
+	e.passkeyReauth(cpk, ctok)
+	e.want(e.call("POST", "/v1/account/delete", ctok, map[string]any{}), 200, "")
+
+	// Before 90 days: everything stays.
+	e.run("expire_history")
+	if identity(ana) != 3 || identity(cat) != 3 || e.count(`SELECT count(*) FROM conversations WHERE id = $1`, c.id) != 1 {
+		t.Fatal("expire_history removed history before its time")
+	}
+	// After 90 days: cat signed nothing and goes; ana signed the DM's
+	// create, which ben still holds, so she stays; so does the DM.
+	e.clock.Advance(91 * 24 * time.Hour)
+	e.run("expire_history")
+	if identity(cat) != 0 {
+		t.Fatalf("cat's history stayed: %d", identity(cat))
+	}
+	if identity(ana) != 3 || e.count(`SELECT count(*) FROM commits WHERE conversation_id = $1`, c.id) != 1 {
+		t.Fatal("ana's history went while a commit she signed remains")
+	}
+	// Ben goes too: no account that was ever in the DM exists, so the DM
+	// and its commits go, and then ana's keys with them. Ben's own stay
+	// for his 90 days.
+	if err := e.app.Auth.DeleteWithoutSession(ctx, ben.account, true, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.run("expire_history")
+	for name, q := range map[string]string{
+		"conversation": `SELECT count(*) FROM conversations WHERE id = $1`,
+		"commits":      `SELECT count(*) FROM commits WHERE conversation_id = $1`,
+		"members":      `SELECT count(*) FROM conversation_members WHERE conversation_id = $1`,
+	} {
+		if n := e.count(q, c.id); n != 0 {
+			t.Errorf("%s: %d rows left", name, n)
+		}
+	}
+	if identity(ana) != 0 {
+		t.Fatalf("ana's history stayed after the DM went: %d", identity(ana))
+	}
+	if identity(ben) != 3 {
+		t.Fatalf("ben's history went before its 90 days: %d", identity(ben))
+	}
+}
+
+// M20: the cap counts accounts with a handle, and "accounts_cap" shows at
+// 90 % of it.
+func TestAccountsCapAlert(t *testing.T) {
+	e := newEnv(t)
+	e.gateOff()
+	ctx := context.Background()
+	e.exec(`UPDATE settings SET max_accounts = 10`)
+	e.exec(`UPDATE account_counter SET n = 8`)
+	e.app.Health.Evaluate(ctx)
+	if slices.Contains(e.app.Health.Codes(), "accounts_cap") {
+		t.Fatal("accounts_cap at 80 %")
+	}
+	// Sign-ups that stop before the handle move nothing.
+	for _, sub := range []string{subA, subB} {
+		e.want(e.call("POST", "/v1/auth/apple", "", e.appleBody("sign_in", sub, "", nil)), 201, "")
+	}
+	if e.count(`SELECT n FROM account_counter`) != 8 {
+		t.Fatal("a handle-less account counted")
+	}
+	e.exec(`UPDATE account_counter SET n = 9`)
+	e.app.Health.Evaluate(ctx)
+	if !slices.Contains(e.app.Health.Codes(), "accounts_cap") {
+		t.Fatalf("no accounts_cap at 90 %%: %v", e.app.Health.Codes())
+	}
+}
+
+// The "+tag" minor: a ban of an address covers its +tag and, on Gmail,
+// its dotted forms.
+func TestEmailBanCoversTags(t *testing.T) {
+	e := newEnv(t)
+	tok := e.emailSignIn("a.na@gmail.com", 201)
+	e.setHandle(tok, "ana")
+	acct := e.accountID(tok)
+	e.mustOps("ban", acct.String(), "--rule", "3", "--reason", "x")
+	for i, addr := range []string{"a.na+again@gmail.com", "ana@googlemail.com", "ANA+x@gmail.com"} {
+		e.clock.Advance(31 * time.Second)
+		e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": addr}), 204, "")
+		r := e.call("POST", "/v1/auth/email/finish", "", map[string]any{"email": strings.ToLower(addr), "code": e.lastCode(strings.ToLower(addr))})
+		if r.Status != 403 || r.code() != "account_banned" {
+			t.Errorf("%d %s: %d %v", i, addr, r.Status, r.Body)
+		}
+	}
+	// Another mailbox is not covered.
+	e.clock.Advance(31 * time.Second)
+	e.emailSignIn("bea+x@gmail.com", 201)
+}
+
+// M21: the 30-second wait counts nothing; a sign-in never replaces a
+// Delete Account code; the per-address day cap; wrong codes from one
+// source never lock the owner out.
+func TestEmailAbuseLimits(t *testing.T) {
+	e := newEnv(t)
+	e.limitsOn()
+	start := func(email string) resp {
+		return e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": email})
+	}
+	// Starts inside the wait are refused and not counted.
+	e.want(start("kai@example.com"), 204, "")
+	for i := 0; i < 6; i++ {
+		e.want(start("kai@example.com"), 429, "rate_limited")
+	}
+	e.clock.Advance(31 * time.Second)
+	e.want(start("kai@example.com"), 204, "")
+
+	// Purposes apart: leo's Delete Account code survives a stranger's
+	// sign-in start for his address.
+	tok := e.emailSignIn("leo@example.com", 201)
+	e.setHandle(tok, "leo")
+	e.clock.Advance(31 * time.Second)
+	e.want(e.call("POST", "/v1/auth/email/start", tok, map[string]any{"purpose": "reauth"}), 204, "")
+	reauth := e.lastCode("leo@example.com")
+	e.want(start("leo@example.com"), 204, "")
+	e.want(e.call("POST", "/v1/auth/email/finish", tok, map[string]any{"purpose": "reauth", "code": reauth}), 204, "")
+
+	// Wrong codes from one source lock out that source only.
+	victim := "mia@example.com"
+	for round := 0; round < 3; round++ {
+		e.clock.Advance(31 * time.Second)
+		e.want(e.callFrom("198.51.100.7", "POST", "/v1/auth/email/start", "", map[string]any{"email": victim}), 204, "")
+		code := e.lastCode(victim)
+		wrong := "000000"
+		if code == wrong {
+			wrong = "111111"
+		}
+		for i := 0; i < 5; i++ {
+			e.want(e.callFrom("198.51.100.7", "POST", "/v1/auth/email/finish", "", map[string]any{"email": victim, "code": wrong}), 401, "email_code_wrong")
+		}
+	}
+	e.want(e.callFrom("198.51.100.7", "POST", "/v1/auth/email/finish", "", map[string]any{"email": victim, "code": "123456"}), 429, "rate_limited")
+	e.clock.Advance(31 * time.Second)
+	e.want(e.callFrom("203.0.113.9", "POST", "/v1/auth/email/start", "", map[string]any{"email": victim}), 204, "")
+	e.want(e.callFrom("203.0.113.9", "POST", "/v1/auth/email/finish", "", map[string]any{"email": victim, "code": e.lastCode(victim)}), 201, "")
+
+	// The day cap: 10 codes an address a day, 5 an hour.
+	e.resetLimits()
+	sent := 0
+	for hour := 0; hour < 3; hour++ {
+		for i := 0; i < 5; i++ {
+			e.clock.Advance(31 * time.Second)
+			if r := start("noa@example.com"); r.Status == 204 {
+				sent++
+			}
+		}
+		e.clock.Advance(time.Hour)
+	}
+	if sent != 10 {
+		t.Fatalf("sent %d codes in a day, want 10", sent)
+	}
+}
+
+// M21: the service's daily send budget. Past it, email sign-in answers
+// email_unavailable and sends nothing; "email_budget" shows at 80 %.
+func TestEmailSendBudget(t *testing.T) {
+	e := newEnv(t)
+	e.restart(func(c *config.Config) { c.MailDailyBudget = 5 })
+	e.limitsOn()
+	for i := 0; i < 4; i++ {
+		e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": string(rune('a'+i)) + "@example.com"}), 204, "")
+	}
+	e.app.Health.Evaluate(context.Background())
+	if !slices.Contains(e.app.Health.Codes(), "email_budget") {
+		t.Fatalf("no email_budget at 80 %%: %v", e.app.Health.Codes())
+	}
+	e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "e@example.com"}), 204, "")
+	sent := len(e.mail.Sent())
+	e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "f@example.com"}), 503, "email_unavailable")
+	if len(e.mail.Sent()) != sent || e.count(`SELECT count(*) FROM email_codes WHERE email = 'f@example.com'`) != 0 {
+		t.Fatal("a send past the budget went out or left a code")
+	}
+}
+
+// The storage-budget minor: past the service's budget a reserve answers
+// quota, and "storage" shows at 90 %.
+func TestStorageBudget(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	e.restart(func(c *config.Config) { c.StorageBudgetBytes = 9_000 })
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	e.friends(ana, ben)
+	g, r := e.group(ad, ana, ben)
+	e.want(r, 200, "")
+	for i := 0; i < 2; i++ {
+		r, _, _ := e.reserve(atok, newBlob(g.id, "image", 4096, byte(i)))
+		e.want(r, 200, "")
+	}
+	r, _, _ = e.reserve(atok, newBlob(g.id, "image", 4096, 9))
+	e.want(r, 429, "quota")
+	e.app.Health.Evaluate(context.Background())
+	if !slices.Contains(e.app.Health.Codes(), "storage") {
+		t.Fatalf("no storage code: %v", e.app.Health.Codes())
+	}
+}

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"plainbrowser.com/server/internal/httpx"
 )
 
@@ -128,5 +130,88 @@ func TestConsecutive(t *testing.T) {
 	err = errors.New("down")
 	if c(ctx) != nil {
 		t.Fatal("the count did not restart")
+	}
+}
+
+// M33: the deploy check passes only once startup finished, and no other
+// check's code fails it.
+func TestStartz(t *testing.T) {
+	h := New()
+	h.Register(func(context.Context) []string { return []string{"bucket"} })
+	h.Evaluate(context.Background())
+	start := func() (int, string) {
+		rec := httptest.NewRecorder()
+		h.Startz(rec, httptest.NewRequest("GET", "/startz", nil))
+		return rec.Code, rec.Body.String()
+	}
+	if code, body := start(); code != 503 || body != `{"status":"starting"}` {
+		t.Fatalf("before open: %d %s", code, body)
+	}
+	h.APIOpen()
+	if code, body := start(); code != 200 || body != `{"status":"ok"}` {
+		t.Fatalf("open with a failing check: %d %s", code, body)
+	}
+	h.APIClosed()
+	if code, _ := start(); code != 503 {
+		t.Fatalf("closed: %d", code)
+	}
+}
+
+type fakeRow struct {
+	v   any
+	err error
+}
+
+func (r fakeRow) Scan(dest ...any) error {
+	if r.err != nil {
+		return r.err
+	}
+	switch d := dest[0].(type) {
+	case *int64:
+		*d = r.v.(int64)
+	case *bool:
+		*d = r.v.(bool)
+	}
+	return nil
+}
+
+type fakeQuerier struct{ row fakeRow }
+
+func (q *fakeQuerier) QueryRow(context.Context, string, ...any) pgx.Row { return q.row }
+
+// M34: the disk check at 85 % of the volume.
+func TestDiskCheck(t *testing.T) {
+	q := &fakeQuerier{row: fakeRow{v: int64(850)}}
+	if got := DiskCheck(q, 1000)(context.Background()); got != nil {
+		t.Fatalf("at 85 %%: %v", got)
+	}
+	q.row.v = int64(851)
+	if got := DiskCheck(q, 1000)(context.Background()); !reflect.DeepEqual(got, []string{"disk"}) {
+		t.Fatalf("over 85 %%: %v", got)
+	}
+	if got := DiskCheck(q, 0)(context.Background()); got != nil {
+		t.Fatalf("no volume size: %v", got)
+	}
+	q.row.err = errors.New("down")
+	if got := DiskCheck(q, 1000)(context.Background()); got != nil {
+		t.Fatalf("db down: %v", got)
+	}
+}
+
+// M34: the archive check after 60 failing evaluations in a row.
+func TestArchiveCheck(t *testing.T) {
+	q := &fakeQuerier{row: fakeRow{v: true}}
+	c := ArchiveCheck(q)
+	for i := 1; i < 60; i++ {
+		if got := c(context.Background()); got != nil {
+			t.Fatalf("evaluation %d: %v", i, got)
+		}
+	}
+	if got := c(context.Background()); !reflect.DeepEqual(got, []string{"archive"}) {
+		t.Fatalf("evaluation 60: %v", got)
+	}
+	q.row.v = false
+	if got := c(context.Background()); got != nil {
+		t.Fatalf("recovered: %v", got)
 	}
 }

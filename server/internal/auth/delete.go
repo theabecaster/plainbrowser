@@ -191,9 +191,13 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 		ON CONFLICT (account_id) DO NOTHING`, a.ID, now, tokenHash); err != nil {
 		return err
 	}
-	// 6. The account row; the counter (already locked) drops by one.
+	// 6. The account row; the counter (already locked) drops by one when
+	// the account was counted: it had a handle (M20).
 	if _, err := tx.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, a.ID); err != nil {
 		return err
+	}
+	if a.State != "active" {
+		return nil
 	}
 	_, err = tx.Exec(ctx, `UPDATE account_counter SET n = n - 1`)
 	return err

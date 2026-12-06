@@ -285,3 +285,19 @@ func (s *Service) HandleInvitePreview(w http.ResponseWriter, r *http.Request) er
 	httpx.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
+
+// CapCheck reports "accounts_cap" once the accounts with a handle reach
+// 90 % of max_accounts (M20), so the owner raises the cap or turns the
+// invite gate on before sign-up closes for everyone.
+func (s *Service) CapCheck() func(ctx context.Context) []string {
+	return func(ctx context.Context) []string {
+		var n, limit int
+		if err := s.Pool.QueryRow(ctx, `SELECT (SELECT n FROM account_counter), (SELECT max_accounts FROM settings)`).Scan(&n, &limit); err != nil {
+			return nil
+		}
+		if n*10 >= limit*9 {
+			return []string{"accounts_cap"}
+		}
+		return nil
+	}
+}

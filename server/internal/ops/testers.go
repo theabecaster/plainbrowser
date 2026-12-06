@@ -211,9 +211,6 @@ func (e *Env) tester(ctx context.Context, name string, now time.Time) (ids.ID, b
 				VALUES ($1, $2, 'dev', NULL, $3, $3)`, id, sub, now); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `UPDATE account_counter SET n = n + 1`); err != nil {
-				return err
-			}
 			created = true
 		case err != nil:
 			return err
@@ -237,7 +234,11 @@ func (e *Env) tester(ctx context.Context, name string, now time.Time) (ids.ID, b
 		if tag.RowsAffected() != 1 {
 			return fmt.Errorf("@%s is held by another account", handle)
 		}
-		_, err = tx.Exec(ctx, `UPDATE accounts SET handle = $2, state = 'active' WHERE id = $1`, id, handle)
+		if _, err := tx.Exec(ctx, `UPDATE accounts SET handle = $2, state = 'active' WHERE id = $1`, id, handle); err != nil {
+			return err
+		}
+		// The first handle counts the account (M20); the counter is locked above.
+		_, err = tx.Exec(ctx, `UPDATE account_counter SET n = n + 1`)
 		return err
 	})
 	return id, created, err

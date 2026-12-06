@@ -53,6 +53,8 @@ NOTES=$(<$NOTES_FILE)
 # Cookie banner rules get fixes almost daily: say so when the bundled ones are behind. A warning
 # only; it never stops a release (docs/workflow.md, Land).
 "${0:A:h}/../tools/autoconsent/check.sh" || true
+# The commit being released should have a green tier-2 result (docs/testing.md). A warning only.
+"${0:A:h}/check.sh" --status HEAD || true
 
 for v in ASC_KEY_ID ASC_ISS TESTFLIGHT_APP_ID TESTFLIGHT_GROUP_ID; do
   [[ -n ${(P)v:-} ]] || die "$v is not set (environment or scripts/local.env)"

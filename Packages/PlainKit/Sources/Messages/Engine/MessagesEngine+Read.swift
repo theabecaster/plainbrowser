@@ -202,7 +202,7 @@ extension MessagesEngine {
         let attachments = store.directory?.appending(path: "Attachments")
         let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) in
             guard let conversation = try Row.fetchOne(
-                db, sql: "SELECT id, kind, outgoing_request, ingest_seq, cleared_seq FROM conversation WHERE server_id = ?", arguments: [conversationID]
+                db, sql: "SELECT id, kind, outgoing_request, max(ingest_seq, last_seq) AS ingest_seq, cleared_seq FROM conversation WHERE server_id = ?", arguments: [conversationID]
             ) else { return ([], false, 0) }
             let latest: Int64 = conversation["ingest_seq"]
             let receiptsOn = try Self.readReceiptsOn(db)

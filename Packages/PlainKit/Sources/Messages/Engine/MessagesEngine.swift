@@ -32,6 +32,9 @@ struct MessagesEngineConfiguration: Sendable {
     /// (`FixedChoices`); tests shorten them.
     var accountKeyWait: TimeInterval = FixedChoices.messagesAccountKeyWait
     var accountKeyPoll: TimeInterval = FixedChoices.messagesAccountKeyPoll
+    /// How long accepted records wait before they go up to the history log (`FixedChoices`);
+    /// tests shorten it.
+    var historyUploadDelay: TimeInterval = FixedChoices.messagesHistoryUploadDelay
 }
 
 /// A signed prekey an enrollment sent, kept until the answer is known: when the answer was lost
@@ -155,6 +158,10 @@ actor MessagesEngine: MessagesBackend {
     var historyFlushAgain = false
     var historyReading = false
     var historyReadAgain = false
+    /// An upload waits out `historyUploadDelay`; batches meanwhile join it.
+    var historyFlushScheduled = false
+    /// Senders whose device lists one history pass already fetched again (review N7).
+    var historyRefreshed: Set<ID16> = []
 
     // Sign-in and enrollment in progress.
     /// Moves on with every sign-in and every erase: work begun under an older value stops

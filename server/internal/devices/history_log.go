@@ -22,16 +22,20 @@ import (
 // version byte, numbers the log, keeps one copy of each record id, and orders the settings by
 // revision.
 const (
-	historyBlobMin      = 1 + 16 + 12 + 16 // version, key_id, nonce, tag
-	historyBlobMax      = 32829            // the largest bucket (32,768) + 45
-	historyIDLen        = 16
-	historyUploadBatch  = 100
-	historyForgetBatch  = 200
-	historyBodyLimit    = 4 << 20
-	historyPageMax      = 500
-	historyPageDefault  = 200
-	historyAccountCap   = 64 << 20
-	historyTotalCap     = 8 << 30
+	historyBlobMin     = 1 + 16 + 12 + 16 // version, key_id, nonce, tag
+	historyBlobMax     = 32829            // the largest bucket (32,768) + 45
+	historyIDLen       = 16
+	historyUploadBatch = 100
+	historyForgetBatch = 200
+	historyBodyLimit   = 4 << 20
+	historyPageMax     = 500
+	historyPageDefault = 200
+	historyAccountCap  = 64 << 20
+	historyTotalCap    = 8 << 30
+	// historyRowOverhead is what a record costs on disk beside its blob: the heap tuple and its
+	// header, the account id, pos and record id, and its entries in the two indexes. The caps
+	// count it, so they hold real space (migration 0018 charges stored rows the same).
+	historyRowOverhead  = 256
 	historyForgetCap    = 200_000
 	settingsBlobMin     = historyBlobMin
 	settingsBlobMax     = 65536
@@ -113,12 +117,10 @@ func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) erro
 	if len(req.Records) == 0 || len(req.Records) > historyUploadBatch {
 		return httpx.ErrMalformed
 	}
-	var size int64
 	for _, rec := range req.Records {
 		if len(rec.ID) != historyIDLen || len(rec.Blob) < historyBlobMin || len(rec.Blob) > historyBlobMax || rec.Blob[0] != historyBlobVersion {
 			return httpx.ErrMalformed
 		}
-		size += int64(len(rec.Blob))
 	}
 	if err := ratelimit.HitAll(ctx, s.Pool, s.now(), sess.Account[:], limHistoryWrite); err != nil {
 		return err
@@ -131,18 +133,6 @@ func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) erro
 		if err := leafLock(ctx, tx, "history", sess.Account); err != nil {
 			return err
 		}
-		// The whole server's cap is checked under one lock, so two accounts cannot both pass it.
-		if err := leafLock(ctx, tx, "history-total", ids.ID{}); err != nil {
-			return err
-		}
-		var total int64
-		if err := tx.QueryRow(ctx, `SELECT coalesce(sum(bytes), 0) FROM history_logs`).Scan(&total); err != nil {
-			return err
-		}
-		if total+size > totalCap {
-			s.Log.Error("history space full", "total", total)
-			return errHistoryFull
-		}
 		var bytes int64
 		err := tx.QueryRow(ctx, `INSERT INTO history_logs (account_id) VALUES ($1)
 			ON CONFLICT (account_id) DO UPDATE SET account_id = excluded.account_id
@@ -150,6 +140,7 @@ func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) erro
 		if err != nil {
 			return err
 		}
+		before := bytes
 		for _, rec := range req.Records {
 			tag, err := tx.Exec(ctx, `INSERT INTO history_records (account_id, pos, record_id, blob)
 				SELECT $1, $2, $3, $4 WHERE NOT EXISTS (SELECT 1 FROM history_forgotten WHERE account_id = $1 AND record_id = $3)
@@ -159,7 +150,7 @@ func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) erro
 			}
 			if tag.RowsAffected() == 1 {
 				head++
-				bytes += int64(len(rec.Blob))
+				bytes += int64(len(rec.Blob)) + historyRowOverhead
 				stored++
 			}
 		}
@@ -168,16 +159,31 @@ func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) erro
 		if bytes > accountCap {
 			var cut, freed int64
 			err := tx.QueryRow(ctx, `WITH run AS (
-					SELECT pos, sum(octet_length(blob)) OVER (ORDER BY pos) AS total FROM history_records WHERE account_id = $1),
+					SELECT pos, sum(octet_length(blob) + $3) OVER (ORDER BY pos) AS total FROM history_records WHERE account_id = $1),
 				edge AS (SELECT min(pos) AS pos FROM run WHERE total >= $2),
 				gone AS (DELETE FROM history_records WHERE account_id = $1 AND pos <= (SELECT pos FROM edge)
-					RETURNING pos, octet_length(blob) AS n)
-				SELECT coalesce(max(pos), 0), coalesce(sum(n), 0) FROM gone`, sess.Account, bytes-accountCap).Scan(&cut, &freed)
+					RETURNING pos, octet_length(blob) + $3 AS n)
+				SELECT coalesce(max(pos), 0), coalesce(sum(n), 0) FROM gone`, sess.Account, bytes-accountCap, historyRowOverhead).Scan(&cut, &freed)
 			if err != nil {
 				return err
 			}
 			bytes -= freed
 			floor = max(floor, cut)
+		}
+		// The whole server's cap counts what this write adds after duplicates and trimming, so a
+		// retry of records already stored costs nothing and never meets it. The total is the
+		// running sum the history_logs trigger keeps (migration 0018), read without a lock:
+		// uploads of other accounts committing at the same moment can pass it together, by at
+		// most their own batches, which an 8 GiB cap absorbs.
+		if grow := bytes - before; grow > 0 {
+			var total int64
+			if err := tx.QueryRow(ctx, `SELECT coalesce(sum(bytes), 0) FROM history_space`).Scan(&total); err != nil {
+				return err
+			}
+			if total+grow > totalCap {
+				s.Log.Error("history space full", "total", total)
+				return errHistoryFull
+			}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE history_logs SET head = $2, floor = $3, bytes = $4 WHERE account_id = $1`,
 			sess.Account, head, floor, bytes); err != nil {
@@ -293,20 +299,21 @@ func (s *Service) HandleHistoryForget(w http.ResponseWriter, r *http.Request) er
 			ON CONFLICT (account_id) DO UPDATE SET account_id = excluded.account_id RETURNING forgotten`, sess.Account).Scan(&forgotten); err != nil {
 			return err
 		}
-		if forgotten+int64(len(list)) > historyForgetCap {
-			return errForgetFull
-		}
 		tag, err := tx.Exec(ctx, `INSERT INTO history_forgotten (account_id, record_id) SELECT $1, unnest($2::bytea[])
 			ON CONFLICT DO NOTHING`, sess.Account, list)
 		if err != nil {
 			return err
+		}
+		// Only ids not forgotten before count: a retry near the cap goes through.
+		if forgotten+tag.RowsAffected() > historyForgetCap {
+			return errForgetFull
 		}
 		if _, err := tx.Exec(ctx, `UPDATE history_logs SET forgotten = forgotten + $2 WHERE account_id = $1`, sess.Account, tag.RowsAffected()); err != nil {
 			return err
 		}
 		var freed int64
 		if err := tx.QueryRow(ctx, `WITH gone AS (DELETE FROM history_records WHERE account_id = $1 AND record_id = ANY($2)
-			RETURNING octet_length(blob) AS n) SELECT coalesce(sum(n), 0) FROM gone`, sess.Account, list).Scan(&freed); err != nil {
+			RETURNING octet_length(blob) + $3 AS n) SELECT coalesce(sum(n), 0) FROM gone`, sess.Account, list, historyRowOverhead).Scan(&freed); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE history_logs SET bytes = bytes - $2 WHERE account_id = $1`, sess.Account, freed)

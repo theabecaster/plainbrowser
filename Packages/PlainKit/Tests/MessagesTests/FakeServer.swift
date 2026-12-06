@@ -41,6 +41,12 @@ actor FakeServer: MessagesTransport {
     private var historyHeads: [String: UInt64] = [:]
     private var forgotten: [String: Set<Data>] = [:]
     private var settingsHistory: [String: [Data]] = [:]
+    /// Every list each account published, in order (api §4 `devices/history`), by account name.
+    private var lists: [String: [[String: Any]]] = [:]
+    /// The account's read position per conversation (`account_read`, api §7), by account name.
+    private var accountReads: [String: [ID16: UInt64]] = [:]
+    /// Queue rows a device lost to the 30-day expiry (api §6 `expired_through`).
+    private var expired: [ID16: UInt64] = [:]
 
     /// Serves the account's previous settings blob again under a newer revision (a rollback).
     func rollBackSettings(_ name: String) {
@@ -173,6 +179,40 @@ actor FakeServer: MessagesTransport {
     /// The history log's size, for tests.
     func historyCount(_ name: String) -> Int { history[name]?.count ?? 0 }
 
+    /// A list the account published, kept for `devices/history` (a repeat of the last is not).
+    private func noteList(_ list: [String: Any]?, of name: String) {
+        guard let list, let version = Self.parsedList(list)?.list.version else { return }
+        if let last = lists[name]?.last, Self.parsedList(last)?.list.version == version { return }
+        lists[name, default: []].append(list)
+    }
+
+    /// The account's read position in a conversation, as the server holds it.
+    func accountRead(_ name: String, _ conversation: ID16) -> UInt64 { accountReads[name]?[conversation] ?? 0 }
+
+    /// The 30-day queue expiry for one device (api §6 rule 3): its rows are gone, and the queue
+    /// says how far with `expired_through`.
+    func expireQueue(of device: ID16) {
+        expired[device] = heads[device] ?? 0
+        queues[device] = []
+    }
+
+    /// A point-in-time restore of the database (operations 7.4) as an account sees it: its history
+    /// log goes back to its first `keep` records (the rest were written after the restore point),
+    /// and every session and queue row is gone, so each phone signs in again as a new device.
+    func restore(_ name: String, keepHistory keep: Int) {
+        let kept = Array((history[name] ?? []).prefix(keep))
+        history[name] = kept
+        historyHeads[name] = kept.last?.pos ?? 0
+        for (token, s) in sessions where s.name == name {
+            sessions[token] = nil
+            if let d = s.device {
+                queues[d] = []
+                for c in streams[d]?.values ?? [:].values { c.finish(throwing: URLError(.networkConnectionLost)) }
+                streams[d] = nil
+            }
+        }
+    }
+
     /// Empties an account's log (as if its messages came before the log existed).
     func dropHistory(_ name: String) {
         history[name] = []
@@ -303,6 +343,7 @@ actor FakeServer: MessagesTransport {
         case ("POST", "account") where path == "/v1/account/identity":
             guard let device = (body["device_id"] as? String).flatMap(ID16.init(uuidString:)) else { return error(400, "malformed") }
             me.list = body["list"] as? [String: Any]
+            noteList(me.list, of: session.name)
             me.devices[device] = body["prekeys"] as? [[String: Any]] ?? []
             accounts[session.name] = me
             sessions[auth] = (session.name, device)
@@ -314,6 +355,7 @@ actor FakeServer: MessagesTransport {
             if session.device == device { return (200, ["version": Self.listVersion(me.list)]) }
             let before = Self.listDevices(me.list)
             me.list = body["list"] as? [String: Any]
+            noteList(me.list, of: session.name)
             let removed = before.subtracting(Self.listDevices(me.list))
             if path.hasSuffix("replace") { me.devices = [:] }
             for d in removed { me.devices[d] = nil }
@@ -336,6 +378,7 @@ actor FakeServer: MessagesTransport {
         case ("PUT", "account") where path == "/v1/account/devices":
             let before = Self.listDevices(me.list)
             me.list = body["list"] as? [String: Any]
+            noteList(me.list, of: session.name)
             let removed = before.subtracting(Self.listDevices(me.list))
             for d in removed { me.devices[d] = nil }
             accounts[session.name] = me
@@ -459,6 +502,15 @@ actor FakeServer: MessagesTransport {
                     return ["device_id": device.uuidString, "dormant": out, "signed_out": out, "prekeys": out ? [] : Array(prekeys.prefix(2))]
                 },
             ])
+        case ("GET", "accounts") where parts.count == 5 && parts[3] == "devices" && parts[4] == "history":
+            // A deleted account's lists go with it here: the fake removes its keys at once, as the
+            // server does 90 days after the deletion (review N8).
+            guard let id = ID16(uuidString: parts[2]), let name = byID[id] else { return error(404, "not_found") }
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let after = UInt64(query.first { $0.name == "after" }?.value ?? "0") ?? 0
+            let limit = min(100, Int(query.first { $0.name == "limit" }?.value ?? "100") ?? 100)
+            let page = (lists[name] ?? []).filter { Self.listVersion($0) > after }.prefix(limit)
+            return (200, ["lists": Array(page)])
         case ("GET", "handles") where parts.count == 3:
             guard let a = accounts.values.first(where: { $0.handle == parts[2] }) else { return error(404, "not_found") }
             return (200, ["account_id": a.id.uuidString, "handle": parts[2]])
@@ -466,14 +518,21 @@ actor FakeServer: MessagesTransport {
         case ("POST", "reports"): return (202, ["report_id": (body["report_id"] as? String) ?? "", "status": "received"])
         case ("GET", "unread"):
             // Unscripted, the fake keeps no counts: it says nothing rather than "nothing unread".
-            guard let summary = unreadSummaries[session.name] else { return error(404, "not_found") }
+            // It does keep read positions: once the account has read something, `reads` says where.
+            guard let summary = unreadSummaries[session.name] else {
+                guard let reads = accountReads[session.name], !reads.isEmpty else { return error(404, "not_found") }
+                return (200, [
+                    "badge": 0, "conversations": [] as [Any],
+                    "reads": reads.map { ["id": $0.key.uuidString, "seq": $0.value] as [String: Any] },
+                ])
+            }
             return (200, summary)
         case ("GET", "queue"):
             guard let device = session.device else { return error(403, "device_required") }
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let after = UInt64(query.first { $0.name == "after" }?.value ?? "0") ?? 0
             let rows = (queues[device] ?? []).filter { ($0["q"] as? UInt64 ?? 0) > after }
-            return (200, ["rows": rows, "head": heads[device] ?? 0, "expired_through": 0, "retired_prekeys": []])
+            return (200, ["rows": rows, "head": heads[device] ?? 0, "expired_through": expired[device] ?? 0, "retired_prekeys": []])
         case ("POST", "queue"):
             guard let device = session.device, let through = (body["through"] as? NSNumber)?.uint64Value else { return error(400, "malformed") }
             queues[device] = (queues[device] ?? []).filter { ($0["q"] as? UInt64 ?? 0) > through }
@@ -544,7 +603,12 @@ actor FakeServer: MessagesTransport {
                     "members": conversation.members.map { ["account_id": $0.uuidString, "role": "admin", "state": "accepted"] },
                 ])
             }
-            if method == "POST", tail == "read" { return (200, ["seq": body["seq"] as Any? ?? 0]) }
+            if method == "POST", tail == "read" {
+                if let seq = (body["seq"] as? NSNumber)?.uint64Value {
+                    accountReads[session.name, default: [:]][id] = max(accountReads[session.name]?[id] ?? 0, seq)
+                }
+                return (200, ["seq": body["seq"] as Any? ?? 0])
+            }
             return (204, nil)
         default:
             return error(404, "not_found")

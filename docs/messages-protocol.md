@@ -772,13 +772,15 @@ server (`messages-api.md` §4C; docs/messages-account-data.md §4).
 conversation_id || u64 seq || sender_account || sender_device || client_id)[0:16]`, so every own
 device that accepted the same row makes the same id. A snapshot:
 `HMAC-SHA256(history_id_key, label("plain.historysnap.v1") || conversation_id || author ||
-client_id)[0:16]`.
+client_id)[0:16]`. An unsent place: the same with `label("plain.historyunsent.v1")`, so it
+never takes the snapshot id an unsend forgot.
 
 **Plaintext [app].** `u8 1` (format), `u8 kind`, `id conversation_id`, `u64 seq`, `u64 at`, then
 for kind 1 (envelope) `u32 n || H`, `u32 m || body`, `sig`; for kind 2 (snapshot) `id author`,
 `id client_id`, `u32 n || JSON` (the stored message: kind, times, text, card fields, reply target,
-edit count and last edit `seq`, delivered, read, reactions). Zero padding to the smallest of
-256, 512, …, 16,384, 32,768 that fits.
+edit count and last edit `seq`, delivered, read, reactions); for kind 3 (unsent place, added
+2026-12-06) `id author`, `id client_id` and nothing else: no words. Zero padding to the smallest of
+256, 512, …, 16,384, 32,768 that fits. A reader that does not know a kind skips the record.
 
 **Blob [app, server].** `u8 1 || key_id || nonce(12) || ChaChaPoly(plaintext) || tag`, aad =
 `label("plain.history.v1") || account_id || record_id || key_id || u8 1`. 45 to 32,829 bytes.
@@ -787,7 +789,9 @@ edit count and last edit `seq`, delivered, read, reactions). Zero padding to the
 `card`, `media`, unknown message kinds, `reaction`, `edit`, `unsend`, `receipt`, `profile`,
 `group_meta`, `sync`; not `met`, `typing`, `resend_request`, `resend`), from the queue or released
 from held, the device stores the record for upload. Messages stored before this rule go up once as
-snapshots. An unsend or a deleted conversation (by tap, `sync`, `conversation_state` or the
+snapshots, and so do the last 35 days of messages of a device that signs in again under a new
+device id (every phone does after a server restore: operations 7.4), with the place of each
+unsent one as kind 3. An unsend or a deleted conversation (by tap, `sync`, `conversation_state` or the
 settings record) sends the erased messages' record ids (envelope, snapshot and their edits) to
 `forget`, before any upload; an edit of a message already unsent is never uploaded.
 
@@ -796,15 +800,27 @@ device's cursor to the head, page by page; the cursor is saved after each page. 
 id seen before; open it (version, `key_id`, AEAD); check the id equals the one computed from the
 opened fields, `recipient_account` is this account, the header's conversation is the record's,
 `SHA-256(body)` = `body_hash`, `sender_ts` is the client id's time, and `sig` verifies under
-the sender device's key from any list of the sender's chain (fetched if needed); else skip it. A record
-whose conversation this device does not hold yet waits and is applied when it arrives. An envelope
-whose replay key exists is a duplicate. Otherwise it is applied as an envelope from the queue,
-without the queue cursor, receipts, read position or notification; a message older than the
-device's enrollment is never unread. The replay record is written, so the queue's copy later is a
-duplicate. A receipt or card edit whose message is not here yet waits for it. A snapshot only creates a
-message that is missing, with its reactions; an edit at or
-below its last edit `seq` is not applied again. A placeholder this device could not open is filled
-from another device's record.
+the sender device's key from any list of the sender's chain; else skip it. A sender device no list
+this device holds names (added while this device was away, or in a chain longer than one page) is
+looked up once per pass: the sender's current list (offered to the pin like any list), then every
+earlier list, page by page. Then: a key, check it; the sender's new list or key waits for the
+person's Accept, park the record and try it again when that pin changes (a list arrives, Accept);
+the server refuses (404: the account is gone with its keys) or no list of the chain has the device,
+skip it for good and read on; no answer, stop the pass with the cursor before the record (only an
+unknown outcome waits). A record whose conversation this device does not hold yet waits and is
+applied when it arrives. An envelope whose replay key exists is a duplicate. Otherwise it is
+applied as an envelope from the queue, without the queue cursor, the queue's own `ingest_seq`,
+receipts, read position or notification. Others' messages count as unread past the account's read
+position (`GET /v1/unread` `reads`, read before the pass recounts), the same on every device. The
+replay record is written, so the queue's copy later is a duplicate. A receipt or card edit whose
+message is not here yet waits for it; parked effects go 61 days after they were parked. A snapshot
+only creates a message that is missing, with its reactions, and never counts as unread; on one
+that is here it only raises Delivered and Read; an edit at
+or below its last edit `seq` is not applied again. An unsent place erases the message if it is
+here, else stands as "Message unsent" at its `seq`. A placeholder this device could not open is
+filled from another device's record. A log whose `head` is below the device's cursor was restored:
+the device reads it again from 0 (seen ids are skipped); a device that signs in again under a new
+device id does the same.
 
 **Accepted limits.** The server can withhold records or serve an old prefix, never forge, alter or
 move one (the aad binds each blob to its id). A replaced account key (§6) loses the log, as it

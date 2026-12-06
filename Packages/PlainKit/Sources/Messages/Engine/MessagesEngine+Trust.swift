@@ -11,6 +11,9 @@ extension MessagesEngine {
     /// accepted chain, its devices and the key state that the snapshot and the lists read.
     func saveTrust(_ t: ContactTrust) async {
         let wasChanged = trust[t.accountID]?.state == .changed
+        // History records parked for this sender (a device not learned yet, a key change not
+        // accepted yet) are tried again once its pin moves (review N7).
+        let moved = trust[t.accountID] != t
         trust[t.accountID] = t
         guard let store else { return }
         let now = nowMs
@@ -28,7 +31,7 @@ extension MessagesEngine {
         let removed = t.removed
         let record = t.record()
         let live = Set(head.list.devices.map(\.deviceID))
-        let noted = (try? await store.write { db -> [String] in
+        let saved = try? await store.write { db -> (noted: [String], retry: Bool) in
             let contact = try db.contactID(account, nowMs: now)
             try db.execute(
                 sql: """
@@ -66,14 +69,20 @@ extension MessagesEngine {
                     arguments: [contact, device.uuidString, key.raw, live.contains(device) ? 0 : 2, removedAt, learnedAt]
                 )
             }
-            if isChanged {
-                return try Self.noteKeyChange(contact: contact, devicesOnly: devicesOnly, nowMs: now, in: db)
-            } else if wasChanged, !isChanged {
-                return try Self.settleKeyChange(contact: contact, nowMs: now, in: db)
+            var retry = false
+            if moved {
+                try db.execute(sql: "UPDATE history_wait SET ready = 1 WHERE sender_account = ? AND ready = 0", arguments: [account.uuidString])
+                retry = db.changesCount > 0
             }
-            return []
-        }) ?? []
-        for conversation in noted { emit(.messagesChanged(conversationID: conversation)) }
+            if isChanged {
+                return (try Self.noteKeyChange(contact: contact, devicesOnly: devicesOnly, nowMs: now, in: db), retry)
+            } else if wasChanged, !isChanged {
+                return (try Self.settleKeyChange(contact: contact, nowMs: now, in: db), retry)
+            }
+            return ([], retry)
+        }
+        for conversation in saved?.noted ?? [] { emit(.messagesChanged(conversationID: conversation)) }
+        if saved?.retry == true { Task { await self.readHistory() } }
     }
 
     /// "Ana's identity changed.": one row in each conversation shared with the account, where
@@ -98,7 +107,7 @@ extension MessagesEngine {
         let rows = try Row.fetchAll(
             db,
             sql: """
-                SELECT c.id, c.server_id, c.ingest_seq FROM conversation c
+                SELECT c.id, c.server_id, max(c.ingest_seq, c.last_seq) AS ingest_seq FROM conversation c
                 WHERE c.state = ? AND (c.peer_contact_id = ?
                   OR EXISTS (SELECT 1 FROM member m WHERE m.conversation_id = c.id AND m.contact_id = ? AND m.left_version IS NULL))
                   AND NOT EXISTS (SELECT 1 FROM key_notice k WHERE k.conversation_id = c.id AND k.contact_id = ? AND k.accepted_at IS NULL)
@@ -287,17 +296,21 @@ extension MessagesEngine {
     }
 
     private func listHistory(_ account: ID16, after: UInt64) async -> [SignedDeviceList]? {
-        guard let token else { return nil }
+        try? await fetchListHistory(account, after: after)
+    }
+
+    /// Every list of an account above `after`, page by page (api §4). Throws what the server
+    /// answered, so a caller can tell no answer (wait) from a refusal (final).
+    func fetchListHistory(_ account: ID16, after: UInt64) async throws(APIError) -> [SignedDeviceList] {
         var out = [SignedDeviceList]()
         var cursor = after
         // Pages of 100 (api §4); a chain longer than 50 pages is not a real account's.
         for _ in 0..<50 {
-            guard let page: Wire.ListHistoryResponse = try? await api.call(
-                "GET", "/v1/accounts/\(account.uuidString)/devices/history?after=\(cursor)&limit=100", token: token
-            ) else { return nil }
+            let path = "/v1/accounts/\(account.uuidString)/devices/history?after=\(cursor)&limit=100"
+            let page: Wire.ListHistoryResponse = try await authed { token throws(APIError) in try await self.api.call("GET", path, token: token) }
             let lists = page.lists.compactMap { try? $0.parsed() }
             out += lists
-            guard lists.count == 100, let last = lists.last else { break }
+            guard page.lists.count == 100, let last = lists.last else { break }
             cursor = last.list.version
         }
         return out

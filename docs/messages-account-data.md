@@ -150,12 +150,44 @@ reads `GET /v1/history/records?after=<cursor>` page by page to the head. For eac
    signature verifies under a key from the sender's list chain. Any failure: the
    record is skipped and logged. A blob under another `key_id` (a replaced account key) cannot be
    read by design (§6 rule 5): that history is gone, as for the profile.
+2a. **A sender device this phone has not learned** (review round 2, N7, N8): it was added while
+   this phone was offline past the queue's 30 days, the sender changed key, or the sender's chain
+   is longer than one page. Once per pass per sender, the phone fetches the sender's current list
+   (offered to the pin like any list) and then every earlier list, page by page. Three outcomes:
+   - a key: check the signature as above;
+   - the sender's new list or key waits for Accept: the record is **parked** in `history_wait`
+     (seen, so the log is not read for it again) and tried again as soon as that sender's pin
+     changes: a list arrives, or the person taps Accept (`saveTrust` marks it ready);
+   - final: the server refuses (404: an account deleted more than 90 days ago, whose keys the
+     server removed), or no list of the chain has the device. The record is skipped and the
+     loop reads on. Only no answer (no network, a 5xx, a 429) stops the pass with the cursor
+     before the record. One unreadable sender can never hold back the rest of the log.
 3. The conversation must be known (its commit chain bootstrapped from the queue). If it is not yet,
    the record waits in `history_inbox` and is applied when the conversation appears.
 4. Apply it with the same code as a queue envelope, in history mode: no queue cursor, no receipts,
-   no read position, no notification, no badge for messages older than this device's enrollment.
-   The replay record is written, so the same envelope from the queue later is a duplicate.
+   no read position, no notification. It leaves the conversation's `ingest_seq` alone (that is the
+   queue's own place, which a membership chain read back from the store trusts); `last_seq` follows
+   the message. The replay record is written, so the same envelope from the queue later is a
+   duplicate.
 5. Save the cursor with the page's last position after the page commits. A quit resumes from there.
+6. **Unread** (decided 2026-12-06): a restored message from someone else counts as unread when its
+   `seq` is past the account's read position for the conversation (`GET /v1/unread` `reads`), the
+   same rule every device of the account follows. At the end of a pass that applied anything, the
+   phone reads the positions, then recounts the touched conversations, so the badge never shows
+   old history first. A chat read on the old phone is read on the new one; one never opened keeps
+   the count it has everywhere else. A snapshot never counts (history from before the log).
+
+**A restored server** (operations 7.4) puts the log back to an earlier point: its `head` drops
+below the cursors, and the records after the restore point are gone. A device whose cursor is past
+the `head` reads the log again from 0; every phone signs in again after a restore, and a device
+that comes back under a new device id also reads from 0 and sends the last 35 days of its
+messages up again as snapshots, with the place of each unsent one as an **unsent place** record
+(kind 3, its own id: the unsend forgot the snapshot id). Ids already applied are skipped, so this
+costs one read of the log, once.
+
+**Housekeeping.** An effect parked for a message that never comes (a receipt from the log whose
+message was unsent, say) goes 61 days after it was parked (storage S13.3). Uploads wait 3 seconds
+(`FixedChoices.messagesHistoryUploadDelay`), so a burst of stream rows goes up as one request.
 
 Backfill is this loop on a device whose cursor is 0. A phone already set up runs the same loop and
 finds only the records its own queue missed: the seam between "before I enrolled" and "after"
@@ -188,7 +220,7 @@ does not exist, because both come through the same idempotent apply.
 | Delete conversation | `max(through_seq)`; newer messages bring the chat back |
 | Read position | Server maximum per account (unchanged) |
 | Settings | Per operation; last writer wins per key, `cleared` by maximum |
-| A snapshot and an envelope | The envelope wins; a snapshot only creates what is missing |
+| A snapshot and an envelope | The envelope wins; a snapshot only creates what is missing, and raises Delivered and Read on what is there |
 
 ### 4.7 What the server learns
 
@@ -210,6 +242,12 @@ never sees content, names, titles or which conversation a record belongs to.
   of order; the current text and the count are the same.
 - "Delete" on one message stays a delete on this phone only, as today; a new phone gets the
   message back from the log.
+- Messages of an account deleted more than 90 days ago (its keys removed from the server) cannot be
+  checked on a phone that never held them: the log skips them. Snapshots of them sent up after a
+  restore still fill them in.
+- A server restore loses the log's records after the restore point; the 35-day snapshots bring
+  back the messages, their reactions, edit counts and receipts, and unsent places, but not the
+  earlier texts behind "Edited".
 
 ## 5. Sizes, retention and cost
 
@@ -221,8 +259,9 @@ The Railway account has a hard $20 a month cap and today costs about $8 (review 
 | Upload | 100 records or 4 MiB per request; 1,200 requests an hour per account |
 | Forget | 200 ids per request, counted with uploads |
 | Read | 500 records a page; 600 pages an hour per account |
-| Per account | 64 MiB of blobs (about 100,000 messages at the usual 512-byte bucket). Above it, the oldest records go first; the read answer says where the log now starts (`floor`) |
-| Whole server | 8 GiB of blobs. Above it, uploads answer 507 `history_full`, sends are not affected; the server logs it |
+| Per record on disk | its blob plus 256 bytes for its row (tuple and two index entries); the caps count both |
+| Per account | 64 MiB (about 87,000 messages at the usual 512-byte bucket). Above it, the oldest records go first; the read answer says where the log now starts (`floor`) |
+| Whole server | 8 GiB, a running total kept by a trigger in 16 shards, no global lock. Only what a write adds counts (duplicates are free). Above it, uploads answer 507 `history_full`, sends are not affected; the server logs it |
 | Settings record | 45 to 65,536 bytes; `GET` 240 and `PUT` 120 an hour per account |
 | Deletion | Both go with the account (auth §8 step 3), in the deleting transaction |
 
@@ -257,6 +296,10 @@ to expire; until then no bucket storage is added. This is the deferred part of t
   session, a deleted account; the settings record by revision and its stream event.
 - Engine tests (fake server): settings restore on a new phone (Read Receipts Off until restored,
   pins, marks, deletions, verified marks); profile and group name resends.
+- **Convergence under the hard cases (round 2):** a phone offline past the queue's 30 days while
+  the friend changes key and the account adds a phone, a friend whose account and keys are gone,
+  a server restore, and a phone added after it all: every phone ends identical, unread count
+  included (`convergesThroughOutagesKeyChangesDeletionAndRestore`, run 20 times).
 - **Convergence (owner):** three devices of one account and a friend. Interleaved sends from all
   four, edits, reactions, an unsend, a deleted chat; one device offline and back; a device enrolled
   midway; a reinstall midway. At the end every device of the account shows the same transcript:

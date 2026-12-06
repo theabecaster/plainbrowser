@@ -29,6 +29,7 @@ Plain does not tolerate objectionable content or abusive users. In Messages and 
 8. **Pretending to be someone else.** No handles or profiles meant to fool people.
 9. **Getting around Plain's limits or a ban.** No new accounts to avoid a ban, no tools that send in bulk.
 10. **Others' work.** In Site Comments, no copying long passages of articles or other people's work.
+11. **Explicit content in public.** In Site Comments, no sexual content, nudity or graphic violence.
 
 ## If you see it
 

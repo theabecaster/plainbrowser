@@ -10072,3 +10072,9 @@ item, its status and its source). What changed in code:
 - **Export compliance.** `ITSAppUsesNonExemptEncryption` stays `NO`: Messages and iCloud sync
   encrypt only with Apple's operating system (CryptoKit, Security), which Apple's table lists as
   "No documentation required in App Store Connect". A crypto library of our own would change it.
+- **Review round (Codex, 1 round).** Accepted: Photos or Videos and Product Interaction are
+  declared (a report carries a card's picture; likes, read positions and limit counters are
+  kept), Contacts is a plain Yes, the policy says reported messages are readable on the server,
+  the permissions line names the code scanner and dictation, the terms bar explicit content in
+  public comments (rule 11), and dormant People Nearby is a blocker under 2.5.19, not a watch
+  item. Left: the terms line's links are found by their English names (Plain ships English only).

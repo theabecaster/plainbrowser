@@ -34,6 +34,7 @@ All read 2026-12-06.
 | B3 | Privacy manifests | **Fixed** | No target had a `PrivacyInfo.xcprivacy`; App Store Connect refuses such uploads (since 2024-05-01). The app and the three extensions now have one; see "Privacy manifests" |
 | B4 | CoreBluetooth in the binary without a usage string | **Blocker (nearby-mpc lane)** | People Nearby's `BluetoothNearbyTransport` still links CoreBluetooth into the Release app, and `NSBluetoothAlwaysUsageDescription` must stay out (prohibited for browsers). Upload validation rejects a binary that references a protected API without its purpose string (ITMS-90683). The MultipeerConnectivity move must remove every CoreBluetooth reference from the Release binary before upload; see the symbol proof |
 | B5 | Site Comments' word filter is empty | **Blocker, Owner** | 1.2 asks for "a method for filtering objectionable material from being posted". `server/internal/comments/blocked-words.txt` has no entries, so the word filter refuses nothing (the link filter and limits work). Seed it with long, specific slurs and threats before review, as its header says |
+| B7 | People Nearby ships dormant (2.5.19) | **Blocker (nearby-mpc lane)** | "Don't include any hidden, dormant, or undocumented features." People Nearby's code is in the Release binary with its row hidden. Ship it working and visible, or compile it out of Release, before submission |
 | B6 | A reviewer can sign in | **Owner** | Messages and Site Comments need an account. Put a demo account (an email that receives codes, or steps for Sign in with Apple) in App Review notes; sign-up must be open and under `max_accounts` while in review, and the away switch off |
 
 ## Info.plist and entitlements, every target
@@ -59,7 +60,8 @@ All read 2026-12-06.
 Each executable needs its own: the app's code (all of PlainKit, linked statically) and each
 extension's. `PrivacyManifestTests` (SystemIntegrationTests) scans the sources each target links
 and fails when a required-reason call has no reason; it failed when the app's boot-time reason
-was taken out.
+was taken out. It is a source heuristic: it does not check that a reason code fits the use, so
+review new reasons by hand against Apple's list.
 
 | Target | Required-reason APIs and reasons |
 |---|---|
@@ -99,12 +101,14 @@ analytics, product personalization, other purposes: **none**. Every collected ty
 | Identifiers: Device ID | **Yes** | Each device's push token and public keys, to deliver messages |
 | User Content: Emails or Text Messages | **Yes** | Only messages a user picks for a report (kept 90 days). Messages themselves are end-to-end encrypted: Plain cannot read them, so they are not "collected" under Apple's definition |
 | User Content: Other User Content | **Yes** | Site Comments (public), likes, a report's note |
-| Contacts | **Yes** (conservative) | The server holds who is in which conversation, and blocks: a social graph inside Plain. Plain never reads the address book. Answering Yes costs nothing and removes any doubt |
-| User Content: Photos or Videos, Audio Data | No | Phase 1 sends none; card images are end-to-end encrypted |
+| Contacts | **Yes** | The server holds who is in which conversation, and blocks: a social graph inside Plain, which Apple counts as Contacts. Plain never reads the address book |
+| User Content: Photos or Videos | **Yes** | Only a link card's picture inside a reported message (a report sends the message as received). Otherwise card images are end-to-end encrypted |
+| User Content: Audio Data | No | |
 | Browsing History | No | Plain never tells its server which pages you visit. Reading a site's comments sends only its host, with no account. A comment's host is part of the comment the user chose to post (Other User Content) |
 | Search History | No | Searches go from the phone straight to the user's chosen engine |
 | Location, Health, Financial, Sensitive Info, Purchases | No | |
-| Usage Data, Diagnostics | No | No analytics, no crash reporting of Plain's own; the server logs route names, never addresses |
+| Usage Data: Product Interaction | **Yes** | Likes on comments, each chat's last read message (for notification counts) and the posting limits' counters, all for App Functionality |
+| Usage Data: Advertising Data, Other Usage Data; Diagnostics | No | No analytics, no crash reporting of Plain's own; the server logs route names, never addresses |
 
 The app's `PrivacyInfo.xcprivacy` lists the same collected types.
 
@@ -112,12 +116,12 @@ The app's `PrivacyInfo.xcprivacy` lists the same collected types.
 
 | Requirement | Messages | Site Comments | Status |
 |---|---|---|---|
-| Filter objectionable material | E2EE, so no content filter; requests carry one message until accepted, and rate limits (moderation §4) | Word filter (**empty**, B5), link filter (URL shorteners), duplicates, rate limits, per-host switches | **Owner** (B5) |
+| Filter objectionable material | E2EE, so no content filter is possible; what stands in: a stranger's request carries one text message until accepted, 3 declined requests stop that person for good, rate limits (moderation §4), Block | Word filter (**empty**, B5), link filter (URL shorteners), duplicates, rate limits, per-host switches | **Owner** (B5). **Watch** for Messages: Apple has approved end-to-end encrypted messengers without content scanning, but no guideline exempts them; App Review notes must explain the request gate |
 | Report offensive content | Long press, Report…; chat menu; requests | Comment menu, Report | **Done** |
 | Timely response | Owner reads every report within 24 hours (moderation §10), with a push per report | Same | **Owner**: keep the 24-hour promise during review and after |
 | Block abusive users | Chat menu, Block; requests | Comment menu, Block @handle (their comments leave the view) | **Done** |
 | Published contact | `/support` (also the App Store support URL), About > Support, the ban notice | Same | **Done** |
-| Terms that do not tolerate objectionable content, agreed before posting | `/terms`, agreed at sign-in | Same (posting needs an account) | **Fixed** (B2) |
+| Terms that do not tolerate objectionable content, agreed before posting | `/terms`, agreed at sign-in | Same (posting needs an account); rule 11 bars sexual content, nudity and graphic violence in public comments | **Fixed** (B2) |
 | No anonymous or random chat | Signed-in handles, no directory or matching | Signed-in handles | **Done** |
 
 ## Accounts
@@ -138,7 +142,7 @@ The app's `PrivacyInfo.xcprivacy` lists the same collected types.
 | 2.5.1 public APIs only | **Done** | The private selectors in the tree (`_killWebContentProcess`, `_webProcessIdentifier`, `_setDragInteractionPolicy:`, `IdleProbe`, `TestKeyboard`) are all inside `#if DEBUG`; the Release binary's strings carry none of them (symbol proof) |
 | 2.5.6 WebKit | **Done** | `WKWebView` only |
 | 2.5.16 extensions related to the app | **Done** | Widgets (search, favorites), notifications (Messages), share (send to a chat) |
-| 2.5.19 no hidden or dormant features | **Watch** | People Nearby ships dormant (hidden until the transport change). The nearby-mpc lane should ship it live or leave its UI out of Release. Launch-argument test hooks cannot be reached from an App Store install |
+| 2.5.19 no hidden or dormant features | **Blocker** (B7) | People Nearby ships dormant. Launch-argument test hooks cannot be reached from an App Store install |
 | 3.1 payments | **Done** | No StoreKit, purchases or tips |
 | 4.2 minimum functionality, 4.3 spam | **Done** | A full browser with its own engine features, sync and Messages |
 | 4.5.4 push | **Done** | Notifications are asked for after sign-up, never required, never marketing; pushes carry only ciphertext |
@@ -157,7 +161,7 @@ The app's `PrivacyInfo.xcprivacy` lists the same collected types.
 | Messaging and Chat | **Yes** | Messages |
 | Social Media | **Yes** (conservative) | Public comment threads with likes. No effect on the rating, already 16+ |
 | Advertising, Parental Controls, Age Assurance | No | |
-| Content descriptors (violence, sexual content, profanity, gambling and so on) | None | Plain makes no such content; what sites show is covered by Unrestricted Web Access |
+| Content descriptors (violence, sexual content, profanity, gambling and so on) | None | Plain makes no such content; what sites show is covered by Unrestricted Web Access, and what users write by User-Generated Content (the terms bar explicit content in public comments) |
 
 **Texas (SB 2420, in force for new Texas Apple Accounts since 2026-06-04):** Apple says developers
 "may need to" adopt the Declared Age Range API and PermissionKit's Significant Change API, and must
@@ -181,7 +185,7 @@ algorithms. Plain is a mass-market product; Apple's table asks for no documents 
 7. Developer portal: Sign in with Apple server notification URL on the production App ID.
 8. Confirm data processing agreements with Railway, Cloudflare and Resend.
 9. The lawyer's read of `docs/terms.md`, the GPL question and Texas SB 2420.
-10. Before upload: the nearby-mpc lane leaves no CoreBluetooth reference in the Release binary (B4).
+10. Before upload: the nearby-mpc lane leaves no CoreBluetooth reference in the Release binary (B4) and no dormant Nearby code (B7).
 
 ## Proofs
 

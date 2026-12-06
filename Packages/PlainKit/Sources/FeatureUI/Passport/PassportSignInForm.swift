@@ -57,6 +57,13 @@ private enum PassportFormAnchor: Hashable {
     /// Each field's top in the form: where the whole form doesn't fit, the part from the open
     /// field to the form's end may (the intro's code, with Not Now under it).
     var tops: [PassportFormField: CGFloat] = [:]
+    /// Each anchor's bottom in the form (the open field's line and controls).
+    var bottoms: [PassportFormAnchor: CGFloat] = [:]
+    /// From `field`'s top to `anchor`'s bottom fits under a margin: the field can sit at the top.
+    func controlsFit(from field: PassportFormField, to anchor: PassportFormAnchor) -> Bool {
+        guard room > 0, let top = tops[field], let bottom = bottoms[anchor] else { return false }
+        return bottom - top + Spacing.m <= room
+    }
     /// The part from `field` to the form's end fits over the keyboard, with a margin over it.
     func tailFits(from field: PassportFormField) -> Bool {
         guard room > 0, height > 0, let top = tops[field] else { return false }
@@ -81,6 +88,11 @@ private struct FieldTop: Hashable {
 private let passportFormSpace = "passportForm"
 
 private extension View {
+    /// Records this anchor's bottom in the form (`PassportFormFit.bottoms`).
+    func formBottom(of anchor: PassportFormAnchor, in fit: PassportFormFit) -> some View {
+        onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(passportFormSpace)).maxY } action: { fit.bottoms[anchor] = $0 }
+    }
+
     /// Records this field's top in the form (`PassportFormFit.tops`).
     func formTop(of field: PassportFormField, in fit: PassportFormFit) -> some View {
         onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(passportFormSpace)).minY } action: { fit.tops[field] = $0 }
@@ -272,7 +284,7 @@ struct PassportSignInForm: View {
                 // A failure with no words of its own (another account, asked about above) is no problem line.
                 PassportLine(text: line, isProblem: flow.failure?.line != nil)
                     .accessibilityIdentifier(lineID)
-                    .id(PassportFormAnchor.email)
+                    .id(PassportFormAnchor.email).formBottom(of: .email, in: fit)
                 if flow.failure == .noAccount {
                     // "Sign in again" with a method no account uses: the way to a new account,
                     // after one confirmation (review M10).
@@ -300,7 +312,7 @@ struct PassportSignInForm: View {
                 }
                 if phase == .code {
                     // The anchor's room under it keeps the last control clear of the keyboard.
-                    CodeHelp(flow: flow).padding(.bottom, Spacing.s).id(PassportFormAnchor.code).transition(arrival)
+                    CodeHelp(flow: flow).padding(.bottom, Spacing.s).id(PassportFormAnchor.code).formBottom(of: .code, in: fit).transition(arrival)
                 }
             }
             developmentButtons
@@ -544,14 +556,14 @@ struct PassportSignInForm: View {
             .font(.system(.title3, design: .serif).weight(.semibold))
             .passportField(ring: handleRing)
             .formTop(of: .handle, in: fit)
-            .id(PassportFormAnchor.handle)
+            .id(PassportFormAnchor.handle).formBottom(of: .handle, in: fit)
             PassportLine(
                 text: flow.handleStatus.line ?? flow.failure?.line
                     ?? (flow.handleText.isEmpty ? "Choose a username so friends can find you." : "People you message see your name and username."),
                 isProblem: flow.handleStatus.isUnavailable || flow.failure != nil
             )
             .accessibilityIdentifier("passportHandleLine")
-            .id(PassportFormAnchor.handleLine)
+            .id(PassportFormAnchor.handleLine).formBottom(of: .handleLine, in: fit)
             if case .failed = flow.handleStatus {
                 Button("Try Again") { flow.retryHandleCheck() }
                     .font(.subheadline.weight(.semibold))
@@ -587,10 +599,10 @@ struct PassportSignInForm: View {
                 .accessibilityIdentifier("passportNameField")
                 .passportField(ring: .rest)
                 .formTop(of: .name, in: fit)
-                .id(PassportFormAnchor.handle)
+                .id(PassportFormAnchor.handle).formBottom(of: .handle, in: fit)
             PassportLine(text: flow.failure?.line ?? "People you message see your name.", isProblem: flow.failure != nil)
                 .accessibilityIdentifier("passportNameLine")
-                .id(PassportFormAnchor.nameLine)
+                .id(PassportFormAnchor.nameLine).formBottom(of: .nameLine, in: fit)
             Button { Task { await flow.saveName() } } label: {
                 PassportButtonLabel(title: "Continue", isBusy: flow.busy == .name)
             }
@@ -659,10 +671,11 @@ struct PassportSignInForm: View {
             // The whole form, or where it doesn't fit, the open field and all under it (the
             // intro's Not Now whole, never cut by the keyboard's edge), else the field, its line
             // and the controls under it.
-            if !fit.fits, fit.tailFits(from: field) {
-                // The field at the top of the room, everything under it whole, and what is over it
-                // wholly out of view.
-                slack = fit.slack(under: field)
+            if !fit.fits, fit.tailFits(from: field) || fit.controlsFit(from: field, to: own) {
+                // The field at the top of the room, everything under it whole (or at least its
+                // line and controls), and what is over it wholly out of view: never half under the
+                // header or the dawn window.
+                slack = fit.tailFits(from: field) ? fit.slack(under: field) : 0
                 try? await Task.sleep(for: .milliseconds(30))
                 guard !Task.isCancelled else { return }
                 withAnimation(reveal) { scroll.scrollTo(FieldTop(field: field), anchor: .top) }

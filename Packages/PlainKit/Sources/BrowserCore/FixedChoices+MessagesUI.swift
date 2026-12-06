@@ -53,6 +53,11 @@ extension FixedChoices {
     /// (`MessagesThread.pageSize` each, about 600 messages) looking for it before it says the
     /// original is not available: weeks of a busy chat, without reading a whole history.
     public static let messagesQuoteSearchPages = 10
+    /// Review under "Not delivered to Leo" reads back this many pages (about 6,000 messages) for
+    /// the key change row that holds the message (review N6). Unlike a quote, the row must be
+    /// found, or Accept is nowhere on screen. Further back than this (months of a busy chat
+    /// without an Accept), one line says to scroll up for it.
+    public static let messagesKeyChangeSearchPages = 100
     /// Older messages are asked for when the top of the history is this close.
     public static let messagesLoadEarlierDistance = 800.0
     /// Decoded card pictures kept in memory, in bytes: about a screen and a half of cards at 3x.

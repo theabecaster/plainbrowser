@@ -155,7 +155,8 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     var text: String {
         get { textView.text ?? "" }
         set {
-            textView.text = newValue
+            // A read-only field takes no text: a saved draft can't hide the reason (review N11).
+            textView.text = isReadOnly ? "" : newValue
             textChanged(byHand: false)
         }
     }
@@ -163,7 +164,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// Characters left of what one message holds (the protocol counts Unicode scalars).
     private var remaining: Int { MessagesTextLimit.scalars - trimmed.unicodeScalars.count }
-    private var canSend: Bool { (!trimmed.isEmpty || (card != nil && !isEditingMessage)) && remaining >= 0 }
+    /// Nothing can be sent here (review N11): a draft or a card that arrives later never turns Send on.
+    private(set) var isReadOnly = false
+    private var canSend: Bool { !isReadOnly && (!trimmed.isEmpty || (card != nil && !isEditingMessage)) && remaining >= 0 }
 
     func textViewDidChange(_ textView: UITextView) {
         textChanged(byHand: true)
@@ -261,12 +264,14 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     func setReadOnly(_ readOnly: Bool, reason: ChatReadOnlyReason? = nil) {
         let line = readOnly ? MessagesWording.readOnly(reason) : waitingLine ?? MessagesWording.messagePlaceholder
         guard textView.isEditable == readOnly || placeholder.text != line else { return }
+        isReadOnly = readOnly
         textView.isEditable = !readOnly
         textView.isSelectable = !readOnly
         if readOnly { textView.resignFirstResponder() }
         placeholder.text = line
         textView.accessibilityLabel = placeholder.text
-        if readOnly, !text.isEmpty { text = "" }
+        // A draft and a link's card go with the field: the reason shows, and Send stays off.
+        if readOnly { reset() }
         // The reason is read, not typed over: it keeps the secondary text's contrast, and the
         // field says "nothing to type here" by its empty, unfocusable state.
         placeholder.textColor = readOnly || waitingLine != nil ? Palette.inkSecondary : Palette.placeholderInk
@@ -279,7 +284,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     }
 
     private func send() {
-        guard canSend else { return }
+        guard canSend, !isReadOnly else { return }
         onSend(trimmed, isEditingMessage ? nil : card)
     }
 

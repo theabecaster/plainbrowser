@@ -7714,7 +7714,8 @@ Phase 1 of the Plain Passport (`docs/research/messages.md` §7, `docs/messages-a
 - **Hosts** follow `PlainLinkScheme` (`plainbrowser.dev` is the dev service's web host and
   scheme; everything else is prod), so Passport adds no Info.plist host key.
 - **No radio methods.** QR and link only, as the research decided (no Bluetooth, local network
-  or Nearby Interaction). The lead confirmed.
+  or Nearby Interaction). The lead confirmed. **Reversed by the owner 2026-12-06:** People
+  Nearby adds Bluetooth LE (section "People Nearby", below).
 - **Links.** `https://<web host>/@handle#k=…`, `/join#code` and the own-scheme forms are taken
   where links arrive (`PassportLinkCenter`): an open command from another app, the pages' Open
   in Plain button, and a cold launch (the link waits for the browser). The AASA has no
@@ -9568,6 +9569,71 @@ user." Research: `docs/research/messages-key-change.md`.
   "Change in Settings" line under the Off row (the brief fixes the row as "Off", and its sheet
   says Open Settings).
 
+## Messages: a new phone, New Message and the chat's edges (2026-12-06, r2-new-phone-ui lane)
+
+Round 2's package 4 (docs/research/messages-review-2026-12-06.md §7) and the owner's New Message
+routing.
+
+- **A new phone says where setup stands everywhere (N4).** One set of words
+  (`MessagesWording.setupTitle`/`setupDetail`, by `ChatSetup`) on the Passport's setup rows, the
+  intro's Messages step and the Messages list: what is happening and what to do, never an empty
+  silence. Publishing counts as setup too: Scan, Share My Link and Add a Friend wait for all of it,
+  not only for the choice. The intro shows the status over Continue, with Check Again (or Try
+  Again) for a choice; Set Up on This iPhone stays on the Passport, behind its confirmation and
+  fresh sign-in. The list shows a setup line over what was restored, or the setup in the empty
+  list's place, with Open Passport for a choice. Add a Friend asked for from Messages while setting
+  up opens the Passport on its setup rows (`PassportCoordinator.open`).
+- **New Message opens at once (owner, 2026-12-06).** A tap on a person opens the conversation with
+  them, as in iMessage; there is no Start step. A group is its own step: New Group (the first row,
+  with two or more friends) turns the rows into checkmarks under the optional name, titled New
+  Group with Back and Create; Create needs two people. The routing is one pure type
+  (`PeoplePicking`), tested without a screen. The sheet stays up while the conversation is made:
+  a failure keeps the picks and the name (review §4), and its line shows on the sheet.
+- **A failure line shows on top (review §4).** `MessagesViewController.say` puts the line on the
+  sheet that is up (Info, New Message), not behind it. Back in the group name field is a new try,
+  so a rename that failed can be sent again with the same name.
+- **The way to a held key change (N6).** "Not delivered to Leo" carries Review (and a VoiceOver
+  action). It goes to the key change row with Accept, reading earlier pages until the row is in,
+  at most `FixedChoices.messagesKeyChangeSearchPages` (100 pages, about 6,000 messages); further
+  back, one line says to scroll up. Chosen over pinning the row: the row's content belongs to the
+  r2-trust-policy lane, and the footer is where a person sees that something waits.
+- **A read-only chat keeps no draft (N11).** The composer drops its text and card when it turns
+  read-only and refuses text and Send while it is; the conversation clears the saved draft, and the
+  list never says "Draft" on a read-only row (the adapter clears it once).
+- **A long note never cuts the link (M7).** `MessagesNote` joins a note and what it goes with,
+  keeping the link (or a shared text) whole and cutting the note at a character's end. Send in
+  Plain and the share extension cut the note as it is typed or pasted and say "Your note was
+  shortened to fit."
+- **Pinned tiles carry the row's marks (review §4):** Not sent, else a key change waiting for
+  Accept, on the avatar's lower corner over the paper's color.
+- **"Can't verify this group. Start a new one."** The next step (protocol §10 rule 9: nothing
+  brings such a group back; a new group does).
+- **Update Plain (review §4)** under "Update Plain to use Messages." opens TestFlight
+  (`itms-beta://`), where every build comes from until the App Store release changes
+  `FixedChoices.passportUpdateURL`; without TestFlight, its App Store page.
+- **The Name screen (M26 leftover):** "Name" while `profilePhotoToFriends` is off.
+- **Site Comments on a phone setting up (review §4):** `SiteCommentsAccount.settingUp`, one line
+  in the composer's place ("Messages is still setting up on this iPhone. You can comment once it's
+  ready."), no Reply, Like or Report until then. A failed next page says so at the foot with Try
+  Again; the counter past the limit is spoken as "n characters over the limit".
+- **Send in Plain to 5 or more chats (review §4):** the confirmation holds each chat's thread while
+  it watches (`MessagesServiceModel.holdThreads`); the adapter kept 4, so every read of a fifth
+  made a thread that had not loaded yet, and the line always ended on "Waiting to send".
+- **Codex code round, taken:** Review goes to the named person's row (another person's waiting
+  row only as a fallback); a New Message sheet closed while its conversation is made moves
+  nothing; held threads go back to the few kept, never the one on screen.
+- **Codex design round, taken:** the missing key in plain words ("Your messages haven't come
+  from your other device", with what to check); no Not Now beside Continue while a signed-in
+  phone sets up; New Group's line stays in place ("Pick 2 or more people.", then "3 people").
+  **Not taken:** Set Up on This iPhone on the intro (it signs the other device out and needs a
+  confirmation and a fresh sign-in, which the Passport has; the list's line leads there); a route
+  from the wait (the wait is bounded and ends in the choice); a caption under the pinned mark (the
+  row's own mark, and the tile opens the chat with the row); the key change card's words (the
+  r2-trust-policy lane's); "Search People" for "To" (the convention of every messages app);
+  placeholder contrast (the shared sheet search row, not this lane's).
+- **The member list follows swaps (review §4):** it is read again whenever the group's row changes
+  (size, admin, title, activity) or a new join or leave line shows in the history on screen, and a
+  change during a read reads once more after it.
 ## Messages: abuse limits and privacy text (2026-12-06, r2-abuse-privacy lane, review round 2 package 8)
 
 - **Email sends reserve atomically (N18).** Each allowance of a send (the source's hour and day,
@@ -9716,6 +9782,49 @@ minors). B1 closes when the lead promotes `server-prod` (`docs/messages-prod-dep
   or roll back to a build older than the schema. The dry run is `TestUpgradeFromProduction`:
   migrations 1-15 (production's state, same files, checksums enforced), then the rest, the old
   build refused, its Delete Account checked. `prodVersion` moves with each promotion.
+
+## People Nearby: add people around you over Bluetooth (2026-12-06, nearby-add lane)
+
+The owner asked for Bluetooth adding at close range, seamless and on the Passport, never pushy.
+This reverses "No radio methods" (2026-12-02, Passport). Research and design:
+`docs/research/nearby.md`; wire §8A.
+
+- **CoreBluetooth, not MultipeerConnectivity or Nearby Interaction.** LE advertising and scanning
+  answer "who is here" on every supported device with one prompt and speak to Android later;
+  Multipeer adds a Local Network prompt and plaintext discovery info; Nearby Interaction needs a
+  token exchanged first and UWB on both ends.
+- **One quiet row, "People Nearby", that opens in place** under Share My Link and Add a Friend.
+  No banner, badge or prompt: it waits to be tapped. iOS is asked for Bluetooth only after the
+  row's one-line explanation and Continue; a no shows one line and Open Settings.
+- **Runs only while open, on screen and in front.** No background mode. The drop-down, the
+  Passport's home being visible (a pushed screen stops it) and Plain being active must all hold;
+  closing ends the token at the server. Scan continuous 20 s, then 4 s on and 4 s off; advertising
+  stays on. Values in `FixedChoices+Nearby.swift`.
+- **A random token on the radio, a sealed card at the server.** The phone publishes the token's
+  hash and a card sealed under a key only the token gives (name, handle, key fingerprint), then
+  advertises the token as the local name. The server resolves a hash only for a caller that is on
+  the view itself, never across a block, 600 ids and 60 publishes an hour, and only for 10
+  minutes; the token rotates every 4. Chosen over GATT-only cards (anyone with a BLE tool reads
+  every card; no sign-in, block or limit can apply) and over server-only tokens (the server would
+  hold the name). The server sees who resolved whom and stores none of it. An id stays reserved
+  for an hour after it ends, so nobody who heard a token can publish it as theirs.
+- **Add is the existing flow:** the same check as a typed handle, with the fingerprint from the
+  person's own card, so a key the server swapped shows as a mismatch on the found card. A new
+  person or a friend opens the conversation; any other state opens the found card, which says
+  why. Never "verified": a radio can be relayed, a QR on a screen in front of you can't.
+  Not built: a `met` notice to the other phone (the scan's "@ana scanned your code" row); the
+  first message makes the request as it does for a typed handle.
+- **Breaker's ideas, not its code** (the owner's own app; its licence is the owner's). No code was
+  copied, so no licence entry is needed: one serial queue for CoreBluetooth, no system power
+  alert, an advertisement that names nobody, a GATT read when the name did not arrive, a scan
+  duty cycle, an RSSI floor, no background mode.
+- **A new `Nearby` module** (engine layer, no UIKit): the transport protocol and its Bluetooth
+  implementation, the server directory over Messages' session, and the session's rules, tested on
+  macOS against a scripted radio and server. FeatureUI's `PassportNearby` and `NearbySection` are
+  the Passport's part. The crypto (`NearbyCard`) is in MessagesCore.
+- **Migration 0021** adds `nearby_presence` without foreign keys (as `group_declines`): Delete
+  Account ends and anonymizes the account's rows, and `expire_nearby` sweeps every 10 minutes.
+
 ## Messages history: complete, whatever happens to a phone or the server (2026-12-06, r2-history lane)
 
 Review round 2, package 3 (`docs/research/messages-review-2026-12-06.md` N7, N8 and the history

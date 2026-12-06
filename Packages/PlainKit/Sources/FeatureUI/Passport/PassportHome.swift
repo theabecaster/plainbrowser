@@ -304,6 +304,13 @@ public final class PassportHomeModel {
         return step == .publishing ? nil : step
     }
 
+    /// Where setting up this iPhone stands, publishing included; nil once ready (review N4: Add
+    /// a Friend, Scan and Share wait on the whole setup, not only on its choices).
+    public var setup: ChatSetup? {
+        guard case .settingUp = service.account else { return nil }
+        return ChatSetup(service.setupStep)
+    }
+
     /// Keep Waiting: another bounded wait for the key from iCloud Keychain.
     public func keepWaiting() {
         Signposts.signposter.emitEvent(Signposts.passportSetUp, "keepWaiting")

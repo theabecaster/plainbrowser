@@ -766,7 +766,12 @@ extension BrowserViewController {
     /// for a message still on this phone.
     func confirmSends(_ sent: [ChatSend]) {
         guard let model = messagesModel, let first = sent.first else { return }
+        // Each chat's thread stays loaded while its message is watched.
+        let watched = sent.map(\.conversation)
+        let service = model as? MessagesServiceModel
+        service?.holdThreads(watched)
         Task { [weak self] in
+            defer { service?.releaseThreads(watched) }
             let deadline = ContinuousClock.now + FixedChoices.messagesSendConfirmWait
             @MainActor func deliveries() -> [ChatDelivery?] {
                 sent.map { s in model.messages(in: s.conversation).first { $0.id == s.message }?.delivery }

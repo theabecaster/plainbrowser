@@ -134,6 +134,11 @@ let package = Package(
         // Foundation, CryptoKit and BrowserCore (TestIsolation): no UIKit, no WebKit, no Storage. Networking and storage
         // plug in later through protocols.
         .target(name: "MessagesCore", dependencies: ["BrowserCore"]),
+        // People Nearby (docs/research/nearby.md): the Passport's drop-down of people around you
+        // with it open too. CoreBluetooth behind a transport protocol (tests and captures script
+        // it), the server's token directory over Messages' session, and the session's rules.
+        // Engine layer: no UIKit.
+        .target(name: "Nearby", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PerfSignposts"]),
 
         // Layer 3: UI.
         .target(
@@ -167,7 +172,8 @@ let package = Package(
             // BrowserImport: the import screen reads the picked files and runs the import.
             // Soundtrack: the intro's music.
             // Messages: the engine seam (`MessagesService`) the Messages screens and their safety read.
-            dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport", "Soundtrack", "Messages"],
+            // Nearby: the Passport's People Nearby drop-down.
+            dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport", "Soundtrack", "Messages", "Nearby"],
             // The app icon colorways' previews for the icon picker (Brand/tools/icon_previews.sh).
             // Read only when the intro or Settings > App Icon shows them.
             resources: [.copy("Resources/AppIcons")],
@@ -182,6 +188,8 @@ let package = Package(
         // The protocol vectors and wire fixtures of docs/messages-fixtures as golden tests, read
         // from the repo; state and property tests of the protocol's rules. macOS.
         .testTarget(name: "MessagesCoreTests", dependencies: ["MessagesCore", "BrowserCore"]),
+        // People Nearby's session against a scripted radio and server, on macOS.
+        .testTarget(name: "NearbyTests", dependencies: ["Nearby", "MessagesCore", "BrowserCore"]),
         // Record mapping and every sync rule against a fake transport (no iCloud), on macOS.
         .testTarget(
             name: "CloudSyncTests",
@@ -222,7 +230,8 @@ let package = Package(
         .testTarget(name: "ContentBlockingTests", dependencies: ["ContentBlocking"]),
         // The shell's chrome rules (collapse, pull to refresh, geometry) and the address bar's
         // data seam; plain values, so they run on macOS.
-        .testTarget(name: "ShellUITests", dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI"]),
+        // Messages: the Messages adapter (`MessagesServiceModel`) on the engine's in-memory preview.
+        .testTarget(name: "ShellUITests", dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI", "Messages"]),
         // The gallery's geometry and flick rules run on macOS; its UIKit behavior and the 100-tab
         // scroll perf test run on an iOS simulator (xcodebuild), like the WebKit tests.
         .testTarget(name: "TabGalleryUITests", dependencies: ["TabGalleryUI", "WebEngine", "DesignSystem", "PerfSignposts"]),

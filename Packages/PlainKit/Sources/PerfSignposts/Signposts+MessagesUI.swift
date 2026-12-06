@@ -31,6 +31,8 @@ extension Signposts {
     public static let messagesJumpToLatest: StaticString = "messages.jumpToLatest"
     /// Event: a quote tapped, the conversation jumps to the original.
     public static let messagesJumpToQuote: StaticString = "messages.jumpToQuote"
+    /// Event: "Not delivered to … · Review" tapped, the conversation goes to the key change row.
+    public static let messagesJumpToKeyChange: StaticString = "messages.jumpToKeyChange"
     /// Event: the timestamps pulled into view.
     public static let messagesTimestamps: StaticString = "messages.timestamps"
     /// Interval: a link in the composer, until its card's text shows.

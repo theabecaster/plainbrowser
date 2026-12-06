@@ -29,6 +29,8 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     case sharedReply = "shared-reply"
     case sharedGone = "shared-gone"
     case report
+    /// Signed in, this phone still setting up Messages (review §4).
+    case settingUp = "setting-up"
 
     public var title: String {
         switch self {
@@ -58,6 +60,7 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         case .sharedReply: "Opened at a shared reply"
         case .sharedGone: "The shared comment is gone"
         case .report: "Report"
+        case .settingUp: "Signed in, setting up"
         }
     }
 }
@@ -100,6 +103,7 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         case .globalOff: script.read = .fails(.off(.everywhere))
         case .readOnly: script.page.isReadOnly = true
         case .banned: account = .banned(rule: 6)
+        case .settingUp: account = .settingUp
         case .pending: script.post = .never
         case .postOffline: script.post = .fails(.offline)
         case .postRefused: script.post = .fails(.linksNotAllowed)

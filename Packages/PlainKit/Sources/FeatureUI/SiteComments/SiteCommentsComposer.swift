@@ -23,6 +23,8 @@ struct SiteCommentsComposer: View {
                 signIn
             case .banned(let rule):
                 line(SiteCommentsWording.banned(rule: rule))
+            case .settingUp:
+                line(SiteCommentsWording.settingUp)
             case .signedIn:
                 if model.isReadOnly {
                     line(SiteCommentsWording.paused)
@@ -84,7 +86,7 @@ struct SiteCommentsComposer: View {
                     .foregroundStyle(model.charactersLeft <= 0 ? Style.destructive : Style.inkSecondary)
                     .frame(minHeight: Self.fieldHeight)
                     .contentTransition(.numericText(value: Double(model.charactersLeft)))
-                    .accessibilityLabel(SiteCommentsWording.charactersLeft(max(0, model.charactersLeft)))
+                    .accessibilityLabel(SiteCommentsWording.counter(model.charactersLeft))
                     .transition(.opacity)
             }
             // Post shows only with text, and dims past the limit.

@@ -191,7 +191,7 @@ for.
 | Receive | In the background: iOS notification and badge. In the foreground: nothing over the page. Inside Messages the list updates live, and the conversation on screen scrolls or shows "3 new" | — |
 | Read and reply | Chip → list → conversation. On a phone Messages is a full-screen paper surface with Done; conversations push with an edge-swipe back (`messages.md` §4). On wide screens it is the side pane | — |
 | Open a post and return | The card opens a child tab with the post frame; Back on its first page returns to the message (§9) | Child-tab rule |
-| New conversation or group | The list header's compose button (`square.and.pencil`) → a picker (handles, recents) → one person opens a conversation, several make a group with an optional name. Failure: "Couldn't create the group." with Try Again | — |
+| New conversation or group | The list header's compose button (`square.and.pencil`) → a picker (handles, recents) → a tap on one person opens the conversation at once; New Group (the first row) picks several and makes a group with an optional name (owner, 2026-12-06). Failure: the sheet stays with the picks and the name, and says it did not go through | — |
 | Group info | Members, Add People, Mute, Leave Group (confirmed). The creator can also remove a member | Sheet with detents |
 | Requests | One row on top, "2 requests" → a preview with no read receipts → Accept, Delete, Block, Report. Never a notification | Threads' model |
 | Report | Long press → Report… → a preview of the messages that will go to Plain: "These messages are sent to Plain." → Report. Report and Block (`messages.md` §10; Apple 1.2) | — |

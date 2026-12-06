@@ -31,6 +31,10 @@ extension Signposts {
     /// Setting up a phone without the account key (review B3): Keep Waiting (event) and Set Up
     /// on This iPhone (interval, the fresh sign-in included).
     public static let passportSetUp: StaticString = "passport.setUp"
+    /// Event: Update Plain under "Update Plain to use Messages.".
+    public static let passportUpdate: StaticString = "passport.update"
+    /// Event: the Messages list's setup banner tapped (review N4): the Passport opens on it.
+    public static let messagesSetupBanner: StaticString = "messages.setupBanner"
     /// Event: a request accepted or deleted from the Passport (message: which).
     public static let passportRequest: StaticString = "passport.request"
     /// Event: a Plain link arrived (message: add or join).

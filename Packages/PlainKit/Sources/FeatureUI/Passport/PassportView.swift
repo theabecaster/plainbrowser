@@ -159,14 +159,14 @@ struct PassportHomeView: View {
 
             // A phone without the account key (review B3): the wait, then the choice, in words a
             // first-time user follows. Never a silent "setting up".
-            if let step = home.setupStep {
+            if let setup = home.setup {
                 Section {
-                    setupRows(step)
+                    setupRows(setup)
                 } footer: {
                     if let line = home.setUpLine { Text(line).foregroundStyle(Style.inkSecondary) }
                 }
                 .paperRows()
-                .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: step)
+                .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: setup)
             }
 
             // The card's text is a fixed object's; at the accessibility sizes these rows say it
@@ -185,7 +185,7 @@ struct PassportHomeView: View {
                     HStack(spacing: Spacing.m) {
                         PassportAvatar(photo: coordinator.service.profile.photoJPEG, name: displayName, size: 44)
                         VStack(alignment: .leading, spacing: Spacing.xs) {
-                            Text(coordinator.service.profile.name.isEmpty ? "Name and Photo" : coordinator.service.profile.name)
+                            Text(coordinator.service.profile.name.isEmpty ? ProfileEditView.title : coordinator.service.profile.name)
                             Text("Friends see this.").font(.footnote).foregroundStyle(Style.inkSecondary)
                         }
                     }
@@ -194,8 +194,8 @@ struct PassportHomeView: View {
             }
             .paperRows()
 
-            // Sharing and adding friends need this phone's keys: hidden while setup waits.
-            if home.setupStep == nil { Section {
+            // Sharing and adding friends need this phone's keys: hidden until setup is done.
+            if home.setup == nil { Section {
                 if PassportCamera.exists {
                     Button { coordinator.scanTapped() } label: { row("Scan a Code", "qrcode.viewfinder") }
                         .accessibilityIdentifier("passportScan")
@@ -216,6 +216,11 @@ struct PassportHomeView: View {
                 }
             }
             .paperRows() }
+
+            // People Nearby: one quiet row that opens in place (docs/research/nearby.md).
+            if home.setupStep == nil, let nearby = coordinator.nearby {
+                NearbySection(nearby: nearby, coordinator: coordinator)
+            }
 
             if !coordinator.entries.isEmpty || notificationsValue != nil {
                 Section {
@@ -308,6 +313,7 @@ struct PassportHomeView: View {
         .onChange(of: home.scan) { _, scan in
             if let scan { UIAccessibility.post(notification: .announcement, argument: "@\(scan.from.handle) scanned your code.") }
         }
+        .nearbyLifecycle(coordinator.nearby)
         .onAppear { tilt.start() }
         .onDisappear {
             tilt.stop()
@@ -336,30 +342,16 @@ struct PassportHomeView: View {
         UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
     }
 
-    /// The setup rows: waiting for the key, the choice when it did not come, or too many devices.
-    @ViewBuilder private func setupRows(_ step: MessagesSetupStep) -> some View {
-        switch step {
-        case .publishing:
+    /// The setup rows (review B3, N4): what is happening in words a first-time person follows,
+    /// then the choice when the key did not come, or Try Again with too many devices.
+    @ViewBuilder private func setupRows(_ setup: ChatSetup) -> some View {
+        PassportSetupStatus(setup: setup)
+            .accessibilityIdentifier(Self.setupIdentifier(setup))
+        switch setup {
+        case .publishing, .waitingForKey:
             EmptyView()
-        case .waitingForKey:
-            HStack(spacing: Spacing.m) {
-                ProgressView()
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text("Waiting for iCloud Keychain").foregroundStyle(Style.ink)
-                    Text("Waiting for iCloud to bring your Messages key from your other device.").font(.footnote).foregroundStyle(Style.inkSecondary)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("passportSetupWaiting")
         case .keyMissing:
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                Text("Your Messages key hasn't arrived").foregroundStyle(Style.ink)
-                Text("It's in iCloud Keychain on your other device. Open Plain there, or check that iCloud Keychain is on in Settings.")
-                    .font(.footnote).foregroundStyle(Style.inkSecondary)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("passportSetupMissing")
-            Button { home.keepWaiting() } label: { row("Check Again", "arrow.clockwise") }
+            Button { home.keepWaiting() } label: { row(MessagesWording.checkAgain, "arrow.clockwise") }
                 .accessibilityIdentifier("passportSetupWait")
                 .disabled(home.isSettingUpAgain)
             Button { confirmsSetUp = true } label: {
@@ -378,9 +370,17 @@ struct PassportHomeView: View {
                 Text("Your other device will be signed out of Messages. Friends will see a notice that your Messages key changed.")
             }
         case .tooManyDevices:
-            Text(PassportFailure.tooManyDevices.line ?? "").foregroundStyle(Style.ink)
-                .accessibilityIdentifier("passportSetupTooMany")
-            Button { home.keepWaiting() } label: { row("Try Again", "arrow.clockwise") }
+            Button { home.keepWaiting() } label: { row(MessagesWording.tryAgain, "arrow.clockwise") }
+                .accessibilityIdentifier("passportSetupTryAgain")
+        }
+    }
+
+    private static func setupIdentifier(_ setup: ChatSetup) -> String {
+        switch setup {
+        case .publishing: "passportSetupPublishing"
+        case .waitingForKey: "passportSetupWaiting"
+        case .keyMissing: "passportSetupMissing"
+        case .tooManyDevices: "passportSetupTooMany"
         }
     }
 
@@ -835,6 +835,10 @@ nonisolated enum PassportRequestText {
 /// The name and photo friends see (docs/messages-protocol.md §9, `profile`). Both optional; the
 /// handle is who you are without them.
 struct ProfileEditView: View {
+    /// The row's and the screen's name: what can be set here (review M26: "Name and Photo" while
+    /// no photo can be set).
+    static var title: String { FixedChoices.profilePhotoToFriends ? "Name and Photo" : "Name" }
+
     @Bindable var coordinator: PassportCoordinator
     @State private var name = ""
     @State private var photo: Data?
@@ -897,7 +901,7 @@ struct ProfileEditView: View {
         }
         .tint(Style.ink)
         .paperSheet()
-        .sheetTitle("Name and Photo") {
+        .sheetTitle(Self.title) {
             Button { dismiss() } label: { Label("Back", systemImage: "chevron.backward").labelStyle(.iconOnly) }
                 .buttonStyle(SheetHeaderButtonStyle(font: .body.weight(.semibold), alignment: .leading))
         } trailing: {

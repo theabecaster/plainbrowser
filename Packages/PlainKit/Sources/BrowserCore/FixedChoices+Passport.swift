@@ -92,4 +92,10 @@ extension FixedChoices {
     public static let profilePhotoQuality = 0.8
     /// A profile name's longest, in characters: a full name fits, a paragraph does not.
     public static let profileNameMax = 40
+    /// Update Plain, under "Update Plain to use Messages." (review §4): TestFlight, where every
+    /// build of Plain comes from until the App Store release, which changes this to the App
+    /// Store page. Where TestFlight is not installed, its App Store page, so the button always
+    /// leads somewhere.
+    public static let passportUpdateURL = URL(string: "itms-beta://")!
+    public static let passportUpdateFallbackURL = URL(string: "https://apps.apple.com/app/testflight/id899247664")!
 }

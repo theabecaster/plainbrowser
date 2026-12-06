@@ -98,6 +98,26 @@ struct PassportSignInForm: View {
                 PassportNotificationsButtons(flow: flow, place: place).transition(arrival)
             case .home:
                 if case .intro(_, let finished) = place {
+                    // A new phone still setting up says so here too (review N4): what is
+                    // happening and what to do, never only Continue. Continue goes on; the
+                    // Messages list and the Passport keep saying it until it is done.
+                    if let setup = flow.setup {
+                        PassportSetupStatus(setup: setup, centered: true)
+                            .padding(.bottom, Spacing.s)
+                            .transition(arrival)
+                            .accessibilityIdentifier("introMessagesSetup")
+                        if !setup.waits {
+                            Button { flow.checkSetupAgain() } label: {
+                                Text(setup == .keyMissing ? MessagesWording.checkAgain : MessagesWording.tryAgain)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(Style.accent)
+                                    .frame(maxWidth: .infinity, minHeight: MessagesButtons.height)
+                                    .contentShape(.rect)
+                            }
+                            .accessibilityIdentifier("introMessagesSetupAgain")
+                            .transition(arrival)
+                        }
+                    }
                     Button(action: finished) { PassportButtonLabel(title: "Continue") }
                         .passportMainButton()
                         .accessibilityIdentifier("introMessagesContinue")
@@ -109,10 +129,18 @@ struct PassportSignInForm: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(place.lineID)
+                if flow.isUpdateRequired {
+                    // The way to the update, not only the line that asks for it (review §4).
+                    Button { PassportUpdate.open() } label: { PassportButtonLabel(title: "Update Plain") }
+                        .passportMainButton()
+                        .accessibilityIdentifier("passportUpdate")
+                }
             case .loading, .offer, .email:
                 start
             }
-            if case .intro(let notNow, _) = place, flow.stage != .print, flow.stage != .notifications {
+            // Signed in and setting up: Continue is the way on; Not Now would mean nothing here.
+            if case .intro(let notNow, _) = place, flow.stage != .print, flow.stage != .notifications,
+               !(flow.stage == .home && flow.setup != nil) {
                 Button(action: notNow) {
                     Text("Not Now")
                         .font(.body.weight(.semibold))
@@ -138,6 +166,7 @@ struct PassportSignInForm: View {
             if focus != nil { keepInView(focus, after: 0.05) }
         }
         .animation(reveal, value: phase)
+        .animation(reveal, value: flow.setup)
         .animation(reveal, value: flow.stage == .print)
         .animation(reveal, value: flow.stage == .notifications)
         .onChange(of: phase, initial: true) { _, phase in focusFor(phase) }
@@ -669,6 +698,16 @@ private struct HandleMark: View {
         .font(.title3)
         .frame(width: 28, height: 28)
         .animation(Motion.quick, value: status)
+    }
+}
+/// Update Plain: TestFlight, else its App Store page (`FixedChoices.passportUpdateURL`).
+@MainActor
+enum PassportUpdate {
+    static func open() {
+        Signposts.signposter.emitEvent(Signposts.passportUpdate)
+        UIApplication.shared.open(FixedChoices.passportUpdateURL) { opened in
+            if !opened { UIApplication.shared.open(FixedChoices.passportUpdateFallbackURL) }
+        }
     }
 }
 #endif

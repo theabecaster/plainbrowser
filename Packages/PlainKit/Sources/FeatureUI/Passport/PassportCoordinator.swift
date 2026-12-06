@@ -171,6 +171,9 @@ public final class PassportCoordinator {
     var entry: PassportEntry?
     var toast: PassportToast?
     var notifications = PassportNotifications.State.on
+    /// People Nearby's drop-down on the home (docs/research/nearby.md); nil where the host has no
+    /// radio for it.
+    public var nearby: PassportNearby?
 
     /// A conversation to open: the host closes the Passport and shows it.
     @ObservationIgnored public var onOpenConversation: ((String) -> Void)?
@@ -213,6 +216,9 @@ public final class PassportCoordinator {
     /// M27). Only on the signed-in Passport: signed out, the sign-up comes first.
     public func open(_ route: PassportRoute) {
         guard service.account.account?.handle != nil else { return }
+        // Add a Friend waits on setup (review N4): the Passport opens on its setup rows, which say
+        // what is happening and what to do, and Add a Friend shows there once this phone is ready.
+        if route == .addFriend, case .settingUp = service.account { return path = [] }
         let next: Route = switch route {
         case .addFriend: .addFriend
         case .requests: .requests

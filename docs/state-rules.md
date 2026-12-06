@@ -990,12 +990,14 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Messages section (side pane, fourth segment) | The side pane can show and the app has Messages | `messages.open` |
 | Send in Plain (page sheet row) | A regular page that can be shared, not private, with at least one conversation | `messages.sendPage`, `messages.sendPage.sent` |
 | Done (list) | Full screen only; the pane has its own close | `messages.close` |
-| New Message | Always on the list | `messages.new` |
-| Add a Friend (New Message, first row) | New Message with nothing typed, and the Passport's flow is connected | `messages.new` ("addFriend") |
+| New Message | Always on the list. A tap on a person opens the conversation with them at once (no Start step; owner, 2026-12-06); the row spins while a new one is made, and a failure keeps the sheet up with its line | `messages.new` |
+| New Group (New Message, first row) | New Message with nothing typed, groups can be made, and two or more friends. Turns the rows into checkmarks under a "Group name (optional)" field, titled New Group, with Back and Create; Create needs two people ("Pick 2 or more people." until then) | `messages.new` ("group") |
+| Add a Friend (New Message, under New Group) | New Message with nothing typed, and the Passport's flow is connected | `messages.new` ("addFriend") |
+| Setup line (list) and the empty list's setup | This phone is still setting up Messages (`MessagesUIModel.setup`, review N4): over the rows, its title (a tap opens the Passport when there is a choice); with no rows, in the empty list's place, the title, what is happening and, for a choice, Open Passport. Add a Friend waits for it | `messages.setupBanner` |
 | Search row | The list has a conversation or a request | `messages.search` |
 | Connection line | Offline, cellular off for Plain, or the server unreachable; names how many wait to send | none (a state) |
 | Requests row | A request waits, and not while searching | none (opens the Passport's screen) |
-| Pinned avatars | A conversation is pinned; rows instead at accessibility sizes and while searching | `messages.openConversation` |
+| Pinned avatars | A conversation is pinned; rows instead at accessibility sizes and while searching. The avatar's lower corner carries the row's mark that asks something: Not sent, else a key change waiting for Accept | `messages.openConversation` |
 | Row swipes and menu: Pin, Mark Unread | The data can do it (`ChatCapabilities`); Mark Read whenever unread | `messages.listAction` |
 | Row swipes and menu: Mute, Delete | Always. Mute asks how long; Delete asks first | `messages.listAction` |
 | Add a Friend (empty list) | The Passport's flow is connected | none (the Passport's) |
@@ -1010,6 +1012,8 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Message menu: Copy | The message has text | `messages.copy` |
 | Message menu: Edit, Unsend | The engine says the window is open | `messages.edit`, `messages.unsend` |
 | Message menu: Retry, Delete; "Not sent · Retry" line | The message did not leave | `messages.retry` |
+| "Not delivered to Leo · Review" line | A message held for someone's key change. Review (a tap, or VoiceOver's action) goes to the key change row with Accept, reading earlier pages until it is there (review N6) | `messages.jumpToKeyChange` |
+| The composer in a read-only chat | Left, removed or can't verify: the reason in the field ("Can't verify this group. Start a new one."), no text, no Send. A saved draft is dropped (review N11) | none (a state) |
 | Swipe a bubble toward the trailing edge | Reply (arms at 56 pt, `threshold` haptic; `selection` crossing back) | `messages.reply` |
 | Pull the history toward the leading edge | Each message's time | `messages.timestamps` |
 | A quote in a bubble | Tap jumps to the original, or says it is not available | `messages.jumpToQuote` |

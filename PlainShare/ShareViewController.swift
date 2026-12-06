@@ -43,12 +43,14 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     let sendButton = UIButton(configuration: .borderedProminent())
     private let titleLabel = UILabel()
     private let preview = LinkPreviewView()
-    private let note = UITextField()
+    let note = UITextField()
     private let search = UISearchBar()
     let table = UITableView(frame: .zero, style: .plain)
     let status = StatusView()
     /// What the last Send could not do, above the link, while the sheet stays open for the rest.
     let notice = NoticeView()
+    /// Under the note when it was cut to fit beside the link or the shared text (review M7).
+    let noteLine = UILabel()
     /// Save for Later failed: the signed-out state says so and offers it again.
     private(set) var saveFailed = false
 
@@ -135,6 +137,14 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         note.returnKeyType = .done
         note.delegate = self
         note.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
+        note.addAction(UIAction { [weak self] _ in self?.fitNote() }, for: .editingChanged)
+        noteLine.text = Self.noteCut
+        noteLine.font = .preferredFont(forTextStyle: .footnote)
+        noteLine.adjustsFontForContentSizeCategory = true
+        noteLine.textColor = Palette.textSecondary
+        noteLine.numberOfLines = 0
+        noteLine.isHidden = true
+        noteLine.accessibilityIdentifier = "share.noteCut"
 
         search.searchBarStyle = .minimal
         search.placeholder = "Search"
@@ -156,12 +166,13 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
             search.trailingAnchor.constraint(equalTo: searchHolder.trailingAnchor, constant: Spacing.s),
         ])
         notice.isHidden = true
-        let top = UIStackView(arrangedSubviews: [notice, preview, note, searchHolder])
+        let top = UIStackView(arrangedSubviews: [notice, preview, note, noteLine, searchHolder])
         top.axis = .vertical
         top.spacing = Spacing.s
         top.isLayoutMarginsRelativeArrangement = true
         top.directionalLayoutMargins = .init(top: Spacing.m, leading: Spacing.l, bottom: 0, trailing: Spacing.l)
         top.setCustomSpacing(Spacing.xs, after: note)
+        top.setCustomSpacing(Spacing.xs, after: noteLine)
         top.translatesAutoresizingMaskIntoConstraints = false
         topCell.backgroundColor = .clear
         topCell.selectionStyle = .none
@@ -278,11 +289,12 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         guard let source, !picked.isEmpty, !sending else { return }
         let interval = Signposts.signposter.beginInterval(Signposts.messagesShareSend)
         var message = content
-        let typed = (note.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let typed = MessagesNote.prefix((note.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines), scalars: noteRoom)
         if content.url != nil {
             message.text = typed.isEmpty ? nil : typed
         } else if !typed.isEmpty {
-            message.text = typed + "\n" + (content.text ?? "")
+            // The shared text (and any link in it) stays whole; the note gave way (review M7).
+            message.text = MessagesNote.join(typed, content.text ?? "").text
         }
         // The records are written and synced off the main thread; Send is off meanwhile, so a
         // second tap sends nothing twice.
@@ -419,6 +431,33 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     }
 
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
+
+    // MARK: The note's length (review M7)
+
+    static let noteCut = "Your note was shortened to fit."
+
+    /// What the note may hold beside what it goes with: a link that is not https goes in the same
+    /// text as the note (the engine's `linkAsTextUnlessHTTPS`), as does a shared text; both are
+    /// kept whole. An https link goes as its card, and the note has a message to itself.
+    var noteRoom: Int {
+        if let url = content.url {
+            return url.scheme?.lowercased() == "https" ? MessagesRules.maxTextScalars : MessagesNote.room(beside: url.absoluteString)
+        }
+        return MessagesNote.room(beside: content.text ?? "")
+    }
+
+    /// A note past its room is cut as it is typed or pasted, and the line under it says so.
+    func fitNote() {
+        let typed = note.text ?? ""
+        guard typed.unicodeScalars.count > noteRoom else { return }
+        note.text = MessagesNote.prefix(typed, scalars: noteRoom)
+        guard noteLine.isHidden else { return }
+        noteLine.isHidden = false
+        // The first row grows by the line.
+        table.beginUpdates()
+        table.endUpdates()
+        UIAccessibility.post(notification: .announcement, argument: Self.noteCut)
+    }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         textField.resignFirstResponder()

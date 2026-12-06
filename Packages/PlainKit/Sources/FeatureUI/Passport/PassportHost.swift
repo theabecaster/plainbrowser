@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import Messages
+import Nearby
 import PerfSignposts
 import SwiftUI
 import UIKit
@@ -88,6 +89,8 @@ public final class PassportHost {
     public var entries: () -> [PassportEntry] = { [] }
 
     private var service: (any PassportService)?
+    /// Makes People Nearby's drop-down for a presented Passport; nil leaves the row out.
+    private var nearby: ((any PassportService) -> PassportNearby?)?
     /// Report and Block for requests, and the ban notice's way back in (the engine's own only).
     private var safety: MessagesSafety?
     private var authorizer: (any PassportAuthorizing)?
@@ -103,6 +106,12 @@ public final class PassportHost {
     ///   root); asked each time, so it follows the active window.
     public func install(messages: MessagesService, presenter: @escaping () -> UIViewController?) {
         install(service: MessagesPassportService(messages), authorizer: PassportAuthorizer(), presenter: presenter)
+        // People Nearby over Bluetooth and Messages' session (docs/research/nearby.md).
+        nearby = { service in
+            PassportNearby(session: NearbySession(
+                transport: BluetoothNearbyTransport(), directory: NearbyServerDirectory(api: messages), me: PassportNearby.me(service)
+            ))
+        }
         let safety = MessagesSafety(engine: messages)
         // A ban met while reporting or blocking: the Passport shows the notice (the account's
         // state is already `.banned`).
@@ -139,6 +148,7 @@ public final class PassportHost {
         // Music only for a sign-up, and never in an isolated test run.
         let music: (any PassportMusic)? = service.account == .signedOut && !TestIsolation.isActive ? PassportSoundtrack() : nil
         let coordinator = PassportCoordinator(service: service, authorizer: authorizer, music: music, entries: entries())
+        coordinator.nearby = nearby?(service)
         if let emailDraft { coordinator.flow.restore(emailDraft) }
         emailDraft = nil
         if let link { coordinator.receive(link) }
@@ -185,6 +195,7 @@ public final class PassportHost {
         // Gone by Done, a swipe, or a finished sign-in: the caller goes on, once.
         host.onGone = { [weak self, weak coordinator] in
             coordinator?.home.closing()
+            coordinator?.nearby?.setVisible(false)
             if let self, let coordinator {
                 self.emailDraft = coordinator.flow.emailDraft
                 if self.coordinator === coordinator { self.coordinator = nil }
@@ -262,7 +273,8 @@ public final class PassportHost {
     /// `scanned`, `add`, `mycode`, `profile`, `requests`, `requests-busy`, `requests-failed`,
     /// `banned`, `scanner`, `found:<handle>`,
     /// `link:<handle>`, `search:<handle>`, `camera-off`, `live` (the engine's own service,
-    /// installed by the shell).
+    /// installed by the shell), and People Nearby's states on a scripted radio: `nearby-ask`,
+    /// `nearby-looking`, `nearby-found`, `nearby-denied`, `nearby-off`, `nearby-offline`.
     public static let debugArgument = "-PlainPassport"
 
     public static var debugScenario: String? {
@@ -288,9 +300,10 @@ public final class PassportHost {
         // Setting up a phone without the account key, and why a session ended (review B3, M10,
         // M14): the engine's states, shown as they land.
         if let account = service.account.account, name.hasPrefix("setup-") {
-            service.show(.settingUp(account), setup: name == "setup-waiting" ? .waitingForKey : name == "setup-many" ? .tooManyDevices : .keyMissing)
+            service.show(.settingUp(account), setup: Self.debugSetup(name))
         }
         switch name {
+        case "update": service.show(.updateRequired)
         case "again-replaced": service.show(.signInAgain, end: .replaced, method: .apple)
         case "again-email", "switch": service.show(.signInAgain, method: .email)
         case "deleted": service.show(.signedOut, end: .accountDeleted)
@@ -299,6 +312,7 @@ public final class PassportHost {
         // As a Release build shows it: no test sign-in.
         service.allowsDevelopmentSignIn = false
         install(service: service, authorizer: PassportFixtureAuthorizer(), presenter: presenter)
+        if name.hasPrefix("nearby-") { nearby = Self.debugNearby(name) }
         guard let coordinator = present() else { return }
         // The request menu's items, as the engine's Passport has them (they open nothing here).
         coordinator.onReportRequest = { _ in }
@@ -322,11 +336,36 @@ public final class PassportHost {
                 try? await Task.sleep(for: .seconds(1))
                 await coordinator.home.accept(request)
             case "scanner", "camera-off": coordinator.scanTapped()
+            case _ where name.hasPrefix("nearby-"): coordinator.nearby?.toggle()
             case "found": coordinator.showFound(PassportCode(handle: argument, k: PassportFixtureService.fingerprint), source: .scan)
             case "link": coordinator.receive(.add(PassportCode(handle: argument, k: PassportFixtureService.fingerprint)))
             case "search": coordinator.search(argument)
             default: break
             }
+        }
+    }
+
+    /// People Nearby on a scripted radio and server: the simulator has no Bluetooth.
+    private static func debugNearby(_ name: String) -> (any PassportService) -> PassportNearby? {
+        { service in
+            let radio = ScriptedNearbyTransport(
+                authorization: name == "nearby-ask" ? .notDetermined : name == "nearby-denied" ? .denied : .allowed,
+                radioOnStart: name == "nearby-off" ? .off : .ready
+            )
+            radio.runsByItself = true
+            let server = ScriptedNearbyDirectory()
+            if name == "nearby-offline" { Task { await server.setPublishFailure(.offline) } }
+            let session = NearbySession(transport: radio, directory: server, me: PassportNearby.me(service))
+            if name == "nearby-found" {
+                Task { @MainActor in
+                    var around: [(broadcast: String, rssi: Int)] = []
+                    around.append((await server.add(name: "Leo Martínez", handle: "leo"), -48))
+                    around.append((await server.add(name: "", handle: "mara.k"), -61))
+                    around.append((await server.add(name: "Sam Okafor", handle: "sam"), -70))
+                    radio.around = around
+                }
+            }
+            return PassportNearby(session: session)
         }
     }
 
@@ -392,8 +431,23 @@ public final class PassportHost {
         return arguments[index + 1]
     }
 
+    /// `setup-publishing`, `setup-waiting`, `setup-many`, else the choice (`setup-missing`).
+    private static func debugSetup(_ name: String) -> MessagesSetupStep {
+        switch name {
+        case "setup-publishing": .publishing
+        case "setup-waiting": .waitingForKey
+        case "setup-many": .tooManyDevices
+        default: .keyMissing
+        }
+    }
+
     private func debugIntroFlow(_ scenario: String, music: @escaping () -> IntroMusicRun?) -> PassportFlow {
-        let service = PassportFixtureService()
+        // A returning account on a new phone (review N4): signed in, still setting up.
+        let service = scenario.hasPrefix("setup-") ? PassportFixtureService.signedIn() : PassportFixtureService()
+        if let account = service.account.account, scenario.hasPrefix("setup-") {
+            service.show(.settingUp(account), setup: Self.debugSetup(scenario))
+        }
+        if scenario == "update" { service.show(.updateRequired) }
         // As a Release build shows it: no test sign-in.
         service.allowsDevelopmentSignIn = false
         let flow = PassportFlow(service: service, authorizer: PassportFixtureAuthorizer(), music: IntroPassportMusic(music))

@@ -239,7 +239,7 @@ final class SidePaneTests: XCTestCase {
         XCTAssertTrue(list.exists && list.isHittable, "the pane stays open after the tap")
         row.swipeRight()
         RunLoop.current.run(until: Date().addingTimeInterval(1))
-        XCTAssertTrue(list.exists && list.isHittable, "the pane stays open; window: \(app.windows.firstMatch.identifier)")
+        XCTAssertTrue(list.exists && list.isHittable, "the pane stays open")
         // Its leading actions: Pin or Unpin, Mark Read or Mark Unread.
         let leading = app.buttons.matching(NSPredicate(format: "label IN %@", ["Pin", "Unpin", "Mark Read", "Mark Unread"])).firstMatch
         XCTAssertTrue(leading.waitForExistence(timeout: 3) && leading.isHittable, "the row's leading actions show")

@@ -355,6 +355,25 @@ import WebKit
         #expect(atRelease.contains { $0.hasPrefix(FixedChoices.priorityBlocklist + "-") }, "released with \(atRelease)")
     }
 
+    /// After the first compile, each compile waits for the shell's gate (a quiet main thread:
+    /// WebKit parses the list there), and the first never does: a restored page waits for it.
+    @Test func compilesAfterTheFirstWaitForTheGate() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let rule = { (filter: String) in #"[{"trigger":{"url-filter":"\#(filter)"},"action":{"type":"block"}}]"# }
+        let directory = try TopFrameTests.writeLists([
+            ("blocklist-01", rule("one"), nil), ("blocklist-03", rule("three"), nil), ("blocklist-pages", rule("page"), "pages"),
+        ])
+        defer { removeStore(at: directory) }
+        let blocker = ContentBlocker(allowListStore: MemoryAllowListStore(), store: store, resourceDirectory: directory)
+        let attachedAtGate = GateLog()
+        blocker.compileGate = { attachedAtGate.counts.append(blocker.ruleLists.count) }
+        let report = await blocker.prepare()
+        #expect(report.failures.isEmpty, "\(report.failures)")
+        #expect(attachedAtGate.counts == [1, 2])
+        #expect(blocker.ruleLists.count == 3)
+    }
+
     /// A private session's choices hold over regular choices made after them, and a site it left
     /// alone follows the regular choice, also when that changes later.
     @Test func privateChoicesFollowLaterRegularOnes() throws {
@@ -576,6 +595,11 @@ import WebKit
             .joined(separator: ", ")
         print("[ContentBlocking] \(label): total \(milliseconds(report.duration)); \(lists)")
     }
+}
+
+/// What the compile gate saw, each time it was called.
+@MainActor private final class GateLog {
+    var counts: [Int] = []
 }
 
 /// A duration written inside a synchronous closure and read after it.

@@ -662,9 +662,6 @@ struct PassportSignInForm: View {
     private func keepInView(_ field: PassportFormField?, after delay: TimeInterval) {
         fit.pending?.cancel()
         guard let field, let scroll else {
-            #if DEBUG
-            PassportScrollTrace.shared.log("keep nil slack->0")
-            #endif
             if slack != 0 { withAnimation(reveal) { slack = 0 } }
             hidesNotNow = false
             hidesApple = false
@@ -688,9 +685,6 @@ struct PassportSignInForm: View {
             // What follows the field's controls can't all be whole: Not Now steps out of sight.
             hidesNotNow = !fit.fits && !fit.tailFits(from: field)
             hidesApple = !fit.fits && (field == .email || field == .code)
-            #if DEBUG
-            PassportScrollTrace.shared.log("keep \(field) fits=\(fit.fits) tail=\(fit.tailFits(from: field)) ctl=\(fit.controlsFit(from: field, to: own)) h=\(fit.height.rounded()) room=\(fit.room.rounded()) top=\(fit.tops[field].map { $0.rounded() } ?? -1)")
-            #endif
             if !fit.fits, fit.tailFits(from: field) || fit.controlsFit(from: field, to: own) {
                 // The field at the top of the room, everything under it whole (or at least its
                 // line and controls), and what is over it wholly out of view: never half under the

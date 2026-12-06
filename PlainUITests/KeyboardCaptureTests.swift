@@ -51,9 +51,6 @@ final class KeyboardCaptureTests: XCTestCase {
             app.launch()
             pause(4.5)
             shot("kb-sheet-\(scene)", app)
-            let apple = app.descendants(matching: .any)["passportContinueWithApple"].firstMatch
-            let trace = app.descendants(matching: .any)["passportScrollTrace"].firstMatch
-            print("TRACE kb-sheet-\(scene) apple=\(apple.exists ? apple.frame : .zero) done=\(app.buttons["Done"].firstMatch.frame) trace=\(trace.exists ? trace.label : "none")")
             app.terminate()
         }
     }

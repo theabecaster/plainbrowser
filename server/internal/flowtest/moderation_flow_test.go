@@ -138,8 +138,13 @@ func TestInviteMintListDelete(t *testing.T) {
 
 // header builds an envelope header H (protocol §8) and its signature.
 func header(sender *person, sd *device, recipient ids.ID, conv ids.ID, at time.Time, body []byte) (h, sig []byte) {
+	return headerOf(protocol.ClassMessage, protocol.NotifyNormal, sender, sd, recipient, conv, at, body)
+}
+
+// headerOf is header for another class and notify value.
+func headerOf(class, notify uint8, sender *person, sd *device, recipient ids.ID, conv ids.ID, at time.Time, body []byte) (h, sig []byte) {
 	client := ids.NewV7(at)
-	h = []byte{1, protocol.ClassMessage, protocol.NotifyNormal}
+	h = []byte{1, class, notify}
 	h = append(h, conv[:]...)
 	h = binary.BigEndian.AppendUint64(h, 1)
 	h = append(h, make([]byte, 32)...) // membership_hash
@@ -437,6 +442,59 @@ func TestReportsAndBan(t *testing.T) {
 	}
 	if _, err := e.ops("nope"); err == nil {
 		t.Fatal("an unknown command succeeded")
+	}
+}
+
+// Review N20: an edit is a control envelope (protocol §8), so its evidence
+// verifies with class control: moderation sees the abusive edit, not only
+// the harmless original, and a ban can rest on it. An edit under a message
+// header, or a text under a control header, never verifies.
+func TestReportEditedMessage(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	bd := ben.first(btok)
+	own, _, otok := e.signUp("owner")
+	own.first(otok)
+	e.mustOps("moderators", "add", "@owner")
+	e.friends(ana, ben)
+	c := e.dmChat(ana, ad, ben)
+
+	now := e.clock.Now()
+	original := []byte(`{"t":"text","text":"See you at 8"}`)
+	ho, so := header(ana, ad, ben.account, c.id, now.Add(-2*time.Minute), original)
+	target := ids.NewV7(now.Add(-2 * time.Minute)) // the edit names the original's client id
+	edit := []byte(`{"t":"edit","target":"` + target.String() + `","mode":"text","text":"an abusive edit"}`)
+	he, se := headerOf(protocol.ClassControl, protocol.NotifyNone, ana, ad, ben.account, c.id, now.Add(-time.Minute), edit)
+	wrongEdit, sw := header(ana, ad, ben.account, c.id, now.Add(-time.Minute+time.Millisecond), edit)
+	asControl := []byte(`{"t":"text","text":"text in a control header"}`)
+	hc, sc := headerOf(protocol.ClassControl, protocol.NotifyNone, ana, ad, ben.account, c.id, now.Add(-time.Minute+2*time.Millisecond), asControl)
+	items := []map[string]any{
+		item("chosen", ho, original, so),
+		item("chosen", he, edit, se),
+		item("context", wrongEdit, edit, sw),
+		item("context", hc, asControl, sc),
+	}
+	body := reportBody(ben, bd, c.id, 2, "", []ids.ID{ana.account}, items, now)
+	id := body["report_id"].(ids.ID)
+	e.want(e.call("POST", "/v1/reports", btok, body), 202, "")
+	out := e.mustOps("reports", "show", id.String())
+	for _, want := range []string{"See you at 8", "Edit: an abusive edit"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("show lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Count(out, "Edit: an abusive edit") != 1 || strings.Contains(out, "text in a control header") ||
+		strings.Count(out, "Could not be verified") != 2 {
+		t.Fatalf("a header of the wrong class verified:\n%s", out)
+	}
+	// A ban can rest on the edit alone.
+	only := reportBody(ben, bd, c.id, 2, "", []ids.ID{ana.account}, []map[string]any{item("chosen", he, edit, se)}, now.Add(time.Millisecond))
+	e.want(e.call("POST", "/v1/reports", btok, only), 202, "")
+	if out := e.mustOps("ban", "@ana", "--rule", "2", "--report", only["report_id"].(ids.ID).String()); !strings.Contains(out, "banned (rule 2)") {
+		t.Fatal(out)
 	}
 }
 

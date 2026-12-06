@@ -8901,28 +8901,36 @@ Railway service, database, bucket, domains and DNS by `docs/messages-prod-deploy
   database that never archived reports nothing.
 - **`expire_history` (M19)**, daily, `devices/history.go`. "Ever a member" is the member list
   (deleted accounts stay there) plus `former_members`; the commit signer is read from the commit
-  bytes, and an unreadable commit keeps the history. The account's device rows go with its list
+  bytes, and an unreadable commit keeps the history. Candidates are walked in pages, so ones that
+  must stay never hold later ones back; each deletion takes `reports` in SHARE mode and checks
+  again, so a report committing at that moment keeps the keys. The account's device rows go with its list
   history (the migration's own rule: kept while the history is). Attachment rows stay for their
   own 30-day life.
-- **The sign-up cap counts accounts with a handle (M20).** The counter moves at the first handle
-  (counter lock before the account's, auth §6.6 order) and at the deletion of a counted account;
-  migration `0015_prod.sql` recounts. Chosen over expiring pending accounts in hours: a person who
-  signs in and comes back tomorrow keeps their account. Activation is never refused, so the cap can
-  be passed by the accounts waiting at the handle step (≤ 50 a day). `accounts_cap` at 90 % is the
-  alert. Residual, accepted for the alpha: someone who completes handles can still fill the cap in
+- **The sign-up cap counts accounts with a handle (M20).** Creation counts `state = 'active'`
+  accounts under the counter row's lock (which still serializes creations and still counts every
+  account). No counter rewrite, so a build still serving during the deploy cannot skew it. Chosen
+  over expiring pending accounts in hours: a person who signs in and comes back tomorrow keeps
+  their account. Setting a handle is never refused for the cap, so it can be passed by the
+  accounts waiting at the handle step (≤ 50 a day). `accounts_cap` at 90 % is the alert. Residual, accepted for the alpha: someone who completes handles can still fill the cap in
   days; the alert gives the owner time to raise the cap or turn the gate on.
-- **Email abuse (M21).** One code row per address and purpose, so a sign-in never replaces a
-  Delete Account code. The 30-second wait is checked first and counts nothing; 5 codes an hour and
+- **Email abuse (M21).** One code row per address and purpose (a new table,
+  `email_purpose_codes`, so the build still serving during the deploy keeps its own
+  `email_codes`; a later migration drops that), so a sign-in never replaces a Delete Account
+  code. The 30-second wait is checked first and counts nothing, not even the source's 20 starts
+  an hour or the account's re-check limit; 5 codes an hour and
   10 a day per address and purpose, counted only when sent. Wrong codes count per address, purpose
   and source, so a stranger's guesses never lock the owner out (guessing stays ≤ 5 tries per code,
   ≤ 50 a day in 10^6). A daily send budget for the whole service (`PLAIN_MAIL_DAILY_BUDGET`, 90:
   under Resend's free 100) answers `email_unavailable` past it; `email_budget` at 80 %. Residual:
-  someone who knows an address can still use up its 10 codes for a day.
+  someone who knows an address can still use up its 10 codes for a day, and five wrong guesses
+  from anyone still end the code the owner holds (they ask for a new one). Closing that needs a
+  per-start secret the app sends back at finish: a client change, deferred to the account lane.
 - **A ban covers an address's other forms.** Tags for the address as typed and its canonical form
   (no `+tag`; Gmail without dots, googlemail as gmail). The sign-in identity stays as typed.
 - **`account_deleted` leaves the delete transaction.** `finish_deletes` runs the reconcile, then
   the fan-out, which sets `notified_at` (operations 5.1 as written; the delete transaction now
-  locks only its own queues). `deletes` in `/readyz` after an hour unnotified.
+  locks only its own queues). Its audience includes conversations the account was removed from
+  meanwhile (`former_members`). `deletes` in `/readyz` after an hour unnotified.
 - **A global attachment storage budget**, `PLAIN_STORAGE_BUDGET_BYTES`, default 50 GiB (about
   $0.75 a month, far under the $20 cap): past it reserve answers the existing `429 quota` with an
   hour's wait (no new client code); `storage` at 90 %. Soft: two reserves at once may both pass.
@@ -8935,3 +8943,8 @@ Railway service, database, bucket, domains and DNS by `docs/messages-prod-deploy
 - **Routing (B2).** The Worker on `plainbrowser.com/*` passes every path but `/` and `/a/*` to
   Railway with the Host kept; the apex `CNAME` is proxied (SSL mode Full, Railway's rule);
   `api.` stays DNS-only for the stream. Steps in the deploy checklist.
+- **Codex code round (security focus), taken:** the new code table instead of a new key on the
+  old one (deploy overlap); the cap counted in the gate instead of a counter rewrite (same
+  reason); paging in `expire_history`; the `reports` lock before deleting keys; former groups in
+  the deletion fan-out; source and re-check limits counted only after the wait. **Deferred:** a
+  per-start secret so a stranger's wrong guesses cannot end the owner's code (needs the app).

@@ -260,7 +260,8 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
   a ban writes both (`auth.CanonicalEmail`).
 - **`POST /v1/auth/email/start`** `{"email"}`, no session: makes a new code and sends it; 204. A
   new code replaces the address's last one of the same purpose (`email_codes`, one row per
-  address and purpose, migration `0015_prod.sql`), so only the newest works, and a sign-in code
+  address and purpose, `email_purpose_codes`, migration `0015_prod.sql`; the old `email_codes`
+  stays only for the build still serving during that deploy), so only the newest works, and a sign-in code
   never replaces a re-check code. The code is six uniform decimal digits, stored as HMAC-SHA256
   under the rate key (`plain-email-code-v1\0 email \0 code`), live 10 minutes, at most 5 tries.
   A second start within 30 seconds of the last is 429 `rate_limited` with `retry_after_s`, and
@@ -594,13 +595,12 @@ No email, phone, name, birthday or Apple data beyond `sub` and the refresh token
 An account is created only by `POST /v1/auth/signup` (Apple) or passkey registration finish
 with purpose `sign_up`. In one transaction:
 
-1. Check `max_accounts` and the gate (§6.3). Consume the invite. The account counter counts
-   accounts with a handle (M20, 2026-12-05): it rises when the first handle is set (§6.5, which
-   then takes the counter's lock before the account's) and falls when such an account is
-   deleted. An account that stops at the handle step holds no place, so a run of such sign-ups
-   cannot fill the cap. Activation is never refused, so the cap can be passed by at most the
-   accounts waiting at the handle step (bounded by §11's 50 creations a day). `/readyz` shows
-   `accounts_cap` from 90 % of `max_accounts`.
+1. Check `max_accounts` and the gate (§6.3). Consume the invite. The cap counts accounts with a
+   handle (M20, 2026-12-05): under the counter row's lock, which still serializes creations,
+   creation counts `state = 'active'` accounts. An account that stops at the handle step holds
+   no place, so a run of such sign-ups cannot fill the cap. Setting a handle is never refused
+   for the cap, so it can be passed by at most the accounts waiting at the handle step (bounded
+   by §11's 50 creations a day). `/readyz` shows `accounts_cap` from 90 % of `max_accounts`.
 2. Check the tombstones (§6.3).
 3. Insert the account (`pending_handle`), the Apple identity or the passkey credential.
 4. Insert the session (unbound, §7.2).

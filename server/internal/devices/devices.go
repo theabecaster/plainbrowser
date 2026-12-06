@@ -849,7 +849,18 @@ func (s *Service) NotifyDeletes(ctx context.Context) error {
 	for _, account := range pending {
 		err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 			now := s.now()
-			audience, err := s.audienceOf(ctx, tx, account)
+			// Everyone who shares or shared a conversation with it: a group
+			// that removed it before this run still hears.
+			rows, err := tx.Query(ctx, `SELECT DISTINCT q.device_id FROM (
+					SELECT conversation_id FROM conversation_members WHERE account_id = $1
+					UNION SELECT conversation_id FROM former_members WHERE account_id = $1) mine
+				JOIN conversation_members theirs ON theirs.conversation_id = mine.conversation_id
+				JOIN device_queues q ON q.account_id = theirs.account_id
+				WHERE theirs.account_id <> $1`, account)
+			if err != nil {
+				return err
+			}
+			audience, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
 			if err != nil {
 				return err
 			}

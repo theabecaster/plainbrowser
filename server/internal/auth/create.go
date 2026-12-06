@@ -89,8 +89,11 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, c creation, now 
 	if err != nil {
 		return nil, err
 	}
-	// The counter counts accounts with a handle (M20): it moves when the
-	// first handle is set (HandleHandleSet), not here.
+	// The counter row is the creation lock and counts every account; the
+	// cap itself counts accounts with a handle (readGate, M20).
+	if _, err := tx.Exec(ctx, `UPDATE account_counter SET n = n + 1`); err != nil {
+		return nil, err
+	}
 	token, expires, err := s.newSession(ctx, tx, id, method, now)
 	if err != nil {
 		return nil, err

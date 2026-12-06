@@ -44,17 +44,8 @@ func TestAppleSignUpGateOff(t *testing.T) {
 	if r2.Status != 200 || r2.Body["created"] != false || e.accountID(tok2) != e.accountID(tok) {
 		t.Fatalf("%d %v", r2.Status, r2.Body)
 	}
-	// M20: an account without a handle holds no place under the cap.
-	if e.count(`SELECT count(*) FROM accounts`) != 1 || e.count(`SELECT n FROM account_counter`) != 0 {
+	if e.count(`SELECT count(*) FROM accounts`) != 1 || e.count(`SELECT n FROM account_counter`) != 1 {
 		t.Fatal("account count")
-	}
-	e.setHandle(tok, "ana")
-	if e.count(`SELECT n FROM account_counter`) != 1 {
-		t.Fatal("the first handle did not count the account")
-	}
-	e.setHandle(tok, "ana2")
-	if e.count(`SELECT n FROM account_counter`) != 1 {
-		t.Fatal("a handle change counted the account again")
 	}
 }
 

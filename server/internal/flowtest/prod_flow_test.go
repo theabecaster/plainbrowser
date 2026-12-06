@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"plainbrowser.com/server/internal/config"
+	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/protocol"
 )
 
 // Operations 5.1 (review minor): the account_deleted rows leave the delete
@@ -123,20 +125,22 @@ func TestAccountsCapAlert(t *testing.T) {
 	e := newEnv(t)
 	e.gateOff()
 	ctx := context.Background()
+	active := func(n int) {
+		e.exec(`INSERT INTO accounts (id, created_at, state, handle, webauthn_user_id)
+			SELECT gen_random_uuid(), now(), 'active', 'h' || md5(random()::text), decode(md5(random()::text), 'hex') FROM generate_series(1, $1)`, n)
+	}
 	e.exec(`UPDATE settings SET max_accounts = 10`)
-	e.exec(`UPDATE account_counter SET n = 8`)
+	active(8)
 	e.app.Health.Evaluate(ctx)
 	if slices.Contains(e.app.Health.Codes(), "accounts_cap") {
 		t.Fatal("accounts_cap at 80 %")
 	}
-	// Sign-ups that stop before the handle move nothing.
-	for _, sub := range []string{subA, subB} {
+	// Sign-ups that stop before the handle hold no place: more of them
+	// than the cap leaves still get in.
+	for _, sub := range []string{subA, subB, subC} {
 		e.want(e.call("POST", "/v1/auth/apple", "", e.appleBody("sign_in", sub, "", nil)), 201, "")
 	}
-	if e.count(`SELECT n FROM account_counter`) != 8 {
-		t.Fatal("a handle-less account counted")
-	}
-	e.exec(`UPDATE account_counter SET n = 9`)
+	active(1)
 	e.app.Health.Evaluate(ctx)
 	if !slices.Contains(e.app.Health.Codes(), "accounts_cap") {
 		t.Fatalf("no accounts_cap at 90 %%: %v", e.app.Health.Codes())
@@ -176,6 +180,12 @@ func TestEmailAbuseLimits(t *testing.T) {
 	// Starts inside the wait are refused and not counted.
 	e.want(start("kai@example.com"), 204, "")
 	for i := 0; i < 6; i++ {
+		e.want(start("kai@example.com"), 429, "rate_limited")
+	}
+	e.clock.Advance(31 * time.Second)
+	e.want(start("kai@example.com"), 204, "")
+	// Nor do they use up the source's 20 starts an hour.
+	for i := 0; i < 25; i++ {
 		e.want(start("kai@example.com"), 429, "rate_limited")
 	}
 	e.clock.Advance(31 * time.Second)
@@ -243,7 +253,7 @@ func TestEmailSendBudget(t *testing.T) {
 	e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "e@example.com"}), 204, "")
 	sent := len(e.mail.Sent())
 	e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "f@example.com"}), 503, "email_unavailable")
-	if len(e.mail.Sent()) != sent || e.count(`SELECT count(*) FROM email_codes WHERE email = 'f@example.com'`) != 0 {
+	if len(e.mail.Sent()) != sent || e.count(`SELECT count(*) FROM email_purpose_codes WHERE email = 'f@example.com'`) != 0 {
 		t.Fatal("a send past the budget went out or left a code")
 	}
 }
@@ -270,5 +280,37 @@ func TestStorageBudget(t *testing.T) {
 	e.app.Health.Evaluate(context.Background())
 	if !slices.Contains(e.app.Health.Codes(), "storage") {
 		t.Fatalf("no storage code: %v", e.app.Health.Codes())
+	}
+}
+
+// Codex round: a group that removes a deleted account before
+// finish_deletes runs still hears of the deletion.
+func TestDeletionNoticeAfterRemoval(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, bpk, btok := e.signUp("ben")
+	ben.first(btok)
+	cat, _, ctok := e.signUp("cat")
+	cat.first(ctok)
+	e.friends(ana, ben, cat)
+	g, r := e.group(ad, ana, ben, cat)
+	e.want(r, 200, "")
+	e.passkeyReauth(bpk, btok)
+	e.want(e.call("POST", "/v1/account/delete", btok, map[string]any{}), 200, "")
+	remove, _ := e.signCommit(ad, &protocol.Commit{Conversation: g.id, Kind: protocol.KindGroup, Op: protocol.OpRemove, PredVersion: 1,
+		PredHash: g.hash, ActorAccount: ana.account, Targets: []ids.ID{ben.account},
+		Members: members(admin(ana.account), member(cat.account))})
+	e.want(e.call("POST", "/v1/conversations/"+g.id.String()+"/commits", atok, remove), 200, "")
+	e.run("finish_deletes")
+	found := false
+	for _, row := range rowsOf(e.queue(ctok, 0)) {
+		if row["kind"] == "account_deleted" && row["account_id"] == ben.account.String() {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("cat never heard of ben's deletion")
 	}
 }

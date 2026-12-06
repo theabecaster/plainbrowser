@@ -242,13 +242,16 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	if !s.EmailEnabled() {
 		return errEmailUnavailable
 	}
+	// Every limit is looked at first and counted only once a code is
+	// sent (M21): taps inside the 30-second wait use nothing up.
 	addr := s.addrKey(r)
-	if err := s.hit(ctx, addr, limEmailStartAddr); err != nil {
+	if err := s.check(ctx, limEmailStartAddr, addr); err != nil {
 		return err
 	}
 	now := s.now()
 	var email string
 	var session *ids.ID
+	var reauthKey []byte
 	purpose := req.Purpose
 	switch purpose {
 	case "", "sign_in":
@@ -262,7 +265,8 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 		if err != nil {
 			return err
 		}
-		if err := s.hit(ctx, accountKey(sess.Account), limReauth); err != nil {
+		reauthKey = accountKey(sess.Account)
+		if err := s.check(ctx, limReauth, reauthKey); err != nil {
 			return err
 		}
 		err = s.Pool.QueryRow(ctx, `SELECT email FROM email_identities WHERE account_id = $1`, sess.Account).Scan(&email)
@@ -293,15 +297,15 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	// purpose has its own row, so a sign-in never replaces a Delete Account code.
 	code := newEmailCode()
 	var replaced bool
-	err := s.Pool.QueryRow(ctx, `INSERT INTO email_codes (email, code_hash, purpose, session_id, attempts, created_at, expires_at)
+	err := s.Pool.QueryRow(ctx, `INSERT INTO email_purpose_codes (email, code_hash, purpose, session_id, attempts, created_at, expires_at)
 		VALUES ($1, $2, $3, $4, 0, $5, $6)
 		ON CONFLICT (email, purpose) DO UPDATE SET code_hash = $2, session_id = $4, attempts = 0, created_at = $5, expires_at = $6
-		WHERE email_codes.created_at <= $5 - $7::interval
+		WHERE email_purpose_codes.created_at <= $5 - $7::interval
 		RETURNING true`,
 		email, s.emailCodeHash(email, code), purpose, session, now, now.Add(emailCodeLife), fmt.Sprintf("%d seconds", int(emailResendAfter.Seconds()))).Scan(&replaced)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var last time.Time
-		if err := s.Pool.QueryRow(ctx, `SELECT created_at FROM email_codes WHERE email = $1 AND purpose = $2`, email, purpose).Scan(&last); err != nil {
+		if err := s.Pool.QueryRow(ctx, `SELECT created_at FROM email_purpose_codes WHERE email = $1 AND purpose = $2`, email, purpose).Scan(&last); err != nil {
 			return err
 		}
 		return httpx.RateLimited(max(1, int((emailResendAfter-now.Sub(last)).Seconds())+1))
@@ -311,15 +315,19 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	// Counted now. The service's budget is taken atomically: past it, the
 	// code goes again and nothing is sent.
 	if err := ratelimit.Hit(ctx, s.Pool, now, budget, serviceKey); err != nil {
-		_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `DELETE FROM email_codes WHERE email = $1 AND purpose = $2 AND created_at = $3`, email, purpose, now)
+		_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `DELETE FROM email_purpose_codes WHERE email = $1 AND purpose = $2 AND created_at = $3`, email, purpose, now)
 		if errors.As(err, new(*httpx.Error)) {
 			s.Log.Error("email budget used", slog.String("kind", "email_budget"))
 			return errEmailUnavailable
 		}
 		return err
 	}
+	s.count(ctx, limEmailStartAddr, addr)
 	s.count(ctx, limEmailStartTo, toKey)
 	s.count(ctx, limEmailDayTo, toKey)
+	if reauthKey != nil {
+		s.count(ctx, limReauth, reauthKey)
+	}
 	if s.DevAuthEnabled() {
 		s.devCodes.put(email, code)
 	}
@@ -328,7 +336,7 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	if err := s.mailer().Send(sendCtx, EmailCodeMessage(email, code, s.Cfg.MailDomain)); err != nil {
 		s.Log.Error("email code not sent", "err", err)
 		// The code cannot arrive: it goes, so a resend is not held back.
-		_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `DELETE FROM email_codes WHERE email = $1 AND purpose = $2 AND created_at = $3`, email, purpose, now)
+		_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `DELETE FROM email_purpose_codes WHERE email = $1 AND purpose = $2 AND created_at = $3`, email, purpose, now)
 		if errors.Is(err, mail.ErrUnavailable) {
 			return errEmailUnavailable
 		}
@@ -476,7 +484,7 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 			var session *ids.ID
 			var attempts int
 			var expires time.Time
-			err := tx.QueryRow(ctx, `SELECT code_hash, purpose, session_id, attempts, expires_at FROM email_codes
+			err := tx.QueryRow(ctx, `SELECT code_hash, purpose, session_id, attempts, expires_at FROM email_purpose_codes
 				WHERE email = $1 AND purpose = $2 FOR UPDATE`, email, wantPurpose).Scan(&hash, &purpose, &session, &attempts, &expires)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errEmailCodeExpired
@@ -490,11 +498,11 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 			if subtle.ConstantTimeCompare(hash, s.emailCodeHash(email, code)) != 1 {
 				// Counted and committed: the fifth wrong code ends the code.
 				wrong = true
-				_, err := tx.Exec(ctx, `UPDATE email_codes SET attempts = attempts + 1 WHERE email = $1 AND purpose = $2`, email, wantPurpose)
+				_, err := tx.Exec(ctx, `UPDATE email_purpose_codes SET attempts = attempts + 1 WHERE email = $1 AND purpose = $2`, email, wantPurpose)
 				return err
 			}
 			// Used: dead at once, but its send time stays for the resend wait.
-			if _, err := tx.Exec(ctx, `UPDATE email_codes SET attempts = $2, expires_at = $3 WHERE email = $1 AND purpose = $4`,
+			if _, err := tx.Exec(ctx, `UPDATE email_purpose_codes SET attempts = $2, expires_at = $3 WHERE email = $1 AND purpose = $4`,
 				email, emailCodeAttempts, now, wantPurpose); err != nil {
 				return err
 			}

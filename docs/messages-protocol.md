@@ -806,7 +806,8 @@ looked up once per pass: the sender's current list (offered to the pin like any 
 earlier list, page by page. Then: a key, check it; the sender's new list or key waits for the
 person's Accept, park the record and try it again when that pin changes (a list arrives, Accept);
 the server refuses (404: the account is gone with its keys) or no list of the chain has the device,
-skip it for good and read on; no answer, stop the pass with the cursor before the record (only an
+skip it for good and read on (a receipt from an account gone with its keys still applies: it
+carries no words, and the record is the account's own); no answer, stop the pass with the cursor before the record (only an
 unknown outcome waits). A record whose conversation this device does not hold yet waits and is
 applied when it arrives. An envelope whose replay key exists is a duplicate. Otherwise it is
 applied as an envelope from the queue, without the queue cursor, the queue's own `ingest_seq`,

@@ -351,13 +351,38 @@ func TestUpgradeFromProduction(t *testing.T) {
 	}
 
 	// The fix is needed: at 0017 alone, the old build's delete fails on the new foreign keys.
-	before := open()
-	if err := db.Migrate(ctx, before, ms[:17]); err != nil {
-		t.Fatal(err)
+	// Only while production is below 0018 (it stands at 0018 since server-prod 8d107926).
+	if prodVersion < 18 {
+		before := open()
+		if err := db.Migrate(ctx, before, ms[:17]); err != nil {
+			t.Fatal(err)
+		}
+		withData(before)
+		if err := oldDelete(before); err == nil || !strings.Contains(err.Error(), "23503") {
+			t.Fatalf("at 0017 the old delete: %v", err)
+		}
 	}
-	withData(before)
-	if err := oldDelete(before); err == nil || !strings.Contains(err.Error(), "23503") {
-		t.Fatalf("at 0017 the old delete: %v", err)
+
+	// History already stored when 0019 runs is charged its rows, and the running total starts
+	// at the sum (review round 2: caps count per-row overhead; no global lock).
+	if len(ms) >= 19 {
+		charged := open()
+		withData(charged)
+		if err := db.Migrate(ctx, charged, ms); err != nil {
+			t.Fatalf("upgrade with history: %v", err)
+		}
+		var bytes, space int64
+		if err := charged.QueryRow(ctx, `SELECT (SELECT bytes FROM history_logs WHERE account_id = $1),
+			(SELECT sum(bytes) FROM history_space)`, account).Scan(&bytes, &space); err != nil || bytes != 45+256 || space != bytes {
+			t.Fatalf("0019 charged %d, total %d: %v", bytes, space, err)
+		}
+		// The previous build's delete during the overlap takes the total down with it.
+		if err := oldDelete(charged); err != nil {
+			t.Fatal(err)
+		}
+		if err := charged.QueryRow(ctx, `SELECT sum(bytes) FROM history_space`).Scan(&space); err != nil || space != 0 {
+			t.Fatalf("total after the old delete: %d %v", space, err)
+		}
 	}
 
 	pool := open()

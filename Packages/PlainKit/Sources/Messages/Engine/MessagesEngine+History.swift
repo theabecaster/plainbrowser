@@ -22,6 +22,8 @@ extension MessagesEngine {
         case never
         /// Not yet: the sender's new key or list waits for Accept. The record is parked.
         case later
+        /// The account is gone with its keys (404). Like `never`, except for a receipt.
+        case gone
     }
 
     /// A message whose words leave the server's copy (an unsend, a deletion).
@@ -500,6 +502,7 @@ extension MessagesEngine {
             let plaintext = EnvelopePlaintext(header: h, headerBytes: e.headerBytes, body: e.body, sig: e.sig, bucket: MessagesRules.paddingBuckets[0])
             // The sender's own signature, under a key of its account's list chain: the account
             // key seals the log, but only the sender could have written the words.
+            let isReceipt = if case .receipt = body { true } else { false }
             switch try await historySender(h.senderAccount, h.senderDevice) {
             case .key(let key):
                 guard plaintext.isSigned(by: key) else {
@@ -507,7 +510,12 @@ extension MessagesEngine {
                     await markSeen(id)
                     return false
                 }
-            case .never:
+            case .gone where isReceipt:
+                // A receipt carries no words, and the record is the account's own (sealed under
+                // its history key by the device that checked it): Delivered and Read stay the same
+                // on every phone. Anything with words from an unverifiable sender is skipped.
+                break
+            case .gone, .never:
                 Self.log.error("history record skipped: its sender's keys are gone")
                 await markSeen(id)
                 return false
@@ -604,7 +612,7 @@ extension MessagesEngine {
                 if error.isUnknownOutcome || error.status == 401 || error.status == 429 { throw error }
                 // A refusal about the account itself (404: no such account, or one deleted
                 // more than 90 days ago whose keys the server removed).
-                if trust[account] == nil { return .never }
+                if trust[account] == nil { return .gone }
             }
             if let key = trust[account]?.historicalDeviceKey(device) { return .key(key) }
             if var t = trust[account] {

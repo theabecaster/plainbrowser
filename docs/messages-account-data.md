@@ -160,7 +160,8 @@ reads `GET /v1/history/records?after=<cursor>` page by page to the head. For eac
      changes: a list arrives, or the person taps Accept (`saveTrust` marks it ready);
    - final: the server refuses (404: an account deleted more than 90 days ago, whose keys the
      server removed), or no list of the chain has the device. The record is skipped and the
-     loop reads on. Only no answer (no network, a 5xx, a 429) stops the pass with the cursor
+     loop reads on. One exception: a receipt from an account gone with its keys still applies
+     (no words; the record is the account's own), so Delivered and Read match on every phone. Only no answer (no network, a 5xx, a 429) stops the pass with the cursor
      before the record. One unreadable sender can never hold back the rest of the log.
 3. The conversation must be known (its commit chain bootstrapped from the queue). If it is not yet,
    the record waits in `history_inbox` and is applied when the conversation appears.

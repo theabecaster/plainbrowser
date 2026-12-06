@@ -51,8 +51,8 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 | N4 | A new phone waiting for its account key shows only Continue and Not Now. The Messages list is then empty and says nothing, so the user gets no history and no explanation. | `FeatureUI/Passport/PassportFlow.swift:266-273`; `PassportSignInForm.swift:99-124`; `PassportView.swift:162-170` | Show the setup rows in the intro, the Passport sheet and a Messages-list banner while `.settingUp`. Gate Add a Friend on the setup step. |
 | N5 | An unsend on a send that got no answer is dropped. The recipient keeps the message. | Engine`+Outbox.swift:339-341,391-397`; `+Actions.swift:386-393,450-456` | Never delete on `no_answer`. Keep the sealed bundle so the resend gets its position number and the unsend follows. |
 | N6 | A pending key-change card can fall outside the loaded messages. Accept is nowhere on screen, and messages stay held. | Engine`+Read.swift:236-237`; `FeatureUI/Messages/ConversationViewController.swift:250` | Always load unaccepted key notices and pin them in view, or make the "Not delivered to Leo" footer jump to the card. |
-| N7 | History records from a sender device this phone has not learned yet are marked seen and lost for good. This covers a phone offline past 30 days, a key change, and a friend with more than 101 device lists. | Engine`+History.swift:392-395,409-425`; `MessagesCore/Trust.swift:412-428` | Refresh the sender's device list and page through its history. Park unknown records, do not mark them seen, and retry after a list change or Accept. |
-| N8 | History restore stops for good at the first record from a deleted account whose keys the server purged after 90 days. Nothing after it arrives, in any chat. | Engine`+History.swift:296-303,409-413`; `internal/devices/history.go:95-160` | Treat 404 and "deleted" as final: skip the record and keep reading. Wait only when the outcome is unknown. |
+| N7 | History records from a sender device this phone has not learned yet are marked seen and lost for good. This covers a phone offline past 30 days, a key change, and a friend with more than 101 device lists. | Engine`+History.swift:392-395,409-425`; `MessagesCore/Trust.swift:412-428` | Refresh the sender's device list and page through its history. Park unknown records, do not mark them seen, and retry after a list change or Accept. **Closed (r2-history, 2026-12-06): `history_wait`, retried when the pin moves.** |
+| N8 | History restore stops for good at the first record from a deleted account whose keys the server purged after 90 days. Nothing after it arrives, in any chat. | Engine`+History.swift:296-303,409-413`; `internal/devices/history.go:95-160` | Treat 404 and "deleted" as final: skip the record and keep reading. Wait only when the outcome is unknown. **Closed (r2-history, 2026-12-06).** |
 | N9 | A rename on one phone never reaches the user's other phone, and that phone keeps sending the old name to friends. | Engine`.swift:376`; `+Apply.swift:408-409`; `+Settings.swift:386-403`; `+Actions.swift:696-697` | Read the profile again on every activation. Send a `profile` stream event on PUT. Treat your own profile body as a cue to read again. |
 | N10 | A chat deleted on one phone stays as an empty row on the other phone or after a reinstall. | Engine`+Apply.swift:442-449`; `+Settings.swift:302-305` | Use one deletion rule for both paths: set state 3 whenever `last_seq <= cleared_seq`. |
 | N11 | A saved draft in a chat that became read-only comes back. It hides the reason and turns Send on. | `FeatureUI/Messages/ConversationViewController.swift:169-177,199-203`; `ChatComposerView.swift:262-273` | Delete the draft when a chat becomes read-only. Guard `send()` on `isReadOnly`. |
@@ -79,13 +79,13 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 
 **Sync and history**
 - Your own concurrent reactions or edits from two phones can stay different for good (Engine`+Actions.swift:359-362,423-426`).
-- A history replay moves `ingest_seq` forward, so a later reload can drop real queue rows (Engine`+Apply.swift:42-44`).
+- A history replay moves `ingest_seq` forward, so a later reload can drop real queue rows (Engine`+Apply.swift:42-44`). **Closed (r2-history).**
 - Friends' names and group titles take the record applied last, not the newest (Engine`+Apply.swift:408-414`).
 - Every add, and every member's new device, posts a false "named the group" line (Engine`+Groups.swift:168-170`; `+Settings.swift:404-407`).
-- Restored messages on a new phone never count as unread (Engine`+History.swift:375,399`).
-- After a server restore, the history cursor sits ahead of the log head and skips new records (Engine`+History.swift:277-285`).
+- Restored messages on a new phone never count as unread (Engine`+History.swift:375,399`). **Closed (r2-history: unread past the account's read position, the same on every device).**
+- After a server restore, the history cursor sits ahead of the log head and skips new records (Engine`+History.swift:277-285`). **Closed (r2-history: reset to 0, 35-day reseed on return).**
 - A failed settings write or history upload is not retried on reconnect (Engine`+Delivery.swift:11-20`).
-- Parked receipts whose message never arrives stay forever (Engine`+Apply.swift:393-397`).
+- Parked receipts whose message never arrives stay forever (Engine`+Apply.swift:393-397`). **Closed (r2-history: 61 days after parking).**
 - History traffic grows with devices times messages and can hit the shared per-account limits (Engine`+Receive.swift:245`; `history_log.go:44-45,186-189`).
 
 **Sending and notifications**
@@ -108,11 +108,11 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 - The legacy `email_codes` table keeps plain addresses forever (`migrations/0013_email.sql:15`).
 
 **Server**
-- History caps count bytes before removing duplicates, so retries near a cap get 507 and stall (`history_log.go:142,296`).
-- The history byte cap ignores per-row overhead, so the real disk use is about 5 times higher (`history_log.go:25,33-34`).
+- History caps count bytes before removing duplicates, so retries near a cap get 507 and stall (`history_log.go:142,296`). **Closed (r2-history).**
+- The history byte cap ignores per-row overhead, so the real disk use is about 5 times higher (`history_log.go:25,33-34`). **Closed (r2-history: 256 bytes a row).**
 - `/readyz` can stay green during a database network stall (`internal/health/health.go:57-72`).
 - During the deploy overlap, the old build's deletion fails on the new foreign keys (`migrations/0017_account_data.sql`). **Closed (r2-prod-promote: 0018 cascades).**
-- Every history upload waits on one global lock and a full scan (`history_log.go:135-141`).
+- Every history upload waits on one global lock and a full scan (`history_log.go:135-141`). **Closed (r2-history: sharded running total, 0019).**
 - There is no alert when the 8 GiB history total fills (`history_log.go:138-145`; `app.go:142-150`). **Closed (r2-prod-promote: `history_space`).**
 - The deploy doc names the wrong production branch and has no promotion steps (`docs/messages-prod-deploy.md:12-14`). **Closed (r2-prod-promote: §9).**
 

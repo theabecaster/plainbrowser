@@ -57,10 +57,12 @@ final class KeyboardLayoutTests: XCTestCase {
             app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages", "-PlainIntroPassport", scene]
             app.launch()
             let notNow = app.buttons["introNotNow"].firstMatch
-            XCTAssertTrue(notNow.waitForExistence(timeout: 20), scene)
+            let field = app.textFields["passportCodeField"].firstMatch
+            // The code, not Not Now: at the accessibility sizes Not Now is out of sight (and out of
+            // the accessibility tree) while the keyboard is up.
+            XCTAssertTrue(field.waitForExistence(timeout: 20), scene)
             pause(4)
             let keyboard = app.keyboards.firstMatch
-            let field = app.textFields["passportCodeField"].firstMatch
             XCTAssertTrue(keyboard.exists, "\(scene): the keyboard is up")
             let keys = keyboard.frame
             XCTAssertLessThanOrEqual(field.frame.maxY, keys.minY + 1, "\(scene): the code over the keys: \(field.frame), keys \(keys)")

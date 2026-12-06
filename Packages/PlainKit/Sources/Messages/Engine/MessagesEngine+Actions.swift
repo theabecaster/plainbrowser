@@ -187,7 +187,7 @@ extension MessagesEngine {
         // A reply to a conversation this device has not read from its queue yet (a push showed
         // its first message while Plain was closed): the queue first, then once more.
         guard token != nil, let database = self.store, let conversation = ID16(uuidString: conversationID),
-              (try? await database.read({ db in try db.conversationRowID(conversation) })) == .some(nil)
+              (try? await database.read({ db in try db.conversationRowID(conversation) == nil })) == true
         else { return false }
         _ = await drainQueue()
         return await store(message, id: id, conversationID: conversationID)

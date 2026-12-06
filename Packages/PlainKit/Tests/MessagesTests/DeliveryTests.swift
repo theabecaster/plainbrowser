@@ -39,6 +39,21 @@ import Testing
         await pair.stop()
     }
 
+    /// M5: a reply to a conversation this device has not read from its queue yet (the push showed
+    /// its first message while Plain was closed) reads the queue, then stores and sends.
+    @Test func replyToAConversationNotYetStored() async throws {
+        let pair = try await Pair.make()
+        await Self.background(pair.ben)
+        let group = try await pair.ana.engine.createGroup(name: "", memberAccountIDs: [await pair.ben.accountID])
+        let store = try #require(await pair.ben.engine.store)
+        #expect(((try? await store.read { db in try db.int("SELECT 1 FROM conversation WHERE server_id = ?", [group]) }) ?? nil) == nil)
+        let id = Identifiers.makeClientID(nowMs: await pair.ben.engine.nowMs).uuidString
+        #expect(await pair.ben.engine.send(OutgoingMessage(text: "on my way"), id: id, sentAt: Date(), conversationID: group))
+        #expect(await pair.ben.engine.sendDueNow(within: 5))
+        try await eventually("Ana gets the reply") { await pair.ana.texts(in: group).last == "on my way" }
+        await pair.stop()
+    }
+
     /// Minor: a message that waited (Plain closed) past the give-up time gets its tries before it
     /// says "Not Delivered", and goes once the network answers.
     @Test func oldMessageTriesBeforeGivingUp() async throws {

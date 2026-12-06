@@ -546,9 +546,13 @@ extension MessagesFixtureModel {
             ChatMessage(id: Self.id(9103), sender: leo, isOwn: false, text: "New phone! Same me.", date: morning.addingTimeInterval(120)),
         ]]
         // Run club: the same change, as a row among the group's messages.
+        // What Leo sent there since waits for Accept too.
         if var group = history[Conversation.runClub], let index = group.firstIndex(where: { $0.text == "In." }) {
             group.insert(keyRow(9104, leo, group[index].date.addingTimeInterval(-60), pending: true), at: index)
+            let late = group.filter { $0.sender.id == leo.id && !$0.isOwn && $0.kind == .message }
+            group.removeAll { $0.sender.id == leo.id && !$0.isOwn && $0.kind == .message }
             history[Conversation.runClub] = group
+            held[leo.id]?[Conversation.runClub] = late
         }
         update(Conversation.runClub) { $0.keyChanged = [leo] }
         // Dad's change was accepted on another of the user's devices: the settled line.

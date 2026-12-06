@@ -916,8 +916,10 @@ final class PinnedTile: UIControl {
         name.font = summary.isUnread ? MessagesDesign.font(.caption1, weight: .semibold) : .preferredFont(forTextStyle: .caption1)
         dot.isHidden = !summary.isUnread
         ringDot()
-        accessibilityLabel = [summary.title, summary.isUnread ? MessagesWording.unread : nil, summary.preview]
-            .compactMap { $0 }.joined(separator: ", ")
+        accessibilityLabel = [
+            summary.title, summary.isUnread ? MessagesWording.unread : nil,
+            summary.keyChanged.isEmpty ? nil : MessagesWording.keyChangedMark(summary.keyChanged), summary.preview,
+        ].compactMap { $0 }.joined(separator: ", ")
         largeContentTitle = summary.title
     }
 

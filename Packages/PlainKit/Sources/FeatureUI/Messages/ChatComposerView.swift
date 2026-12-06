@@ -184,6 +184,18 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         fitText()
+        if waitingLine != nil, textView.isEditable { showWaitingLine() }
+    }
+
+    /// The waiting line as it fits the field: whole when it does (at the placeholder's smallest
+    /// scale), else the short form, so it never ends in an ellipsis. VoiceOver reads it whole.
+    private func showWaitingLine() {
+        guard let line = waitingLine else { return }
+        let room = field.bounds.width - 15 - Spacing.m
+        let width = (line as NSString).size(withAttributes: [.font: placeholder.font as Any]).width * placeholder.minimumScaleFactor
+        let shown = room <= 0 || width <= room ? line : MessagesWording.acceptToSend
+        if placeholder.text != shown { placeholder.text = shown }
+        textView.accessibilityLabel = line
     }
 
     private func refresh(animated: Bool) {
@@ -236,6 +248,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         textView.accessibilityLabel = placeholder.text
         // The reason is read: secondary text's contrast, as a read-only reason's.
         placeholder.textColor = line == nil ? Palette.placeholderInk : Palette.inkSecondary
+        if line != nil { showWaitingLine() }
     }
 
     func setReadOnly(_ readOnly: Bool, reason: ChatReadOnlyReason? = nil) {
@@ -250,6 +263,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         // The reason is read, not typed over: it keeps the secondary text's contrast, and the
         // field says "nothing to type here" by its empty, unfocusable state.
         placeholder.textColor = readOnly || waitingLine != nil ? Palette.inkSecondary : Palette.placeholderInk
+        if !readOnly { showWaitingLine() }
     }
 
     /// A hairline above the composer while messages are under it.

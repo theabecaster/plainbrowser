@@ -357,14 +357,23 @@ final class MessagesCaptureTests: XCTestCase {
         let again = launch(scenario: "keychange", open: "list")
         XCTAssertTrue(again.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
         pause(1.5)
-        let group = again.descendants(matching: .any).matching(identifier: "messages.pinned").element(boundBy: 1)
+        let cancelAgain = again.buttons["Cancel"].firstMatch
+        if cancelAgain.exists, cancelAgain.isHittable {
+            cancelAgain.tap()
+            pause(1)
+        }
+        // A pinned tile, or a row where the tiles give way (the largest text sizes).
+        let group = again.descendants(matching: .any)
+            .matching(NSPredicate(format: "(identifier == 'messages.pinned' OR identifier == 'messages.row') AND label BEGINSWITH 'Run club'"))
+            .firstMatch
         XCTAssertTrue(group.waitForExistence(timeout: 10))
         group.tap()
         XCTAssertTrue(again.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 10))
         pause(1)
         let row = again.descendants(matching: .any)["chat.keyChange.text"].firstMatch
-        for _ in 0..<4 where !(row.exists && row.isHittable) {
-            again.descendants(matching: .any)["chat.messages"].firstMatch.swipeDown()
+        let history = again.descendants(matching: .any)["chat.messages"].firstMatch
+        for _ in 0..<4 where history.exists && !(row.exists && row.isHittable) {
+            history.swipeDown()
             pause(0.6)
         }
         pause(1)

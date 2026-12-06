@@ -20,6 +20,17 @@ nonisolated enum MessagesWording {
     static let waitingForAccept = String(localized: "Waiting for them to accept")
     static let notSent = String(localized: "Not sent")
     static let retry = String(localized: "Retry")
+
+    /// Own messages that have not reached someone whose identity change waits for Accept. They go
+    /// by themselves after Accept, so the line names who, and asks nothing.
+    static func notDelivered(to names: [String]) -> String {
+        switch names.count {
+        case 0: return notSent
+        case 1: return String(localized: "Not delivered to \(names[0])")
+        case 2: return String(localized: "Not delivered to \(names[0]) and \(names[1])")
+        default: return String(localized: "Not delivered to \(names[0]) and \(names.count - 1) others")
+        }
+    }
     static let delivered = String(localized: "Delivered")
     static let read = String(localized: "Read")
     static let sent = String(localized: "Sent")

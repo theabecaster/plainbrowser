@@ -397,7 +397,8 @@ extension MessagesFixtureModel {
                 theirs(ivy, "Who's in for Sunday?", at(1, 7, 41)),
                 theirs(noor, "Me, if it isn't raining", at(1, 7, 44)),
                 theirs(noor, "Okay even if it is", at(1, 7, 44), reactions: [ChatReaction(emoji: "👍", count: 3, isMine: true)]),
-                mine("In.", at(1, 8, 10), .delivered),
+                // Leo's identity change waits for Accept: it has not reached him yet.
+                { var m = mine("In.", at(1, 8, 10), .delivered); m.notDeliveredTo = [leo.name]; return m }(),
                 route,
                 theirs(sam, "", at(0, 8, 3), card: Self.cards[3]),
                 theirs(leo, "I'll be late, start without me", at(0, 8, 40), quote: ChatQuote(of: route)),

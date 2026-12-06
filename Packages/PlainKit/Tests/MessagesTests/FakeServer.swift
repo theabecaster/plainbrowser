@@ -85,6 +85,38 @@ actor FakeServer: MessagesTransport {
 
     private var allRows: [ID16: [[String: Any]]] = [:]
 
+    /// Queues a row the test wrote (a `commit`, `device_list` or `conversation_state` row) to
+    /// every device of an account, as the server would.
+    func inject(_ row: [String: Any], to account: String) {
+        for device in accounts[account]?.devices.keys.sorted() ?? [] { enqueue(row, to: device) }
+    }
+
+    /// Queues a commit row for an existing conversation at its next `seq`.
+    func injectCommit(_ conversation: ID16, commit: SignedCommit, to account: String) {
+        guard var c = conversations[conversation] else { return }
+        c.seq += 1
+        conversations[conversation] = c
+        inject([
+            "kind": "commit", "seq": c.seq, "at": nowMs(), "conversation_id": conversation.uuidString,
+            "commit": Base64URL.encode(commit.c), "sig": Base64URL.encode(commit.sig),
+        ], to: account)
+    }
+
+    /// A server restored to an earlier point (operations 7.7): it holds these accounts' older
+    /// lists, and a `message` bundle that seals to them without naming them excluded is a 409
+    /// `devices_changed` carrying the older list.
+    var behind: [ID16: [String: Any]] = [:]
+    private var remembered: [String: [String: Any]] = [:]
+
+    /// Keeps the list an account published last, for `restoreList`.
+    func rememberList(of name: String) { remembered[name] = accounts[name]?.list }
+
+    /// The server goes back to the list `rememberList` kept for that account.
+    func restoreList(of name: String) {
+        guard let id = accounts[name]?.id else { return }
+        behind[id] = remembered[name]
+    }
+
     // MARK: Transport
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -307,6 +339,17 @@ actor FakeServer: MessagesTransport {
             guard let device = session.device, let data = request.httpBody, let bundle = try? Wire.decode(Wire.BundleRequest.self, from: data),
                   var conversation = conversations[bundle.conversationID]
             else { return error(400, "malformed") }
+            for (account, list) in behind where conversation.members.contains(account) && !bundle.excluded.contains(account)
+                && bundle.envelopes.contains(where: { $0.envelopeClass == .message }) {
+                guard let name = byID[account], let a = accounts[name] else { continue }
+                return (409, [
+                    "error": "devices_changed", "message": "",
+                    "accounts": [[
+                        "account_id": account.uuidString, "list": list,
+                        "devices": a.devices.map { d, p in ["device_id": d.uuidString, "dormant": false, "prekeys": Array(p.prefix(2))] },
+                    ]],
+                ])
+            }
             let key = device.uuidString + bundle.clientID.uuidString
             if var first = dedup[key] {
                 duplicateBundles += 1

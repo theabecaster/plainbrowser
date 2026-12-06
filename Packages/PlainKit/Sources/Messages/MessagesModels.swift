@@ -300,6 +300,9 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     public var reactions: [Reaction]
     /// Own messages only.
     public var delivery: Delivery?
+    /// Own messages only: the people it has not reached because their identity change waits for
+    /// Accept ("Not delivered to Ana"), by shown name. Empty once it reaches them.
+    public var notDeliveredTo: [String] = []
     public var editCount: Int
     /// Earlier texts, oldest first, for "Edited" on tap.
     public var editHistory: [String]
@@ -310,7 +313,7 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
 
     public init(
         id: String, conversationID: String, sender: Sender, sentAt: Date, content: Content, reply: ReplyQuote? = nil,
-        reactions: [Reaction] = [], delivery: Delivery? = nil, editCount: Int = 0, editHistory: [String] = [],
+        reactions: [Reaction] = [], delivery: Delivery? = nil, notDeliveredTo: [String] = [], editCount: Int = 0, editHistory: [String] = [],
         canEdit: Bool = false, canUnsend: Bool = false
     ) {
         self.id = id
@@ -321,6 +324,7 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         self.reply = reply
         self.reactions = reactions
         self.delivery = delivery
+        self.notDeliveredTo = notDeliveredTo
         self.editCount = editCount
         self.editHistory = editHistory
         self.canEdit = canEdit

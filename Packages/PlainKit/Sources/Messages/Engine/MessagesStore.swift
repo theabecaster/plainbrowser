@@ -42,6 +42,33 @@ final class MessagesStore: Sendable {
                 ALTER TABLE own_prekey ADD COLUMN signed_sig BLOB;
                 """)
         }
+        m.registerMigration("m4.trust") { db in
+            // The whole pin, read back as stored (docs/decisions.md "Messages trust: the stored
+            // pin"); commit rows that wait for their actor's key; the accounts a sent message left
+            // out ("Not delivered to Ana") until it reaches them.
+            try db.execute(sql: """
+                ALTER TABLE contact ADD COLUMN trust_record BLOB;
+                CREATE TABLE held_commit (
+                  id INTEGER PRIMARY KEY,
+                  queue_number INTEGER NOT NULL,
+                  seq INTEGER NOT NULL,
+                  conversation_server_id TEXT NOT NULL,
+                  actor_account TEXT NOT NULL,
+                  change BLOB NOT NULL,
+                  received_at INTEGER NOT NULL
+                );
+                CREATE INDEX held_commit_on_conversation ON held_commit(conversation_server_id, queue_number);
+                CREATE TABLE message_exclusion (
+                  message_id INTEGER NOT NULL REFERENCES message(id) ON DELETE CASCADE,
+                  contact_id INTEGER NOT NULL REFERENCES contact(id) ON DELETE CASCADE,
+                  content BLOB,
+                  copy_client_id BLOB,
+                  copy_seq INTEGER,
+                  delivered INTEGER NOT NULL DEFAULT 0,
+                  PRIMARY KEY (message_id, contact_id)
+                ) WITHOUT ROWID;
+                """)
+        }
         return m
     }
 

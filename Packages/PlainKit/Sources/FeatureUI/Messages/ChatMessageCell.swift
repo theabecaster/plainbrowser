@@ -253,7 +253,7 @@ final class ChatMessageCell: UICollectionViewCell {
         if let frame = layout.footer {
             footerLabel.frame = placed(frame)
             footerLabel.textAlignment = own != rtl ? .right : .left
-            footerLabel.attributedText = Self.footer(layout.footerText ?? "", retries: layout.footerRetries, fonts: fonts)
+            footerLabel.attributedText = Self.footer(layout.footerText ?? "", retries: layout.footerRetries, warns: layout.footerWarns, fonts: fonts)
         }
         // A message that did not leave is dimmed: it is not in the conversation yet.
         let failed = bubble.status == .failed
@@ -282,9 +282,9 @@ final class ChatMessageCell: UICollectionViewCell {
         accessibilityIdentifier = own ? "chat.bubble.own" : "chat.bubble.theirs"
     }
 
-    private static func footer(_ text: String, retries: Bool, fonts: ChatFonts) -> NSAttributedString {
+    private static func footer(_ text: String, retries: Bool, warns: Bool, fonts: ChatFonts) -> NSAttributedString {
         let attributed = NSMutableAttributedString(string: text, attributes: [
-            .font: fonts.footer, .foregroundColor: retries ? MessagesDesign.failed : Palette.inkSecondary,
+            .font: fonts.footer, .foregroundColor: retries || warns ? MessagesDesign.failed : Palette.inkSecondary,
         ])
         if retries {
             let range = (text as NSString).range(of: MessagesWording.retry, options: .backwards)

@@ -102,3 +102,20 @@ extension FixedChoices {
     /// slow link, and a person never waits longer to see their own message leave.
     public static let messagesCardUploadWait: TimeInterval = 60
 }
+
+extension FixedChoices {
+    /// Commit rows one conversation may hold while they wait for their actor's key (review M2).
+    /// A real group changes a few times between an identity change and its Accept; more than this
+    /// is a server filling the device, and the conversation then says it can't be verified.
+    public static let messagesHeldCommitsPerConversation = 64
+    /// How long a commit row waits for its actor's key: the 30 days a removal learned out of
+    /// band takes to become final (protocol §5). Past it the conversation can't be verified.
+    public static let messagesHeldCommitMaxAge: TimeInterval = 30 * 86_400
+}
+
+extension FixedChoices {
+    /// Envelopes one conversation may hold behind a commit that waits for its actor's key. A busy
+    /// group writes a few hundred messages in the days an Accept may take; past this the server is
+    /// filling the device, and the rest show as messages that couldn't be opened.
+    public static let messagesHeldEnvelopesPerConversation = 1000
+}

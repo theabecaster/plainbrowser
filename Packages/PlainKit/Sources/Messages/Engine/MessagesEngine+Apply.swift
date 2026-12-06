@@ -28,6 +28,16 @@ extension MessagesEngine {
                 sql: "INSERT OR IGNORE INTO replay (sender_account, sender_device, client_id, sent_at) VALUES (?, ?, ?, ?)",
                 arguments: [fields.senderAccount.uuidString, fields.senderDevice.uuidString, fields.clientID.bytes, Int64(header.senderTs)]
             )
+            // R1: a record already there is a duplicate, whoever checked first: no other effect.
+            if db.changesCount == 0 {
+                if let heldID {
+                    try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [heldID])
+                } else {
+                    try Self.noteIngest(fields.conversationID, seq: fields.seq, in: db)
+                    try self.commitQueue(fields.q, in: db)
+                }
+                return result
+            }
             if let heldID {
                 try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [heldID])
             } else {
@@ -112,6 +122,11 @@ extension MessagesEngine {
                         }
                     }
                     result.changed = true
+                    return result
+                }
+                // The self copy of a copy this account sent to someone a message left out: the
+                // message is already here under its own id.
+                if fromMe, try db.int("SELECT 1 FROM message_exclusion WHERE copy_client_id = ?", [fields.clientID.bytes]) != nil {
                     return result
                 }
                 var replyID: Int64?
@@ -435,6 +450,8 @@ extension MessagesEngine {
         try db.execute(sql: "DELETE FROM message_edit WHERE message_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM message_evidence WHERE message_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM attachment WHERE message_id = ?", arguments: [id])
+        // What was kept to copy to someone the message left out goes with it.
+        try db.execute(sql: "UPDATE message_exclusion SET content = NULL, delivered = 1 WHERE message_id = ?", arguments: [id])
     }
 
     /// Delete on this account: every message goes; replay keys and `cleared_seq` keep them gone.

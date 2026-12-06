@@ -164,6 +164,8 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var date: Date
     /// The user's own messages only.
     public var delivery: ChatDelivery?
+    /// The user's own messages only: who it has not reached yet, by name ("Not delivered to Ana").
+    public var notDeliveredTo: [String] = []
     public var quote: ChatQuote?
     public var reactions: [ChatReaction]
     public var isEdited: Bool

@@ -323,7 +323,10 @@ Rules **[recipient, sender]**:
    put it at a lower version), moves the contact to `changed` and stores the candidate list. It
    never replaces the pin by itself.
 2. In `changed`: senders exclude the account from message bundles (the server accepts named
-   exclusions, `messages-api.md` §5) and show "Not delivered to Ana" for it. Incoming envelopes
+   exclusions, `messages-api.md` §5) and show "Not delivered to Ana" for it. In a DM the message
+   instead waits whole until Accept and then goes under its own client id; elsewhere, after Accept
+   the sender sends that account alone a copy (a new client id) of each message it was left out
+   of in the last 7 days, the user's Accept being the decision to trust the new key with them. Incoming envelopes
    that verify against the candidate list are decrypted, stored as `held`, and acknowledged; they
    show only after Accept. Block deletes them.
 3. Accept pins the candidate key and list, sets the state to `tofu` (or `verified` after a code
@@ -807,7 +810,10 @@ Rules:
    state is that commit.
 2. A later `commit` row is applied when `pred_version` and `pred_hash` equal the receive state (or
    after rule 4 fills a gap), its actor device passes §5's queue-relative check at the row's queue
-   number, and it is valid by the table. A row whose `pred_hash` differs, or a second commit at a version already applied with a
+   number, and it is valid by the table. An actor device that fails that check after a list fetch
+   (unknown, removed, or of an identity change not yet accepted) is never taken from another list:
+   the row waits at its place, acknowledged, with every later row of its conversation behind it,
+   and is applied when the actor's list arrives or the user accepts. A row whose `pred_hash` differs, or a second commit at a version already applied with a
    different hash, is `membership_fork`: refused and logged; the conversation shows "Can't verify
    this group." and accepts nothing more. Recovery in v1 is leaving and making a new group. A
    `commit` row whose hash equals a commit already in the receive chain is skipped; one that
@@ -936,7 +942,8 @@ No rule looks at what the device still holds as pending.
    in that audience; the requester's account is not now in `changed`; the requesting device is in
    its account's current accepted list; the message is not unsent or deleted by its sender; and it
    has answered that id for that device fewer than 3 times. So a device added later, or an account
-   excluded at send time, never gets earlier content.
+   excluded at send time, never gets earlier content through a resend request; only the sender's
+   own Accept sends an excluded account its copies (§6 rule 2).
 3. The answer is a `resend` envelope (class `control`, `notify` `none`, new client id, the
    **current** membership version) to the requesting device only, carrying the original's client
    id, time, version, class, `notify`, reply target and body. The recipient accepts it only for a

@@ -9298,6 +9298,17 @@ it doesn't break apart and make conversations incoherent."
   as in Messages. Marked text (Japanese input) keeps Return to confirm it in the chat composer.
 - **Matrix:** two rows added, `17-ax3` and `duo-outer-ax3`, for an accessibility text size with
   the keyboard up on the standard phone and the outer screen.
+- **The room over the keyboard comes from the scroll view** (`visibleRoom`, its container less its
+  insets), not a GeometryReader around it: in the Passport sheet the reader kept its full height
+  with the keyboard up, so the heading stayed and was cut. The form scrolls again whenever that
+  room changes (the keyboard rising or settling) and whenever it grows (a line, the spam line);
+  each newer scroll cancels the one waiting.
+- **Hardware Return is a key command** (`ComposerTextView.keyCommands`, priority over the text
+  system, refused while text is being composed) and, in SwiftUI, `onKeyPress` with the first
+  responder asked about marked text (`KeyboardComposition`). Known gap: the test Macs' simulator
+  hands a typed hardware key to the window and to no text view while the on-screen keyboard is up,
+  so `KeyboardReturnTests` skips its hardware half there; the device pass checks it on the Duo or
+  an iPad with a keyboard.
 ## Messages: the Accept row (2026-12-06, fix-accept-row lane)
 
 A friend's key change (a new phone without the account key, a reset, a reinstall) held their

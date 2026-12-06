@@ -106,6 +106,9 @@ Every text field lays out on every screen Plain supports with the keyboard up
   window closes to a band and the conversation steps aside; they come back with the keyboard down.
 - **Composers ride the keyboard** (`keyboardLayoutGuide`); their counter and context rows stay in
   them.
+- **iPad's number pad floats.** For the 6-digit code iPadOS shows a small floating number pad by
+  the field, over the page and not under it: nothing moves for it, and the field and its line stay
+  clear of it.
 
 ### The Return key (owner, 2026-12-05)
 

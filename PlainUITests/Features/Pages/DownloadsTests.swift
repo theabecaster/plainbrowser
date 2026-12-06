@@ -284,11 +284,12 @@ final class DownloadsTests: XCTestCase {
         openPageSheet(app)
         XCTAssertFalse(app.buttons["menu.downloads"].waitFor(timeout: 2), "no Downloads row with an empty list")
         app.tapOutsideOverlay()
-        // The page sheet slides away; nothing on screen marks its end, and a link tapped under it
-        // starts no download (measured: fails without this, 2026-12-06).
+        // The page sheet slides away; nothing on screen marks its end.
         pause(1)
 
-        if !app.webViews.staticTexts["Downloads"].exists { downloadsPage(app) }
+        // Load the page afresh: the tab restored by the relaunch can show its links before it
+        // is live, and a tap there starts no download (2026-12-06: the old 1 s wait floor hid it).
+        downloadsPage(app)
         tapLink(app, "Attachment")
         expectToast(app, "plain-attachment 2.txt downloaded")
     }

@@ -82,13 +82,13 @@ import UIKit
 
     /// The host index finds exactly what checking every pattern finds, for main frames and
     /// subframes, on addresses around every rule. The full sweep (~190k checks, ~50 s in Debug)
-    /// runs with PLAIN_SLOW_TESTS=1; by default a fixed 1-in-19 sample of the same addresses (19 is
+    /// runs with PLAIN_SLOW_TESTS=1; by default a fixed 1-in-47 sample of the same addresses (47 is
     /// coprime with the 10 forms each host gets, so the sample cycles through every form).
     @Test func hostIndexMatchesTheFullCheck() throws {
         let rules = try Self.rules()
         // The index reads almost every pattern; the rest are checked for every address.
         #expect(rules.indexedCount > 830)
-        let every = SlowTests.enabled ? 1 : 19
+        let every = SlowTests.enabled ? 1 : 47
         var checked = 0
         var matched = 0
         for address in SlowTests.sample(Self.probeAddresses(rules), every: every) {
@@ -140,8 +140,9 @@ import UIKit
         let urls = (0..<40).map { "https://news\($0).example/article/\($0)?ref=home" }
             + ["https://www.deezer.com/en/", "https://www.acetool.com/products", "https://a.b.bcferries.com/x"]
         var lines: [String] = []
-        // 16 copies (~14k rules) is the slow end of the curve: PLAIN_SLOW_TESTS=1 only.
-        for copies in SlowTests.enabled ? [1, 4, 16] : [1, 4] {
+        // The bundled rules alone by default (index equals the full check on them); the curve, up
+        // to 16 copies (~14k rules), with PLAIN_SLOW_TESTS=1.
+        for copies in SlowTests.enabled ? [1, 4, 16] : [1] {
             var entries: [[String: Any]] = []
             for copy in 0..<copies {
                 for (index, entry) in specific.enumerated() {

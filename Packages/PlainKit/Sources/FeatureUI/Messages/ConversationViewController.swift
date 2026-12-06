@@ -61,6 +61,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The keyboard was up when a message's menu opened: it went down for the menu, as in
     /// Messages, and comes back when the menu closes, unless its action left the conversation.
     private var keyboardBeforeMenu = false
+    /// The composer had the keyboard when the press began: by the time the menu shows, its window
+    /// holds the focus and the field no longer reads as first responder, though the keys stay up.
+    private var focusedAtPress = false
     /// The menu's action took the user away from the composer (a card opened in the page).
     private var menuLeftConversation = false
     private var draftTask: Task<Void, Never>?
@@ -851,6 +854,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         case .none, .footer: return nil
         default: break
         }
+        focusedAtPress = composer.textView.isFirstResponder
         return UIContextMenuConfiguration(identifier: message.id as NSUUID, previewProvider: nil) { [weak self] _ in
             self?.menu(for: message)
         }
@@ -863,9 +867,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         menuLeftConversation = false
-        guard composer.textView.isFirstResponder else { return }
+        guard focusedAtPress || composer.textView.isFirstResponder else { return }
+        focusedAtPress = false
         keyboardBeforeMenu = true
         composer.textView.resignFirstResponder()
+        view.window?.endEditing(true)
     }
 
     /// The menu closed: the keyboard comes back where it was up before, unless the action took

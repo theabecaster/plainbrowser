@@ -11,8 +11,10 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -136,22 +138,48 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, migrations []Migration) er
 			}
 			continue
 		}
-		tx, err := conn.BeginTx(ctx, pgx.TxOptions{})
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, m.SQL); err != nil {
-			_ = tx.Rollback(context.WithoutCancel(ctx))
-			return fmt.Errorf("migrations: %04d_%s: %w", m.Version, m.Name, err)
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version, name, sum) VALUES ($1, $2, $3)`,
-			m.Version, m.Name, m.Sum); err != nil {
-			_ = tx.Rollback(context.WithoutCancel(ctx))
-			return err
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return err
+		// A migration that caps its lock wait (SET LOCAL lock_timeout) and hits it is tried
+		// again, so a busy live table delays the deploy instead of failing it half-way.
+		for try := 1; ; try++ {
+			err := apply(ctx, conn, m)
+			if err == nil {
+				break
+			}
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "55P03" || try == lockRetries {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return err
+			case <-time.After(time.Duration(try) * lockRetryStep):
+			}
 		}
 	}
 	return nil
+}
+
+// A lock-timed-out migration is tried lockRetries times, waiting try × lockRetryStep between:
+// with 0018's 3-second cap, under a minute in all, inside Railway's 300-second healthcheck.
+var (
+	lockRetries   = 8
+	lockRetryStep = time.Second
+)
+
+// apply runs one migration and its bookkeeping row in one transaction.
+func apply(ctx context.Context, conn *pgxpool.Conn, m Migration) error {
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, m.SQL); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		return fmt.Errorf("migrations: %04d_%s: %w", m.Version, m.Name, err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version, name, sum) VALUES ($1, $2, $3)`,
+		m.Version, m.Name, m.Sum); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		return err
+	}
+	return tx.Commit(ctx)
 }

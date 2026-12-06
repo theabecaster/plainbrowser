@@ -103,11 +103,7 @@ extension MessagesEngine {
     }
 
     private func recheckHeldInConversation(_ conversation: ID16) async {
-        guard let store else { return }
-        let senders = (try? await store.read { db in
-            try String.fetchAll(db, sql: "SELECT DISTINCT sender_account FROM held_envelope WHERE conversation_server_id = ?", arguments: [conversation.uuidString])
-        }) ?? []
-        for s in senders.compactMap(ID16.init(uuidString:)) { await recheckHeld(.sender(s)) }
+        await recheckHeldInLine(.conversation(conversation))
     }
 
     func delete(requestID: String) async throws {

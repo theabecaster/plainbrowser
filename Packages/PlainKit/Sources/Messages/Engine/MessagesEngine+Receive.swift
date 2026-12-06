@@ -797,6 +797,18 @@ extension MessagesEngine {
         await task.value
     }
 
+    /// `recheckHeld` from outside queue processing, in line with it: a re-check never races the
+    /// queue's own, so no envelope is applied twice.
+    func recheckHeldInLine(_ scope: HeldScope) async {
+        let previous = processGate
+        let task = Task { [weak self] () -> Void in
+            _ = await previous?.value
+            await self?.recheckHeld(scope)
+        }
+        processGate = Task { _ = await task.value }
+        await task.value
+    }
+
     /// `resumeHeld` from inside queue processing.
     func resumeHeldNow(from account: ID16?) async {
         let moved = await resumeHeldCommits()

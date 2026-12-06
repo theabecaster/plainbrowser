@@ -28,6 +28,16 @@ extension MessagesEngine {
                 sql: "INSERT OR IGNORE INTO replay (sender_account, sender_device, client_id, sent_at) VALUES (?, ?, ?, ?)",
                 arguments: [fields.senderAccount.uuidString, fields.senderDevice.uuidString, fields.clientID.bytes, Int64(header.senderTs)]
             )
+            // R1: a record already there is a duplicate, whoever checked first: no other effect.
+            if db.changesCount == 0 {
+                if let heldID {
+                    try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [heldID])
+                } else {
+                    try Self.noteIngest(fields.conversationID, seq: fields.seq, in: db)
+                    try self.commitQueue(fields.q, in: db)
+                }
+                return result
+            }
             if let heldID {
                 try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [heldID])
             } else {

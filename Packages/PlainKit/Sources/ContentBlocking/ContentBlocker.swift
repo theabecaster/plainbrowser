@@ -71,10 +71,11 @@ public final class ContentBlocker {
         public internal(set) var duration: Duration = .zero
     }
 
-    /// Awaited before each compile after the first (`prepare()`), so the main-thread part of a
-    /// compile (WebKit parses the JSON there, 6 to 40 ms a list on the simulator) runs when the
-    /// app is quiet: the shell waits for no launch animation and no recent touch
-    /// (`MainThreadQuiet`). Nil compiles them back to back (tests).
+    /// Awaited right before each compile once a restored page may load (`prepare()`), so the
+    /// main-thread part of a compile (WebKit parses the JSON there, 6 to 40 ms a list on the
+    /// simulator) runs when the app is quiet: the shell waits for no launch animation and no
+    /// recent touch (`MainThreadQuiet`). Compiles a waiting page needs go at once. Nil compiles
+    /// them back to back (tests).
     public var compileGate: (@MainActor () async -> Void)?
 
     /// The compiled lists, in manifest order. Empty until `prepare()` has found or compiled them.
@@ -220,23 +221,24 @@ public final class ContentBlocker {
             report.standIns = standIns.compactMap(\.identifier)
         }
         // A restored page may load now when nothing has to compile, when the previous lists stand
-        // in, or when the priority list was found; not with only a later list such as the
-        // cosmetic one (kept across a format change, `RuleListManifest.keptIdentifiers`).
-        let priorityFound = ordered.first.map { ready[$0.identifier] != nil } ?? false
+        // in, or once a network list is attached (the priority list, unless it failed); never with
+        // only the cosmetic list (kept across a format change, `RuleListManifest.keptIdentifiers`)
+        // or the cookie lists.
+        let protects = { (list: RuleListManifest.List) in
+            ready[list.identifier] != nil && list.kind != .cookieBanners && list.name != FixedChoices.cosmeticBlocklist
+        }
         publish(
             ordered.compactMap { ready[$0.identifier] } + standIns,
-            releasingWaiters: missing.isEmpty || !standIns.isEmpty || priorityFound)
+            releasingWaiters: missing.isEmpty || !standIns.isEmpty || ordered.contains(where: protects))
 
-        // 3. Compile what is missing, most valuable first, attaching each as it lands. The first
-        //    compile, the priority list's unless it was found, lets a waiting restored page load.
+        // 3. Compile what is missing, most valuable first, attaching each as it lands. Until a
+        //    restored page may load, each compile goes at once; after that, each waits for a quiet
+        //    main thread (`compileGate`).
         var compileFailed = false
-        for (index, list) in missing.enumerated() {
-            // The first compile goes at once (a restored page may be waiting for it); the rest
-            // wait for a quiet main thread (`compileGate`).
-            if index > 0, let compileGate { await compileGate() }
+        for list in missing {
             let listStart = clock.now
             do {
-                ready[list.identifier] = try await compile(list, in: directory)
+                ready[list.identifier] = try await compile(list, in: directory, gated: hasPublishedRules)
                 report.lists.append(.init(
                     identifier: list.identifier, ruleCount: list.ruleCount, compiled: true,
                     duration: clock.now - listStart))
@@ -245,7 +247,9 @@ public final class ContentBlocker {
                 report.failures.append("\(list.name): \(error)")
                 logger.error("Content rule list \(list.identifier, privacy: .public) failed: \(error)")
             }
-            publish(ordered.compactMap { ready[$0.identifier] } + standIns, releasingWaiters: true)
+            publish(
+                ordered.compactMap { ready[$0.identifier] } + standIns,
+                releasingWaiters: ordered.contains(where: protects))
         }
 
         // 4. Swap: the compiles are over, so the stand-ins go, after a failure too (that list is
@@ -318,10 +322,13 @@ public final class ContentBlocker {
     // on its own queue (Time Profiler, iOS 27.2 simulator: `parseRuleList` under
     // `-[WKContentRuleListStore compileContentRuleListForIdentifier:...]` on the main thread).
     // Moving the call to another Swift task would not change that; `compileGate` picks when.
-    private func compile(_ list: RuleListManifest.List, in directory: URL) async throws -> WKContentRuleList {
+    // With `gated`, the gate is awaited after the read, right before that call, so nothing can
+    // start between the gate's check and the parse.
+    private func compile(_ list: RuleListManifest.List, in directory: URL, gated: Bool) async throws -> WKContentRuleList {
+        let json = try await RuleListManifest.readJSON(of: list, in: directory)
+        if gated, let compileGate { await compileGate() }
         let signpost = Signposts.signposter.beginInterval(Signposts.contentBlockingCompile)
         defer { Signposts.signposter.endInterval(Signposts.contentBlockingCompile, signpost) }
-        let json = try await RuleListManifest.readJSON(of: list, in: directory)
         guard
             let compiled = try await store.compileContentRuleList(
                 forIdentifier: list.identifier, encodedContentRuleList: json.value as String)

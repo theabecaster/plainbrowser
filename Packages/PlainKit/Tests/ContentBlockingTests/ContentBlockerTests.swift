@@ -374,6 +374,51 @@ import WebKit
         #expect(blocker.ruleLists.count == 3)
     }
 
+    /// An update that changed one list while the priority list is still compiled: the page has
+    /// its protection at once, so that one compile waits for the gate too.
+    @Test func aCompileAfterProtectionIsInWaitsForTheGate() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let one = #"[{"trigger":{"url-filter":"one"},"action":{"type":"block"}}]"#
+        let directory = try TopFrameTests.writeLists([
+            ("blocklist-01", one, nil), ("blocklist-03", #"[{"trigger":{"url-filter":"three"},"action":{"type":"block"}}]"#, nil),
+        ])
+        defer { removeStore(at: directory) }
+        let hash = SHA256.hash(data: Data(one.utf8)).map { String(format: "%02x", $0) }.joined()
+        _ = try await store.compileContentRuleList(forIdentifier: "blocklist-01-f2-\(hash.prefix(16))", encodedContentRuleList: one)
+        let blocker = ContentBlocker(allowListStore: MemoryAllowListStore(), store: store, resourceDirectory: directory)
+        let attachedAtGate = GateLog()
+        blocker.compileGate = { attachedAtGate.counts.append(blocker.ruleLists.count) }
+        let report = await blocker.prepare()
+        #expect(report.failures.isEmpty, "\(report.failures)")
+        #expect(report.lists.filter(\.compiled).count == 1)
+        #expect(attachedAtGate.counts == [1])
+    }
+
+    /// The priority list fails to compile after a format change that kept the cosmetic list: a
+    /// restored page still waits for a network list, and the next one compiles at once for it.
+    @Test func aFailedPriorityListKeepsTheRestoredPageWaitingForANetworkList() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let cosmetic = #"[{"trigger":{"url-filter":".*"},"action":{"type":"css-display-none","selector":".ad"}}]"#
+        let directory = try TopFrameTests.writeLists([
+            ("blocklist-01", "not json", nil), ("blocklist-02", cosmetic, nil),
+            ("blocklist-03", #"[{"trigger":{"url-filter":"three"},"action":{"type":"block"}}]"#, nil),
+        ])
+        defer { removeStore(at: directory) }
+        let hash = SHA256.hash(data: Data(cosmetic.utf8)).map { String(format: "%02x", $0) }.joined()
+        _ = try await store.compileContentRuleList(forIdentifier: "blocklist-02-f2-\(hash.prefix(16))", encodedContentRuleList: cosmetic)
+        let blocker = ContentBlocker(allowListStore: MemoryAllowListStore(), store: store, resourceDirectory: directory)
+        let attachedAtGate = GateLog()
+        blocker.compileGate = { attachedAtGate.counts.append(blocker.ruleLists.count) }
+        let waiting = Task { await blocker.firstRulesAttached(); return blocker.ruleLists.compactMap(\.identifier) }
+        let report = await blocker.prepare()
+        #expect(report.failures.count == 1)
+        let atRelease = await waiting.value
+        #expect(atRelease.contains { $0.hasPrefix("blocklist-03-") }, "released with \(atRelease)")
+        #expect(attachedAtGate.counts.isEmpty, "the page needed both compiles at once")
+    }
+
     /// A private session's choices hold over regular choices made after them, and a site it left
     /// alone follows the regular choice, also when that changes later.
     @Test func privateChoicesFollowLaterRegularOnes() throws {

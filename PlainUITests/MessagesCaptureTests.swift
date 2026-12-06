@@ -50,8 +50,17 @@ final class MessagesCaptureTests: XCTestCase {
         pause(2)
         shot("conversation")
 
-        // The last own bubble on screen: on a short screen the newest is below the fold.
-        let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own").allElementsBoundByIndex.last { $0.isHittable }
+        // The last own bubble wholly on screen: a press on one cut by the header scrolls instead.
+        let history = onScreen(app.descendants(matching: .any).matching(identifier: "chat.messages"))
+        func ownOnScreen() -> XCUIElement? {
+            app.descendants(matching: .any).matching(identifier: "chat.bubble.own").allElementsBoundByIndex
+                .last { $0.isHittable && history.frame.contains($0.frame) }
+        }
+        if ownOnScreen() == nil {
+            history.swipeDown()
+            pause(1)
+        }
+        let own = ownOnScreen()
         if let own, own.exists {
             // On the bubble itself, at the row's trailing end: the rest of the row is paper.
             own.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).press(forDuration: 1.0)
@@ -82,8 +91,11 @@ final class MessagesCaptureTests: XCTestCase {
         shot("messages-list-draft")
 
         // A group, and its info.
-        let group = app.descendants(matching: .any).matching(identifier: "messages.pinned").element(boundBy: 1)
-        if group.exists { group.tap() }
+        // A pinned tile, or a row where the tiles give way (the largest text sizes).
+        let group = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "(identifier == 'messages.pinned' OR identifier == 'messages.row') AND label BEGINSWITH 'Run club'"))
+            .firstMatch
+        if group.waitForExistence(timeout: 5) { onScreen(app.descendants(matching: .any).matching(NSPredicate(format: "(identifier == 'messages.pinned' OR identifier == 'messages.row') AND label BEGINSWITH 'Run club'"))).tap() }
         XCTAssertTrue(conversation.waitForExistence(timeout: 10))
         pause(1.5)
         shot("group")

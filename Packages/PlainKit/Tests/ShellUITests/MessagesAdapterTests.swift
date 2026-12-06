@@ -18,7 +18,13 @@ struct MessagesAdapterTests {
     /// because its thread was let go and read again before it loaded.
     @Test func sendsToFiveChatsAreAllSeenLeaving() async throws {
         let model = MessagesServiceModel(service: .preview(), defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
-        await until { model.conversations.count >= 5 }
+        await until { !model.conversations.isEmpty && model.friends.count >= 2 }
+        // More chats than the adapter keeps threads for (4): groups make up the count.
+        let pair = Array(model.friends.prefix(2).map(\.id))
+        for name in ["One", "Two"] where model.conversations.count < 5 {
+            _ = await model.startConversation(with: pair, name: name)
+            await until { model.conversations.contains { $0.title == name } }
+        }
         let chats = Array(model.conversations.prefix(5).map(\.id))
         try #require(chats.count == 5)
         let sent = chats.map { ($0, model.send(text: "Look", card: nil, replyingTo: nil, in: $0)) }

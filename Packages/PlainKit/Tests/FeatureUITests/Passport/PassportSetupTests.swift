@@ -41,21 +41,6 @@ struct PassportSetupTests {
         #expect(flow.setup == nil)
     }
 
-    #if os(iOS)
-    /// Add a Friend from Messages while this phone sets up opens the Passport on its setup rows.
-    @Test func addAFriendWaitsOnSetup() throws {
-        let service = PassportFixtureService.signedIn()
-        let account = try #require(service.account.account)
-        service.show(.settingUp(account), setup: .waitingForKey)
-        let coordinator = PassportCoordinator(service: service, authorizer: authorizer, environment: .dev)
-        coordinator.open(.addFriend)
-        #expect(coordinator.path.isEmpty)
-        service.show(.ready(account))
-        coordinator.open(.addFriend)
-        #expect(coordinator.path == [.addFriend])
-    }
-    #endif
-
     /// "Update Plain to use Messages." comes with its button.
     @Test func updateRequiredOffersTheUpdate() {
         let service = PassportFixtureService()

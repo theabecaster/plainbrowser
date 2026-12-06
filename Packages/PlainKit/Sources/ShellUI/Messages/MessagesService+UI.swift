@@ -134,7 +134,11 @@ final class MessagesServiceModel: MessagesUIModel {
 
     func clearFailure() { failure = nil }
 
+    /// The conversations on screen: their threads are never let go here.
+    @ObservationIgnored private var visible: Set<UUID> = []
+
     func setVisible(_ visible: Bool, conversation: UUID) {
+        if visible { self.visible.insert(conversation) } else { self.visible.remove(conversation) }
         service.setVisible(visible, conversationID: Self.string(conversation))
         if visible {
             service.markRead(Self.string(conversation))
@@ -171,6 +175,8 @@ final class MessagesServiceModel: MessagesUIModel {
             guard let count = held[id] else { continue }
             held[id] = count > 1 ? count - 1 : nil
         }
+        // Back to the few kept: a send to many chats leaves no threads behind.
+        for id in conversations where threads.count > 4 && held[id] == nil && !visible.contains(id) { threads[id] = nil }
     }
 
     func messages(in conversation: UUID) -> [ChatMessage] {

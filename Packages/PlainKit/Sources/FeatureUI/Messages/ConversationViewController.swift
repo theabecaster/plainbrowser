@@ -577,16 +577,24 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     /// "Not delivered to Leo · Review" (review N6): the key change row whose Accept lets the
     /// message through, however far back it is. Earlier pages come in until it is loaded.
-    private func showPendingKeyChange() {
+    /// - Parameter names: who the message has not reached ("Not delivered to Leo"): their row,
+    ///   not another person's that also waits.
+    private func showPendingKeyChange(of names: [String]) {
         Signposts.signposter.emitEvent(Signposts.messagesJumpToKeyChange)
         let isPending: (ChatMessage) -> Bool = { $0.kind == .keyChange && $0.keyChange?.isPending == true }
-        if let id = model.messages(in: conversationID).last(where: isPending)?.id, indexByMessage[id] != nil {
+        let isTheirs: (ChatMessage) -> Bool = { isPending($0) && names.contains($0.sender.name) }
+        let loaded = model.messages(in: conversationID)
+        if let id = loaded.last(where: isTheirs)?.id, indexByMessage[id] != nil {
             return scroll(to: id, flash: false)
         }
-        findEarlier(pages: FixedChoices.messagesKeyChangeSearchPages, flash: false, where: isPending) { [weak self] in
+        findEarlier(pages: FixedChoices.messagesKeyChangeSearchPages, flash: false, where: isTheirs) { [weak self] in
+            guard let self else { return }
+            // A waiting row under another name (a name changed meanwhile): that one has Accept.
+            if let id = self.model.messages(in: self.conversationID).last(where: isPending)?.id, self.indexByMessage[id] != nil {
+                return self.scroll(to: id, flash: false)
+            }
             // Still more history: the row is further back. None: it was accepted meanwhile (on
             // another device), and the footer follows shortly.
-            guard let self else { return }
             let more = self.model.hasEarlier(in: self.conversationID)
             self.host?.conversation(self, say: more ? MessagesWording.keyChangeFarBack : MessagesWording.keyChangeSettled)
         }
@@ -727,7 +735,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         if !message.notDeliveredTo.isEmpty {
             out.append(UIAccessibilityCustomAction(name: MessagesWording.review, image: UIImage(systemName: "person.badge.key")) { [weak self] _ in
-                self?.showPendingKeyChange()
+                self?.showPendingKeyChange(of: message.notDeliveredTo)
                 return true
             })
         }
@@ -891,7 +899,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if message.delivery == .failed {
                 retry(message)
             } else if !message.notDeliveredTo.isEmpty {
-                showPendingKeyChange()
+                showPendingKeyChange(of: message.notDeliveredTo)
             }
         case .link(let url):
             host?.conversation(self, openLink: url)

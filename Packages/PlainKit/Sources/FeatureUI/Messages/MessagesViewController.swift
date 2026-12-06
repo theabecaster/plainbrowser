@@ -188,6 +188,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         let addFriend: (() -> Void)? = onAddFriend == nil ? nil : { [weak self] in
             self?.dismiss(animated: true) { self?.onAddFriend?() }
         }
+        weak var sheet: UIViewController?
         let picker = PeoplePickerView(
             model: model, onCancel: { [weak self] in self?.dismiss(animated: true) }, onAddFriend: addFriend,
             onStart: { [weak self] people, name in
@@ -196,12 +197,14 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
                 // The sheet stays up until the conversation exists: a failure keeps the picks and
                 // the name, and its line shows over the sheet.
                 guard let id = await self.model.startConversation(with: people, name: name) else { return false }
-                self.dismiss(animated: true)
+                // Closed meanwhile (Cancel, a swipe): the conversation is made, nothing else moves.
+                guard let sheet, sheet.presentingViewController != nil, !sheet.isBeingDismissed else { return true }
+                sheet.dismiss(animated: true)
                 self.open(id, animated: true)
                 return true
             }
         )
-        presentSheet(picker, detents: [.large()])
+        sheet = presentSheet(picker, detents: [.large()])
     }
 
     /// The info sheet of the conversation on screen.
@@ -218,7 +221,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         presentSheet(info, detents: [.medium(), .large()])
     }
 
-    private func presentSheet(_ content: some View, detents: [UISheetPresentationController.Detent]) {
+    @discardableResult
+    private func presentSheet(_ content: some View, detents: [UISheetPresentationController.Detent]) -> UIViewController {
         let host = KeyboardExpandingSheet(rootView: NavigationStack { content })
         host.view.backgroundColor = .clear
         host.modalPresentationStyle = .pageSheet
@@ -228,6 +232,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
             sheet.prefersScrollingExpandsWhenScrolledToEdge = true
         }
         (presentedViewController ?? self).present(host, animated: true)
+        return host
     }
 
     // MARK: ConversationListHost

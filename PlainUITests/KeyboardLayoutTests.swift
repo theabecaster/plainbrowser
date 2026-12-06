@@ -26,9 +26,18 @@ final class KeyboardLayoutTests: XCTestCase {
             let done = app.buttons["Done"].firstMatch
             XCTAssertTrue(keyboard.exists, "\(scene): the keyboard is up")
             // Whole under the header, or (where the form scrolls the open field to the top) wholly
-            // behind it: never cut by its edge, once the form has settled.
-            let settled = settle { apple.frame.minY >= done.frame.maxY || apple.frame.maxY <= done.frame.maxY }
-            XCTAssertTrue(settled, "\(scene): Continue with Apple cut by the header: \(apple.frame), Done \(done.frame)")
+            // behind it: never cut by its edge, once the form has settled. Apple's button is a
+            // UIKit view whose reported frame lags the scroll, so its place is read from the
+            // address under it (16 pt under the button). The header's paper ends about 6 pt
+            // under Done's frame.
+            let address = app.descendants(matching: .any)["passportSentTo"].firstMatch
+            let below = { address.exists ? address.frame.minY : app.textFields["passportEmailField"].firstMatch.frame.minY }
+            let header = { done.frame.maxY + 6 }
+            let settled = settle {
+                let bottom = below() - Spacing.apple
+                return bottom - 52 >= header() - 6 || bottom <= header()
+            }
+            XCTAssertTrue(settled, "\(scene): Continue with Apple cut by the header: field at \(below()), Done \(done.frame), button \(apple.frame)")
             XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1, "\(scene): the field over the keys: \(field.frame), keys \(keyboard.frame)")
             app.terminate()
         }
@@ -64,6 +73,11 @@ final class KeyboardLayoutTests: XCTestCase {
     private func settle(_ condition: @escaping () -> Bool) -> Bool {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
         return XCTWaiter().wait(for: [expectation], timeout: 6) == .completed
+    }
+
+    private enum Spacing {
+        /// The form's spacing between Apple's button and the email under it.
+        static let apple: CGFloat = 16
     }
 
     private func pause(_ seconds: TimeInterval) {

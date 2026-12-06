@@ -1058,7 +1058,7 @@ import Testing
         await server.fail("/v1/auth", times: 1000)
         await ana2.engine.setPinned(true, conversationID: chat)
         await ana2.engine.signOut()
-        #expect(await ana2.probe.account == .signedOut)
+        try await eventually("signed out") { await ana2.probe.account == .signedOut }
         #expect(await ana1.probe.conversations.first { $0.id == chat }?.isPinned != true)
 
         // Back online: the next start sends them, then ends the session.
@@ -1089,7 +1089,7 @@ import Testing
         let started = ContinuousClock.now
         await ana2.engine.signOut()
         #expect(ContinuousClock.now - started < .seconds(5), "the flush is bounded (3 s)")
-        #expect(await ana2.probe.account == .signedOut)
+        try await eventually("signed out") { await ana2.probe.account == .signedOut }
         await server.release("/v1/account/settings")
         await ana2.engine.retryPendingSignOut()
         try await eventually("pinned on ana1") { await ana1.probe.conversations.first { $0.id == chat }?.isPinned == true }

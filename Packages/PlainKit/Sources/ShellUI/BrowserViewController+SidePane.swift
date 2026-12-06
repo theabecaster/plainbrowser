@@ -485,8 +485,16 @@ final class SidePaneGestures: NSObject, UIGestureRecognizerDelegate {
         browser?.sidePaneEdgePanChanged(pan)
     }
 
+    #if DEBUG
+    // TEMPORARY diagnostic (ui-polish): what the pane's swipe saw, read by SidePaneTests.
+    var lastTouch = ""
+    #endif
+
     @objc func paneSwiped(_ swipe: UISwipeGestureRecognizer) {
         guard swipe.state == .ended else { return }
+        #if DEBUG
+        browser?.view.window?.accessibilityIdentifier = "paneSwiped " + lastTouch
+        #endif
         browser?.closeSidePane(animated: true, flicked: true)
     }
 
@@ -506,6 +514,13 @@ final class SidePaneGestures: NSObject, UIGestureRecognizerDelegate {
         guard gestureRecognizer is UISwipeGestureRecognizer, let browser, let divider = browser.sidePaneUI.divider else {
             return true
         }
+        #if DEBUG
+        var chain: [String] = []
+        var walk = touch.view
+        while let v = walk, chain.count < 8 { chain.append(String(describing: type(of: v))); walk = v.superview }
+        let pane = browser.sidePaneUI.controller?.view
+        lastTouch = "view=\(chain.joined(separator: ">")) row=\(Self.isOnListRow(touch.view)) at=\(pane.map { Self.listRow(at: touch.location(in: $0), in: $0) } ?? false)"
+        #endif
         if Self.isOnListRow(touch.view) { return false }
         if let pane = browser.sidePaneUI.controller?.view, Self.listRow(at: touch.location(in: pane), in: pane) { return false }
         return !divider.strip.contains(touch.location(in: browser.view))

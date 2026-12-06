@@ -261,7 +261,8 @@ matching() {
 for l in appCode launchOnly; do
   jq -e ".simAb.$l | type == \"array\" and length > 0" $BUDGETS >/dev/null || { print -u2 "perf-ab: simAb.$l missing in $BUDGETS"; exit 2; }
 done
-changed=(${(f)"$(git diff --name-only $base_sha $cand_sha)"}) || exit 2
+# --no-renames: a moved file counts at both its old and its new path.
+changed=(${(f)"$(git diff --no-renames --name-only $base_sha $cand_sha)"}) || exit 2
 app=(${(f)"$(matching .simAb.appCode $changed)"})
 launch_only=(${(f)"$(matching .simAb.launchOnly $app)"})
 interaction=(${app:|launch_only})
@@ -340,7 +341,7 @@ wait_limit=${PLAIN_AB_WAIT:-3600}
 deadline=$(jq -r .simAb.deadlineSeconds $BUDGETS)
 phase() {  # $1 slots, $2 wait limit, $3 time limit once running, $4 --build|--measure
   local r=0
-  PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_SLOTS=$1 PLAIN_REMOTE_WAIT=$2 tmo $(( $2 + $3 + 300 )) zsh $QUEUE $host $lane-ab \
+  PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_SLOTS=$1 PLAIN_REMOTE_WAIT=$2 tmo $(( $2 + $3 + 300 )) zsh $QUEUE $host $lane \
     "perl -e 'alarm shift; exec @ARGV' $3 zsh -c '. \$HOME/$dir/tool/env.zsh; zsh \$HOME/$dir/tool/perf-ab.sh $4'" || r=$?
   (( r == 75 )) && { print -u2 "perf-ab: no free slot${${1:#1}:+s (both)} on $host within $2 s; refusing (run it again later)"; return 3; }
   (( r == 124 || r == 137 || r == 142 )) && { print -u2 "perf-ab: past the $3 s time limit; stopped"; return 3; }

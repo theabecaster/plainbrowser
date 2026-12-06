@@ -76,6 +76,31 @@ final class PassportCaptureTests: XCTestCase {
         }
     }
 
+    /// Every step of the one sign-in page that reveals itself, on the Passport's sheet and on the
+    /// intro's Messages step: the start, the email field, a typo, the code, a wrong code, the
+    /// profile, a taken username and the print. The sign-in lane's review set, quicker than
+    /// `testCapture1Passport` and `testCapture4IntroMessages` together.
+    func testCapture5SignIn() throws {
+        let steps = ["offer", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken", "print"]
+        for scene in steps {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainPassport", scene]
+            app.launch()
+            pause(scene == "print" ? 2.2 : 4)
+            shot("signin-sheet-\(scene)")
+            app.terminate()
+        }
+        for scene in steps {
+            let app = XCUIApplication.isolated()
+            app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages", "-PlainIntroPassport", scene]
+            app.launch()
+            _ = app.buttons["introNotNow"].waitForExistence(timeout: 20)
+            pause(scene == "print" ? 2.6 : scene == "offer" ? 2.5 : 3.5)
+            shot("signin-intro-\(scene)")
+            app.terminate()
+        }
+    }
+
     private func shot(_ name: String) {
         for screen in XCUIScreen.screens {
             let image = screen.screenshot()

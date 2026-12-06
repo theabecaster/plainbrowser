@@ -101,11 +101,13 @@ extension BrowserViewController {
 
     // MARK: Opening Messages
 
-    /// The Messages chip: the Passport screen when signed out, else Messages, beside the page
-    /// where the side pane can show and full screen elsewhere.
+    /// The Messages chip: the Passport screen until the account has a username (signed out, the
+    /// profile to finish, a session to sign in again), else Messages, beside the page where the
+    /// side pane can show and full screen elsewhere. An account still making its keys opens
+    /// Messages: a finished sign-up or sign-in lands there instead of on the Passport again.
     func showMessages(opening conversation: UUID? = nil) {
         guard let model = messagesModel else { return }
-        if let service = MessagesEntry.service, !service.account.isReady, let showPassport = MessagesEntry.showPassport {
+        if let service = MessagesEntry.service, service.account.account?.handle == nil, let showPassport = MessagesEntry.showPassport {
             return showPassport(self)
         }
         (model as? MessagesServiceModel).map(noteMessagesActive)

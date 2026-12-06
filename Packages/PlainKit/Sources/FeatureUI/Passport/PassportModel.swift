@@ -229,6 +229,10 @@ public final class PassportFixtureService: PassportService {
         public var people: [String: PassportCheck] = [:]
         /// Delete Account asks for a fresh sign-in first.
         public var needsReauth = true
+        /// The account state lands this long after a sign-in or a username returns, one state
+        /// at a time, as the engine's events reach `MessagesService` (its pump runs after the
+        /// call). Zero: at once, inside the call.
+        public var accountDelay: Duration = .zero
         public init() {}
     }
 
@@ -299,10 +303,26 @@ public final class PassportFixtureService: PassportService {
         let account = MessagesAccount(id: "00000000-0000-7000-8000-000000000001", handle: handle, memberNumber: 4213, createdAt: Self.created)
         signInMethod = method
         if handle == nil {
-            self.account = .needsHandle(account)
+            publish([.needsHandle(account)])
         } else {
-            self.account = .ready(account)
+            // A returning account makes its keys, then is ready.
+            publish([.settingUp(account), .ready(account)])
             codeFingerprint = Self.fingerprint
+        }
+    }
+
+    /// The account's next states: at once, or after `accountDelay` each, in order.
+    private func publish(_ states: [MessagesAccountState]) {
+        let delay = script.accountDelay
+        guard delay > .zero else {
+            if let last = states.last { account = last }
+            return
+        }
+        Task { @MainActor [weak self] in
+            for state in states {
+                try? await Task.sleep(for: delay)
+                self?.account = state
+            }
         }
     }
 
@@ -358,12 +378,14 @@ public final class PassportFixtureService: PassportService {
         if script.takenHandles.contains(handle) { throw MessagesError.handleUnavailable(.taken) }
         guard var account = account.account else { throw MessagesError.notSignedIn }
         account.handle = handle
-        self.account = .ready(account)
+        publish([.settingUp(account), .ready(account)])
         codeFingerprint = Self.fingerprint
     }
 
     public func setProfile(_ profile: MessagesProfile) async throws {
         try await step("setProfile")
+        // As the engine: the profile needs the account's store, made with its keys.
+        guard account.isReady else { throw MessagesError.notSignedIn }
         self.profile = profile
     }
 

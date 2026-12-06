@@ -34,14 +34,13 @@ final class MessagesCaptureTests: XCTestCase {
         row.swipeLeft()
         pause(1)
         shot("messages-list-swipe-trailing")
-        list.tap()
+        app.putRowActionsAway(row, in: list, leading: false)
         pause(0.6)
-        print("DIAG row \(row.frame) list \(list.frame)")
         row.swipeRight()
         pause(1)
-        print("DIAG after: \(app.windows.firstMatch.identifier) listHittable=\(list.isHittable)")
+        XCTAssertTrue(list.exists && list.isHittable, "the list stays after the row's swipes")
         shot("messages-list-swipe-leading")
-        list.tap()
+        app.putRowActionsAway(row, in: list, leading: true)
         pause(0.6)
 
         // A pinned conversation: Ana, with cards, a reply, reactions.

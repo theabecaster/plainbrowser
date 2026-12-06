@@ -236,5 +236,43 @@ final class SidePaneTests: XCTestCase {
         // Its leading actions: Pin or Unpin, Mark Read or Mark Unread.
         let leading = app.buttons.matching(NSPredicate(format: "label IN %@", ["Pin", "Unpin", "Mark Read", "Mark Unread"])).firstMatch
         XCTAssertTrue(leading.waitForExistence(timeout: 3) && leading.isHittable, "the row's leading actions show")
+        // The capture's order: the other way, a tap that puts the actions away, then this way again.
+        app.putRowActionsAway(row, in: list, leading: true)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        row.swipeLeft()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertTrue(list.exists && list.isHittable, "the pane stays open after the trailing swipe")
+        app.putRowActionsAway(row, in: list, leading: false)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertTrue(list.exists && list.isHittable, "the pane stays open after the tap")
+        row.swipeRight()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertTrue(list.exists && list.isHittable, "the pane stays open after the second leading swipe")
+        XCTAssertTrue(leading.waitForExistence(timeout: 3) && leading.isHittable, "the row's leading actions show again")
+    }
+
+    /// The pane's seam is the divider along its whole length, over a row too (iPadOS: a column's
+    /// divider is grabbed anywhere on it): a drag from there toward the edge closes the pane,
+    /// while the row's own swipe starts inside it.
+    func testADragFromTheSeamOverARowClosesThePane() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list"]
+        app.launch()
+        let list = app.descendants(matching: .any)["messages.list"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 30))
+        try XCTSkipUnless(app.windows.firstMatch.frame.width >= 600, "needs the Duo's inner screen, where Messages is the side pane")
+        if app.keyboards.firstMatch.exists {
+            app.closeSearchSheet()
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+        }
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row").element(boundBy: 0)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: list.frame.minX + 6, dy: row.frame.midY))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: list.frame.width - 50, dy: 0)),
+                    withVelocity: XCUIGestureVelocity(700), thenHoldForDuration: 0.4)
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !list.exists || !list.isHittable }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: 5), .completed, "a drag from the seam closes the pane")
     }
 }

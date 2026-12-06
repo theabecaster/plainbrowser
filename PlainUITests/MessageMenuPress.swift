@@ -56,3 +56,15 @@ extension XCUIApplication {
         return false
     }
 }
+
+extension XCUIApplication {
+    /// Puts a list row's swipe actions away with a tap on the row's own content, on the side away
+    /// from the actions (`leading`: the actions shown are the leading ones), and away from the
+    /// side pane's seam. A tap at the list's middle landed on the row's own Mute or Delete where
+    /// the first row sits there (the Duo's inner screen, 2026-12-06).
+    func putRowActionsAway(_ row: XCUIElement, in list: XCUIElement, leading: Bool) {
+        let frame = list.frame
+        let x = leading ? frame.maxX - 40 : frame.minX + 40
+        coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: row.frame.midY)).tap()
+    }
+}

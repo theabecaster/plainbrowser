@@ -17,7 +17,15 @@ final class NearbyCaptureTests: XCTestCase {
             app.launchArguments += ["-PlainPassport", scene]
             app.launch()
             // The drop-down opens by itself in these scenes and brings its rows on screen.
-            _ = app.buttons["passportNearby"].firstMatch.waitForExistence(timeout: 10)
+            let row = app.buttons["passportNearby"].firstMatch
+            _ = row.waitForExistence(timeout: 10)
+            // At the accessibility sizes the scene opens it below the screen: scrolled to by hand.
+            var swipes = 0
+            while !row.isHittable, swipes < 10 {
+                app.swipeUp()
+                swipes += 1
+            }
+            if swipes > 0 { app.swipeUp() }
             pause(scene == "nearby-found" ? 4 : 2.5)
             shot(scene)
             app.terminate()

@@ -106,6 +106,12 @@ public enum SecretItem: Hashable, Sendable {
     /// id is the token's hash), in the app's own group, so a later Sign Out, which deletes the
     /// device items, never drops an earlier one.
     case signOutToken(ID16)
+    /// The token of a session another phone ended ("Sign in again": the account key replaced,
+    /// or this device removed from the list). Kept only to ask, at each start, whether the
+    /// account was deleted since; then this phone erases everything it holds (review N15). The
+    /// server keeps no session for it, so it authorizes nothing. In the app's own group, apart
+    /// from the session item the extensions read.
+    case endedSession
 
     public enum Group: Sendable { case appOnly, shared }
     public enum Accessibility: Sendable { case whenUnlocked, afterFirstUnlockThisDeviceOnly }
@@ -121,6 +127,7 @@ public enum SecretItem: Hashable, Sendable {
         case .snapshotKey: "snapshot-key"
         case .pendingAccountKey(let id): "pending-account-key.\(id.hex)"
         case .signOutToken(let id): "sign-out-token.\(id.hex)"
+        case .endedSession: "ended-session"
         }
     }
 
@@ -128,7 +135,7 @@ public enum SecretItem: Hashable, Sendable {
     /// pending one.
     public var group: Group {
         switch self {
-        case .pendingAccountKey, .signOutToken: .appOnly
+        case .pendingAccountKey, .signOutToken, .endedSession: .appOnly
         default: isAccountKey ? .appOnly : .shared
         }
     }

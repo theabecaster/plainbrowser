@@ -330,14 +330,28 @@ func (s *Service) endedSession(ctx context.Context, hash []byte) error {
 	return errSessionInvalid.With("reason", reason)
 }
 
-// recordEnded keeps the reason for each ended session's token (auth §7.6).
-func recordEnded(ctx context.Context, tx pgx.Tx, hashes [][]byte, reason string, now time.Time) error {
+// recordEnded keeps the reason for each ended session's token (auth §7.7).
+// account is the sessions' account while it still exists (a device-list
+// change), so a later deletion can reach a phone that shows "Sign in again"
+// (review N15); nil for a deletion's own rows, which keep no account id.
+func recordEnded(ctx context.Context, tx pgx.Tx, hashes [][]byte, reason string, account *ids.ID, now time.Time) error {
 	if len(hashes) == 0 || reason == "" {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO ended_sessions (token_hash, reason, ended_at)
-		SELECT h, $2, $3 FROM unnest($1::bytea[]) AS h
-		ON CONFLICT (token_hash) DO UPDATE SET reason = excluded.reason, ended_at = excluded.ended_at`, hashes, reason, now)
+	_, err := tx.Exec(ctx, `INSERT INTO ended_sessions (token_hash, reason, ended_at, account_id)
+		SELECT h, $2, $3, $4 FROM unnest($1::bytea[]) AS h
+		ON CONFLICT (token_hash) DO UPDATE SET reason = excluded.reason, ended_at = excluded.ended_at,
+			account_id = excluded.account_id`, hashes, reason, now, account)
+	return err
+}
+
+// endedAccountDeleted turns the account's earlier ended sessions into
+// account_deleted, from the deletion's own time, and forgets the account id
+// (review N15): a phone still holding such a token erases what it holds at
+// its next check, and no row links a token to the deleted account.
+func endedAccountDeleted(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE ended_sessions SET reason = $2, ended_at = $3, account_id = NULL
+		WHERE account_id = $1`, account, EndDeleted, now)
 	return err
 }
 
@@ -355,29 +369,32 @@ func EndDeviceSessions(ctx context.Context, tx pgx.Tx, devices []ids.ID, keep id
 	if len(devices) == 0 {
 		return nil
 	}
-	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE device_id = ANY($1) AND id <> $2 RETURNING id, token_hash`, devices, keep)
+	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE device_id = ANY($1) AND id <> $2 RETURNING id, token_hash, account_id`, devices, keep)
 	if err != nil {
 		return err
 	}
 	type ended struct {
-		id   ids.ID
-		hash []byte
+		id      ids.ID
+		hash    []byte
+		account ids.ID
 	}
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ended, error) {
 		var e ended
-		return e, r.Scan(&e.id, &e.hash)
+		return e, r.Scan(&e.id, &e.hash, &e.account)
 	})
 	if err != nil {
 		return err
 	}
 	gone := make([]ids.ID, 0, len(list))
-	hashes := make([][]byte, 0, len(list))
+	byAccount := map[ids.ID][][]byte{}
 	for _, e := range list {
 		gone = append(gone, e.id)
-		hashes = append(hashes, e.hash)
+		byAccount[e.account] = append(byAccount[e.account], e.hash)
 	}
-	if err := recordEnded(ctx, tx, hashes, reason, now); err != nil {
-		return err
+	for account, hashes := range byAccount {
+		if err := recordEnded(ctx, tx, hashes, reason, &account, now); err != nil {
+			return err
+		}
 	}
 	for _, id := range gone {
 		if _, err := tx.Exec(ctx, `DELETE FROM auth_challenges WHERE session_id = $1`, id); err != nil {

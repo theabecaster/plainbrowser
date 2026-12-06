@@ -189,7 +189,11 @@ actor MessagesEngine: MessagesBackend {
     /// The ids of sign-outs the server has not confirmed (their tokens are Keychain items), when
     /// there is no folder to keep them in (tests).
     var memorySignOuts: [String] = []
-    var signOutRetrying = false
+    /// The pass over pending sign-outs in progress: passes run one after another, and an
+    /// enrollment waits for it (a reinstall's old entry must read as signed out first).
+    var signOutTask: Task<Void, Never>?
+    /// The server side of the last Sign Out, which runs after the erase.
+    var leavingTask: Task<Void, Never>?
     /// The prekey upkeep is running: one at a time (a second would take the first's new keys
     /// for orphans).
     var prekeyUpkeep = false
@@ -308,7 +312,14 @@ actor MessagesEngine: MessagesBackend {
         session = data.flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
         endNotice = session?.ended
         guard session != nil else { return }
-        token = (try? config.secrets.read(.session)).flatMap { $0 }.map { Base64URL.encode($0) }
+        let raw = (try? config.secrets.read(.session)).flatMap { $0 }
+        // A Sign Out keeps its token as pending before it erases anything: a session whose token
+        // is pending was being signed out when the app stopped, so the erase finishes now.
+        if let raw, let id = PendingSignOuts.id(of: raw), pendingSignOutIDs().contains(id) {
+            eraseLocalNow(deleteAccountKey: false)
+            return
+        }
+        token = raw.map { Base64URL.encode($0) }
         if token == nil { session?.invalid = true }
         if session?.enrolled == true { await openEnrolledStore() }
     }
@@ -367,6 +378,8 @@ actor MessagesEngine: MessagesBackend {
             // asked once per activation, beside everything else (review M15, account minors).
             Task { await self.retryPendingSignOut() }
             if session?.banned == true, token != nil { Task { _ = try? await self.banRule() } }
+            // "Sign in again": was the account deleted since (review N15)?
+            if session?.invalid == true { Task { await self.checkEndedAccount() } }
             await resume()
             // Back from the background with a conversation still on screen: what came meanwhile
             // is read, and its signal runs again.
@@ -428,6 +441,12 @@ actor MessagesEngine: MessagesBackend {
             session?.invalid = true
             session?.ended = reason
             endNotice = reason
+            // Another phone ended this session, and the server keeps its token's reason: the
+            // token stays as the check credential that tells this phone of a later deletion
+            // (review N15). A session that just expired leaves nothing to ask.
+            if reason != nil, let token, let raw = Base64URL.decode(token), raw.count == 32 {
+                try? config.secrets.write(.endedSession, raw)
+            }
             // The token is deleted only if it is still the one that failed (auth §7.3): `used`
             // above, or a call that did not say, in which case the one token this process holds.
             try? config.secrets.delete(.session)

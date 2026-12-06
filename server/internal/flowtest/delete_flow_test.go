@@ -385,11 +385,29 @@ func TestRateLimits(t *testing.T) {
 	}
 	e.want(e.call("PUT", "/v1/account/handle", tok, map[string]any{"handle": "ana"}), 429, "rate_limited")
 
-	// Delete: 3 a day per account. Re-authentication: 10 an hour.
-	for i := 0; i < 3; i++ {
+	// Delete: 3 a day per account, counting only attempts that got past the
+	// re-check (N16). Refused or cancelled re-checks never lock it.
+	for i := 0; i < 5; i++ {
 		e.want(e.call("POST", "/v1/account/delete", tok, map[string]any{}), 403, "reauth_required")
 	}
-	e.want(e.call("POST", "/v1/account/delete", tok, map[string]any{}), 429, "rate_limited")
+	// Attempts that passed the re-check and still failed count, once each.
+	e.bucket.Fail = func(op, key string) error { return errors.New("down") }
+	for i := 0; i < 3; i++ {
+		e.passkeyReauth(pk, tok)
+		e.want(e.call("POST", "/v1/account/delete", tok, map[string]any{}), 503, "unavailable")
+	}
+	e.bucket.Fail = nil
+	e.passkeyReauth(pk, tok)
+	r = e.want(e.call("POST", "/v1/account/delete", tok, map[string]any{}), 429, "rate_limited")
+	// The real wait, to the end of the UTC day, for the app to show (N16).
+	now := e.clock.Now().UTC()
+	wait := now.Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now)
+	if want := float64((wait + time.Second - 1) / time.Second); r.Body["retry_after_s"] != want {
+		t.Fatalf("delete retry_after_s %v, want %v", r.Body["retry_after_s"], want)
+	}
+	if e.count(`SELECT count(*) FROM accounts WHERE id = $1`, e.accountID(tok)) != 1 {
+		t.Fatal("a limited delete deleted")
+	}
 	e.clock.Advance(time.Hour)
 	for i := 0; i < 10; i++ {
 		e.passkeyReauth(pk, tok)

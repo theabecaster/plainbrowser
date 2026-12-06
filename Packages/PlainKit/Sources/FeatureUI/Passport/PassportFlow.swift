@@ -156,6 +156,9 @@ public final class PassportFlow {
     @ObservationIgnored private var isClosed = false
     @ObservationIgnored private var handleCheck: Task<Void, Never>?
     @ObservationIgnored private var handleCheckInterval: OSSignpostIntervalState?
+    /// Return was pressed on the username while it was being checked: Continue runs once the
+    /// check says it is free.
+    @ObservationIgnored private(set) var continuesWhenChecked = false
     @ObservationIgnored private var suggestedHandle: String?
     @ObservationIgnored private var suggestedName: String?
     /// Whose remembered Apple name to forget once the engine has it.
@@ -754,6 +757,7 @@ public final class PassportFlow {
     private func handleChanged() {
         handleCheck?.cancel()
         endHandleCheckInterval()
+        continuesWhenChecked = false
         failure = nil
         let handle = handleText
         guard !handle.isEmpty else {
@@ -783,6 +787,28 @@ public final class PassportFlow {
             self.endHandleCheckInterval()
             self.handleStatus = status
             if case .problem = status { Haptic.nothingThere.play() }
+            // Return during the check: Continue now that the answer is in, or the line says why not.
+            if self.continuesWhenChecked {
+                self.continuesWhenChecked = false
+                if status == .available { await self.setHandle() }
+            }
+        }
+    }
+
+    /// Return on the username: Continue when it can run. While the name is being checked, Continue
+    /// runs as soon as it is free; after a failed check, the check runs again first. Otherwise the
+    /// line under the field already says why, and the haptic says the key was heard.
+    public func submitHandle() async {
+        switch handleStatus {
+        case .available:
+            await setHandle()
+        case .checking:
+            continuesWhenChecked = true
+        case .failed:
+            retryHandleCheck()
+            continuesWhenChecked = true
+        case .empty, .problem:
+            Haptic.nothingThere.play()
         }
     }
 

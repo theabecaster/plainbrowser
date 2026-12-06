@@ -30,7 +30,9 @@ public final class MessagesSafety {
         model.onBanned = { [weak self] rule in
             host?.dismiss(animated: true) { self?.onBanned(rule) }
         }
-        let controller = UIHostingController(rootView: ReportView(model: model) { host?.dismiss(animated: true) })
+        // The sheet's content ends at the keyboard's top: hosted as is, the report's list kept no
+        // room for the keyboard and the note stayed under it (keyboard pass, 2026-12-05).
+        let controller = KeyboardFittingSheet(rootView: ReportView(model: model) { host?.dismiss(animated: true) })
         host = controller
         controller.modalPresentationStyle = .formSheet
         controller.sheetPresentationController?.prefersGrabberVisible = false

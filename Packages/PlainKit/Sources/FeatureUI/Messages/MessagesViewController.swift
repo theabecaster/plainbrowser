@@ -204,7 +204,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     }
 
     private func presentSheet(_ content: some View, detents: [UISheetPresentationController.Detent]) {
-        let host = UIHostingController(rootView: NavigationStack { content })
+        let host = KeyboardExpandingSheet(rootView: NavigationStack { content })
         host.view.backgroundColor = .clear
         host.modalPresentationStyle = .pageSheet
         if let sheet = host.sheetPresentationController {

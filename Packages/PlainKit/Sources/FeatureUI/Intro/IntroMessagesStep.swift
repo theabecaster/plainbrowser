@@ -38,6 +38,8 @@ struct MessagesPage: View {
     @State private var formHeight: CGFloat = 0
     @State private var headingHeight: CGFloat = 0
     @State private var pictureHeight: CGFloat = 0
+    /// The scroll view's height over the keyboard (`visibleRoom`).
+    @State private var room: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -55,6 +57,9 @@ struct MessagesPage: View {
                                     .hidden()
                                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pictureHeight = $0 }
                             }
+                            // Measured while hidden too, so the choice holds.
+                            .opacity(showsHeading ? 1 : 0)
+                            .frame(height: showsHeading ? nil : 0, alignment: .top)
                         if model.messagesFlow?.stage == .notifications {
                             // The Turn On card: what a friend's message will look like.
                             NotificationPreviewBanner()
@@ -66,20 +71,30 @@ struct MessagesPage: View {
                                 .transition(.opacity)
                         }
                         Spacer(minLength: 12)
-                        MessagesForm(model: model, scroll: scroll)
+                        MessagesForm(model: model, scroll: scroll, room: room)
                             .padding(.top, 14)
                             .padding(.bottom, 12)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
                             .entrance(4)
                     }
-                    .frame(minHeight: proxy.size.height)
+                    // The room over the keyboard, where the scroll view says it.
+                    .frame(minHeight: room > 0 ? min(room, proxy.size.height) : proxy.size.height)
                     .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: model.messagesEngaged)
                     .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: model.messagesFlow?.stage == .notifications)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
+                .visibleRoom($room)
             }
         }
+    }
+
+    /// The headline steps aside while a field is open and it would not fit over the keyboard with
+    /// the form: cut in half under the dawn window it read as broken (keyboard pass, 2026-12-05).
+    private var showsHeading: Bool {
+        guard model.messagesEngaged, room > 0, headingHeight > 0 else { return true }
+        // The form's height has its own padding in it.
+        return 24 + headingHeight + 12 + formHeight <= room
     }
 
     /// The conversation shows at the start, when the headline, it and the form all fit.
@@ -94,6 +109,8 @@ struct MessagesPage: View {
 struct MessagesForm: View {
     @Bindable var model: IntroModel
     var scroll: ScrollViewProxy?
+    /// The page's visible height over the keyboard (`PassportSignInForm.room`).
+    var room: CGFloat = 0
 
     var body: some View {
         if let flow = model.messagesFlow {
@@ -104,7 +121,8 @@ struct MessagesForm: View {
                     notNow: { model.messagesNotNow() },
                     finished: { model.passportEnded(.finished, generation: generation) }
                 ),
-                scroll: scroll
+                scroll: scroll,
+                room: room
             )
             .onChange(of: flow.stage, initial: true) { _, stage in
                 // A banned account ends the step (and an update intro) at once.

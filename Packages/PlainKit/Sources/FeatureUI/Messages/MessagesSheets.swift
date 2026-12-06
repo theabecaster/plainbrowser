@@ -332,6 +332,9 @@ struct PeoplePickerView: View {
             if mode == .new, picked.count > 1 {
                 Section {
                     TextField(MessagesWording.groupNameOptional, text: $groupName)
+                        // The last thing to type before the people are picked: Return closes the
+                        // keyboard; the sheet's button starts the group.
+                        .submitLabel(.done)
                         .accessibilityIdentifier("messages.people.groupName")
                 }
                 .paperRows()

@@ -120,6 +120,7 @@ public final class IntroViewController: UIViewController {
 
         if isUpdate {
             model.onStepChange = { [weak self] step in self?.stepChanged(to: step) }
+            model.onTypingChange = { [weak self] in self?.typingChanged() }
             model.onFinish = { [weak self] completed in self?.finished(completed: completed) }
             mark.isHidden = true
             markPlace = .gone
@@ -130,6 +131,7 @@ public final class IntroViewController: UIViewController {
         splashTap.cancelsTouchesInView = false
         view.addGestureRecognizer(splashTap)
         model.onStepChange = { [weak self] step in self?.stepChanged(to: step) }
+        model.onTypingChange = { [weak self] in self?.typingChanged() }
         model.onFinish = { [weak self] completed in self?.finished(completed: completed) }
         // Icon previews decode off the main thread now, so the icon step has them when it comes.
         Task { [model] in await model.loadPreviews() }
@@ -382,7 +384,7 @@ public final class IntroViewController: UIViewController {
     // MARK: Steps
 
     private func scene(_ step: IntroModel.Step) -> DawnView.Scene {
-        IntroLayout.scene(step, safe: stage, mode: model.mode, trailingControls: trailingControls)
+        IntroLayout.scene(step, safe: stage, mode: model.mode, trailingControls: trailingControls, typing: model.typingOnPhone)
     }
 
     /// The room the music's glyph and Skip take at the dawn window's right edge, so a band's
@@ -397,6 +399,13 @@ public final class IntroViewController: UIViewController {
         let skip = model.showsSkip ? max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: 33) + 2 * IntroLayout.controlPadding) : 0
         let glyph = max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: 22) + 2 * IntroLayout.controlPadding)
         return IntroLayout.rowInset + skip + glyph
+    }
+
+    /// A Messages field opened or closed on the phone's layout: the window closes to a band for the
+    /// keyboard, or opens again, on the curve the page moves on.
+    private func typingChanged() {
+        guard let step = model.step, dawn.scene != nil else { return }
+        dawn.apply(scene(step), animation: Motion.prefersCrossfade ? IntroMotion.crossfade : Motion.reveal)
     }
 
     private func stepChanged(to step: IntroModel.Step?) {

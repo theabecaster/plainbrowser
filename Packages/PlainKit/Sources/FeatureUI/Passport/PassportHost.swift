@@ -256,7 +256,8 @@ public final class PassportHost {
     /// `-PlainPassport <scenario>` (Debug builds): the Passport on a scripted account, with no
     /// server and no system sheets, for captures and UI work.
     ///
-    /// `offer`, `offer-closed`, `email`, `email-typo`, `email-code`, `email-wrong`, `handle`,
+    /// `offer`, `offer-closed`, `email`, `email-typo`, `email-code`, `email-wrong`, `email-late`,
+    /// `email-retry`, `handle`,
     /// `handle-taken`, `print`, `home`, `code`,
     /// `scanned`, `add`, `mycode`, `profile`, `requests`, `requests-busy`, `requests-failed`,
     /// `banned`, `scanner`, `found:<handle>`,
@@ -279,7 +280,8 @@ public final class PassportHost {
         let parts = scenario.split(separator: ":", maxSplits: 1).map(String.init)
         let name = parts[0]
         let argument = parts.count > 1 ? parts[1] : "ben"
-        let signedOut = ["offer", "offer-closed", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken", "print",
+        let signedOut = ["offer", "offer-closed", "email", "email-typo", "email-code", "email-wrong", "email-late", "email-retry",
+                         "handle", "handle-taken", "print",
                          "again-replaced", "again-email", "deleted", "switch"].contains(name)
         let service = name == "banned" ? PassportFixtureService.banned()
             : signedOut ? PassportFixtureService() : PassportFixtureService.signedIn()
@@ -338,6 +340,17 @@ public final class PassportHost {
             guard name != "email-typo" else { return true }
             await flow.sendCode()
             if name == "email-wrong" { flow.setCodeText("123450") }
+        case "email-late":
+            // A code sent 40 seconds ago: Resend Code is on and the spam line shows (the code's
+            // tallest state).
+            flow.restore(PassportFlow.EmailDraft(email: "ana@example.com", sentAt: Date().addingTimeInterval(-40)))
+        case "email-retry":
+            // The code was not checked (offline): the failure line and Try Again under it.
+            flow.startEmail()
+            flow.setEmailText("ana@example.com")
+            await flow.sendCode()
+            service.script.nextFailure = .offline
+            flow.setCodeText("123456")
         case "offer-closed":
             // The server's cap: the offer's failure line.
             service.script.signUpsClosed = true
@@ -369,7 +382,8 @@ public final class PassportHost {
 
     /// `-PlainIntroPassport <scene>` (Debug builds): the intro's Messages step on a scripted
     /// account, with no server and no system sheets: `offer`, `offer-closed`, `email`,
-    /// `email-typo`, `email-code`, `email-wrong`, `handle`, `handle-taken`, `print`, `name`.
+    /// `email-typo`, `email-code`, `email-wrong`, `email-late`, `email-retry`, `handle`,
+    /// `handle-taken`, `print`, `name`.
     static let introDebugArgument = "-PlainIntroPassport"
 
     static var introDebugScenario: String? {

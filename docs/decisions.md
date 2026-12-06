@@ -9274,6 +9274,53 @@ it doesn't break apart and make conversations incoherent."
   budget, design §5); the group-name and verified-mark paths have no fake-server test (the fake
   server is DM-only and has no scanner).
 
+## Forms with the keyboard up, and the Return key (2026-12-05, fix-keyboard-layouts lane)
+
+- **Chosen:** one rule for every Messages and sign-in form (docs/ui-reference.md, "Forms with the
+  keyboard up"): the open field and its line stay above the keyboard; where the whole form fits
+  over the keyboard it all stays in view (the intro's Not Now with it); what gives way first is
+  decoration, then the heading. On a phone the intro's dawn window closes to a band while a
+  Messages field is open (`IntroLayout.windowHeight(typing:)`), and the heading steps aside where
+  it can't fit with the form (the sheet and the intro), instead of being cut in half at the scroll
+  view's edge. List notes (both reports) scroll themselves clear (`revealsAboveKeyboard`).
+- **Why:** the owner saw the fields "collapse weird" on the Duo's outer screen, where the keyboard
+  takes most of the height; captures with the keyboard up (`KeyboardCaptureTests`, every matrix
+  row) found Not Now under the keys on the intro, "Your Profile" cut under the dawn window, the
+  sheet's heading cut under its header, and both reports' notes under the keyboard. One shared
+  rule from the scroll view's own room, never a per-device size.
+- **Why not hide Not Now or move it to the top row:** the top row holds Skip (the whole intro);
+  two ways out side by side read as the same thing. Not Now stays the form's last control, kept in
+  view when the form fits and a scroll away when it doesn't (AX sizes, phones on their side).
+- **Return key (owner):** Next moves on, the last field's Return performs the action, and when the
+  action can't run the keyboard stays and the line says why. The username's Return during its
+  availability check continues once it is free (`PassportFlow.submitHandle`). A hardware Return
+  sends in both composers, Shift-Return makes a new line; the on-screen Return makes a new line,
+  as in Messages. Marked text (Japanese input) keeps Return to confirm it in the chat composer.
+- **Matrix:** two rows added, `17-ax3` and `duo-outer-ax3`, for an accessibility text size with
+  the keyboard up on the standard phone and the outer screen.
+- **The room over the keyboard comes from the scroll view** (`visibleRoom`, its container less its
+  insets), not a GeometryReader around it: in the Passport sheet the reader kept its full height
+  with the keyboard up, so the heading stayed and was cut. The form scrolls again whenever that
+  room changes (the keyboard rising or settling) and whenever it grows (a line, the spam line);
+  each newer scroll cancels the one waiting.
+- **Hardware Return is a key command** (`ComposerTextView.keyCommands`, priority over the text
+  system, refused while text is being composed) and, in SwiftUI, `onKeyPress` with the first
+  responder asked about marked text (`KeyboardComposition`). Known gap: the test Macs' simulator
+  hands a typed hardware key to the window and to no text view while the on-screen keyboard is up,
+  so `KeyboardReturnTests` skips its hardware half there; the device pass checks it on the Duo or
+  an iPad with a keyboard.
+- **The report sheet ends at the keyboard** (`KeyboardFittingSheet`: the hosting view's bottom on
+  `keyboardLayoutGuide`): presented as a plain `UIHostingController` form sheet, its list kept no
+  room for the keyboard and the note stayed under it on every phone.
+- **Messages sheets with a medium detent open to the large one** when their own field takes the
+  keyboard (`KeyboardExpandingSheet`): at AX3 on the Duo's outer screen the group's name sat
+  under the keyboard in the half sheet.
+- **Codex rounds:** code round 1 (four findings, all fixed: composed text and a hardware Return in
+  Site Comments, stale delayed scrolls, the spam line's growth, the heading check's padding); code
+  round 2 on the follow-ups (the sheet's observer across deinit isolation, Command/Control-Return
+  left to the system; both fixed); design on
+  the contact sheets (no blocking issues; Not Now is a scroll away, peeking over the keyboard, where
+  the form doesn't fit; Site Comments' "−12" over-limit count is left to that screen's lane).
 ## Messages test flakes: one test race, three engine races (2026-12-05, fix-history-flake lane)
 
 - **`aNewPhoneGetsTheHistory` was a test race, not a sync bug.** Ben's reply and Ana's next

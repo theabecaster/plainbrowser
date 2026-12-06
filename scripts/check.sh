@@ -97,7 +97,9 @@ q=$(jq -r '.quarantined | length' <<<$plan)
 (( q )) && print "  skipped, quarantined: $(jq -r '.quarantined | join(" ")' <<<$plan)"
 
 # The job: one queued command, every test.sh run in it, whatever fails.
-cmd="rm -rf build/test && mkdir -p build/test && rc=0"
+# First line: the tree the lane holds (plain-remote snapshots what it copied), so the result is
+# recorded only for exactly that content.
+cmd="print -r -- \"plain-check tree \$(git rev-parse 'HEAD^{tree}' 2>/dev/null)\"; rm -rf build/test && mkdir -p build/test && rc=0"
 for r in ${(f)"$(jq -c '.runs[]' <<<$plan)"}; do
   args=(${(qq)${(f)"$(jq -r '.[]' <<<$r)"}})
   cmd+="; PLAIN_SIM_PREFIX=plain-$lane scripts/test.sh ${(j: :)args} || rc=1"
@@ -119,14 +121,13 @@ fi
 
 queue=~/.claude/scripts/plain-remote.zsh
 [[ -x $queue ]] || { print -u2 "check.sh: the job queue $queue is missing (docs/testing.md)"; exit 2; }
-# What is tested: HEAD and its tree, if the checkout is clean now and still is when the job ends
-# (plain-remote copies the working tree when a slot frees, which can be later).
-clean_at_start=0
-[[ -z $(git status --porcelain) ]] && clean_at_start=1
-tested_sha=$(git rev-parse HEAD) tested_tree=$(git rev-parse 'HEAD^{tree}')
 start=$SECONDS
 rc=0
-$queue $host $lane "$cmd" || rc=$?
+joblog=$(mktemp -t plain-check)
+trap 'rm -f $joblog' EXIT
+$queue $host $lane "$cmd" 2>&1 | tee $joblog || true
+rc=${pipestatus[1]}
+lane_tree=$(sed -n 's/^plain-check tree //p' $joblog | head -1)
 took=$(( SECONDS - start ))
 
 out=build/check/$(date +%Y%m%d-%H%M%S)
@@ -143,12 +144,15 @@ fi
 result=pass
 (( rc )) && result=fail
 [[ $result == pass && -s $out/flaky.txt ]] && result=flaky
-# Recorded for --status only when the tree that ran is exactly that commit's: clean before and
-# after, and HEAD unchanged while the job waited and ran.
-if (( tier >= 2 && clean_at_start )) && [[ -z $(git status --porcelain) && $(git rev-parse HEAD) == $tested_sha ]]; then
-  print -r -- "$(date +%Y-%m-%dT%H:%M) $lane $tier $tested_tree $tested_sha $result" >> $log_file
-elif (( tier >= 2 )); then
-  print "  not recorded for --status: the checkout had changes, or HEAD moved during the run"
+# Recorded for --status only for the content that really ran: the lane's tree, when it is a
+# commit's tree here (HEAD's, or an earlier one if HEAD moved during the run).
+if (( tier >= 2 )) && [[ -n $lane_tree ]]; then
+  sha=$(git log -n 200 --format='%H %T' HEAD | awk -v t=$lane_tree '$2 == t { print $1; exit }')
+  if [[ -n $sha ]]; then
+    print -r -- "$(date +%Y-%m-%dT%H:%M) $lane $tier $lane_tree $sha $result" >> $log_file
+  else
+    print "  not recorded for --status: the tested files were not a commit (uncommitted changes)"
+  fi
 fi
 
 print

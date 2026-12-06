@@ -92,6 +92,15 @@ sim_for() {
 # Every UI test launch must use throwaway state, wherever it runs. Refuse otherwise.
 scripts/lib/check-isolation.zsh
 
+# True when the swift test run recorded every test its filter selects (none were cut off by a
+# crash): a second try of the failures alone is fair only then.
+swift_complete() {
+  local listed ran
+  listed=$(cd Packages/PlainKit && swift test list --skip-build 2>/dev/null | grep -cE "${${filter[2]:-.}}") || return 1
+  read ran _ <<<"$(python3 $results swift-count build/test/swift*.xml(N))"
+  (( ${ran:-0} >= listed ))
+}
+
 # --- swift test (macOS) ---
 if [[ $swift != none ]]; then
   filter=()
@@ -107,6 +116,10 @@ if [[ $swift != none ]]; then
       failed=1
       note "FAIL $label: no test failed, so the build or the runner did (build/test/swift.log)"
       grep -E 'error:' build/test/swift.log | sort -u | head -15 || true
+    elif (( retry )) && ! swift_complete; then
+      failed=1
+      note "FAIL $label: ${#fails} failed, and the run stopped before every test ran (build/test/swift.log)"
+      print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary
     elif (( retry )); then
       rm -rf build/test/swift-rerun && mkdir -p build/test/swift-rerun
       rerun_rc=0
@@ -155,6 +168,19 @@ run_tests() {
     failed=1
     note "FAIL $label: $p passed, but the run failed without a failed test (crash or timeout?) ($log)"
     grep -E 'error:|failed|encountered an error' $log | sort -u | head -15 || true
+    return
+  fi
+  # A second try of the failures alone is fair only when the first run reached every test.
+  local listargs=() expected=0 a
+  for a in "$@"; do [[ $a == test ]] && listargs+=test-without-building || listargs+=$a; done
+  if "${listargs[@]}" -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
+      -test-enumeration-output-path ${bundle:r}-list.json > ${log:r}-list.log 2>&1; then
+    expected=$(jq '[.. | objects | select(has("enabledTests")) | .enabledTests[]] | length' ${bundle:r}-list.json 2>/dev/null || print 0)
+  fi
+  if (( retry && (expected == 0 || p + f + s < expected) )); then
+    failed=1
+    note "FAIL $label: $f failed, and $(( p + f + s )) of ${expected:-?} tests ran: the run stopped early ($bundle)"
+    print -l -- ${fails/#/  } | tee -a $summary
     return
   fi
   if (( ! retry )); then

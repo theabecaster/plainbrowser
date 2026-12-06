@@ -58,9 +58,15 @@ final class BlockedPageCaptureTests: XCTestCase {
         field.typeText(address + "\n")
     }
 
-    /// Every screen, named `<name>-<width>x<height>` when there is more than one (the Duo).
+    /// Every screen, named `<name>-<width>x<height>` when there is more than one (the Duo). On a
+    /// real Duo only the screen in use can be captured (the other is off), so a device run takes
+    /// the main screen alone; simulators keep both.
     private func shot(_ name: String) {
+        #if targetEnvironment(simulator)
         let screens = XCUIScreen.screens
+        #else
+        let screens = [XCUIScreen.main]
+        #endif
         for screen in screens {
             let image = screen.screenshot()
             let size = image.image.size

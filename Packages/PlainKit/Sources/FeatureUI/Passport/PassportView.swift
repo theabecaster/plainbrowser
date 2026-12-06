@@ -185,7 +185,8 @@ struct PassportHomeView: View {
             }
             .paperRows()
 
-            Section {
+            // Sharing and adding friends need this phone's keys: hidden while setup waits.
+            if home.setupStep == nil { Section {
                 if PassportCamera.exists {
                     Button { coordinator.scanTapped() } label: { row("Scan a Code", "qrcode.viewfinder") }
                         .accessibilityIdentifier("passportScan")
@@ -205,7 +206,7 @@ struct PassportHomeView: View {
                     .accessibilityIdentifier("passportRequests")
                 }
             }
-            .paperRows()
+            .paperRows() }
 
             if !coordinator.entries.isEmpty || notificationsValue != nil {
                 Section {
@@ -329,7 +330,7 @@ struct PassportHomeView: View {
                 ProgressView()
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text("Waiting for iCloud Keychain").foregroundStyle(Style.ink)
-                    Text("Your Messages key is on its way from your other device.").font(.footnote).foregroundStyle(Style.inkSecondary)
+                    Text("Waiting for iCloud to bring your Messages key from your other device.").font(.footnote).foregroundStyle(Style.inkSecondary)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -342,7 +343,7 @@ struct PassportHomeView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("passportSetupMissing")
-            Button { home.keepWaiting() } label: { row("Keep Waiting", "arrow.clockwise") }
+            Button { home.keepWaiting() } label: { row("Check Again", "arrow.clockwise") }
                 .accessibilityIdentifier("passportSetupWait")
                 .disabled(home.isSettingUpAgain)
             Button { confirmsSetUp = true } label: {
@@ -356,8 +357,9 @@ struct PassportHomeView: View {
             .disabled(home.isSettingUpAgain)
             .confirmationDialog("Set up Messages on this \(deviceName)?", isPresented: $confirmsSetUp, titleVisibility: .visible) {
                 Button("Set Up on This \(deviceName)", role: .destructive) { Task { await home.setUpAgain() } }
+                Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Your other device will be signed out of Messages, and friends will see that your key changed.")
+                Text("Your other device will be signed out of Messages. Friends will see a notice that your Messages key changed.")
             }
         case .tooManyDevices:
             Text(PassportFailure.tooManyDevices.line ?? "").foregroundStyle(Style.ink)

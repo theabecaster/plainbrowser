@@ -8887,7 +8887,7 @@ Closes B3, M9, M10, M12, M13, M14, M15 and the account and sign-in minors of
 
 - **A phone without the account key waits, then asks; it never replaces the key by itself**
   (B3; protocol §6 "Asking first"). Setup waits up to 60 s for iCloud Keychain ("Waiting for
-  iCloud Keychain"), then the Passport offers Keep Waiting or Set Up on This iPhone, which
+  iCloud Keychain"), then the Passport offers Check Again or Set Up on This iPhone, which
   confirms in one plain sentence first. This replaces the account-profile entry's "no account key
   on this device already means a replaced key": the replacement now happens only on that choice,
   and the profile's ask-once rule still follows it. Why a minute: iCloud usually syncs within
@@ -8938,3 +8938,9 @@ Closes B3, M9, M10, M12, M13, M14, M15 and the account and sign-in minors of
   so later events can't flip the screen back. An error for a token the phone no longer holds
   never ends the current session. A Delete Account whose answer was lost counts as done once the
   phone learns `account_deleted`.
+- **Design round (Codex, captures).** Taken: Cancel on every destructive confirmation; "Check
+  Again" instead of "Keep Waiting"; the wait's line says iCloud is bringing the key; the friend
+  rows (scan, share, add, requests) hide while setup waits, since they need this phone's keys.
+  Not taken: naming both accounts in "This is a different account" (a signed-out phone no longer
+  shows the old handle; left for the profile lane), and moving the session-end line above the
+  sign-in buttons (the shared sign-in form's layout, owned by signup-reveal).

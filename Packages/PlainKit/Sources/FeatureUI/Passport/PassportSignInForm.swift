@@ -122,6 +122,7 @@ struct PassportSignInForm: View {
             titleVisibility: .visible
         ) {
             Button("Use This Account", role: .destructive) { Task { await flow.confirmAccountSwitch() } }
+            Button("Cancel", role: .cancel) { Task { await flow.cancelAccountSwitch() } }
         } message: {
             Text("Messages on this device from your other account will be deleted.")
         }
@@ -175,6 +176,7 @@ struct PassportSignInForm: View {
                         .transition(.opacity)
                         .confirmationDialog("Start a new account?", isPresented: $confirmsNewAccount, titleVisibility: .visible) {
                             Button("Use a New Account", role: .destructive) { Task { await flow.startNewAccount() } }
+                            Button("Cancel", role: .cancel) {}
                         } message: {
                             Text("Messages on this device from your old account will be deleted.")
                         }

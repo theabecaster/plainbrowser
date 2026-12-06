@@ -299,7 +299,7 @@ one) never replaces the key by itself:
    device. Each later start waits again the same way.
 2. **Ask.** When the wait ends without it, setup stops and the Passport asks, in plain words:
    "Your Messages key hasn't arrived. It's in iCloud Keychain on your other device. Open Plain
-   there, or check that iCloud Keychain is on in Settings." with **Keep Waiting** and **Set Up on
+   there, or check that iCloud Keychain is on in Settings." with **Check Again** and **Set Up on
    This iPhone**, which confirms first: "Your other device will be signed out of Messages, and
    friends will see that your key changed."
 3. **Re-authenticate when asked.** The replacement needs a re-authentication under 5 minutes

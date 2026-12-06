@@ -11,6 +11,12 @@ extension XCUIApplication {
         let history = descendants(matching: .any).matching(identifier: "chat.messages").allElementsBoundByIndex
             .first { $0.isHittable } ?? descendants(matching: .any)["chat.messages"].firstMatch
         var tried: [CGRect] = []
+        // The latest messages first: Jump puts them back on screen when the history was scrolled.
+        let jumpFirst = descendants(matching: .any)["chat.jump"].firstMatch
+        if jumpFirst.exists, jumpFirst.isHittable {
+            jumpFirst.tap()
+            RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        }
         for _ in 0..<4 {
             let jump = descendants(matching: .any)["chat.jump"].firstMatch
             let covered = jump.exists && jump.isHittable ? jump.frame.insetBy(dx: -8, dy: -8) : .null
@@ -39,7 +45,9 @@ extension XCUIApplication {
             if descendants(matching: .any)[item].firstMatch.waitForExistence(timeout: 4) { return true }
             // A menu without the item (Edit is only on recent messages) closes first.
             if descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.'")).firstMatch.exists {
-                coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+                // On the dimmed history at the leading edge: own messages' menus open at the
+                // trailing side, and the header's title would open Info.
+                coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.55)).tap()
                 RunLoop.current.run(until: Date().addingTimeInterval(1))
             }
         }

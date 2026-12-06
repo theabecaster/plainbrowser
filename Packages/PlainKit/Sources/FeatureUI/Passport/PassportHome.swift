@@ -189,22 +189,48 @@ public final class PassportHomeModel {
 
     public var incomingRequests: [FriendRequest] { service.requests.filter { $0.direction == .incoming } }
 
+    /// Accept or Delete on one request (review M28).
+    public enum RequestAction: Equatable, Sendable { case accept, delete }
+
+    /// The requests with an Accept or Delete on its way: that one shows progress, and both of
+    /// its buttons wait, so a second tap can't race the first.
+    public private(set) var requestWork: [String: RequestAction] = [:]
+    /// One line under a request whose Accept or Delete failed.
+    public private(set) var requestFailures: [String: String] = [:]
+
     /// True when the request was accepted.
     @discardableResult
     public func accept(_ request: FriendRequest) async -> Bool {
-        Signposts.signposter.emitEvent(Signposts.passportRequest, "accept")
+        await answer(request, .accept)
+    }
+
+    @discardableResult
+    public func delete(_ request: FriendRequest) async -> Bool {
+        await answer(request, .delete)
+    }
+
+    private func answer(_ request: FriendRequest, _ action: RequestAction) async -> Bool {
+        guard requestWork[request.id] == nil else { return false }
+        Signposts.signposter.emitEvent(Signposts.passportRequest, action == .accept ? "accept" : "delete")
+        requestWork[request.id] = action
+        requestFailures[request.id] = nil
+        defer { requestWork[request.id] = nil }
         do {
-            try await service.accept(request)
+            if action == .accept { try await service.accept(request) } else { try await service.delete(request) }
             return true
         } catch {
+            requestFailures[request.id] = Self.requestLine(action, PassportFailure(error, isOnline: isOnline()))
             Haptic.failed.play()
             return false
         }
     }
 
-    public func delete(_ request: FriendRequest) async {
-        Signposts.signposter.emitEvent(Signposts.passportRequest, "delete")
-        do { try await service.delete(request) } catch { Haptic.failed.play() }
+    /// The one line a failed Accept or Delete shows: offline and busy name themselves.
+    static func requestLine(_ action: RequestAction, _ failure: PassportFailure) -> String {
+        switch failure {
+        case .offline, .unreachable, .rateLimited: failure.line ?? ""
+        default: action == .accept ? "Couldn't accept. Try again." : "Couldn't delete. Try again."
+        }
     }
 
     // MARK: Leaving

@@ -3,6 +3,7 @@ import BrowserCore
 import DesignSystem
 import PerfSignposts
 import SwiftUI
+import UIKit
 
 // Messages' low-frequency screens, in SwiftUI on Plain's paper sheets (AGENTS.md: SwiftUI for
 // low-frequency screens): a conversation's info, the people picker, and Send in Plain.
@@ -30,6 +31,9 @@ struct ChatInfoView: View {
     var onDone: () -> Void
     /// The conversation went away (left, deleted): the sheet closes and the list shows.
     var onGone: () -> Void
+    /// Safety's items for this conversation (Report, and Block for a DM), read each time the
+    /// sheet draws so Block follows the person's state.
+    var moreActions: () -> [UIMenuElement] = { [] }
 
     @State private var name = ""
     @State private var isAdding = false
@@ -104,6 +108,15 @@ struct ChatInfoView: View {
                     }
                     .paperRows()
                 }
+                let more = Self.leaves(moreActions())
+                if !more.isEmpty {
+                    Section {
+                        ForEach(more.indices, id: \.self) { index in
+                            safetyRow(more[index])
+                        }
+                    }
+                    .paperRows()
+                }
                 Section {
                     if summary.isGroup, model.capabilities.contains(.groups) {
                         // The paper sheet's ink would take the role's red: set it, as the
@@ -171,6 +184,33 @@ struct ChatInfoView: View {
                 removing = nil
             }
             Button(MessagesWording.cancel, role: .cancel) { removing = nil }
+        }
+    }
+
+    /// One of safety's menu items as a row: it runs the item itself, so its sheet or its
+    /// confirmation shows over this one.
+    private func safetyRow(_ action: UIAction) -> some View {
+        let destructive = action.attributes.contains(.destructive)
+        return Button(role: destructive ? .destructive : nil) {
+            action.performWithSender(nil, target: nil)
+        } label: {
+            Label {
+                Text(action.title).foregroundStyle(destructive ? Style.destructive : Style.ink)
+            } icon: {
+                if let image = action.image {
+                    Image(uiImage: image.withRenderingMode(.alwaysTemplate)).foregroundStyle(destructive ? Style.destructive : Style.ink)
+                }
+            }
+        }
+        .accessibilityIdentifier("chat.info." + (action.accessibilityIdentifier ?? action.title))
+    }
+
+    /// The actions in a list of menu elements, submenus flattened.
+    static func leaves(_ elements: [UIMenuElement]) -> [UIAction] {
+        elements.flatMap { element -> [UIAction] in
+            if let action = element as? UIAction { return [action] }
+            if let menu = element as? UIMenu { return leaves(menu.children) }
+            return []
         }
     }
 

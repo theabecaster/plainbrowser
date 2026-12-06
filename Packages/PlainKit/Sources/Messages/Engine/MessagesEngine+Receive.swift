@@ -61,6 +61,8 @@ extension MessagesEngine {
                 if response.statusCode == 200 {
                     setConnection(.connected)
                     wakeOutbox()
+                    // Reports that waited for the network go now, beside the stream.
+                    Task { [weak self] in await self?.flushReports() }
                     end = await readStream(chunks)
                 } else {
                     var body = Data()

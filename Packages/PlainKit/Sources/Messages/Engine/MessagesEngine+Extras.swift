@@ -309,8 +309,14 @@ extension MessagesEngine {
             if error.isUnknownOutcome { return false }
             handleSessionError(error)
             switch error.code ?? "" {
+            case "rate_limited" where throwing, "quota" where throwing:
+                // Sent from the sheet: it says the report did not go ("You can send more reports
+                // tomorrow"), so it is not kept to go later behind the reporter's back.
+                await remove()
+                throw error.public_
             case "rate_limited", "quota":
-                // It waits in the outbox for the server's time (moderation 12).
+                // A queued report sent by itself waits in the outbox for the server's time
+                // (moderation 12).
                 if case .http(_, _, _, let retry) = error {
                     let at = nowMs + UInt64((retry ?? 3600) * 1000)
                     _ = try? await store.write { db in
@@ -335,9 +341,13 @@ extension MessagesEngine {
         }
     }
 
-    /// Reports that waited offline go out when the loops start.
+    /// Reports that waited offline go out when the loops start and each time the stream
+    /// connects again (a report made offline goes once the network is back, not at the next
+    /// launch). One run at a time.
     func flushReports() async {
-        guard let store else { return }
+        guard let store, !flushingReports else { return }
+        flushingReports = true
+        defer { flushingReports = false }
         let now = nowMs
         let due = (try? await store.read { db in
             try Row.fetchAll(db, sql: "SELECT report_id, request FROM report_outbox WHERE next_attempt_at <= ? ORDER BY created_at", arguments: [Int64(now)])

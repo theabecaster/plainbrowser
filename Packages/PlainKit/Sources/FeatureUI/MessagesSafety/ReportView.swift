@@ -183,6 +183,9 @@ struct ReportView: View {
 
     @ViewBuilder private var footer: some View {
         switch model.phase {
+        case .limited where model.blocked:
+            // The block asked with the report went through; only the report waits for tomorrow.
+            Text(String(localized: "You can send more reports tomorrow. \(model.person?.atHandle ?? "") is blocked.")).foregroundStyle(Style.ink)
         case .limited:
             Text(MessagesLimit.reports.message(retryAfter: 0)).foregroundStyle(Style.ink)
         case .failed:

@@ -210,6 +210,7 @@ actor FakeServer: MessagesTransport {
             guard let a = accounts.values.first(where: { $0.handle == parts[2] }) else { return error(404, "not_found") }
             return (200, ["account_id": a.id.uuidString, "handle": parts[2]])
         case ("GET", "blocks"): return (200, ["accounts": []])
+        case ("POST", "reports"): return (202, ["report_id": (body["report_id"] as? String) ?? "", "status": "received"])
         case ("GET", "queue"):
             guard let device = session.device else { return error(403, "device_required") }
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []

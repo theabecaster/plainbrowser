@@ -34,6 +34,11 @@ nonisolated enum MessagesWording {
     static let yesterday = String(localized: "Yesterday")
     static let jumpToLatest = String(localized: "Latest message")
     static let reply = String(localized: "Reply")
+    /// VoiceOver's actions on a message (review M31): the reaction by its emoji, which VoiceOver
+    /// reads by name, and a link by its site.
+    static func react(_ emoji: String) -> String { String(localized: "React \(emoji)") }
+    static func removeReaction(_ emoji: String) -> String { String(localized: "Remove \(emoji)") }
+    static func openLink(_ host: String) -> String { String(localized: "Open \(host)") }
     static let copy = String(localized: "Copy")
     static let copyLink = String(localized: "Copy Link")
     static let edit = String(localized: "Edit")

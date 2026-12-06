@@ -211,6 +211,33 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// A conversation's Info on the engine's preview: Report and Block are there, without a
+    /// menu (review package 4), and Block asks first.
+    func testCapture7ServiceInfoSafety() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list"]
+        app.launch()
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row").element(boundBy: 0)
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "the engine's conversations show")
+        row.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 10))
+        pause(1.5)
+        app.descendants(matching: .any)["chat.title"].firstMatch.tap()
+        pause(1.2)
+        for _ in 0..<3 where !app.buttons["chat.info.menu.block"].firstMatch.exists {
+            app.swipeUp()
+            pause(0.6)
+        }
+        XCTAssertTrue(app.buttons["chat.info.menu.block"].firstMatch.waitForExistence(timeout: 8), "Info has Block")
+        XCTAssertTrue(app.buttons["chat.info.menu.report"].firstMatch.exists, "Info has Report")
+        pause(0.8)
+        shot("service-info-safety")
+        app.buttons["chat.info.menu.block"].firstMatch.tap()
+        pause(1.2)
+        shot("service-info-block")
+        app.terminate()
+    }
+
     /// A card opens its post in a tab, and Back on that tab returns to the conversation.
     func testCapture6CardOpensAndBackReturns() throws {
         let app = launch(scenario: "standard", open: "conversation:3")

@@ -102,12 +102,14 @@ public enum PassportNotifications {
         }
     }
 
-    /// The row's value; nil when the row is not needed.
+    /// The row's value; nil when the row is not needed. Never "On" before iOS has asked
+    /// (review M30): "Not set up", and the row asks.
     public static func rowValue(_ state: State) -> String? {
         switch state {
         case .off: "Off in Settings"
         case .quiet: "Delivered Quietly"
-        case .notAsked, .on: nil
+        case .notAsked: "Not set up"
+        case .on: nil
         }
     }
 
@@ -120,6 +122,14 @@ public enum PassportNotifications {
     @MainActor
     @discardableResult
     public static func askAfterFirstSend() async -> Bool {
+        await ask()
+    }
+
+    /// iOS's question, once: after the first send, or from the Notifications row's Turn On.
+    /// Does nothing once iOS has an answer. Returns whether they are allowed.
+    @MainActor
+    @discardableResult
+    public static func ask() async -> Bool {
         guard !TestIsolation.isActive, UIApplication.shared.applicationState == .active else { return false }
         let center = UNUserNotificationCenter.current()
         guard await center.notificationSettings().authorizationStatus == .notDetermined else {
@@ -132,6 +142,9 @@ public enum PassportNotifications {
         return granted
     }
 }
+
+/// A Passport screen another place opens directly.
+public enum PassportRoute: Sendable, Equatable { case addFriend, requests }
 
 /// The Passport as one object: the sign-up flow, the signed-in screen, the sheets over it and
 /// the links that arrive from outside. One per presented Passport.
@@ -161,6 +174,10 @@ public final class PassportCoordinator {
     @ObservationIgnored public var onSignedUp: (() -> Void)?
     /// An existing account signed in.
     @ObservationIgnored public var onSignedIn: (() -> Void)?
+    /// Report… and Block on a request, without accepting it (review M17): the host shows
+    /// safety's sheet or confirmation over the Passport. Nil: the request's menu leaves it out.
+    @ObservationIgnored public var onReportRequest: ((FriendRequest) -> Void)?
+    @ObservationIgnored public var onBlockRequest: ((FriendRequest) -> Void)?
 
     @ObservationIgnored private var pendingAdd: PassportCode?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
@@ -184,6 +201,19 @@ public final class PassportCoordinator {
             if !self.resumePendingAdd() { self.onSignedUp?() }
         }
         home.onOpenConversation = { [weak self] id in self?.onOpenConversation?(id) }
+    }
+
+    // MARK: Routes
+
+    /// Opens the screen a Messages row names (Add a Friend, Requests) straight away (review
+    /// M27). Only on the signed-in Passport: signed out, the sign-up comes first.
+    public func open(_ route: PassportRoute) {
+        guard service.account.account?.handle != nil else { return }
+        let next: Route = switch route {
+        case .addFriend: .addFriend
+        case .requests: .requests
+        }
+        if path != [next] { path = [next] }
     }
 
     // MARK: Links
@@ -260,6 +290,12 @@ public final class PassportCoordinator {
 
     func refreshNotifications() async {
         notifications = await PassportNotifications.state()
+    }
+
+    /// The Notifications row while iOS has not asked: its question, then the answer.
+    func turnOnNotifications() async {
+        await PassportNotifications.ask()
+        await refreshNotifications()
     }
 
     /// A found card or the scanner's row led to a conversation.

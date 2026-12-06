@@ -29,6 +29,8 @@ public struct PassportView: View {
                     PassportHomeView(coordinator: coordinator, onDone: onDone)
                 case .loading:
                     Color.clear.paperSheet().sheetTitle("Passport", onDone: onDone)
+                case .stopped where coordinator.flow.isBanned:
+                    PassportBannedView(coordinator: coordinator, onDone: onDone)
                 default:
                     PassportSignUpView(flow: coordinator.flow, onDone: onDone)
                 }
@@ -207,9 +209,16 @@ struct PassportHomeView: View {
                         }
                         .accessibilityIdentifier("passportEntry." + entry.id)
                     }
-                    // Only when notifications can't arrive as asked: the row is the way back.
+                    // Only when notifications can't arrive as asked: the row is the way back. Not
+                    // asked yet, it asks.
                     if let value = notificationsValue {
-                        Button { coordinator.openSettings() } label: {
+                        Button {
+                            if coordinator.notifications == .notAsked {
+                                Task { await coordinator.turnOnNotifications() }
+                            } else {
+                                coordinator.openSettings()
+                            }
+                        } label: {
                             LabeledContent { Text(value) } label: { row("Notifications", "bell") }
                         }
                         .accessibilityIdentifier("passportNotifications")
@@ -595,7 +604,8 @@ struct AddFriendView: View {
 // MARK: - Requests
 
 /// People who wrote first (docs/research/messages-placement.md §5, "Requests"): Accept or
-/// Delete. Nothing here marks anything read.
+/// Delete, and in the row's menu Report and Block without accepting (review M17). A group invite
+/// reads "Ana added you to …". Nothing here marks anything read.
 struct RequestsView: View {
     @Bindable var coordinator: PassportCoordinator
 
@@ -606,34 +616,7 @@ struct RequestsView: View {
             } else {
                 List {
                     ForEach(coordinator.home.incomingRequests) { request in
-                        VStack(alignment: .leading, spacing: Spacing.s) {
-                            HStack(spacing: Spacing.m) {
-                                PassportAvatar(photo: nil, name: request.from.shownName, size: 40, accountID: request.from.id)
-                                VStack(alignment: .leading, spacing: Spacing.xs) {
-                                    Text(request.from.name ?? "@" + request.from.handle).font(.body.weight(.semibold))
-                                    if request.from.name != nil { Text("@" + request.from.handle).font(.footnote).foregroundStyle(Style.inkSecondary) }
-                                }
-                            }
-                            if let preview = request.preview, !preview.isEmpty {
-                                Text(preview).font(.subheadline).foregroundStyle(Style.inkSecondary).lineLimit(3)
-                            }
-                            HStack(spacing: Spacing.m) {
-                                Button("Delete") { Task { await coordinator.home.delete(request) } }
-                                    .passportSecondButton(role: .destructive)
-                                    .controlSize(.regular)
-                                    .accessibilityIdentifier("requestDelete")
-                                Button("Accept") {
-                                    Task {
-                                        if await coordinator.home.accept(request) { coordinator.open(conversation: request.id) }
-                                    }
-                                }
-                                .passportMainButton()
-                                .controlSize(.regular)
-                                .accessibilityIdentifier("requestAccept")
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                        .padding(.vertical, Spacing.xs)
+                        RequestRow(request: request, coordinator: coordinator)
                     }
                     .paperRows()
                 }
@@ -641,6 +624,105 @@ struct RequestsView: View {
         }
         .paperSheet()
         .sheetTitle("Requests")
+    }
+}
+
+/// One request: who, what they sent, Delete and Accept, and a menu with Report and Block.
+private struct RequestRow: View {
+    let request: FriendRequest
+    @Bindable var coordinator: PassportCoordinator
+
+    private var home: PassportHomeModel { coordinator.home }
+    private var work: PassportHomeModel.RequestAction? { home.requestWork[request.id] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            HStack(alignment: .top, spacing: Spacing.m) {
+                PassportAvatar(photo: nil, name: request.from.shownName, size: 40, accountID: request.from.id)
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    Text(PassportRequestText.title(request)).font(.body.weight(.semibold)).foregroundStyle(Style.ink)
+                    if let handleLine = PassportRequestText.handleLine(request) {
+                        Text(handleLine).font(.footnote).foregroundStyle(Style.inkSecondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if coordinator.onReportRequest != nil || coordinator.onBlockRequest != nil {
+                    more
+                }
+            }
+            if let preview = request.preview, !preview.isEmpty {
+                Text(preview).font(.subheadline).foregroundStyle(Style.inkSecondary).lineLimit(3)
+            }
+            HStack(spacing: Spacing.m) {
+                Button { Task { await home.delete(request) } } label: {
+                    PassportButtonLabel(title: "Delete", isBusy: work == .delete)
+                }
+                .passportSecondButton(role: .destructive)
+                .controlSize(.regular)
+                .accessibilityIdentifier("requestDelete")
+                Button {
+                    Task {
+                        if await home.accept(request) { coordinator.open(conversation: request.id) }
+                    }
+                } label: {
+                    PassportButtonLabel(title: "Accept", isBusy: work == .accept)
+                }
+                .passportMainButton()
+                .controlSize(.regular)
+                .accessibilityIdentifier("requestAccept")
+            }
+            .buttonStyle(.borderless)
+            .disabled(work != nil)
+            if let line = home.requestFailures[request.id] {
+                Text(line)
+                    .font(.footnote)
+                    .foregroundStyle(Style.ink)
+                    .frame(maxWidth: .infinity)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("requestFailure")
+            }
+        }
+        .padding(.vertical, Spacing.xs)
+        .animation(Motion.quick, value: home.requestFailures[request.id])
+    }
+
+    /// Report and Block, without accepting first (App Store 1.2).
+    private var more: some View {
+        Menu {
+            if let report = coordinator.onReportRequest {
+                Button { report(request) } label: { Label("Report…", systemImage: "flag") }
+                    .accessibilityIdentifier("requestReport")
+            }
+            if let block = coordinator.onBlockRequest {
+                Button(role: .destructive) { block(request) } label: { Label("Block @\(request.from.handle)", systemImage: "hand.raised") }
+                    .accessibilityIdentifier("requestBlock")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Style.inkSecondary)
+                .frame(width: Metrics.tapTarget, height: Metrics.tapTarget)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(work != nil)
+        .accessibilityLabel("More")
+        .accessibilityIdentifier("requestMore")
+    }
+}
+
+/// A request's words (review M17): a group invite names who added you and to what.
+nonisolated enum PassportRequestText {
+    static func title(_ request: FriendRequest) -> String {
+        let who = request.from.name.flatMap { $0.isEmpty ? nil : $0 } ?? "@" + request.from.handle
+        guard request.isGroup else { return who }
+        if let group = request.groupTitle, !group.isEmpty { return "\(who) added you to \(group)" }
+        return "\(who) added you to a group"
+    }
+
+    /// "@ana" under a name; nothing when the title already is the handle.
+    static func handleLine(_ request: FriendRequest) -> String? {
+        request.from.name?.isEmpty == false ? "@" + request.from.handle : nil
     }
 }
 

@@ -79,6 +79,8 @@ actor MessagesEngine: MessagesBackend {
     var streamTask: Task<Void, Never>?
     var outboxTask: Task<Void, Never>?
     var outboxWake: AsyncStream<Void>.Continuation?
+    /// A run of `flushReports` is under way: a reconnect does not start a second.
+    var flushingReports = false
     var visibleTask: Task<Void, Never>?
     var visibleConversation: ID16?
     var connection: MessagesConnection = .offline

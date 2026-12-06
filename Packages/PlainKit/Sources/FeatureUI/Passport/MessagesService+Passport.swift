@@ -18,6 +18,7 @@ public final class MessagesPassportService: PassportService {
     }
 
     public var account: MessagesAccountState { messages.account }
+    public var bannedRule: Int? { messages.bannedRule }
     public var profile: MessagesProfile { messages.profile }
     public var requests: [FriendRequest] { messages.requests }
     public var codeFingerprint: String? { messages.codeFingerprint }

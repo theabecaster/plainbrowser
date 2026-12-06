@@ -444,6 +444,7 @@ extension MessagesEngine {
                         result.forget += try Self.forgetTargets(id, server: target, through: throughSeq, in: db)
                         try db.execute(sql: "UPDATE conversation SET cleared_seq = max(cleared_seq, ?) WHERE id = ?", arguments: [Int64(throughSeq), id])
                         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(throughSeq)])
+                        try Self.clearKeyNotices(id, through: Int64(throughSeq), in: db)
                         try Self.recountUnread(id, in: db)
                     }
                 case .markUnread(let target, let unread):
@@ -598,5 +599,6 @@ extension MessagesEngine {
         try db.execute(sql: "DELETE FROM outbox WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM pending_effect WHERE conversation_id = ?", arguments: [id])
+        try clearKeyNotices(id, through: db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [id]) ?? Int64.max, in: db)
     }
 }

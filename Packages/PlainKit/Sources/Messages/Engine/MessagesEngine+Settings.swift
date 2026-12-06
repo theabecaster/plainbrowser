@@ -308,6 +308,7 @@ extension MessagesEngine {
                 if let server = ID16(uuidString: c) { forget += try Self.forgetTargets(id, server: server, through: through, in: db) }
                 try db.execute(sql: "UPDATE conversation SET cleared_seq = ? WHERE id = ?", arguments: [Int64(through), id])
                 try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
+                try Self.clearKeyNotices(id, through: Int64(through), in: db)
                 if UInt64(row["last_seq"] as Int64) <= through {
                     try db.execute(sql: "UPDATE conversation SET state = 3, unread_count = 0 WHERE id = ? AND state IN (0, 1)", arguments: [id])
                 }

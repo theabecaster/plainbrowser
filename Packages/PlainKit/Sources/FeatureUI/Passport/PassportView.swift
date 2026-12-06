@@ -669,10 +669,14 @@ struct ProfileEditView: View {
                     PassportAvatar(photo: photo, name: name.isEmpty ? (coordinator.home.handle ?? "") : name, size: 96)
                     HStack(spacing: Spacing.l) {
                         // The system's picker: it runs out of process and asks for no permission.
-                        PhotosPicker(selection: $picked, matching: .images, photoLibrary: .shared()) {
-                            Text(photo == nil ? "Choose Photo" : "Change Photo")
+                        // Hidden until friends receive the photo (M26): a photo only this
+                        // account's own devices show would promise more than it does.
+                        if FixedChoices.profilePhotoToFriends {
+                            PhotosPicker(selection: $picked, matching: .images, photoLibrary: .shared()) {
+                                Text(photo == nil ? "Choose Photo" : "Change Photo")
+                            }
+                            .accessibilityIdentifier("profileChoosePhoto")
                         }
-                        .accessibilityIdentifier("profileChoosePhoto")
                         if photo != nil {
                             Button("Remove") {
                                 // A photo still loading must not come back after this.

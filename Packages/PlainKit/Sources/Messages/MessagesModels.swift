@@ -128,6 +128,10 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public var isReadOnly = false
     /// This account is an admin of the group.
     public var isAdmin = false
+    /// Pinned on the account (its settings record): the same on every device.
+    public var isPinned = false
+    /// Marked unread on the account until it is read.
+    public var isMarkedUnread = false
 
     public init(
         id: String, kind: Kind, title: String, peer: Friend? = nil, memberCount: Int = 2, preview: String? = nil,

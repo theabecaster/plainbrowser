@@ -10,7 +10,8 @@ import Observation
 /// side and `UUID`s on the interface's. What the engine does not have yet is kept here, on the
 /// device, or left out through `capabilities`:
 ///
-/// - pins and "marked unread" live on this device (`UserDefaults`, memory);
+/// - pins and "marked unread" belong to the account (the engine keeps them in its settings
+///   record, so every device shows the same);
 /// - a group's members are read from the engine when its conversation or info shows, and kept
 ///   here for the screens' synchronous reads.
 @Observable
@@ -21,19 +22,25 @@ final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored private var threads: [UUID: MessagesThread] = [:]
     @ObservationIgnored private let builder = CardBuilder()
     @ObservationIgnored private let defaults: UserDefaults
-    private var pinned: Set<UUID>
-    private var markedUnread: Set<UUID> = []
     /// Members by group, as last read from the engine.
     private var memberLists: [UUID: [ChatMember]] = [:]
     @ObservationIgnored private var memberLoads: Set<UUID> = []
     private(set) var failure: ChatFailure?
 
+    /// Where pins lived before they belonged to the account: moved to the account once.
     private static let pinnedKey = "messages.pinned"
 
     init(service: MessagesService, defaults: UserDefaults = TestIsolation.defaults) {
         self.service = service
         self.defaults = defaults
-        pinned = Set((defaults.stringArray(forKey: Self.pinnedKey) ?? []).compactMap(UUID.init(uuidString:)))
+    }
+
+    /// Pins this device kept before they belonged to the account go to the account, once it is
+    /// ready to take them.
+    private func movePinsToAccount() {
+        guard service.account.isReady, let old = defaults.stringArray(forKey: Self.pinnedKey) else { return }
+        defaults.removeObject(forKey: Self.pinnedKey)
+        for id in old where UUID(uuidString: id) != nil { service.setPinned(true, conversationID: id.lowercased()) }
     }
 
     // MARK: Reads
@@ -46,7 +53,8 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     var conversations: [ChatSummary] {
-        service.conversations.compactMap { summary in
+        movePinsToAccount()
+        return service.conversations.compactMap { summary in
             guard let id = UUID(uuidString: summary.id) else { return nil }
             let delivery = summary.previewIsOwn ? summary.previewDelivery : nil
             let preview = summary.preview ?? ""
@@ -55,7 +63,7 @@ final class MessagesServiceModel: MessagesUIModel {
                 memberCount: summary.memberCount,
                 preview: summary.previewIsOwn && !preview.isEmpty ? String(localized: "You: \(preview)") : preview,
                 date: summary.lastActivity, unreadCount: summary.unreadCount,
-                isMarkedUnread: markedUnread.contains(id), mutedUntil: summary.mutedUntil, isPinned: pinned.contains(id),
+                isMarkedUnread: summary.isMarkedUnread, mutedUntil: summary.mutedUntil, isPinned: summary.isPinned,
                 isWaitingToSend: delivery == .sending, hasFailed: delivery == .failed, draft: summary.draft
             )
             row.isReadOnly = summary.isReadOnly
@@ -82,7 +90,6 @@ final class MessagesServiceModel: MessagesUIModel {
     func setVisible(_ visible: Bool, conversation: UUID) {
         service.setVisible(visible, conversationID: Self.string(conversation))
         if visible {
-            markedUnread.remove(conversation)
             service.markRead(Self.string(conversation))
             loadMembers(of: conversation)
         }
@@ -197,12 +204,11 @@ final class MessagesServiceModel: MessagesUIModel {
     // MARK: Conversations
 
     func markRead(_ conversation: UUID) {
-        markedUnread.remove(conversation)
         service.markRead(Self.string(conversation))
     }
 
     func markUnread(_ conversation: UUID) {
-        markedUnread.insert(conversation)
+        service.setMarkedUnread(true, conversationID: Self.string(conversation))
     }
 
     func setMute(_ mute: ChatMute?, for conversation: UUID) {
@@ -210,8 +216,7 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     func setPinned(_ isPinned: Bool, for conversation: UUID) {
-        if isPinned { pinned.insert(conversation) } else { pinned.remove(conversation) }
-        defaults.set(pinned.map(Self.string), forKey: Self.pinnedKey)
+        service.setPinned(isPinned, conversationID: Self.string(conversation))
     }
 
     func delete(_ conversation: UUID) {

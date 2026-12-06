@@ -605,6 +605,16 @@ actor PreviewBackend: MessagesBackend {
         publishLists()
     }
 
+    func setPinned(_ pinned: Bool, conversationID: String) {
+        byID[conversationID]?.summary.isPinned = pinned
+        publishLists()
+    }
+
+    func setMarkedUnread(_ unread: Bool, conversationID: String) {
+        byID[conversationID]?.summary.isMarkedUnread = unread
+        publishLists()
+    }
+
     func deleteConversation(conversationID: String) throws {
         byID[conversationID] = nil
         order.removeAll { $0 == conversationID }

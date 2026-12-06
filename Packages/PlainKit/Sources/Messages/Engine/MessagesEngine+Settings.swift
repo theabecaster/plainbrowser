@@ -1,0 +1,380 @@
+import BrowserCore
+import Foundation
+import MessagesCore
+import PlainSQLite
+
+// The account's settings record (docs/messages-account-data.md §3, protocol §9B, api §4B): Read
+// Receipts, pins, "marked unread", deleted conversations, verified and accepted keys. What a
+// person chooses on one device holds on every device of the account, and comes back on a new one.
+// A device keeps its changes as operations until the server takes a write, then applies the
+// whole record.
+extension MessagesEngine {
+    /// One change to the settings. Pending ones are written on top of whatever the server has.
+    enum SettingsOp: Codable, Sendable, Equatable {
+        case readReceipts(Bool)
+        case pin(String, Bool)
+        case mark(String, Bool)
+        case clear(String, UInt64)
+        /// An account's key as accepted here, and whether it was verified by its code.
+        case trust(String, key: String, verified: Bool)
+    }
+
+    enum SettingsWire {
+        struct Read: Decodable, Sendable {
+            let revision: UInt64
+            let blob: Wire.B64?
+        }
+
+        struct Write: Encodable, Sendable {
+            let base: UInt64
+            let blob: Wire.B64
+        }
+
+        struct Written: Decodable, Sendable { let revision: UInt64 }
+    }
+
+    /// The keys this device opens and seals the account's data with: its account key, while it is
+    /// the key of the account's list as this device pinned it.
+    func accountDataKeys() -> AccountData.Keys? {
+        guard let own, let key = (try? config.secrets.accountKey(own.account)).flatMap({ $0 }) else { return nil }
+        if let pinned = trust[own.account]?.head.list.accountKey, pinned != key.publicKey { return nil }
+        if let cached = dataKeys, cached.account == own.account, cached.keyID == AccountData.keyID(accountKey: key.publicKey) { return cached }
+        let keys = AccountData.Keys(key, account: own.account)
+        dataKeys = keys
+        return keys
+    }
+
+    // MARK: The record as JSON
+
+    /// Applies one operation to the record's JSON. Unknown members stay as they are.
+    nonisolated static func apply(_ op: SettingsOp, to record: inout [String: Any]) {
+        switch op {
+        case .readReceipts(let on):
+            record["read_receipts"] = on
+        case .pin(let conversation, let on):
+            var pins = (record["pins"] as? [String]) ?? []
+            pins.removeAll { $0 == conversation }
+            if on { pins.append(conversation) }
+            record["pins"] = Array(pins.suffix(FixedChoices.messagesMaxPinned))
+        case .mark(let conversation, let on):
+            var marks = (record["unread_marks"] as? [String]) ?? []
+            marks.removeAll { $0 == conversation }
+            if on { marks.append(conversation) }
+            record["unread_marks"] = marks
+        case .clear(let conversation, let through):
+            var cleared = (record["cleared"] as? [String: Any]) ?? [:]
+            let before = (cleared[conversation] as? NSNumber)?.uint64Value ?? 0
+            cleared[conversation] = max(before, through)
+            record["cleared"] = cleared
+        case .trust(let account, let key, let verified):
+            var trust = (record["trust"] as? [String: Any]) ?? [:]
+            trust[account] = ["key": key, "verified": verified]
+            record["trust"] = trust
+        }
+    }
+
+    nonisolated static func settingsJSON(_ data: Data?) -> [String: Any] {
+        data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+    }
+
+    nonisolated static func settingsData(_ record: [String: Any]) -> Data {
+        (try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
+    }
+
+    private func pendingSettings() async -> [SettingsOp] {
+        guard let store else { return [] }
+        let data = try? await store.read { db in try db.engineValue("settings.pending") }
+        return (data ?? nil).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+    }
+
+    // MARK: Local changes
+
+    /// A change made on this device: shown here at once, kept until the account has it.
+    func noteSettings(_ ops: [SettingsOp]) async {
+        guard let store, !ops.isEmpty else { return }
+        _ = try? await store.write { db in
+            var pending = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+            pending += ops
+            try db.setEngineValue("settings.pending", try JSONEncoder().encode(pending))
+        }
+        await applyLocally(ops)
+        Task { await self.syncSettings() }
+    }
+
+    /// The parts of an operation this device shows before the account has it.
+    private func applyLocally(_ ops: [SettingsOp]) async {
+        guard let store else { return }
+        _ = try? await store.write { db in
+            for op in ops {
+                switch op {
+                case .readReceipts(let on):
+                    try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [on])
+                case .pin(let conversation, let on):
+                    if on {
+                        let next = (try db.int("SELECT max(pin_order) FROM conversation") ?? -1) + 1
+                        try db.execute(sql: "UPDATE conversation SET pin_order = coalesce(pin_order, ?) WHERE server_id = ?", arguments: [next, conversation])
+                    } else {
+                        try db.execute(sql: "UPDATE conversation SET pin_order = NULL WHERE server_id = ?", arguments: [conversation])
+                    }
+                case .mark(let conversation, let on):
+                    try db.execute(sql: "UPDATE conversation SET marked_unread = ? WHERE server_id = ?", arguments: [on, conversation])
+                case .clear, .trust:
+                    break
+                }
+            }
+        }
+        await publishAll()
+    }
+
+    func setPinned(_ pinned: Bool, conversationID: String) async {
+        guard ID16(uuidString: conversationID) != nil else { return }
+        await noteSettings([.pin(conversationID, pinned)])
+    }
+
+    func setMarkedUnread(_ unread: Bool, conversationID: String) async {
+        guard ID16(uuidString: conversationID) != nil else { return }
+        let current = (try? await store?.read { db in
+            try db.int("SELECT marked_unread FROM conversation WHERE server_id = ?", [conversationID])
+        }) ?? nil
+        guard current.map({ ($0 == 1) != unread }) ?? false else { return }
+        await noteSettings([.mark(conversationID, unread)])
+    }
+
+    /// The account's choice about a contact's key, after the person verified it or accepted a
+    /// change: the account's other devices follow.
+    func noteTrustChoice(_ account: ID16) async {
+        guard let t = await pin(of: account), t.state != .changed else { return }
+        let key = Base64URL.encode(t.pinnedKey.raw)
+        let verified = t.state == .verified
+        if let stored = (lastSettings?["trust"] as? [String: Any])?[account.uuidString] as? [String: Any],
+           stored["key"] as? String == key, stored["verified"] as? Bool == verified { return }
+        await noteSettings([.trust(account.uuidString, key: key, verified: verified)])
+    }
+
+    // MARK: With the server
+
+    /// Reads the record, writes this device's pending changes on top, and applies the result.
+    /// A failure changes nothing; the next start, stream event or change tries again.
+    func syncSettings() async {
+        guard !settingsSyncing else {
+            settingsAgain = true
+            return
+        }
+        settingsSyncing = true
+        defer { settingsSyncing = false }
+        repeat {
+            settingsAgain = false
+            await syncSettingsOnce()
+        } while settingsAgain
+    }
+
+    private func syncSettingsOnce() async {
+        for _ in 0..<3 {
+            guard let store, let token, let keys = accountDataKeys() else { return }
+            let read: SettingsWire.Read
+            do { read = try await api.call("GET", "/v1/account/settings", token: token) } catch {
+                handleSessionError(error)
+                return
+            }
+            guard self.token == token else { return }
+            var record: [String: Any] = [:]
+            if let blob = read.blob {
+                switch keys.openSettings(blob.data) {
+                case .plaintext(let json): record = Self.settingsJSON(json)
+                case .newerVersion:
+                    // A newer Plain wrote it: left alone; this device keeps its own choices.
+                    return
+                case .otherKey, .unreadable:
+                    Self.log.error("settings record unreadable; written anew")
+                }
+            }
+            var pending = await pendingSettings()
+            // A device that held its Read Receipts switch Off before the account kept it: Off
+            // becomes the account's (On is the default and needs no write).
+            if record["read_receipts"] == nil,
+               (try? await store.read({ db in try db.int("SELECT read_receipts FROM account WHERE id = 1") })) == 0,
+               !pending.contains(where: { if case .readReceipts = $0 { true } else { false } }) {
+                pending.append(.readReceipts(false))
+            }
+            guard !pending.isEmpty else {
+                await adoptSettings(record, revision: read.revision)
+                return
+            }
+            for op in pending { Self.apply(op, to: &record) }
+            let blob: Data
+            do { blob = try keys.sealSettings(Self.settingsData(record)) } catch {
+                Self.log.error("settings too large to seal")
+                return
+            }
+            do {
+                let written: SettingsWire.Written = try await api.call(
+                    "PUT", "/v1/account/settings", token: token, body: SettingsWire.Write(base: read.revision, blob: Wire.B64(blob))
+                )
+                let count = pending.count
+                // Only what was written leaves the pending list; a change made meanwhile stays.
+                _ = try? await store.write { db in
+                    var now = (try db.engineValue("settings.pending")).flatMap { try? JSONDecoder().decode([SettingsOp].self, from: $0) } ?? []
+                    now.removeFirst(min(count, now.count))
+                    try db.setEngineValue("settings.pending", now.isEmpty ? nil : try JSONEncoder().encode(now))
+                }
+                await adoptSettings(record, revision: written.revision)
+                return
+            } catch {
+                if error.code == "revision_conflict" { continue }
+                handleSessionError(error)
+                return
+            }
+        }
+    }
+
+    /// Makes this device match the account's record (with any change still pending on top).
+    private func adoptSettings(_ record: [String: Any], revision: UInt64) async {
+        guard let store else { return }
+        var shown = record
+        for op in await pendingSettings() { Self.apply(op, to: &shown) }
+        lastSettings = shown
+        let data = Self.settingsData(shown)
+        _ = try? await store.write { db in
+            try db.setEngineValue("settings.record", data)
+            try db.setEngineValue("settings.restored", Data([1]))
+        }
+        await applySettings(shown)
+    }
+
+    /// Applies a record to the store: every value, for the conversations this device holds. Run
+    /// again when a conversation arrives.
+    func applySettings(_ record: [String: Any]) async {
+        guard let store else { return }
+        let receipts = (record["read_receipts"] as? Bool) ?? true
+        let pins = (record["pins"] as? [String]) ?? []
+        let marks = Set((record["unread_marks"] as? [String]) ?? [])
+        let cleared = ((record["cleared"] as? [String: Any]) ?? [:]).compactMapValues { ($0 as? NSNumber)?.uint64Value }
+        let wasOn = await readReceiptsOn()
+        _ = try? await store.write { db in
+            try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [receipts])
+            try db.execute(sql: "UPDATE conversation SET pin_order = NULL WHERE pin_order IS NOT NULL")
+            for (i, c) in pins.enumerated() {
+                try db.execute(sql: "UPDATE conversation SET pin_order = ? WHERE server_id = ?", arguments: [i, c])
+            }
+            try db.execute(sql: "UPDATE conversation SET marked_unread = 0 WHERE marked_unread = 1")
+            for c in marks {
+                try db.execute(sql: "UPDATE conversation SET marked_unread = 1 WHERE server_id = ?", arguments: [c])
+            }
+            for (c, through) in cleared {
+                guard let row = try Row.fetchOne(db, sql: "SELECT id, cleared_seq, last_seq FROM conversation WHERE server_id = ?", arguments: [c]),
+                      UInt64(row["cleared_seq"] as Int64) < through
+                else { continue }
+                let id: Int64 = row["id"]
+                try db.execute(sql: "UPDATE conversation SET cleared_seq = ? WHERE id = ?", arguments: [Int64(through), id])
+                try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
+                if UInt64(row["last_seq"] as Int64) <= through {
+                    try db.execute(sql: "UPDATE conversation SET state = 3, unread_count = 0 WHERE id = ? AND state IN (0, 1)", arguments: [id])
+                }
+                try Self.recountUnread(id, in: db)
+            }
+        }
+        if wasOn, !receipts { await dropReadReceipts() }
+        // Keys the person verified or accepted on another device.
+        for (account, value) in (record["trust"] as? [String: Any]) ?? [:] {
+            guard let a = ID16(uuidString: account), let entry = value as? [String: Any], let key = entry["key"] as? String,
+                  var t = await pin(of: a)
+            else { continue }
+            let verified = entry["verified"] as? Bool ?? false
+            // Only a new key the person accepted elsewhere is accepted here; a device change on the
+            // same key (a fork, protocol §5) stays this device's own question.
+            if t.state == .changed, let candidate = t.candidate, candidate.head.list.accountKey != t.pinnedKey,
+               Base64URL.encode(candidate.head.list.accountKey.raw) == key {
+                await acceptCandidate(a, verified: verified)
+            } else if verified, t.state == .tofu, Base64URL.encode(t.pinnedKey.raw) == key {
+                t.markVerified()
+                await saveTrust(t)
+            }
+        }
+        await publishAll()
+    }
+
+    /// The record as last applied, again: a conversation that just arrived gets its pin, mark and
+    /// deletion.
+    func reapplySettings() async {
+        guard let store else { return }
+        if lastSettings == nil {
+            let data = try? await store.read { db in try db.engineValue("settings.record") }
+            guard let data = data ?? nil else { return }
+            lastSettings = Self.settingsJSON(data)
+        }
+        guard var record = lastSettings else { return }
+        for op in await pendingSettings() { Self.apply(op, to: &record) }
+        await applySettings(record)
+    }
+
+    // MARK: Read Receipts (M18)
+
+    /// Read receipts go out, and others' Read shows, only with the switch On, and only once this
+    /// device has read the account's choice (a new phone never sends one before it knows).
+    func readReceiptsOn() async -> Bool {
+        guard let store else { return false }
+        return (try? await store.read { db in try Self.readReceiptsOn(db) }) ?? false
+    }
+
+    nonisolated static func readReceiptsOn(_ db: Database) throws -> Bool {
+        try db.int("SELECT read_receipts FROM account WHERE id = 1") == 1 && db.engineValue("settings.restored") != nil
+    }
+
+    /// Turning the switch Off drops the `read` receipts still waiting to go.
+    func dropReadReceipts() async {
+        guard let store else { return }
+        _ = try? await store.write { db in
+            let rows = try Row.fetchAll(db, sql: "SELECT id, content FROM outbox WHERE kind = ?", arguments: [StoredOutboxKind.receipt.rawValue])
+            for r in rows {
+                guard let content = try? JSONDecoder().decode(OutboxContent.self, from: r["content"] as Data),
+                      case .receipt(.read, _)? = try? Body.parse(content.body)
+                else { continue }
+                try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [r["id"] as Int64])
+            }
+        }
+    }
+
+    // MARK: Names to friends' new devices (M25)
+
+    /// Sends this account's name again to every conversation with `account`, and the name of each
+    /// named group this account administers there: a device the friend added, or a key change the
+    /// person accepted, never heard them.
+    func resendAccountData(to account: ID16) async {
+        guard let store, let own else { return }
+        let rows: [(id: String, group: Bool, title: String?)] = (try? await store.read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT DISTINCT v.server_id, v.kind, v.title FROM conversation v JOIN member m ON m.conversation_id = v.id
+                    JOIN contact c ON c.id = m.contact_id WHERE v.state = 0 AND m.left_version IS NULL AND c.account_id = ?
+                    """,
+                arguments: [account.uuidString]
+            ).map { (id: $0["server_id"] as String, group: ($0["kind"] as Int64) == 1, title: $0["title"] as String?) }
+        }) ?? []
+        for row in rows {
+            guard let conversation = ID16(uuidString: row.id) else { continue }
+            _ = try? await store.write { db in
+                try db.execute(sql: "UPDATE conversation SET profile_sent = 0 WHERE server_id = ?", arguments: [row.id])
+            }
+            await sendProfileIfNeeded(conversation)
+            guard row.group, let title = row.title, !title.isEmpty, let chain = await chain(of: conversation),
+                  chain.sendRefusal(for: own.account) == nil, chain.sendState.isAdmin(own.account)
+            else { continue }
+            await sendGroupName(title, conversation: conversation, hash: chain.sendState.hash)
+        }
+        wakeOutbox()
+    }
+
+    /// Queues the group's name as a `group_meta` tied to the commit it describes (protocol §9).
+    func sendGroupName(_ name: String, conversation: ID16, hash: Bytes32) async {
+        guard let store else { return }
+        let now = nowMs
+        _ = try? await store.write { db in
+            guard let row = try db.conversationRowID(conversation) else { return }
+            let content = OutboxContent(
+                body: BodyEncoder.groupMeta(commit: hash, name: name), envelopeClass: EnvelopeClass.control.rawValue, audience: .members
+            )
+            try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)
+        }
+    }
+}

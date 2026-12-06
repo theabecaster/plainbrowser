@@ -170,6 +170,10 @@ extension MessagesEngine {
         t.accept(verified: verified)
         await saveTrust(t)
         offered[account] = nil
+        // The account's other devices accept the same key; the friend hears this account's name
+        // and group names again (docs/messages-account-data.md §3, §6).
+        await noteTrustChoice(account)
+        await resendAccountData(to: account)
         await publishAll()
         wakeOutbox()
     }

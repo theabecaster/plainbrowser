@@ -120,4 +120,7 @@ protocol MessagesBackend: Sendable {
     func setVisible(_ visible: Bool, conversationID: String) async
     func setMuted(until: Date?, conversationID: String) async throws
     func deleteConversation(conversationID: String) async throws
+    /// Pins and "marked unread" belong to the account (its settings record): every device follows.
+    func setPinned(_ pinned: Bool, conversationID: String) async
+    func setMarkedUnread(_ unread: Bool, conversationID: String) async
 }

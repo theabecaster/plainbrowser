@@ -38,12 +38,15 @@ extension MessagesEngine {
         }
         let lists = try? await store.read { db -> Lists in
             var out = Lists()
+            // Others' Read shows only while this account sends its own (plan §5, M18).
+            let receiptsOn = try Self.readReceiptsOn(db)
             out.blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
             out.unsent = Int(try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (0, 1, 2)") ?? 0)
             let rows = try Row.fetchAll(
                 db,
                 sql: """
                     SELECT c.id, c.server_id, c.kind, c.state, c.title, c.unread_count, c.muted_until, c.last_activity_at, c.outgoing_request,
+                      c.pin_order, c.marked_unread,
                       p.account_id AS peer_account, p.handle AS peer_handle, p.display_name AS peer_name, p.key_state AS peer_key_state,
                       b.account_id AS adder_account, b.handle AS adder_handle, b.display_name AS adder_name,
                       (SELECT m.role FROM member m JOIN contact s ON s.id = m.contact_id
@@ -110,7 +113,7 @@ extension MessagesEngine {
                     id: id, kind: isGroup ? .group : .dm, title: title, peer: peer, memberCount: Int(r["members"] as Int64), preview: preview,
                     previewIsOwn: own,
                     previewDelivery: own && hasMessage
-                        ? Self.delivery(state: r["m_state"], delivered: (r["delivered"] as Int64?) == 1, read: (r["read"] as Int64?) == 1, waiting: waiting)
+                        ? Self.delivery(state: r["m_state"], delivered: (r["delivered"] as Int64?) == 1, read: receiptsOn && (r["read"] as Int64?) == 1, waiting: waiting)
                         : nil,
                     lastActivity: Self.date(r["last_activity_at"]), unreadCount: Int(r["unread_count"] as Int64),
                     draft: (r["draft"] as String?).flatMap { $0.isEmpty ? nil : $0 },
@@ -118,6 +121,8 @@ extension MessagesEngine {
                 )
                 summary.isReadOnly = state == .left || state == .unverifiable
                 summary.isAdmin = isGroup && (r["my_role"] as Int64?) == 1
+                summary.isPinned = (r["pin_order"] as Int64?) != nil
+                summary.isMarkedUnread = (r["marked_unread"] as Int64) == 1
                 out.conversations.append(summary)
                 if waiting, let peer, !isGroup {
                     out.requests.append(FriendRequest(
@@ -152,6 +157,7 @@ extension MessagesEngine {
             guard let conversation = try Row.fetchOne(db, sql: "SELECT id, outgoing_request, ingest_seq FROM conversation WHERE server_id = ?", arguments: [conversationID])
             else { return ([], false, 0) }
             let latest: Int64 = conversation["ingest_seq"]
+            let receiptsOn = try Self.readReceiptsOn(db)
             let conversationRow: Int64 = conversation["id"]
             let rows = try Row.fetchAll(
                 db,
@@ -278,7 +284,10 @@ extension MessagesEngine {
                     sender: .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: isMe),
                     sentAt: Self.date(Int64(sentAt)), content: content, reply: reply, reactions: grouped,
                     delivery: isMe
-                        ? Self.delivery(state: state.rawValue, delivered: (r["delivered"] as Int64) == 1, read: (r["read"] as Int64) == 1, waiting: held || (waiting && state == .queued))
+                        ? Self.delivery(
+                            state: state.rawValue, delivered: (r["delivered"] as Int64) == 1, read: receiptsOn && (r["read"] as Int64) == 1,
+                            waiting: held || (waiting && state == .queued)
+                        )
                         : nil,
                     editCount: editCount, editHistory: edits[rowID] ?? [],
                     canEdit: isMe && kind == .text && (state == .sent || state == .queued) && editCount < MessagesRules.maxEdits

@@ -214,7 +214,8 @@ A new device of an existing account (same Apple Account, so the account key arri
 Keychain): sign in (auth spec), make the device key and a prekey batch, sign the list `version + 1`
 with itself added, publish the list, then the prekeys. Friends' devices learn of it from the
 `device_list` row and show "Ana added a device." Envelopes sent before a sender accepted the new
-list never reach it; history before is not moved in v1 (plan §5 tier 2).
+list never reach it by the queue; the account's history log (§9C) brings them, and everything
+before.
 
 A new device without the account key (iCloud Keychain off or wiped) cannot sign a list. Its only
 path is replacing the account key (§6).
@@ -666,6 +667,86 @@ before this rule) never does.
 (rollback): the name is not a secret from the person's own devices, and friends get theirs from
 `profile` bodies. A replaced account key (§6) loses the old blob by design: there is no
 forward link from the old key (§6 rule 5), so the person types the name once.
+
+## 9B. The account's settings
+
+What a person chooses belongs to the account (owner, 2026-12-05; docs/messages-account-data.md
+§3). One sealed record per account (`messages-api.md` §4B), read and written by revision like §9A.
+
+**Keys [app].** Every account-data key is HKDF-SHA256 over the account key's private seed, salt =
+`account_id`, info = its own label, 32 bytes: `settings_key` (`plain.settingskey.v1`),
+`history_key` (`plain.historykey.v1`), `history_id_key` (`plain.historyidkey.v1`). `key_id` =
+`SHA-256(label("plain.accountdatakeyid.v1") || account_key)[0:16]`.
+
+**Blob [app, server].** `u8 1 || key_id || nonce(12) || ChaChaPoly(plaintext) || tag`, aad =
+`label("plain.settings.v1") || account_id || key_id || u8 1`. Plaintext: `u8 1`, `u32 n`, `n` bytes
+of JSON, zero padding to a multiple of 1,024. At most 65,536 bytes. A blob under another `key_id`
+or that fails to open is no record (written anew); a newer version is left alone.
+
+**JSON [app].** `read_receipts` (bool, default true), `pins` (conversation ids, at most
+`FixedChoices.messagesMaxPinned`), `unread_marks` (conversation ids), `cleared` (conversation id →
+`through_seq`), `trust` (account id → `{"key": base64url account key, "verified": bool}`). Unknown
+members are kept and written back.
+
+**Writing [app].** A device keeps its changes as operations (Read Receipts, pin, unpin, mark,
+unmark, clear, trust) until a write takes them: read, apply the pending operations on top, write
+with `base` = the revision read; `revision_conflict` reads again. `cleared` takes the larger
+`through_seq`. A device that held Read Receipts Off before this rule writes Off when the record has
+no value.
+
+**Reading [app].** Once per start, after every write, and on the stream's `settings` event. The
+record (with pending operations on top) is applied whole: pins and marks become exactly its own;
+each `cleared` entry deletes up to its `seq` and marks the conversation deleted unless a newer
+message exists; a `trust` entry marks a `tofu` contact whose pinned key matches as `verified`, and
+accepts a pending key change (§6) whose candidate key matches. A fork on the same key (§5) is
+never accepted this way.
+
+**Read Receipts [app].** `read` receipts go out, and others' Read shows, only while the switch is On
+**and** the device has read the record once. Off deletes the `read` receipts still in the outbox.
+
+## 9C. The history log
+
+Every envelope the account accepted, sealed under `history_key`, kept once per record id by the
+server (`messages-api.md` §4C; docs/messages-account-data.md §4).
+
+**Record ids [app].** An envelope: `HMAC-SHA256(history_id_key, label("plain.historyid.v1") ||
+conversation_id || u64 seq || sender_account || sender_device || client_id)[0:16]`, so every own
+device that accepted the same row makes the same id. A snapshot:
+`HMAC-SHA256(history_id_key, label("plain.historysnap.v1") || conversation_id || author ||
+client_id)[0:16]`.
+
+**Plaintext [app].** `u8 1` (format), `u8 kind`, `id conversation_id`, `u64 seq`, `u64 at`, then
+for kind 1 (envelope) `u32 n || H`, `u32 m || body`, `sig`; for kind 2 (snapshot) `id author`,
+`id client_id`, `u32 n || JSON` (the stored message: kind, times, text, card fields, reply target,
+edit count and last edit `seq`, delivered, read, reactions). Zero padding to the smallest of
+256, 512, …, 16,384, 32,768 that fits.
+
+**Blob [app, server].** `u8 1 || key_id || nonce(12) || ChaChaPoly(plaintext) || tag`, aad =
+`label("plain.history.v1") || account_id || record_id || key_id || u8 1`. 45 to 32,829 bytes.
+
+**Writing [app].** In the transaction that applies an accepted envelope of a recorded kind (`text`,
+`card`, `media`, unknown message kinds, `reaction`, `edit`, `unsend`, `receipt`, `profile`,
+`group_meta`, `sync`; not `met`, `typing`, `resend_request`, `resend`), from the queue or released
+from held, the device stores the record for upload. Messages stored before this rule go up once as
+snapshots. An unsend or a deleted conversation sends the erased messages' record ids (envelope and
+snapshot) to `forget`.
+
+**Reading [app].** After every queue catch-up and on the stream's `history` event, from the
+device's cursor to the head, page by page; the cursor is saved after each page. Per record: skip an
+id seen before; open it (version, `key_id`, AEAD); check the id equals the one computed from the
+opened fields, `recipient_account` is this account, the header's conversation is the record's,
+`SHA-256(body)` = `body_hash`, and `sender_ts` is the client id's time; else skip it. A record
+whose conversation this device does not hold yet waits and is applied when it arrives. An envelope
+whose replay key exists is a duplicate. Otherwise it is applied as an envelope from the queue,
+without the queue cursor, receipts, read position or notification; a message older than the
+device's enrollment is never unread. The replay record is written, so the queue's copy later is a
+duplicate. A snapshot only creates a message that is missing, with its reactions; an edit at or
+below its last edit `seq` is not applied again. A placeholder this device could not open is filled
+from another device's record.
+
+**Accepted limits.** The server can withhold records or serve an old prefix, never forge, alter or
+move one (the aad binds each blob to its id). A replaced account key (§6) loses the log, as it
+loses the profile.
 
 ## 10. Membership
 

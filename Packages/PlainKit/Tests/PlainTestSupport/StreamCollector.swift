@@ -39,7 +39,10 @@ public final class StreamCollector<Element: Sendable>: Sendable {
     /// Waits until `condition` holds on the values, up to `timeout` seconds. Returns the values.
     @discardableResult
     public func wait(timeout: Double = 5, until condition: ([Element]) -> Bool) async throws -> [Element] {
-        _ = await poll(.milliseconds(Int(timeout * 1_000))) { condition(self.snapshot) }
+        let deadline = ContinuousClock.now + .milliseconds(Int(timeout * 1_000))
+        while !condition(snapshot), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
         return snapshot
     }
 
@@ -57,7 +60,8 @@ public final class StreamCollector<Element: Sendable>: Sendable {
         let deadline = ContinuousClock.now + timeout
         while !done() {
             if ContinuousClock.now >= deadline { return false }
-            try? await Task.sleep(for: .milliseconds(5))
+            // A cancelled waiter stops at once instead of polling out its deadline.
+            do { try await Task.sleep(for: .milliseconds(5)) } catch { return done() }
         }
         return true
     }

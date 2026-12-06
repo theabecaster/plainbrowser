@@ -8821,3 +8821,10 @@ after each call returns) found these, now fixed:
   not needed." Gone from the sheet's heading and the intro's step (phone, wide, update intro). The
   heading says "Message friends who use Plain." in both places; the line under the buttons speaks
   only for a failure or "Sign in again to use Messages."
+- **Codex code round (same night).** A returning account whose event lands after the wait still
+  goes straight to Messages, once (`signedInIfDone`); a username whose event is late keeps
+  Continue busy until it lands, so it is never sent twice; the name and username fields and the
+  code field ignore typing while their answer is out (the answer is about what was sent); a new
+  Apple sheet, a failed sign-in or an email sign-in clears the pending name, so an email account
+  never gets an earlier Apple sheet's name; another account's profile starts with empty fields.
+  The pending slot lives up to a day, so a restart that cut an Apple sign-up still finds it.

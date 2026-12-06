@@ -148,9 +148,10 @@ struct ReportView: View {
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noteHeight = $0 }
                             // The note, and Block under it, above the keyboard (it rose over them on
                             // the iPhone SE).
-                            .id(ReportField.note)
                             .revealsAboveKeyboard(ReportField.note, in: scroll, when: noteFocused, growth: noteHeight)
                     }
+                    // On the section: the row inside it was no target the list scrolled to.
+                    .id(ReportField.note)
 
                     if let person = model.person, !person.isBlocked {
                         Section {

@@ -152,35 +152,27 @@ enum TableDumper {
     }
 }
 
-/// One scenario: a fresh in-memory `AppDatabase` (or a given one), a step per public call, and a
-/// transcript checked against `Goldens/transcripts/<name>.json`.
+/// One scenario: a fresh in-memory `AppDatabase` (or a given one) and a step per public call. It
+/// captures the SQL each step runs for the query-plan gate (`QueryPlanTests`). The step-0 transcript
+/// goldens these were once compared with (SQL, bindings and table dumps as GRDB ran them) are
+/// retired: parity with GRDB was proven, and the behavior is covered by the feature tests.
 final class ScenarioRun {
     let name: String
     let database: AppDatabase
-    /// Every API input, recorded exactly (`ScenarioInputCheck`).
+    /// The API inputs, in one place, so the scenarios read as they were recorded.
     let inputs = ScenarioInputs()
-    /// Explicit witnesses for bound positions the expansion can hide (`witness(...)`).
-    private var witnesses: [Witness] = []
     private let recorder: SQLRecorder
     private let started = Date()
-    private var steps: [(call: String, ordered: Bool, result: JSONValue, statements: [RawStatement], dumps: [String: TableDump], tables: [String: TableDump])] = []
-    private var lastDumps: [String: TableDump]
+    private var steps: [(call: String, ordered: Bool, result: JSONValue, statements: [RawStatement])] = []
 
     init(_ name: String, database: AppDatabase? = nil) throws {
         self.name = name
         self.database = try database ?? AppDatabase.inMemory()
         recorder = try SQLRecorder(writer: self.database.writer)
-        lastDumps = [:]
-        lastDumps = try dumpNow()
     }
 
-    private func dumpNow() throws -> [String: TableDump] {
-        try recorder.whileMuted { try database.writer.bootstrapRead { db in try TableDumper.dump(db) } }
-    }
-
-    /// Runs `body` as one labeled step: its result (or error type), its statements, and the
-    /// tables it changed. `ordered: false` where the code's statement order follows Dictionary
-    /// or Set iteration.
+    /// Runs `body` as one labeled step: its result (or error type) and its statements.
+    /// `ordered: false` where the code's statement order follows Dictionary or Set iteration.
     func step<T>(_ call: String, ordered: Bool = true, _ body: () async throws -> T) async throws {
         _ = recorder.take()
         let result: JSONValue
@@ -189,38 +181,7 @@ final class ScenarioRun {
         } catch {
             result = .object(["error": .string(String(describing: type(of: error)))])
         }
-        let statements = recorder.take()
-        let dumps = try dumpNow()
-        var changed: [String: TableDump] = [:]
-        for (table, dump) in dumps where lastDumps[table] != dump { changed[table] = dump }
-        for table in lastDumps.keys where dumps[table] == nil { changed[table] = TableDump(columns: [], rows: []) }
-        lastDumps = dumps
-        steps.append((call, ordered, result, statements, changed, dumps))
-    }
-
-    enum FrecencyWrite { case insert, update, merge }
-
-    /// The frecency REAL a history write binds, witnessed by the row it wrote; one witness per
-    /// write the scenario makes (each must apply).
-    func witnessFrecency(_ writes: Set<FrecencyWrite>) {
-        if writes.contains(.insert) {
-            witness(#"INSERT INTO "historyPlace" ("id", "url", "address", "title", "visitCount", "lastVisitedAt", "frecency")"#,
-                    parameter: 7, .cell(table: "historyPlace", column: "frecency", key: [("url", 2)]))
-        }
-        if writes.contains(.update) {
-            witness(#"UPDATE "historyPlace" SET "url"=?, "address"=?, "title"=?, "visitCount"=?, "lastVisitedAt"=?, "frecency"=? WHERE "id"=?"#,
-                    parameter: 6, .cell(table: "historyPlace", column: "frecency", key: [("id", 7)]))
-        }
-        if writes.contains(.merge) {
-            witness("UPDATE historyPlace SET visitCount = ?, lastVisitedAt = ?, frecency = ?, title = ? WHERE url = ?",
-                    parameter: 3, .cell(table: "historyPlace", column: "frecency", key: [("url", 5)]))
-        }
-    }
-
-    /// Declares that parameter `parameter` of the statements starting with `sqlPrefix` (in
-    /// `step`, or in any step) holds exactly the value at `target`.
-    func witness(_ sqlPrefix: String, parameter: Int, step: String? = nil, _ target: Witness.Target) {
-        witnesses.append(Witness(step: step, sqlPrefix: sqlPrefix, parameter: parameter, target: target))
+        steps.append((call, ordered, result, recorder.take()))
     }
 
     /// The transcript, normalized, without checking it.
@@ -230,48 +191,18 @@ final class ScenarioRun {
         var out = Transcript(scenario: name, steps: [])
         for step in steps {
             let result = normalizer.json(step.result)
-            let statements = SQLRecorder.captured(step.statements, normalizer: normalizer, ordered: step.ordered, typed: true)
-            let dumps = step.dumps.mapValues { TableDumper.normalized($0, normalizer) }
+            let statements = SQLRecorder.captured(step.statements, normalizer: normalizer, ordered: step.ordered)
             out.steps.append(Transcript.Step(
-                call: step.call, ordered: step.ordered, result: result, statements: statements, dumps: dumps))
-        }
-        // The typed bindings last, with the same normalizer: every placeholder the S0 transcript
-        // uses is numbered already, so this pass never shifts one.
-        for step in out.steps.indices {
-            for index in out.steps[step].statements.indices {
-                out.steps[step].statements[index].typedArguments = out.steps[step].statements[index].typedArguments?
-                    .map(normalizer.typed)
-            }
+                call: step.call, ordered: step.ordered, result: result, statements: statements, dumps: [:]))
         }
         return out
     }
 
-    func finish(sourceLocation: SourceLocation = #_sourceLocation) throws {
-        let typed = try transcript()
-        try Step1Bindings.check(typed, sourceLocation: sourceLocation)
-        // The S0 gate, plans and goldens see the transcript as S0 recorded it: no typed bindings.
-        var transcript = typed
-        for step in transcript.steps.indices {
-            for index in transcript.steps[step].statements.indices { transcript.steps[step].statements[index].typedArguments = nil }
-        }
+    /// Ends the scenario and hands its capture to the query-plan gate.
+    func finish() throws {
+        let transcript = try transcript()
         try? FileManager.default.removeItem(at: database.tabStates.directory)
-        ScenarioInputCheck.run(
-            scenario: name,
-            steps: steps.map { RawStep(call: $0.call, result: $0.result, statements: $0.statements, tables: $0.tables) },
-            inputs: inputs, witnesses: witnesses, sourceLocation: sourceLocation)
         FreshCaptures.record(transcript)
-        if Goldens.regenerating {
-            try Goldens.check(transcript, "transcripts/\(name).json", sourceLocation: sourceLocation)
-            return
-        }
-        guard let data = try? Data(contentsOf: Goldens.bundled("Goldens", "transcripts/\(name).json")) else {
-            Issue.record("Missing golden Goldens/transcripts/\(name).json; run with PLAIN_REGENERATE_GOLDENS=1", sourceLocation: sourceLocation)
-            return
-        }
-        let golden = try JSONDecoder().decode(Transcript.self, from: data)
-        for problem in try TranscriptGate.compare(golden: golden, candidate: transcript) {
-            Issue.record("\(name): \(problem)", sourceLocation: sourceLocation)
-        }
     }
 }
 

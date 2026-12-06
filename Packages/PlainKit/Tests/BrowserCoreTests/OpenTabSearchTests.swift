@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import PlainTestSupport
 import Testing
 
 /// "Switch to Tab" and Search Tabs: which open tabs match what is typed, in which order, and how
@@ -141,15 +142,15 @@ import Testing
     @Test func aKeystrokeOverFiveHundredTabsIsCheap() {
         let tabs = (0..<500).map { tab("https://site\($0).example.com/path/\($0)", "Page number \($0) about things", ago: Double($0)) }
         var index = OpenTabSearch.Index()
-        let clock = ContinuousClock()
-        // The first keystroke folds every tab's words.
-        let cold = clock.measure { _ = index.matches(.init("pa"), in: tabs, limit: 2) }
+        // Thread CPU time, not wall time: the search is synchronous, and a loaded test Mac
+        // preempting the thread must not fail it. The first keystroke folds every tab's words.
+        let cold = ThreadCPU.measure { _ = index.matches(.init("pa"), in: tabs, limit: 2) }
         var warm: [Duration] = []
         for text in ["pag", "page", "page n", "page nu", "site4"] {
-            warm.append(clock.measure { _ = index.matches(.init(text), in: tabs, limit: 2) })
+            warm.append(ThreadCPU.measure { _ = index.matches(.init(text), in: tabs, limit: 2) })
         }
-        print("OpenTabSearch 500 tabs: first keystroke \(cold), then \(warm)")
-        // Generous for a Debug build on a loaded test Mac; the phone's numbers come from the A/B.
+        print("OpenTabSearch 500 tabs: first keystroke \(cold), then \(warm) (thread CPU)")
+        // Generous for a Debug build; the phone's numbers come from the A/B.
         #expect(cold < .milliseconds(40), "\(cold)")
         #expect(warm.max()! < .milliseconds(8), "\(warm)")
     }

@@ -83,6 +83,15 @@ public enum FixedChoices {
     /// The live page takes over from the picture once it has finished loading, or after this long
     /// at most, so a slow network never leaves a frozen picture on screen.
     public static let launchPictureMaxHold: Duration = .seconds(3)
+    /// Content-rule compiles after the priority list (a first install, a format change) wait
+    /// until no touch came for this long (`MainThreadQuiet`): WebKit parses each list on the main
+    /// thread for 6 to 40 ms (simulator), two to five frames at 120 Hz. One second covers a tap,
+    /// a swipe and most of a scroll's deceleration, and the compiles are seconds of background
+    /// work anyway.
+    public static let mainThreadQuietAfterTouch: Duration = .seconds(1)
+    /// The longest one of those compiles waits for quiet: blocking stays incomplete meanwhile, so
+    /// continuous use (a long scroll) delays each remaining list by this much at most.
+    public static let mainThreadQuietLongestWait: Duration = .seconds(5)
 
     // MARK: Launch splash (docs/decisions.md, "Launch splash: through the P")
 

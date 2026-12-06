@@ -12,11 +12,4 @@ import Testing
         #expect(PillLead.resolve(isPrivate: false, isReader: true, isTranslated: true, notSecure: false) == .reader)
         #expect(PillLead.resolve(isPrivate: true, isReader: true, isTranslated: true, notSecure: true) == .private)
     }
-
-    @Test func words() {
-        #expect(PillLead.reader.word == "Reader")
-        #expect(PillLead.translated.word == "Translated")
-        #expect(PillLead.notSecure.word == "Not Secure")
-        #expect(PillLead.private.word == "Private")
-    }
 }

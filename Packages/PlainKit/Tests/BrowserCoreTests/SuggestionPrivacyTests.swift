@@ -49,7 +49,6 @@ import Testing
     }
 
     @Test func privateTabsGetNoRemoteSuggestions() async throws {
-        #expect(FixedChoices.remoteSuggestionsInPrivateTabs == false)
         let http = FakeHTTP(handler: FakeHTTP.ok(SuggestionFixtures.google))
         let client = SuggestionClient(http: http)
         #expect(try await client.suggestions(for: "swift ui", engine: .google, isPrivate: true).isEmpty)

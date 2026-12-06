@@ -4,8 +4,8 @@ import Foundation
 import Testing
 
 /// Adaptive history: picks recorded through the history writer, read by the address bar.
-@Suite struct InputHistoryScenarios {
-    @Test func inputHistory() async throws {
+struct InputHistoryScenarios {
+    func inputHistory() async throws {
         let run = try ScenarioRun("InputHistory")
         let db = run.database, i = run.inputs
         let page = i.url("https://github.com/apple/swift")

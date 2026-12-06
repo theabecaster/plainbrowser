@@ -27,8 +27,8 @@ struct TabFixtures {
 }
 
 /// Open tabs, windows, splits, profiles and the archive through `TabSessionWriter`.
-@Suite struct TabsScenarios {
-    @Test func tabs() async throws {
+struct TabsScenarios {
+    func tabs() async throws {
         let run = try ScenarioRun("Tabs")
         let db = run.database, i = run.inputs, f = TabFixtures(i: run.inputs)
         let writer = db.tabSession
@@ -114,7 +114,7 @@ struct TabFixtures {
     }
 
     /// The recently closed stack: pushes, drops from the bottom and the top, and a rewrite.
-    @Test func closedTabs() async throws {
+    func closedTabs() async throws {
         let run = try ScenarioRun("ClosedTabs")
         let db = run.database, i = run.inputs, f = TabFixtures(i: run.inputs)
         let writer = db.tabSession

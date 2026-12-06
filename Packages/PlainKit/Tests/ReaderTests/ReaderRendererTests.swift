@@ -1,5 +1,5 @@
-// The reader page: template, escaping, and loading from the plain-reader scheme. Screenshots
-// are written when READER_SHOTS_DIR is set (pass it to xcodebuild as TEST_RUNNER_READER_SHOTS_DIR).
+// The reader page in WebKit: loading from the plain-reader scheme (the template and escaping
+// run on macOS too, in ReaderPageTests). Screenshots are written when READER_SHOTS_DIR is set (pass it to xcodebuild as TEST_RUNNER_READER_SHOTS_DIR).
 #if os(iOS)
 import Foundation
 @testable import Reader
@@ -10,33 +10,6 @@ import WebKit
 @Suite(.serialized) struct ReaderRendererTests {
     let server = FixtureServer()
     let waiter = LoadWaiter()
-
-    @Test func escapesTextAndKeepsContent() async throws {
-        let article = ReaderArticle(
-            title: "Fish & <Chips> {{content}}",
-            byline: "  By\n   Ana \"A\" Ruiz ",
-            siteName: "The <Site>",
-            contentHTML: "<p>Body {{title}}</p>",
-            textLength: 9,
-            lang: "en\" onload=\"x",
-            dir: "RTL",
-            url: URL(string: "https://www.example.com/a")
-        )
-        let page = try await ReaderRenderer().page(for: article)
-        #expect(page.contains("<h1>Fish &amp; &lt;Chips&gt; {{content}}</h1>"))
-        #expect(page.contains(#"<span class="site" translate="no">The &lt;Site&gt;</span> · By Ana &quot;A&quot; Ruiz"#))
-        #expect(page.contains("<p>Body {{title}}</p>"))
-        #expect(page.contains(#"<html lang="" dir="rtl" class="">"#))
-        #expect(page.contains("Content-Security-Policy"))
-    }
-
-    @Test func fallsBackToTheHostAndDropsADuplicateByline() async throws {
-        let article = ReaderArticle(
-            title: "T", byline: "example.com", contentHTML: "<p>x</p>", textLength: 1,
-            url: URL(string: "https://www.example.com/a"))
-        let page = try await ReaderRenderer().page(for: article)
-        #expect(page.contains(#"<p class="meta"><span class="site" translate="no">example.com</span></p>"#))
-    }
 
     /// The page and its stylesheet load from the scheme handler, with page JavaScript off.
     @Test func loadsFromTheSchemeWithoutTheNetwork() async throws {
@@ -106,16 +79,6 @@ import WebKit
         #expect(try await webView.evaluateJavaScript("document.title") as? String == "Newer", "the late show loaded nothing")
     }
 
-    /// The eyebrow sits over the title and the dek under it, escaped like every text value.
-    @Test func rendersTheEyebrowAndDekInTheHeader() async throws {
-        let article = ReaderArticle(
-            title: "T", contentHTML: "<p>x</p>", textLength: 1, eyebrow: "Biz & IT", dek: "A <short> summary.")
-        let page = try await ReaderRenderer().page(for: article)
-        #expect(page.contains(#"<p class="eyebrow">Biz &amp; IT</p>\#n<h1>T</h1>\#n<p class="dek">A &lt;short&gt; summary.</p>"#))
-        let plain = try await ReaderRenderer().page(for: ReaderArticle(title: "T", contentHTML: "<p>x</p>", textLength: 1))
-        #expect(!plain.contains("eyebrow") && !plain.contains(#"class="dek""#))
-    }
-
     /// Reduce Transparency flattens the paper: from the first render, and at once on a change
     /// while the reader shows (WebKit has no prefers-reduced-transparency).
     @Test func reduceTransparencyFlattensThePaper() async throws {
@@ -131,13 +94,11 @@ import WebKit
         #expect((try await webView.evaluateJavaScript(background) as? String)?.contains("paper-") == true)
 
         handler.setReduceTransparency(true)
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(try await webView.evaluateJavaScript(background) as? String == "none", "flat while it is on")
+        #expect(try await settles(webView, background) { $0 == "none" }, "flat while it is on")
         #expect(try await webView.evaluateJavaScript("location.href") as? String == webView.url?.absoluteString)
 
         handler.setReduceTransparency(false)
-        try await Task.sleep(for: .milliseconds(150))
-        #expect((try await webView.evaluateJavaScript(background) as? String)?.contains("paper-") == true, "paper back")
+        #expect(try await settles(webView, background) { $0?.contains("paper-") == true }, "paper back")
 
         // A kept page rendered before a change is served with the current setting.
         let page = Data(#"<html lang="en" dir="auto" class="">"#.utf8)
@@ -187,20 +148,12 @@ import WebKit
         }
     }
 
-    @Test func cspBlocksBaseFormsAndScripts() {
-        let csp = ReaderRenderer.contentSecurityPolicy
-        for directive in ["default-src 'none'", "base-uri 'none'", "form-action 'none'"] {
-            #expect(csp.contains(directive))
-        }
-        #expect(!csp.contains("script-src"))
-        #expect(ReaderRenderer.isReaderURL(URL(string: "plain-reader://article/x")))
-        #expect(!ReaderRenderer.isReaderURL(URL(string: "https://example.com")))
-    }
-
     /// Writes rendered reader pages and the stylesheet to READER_SHOTS_DIR, for screenshots in
     /// a simulator browser: a test bundle has no window server, so it cannot snapshot a web view.
-    @Test func writesPagesForScreenshots() async throws {
-        guard let folder = ProcessInfo.processInfo.environment["READER_SHOTS_DIR"] else { return }
+    /// A tool, not a test: it runs (and shows as run) only when READER_SHOTS_DIR is set.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["READER_SHOTS_DIR"] != nil, "writes screenshots; set READER_SHOTS_DIR"))
+    func writesPagesForScreenshots() async throws {
+        let folder = try #require(ProcessInfo.processInfo.environment["READER_SHOTS_DIR"])
         let base = URL(fileURLWithPath: folder)
         try await ReaderResources.stylesheet().write(to: base.appending(path: "reader.css"))
         try await ReaderResources.paperTile(.day).write(to: base.appending(path: "paper-day.png"))
@@ -213,6 +166,15 @@ import WebKit
                 .replacingOccurrences(of: "img-src \(ReaderRenderer.scheme):", with: "img-src 'self'")
             try Data(page.utf8).write(to: base.appending(path: "\(name).html"))
         }
+    }
+
+    /// Polls a string-valued script (every 20 ms, up to 2 s) until `done` holds.
+    private func settles(_ webView: WKWebView, _ script: String, _ done: (String?) -> Bool) async throws -> Bool {
+        for _ in 0..<100 {
+            if done(try await webView.evaluateJavaScript(script) as? String) { return true }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return false
     }
 
     private func extract(_ name: String) async throws -> ReaderArticle? {

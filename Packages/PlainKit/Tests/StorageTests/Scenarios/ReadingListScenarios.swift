@@ -4,8 +4,8 @@ import Foundation
 import Testing
 
 /// The reading list: saving (with and without a copy), reading, searching, marking and removing.
-@Suite struct ReadingListScenarios {
-    @Test func readingList() async throws {
+struct ReadingListScenarios {
+    func readingList() async throws {
         let run = try ScenarioRun("ReadingList")
         let db = run.database, i = run.inputs
         let a = i.url("https://news.example/story/1"), b = i.url("https://www.blog.example/post?id=2#top")

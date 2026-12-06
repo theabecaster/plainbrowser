@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import ContentBlocking
 import Foundation
+import PerfSignposts
 import Reader
 import Storage
 import UIKit
@@ -161,7 +162,11 @@ public final class BrowserSession {
         }
         // A restored page loads only with its rules attached: lookups of compiled lists take
         // about 1 ms, and an update keeps the previous lists attached while it compiles.
-        if restored != nil { await stores.blocker.firstRulesAttached() }
+        if restored != nil {
+            let wait = Signposts.signposter.beginInterval(Signposts.contentBlockingFirstRules)
+            await stores.blocker.firstRulesAttached()
+            Signposts.signposter.endInterval(Signposts.contentBlockingFirstRules, wait)
+        }
         return restored
     }
 

@@ -88,6 +88,8 @@ import Testing
         #expect(model.phase == .idle)
     }
 
+    /// The privacy warning's wording is the contract here: from a private window, the import goes
+    /// into the regular data, and the summary says so.
     @Test func privateWindowsSayWhereTheImportGoes() {
         let model = model(fromPrivate: true)
         model.receive(Self.contents)

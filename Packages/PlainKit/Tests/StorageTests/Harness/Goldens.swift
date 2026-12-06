@@ -6,7 +6,6 @@ import Testing
 /// reviewed before it is committed.
 enum Goldens {
     static var regenerating: Bool { ProcessInfo.processInfo.environment["PLAIN_REGENERATE_GOLDENS"] == "1" }
-    static var regeneratingFixtures: Bool { ProcessInfo.processInfo.environment["PLAIN_REGENERATE_FIXTURES"] == "1" }
 
     /// `Tests/StorageTests` in the source tree.
     static let sourceDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

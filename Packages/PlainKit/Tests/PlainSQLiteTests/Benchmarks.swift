@@ -1,12 +1,16 @@
 import Foundation
 import PlainSQLite
+import PlainTestSupport
 import XCTest
 
-/// Design section 10, P4: PlainSQLite's micro benchmarks (clock, CPU, memory).
+/// Design section 10, P4: PlainSQLite's micro benchmarks (clock, CPU, memory). `measure` has no
+/// baseline here, so they can't fail; they are a measuring tool and run only with
+/// PLAIN_SLOW_TESTS=1 (each seeds 10k rows).
 final class Benchmarks: XCTestCase {
     var database: TestDatabase!
 
     override func setUpWithError() throws {
+        try XCTSkipUnless(SlowTests.enabled, SlowTests.reason)
         database = try TestDatabase(.memory)
         try database.writer.bootstrapWrite { db in
             try db.execute(sql: Item.createSQL)

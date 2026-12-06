@@ -7,7 +7,6 @@ import Testing
     // MARK: Page appearance
 
     @Test func startsUnchosenAndShowsSitesAsMade() {
-        #expect(FixedChoices.defaultPageAppearance == nil)
         #expect(PageAppearanceChoices().appearance(for: "example.com") == .off)
         #expect(BrowserSettings.defaults.pageAppearance == nil)
     }

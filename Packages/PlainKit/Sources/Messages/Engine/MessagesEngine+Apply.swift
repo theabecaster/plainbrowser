@@ -309,8 +309,27 @@ extension MessagesEngine {
                 }
                 result.changed = true
 
-            case .unsend(let targetClient, _, _):
+            case .unsend(let targetClient, let targetSeq, _):
                 guard let message = try target(targetClient, author: fields.senderAccount) else {
+                    if history != nil, targetSeq > UInt64(conversation["cleared_seq"] as Int64) {
+                        // From the log, whose copy of the target was forgotten: the bubble stands
+                        // as "Message unsent" at the target's place, as on the devices that saw it.
+                        try db.execute(
+                            sql: """
+                                INSERT OR IGNORE INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at,
+                                  server_at, kind, state)
+                                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+                                """,
+                            arguments: [
+                                conversationID, author, targetClient.bytes, Int64(targetSeq), Int64(targetSeq),
+                                Int64(Identifiers.clientIDTimestamp(targetClient) ?? header.senderTs), Int64(fields.at),
+                                StoredMessageKind.text.rawValue, StoredMessageState.unsent.rawValue,
+                            ]
+                        )
+                        try Self.bumpConversation(conversationID, seq: targetSeq, at: fields.at, unread: false, in: db)
+                        result.changed = true
+                        return result
+                    }
                     try park(targetClient, author: fields.senderAccount)
                     return result
                 }
@@ -333,7 +352,9 @@ extension MessagesEngine {
                 let me = try db.contactID(own.account, nowMs: now)
                 for client in targets {
                     try db.execute(
-                        sql: "UPDATE message SET delivered = 1, read = max(read, ?) WHERE conversation_id = ? AND author_id = ? AND client_id = ?",
+                        // An unsent message keeps no receipts: the same on every device, whenever
+                        // its receipts came.
+                        sql: "UPDATE message SET delivered = 1, read = max(read, ?) WHERE conversation_id = ? AND author_id = ? AND client_id = ? AND state != 4",
                         arguments: [state == .read ? 1 : 0, conversationID, me, client.bytes]
                     )
                 }
@@ -486,7 +507,8 @@ extension MessagesEngine {
         try db.execute(
             sql: """
                 UPDATE message SET state = 4, body = NULL, card_url = NULL, card_title = NULL, card_caption = NULL, card_author = NULL,
-                  card_data = NULL, reply_to_id = NULL, reply_to_author_id = NULL, reply_to_client_id = NULL, counted = 0 WHERE id = ?
+                  card_data = NULL, reply_to_id = NULL, reply_to_author_id = NULL, reply_to_client_id = NULL, counted = 0,
+                  delivered = 0, read = 0 WHERE id = ?
                 """,
             arguments: [id]
         )

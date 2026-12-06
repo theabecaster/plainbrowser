@@ -8948,3 +8948,51 @@ Railway service, database, bucket, domains and DNS by `docs/messages-prod-deploy
   reason); paging in `expire_history`; the `reports` lock before deleting keys; former groups in
   the deletion fan-out; source and re-check limits counted only after the wait. **Deferred:** a
   per-start secret so a stranger's wrong guesses cannot end the owner's code (needs the app).
+
+## Account data follows the account: settings record and history log (2026-12-05, fix-history lane)
+
+Review package 6; design in `docs/messages-account-data.md`, bytes in protocol §9B and §9C, wire
+in api §4B and §4C. Owner: "for the chat history accounts need to sync across devices and ensure
+it doesn't break apart and make conversations incoherent."
+
+- **Two stores, both sealed under keys the account key derives.** A settings record by revision
+  (like the profile) for what a person chooses, and an append-only history log for what the
+  account received. A record answers "what is the value now" for a new phone; a log answers "what
+  happened" without replaying settings history. Messages travel as before; the log only fills
+  what a device's queue missed, so one idempotent apply path makes backfill and live sync the
+  same thing (no seam at enrollment).
+- **The log keeps envelopes as opened, not rebuilt messages.** Every own device that accepted a
+  row makes the same record id (HMAC over conversation, `seq`, sender, device, client id), so the
+  server keeps one copy and dedupes with `ON CONFLICT DO NOTHING`. Applying a record runs the
+  existing rules (`seq` order, newest reaction, text edits by `seq`, parked effects, `cleared_seq`
+  and replay keys), so the order the records come in does not change the result.
+- **Older history goes up once as snapshots.** Messages stored before this build become one
+  snapshot record each (marked at migration time, `history_seed`), so the first new phone gets
+  the old chats too. A snapshot only fills a missing message; an edit at or below its last edit
+  `seq` is not applied twice.
+- **Unsend and Delete forget.** The erased messages' record ids go to `POST /v1/history/forget`;
+  the server never stores those ids again. Each message row now keeps its author device for this.
+- **Settings are operations merged on the server's revision**, never a snapshot overwrite: two
+  phones that pin at once both keep their pin. `cleared` takes the maximum.
+- **Read Receipts are Off until a phone has read the account's choice** (M18). Others' Read
+  shows only while the switch is On; Off drops `read` receipts still queued. A device that held Off
+  before this build writes Off when the record has none.
+- **Pins and "marked unread" moved into the engine**, out of `UserDefaults` and memory. Pins a
+  phone kept move to the account once it is ready.
+- **Trust follows the account.** A verified mark made on one phone marks the same key verified on
+  the others; an identity change accepted on one is accepted on the others when the candidate key
+  matches. A device change on the same key (a fork) is never accepted this way: it stays each
+  phone's own question.
+- **Names reach friends' new devices (M25).** A `device_list` row that grows a friend's list, and
+  an accepted key change, send this account's `profile` again to every conversation with them, and
+  the group's name from each admin of a named group they share. Adding people sends the name at the
+  new version.
+- **The profile photo picker is hidden** (`FixedChoices.profilePhotoToFriends`, M26): friends do
+  not receive the photo yet, and a photo only one's own devices show would mislead. A photo
+  already set can be removed.
+- **Costs.** 64 MiB of log per account (oldest trimmed, `floor` reported), 8 GiB per server
+  (507 `history_full`, sends unaffected), settings ≤ 64 KiB. About $2 a month at the worst case of
+  the server cap; a tester base costs cents.
+- **Deferred:** keeping card pictures past the server's 30 days for history (a per-account keep
+  budget, design §5); the group-name and verified-mark paths have no fake-server test (the fake
+  server is DM-only and has no scanner).

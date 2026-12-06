@@ -178,8 +178,11 @@ import Testing
         try await eventually("the log has it") { await server.historyCount("ana") >= 6 }
 
         let ana2 = try await phone(of: ana1, name: "ana")
-        try await eventually("ana2 backfilled", seconds: 20) {
-            await same(ana2, ana1, chat)
+        do {
+            try await eventually("ana2 backfilled", seconds: 20) { await same(ana2, ana1, chat) }
+        } catch {
+            Issue.record("ana1: \(await transcript(ana1, chat))\nana2: \(await transcript(ana2, chat))")
+            throw error
         }
         #expect(await ana2.texts(in: chat) == settled)
         // Backfilled history is read: no badge for old messages.
@@ -268,6 +271,10 @@ import Testing
         ids.append(await ben.send("b2: nice", in: chat))
         ids.append(await ana1.send("a1: back on the first", in: chat))
         try await eventually("ben has five") { await ben.texts(in: chat).count == 5 }
+        try await eventually("ana1 and ana2 have five") {
+            let a = await ana1.texts(in: chat).count, b = await ana2.texts(in: chat).count
+            return a == 5 && b == 5
+        }
         try await ana2.engine.react(emoji: "😀", messageID: ids[1], conversationID: chat)
         try await ana1.engine.edit(messageID: ids[2], conversationID: chat, text: "a2: from my other phone (edited on the first)")
 
@@ -278,9 +285,13 @@ import Testing
         let ana3 = try await phone(of: ana1, name: "ana")
         ids.append(await ana3.send("a3: the third phone", in: chat))
         ids.append(await ben.send("b4: three phones!", in: chat))
+        try await eventually("ben has a3") { await ben.texts(in: chat).contains("a3: the third phone") }
         try await ben.engine.react(emoji: "🎉", messageID: ids[6], conversationID: chat)
         let unsent = await ana1.send("a1: oops", in: chat)
-        try await eventually("ben saw oops") { await ben.texts(in: chat).contains("a1: oops") }
+        try await eventually("ben and ana3 saw oops") {
+            let b = await ben.texts(in: chat).contains("a1: oops"), c = await ana3.texts(in: chat).contains("a1: oops")
+            return b && c
+        }
         try await ana3.engine.unsend(messageID: unsent, conversationID: chat)
 
         // ana1 is reinstalled midway; ana2 comes back.
@@ -289,6 +300,7 @@ import Testing
         ids.append(await ana2.send("a2: I'm back", in: chat))
         ids.append(await ana1b.send("a1: reinstalled", in: chat))
         ids.append(await ben.send("b5: welcome back", in: chat))
+        try await eventually("ana2 has b5") { await ana2.texts(in: chat).contains("b5: welcome back") }
         try await ana2.engine.react(emoji: "👋", messageID: ids[10], conversationID: chat)
         // Ben reads everything: read receipts go to every phone of Ana.
         try await eventually("ben has everything") { await ben.texts(in: chat).count == 12 }

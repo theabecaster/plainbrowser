@@ -156,6 +156,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             collectionView.bottomAnchor.constraint(equalTo: composer.topAnchor),
             composer.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             composer.widthAnchor.constraint(lessThanOrEqualToConstant: CGFloat(FixedChoices.messagesColumnMaxWidth)),
+            // Never wider than the conversation: a reply's quote or a card's caption on one long
+            // line held its width over the preferred one (a tie at 750), and Send went past the
+            // side pane's edge on the Duo's inner screen (ui-polish-2, 2026-12-06).
+            composer.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor),
             composerWidth,
             composer.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             jumpButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -Spacing.m),

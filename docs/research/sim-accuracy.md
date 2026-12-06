@@ -56,16 +56,21 @@ reliable size for the device's (it can be larger or smaller). The A/B therefore 
   first and is not counted.
 - **One host, held alone.** The A/B picks its test Mac once (`--host m6desk|macdesk`, or `auto`:
   the most free slots, then the lowest load per core) and stays there for both builds. It enters
-  the shared queue like every job (`/tmp/plain-sim-{1,2}.lock`, the priority marks), builds in one
-  slot, then takes the host's other slot too before measuring, so no neighbor job runs while it
-  measures. It waits for that slot at most `simAb.quietWaitSeconds` (40 min), then refuses
-  (exit 3). One A/B per host at a time (`/tmp/plain-perf-ab.lock`), so two A/Bs never hold one
-  slot each and wait on each other. Before every run the 1-minute load must be under
-  `simAb.maxLoadPerCore` x cores (0.75), waited for at most 10 min, then it refuses. This Mac and
-  the device are never used. Jobs are spread over m6desk, macdesk and this Mac's one slot by the
-  shared queue (`plain-remote.zsh`, lead 2026-12-04); an A/B never splits its builds across
-  hosts, and taking the other slot is how it keeps a busy neighbor from skewing its timings. Work
-  outside the queue is what the load check is for.
+  the shared queue like every job (`scripts/lib/plain-remote.zsh`: `/tmp/plain-sim-{1,2}.lock`,
+  the priority marks) as two jobs: the builds in one slot, then the rounds holding both of the
+  host's slots, so no neighbor job runs while it measures. Since 2026-12-06 it takes the two
+  slots together or not at all and waits for them holding neither (at most
+  `simAb.quietWaitSeconds`, 40 min, then it refuses with exit 3); before, it held one slot idle
+  for up to 40 min while it waited for the other. The measuring conditions are unchanged: both
+  builds still run on one simulator of one host that no other queued job shares. Before every run
+  the 1-minute load must be under `simAb.maxLoadPerCore` x cores (0.75), waited for at most
+  10 min, then it refuses. This Mac and the device are never used. An A/B never splits its builds
+  across hosts. Work outside the queue is what the load check is for.
+- **Scope and cache (2026-12-06).** By default it measures only what the diff can move
+  (`simAb.appCode`, `simAb.launchOnly`, `docs/development.md`): nothing for a diff without app
+  code. The base build comes from the host's cache when the same commit was built with the same
+  settings, Xcode and SDK. Two Release builds of one commit already differ by about 1.6% in launch
+  (section 6), inside the 5% margin, so a cached base is no different from a fresh one.
 - **Decision per metric** (`scripts/lib/perf_ab.py`): the round is the unit, since both builds
   ran back to back in it and a slow minute on the host hits both. Each round gives d = median of
   the candidate's iterations - median of the base's. The estimate is the mean d; its 95% interval
@@ -167,6 +172,7 @@ for the load to settle): suggestions **worse**, +12.1 ms (4.9 to 17.5 ms), inter
 +13.5, in all three rounds; gallery **same** (+0.1 ms, interval -0.2 to +0.4); exit 1. The branch
 is deleted.
 
-**Run time**: builds 1 to 2 min each; one round of all 11 tests about 10 min per build, so the
-default A/B is about 70 to 80 min, more when metrics need extra rounds. Narrow it with `--tests`
-to the tests a change can touch (two tests: about 20 min).
+**Run time**: builds 1 to 2 min each (the base none on a cache hit); one round of all 11 tests
+about 10 min per build, so an A/B of every metric is about 70 to 80 min, more when metrics need
+extra rounds. Since 2026-12-06 it runs only the metrics the diff can move, and none for a diff
+without app code; `--tests` narrows it by hand (two tests: about 20 min).

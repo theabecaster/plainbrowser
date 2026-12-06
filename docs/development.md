@@ -9,7 +9,8 @@ Xcode 27.2+, XcodeGen (`brew install xcodegen`) and `jq`. Every script runs from
 | `scripts/build.sh` | `xcodegen generate`, then a Debug simulator build of the app and UI tests (no simulator needed), for this Mac's architecture only (arm64). Log: `build/build.log`. |
 | `scripts/check.sh [--merge\|--all] [--dry-run] [--wide] [--host <name>]` | The way to test a change: picks the tests it needs and runs them on a test Mac through the job queue. Tier 1 by default, `--merge` before `dev`, `--all` nightly and before TestFlight. See `docs/testing.md`. |
 | `scripts/test.sh` | What `check.sh` runs on the test Mac: `swift test`, PlainKit's tests on an iOS simulator (`--package-ios`), and a test plan (`--plan`, `--only`) on `plain-duo`, `plain-17` or `plain-ipad` (`--devices`). Failed tests run once more; a pass then is reported FLAKY. With no options: all of `swift test`, then the Smoke plan on the Duo and iPhone 17. Simulators are clones of the Mac's templates (see "Simulators"), deleted afterwards; `KEEP_SIMS=1` keeps them; `PLAIN_SIM_PREFIX=plain-x` renames them. |
-| `scripts/perf-ab.sh <base> [<candidate>]` | The perf gate before `dev` while the Duo is away: both builds measured in turns on one simulator of a test Mac. See "Perf A/B". |
+| `scripts/perf-ab.sh <base> [<candidate>]` | The perf gate before `dev` while the Duo is away: both builds measured in turns on one simulator of a test Mac. Measures only what the diff can move. See "Perf A/B". |
+| `~/.claude/scripts/plain-remote.zsh <host> <lane> '<cmd>'` | The shared job queue every build and test job goes through (source: `scripts/lib/plain-remote.zsh`; install with `scripts/install-plain-remote.sh`). See "Test Macs". |
 | `scripts/perf-gate.sh` | The perf tests (Perf test plan, Release). `--device` for the phone: the device gate, once in the device pass. The simulator mode (the default) is trend only since 2026-12-04. Appends a row to `docs/perf-log.md`. See below. |
 | `scripts/install-duo.sh [--no-launch] [build]` | Release build for the device as "Plain Dev" (`dev.abrahamgonzalez.plainbrowser.dev`), installed beside the TestFlight app, never over it, then launch. `perf-gate.sh --device` uses the same id. Best effort: an install that fails (phone locked or unreachable) prints a note and exits 0; launch is skipped on a locked phone. `--no-launch` installs only. |
 | `scripts/matrix.sh [--quick\|--full] [--rows <ids>] [--out <dir>] [--host <name>\|--local] [-only-testing:<test>]` | The device matrix (`docs/device-matrix.md`): the capture tests, and the UI tests you name, on one `plain-matrix-<row>` simulator per screen class and setting, one at a time; a contact sheet per screen in `<out>/sheets/`. Runs on the test Mac (`PLAIN_TEST_HOST`) when one is set; see "Test Macs". |
@@ -65,21 +66,44 @@ scripts/matrix.sh --quick --host local              # wait for this Mac's shared
 scripts/matrix.sh --quick --local                   # on this Mac, outside the slot (avoid)
 ```
 
-`scripts/lib/remote.zsh` does the work:
+Every job, from an agent or a script, goes through one queue: `scripts/lib/plain-remote.zsh`,
+installed as `~/.claude/scripts/plain-remote.zsh` (the path sessions call) by
+`scripts/install-plain-remote.sh`, which checks the syntax and replaces the file atomically (jobs
+already running keep their copy). `scripts/lib/remote.zsh` (`matrix.sh --host`) and
+`scripts/perf-ab.sh` call the repo copy, so the slot protocol lives in one file.
+
+```sh
+~/.claude/scripts/plain-remote.zsh m6desk <lane> 'scripts/build.sh && cd Packages/PlainKit && swift test --filter X'
+rsync -az m6desk:plain-lanes/<lane>/build/<path> build/      # bring results back
+ssh m6desk 'rm -rf ~/plain-lanes/<lane>'                     # once, when the lane's work is done
+```
 
 - This Mac (`local`, or `auto:<name>` while it is free) has one job slot shared by every lane:
   `/usr/bin/lockf /tmp/plain-local.lock`, run with `nice -n 10`, in the checkout itself. After the
   job the matrix removes its build output (`build/sim`, `build/build.log`) and its simulators.
   `auto:` falls back to the test Mac at once when the slot is taken.
-
-- It copies the checkout to `<host>:~/plain-lanes/<lane>` with rsync (no `.git`, no build output,
-  no `local.env`), adds the gitignored signing config from the main checkout, and commits a
-  snapshot there, since the scripts call git. The lane is `PLAIN_LANE`, or the checkout's folder
-  name, so parallel worktrees don't share a folder.
+- It copies the checkout's sources to `<host>:~/plain-lanes/<lane>` with rsync (no `.git`, no
+  build output, no `.claude`, no `local.env`), adds the gitignored signing config from the main
+  checkout, and commits a snapshot there, since the scripts call git.
+- **Keep one lane name per worktree** (its folder name; `PLAIN_LANE` for the scripts) and do not
+  delete the lane or its `build/` after a job. The lane keeps `build/` and the package's `.build`
+  between jobs, so only its first job builds clean (31 s); later ones build incrementally (2 to
+  4 s). Before 2026-12-06 every job paid the clean build, because jobs ended with `rm -rf build/...`
+  or used a new lane name each time. Remove the lane once, when the work is done. The queue
+  itself removes lanes no job has used for 2 days (`.plain-lane` in the lane marks its last job).
 - It runs the command in a login shell (for Homebrew's PATH) in one of the host's two job slots
   (`/usr/bin/lockf` on `/tmp/plain-sim-1.lock` and `/tmp/plain-sim-2.lock`): whichever frees
   first, polled every 20 s. While another lane's priority mark (`/tmp/plain-priority.<lane>`,
   under 3 hours old) is on the host, it waits. Expect to queue behind other lanes.
+- Every job appends one line to the host's `~/plain-lanes/.queue.log` (this Mac:
+  `~/Library/Logs/plain-queue.log`), tab-separated: lane, host, slot, queued, started and ended
+  (epoch seconds), wait and run (seconds), exit status. The job ends with
+  `plain-remote: <host> slot <n>: waited Xs, ran Ys, exit N`.
+- Options for scripts, in the environment: `PLAIN_REMOTE_SLOTS=2` takes both slots of the host at
+  once or neither (never one while waiting for the other), `PLAIN_REMOTE_SYNC=0` skips the sync,
+  `PLAIN_REMOTE_WAIT=<s>` gives up waiting after `<s>` seconds and `PLAIN_REMOTE_TRY=1` after one
+  round (exit 75, nothing ran; a command's own exit 75 is passed on once, never retried).
+  `PLAIN_PRIORITY=1` marks the job as priority.
 - `scripts/matrix.sh` pulls `build/matrix-out` back into `--out`: shots, sheets, logs and
   `summary.txt`, without the result bundles. A host without ImageMagick makes no sheets; the Mac
   that pulls the results makes them.
@@ -270,34 +294,47 @@ once at the end, in the device pass (`docs/device-matrix.md`). Why and how it de
 `docs/research/sim-accuracy.md`.
 
 ```sh
-scripts/perf-ab.sh origin/dev                       # HEAD against dev, every simulator metric
+scripts/perf-ab.sh origin/dev                       # HEAD against dev: what the diff can move
+scripts/perf-ab.sh origin/dev --dry-run             # only print what it would measure
 scripts/perf-ab.sh origin/dev HEAD --host macdesk   # pin the test Mac (default auto, picked once)
 scripts/perf-ab.sh origin/dev --tests testLaunch,testKeystrokeToSuggestions --rounds 4
 ```
 
 - Run it from this Mac (it only ships trees and waits) or any checkout with both refs; it never
   measures here or on the device. Commit first: the candidate is a ref, not the working tree.
-- It goes through the shared job queue of the test Mac it picks (`/tmp/plain-sim-{1,2}.lock` and
-  the priority marks, like `plain-remote.zsh`), builds both refs in Release there in
-  `~/plain-lanes/<lane>-ab-<stamp>`, then holds both of that Mac's slots while it measures on one
-  `plain-<lane>-ab-<stamp>` simulator. The lane is `PLAIN_LANE` (default the checkout's folder
-  name). Every step has a time limit, the whole job `simAb.deadlineSeconds` (2.5 h).
-- A full A/B takes 70 to 80 min (about 10 min per round of each build); `--tests` narrows it to
-  what a change can touch (two tests: about 20 min).
+- **Scope** (`perf/budgets.json`, `simAb.appCode`, `simAb.launchOnly`, why in `scopeWhy`): it
+  compares the two trees (`git diff base candidate`). No app code changed (only tests, scripts,
+  docs, server or tools): it measures nothing and exits 0. Only launch-path code changed (the
+  extensions, WidgetUI, BrowserImport, Intelligence, the icons): the four metrics marked `launch`
+  (launch, field, last tab, memory). Any other app code: every simulator metric. `--tests` or
+  `--metrics` pick by hand; `--force` measures a diff without app code.
+- **Two queued jobs** (`scripts/lib/plain-remote.zsh`, no sync): the builds in one job slot
+  (Release, `~/plain-lanes/<lane>-ab-<stamp>`), then the rounds holding both of that Mac's slots,
+  taken together or not at all, on one `plain-<lane>-ab-<stamp>` simulator. It never holds one
+  slot while it waits for the other; past `simAb.quietWaitSeconds` (40 min) without both free it
+  refuses (exit 3) and can be run again. `PLAIN_PRIORITY=1` keeps other lanes' new jobs off the
+  host until it starts (it drains the host), for when an A/B must run on a busy host.
+- **Base cache**: the base build is kept per base commit on each test Mac
+  (`~/plain-lanes/.perf-base/<sha>/`, `simAb.baseCacheMB` in all, least recently used out first)
+  and reused only when its key matches: the commit, the build settings, the Xcode and simulator
+  SDK builds. A/Bs against the same `dev` commit then build only the candidate.
+- Time: every simulator test takes about 10 min per build per round, so 3 rounds of all of them
+  take about 60 min plus extra rounds for inconclusive metrics; the four launch tests alone take
+  less than half of that. The builds take 1 to 2 min each, the candidate's only on a cache hit.
 - Rounds alternate the order (base first, then candidate first). Defaults and limits are in
   `perf/budgets.json` under `simAb`: 3 rounds, up to 8 for inconclusive metrics (their tests
   only), margin max(slack, 5% of the base), a 95% t interval over the rounds' differences, load
-  under 0.75 per core, at most 40 min
-  waiting for the other slot and 10 min for the load. `PLAIN_AB_WAIT` (seconds, default 3600)
-  bounds the wait for a first slot.
+  under 0.75 per core, at most 10 min waiting for the load. `PLAIN_AB_WAIT` (seconds, default
+  3600) bounds the wait for the build slot. Every step has a time limit, the rounds
+  `simAb.deadlineSeconds` (2.5 h).
 - Output: a table per metric (base median, candidate median, difference, interval, margin,
   verdict: better, same, worse or inconclusive), `build/perf-ab/<stamp>/` (report, samples, logs),
-  and two `sim-ab` rows in `docs/perf-log.md` (`--no-log` skips them). It removes its simulator
-  and its folder on the test Mac when it ends.
-- Exit codes: 0 nothing worse, 1 a metric worse or a test the candidate failed and the base passed,
-  2 build or setup failure, 3 the host stayed busy (refused, try again or the other Mac) or the
-  deadline passed, 4 a metric still inconclusive after the last round or a test the base failed.
-  1 and 4 block a merge to `dev`.
+  and two `sim-ab` rows in `docs/perf-log.md` (`--no-log` skips them; metrics not measured show
+  `—`). It removes its simulator and its folder on the test Mac when it ends.
+- Exit codes: 0 nothing worse (or nothing to measure), 1 a metric worse or a test the candidate
+  failed and the base passed, 2 build or setup failure, 3 the host stayed busy (refused, try again
+  or the other Mac) or the deadline passed, 4 a metric still inconclusive after the last round or
+  a test the base failed. 1 and 4 block a merge to `dev`.
 
 ## Simulators
 
@@ -308,8 +345,13 @@ get your own set. Delete yours when you finish
 
 Templates: a brand-new simulator spends its first boot setting itself up, minutes of CPU on a
 loaded test Mac. `scripts/test.sh` and `scripts/matrix.sh` therefore make their simulators with
-`sim_new` (`scripts/lib/sim.zsh`): a clone of `plain-template-v1-<device type>-<runtime>`, a
-simulator made once per Mac, booted once until its setup was done, and shut down. Each clone is
+`sim_new` (`scripts/lib/sim.zsh`): a clone of `plain-template-v3-<device type>-<runtime>`, a
+simulator made once per Mac, booted once until its setup was done, and shut down. v3 templates
+disable background daemons no job needs (Apple Intelligence, Siri, speech, Fitness, photo
+analysis: `SIM_QUIET_LABELS`) and the wallpaper (poster) extensions the iOS 27.2 runtime keeps
+relaunching; clones inherit it. An idle booted simulator went from 178 to about 8 CPU-seconds per
+minute (macdesk, 2026-12-06), and Settings, the Home Screen and screenshots still work. Below 25 GB free no v3 is made and an existing v1 template is
+cloned instead. Each clone is
 its own full copy; nothing boots or changes a template after it is made, so no state is shared
 between jobs. Your own scripts can do the same: `source scripts/lib/sim.zsh; udid=$(sim_new
 plain-<you>-17 com.apple.CoreSimulator.SimDeviceType.iPhone-17

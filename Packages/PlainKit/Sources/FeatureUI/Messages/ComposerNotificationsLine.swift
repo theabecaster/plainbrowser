@@ -28,6 +28,7 @@ final class ComposerNotificationsLine: UIView {
         label.textColor = Palette.inkSecondary
         label.numberOfLines = 0
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         var on = UIButton.Configuration.plain()
         on.title = String(localized: "Turn On")

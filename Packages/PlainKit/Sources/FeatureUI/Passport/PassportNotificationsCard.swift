@@ -26,11 +26,15 @@ struct NotificationPreviewBanner: View {
         HStack(alignment: .center, spacing: Spacing.m) {
             PassportAvatar(photo: nil, name: "Ana", size: avatar, accountID: "preview.ana")
                 .overlay(alignment: .bottomTrailing) {
+                    // Plain's icon on the sender's picture, as iOS draws a message notification.
                     StemMark(shadowed: false, icon: AppIcons.current)
-                        .frame(width: avatar * 0.26 * MarkGeometry.aspect, height: avatar * 0.26)
-                        .padding(avatar * 0.06)
-                        .background(Style.card, in: .rect(cornerRadius: avatar * 0.12, style: .continuous))
-                        .offset(x: avatar * 0.1, y: avatar * 0.1)
+                        .frame(width: avatar * 0.3 * MarkGeometry.aspect, height: avatar * 0.3)
+                        .frame(width: avatar * 0.46, height: avatar * 0.46)
+                        .background(Color(uiColor: IntroPaper.sheet), in: .rect(cornerRadius: avatar * 0.12, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: avatar * 0.12, style: .continuous).strokeBorder(Style.hairline, lineWidth: 1)
+                        }
+                        .offset(x: avatar * 0.14, y: avatar * 0.14)
                 }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
@@ -47,7 +51,7 @@ struct NotificationPreviewBanner: View {
         .frame(maxWidth: 340)
         .background {
             let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-            shape.fill(Style.card.shadow(.drop(color: Color(uiColor: Palette.floatingShadow).opacity(0.12), radius: 14, y: 6)))
+            shape.fill(Style.card.shadow(.drop(color: Color(uiColor: Palette.floatingShadow).opacity(0.1), radius: 8, y: 3)))
                 .overlay { shape.strokeBorder(Style.hairline, lineWidth: 1) }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)

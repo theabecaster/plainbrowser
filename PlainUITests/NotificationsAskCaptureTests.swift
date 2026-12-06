@@ -71,8 +71,11 @@ final class NotificationsAskCaptureTests: XCTestCase {
         app.buttons["chat.composer.send"].firstMatch.tap()
         let line = app.descendants(matching: .any)["chat.notifications"].firstMatch
         XCTAssertTrue(line.waitForExistence(timeout: 10), "the line shows after the send left")
-        // Keyboard down: the line as it sits over the composer.
-        app.descendants(matching: .any)["chat.messages"].firstMatch.swipeDown()
+        // Keyboard down: the line as it sits over the composer (the history's interactive
+        // dismiss, dragged down through the keys).
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
         pause(1.2)
         shot("notifications-conversation-line")
         app.terminate()

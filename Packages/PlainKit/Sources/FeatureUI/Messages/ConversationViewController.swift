@@ -267,7 +267,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func showNotificationsLine(onTurnOn: @escaping () -> Void, onClose: @escaping () -> Void) {
         guard isViewLoaded, let summary else { return }
-        composer.showNotificationsLine(name: summary.isGroup ? nil : summary.title, onTurnOn: onTurnOn, onClose: onClose)
+        // The first name, as people say it: "Know when Ana replies."
+        let first = summary.title.split(separator: " ").first.map(String.init) ?? summary.title
+        composer.showNotificationsLine(name: summary.isGroup ? nil : first, onTurnOn: onTurnOn, onClose: onClose)
     }
 
     /// Measures the history and shows it. The first time, the newest window is measured here and

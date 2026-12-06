@@ -268,11 +268,15 @@ final class SidePaneTests: XCTestCase {
         }
         let row = app.descendants(matching: .any).matching(identifier: "messages.row").element(boundBy: 0)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
-        let origin = app.coordinate(withNormalizedOffset: .zero)
-        let start = origin.withOffset(CGVector(dx: list.frame.minX + 6, dy: row.frame.midY))
-        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: list.frame.width - 50, dy: 0)),
+        // On the seam (the divider's handle's x), at the row's height.
+        let divider = app.descendants(matching: .any)["sidePane.divider"].firstMatch
+        XCTAssertTrue(divider.waitForExistence(timeout: 3), "the divider is on the seam")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: divider.frame.midX, dy: row.frame.midY))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: list.frame.width - 60, dy: 0)),
                     withVelocity: XCUIGestureVelocity(700), thenHoldForDuration: 0.4)
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !list.exists || !list.isHittable }, object: nil)
-        XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: 5), .completed, "a drag from the seam closes the pane")
+        XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: 5), .completed,
+                       "a drag from the seam closes the pane (row \(row.frame), divider \(divider.frame), \(app.windows.firstMatch.identifier))")
     }
 }

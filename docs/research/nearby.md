@@ -33,7 +33,14 @@ opens in place into the people around you who have it open too, each with Add.
 ## Design
 
 - **Broadcast:** a random 16-byte token, as 22 base64url characters in the local name, beside
-  Plain's service UUID. Never a handle or account id. A new token every 4 minutes while open.
+  Plain's service UUID, and readable from one GATT characteristic. Never a handle or account id.
+  Apple caps a foreground advertisement at 28 bytes plus a little scan-response room for the name,
+  so the name may arrive cut: a scanner uses it only when it is a whole token, else reads the
+  characteristic (at most 2 reads at once, each peer at most every 30 s, 5 s timeout). A new token
+  every 4 minutes while open; a token that could not be replaced (offline) leaves the radio at
+  9 minutes, inside the server's 10.
+- **Replay:** what the server said a token names is trusted 5 minutes, then asked again, so a
+  recorded token replayed later can't keep someone listed past the server's own answer.
 - **Server (wire §8A):** before advertising, the phone publishes `id = SHA-256("plain.nearby.id.v1\0"
   ‖ token)` with a card sealed by ChaCha20-Poly1305 under `SHA-256("plain.nearby.card.v1\0" ‖ token)`
   (name, handle, key fingerprint). A heard token resolves only for a signed-in caller that is on
@@ -48,7 +55,7 @@ opens in place into the people around you who have it open too, each with Add.
   server returns against the fingerprint from the person's own phone (a mismatch opens the found
   card, which says so). Nearby is never "verified": a radio relay is possible, unlike a QR scan.
 - **When it runs:** only while the drop-down is open, the Passport's home is on screen and Plain
-  is in front. Closing stops the radio and ends the token at the server. Scanning is continuous
+  is in front. Closing stops the radio and ends that one token at the server (`DELETE /v1/nearby/{id}`). Scanning is continuous
   for 20 s, then 4 s on and 4 s off. Phones weaker than −82 dBm are left out; someone not heard
   for 30 s leaves the list.
 - **Permission:** iOS is asked only after the row's one-line explanation and Continue. A no shows

@@ -293,9 +293,9 @@ func TestRetriesExhaustedIsUnavailable(t *testing.T) {
 	}
 }
 
-// prodVersion is the migration production stands at before the round-2 promotion
-// (docs/messages-prod-deploy.md §9): server-prod = e7990a79.
-const prodVersion = 15
+// prodVersion is the migration production stands at (docs/messages-prod-deploy.md §9):
+// server-prod = 8d107926, promoted 2026-12-06. Move it, and productionSums, after each promotion.
+const prodVersion = 18
 
 // The promotion's dry run (docs/messages-prod-deploy.md §9): from production's schema state
 // (migrations 1 to 15, the same files, checksums enforced), every later migration applies; the
@@ -309,7 +309,7 @@ func TestUpgradeFromProduction(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(ms) <= prodVersion {
-		t.Fatalf("only %d migrations", len(ms))
+		t.Skipf("no migrations past production's %04d to dry-run", prodVersion)
 	}
 	open := func() *pgxpool.Pool {
 		pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
@@ -384,7 +384,7 @@ func TestUpgradeFromProduction(t *testing.T) {
 	}
 }
 
-// productionSums are the checksums of migrations 1 to 15 as production applied them
+// productionSums are the checksums of migrations 1 to 18 as production applied them
 // (server-prod = e7990a79). The dry run above builds production's state from this tree's files;
 // this pins those files to what production ran, so an edited applied migration (which
 // production would refuse at start) fails here first.
@@ -404,6 +404,9 @@ var productionSums = map[int]string{
 	13: "a4e39a9790c0ed999afab9127339ebcc72d38d864054c62b1d83cf39b47b2ad6",
 	14: "84c7f0bd14bd59efcd9b7fc35fbed7dae8326d986c12b25015632500b325a1a9",
 	15: "8c48b10ab4a7d0f1911b2934f5e14d06458313d9a714a428bda98f754dbd04ef",
+	16: "7e66cd42ec643c48c304198d9987b4fee9560915f57910b51b13b6cfdd869488",
+	17: "8a5d12a287da22ac93a864c1d986eccd5c819e82437a1b616a9f02bc1df3ef7a",
+	18: "96d2bffc3f88176678ccb57ea9a8d8c30099c6e65666fe1f782a229fd474615d",
 }
 
 func TestProductionMigrationsUnchanged(t *testing.T) {

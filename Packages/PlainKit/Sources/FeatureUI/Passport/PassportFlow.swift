@@ -300,6 +300,7 @@ public final class PassportFlow {
         let wasNew = service.account.account == nil
         do {
             try await work()
+            await accountArrived()
             Signposts.signposter.endInterval(Signposts.passportSignIn, interval, "ok")
         } catch {
             Signposts.signposter.endInterval(Signposts.passportSignIn, interval, "failed")
@@ -310,6 +311,16 @@ public final class PassportFlow {
         sync()
         // An existing account came back whole: straight to its conversations.
         if wasNew, case .home = stage, printingAccount == nil, !isClosed { onSignedIn?() }
+    }
+
+    /// The engine's new account reaches the service as an event, after the sign-in call has
+    /// returned. Read too soon, it still looked signed out and the offer came back as if nothing
+    /// had happened: a second tap was needed to reach the profile (owner's Duo, 2026-12-05).
+    private func accountArrived() async {
+        let deadline = ContinuousClock.now + .seconds(FixedChoices.passportSessionWait)
+        while service.account.account == nil, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     public func continueWithApple() async {

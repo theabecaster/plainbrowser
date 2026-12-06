@@ -26,10 +26,9 @@ final class KeyboardLayoutTests: XCTestCase {
             let done = app.buttons["Done"].firstMatch
             XCTAssertTrue(keyboard.exists, "\(scene): the keyboard is up")
             // Whole under the header, or (where the form scrolls the open field to the top) wholly
-            // behind it: never cut by its edge.
-            let whole = apple.frame.minY >= done.frame.maxY
-            let behind = apple.frame.maxY <= done.frame.maxY
-            XCTAssertTrue(whole || behind, "\(scene): Continue with Apple cut by the header: \(apple.frame), Done \(done.frame)")
+            // behind it: never cut by its edge, once the form has settled.
+            let settled = settle { apple.frame.minY >= done.frame.maxY || apple.frame.maxY <= done.frame.maxY }
+            XCTAssertTrue(settled, "\(scene): Continue with Apple cut by the header: \(apple.frame), Done \(done.frame)")
             XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1, "\(scene): the field over the keys: \(field.frame), keys \(keyboard.frame)")
             app.terminate()
         }
@@ -51,13 +50,20 @@ final class KeyboardLayoutTests: XCTestCase {
             let keys = keyboard.frame
             XCTAssertLessThanOrEqual(field.frame.maxY, keys.minY + 1, "\(scene): the code over the keys: \(field.frame), keys \(keys)")
             // The button's frame may meet the keys' rounded top by a few points; its label can't.
-            let whole = notNow.frame.maxY <= keys.minY + 4
-            let under = notNow.frame.minY >= keys.minY - 4
             // At the accessibility sizes it steps out of sight while it can't be whole.
-            let away = !notNow.exists || !notNow.isHittable
-            XCTAssertTrue(whole || under || away, "\(scene): Not Now cut by the keys: \(notNow.frame), keys \(keys)")
+            let settled = settle {
+                !notNow.exists || !notNow.isHittable || notNow.frame.maxY <= keys.minY + 4 || notNow.frame.minY >= keys.minY - 4
+            }
+            XCTAssertTrue(settled, "\(scene): Not Now cut by the keys: \(notNow.frame), keys \(keys)")
             app.terminate()
         }
+    }
+
+    /// True once `condition` holds, within a few seconds: the form scrolls after the keyboard
+    /// settles, and a frame read mid-scroll is not the layout.
+    private func settle(_ condition: @escaping () -> Bool) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
+        return XCTWaiter().wait(for: [expectation], timeout: 6) == .completed
     }
 
     private func pause(_ seconds: TimeInterval) {

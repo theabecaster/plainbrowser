@@ -164,6 +164,12 @@ final class KeyboardCaptureTests: XCTestCase {
         let note = app.descendants(matching: .any)["report.note"].firstMatch
         if note.waitForExistence(timeout: 20) {
             pause(1)
+            // The harness opens the report over the start page with its search keyboard up: the
+            // note is a scroll away, as a person would reach it.
+            for _ in 0..<5 where !note.isHittable {
+                app.descendants(matching: .any)["reportSheet"].firstMatch.swipeUp()
+                pause(0.6)
+            }
             note.tap()
             note.typeText("They keep sending this after I asked them to stop.")
             pause(1.5)

@@ -34,22 +34,29 @@ final class NearbyCaptureTests: XCTestCase {
         // The drop-down opens by itself in these scenes and brings its rows on screen.
         let row = app.buttons["passportNearby"].firstMatch
         _ = row.waitForExistence(timeout: 10)
-        // At the accessibility sizes the scene opens it below the screen: scrolled to by hand.
+        // At the accessibility sizes, and in the Duo's inner sheet, the scene opens it below the
+        // fold: scrolled to by hand, on the Passport itself (a swipe on the app can land beside
+        // the sheet on the inner screen).
+        let passport = app.descendants(matching: .any)["passport"].firstMatch
+        let surface = passport.exists ? passport : app
+        // On screen: hittable and inside the sheet (a row under the inner sheet's foot can still
+        // read as hittable).
+        func onScreen() -> Bool { row.isHittable && (!passport.exists || passport.frame.contains(row.frame)) }
         var swipes = 0
-        while !row.isHittable, swipes < 10 {
-            app.swipeUp()
+        while !onScreen(), swipes < 10 {
+            surface.swipeUp()
             swipes += 1
         }
-        if swipes > 0 { app.swipeUp() }
+        if swipes > 0 { surface.swipeUp() }
         pause(scene == "nearby-found" ? 4 : 2.5)
         shot(name)
         if scene == "nearby-found" {
             // Collapsed: the row alone, the people it found behind it.
-            for _ in 0..<3 where !row.isHittable {
-                app.swipeDown()
+            for _ in 0..<3 where !onScreen() {
+                surface.swipeDown()
                 pause(0.5)
             }
-            if row.isHittable { row.tap() }
+            if onScreen() { row.tap() }
             pause(1.5)
             shot("\(name)-collapsed")
         }

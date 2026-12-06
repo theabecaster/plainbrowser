@@ -162,7 +162,8 @@ struct PassportSignInForm: View {
                 if phase == .code {
                     code.transition(arrival)
                 }
-                PassportLine(text: line, isProblem: flow.failure != nil)
+                // A failure with no words of its own (another account, asked about above) is no problem line.
+                PassportLine(text: line, isProblem: flow.failure?.line != nil)
                     .accessibilityIdentifier(lineID)
                     .id(PassportFormAnchor.email)
                 if flow.failure == .noAccount {

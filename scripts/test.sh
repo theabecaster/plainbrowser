@@ -116,16 +116,16 @@ if [[ $swift != none ]]; then
       if (( ${#again} || rerun_run < ${#fails} )); then
         failed=1
         note "FAIL $label: ${#fails} failed, ${#again} again on a second try (build/test/swift.log)"
-        print -l -- "  ${^${again:-$fails}}" | sed 's/\\//g' | tee -a $summary
+        print -l -- ${${again:-$fails}/#/  } | sed 's/\\//g' | tee -a $summary
       else
         note "FLAKY $label: ${#fails} failed, then passed alone (build/test/swift.log)"
-        print -l -- "  ${^fails}" | sed 's/\\//g' | tee -a $summary
-        print -l -- "${^fails}" | sed 's/\\//g; s/^/swift /' >> build/test/flaky.txt
+        print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary
+        print -l -- $fails | sed 's/\\//g; s/^/swift /' >> build/test/flaky.txt
       fi
     else
       failed=1
       note "FAIL $label: ${#fails} failed (build/test/swift.log)"
-      print -l -- "  ${^fails}" | sed 's/\\//g' | tee -a $summary
+      print -l -- ${fails/#/  } | sed 's/\\//g' | tee -a $summary
     fi
   fi
 fi
@@ -158,7 +158,7 @@ run_tests() {
   if (( ! retry )); then
     failed=1
     note "FAIL $label: $f failed, $p passed ($bundle)"
-    print -l -- "  ${^fails}" | tee -a $summary
+    print -l -- ${fails/#/  } | tee -a $summary
     return
   fi
   # Only the failures, once. The args that chose tests go; these ids choose instead.
@@ -174,11 +174,11 @@ run_tests() {
   if (( ${#again} || rp < ${#fails} )); then
     failed=1
     note "FAIL $label: $f failed, ${#again} again on a second try ($bundle)"
-    print -l -- "  ${^${again:-$fails}}" | tee -a $summary
+    print -l -- ${${again:-$fails}/#/  } | tee -a $summary
   else
     note "FLAKY $label: $f failed, then passed alone ($bundle)"
-    print -l -- "  ${^fails}" | tee -a $summary
-    print -l -- "${^fails}" | sed "s/^/$plan /" >> build/test/flaky.txt
+    print -l -- ${fails/#/  } | tee -a $summary
+    print -l -- $fails | sed "s/^/$plan /" >> build/test/flaky.txt
   fi
 }
 

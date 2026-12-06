@@ -1,8 +1,7 @@
 // The page the user opened is never blocked by a rule that doesn't say `$document`, as in
 // Adblock: the lists' top-frame rule (tools/blocklists, "The page the user opened";
-// docs/decisions.md, "Content blocking lists", 2026-12-05). WebKit runs these, so they run on an
-// iOS simulator only, like ContentBlockerTests.
-#if os(iOS)
+// docs/decisions.md, "Content blocking lists", 2026-12-05). WebKit runs these; macOS WebKit applies
+// the same rules, so they run in `swift test` too (about 2 s), not only on a simulator.
 import BrowserCore
 @testable import ContentBlocking
 import CryptoKit
@@ -258,4 +257,3 @@ import WebKit
         finished = nil
     }
 }
-#endif

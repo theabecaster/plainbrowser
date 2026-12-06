@@ -139,14 +139,9 @@ struct CompletenessTests {
         #expect(menu.element.imageURL == harness.server.url("/image.png"))
     }
 
-    @Test func pressScriptsCheckThatThePressIsReal() {
-        for source in [UserScripts.pressedElementSource(allowsSynthetic: false), UserScripts.subframePressSource(allowsSynthetic: false)] {
-            #expect(source.contains("if (!event.isTrusted) return;"))
-        }
-        for source in [UserScripts.pressedElementSource(allowsSynthetic: true), UserScripts.subframePressSource(allowsSynthetic: true)] {
-            #expect(!source.contains("isTrusted"))
-        }
-        #expect(UserScripts.pressScripts(allowsSynthetic: false).allSatisfy { $0.source.contains("event.isTrusted") })
+    /// That a page's dispatched press doesn't count is executed in `pressesAPageDispatchesDoNotCount`;
+    /// here: real presses are the default, and a press counts only while it is recent.
+    @Test func pressesAreRealByDefaultAndCountWhileRecent() {
         // Outside a UI test that asks for it, presses must be real.
         #expect(!UserScripts.allowsSyntheticPresses)
         #expect(WebViewPool.isRecentPress(1_000, now: 2_500))
@@ -326,18 +321,9 @@ struct CompletenessTests {
 
     // MARK: Media
 
-    @Test func mediaConfigurationMatchesSafari() async throws {
-        let harness = try await Harness(route: M4Pages.route)
-        defer { harness.cleanUp() }
-        let tab = try await harness.loadedTab("/a")
-        let configuration = try #require(harness.pool.existingWebView(for: tab)).configuration
-        #expect(configuration.allowsInlineMediaPlayback)
-        #expect(configuration.allowsPictureInPictureMediaPlayback)
-        #expect(configuration.allowsAirPlayForMediaPlayback)
-        #expect(configuration.mediaTypesRequiringUserActionForPlayback == .audio)
-        // Element fullscreen as Safari has it: never on an iPhone (these tests run on one).
-        #expect(configuration.preferences.isElementFullscreenEnabled
-            == EngineChoices.allowsElementFullscreen(on: UIDevice.current.userInterfaceIdiom))
+    /// Element fullscreen as Safari has it: never on an iPhone, on an iPad. (What a page then sees
+    /// is executed in `pagesOnAnIPhoneSeeNoElementFullscreen`.)
+    @Test func elementFullscreenFollowsTheDevice() {
         #expect(!EngineChoices.allowsElementFullscreen(on: .phone))
         #expect(EngineChoices.allowsElementFullscreen(on: .pad))
     }

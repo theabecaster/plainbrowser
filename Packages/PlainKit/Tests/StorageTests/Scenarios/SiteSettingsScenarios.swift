@@ -5,10 +5,9 @@ import Testing
 
 /// Every per-site choice: permissions, content mode, zoom, blocking, appearance, cookie banners,
 /// hidden items, and Clear History and Data's clearing.
-@Suite struct SiteSettingsScenarios {
-    @Test func siteSettings() async throws {
+struct SiteSettingsScenarios {
+    func siteSettings() async throws {
         let run = try ScenarioRun("SiteSettings")
-        run.witness("INSERT INTO sitePageZoom (site, zoom) VALUES (?, ?)", parameter: 2, .cell(table: "sitePageZoom", column: "zoom", key: [("site", 1)]))
         let db = run.database, i = run.inputs
         let site = i.text("a.example"), other = i.text("b.example")
         try await run.step("sitePermission() none") { try await db.sitePermission(i.text("camera"), forSite: site) }

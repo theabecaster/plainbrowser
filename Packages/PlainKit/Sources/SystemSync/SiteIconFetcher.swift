@@ -17,7 +17,16 @@ public protocol SiteIconFetching: Sendable {
 /// resort: no cookies, no cache, no credentials, a size limit, and no redirect to plain HTTP from
 /// HTTPS or to another host on this device or the local network.
 public struct LiveSiteIconFetcher: SiteIconFetching {
-    public init() {}
+    private let session: URLSession
+
+    public init() {
+        self.init(session: Self.liveSession)
+    }
+
+    /// Tests: a session whose requests a stub answers.
+    init(session: URLSession) {
+        self.session = session
+    }
 
     public func icon(for page: URL) async -> Data? {
         guard let scheme = page.scheme?.lowercased(), scheme == "https" || scheme == "http",
@@ -32,14 +41,15 @@ public struct LiveSiteIconFetcher: SiteIconFetching {
             guard let url = root.url else { continue }
             var request = URLRequest(url: url)
             request.setValue("image/png,image/*;q=0.9,*/*;q=0.5", forHTTPHeaderField: "Accept")
-            guard let data = await Self.download(request, guardian: guardian), let png = Self.normalized(data) else { continue }
+            guard let data = await Self.download(request, in: session, guardian: guardian), let png = Self.normalized(data)
+            else { continue }
             return png
         }
         return nil
     }
 
     /// The body of a 2xx answer, read only up to `FixedChoices.faviconMaxBytes`.
-    private static func download(_ request: URLRequest, guardian: RedirectGuard) async -> Data? {
+    private static func download(_ request: URLRequest, in session: URLSession, guardian: RedirectGuard) async -> Data? {
         guard let (bytes, response) = try? await session.bytes(for: request, delegate: guardian),
               let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
         let limit = FixedChoices.faviconMaxBytes
@@ -56,7 +66,7 @@ public struct LiveSiteIconFetcher: SiteIconFetching {
         return data
     }
 
-    private static let session: URLSession = {
+    private static let liveSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieAcceptPolicy = .never
@@ -102,7 +112,7 @@ public struct LiveSiteIconFetcher: SiteIconFetching {
 
 /// Redirects keep to the favorite's own reach: no HTTPS to HTTP, no credentials, and no other
 /// host that names this device or the local network.
-private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
+final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
     let page: URL
 
     init(page: URL) {
@@ -113,12 +123,18 @@ private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest
     ) async -> URLRequest? {
-        guard let url = request.url, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
-              let host = url.host()?.lowercased(), !host.isEmpty, url.user() == nil, url.password() == nil
-        else { return nil }
-        if scheme == "http", page.scheme?.lowercased() != "http" { return nil }
-        if host != page.host()?.lowercased(), Self.looksLocal(host) { return nil }
+        guard let url = request.url, Self.allows(url, from: page) else { return nil }
         return request
+    }
+
+    /// Whether a redirect of `page`'s icon request may go to `url`.
+    static func allows(_ url: URL, from page: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host()?.lowercased(), !host.isEmpty, url.user() == nil, url.password() == nil
+        else { return false }
+        if scheme == "http", page.scheme?.lowercased() != "http" { return false }
+        if host != page.host()?.lowercased(), looksLocal(host) { return false }
+        return true
     }
 
     /// Names and literal addresses of this device or the local network: localhost, `.local` and

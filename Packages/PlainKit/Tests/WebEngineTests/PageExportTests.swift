@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import Foundation
+import PlainTestSupport
 import PDFKit
 import Testing
 import UIKit
@@ -69,7 +70,8 @@ struct PageExportTests {
         #expect(renderer.numberOfPages >= 2)
     }
 
-    /// The cost of Save as PDF on a long page, held on the main thread.
+    /// The cost of Save as PDF on a long page, held on the main thread. Exported once by default
+    /// (the page count is checked every run); three times for the medians with PLAIN_SLOW_TESTS=1.
     @Test func longPageCost() async throws {
         let harness = try await Harness(route: Self.route)
         defer { harness.cleanUp() }
@@ -81,7 +83,7 @@ struct PageExportTests {
         var layout: [Duration] = []
         var longestPage: [Duration] = []
         var pages = 0
-        for _ in 0..<3 {
+        for _ in 0..<(SlowTests.enabled ? 3 : 1) {
             let start = ContinuousClock.now
             let data = await PageExport.pdf(of: webView, title: "Long")
             total.append(ContinuousClock.now - start)

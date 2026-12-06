@@ -88,7 +88,10 @@ final class IntentTests: XCTestCase {
         XCTAssertEqual(received, [.open(URL(string: "https://github.com")!)])
     }
 
-    func testEveryShortcutNamesTheApp() {
+    /// The six App Shortcuts are all declared (one dropped from the provider vanishes from
+    /// Spotlight and Siri without a build error). That each phrase names the app is checked at
+    /// build time: App Intents metadata extraction rejects a phrase without `.applicationName`.
+    func testTheSixShortcutsAreDeclared() {
         XCTAssertEqual(PlainShortcuts.appShortcuts.count, 6)
     }
 }

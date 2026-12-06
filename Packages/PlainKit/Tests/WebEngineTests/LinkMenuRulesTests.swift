@@ -113,10 +113,17 @@ import Testing
         #expect(!NavigationRules.isPDF(mimeType: nil))
     }
 
+    /// docs/ui-reference.md: menu items are Title Case (minor words such as "in" stay lower case
+    /// after the first). The rule, not the strings, so a rewording doesn't fail it.
     @Test func menuWordingIsTitleCase() {
-        #expect(LinkMenuItem.allCases.map(\.title) == [
-            "Open in New Tab", "Open in Private Tab", "Open in Background", "Open in Other Pane", "Open in New Window", "Copy Link", "Share",
-            "Download File", "Save Image", "Copy Image",
-        ])
+        let minor: Set<Substring> = ["a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to"]
+        for title in LinkMenuItem.allCases.map(\.title) {
+            let words = title.split(separator: " ")
+            #expect(!words.isEmpty, "\(title)")
+            for (index, word) in words.enumerated() {
+                let isMinor = index > 0 && minor.contains(word)
+                #expect(isMinor || word.first!.isUppercase, "\(title): \(word)")
+            }
+        }
     }
 }

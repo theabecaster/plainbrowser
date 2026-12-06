@@ -151,7 +151,9 @@ struct TierTests {
         #expect(tab.restoration == state)
     }
 
-    @Test func attachingALiveTabIsFast() async throws {
+    /// Attaching and detaching live tabs over and over keeps both alive (suspended when off
+    /// screen, never discarded); the attach time is printed, not bounded (the A/B owns budgets).
+    @Test func attachingLiveTabsAgainAndAgainKeepsThemAlive() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }
         let a = harness.pool.makeTab(), b = harness.pool.makeTab()

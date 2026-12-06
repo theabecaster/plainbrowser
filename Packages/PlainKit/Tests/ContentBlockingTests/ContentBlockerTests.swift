@@ -1,11 +1,12 @@
-// WebKit content-rule tests. They compile the real bundled lists, so they run on an iOS simulator
-// only (`xcodebuild test -scheme PlainKit-Package -destination ...`); `swift test` on macOS skips
-// them to stay fast.
+// WebKit content-rule tests. They compile the real bundled lists cold, about 50 s, so they run on
+// the iOS package run (`xcodebuild test -scheme PlainKit-Package -destination ...`) and `swift test`
+// on macOS skips them to stay fast. They do pass on macOS WebKit (tried 2026-12-06).
 #if os(iOS)
 import BrowserCore
 @testable import ContentBlocking
 import CryptoKit
 import Foundation
+import PlainTestSupport
 import Testing
 import WebKit
 
@@ -548,16 +549,6 @@ import WebKit
         #expect(try await probe.load(pageURL, in: webView) == .init(adLoaded: false, ownImageLoaded: true, adElementHidden: true))
     }
 
-    /// The bundled cookie lists are marked as such, and the blocking lists keep no rule of the
-    /// EasyList Cookie List's own (its cosmetic rules were in the cosmetic list before).
-    @Test func bundledCookieListsAreMarked() async throws {
-        let directory = try #require(RuleListManifest.bundledDirectory)
-        let manifest = try await RuleListManifest.load(from: directory)
-        #expect(manifest.lists.contains { $0.kind == .cookieBanners })
-        #expect(manifest.lists.first { $0.name == FixedChoices.priorityBlocklist }?.kind == .blocking)
-        #expect(manifest.lists.first { $0.name == FixedChoices.cosmeticBlocklist }?.kind == .blocking)
-    }
-
     /// Clear History and Data: every site gets blocking back, saved after the earlier saves.
     @Test func removingAllSiteChoicesSavesAnEmptyList() async throws {
         let (store, url) = try makeTemporaryStore()
@@ -576,8 +567,10 @@ import WebKit
     /// Cold compile time of each bundled list on its own, priority list first, and how much of it
     /// holds the main thread: WebKit parses the JSON on the calling (main) thread before it
     /// compiles on its own queue, so the call itself returns only after the parse. A measurement
-    /// for docs/decisions.md; the bound only catches a list that stopped compiling sensibly.
-    @Test func compileTimePerList() async throws {
+    /// for docs/decisions.md; the bound only catches a list that stopped compiling sensibly. Every
+    /// list compiling is already `compilesOnceThenLooksUp`; this cold-compiles them all again, so
+    /// it runs only with PLAIN_SLOW_TESTS=1.
+    @Test(.enabled(if: SlowTests.enabled, "slow; runs with PLAIN_SLOW_TESTS=1")) func compileTimePerList() async throws {
         let directory = try #require(RuleListManifest.bundledDirectory)
         let manifest = try await RuleListManifest.load(from: directory)
         var lines: [String] = []

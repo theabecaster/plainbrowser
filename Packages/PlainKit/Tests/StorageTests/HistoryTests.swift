@@ -299,9 +299,11 @@ struct SteppedMigration {
     }
 }
 
-/// A stored value of the wrong type (text in `frecency`) at the address bar's reads. The reads
-/// that took copied rows before Plain's own SQLite layer convert strictly and trap, as they did;
-/// the lead walk's scan read its cursor's rows and still takes SQLite's conversion.
+/// A stored value of the wrong type (text in `frecency`) at the address bar's reads. What Plain
+/// should do with such a cell is undecided: the reads that took copied rows trap (strict
+/// conversion, as GRDB did), the lead walk's scan takes SQLite's conversion. The exit tests that
+/// pinned the traps only because GRDB trapped were removed; a decision (skip the row, or recover
+/// the file) gets its own test here.
 @Suite struct MalformedHistoryValueTests {
     /// One root page, `https://github.com/`, picked once for "gith", then broken by `sql`.
     static func database(breaking sql: String) async throws -> AppDatabase {
@@ -330,42 +332,6 @@ struct SteppedMigration {
         #expect(found == (1, true, 1))
     }
 
-    // Exit tests (`processExitsWith:`) run only on macOS: Swift Testing has none on iOS.
-    #if os(macOS)
-    @Test func theRankedWalkTrapsOnTextInFrecency() async {
-        await #expect(processExitsWith: .failure) {
-            let database = try await Self.database(breaking: Self.textFrecency)
-            _ = try await database.writer.read { db in
-                try AppDatabase.walkRows(
-                    "\"gith\"*", in: Schema.historyRanked, startsWithText: false, like: nil, from: .min, to: .max, limit: 4, in: db
-                ).count
-            }
-        }
-    }
-
-    @Test func theSiteMatchTrapsOnTextInFrecency() async {
-        await #expect(processExitsWith: .failure) {
-            let database = try await Self.database(breaking: Self.textFrecency)
-            _ = try await database.writer.read { db in try AppDatabase.siteMatch(HistoryQuery("gith"), in: db) != nil }
-        }
-    }
-
-    @Test func thePickedPagesTrapOnTextInTheirUse() async {
-        await #expect(processExitsWith: .failure) {
-            let database = try await Self.database(breaking: "UPDATE inputHistory SET useCount = 'abc'")
-            _ = try await database.writer.read { db in try InputHistory.matches(for: "gith", in: db).count }
-        }
-    }
-
-    @Test func thePickedPagesTrapOnTextInThePagesFrecency() async {
-        await #expect(processExitsWith: .failure) {
-            let database = try await Self.database(breaking: Self.textFrecency)
-            _ = try await database.writer.read { db in try InputHistory.matches(for: "gith", in: db).count }
-        }
-    }
-
-    #endif
-
     /// `siteMatch`'s row, read from a cursor on `sql` (url, title, frecency).
     static func siteCandidate(_ sql: String) async throws -> PageCandidate? {
         try await AppDatabase.inMemory().writer.read { db in
@@ -388,14 +354,6 @@ struct SteppedMigration {
     @Test func theSiteMatchPassesOverARowWhoseURLIsNoURL() async throws {
         #expect(try await Self.siteCandidate("SELECT '', 5, 'abc'") == nil)
     }
-
-    #if os(macOS)
-    @Test func theSiteMatchTrapsOnAURLThatIsNotText() async {
-        await #expect(processExitsWith: .failure) {
-            _ = try await Self.siteCandidate("SELECT 5, 'GitHub', 2")
-        }
-    }
-    #endif
 
     /// The scan read rows on its cursor before too: text reads as SQLite converts it, 0.
     @Test func theLeadWalksScanStillReadsTextInFrecencyAsZero() async throws {

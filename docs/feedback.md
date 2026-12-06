@@ -4,6 +4,19 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A relaunch downloads a finished download again (2026-12-06):** found by the tests, not yet
+  fixed; on dev too. Relaunching soon after a download finished downloads the same file again by
+  itself, before any tap (screen recording: "plain-attachment 2.txt downloaded" right after the
+  relaunch). Suspects: the restored tab replaying the download, or the finished record saved
+  late. `DownloadsTests/testListIsKeptAcrossRelaunchAndClearListKeepsFiles` is quarantined
+  (PlainUITests/quarantine.txt) until the fix; take it off the list then.
+- **The app never goes idle while a link menu is open on the iPad (2026-12-06):** found by the
+  tests, not yet fixed; on dev too. After a long press on a link, XCUITest never gets "animations
+  complete" (it gives up after 60 s, every step), so something in the link menu or its preview
+  animates without end.
+  `DuoTests/testOpenInOtherPaneFromTheLinkMenu` is quarantined until the fix; take it off the
+  list then.
+
 - **An Instagram ad link said "This site is restricted on this iPhone" (2026-12-05):** fixed on
   dev, ships in the next release. Owner: "I got a page that says the site is restricted on this
   iphone, but I can see it fine on safari". Plain's own blocker stopped the page: an EasyList rule

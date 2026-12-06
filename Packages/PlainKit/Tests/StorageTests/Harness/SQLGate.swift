@@ -350,10 +350,8 @@ enum SQLGate {
     }
 }
 
-/// The scenario gate: what `ScenarioRun.finish` runs against `Goldens/transcripts/<name>.json`.
-/// Calls, results and table dumps compare exactly; statements go through `SQLGate.compare` with
-/// the wrapper allowance and `Goldens/sql-allowlist.json`. Later lanes run the same scenarios,
-/// so their capture is checked here by the same code.
+/// The reviewed SQL differences from S0 (`Goldens/sql-allowlist.json`): the migration checkpoints
+/// compare through them, and the query-plan gate looks a rewritten SELECT up under S0's text.
 enum TranscriptGate {
     /// One reviewed SQL difference: S0's statement and the candidate's, both normalized.
     struct AllowedSQL: Codable, Equatable {
@@ -389,29 +387,6 @@ enum TranscriptGate {
     }
 
     enum TranscriptGateError: Error { case badAllowlistEntry(String, String) }
-
-    /// Problems, empty when `candidate` passes against `golden`.
-    static func compare(golden: Transcript, candidate: Transcript) throws -> [String] {
-        let allowance = try SQLGate.allowance()
-        let allowlist = try allowlist().map { ($0.s0, $0.candidate) }
-        guard golden.scenario == candidate.scenario else { return ["scenario \(golden.scenario) became \(candidate.scenario)"] }
-        guard golden.steps.count == candidate.steps.count else {
-            return ["\(golden.steps.count) steps in the golden, \(candidate.steps.count) in the candidate"]
-        }
-        var problems: [String] = []
-        for (number, (s0, new)) in zip(golden.steps, candidate.steps).enumerated() {
-            let label = "step \(number) \(s0.call)"
-            if s0.call != new.call || s0.ordered != new.ordered { problems.append("\(label): became \(new.call), ordered \(new.ordered)") }
-            if s0.result != new.result { problems.append("\(label): result \(s0.result) became \(new.result)") }
-            if s0.dumps != new.dumps {
-                let tables = Set(s0.dumps.keys).union(new.dumps.keys).filter { s0.dumps[$0] != new.dumps[$0] }.sorted()
-                problems.append("\(label): tables \(tables) differ")
-            }
-            problems += SQLGate.compare(golden: s0.statements, candidate: new.statements, allowance: allowance, allowlist: allowlist)
-                .map { "\(label): \($0)" }
-        }
-        return problems
-    }
 }
 
 /// Every transcript this process captured, by scenario: the fresh capture later checks (the

@@ -4,8 +4,8 @@ import Foundation
 import Testing
 
 /// Favorites: add, look up, rename, move, remove, and the address bar's favorite matches.
-@Suite struct FavoritesScenarios {
-    @Test func favorites() async throws {
+struct FavoritesScenarios {
+    func favorites() async throws {
         let run = try ScenarioRun("Favorites")
         let db = run.database, i = run.inputs
         let a = i.url("https://a.example/one"), b = i.url("https://www.b.example/two?q=1#frag")

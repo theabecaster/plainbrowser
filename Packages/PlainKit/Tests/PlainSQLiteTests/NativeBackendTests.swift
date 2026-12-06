@@ -410,32 +410,33 @@ import Testing
         #expect(events.withLock { $0 } == expected)
     }
 
-    /// Errors carry GRDB's codes, messages and SQL.
-    @Test func errorsMatchGRDB() async throws {
-        let cases: [(work: @Sendable (Database) throws -> Void, expected: String)] = [
-            ({ db in try db.execute(sql: "SELEC 1") }, #"1 near "SELEC": syntax error | SELEC 1"#),
-            ({ db in _ = try db.makeStatement(sql: "SELECT 1; SELECT 2") },
-             "21 Multiple statements found. To execute multiple statements, use Database.execute(sql:) or Database.allStatements(sql:) instead. | SELECT 1; SELECT 2"),
-            ({ db in _ = try db.makeStatement(sql: "  -- nothing") }, "1 empty statement |   -- nothing"),
-            ({ db in try db.execute(sql: "SELECT ?", arguments: [1, 2]) }, "21 wrong number of statement arguments: 2 | -"),
-            ({ db in try db.execute(sql: "SELECT :a") }, "21 missing statement argument: a | SELECT :a"),
-            ({ db in try db.execute(sql: "INSERT INTO t (id) VALUES (1); INSERT INTO t (id) VALUES (1)") },
-             "1555 UNIQUE constraint failed: t.id | INSERT INTO t (id) VALUES (1)"),
-            ({ db in try db.execute(sql: "INSERT INTO missing VALUES (1)") }, "1 no such table: missing | INSERT INTO missing VALUES (1)"),
-            ({ db in _ = try Int.fetchAll(db, sql: "SELECT NULL") }, "20 could not decode Int from database value NULL at column 0 | SELECT NULL"),
-            ({ db in try db.execute(sql: "SELECT \"no such column\" FROM t") },
-             #"1 no such column: "no such column" - should this be a string literal in single-quotes? | SELECT "no such column" FROM t"#),
+    /// Errors carry their result code and the statement's SQL. SQLite's own message text is not
+    /// pinned (an OS SQLite update may reword it; nothing in Plain reads it).
+    @Test func errorsCarryTheirCodeAndSQL() async throws {
+        let cases: [(work: @Sendable (Database) throws -> Void, code: Int32, sql: String?)] = [
+            ({ db in try db.execute(sql: "SELEC 1") }, 1, "SELEC 1"),
+            ({ db in _ = try db.makeStatement(sql: "SELECT 1; SELECT 2") }, 21, "SELECT 1; SELECT 2"),
+            ({ db in _ = try db.makeStatement(sql: "  -- nothing") }, 1, "  -- nothing"),
+            ({ db in try db.execute(sql: "SELECT ?", arguments: [1, 2]) }, 21, nil),
+            ({ db in try db.execute(sql: "SELECT :a") }, 21, "SELECT :a"),
+            ({ db in try db.execute(sql: "INSERT INTO t (id) VALUES (1); INSERT INTO t (id) VALUES (1)") }, 1555, "INSERT INTO t (id) VALUES (1)"),
+            ({ db in try db.execute(sql: "INSERT INTO missing VALUES (1)") }, 1, "INSERT INTO missing VALUES (1)"),
+            ({ db in _ = try Int.fetchAll(db, sql: "SELECT NULL") }, 20, "SELECT NULL"),
+            ({ db in try db.execute(sql: "SELECT \"no such column\" FROM t") }, 1, #"SELECT "no such column" FROM t"#),
         ]
         let database = try TestDatabase(.memory)
         try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE t (id INTEGER PRIMARY KEY)") }
         for (index, testCase) in cases.enumerated() {
-            var description = "no error"
+            var caught: DatabaseError?
             do {
                 try await database.writer.write { db in try testCase.work(db) }
             } catch let error as DatabaseError {
-                description = "\(error.extendedResultCode) \(error.message ?? "-") | \(error.sql ?? "-")"
+                caught = error
             }
-            #expect(description == testCase.expected, "case \(index)")
+            let error = try #require(caught, "case \(index): no error")
+            #expect(error.extendedResultCode == testCase.code, "case \(index)")
+            #expect(error.sql == testCase.sql, "case \(index)")
+            #expect(error.message?.isEmpty == false, "case \(index): a message")
         }
     }
 

@@ -220,7 +220,11 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         )
         // A short window opens it tall: its half held only the avatar (the Duo's inner screen).
         let height = view.window?.bounds.height ?? view.bounds.height
-        presentSheet(info, detents: [.medium(), .large()], opensTall: InfoSheetHeight.opensTall(inWindowOfHeight: height))
+        let largeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        presentSheet(
+            info, detents: [.medium(), .large()],
+            opensTall: InfoSheetHeight.opensTall(inWindowOfHeight: height, accessibilityText: largeText)
+        )
     }
 
     @discardableResult
@@ -368,10 +372,12 @@ private final class NoticeLabel: UILabel {
         return CGSize(width: size.width + 28, height: size.height + 14)
     }
 }
-/// How tall Info opens: at full height in a short window, where its half held only the avatar.
+/// How tall Info opens: at full height in a short window, where its half held only the avatar,
+/// and at the accessibility text sizes, where half held the avatar and the name's label (as Send
+/// in Plain does).
 nonisolated enum InfoSheetHeight {
-    static func opensTall(inWindowOfHeight height: CGFloat) -> Bool {
-        height < FixedChoices.messagesInfoTallBelowHeight
+    static func opensTall(inWindowOfHeight height: CGFloat, accessibilityText: Bool = false) -> Bool {
+        accessibilityText || height < FixedChoices.messagesInfoTallBelowHeight
     }
 }
 #endif

@@ -48,6 +48,7 @@ import UIKit
         #expect(InfoSheetHeight.opensTall(inWindowOfHeight: 678), "the Duo's outer screen")
         #expect(!InfoSheetHeight.opensTall(inWindowOfHeight: 874), "iPhone 17")
         #expect(!InfoSheetHeight.opensTall(inWindowOfHeight: 956), "the largest iPhone")
+        #expect(InfoSheetHeight.opensTall(inWindowOfHeight: 874, accessibilityText: true), "an accessibility text size")
     }
 
     /// A group is its own step: New Group, then two or more people, then Create.

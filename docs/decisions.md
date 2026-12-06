@@ -10055,7 +10055,7 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
   address as text, a tap on it or Change goes back to the email, and at the accessibility sizes
   Change moves under it, so the whole address reads ("ana@exa…" at AX3).
 - **Info opens tall in a short window.** Below 800 pt of window height (the iPhone SE, the Duo's
-  two screens) Info opens at full height; half held only the avatar
+  two screens) Info opens at full height, and so it does at the accessibility text sizes (as Send in Plain); half held only the avatar
   (`FixedChoices.messagesInfoTallBelowHeight`).
 - **New Group's Return creates.** With two or more people picked, Return on the name is Create;
   with fewer it closes the keyboard (owner's Return rule).

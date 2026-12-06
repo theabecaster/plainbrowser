@@ -68,7 +68,7 @@ final class KeyboardLayoutTests: XCTestCase {
             let settled = settle {
                 !notNow.exists || !notNow.isHittable || notNow.frame.maxY <= keys.minY + 4 || notNow.frame.minY >= keys.minY - 4
             }
-            XCTAssertTrue(settled, "\(scene): Not Now cut by the keys: \(notNow.frame), keys \(keys)")
+            XCTAssertTrue(settled, "\(scene): Not Now cut by the keys: \(notNow.exists ? notNow.frame : .zero), keys \(keys)")
             app.terminate()
         }
     }

@@ -20,6 +20,9 @@ protocol ConversationHost: AnyObject {
     func conversationDidDeliverSend(_ conversation: ConversationViewController)
     /// More items for a message's menu (Report, Block), from whoever shows Messages.
     func conversation(_ conversation: ConversationViewController, menuItemsFor message: ChatMessage) -> [UIMenuElement]
+    /// A key change row's Check Code can open the Passport's scanner.
+    var conversationCanCheckCode: Bool { get }
+    func conversation(_ conversation: ConversationViewController, checkCodeOf person: ChatPerson)
 }
 
 /// One conversation: the history as bubbles and cards, the composer riding the keyboard, and the
@@ -101,6 +104,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         collectionView.keyboardDismissMode = .interactive
         collectionView.contentInsetAdjustmentBehavior = .never
         collectionView.register(ChatMessageCell.self, forCellWithReuseIdentifier: ChatMessageCell.reuseID)
+        collectionView.register(ChatKeyChangeCell.self, forCellWithReuseIdentifier: ChatKeyChangeCell.reuseID)
         collectionView.accessibilityIdentifier = "chat.messages"
         // Rows a little past the screen are ready before they scroll in.
         collectionView.isPrefetchingEnabled = true
@@ -241,6 +245,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         titleButton.show(summary)
         composer.setReadOnly(summary.isReadOnly, reason: summary.readOnlyReason)
+        // A DM whose other side's key change waits: what is sent waits too, and the field says
+        // for what. A group sends to everyone else meanwhile (its row and the bubbles say so).
+        composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
         let messages = model.messages(in: conversationID)
         if !sendsInFlight.isEmpty {
             let left = messages.filter { sendsInFlight.contains($0.id) && [.sent, .delivered, .read].contains($0.delivery) }
@@ -327,9 +334,19 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             }
         } else if newIDs == oldIDs {
             layout.setHeights(heights, width: width)
-            collectionView.layoutIfNeeded()
-            if wasAtEnd { scrollToEnd(animated: false) } else { restoreAnchor() }
-            reconfigureVisible()
+            // A key change accepted: its card folds into one line and what is below follows it.
+            let settles = zip(old, new).contains { $0.keyChange?.isPending == true && $1.keyChange?.isPending == false }
+            if settles, !Motion.prefersCrossfade {
+                reconfigureVisible()
+                Motion.animate(.spring(duration: 0.32, bounce: 0)) {
+                    self.collectionView.layoutIfNeeded()
+                    if wasAtEnd { self.scrollToEnd(animated: false) } else { restoreAnchor() }
+                }
+            } else {
+                collectionView.layoutIfNeeded()
+                if wasAtEnd { scrollToEnd(animated: false) } else { restoreAnchor() }
+                reconfigureVisible()
+            }
         } else if newIDs.count > oldIDs.count, Array(newIDs.prefix(oldIDs.count)) == oldIDs {
             // Appended: new messages at the end.
             let added = (oldIDs.count..<newIDs.count).map { IndexPath(item: $0, section: 0) }
@@ -390,10 +407,36 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func reconfigureVisible() {
         for cell in collectionView.visibleCells {
-            guard let cell = cell as? ChatMessageCell, let indexPath = collectionView.indexPath(for: cell),
-                  rows.indices.contains(indexPath.item) else { continue }
+            guard let indexPath = collectionView.indexPath(for: cell), rows.indices.contains(indexPath.item) else { continue }
+            if let cell = cell as? ChatKeyChangeCell {
+                cell.configure(rows[indexPath.item], fonts: fonts)
+                continue
+            }
+            guard let cell = cell as? ChatMessageCell else { continue }
             cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures)
         }
+    }
+
+    /// A key change row: its Accept and Check Code act on its person.
+    private func keyChangeCell(at indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ChatKeyChangeCell.reuseID, for: indexPath)
+        guard let cell = cell as? ChatKeyChangeCell else { return cell }
+        if let frame = layout.frame(at: indexPath.item) { cell.bounds.size = frame.size }
+        cell.onAccept = { [weak self] person, change in self?.acceptKeyChange(of: person, change: change) }
+        cell.onCheckCode = host?.conversationCanCheckCode == true ? { [weak self] person in self?.checkCode(of: person) } : nil
+        cell.configure(rows[indexPath.item], fonts: fonts)
+        return cell
+    }
+
+    private func acceptKeyChange(of person: ChatPerson, change: ChatKeyChange) {
+        Signposts.signposter.emitEvent(Signposts.messagesAcceptKey)
+        model.acceptKeyChange(of: person.id, change: change, in: conversationID)
+    }
+
+    private func checkCode(of person: ChatPerson) {
+        Signposts.signposter.emitEvent(Signposts.messagesCheckCode)
+        view.endEditing(true)
+        host?.conversation(self, checkCodeOf: person)
     }
 
     // MARK: Collection
@@ -401,6 +444,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { rows.count }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        if rows.indices.contains(indexPath.item), case .keyChange = rows[indexPath.item].row { return keyChangeCell(at: indexPath) }
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: ChatMessageCell.reuseID, for: indexPath)
         if let cell = cell as? ChatMessageCell, rows.indices.contains(indexPath.item) {
             // The frame comes from the layout before the row is filled in.

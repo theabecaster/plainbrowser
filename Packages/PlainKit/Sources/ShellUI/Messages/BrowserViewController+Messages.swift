@@ -202,6 +202,8 @@ extension BrowserViewController {
             guard let controller else { return }
             MessagesEntry.showRequests?(controller)
         }
+        // Check Code on a key change row: the Passport's scanner (its found card accepts a match).
+        controller.onCheckCode = { _ in PassportHost.shared.presentScanner() }
         return controller
     }
 

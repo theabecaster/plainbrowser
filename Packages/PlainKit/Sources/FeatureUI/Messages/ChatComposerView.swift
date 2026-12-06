@@ -19,6 +19,8 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     let textView = UITextView()
     private let placeholder = UILabel()
+    /// `setWaiting`'s line, kept for when the field is writable.
+    private var waitingLine: String?
     private let field = UIView()
     private let sendButton = ChatSendButton(type: .system)
     /// Characters left, once few are (`messagesComposerCountdownFrom`); below zero Send is off.
@@ -224,8 +226,20 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     }
 
     /// Nothing can be sent here: the field says why and takes no text.
+    /// What sending waits for, said in the empty field ("Waiting for you to accept Ana's new
+    /// key"): typing and sending still work, and what is sent goes after Accept.
+    func setWaiting(_ line: String?) {
+        guard waitingLine != line else { return }
+        waitingLine = line
+        guard textView.isEditable else { return }
+        placeholder.text = line ?? MessagesWording.messagePlaceholder
+        textView.accessibilityLabel = placeholder.text
+        // The reason is read: secondary text's contrast, as a read-only reason's.
+        placeholder.textColor = line == nil ? Palette.placeholderInk : Palette.inkSecondary
+    }
+
     func setReadOnly(_ readOnly: Bool, reason: ChatReadOnlyReason? = nil) {
-        let line = readOnly ? MessagesWording.readOnly(reason) : MessagesWording.messagePlaceholder
+        let line = readOnly ? MessagesWording.readOnly(reason) : waitingLine ?? MessagesWording.messagePlaceholder
         guard textView.isEditable == readOnly || placeholder.text != line else { return }
         textView.isEditable = !readOnly
         textView.isSelectable = !readOnly
@@ -235,7 +249,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         if readOnly, !text.isEmpty { text = "" }
         // The reason is read, not typed over: it keeps the secondary text's contrast, and the
         // field says "nothing to type here" by its empty, unfocusable state.
-        placeholder.textColor = readOnly ? Palette.inkSecondary : Palette.placeholderInk
+        placeholder.textColor = readOnly || waitingLine != nil ? Palette.inkSecondary : Palette.placeholderInk
     }
 
     /// A hairline above the composer while messages are under it.

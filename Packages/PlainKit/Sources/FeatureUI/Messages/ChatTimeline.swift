@@ -38,10 +38,12 @@ nonisolated struct ChatTimeline: Sendable {
         /// A line of the conversation itself.
         case notice(RowID, String)
         case bubble(RowID, Bubble)
+        /// Someone's key changed: Accept while it waits, one settled line after.
+        case keyChange(RowID, ChatMessage)
 
         var id: RowID {
             switch self {
-            case .separator(let id, _), .notice(let id, _), .bubble(let id, _): id
+            case .separator(let id, _), .notice(let id, _), .bubble(let id, _), .keyChange(let id, _): id
             }
         }
     }
@@ -68,6 +70,8 @@ nonisolated struct ChatTimeline: Sendable {
             switch message.kind {
             case .notice:
                 rows.append(.notice(id, message.text))
+            case .keyChange:
+                rows.append(.keyChange(id, message))
             case .waiting, .message:
                 let next = index + 1 < messages.count ? messages[index + 1] : nil
                 let startsRun = separated || !Self.continues(previous, message)
@@ -99,7 +103,8 @@ nonisolated struct ChatTimeline: Sendable {
     /// Whether `next` reads as one run with `message`: the same person, both plain messages,
     /// close in time.
     static func continues(_ message: ChatMessage?, _ next: ChatMessage?) -> Bool {
-        guard let message, let next, message.kind != .notice, next.kind != .notice else { return false }
+        guard let message, let next, message.kind != .notice, next.kind != .notice, message.kind != .keyChange, next.kind != .keyChange
+        else { return false }
         return message.sender.id == next.sender.id && message.isOwn == next.isOwn
             && next.date.timeIntervalSince(message.date) < FixedChoices.messagesGroupingSeconds
     }

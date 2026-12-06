@@ -43,6 +43,9 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var conversationMenuItems: ((_ conversation: UUID) -> [UIMenuElement])?
     /// The requests row (the Passport's requests screen).
     public var onShowRequests: (() -> Void)?
+    /// Check Code on a key change row: the Passport's scanner, whose match accepts the new key
+    /// as verified. Nil: the row offers Accept only.
+    public var onCheckCode: ((ChatPerson) -> Void)?
 
     private let model: any MessagesUIModel
     private let style: Style
@@ -241,6 +244,10 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     }
 
     func conversation(_ conversation: ConversationViewController, say text: String) { say(text) }
+
+    var conversationCanCheckCode: Bool { onCheckCode != nil }
+
+    func conversation(_ conversation: ConversationViewController, checkCodeOf person: ChatPerson) { onCheckCode?(person) }
 
     func conversationDidDeliverSend(_ conversation: ConversationViewController) { onSendDelivered?() }
 

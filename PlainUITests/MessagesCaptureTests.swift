@@ -274,6 +274,74 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// A friend's key change: the list's mark, the DM's row and waiting composer, Accept and the
+    /// settled line with what waited, the same change in a group, and an earlier one accepted.
+    func testCapture8KeyChange() throws {
+        let app = launch(scenario: "keychange", open: "list")
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
+        pause(1.5)
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.exists, cancel.isHittable {
+            cancel.tap()
+            pause(1)
+        }
+        shot("keychange-list")
+        let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        func open(_ title: String) {
+            let row = app.descendants(matching: .any).matching(identifier: "messages.row")
+                .matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+            for _ in 0..<4 where !row.isHittable {
+                app.descendants(matching: .any)["messages.list"].firstMatch.swipeUp()
+                pause(0.5)
+            }
+            XCTAssertTrue(row.waitForExistence(timeout: 10), title)
+            row.tap()
+            XCTAssertTrue(conversation.waitForExistence(timeout: 10), title)
+            pause(1.5)
+        }
+        func back() {
+            let back = app.buttons["chat.back"].firstMatch
+            if back.exists, back.isHittable { back.tap() }
+            pause(1)
+        }
+        open("Leo Park")
+        let accept = app.buttons["chat.keyChange.accept"].firstMatch
+        XCTAssertTrue(accept.waitForExistence(timeout: 5), "the row offers Accept")
+        XCTAssertTrue(app.buttons["chat.keyChange.check"].firstMatch.exists, "and Check Code")
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertEqual(field.label, "Waiting for you to accept Leo Park's new key", "the composer says what sending waits for")
+        shot("keychange-dm")
+        accept.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.keyChange.settled"].firstMatch.waitForExistence(timeout: 5), "the row settles")
+        pause(1.2)
+        XCTAssertFalse(app.buttons["chat.keyChange.accept"].firstMatch.exists)
+        shot("keychange-dm-accepted")
+        back()
+        shot("keychange-list-accepted")
+        open("Dad")
+        shot("keychange-earlier")
+        back()
+        app.terminate()
+
+        // The group, fresh: Leo's change waits among the messages.
+        let again = launch(scenario: "keychange", open: "list")
+        XCTAssertTrue(again.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
+        pause(1.5)
+        let group = again.descendants(matching: .any).matching(identifier: "messages.pinned").element(boundBy: 1)
+        XCTAssertTrue(group.waitForExistence(timeout: 10))
+        group.tap()
+        XCTAssertTrue(again.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 10))
+        pause(1)
+        let row = again.descendants(matching: .any)["chat.keyChange.text"].firstMatch
+        for _ in 0..<4 where !(row.exists && row.isHittable) {
+            again.descendants(matching: .any)["chat.messages"].firstMatch.swipeDown()
+            pause(0.6)
+        }
+        pause(1)
+        shot("keychange-group")
+        again.terminate()
+    }
+
     // MARK: Pieces
 
     private func launch(scenario: String, open: String?) -> XCUIApplication {

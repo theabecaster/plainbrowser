@@ -24,10 +24,10 @@ extension StepView {
             if step == .messages {
                 // The sign-in is on the page: it all scrolls, so the open field stays above the
                 // keyboard.
-                MessagesScrollPage { scroll, height in
+                MessagesScrollPage { scroll, height, room in
                     VStack(spacing: 0) {
                         Spacer(minLength: 16)
-                        stack(buttonsInside: true, scroll: scroll, room: height)
+                        stack(buttonsInside: true, scroll: scroll, room: room)
                         Spacer(minLength: 16)
                     }
                     .frame(minHeight: height)
@@ -163,10 +163,10 @@ extension StepView {
             if step == .messages {
                 // The sign-in is on the page: it all scrolls, so the open field stays above the
                 // keyboard.
-                MessagesScrollPage { scroll, height in
+                MessagesScrollPage { scroll, height, room in
                     CenteredAboveFoot(minHeight: height) {
                         wordsStack
-                        actions(scroll: scroll, room: height)
+                        actions(scroll: scroll, room: room)
                     }
                 }
             } else {
@@ -490,19 +490,22 @@ private struct WideColumns<Words: View, Picture: View>: View {
     }
 }
 /// The Messages step's page in the regular layouts: a scroll view that hands its content the
-/// proxy (to keep the open field above the keyboard) and its own height (to fill it while it fits).
+/// proxy (to keep the open field above the keyboard), its own height (to fill it while it fits)
+/// and its visible height over the keyboard (`PassportSignInForm.room`).
 private struct MessagesScrollPage<Content: View>: View {
-    @ViewBuilder var content: (ScrollViewProxy, CGFloat) -> Content
+    @ViewBuilder var content: (ScrollViewProxy, CGFloat, CGFloat) -> Content
+    @State private var room: CGFloat = 0
 
     var body: some View {
         GeometryReader { proxy in
             ScrollViewReader { scroll in
                 ScrollView {
-                    content(scroll, proxy.size.height)
+                    content(scroll, proxy.size.height, room)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.hidden)
                 .scrollDismissesKeyboard(.interactively)
+                .visibleRoom($room)
             }
         }
     }

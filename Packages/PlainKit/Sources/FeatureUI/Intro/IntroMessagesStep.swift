@@ -38,6 +38,8 @@ struct MessagesPage: View {
     @State private var formHeight: CGFloat = 0
     @State private var headingHeight: CGFloat = 0
     @State private var pictureHeight: CGFloat = 0
+    /// The scroll view's height over the keyboard (`visibleRoom`).
+    @State private var room: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -56,8 +58,8 @@ struct MessagesPage: View {
                                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pictureHeight = $0 }
                             }
                             // Measured while hidden too, so the choice holds.
-                            .opacity(showsHeading(in: proxy.size.height) ? 1 : 0)
-                            .frame(height: showsHeading(in: proxy.size.height) ? nil : 0, alignment: .top)
+                            .opacity(showsHeading ? 1 : 0)
+                            .frame(height: showsHeading ? nil : 0, alignment: .top)
                         if showsPicture(in: proxy.size.height) {
                             MessagesConversation()
                                 .padding(.top, 24)
@@ -65,7 +67,7 @@ struct MessagesPage: View {
                                 .transition(.opacity)
                         }
                         Spacer(minLength: 12)
-                        MessagesForm(model: model, scroll: scroll, room: proxy.size.height)
+                        MessagesForm(model: model, scroll: scroll, room: room)
                             .padding(.top, 14)
                             .padding(.bottom, 12)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
@@ -76,16 +78,17 @@ struct MessagesPage: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
+                .visibleRoom($room)
             }
         }
     }
 
     /// The headline steps aside while a field is open and it would not fit over the keyboard with
     /// the form: cut in half under the dawn window it read as broken (keyboard pass, 2026-12-05).
-    private func showsHeading(in height: CGFloat) -> Bool {
-        guard model.messagesEngaged, height > 0, headingHeight > 0 else { return true }
+    private var showsHeading: Bool {
+        guard model.messagesEngaged, room > 0, headingHeight > 0 else { return true }
         // The form's height has its own padding in it.
-        return 24 + headingHeight + 12 + formHeight <= height
+        return 24 + headingHeight + 12 + formHeight <= room
     }
 
     /// The conversation shows at the start, when the headline, it and the form all fit.

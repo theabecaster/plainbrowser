@@ -11,6 +11,17 @@ import UIKit
 // what belongs under it) clear of the keyboard once it has risen, from the scroll view's own room.
 
 extension View {
+    /// The scroll view's visible height: its container less its insets, the keyboard's among
+    /// them. A GeometryReader around a scroll view in a sheet kept its full height with the
+    /// keyboard up (the Passport sheet on the iPhone SE), so the scroll view says it.
+    func visibleRoom(_ room: Binding<CGFloat>) -> some View {
+        onScrollGeometryChange(for: CGFloat.self) { geometry in
+            max(0, geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom)
+        } action: { _, height in
+            room.wrappedValue = height
+        }
+    }
+
     /// When `focused` turns true, and as `growth` changes while it stays true (the text wrapping
     /// to another line), scrolls `target` to `anchor` in `scroll` once the keyboard has risen.
     /// `.top` keeps what follows the field (its line, the next controls) in view as well.

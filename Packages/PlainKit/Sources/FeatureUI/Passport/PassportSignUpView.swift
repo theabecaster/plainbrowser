@@ -109,6 +109,8 @@ struct PassportSignUpView: View {
     /// steps aside, so the choice holds).
     @State private var headingHeight: CGFloat = 0
     @State private var formHeight: CGFloat = 0
+    /// The scroll view's height over the keyboard (`visibleRoom`).
+    @State private var room: CGFloat = 0
 
     var body: some View {
         GeometryReader { proxy in
@@ -125,7 +127,7 @@ struct PassportSignUpView: View {
                                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
                         }
                         if flow.stage != .print {
-                            if showsHeading(room: proxy.size.height, isShort: isShort) {
+                            if showsHeading(isShort: isShort) {
                                 heading
                                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headingHeight = $0 }
                                     .padding(.top, isShort ? Spacing.l : Spacing.xl)
@@ -138,7 +140,7 @@ struct PassportSignUpView: View {
                             } else {
                                 Color.clear.frame(height: Spacing.xl)
                             }
-                            PassportSignInForm(flow: flow, place: .sheet, scroll: scroll, room: proxy.size.height)
+                            PassportSignInForm(flow: flow, place: .sheet, scroll: scroll, room: room)
                                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
                                 .padding(.bottom, Spacing.m)
                         }
@@ -152,6 +154,7 @@ struct PassportSignUpView: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
+                .visibleRoom($room)
             }
         }
         .paperSheet()
@@ -174,7 +177,7 @@ struct PassportSignUpView: View {
     /// The heading steps aside while a field is open and it would not fit over the keyboard with
     /// the form (the Duo's outer screen, the iPhone SE): a heading cut in half under the sheet's
     /// header read as broken (keyboard pass, 2026-12-05). It comes back with the keyboard down.
-    private func showsHeading(room: CGFloat, isShort: Bool) -> Bool {
+    private func showsHeading(isShort: Bool) -> Bool {
         guard flow.formPhase.isEngaged, room > 0, headingHeight > 0 else { return true }
         let top = isShort ? Spacing.l : Spacing.xl
         return top + headingHeight + Spacing.xl + formHeight + Spacing.m <= room

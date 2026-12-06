@@ -95,6 +95,10 @@ func (s *Service) HandleProfilePut(w http.ResponseWriter, r *http.Request) error
 		if a == nil {
 			return errSessionInvalid
 		}
+		// A ban that committed while this request waited for the lock.
+		if a.Banned {
+			return errAccountBanned
+		}
 		if live, err := sessionLive(ctx, tx, sess.ID, now); err != nil {
 			return err
 		} else if !live {

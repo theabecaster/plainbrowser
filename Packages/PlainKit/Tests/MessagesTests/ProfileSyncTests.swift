@@ -144,6 +144,25 @@ import Testing
         #expect(try await stored("ana", key: key, account: account)?.name == "Ana Again")
     }
 
+    /// A save made while enrollment waits on the network is not lost when enrollment finishes
+    /// (Codex round 1: enrollment wrote back a session snapshot from before its requests).
+    @Test func aSaveDuringEnrollmentSurvivesIt() async throws {
+        let gate = GatedTransport(server, holding: "GET /v1/accounts/")
+        let ana = await TestDevice.make(transport: gate, baseURL: Self.base, secret: "x")
+        try await ana.engine.signInForDevelopment(name: "ana")
+        try await eventually("the handle step") { if case .needsHandle = await ana.probe.account { true } else { false } }
+        await gate.hold()
+        async let handle: Void = ana.engine.setHandle("ana")
+        try await eventually("enrollment waiting") { await gate.waiting }
+        try await ana.engine.setProfile(MessagesProfile(name: "Mid Enroll", photoJPEG: nil))
+        await gate.release()
+        try await handle
+        try await eventually("ready") { await ana.probe.account.isReady }
+        #expect(await ana.engine.currentProfile.name == "Mid Enroll")
+        let account = await ana.accountID
+        #expect(try await stored("ana", key: try accountKey(ana.secrets, account), account: account)?.name == "Mid Enroll")
+    }
+
     /// Sign-out keeps nothing of the profile on the device.
     @Test func signOutForgetsTheLocalCopy() async throws {
         let ana = await device()
@@ -152,5 +171,41 @@ import Testing
         await ana.engine.signOut()
         #expect(await ana.probe.profile == MessagesProfile())
         #expect(await ana.engine.currentProfile == MessagesProfile())
+    }
+}
+
+/// Holds requests whose method and path contain a key until released, to suspend the engine
+/// in the middle of an operation.
+actor GatedTransport: MessagesTransport {
+    let inner: FakeServer
+    let key: String
+    private var held = false
+    private var gate: CheckedContinuation<Void, Never>?
+    private(set) var waiting = false
+
+    init(_ inner: FakeServer, holding key: String) {
+        self.inner = inner
+        self.key = key
+    }
+
+    func hold() { held = true }
+
+    func release() {
+        held = false
+        gate?.resume()
+        gate = nil
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if held, "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")".contains(key) {
+            waiting = true
+            await withCheckedContinuation { gate = $0 }
+            waiting = false
+        }
+        return try await inner.data(for: request)
+    }
+
+    func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+        try await inner.stream(for: request)
     }
 }

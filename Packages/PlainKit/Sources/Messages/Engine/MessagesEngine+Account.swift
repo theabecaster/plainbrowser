@@ -311,7 +311,12 @@ extension MessagesEngine {
         try config.secrets.store(key)
         session.deviceID = deviceID.uuidString
         session.enrollmentKey = idempotency
-        self.session = session
+        // Onto the current session, not the snapshot taken before the request (a profile saved
+        // meanwhile stays).
+        guard var stored = self.session, stored.accountID == session.accountID, self.token == token else { throw MessagesError.notSignedIn }
+        stored.deviceID = session.deviceID
+        stored.enrollmentKey = session.enrollmentKey
+        self.session = stored
         saveSession()
 
         var accountKey = try config.secrets.accountKey(account)
@@ -441,12 +446,21 @@ extension MessagesEngine {
         }
         // The account's profile before the account shows as ready (protocol §9A): the name and
         // photo are there before anything asks for them.
-        self.session = session
+        // The session may have changed while this enrollment waited (a profile saved, a session
+        // ended): only the enrollment's own fields are written onto the current one.
+        guard var current = self.session, current.accountID == session.accountID, self.token == token else {
+            throw MessagesError.notSignedIn
+        }
+        current.deviceID = session.deviceID
+        current.enrollmentKey = session.enrollmentKey
+        self.session = current
         await syncProfile()
-        guard let latest = self.session, latest.accountID == session.accountID else { throw MessagesError.notSignedIn }
+        guard var latest = self.session, latest.accountID == session.accountID, self.token == token else {
+            throw MessagesError.notSignedIn
+        }
+        latest.enrolled = true
+        latest.enrollmentKey = nil
         session = latest
-        session.enrolled = true
-        session.enrollmentKey = nil
         self.session = session
         saveSession()
         emitAccount()

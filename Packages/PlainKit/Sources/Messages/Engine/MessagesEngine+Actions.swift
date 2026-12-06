@@ -639,18 +639,6 @@ extension MessagesEngine {
 
     // MARK: Profile and preferences
 
-    func setProfile(_ profile: MessagesProfile) async throws {
-        guard let store else { throw MessagesError.notSignedIn }
-        let name = String(String.UnicodeScalarView(BodyEncoder.clean(profile.name).unicodeScalars.prefix(64)))
-        session?.profileName = name
-        saveSession()
-        emit(.profile(MessagesProfile(name: name, photoJPEG: nil)))
-        // Every accepted conversation hears the new name.
-        _ = try? await store.write { db in try db.execute(sql: "UPDATE conversation SET profile_sent = 0") }
-        let conversations = (try? await store.read { db in try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE state = 0") }) ?? []
-        for c in conversations.compactMap(ID16.init(uuidString:)) { await sendProfileIfNeeded(c) }
-    }
-
     /// Sends this account's name to a conversation once (names never reach the server in the
     /// clear, protocol §9 `profile`).
     func sendProfileIfNeeded(_ conversation: ID16) async {

@@ -6,8 +6,8 @@ import Testing
 
 /// The sign-in's async order, against a fixture whose account events land after the call
 /// returns, as the engine's do (`MessagesService`'s pump runs after the call): one tap reaches
-/// the profile, a username is sent once, and the name Apple sent survives every way of leaving
-/// the profile before it is saved.
+/// the profile, a username is sent once, the name Apple sent survives every way of leaving
+/// the profile before it is saved, and a returning account's name comes from the account.
 @MainActor
 @Suite struct PassportFlowOrderTests {
     let service = PassportFixtureService()
@@ -28,8 +28,6 @@ import Testing
     private func settle(_ condition: @MainActor () -> Bool) async {
         for _ in 0..<600 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
     }
-
-    private var accountID: String { "00000000-0000-7000-8000-000000000001" }
 
     // MARK: One tap
 
@@ -132,11 +130,21 @@ import Testing
         await first
         #expect(flow.stage == .print)
         #expect(service.calls.filter { $0.hasPrefix("setHandle") } == ["setHandle:zoe"])
-        // The name goes once the keys are made.
-        await settle { service.profile.name == "Abraham Gonzalez" }
+        // Apple's name is the account's (the engine keeps it with the session): nothing to send.
         #expect(service.profile.name == "Abraham Gonzalez")
-        await settle { AppleNameMemory.name(account: accountID, defaults: defaults) == nil }
-        #expect(AppleNameMemory.name(account: accountID, defaults: defaults) == nil)
+        #expect(!service.calls.contains("setProfile"))
+    }
+
+    /// A name typed on the profile is saved to the account before the username.
+    @Test func aTypedNameIsSavedWithTheUsername() async {
+        let flow = flow()
+        await flow.continueWithApple()
+        flow.setNameText("Kai Lee")
+        flow.setHandleText("zoe")
+        await settle { flow.handleStatus == .available }
+        await flow.setHandle()
+        #expect(service.profile.name == "Kai Lee")
+        #expect(service.calls.filter { $0 == "setProfile" || $0.hasPrefix("setHandle") } == ["setProfile", "setHandle:zoe"])
     }
 
     /// The username's event later than the wait: Continue stays busy until it lands, and a tap
@@ -242,11 +250,13 @@ import Testing
         await first.continueWithApple()
         first.setNameText("Kai Lee")
         first.closing()
+        await settle { service.profile.name == "Kai Lee" }
         let second = flow()
         #expect(second.nameText == "Kai Lee")
         #expect(second.handleText == "kai")
         second.setNameText("")
         second.closing()
+        await settle { service.profile.name.isEmpty }
         let third = flow()
         #expect(third.nameText.isEmpty)
     }
@@ -281,42 +291,72 @@ import Testing
         #expect(second.handleText == "abraham")
     }
 
-    /// A username saved, then the app killed before the keys were made: the next Passport that
-    /// finds the account ready with no name saves the kept one.
-    @Test func aLaterPassportSavesTheKeptName() async {
-        AppleNameMemory.remember("Abraham Gonzalez", account: accountID, defaults: defaults)
-        let ready = PassportFixtureService.signedIn(name: "")
-        _ = flow(on: ready)
-        await settle { ready.profile.name == "Abraham Gonzalez" }
-        #expect(ready.profile.name == "Abraham Gonzalez")
-        await settle { AppleNameMemory.name(account: accountID, defaults: defaults) == nil }
-        #expect(AppleNameMemory.name(account: accountID, defaults: defaults) == nil)
+    // MARK: A returning account's name (protocol §9A)
+
+    /// The profile comes back with the account: straight in with its name, nothing asked.
+    @Test func aReturningAccountComesBackWithItsName() async {
+        service.script.existingHandle = "abe"
+        service.script.restoredProfile = MessagesProfile(name: "Abe")
+        authorizer.name = (nil, nil)
+        let flow = flow()
+        var signedIn = 0
+        flow.onSignedIn = { signedIn += 1 }
+        await flow.continueWithApple()
+        await settle { signedIn == 1 }
+        #expect(flow.stage == .home)
+        #expect(service.profile.name == "Abe")
+        #expect(!service.calls.contains("setProfile"))
     }
 
-    /// An account that has its own name keeps it: the kept one is dropped, never sent.
-    @Test func anAccountWithANameKeepsIt() async {
-        AppleNameMemory.remember("Abraham Gonzalez", account: accountID, defaults: defaults)
-        let ready = PassportFixtureService.signedIn(name: "Abe")
-        _ = flow(on: ready)
-        try? await Task.sleep(for: .milliseconds(50))
-        #expect(ready.profile.name == "Abe")
-        #expect(!ready.calls.contains("setProfile"))
-        #expect(AppleNameMemory.name(account: accountID, defaults: defaults) == nil)
+    /// No profile the device can read (its account key was replaced): the name, once, then in.
+    @Test func aReturningAccountWithNoProfileIsAskedOnce() async {
+        service.script.existingHandle = "abe"
+        service.script.restoredProfile = MessagesProfile(needsName: true)
+        authorizer.name = (nil, nil)
+        let flow = flow()
+        var signedIn = 0
+        flow.onSignedIn = { signedIn += 1 }
+        await flow.continueWithApple()
+        await settle { flow.stage == .name }
+        #expect(flow.formPhase == .profile)
+        #expect(signedIn == 0)
+        flow.setNameText("Abe G")
+        // The name step never fills a username.
+        #expect(flow.handleText.isEmpty)
+        await flow.saveName()
+        await settle { signedIn == 1 }
+        #expect(flow.stage == .home)
+        #expect(service.profile.name == "Abe G")
+        #expect(!service.profile.needsName)
     }
 
-    /// A save that fails keeps the name for the next try.
-    @Test func aFailedSaveKeepsTheName() async {
-        AppleNameMemory.remember("Abraham Gonzalez", account: accountID, defaults: defaults)
-        let ready = PassportFixtureService.signedIn(name: "")
-        ready.script.nextFailure = .offline
-        _ = flow(on: ready)
-        await settle { ready.calls.contains("setProfile") }
-        try? await Task.sleep(for: .milliseconds(30))
-        #expect(ready.profile.name.isEmpty)
-        #expect(AppleNameMemory.name(account: accountID, defaults: defaults) == "Abraham Gonzalez")
-        _ = flow(on: ready)
-        await settle { ready.profile.name == "Abraham Gonzalez" }
-        #expect(ready.profile.name == "Abraham Gonzalez")
+    /// An empty name is an answer: in, and not asked again.
+    @Test func anEmptyNameIsAnAnswer() async {
+        service.script.existingHandle = "abe"
+        service.script.restoredProfile = MessagesProfile(needsName: true)
+        let flow = flow()
+        await flow.continueWithApple()
+        await settle { flow.stage == .name }
+        await flow.saveName()
+        await settle { flow.stage == .home }
+        #expect(service.calls.contains("setProfile"))
+        #expect(!service.profile.needsName)
+    }
+
+    /// Not Now on the name step (the intro's, or the sheet swiped away): declined, never asked
+    /// again; the next Passport is the home.
+    @Test func notNowOnTheNameStepAsksNoMore() async {
+        service.script.existingHandle = "abe"
+        service.script.restoredProfile = MessagesProfile(needsName: true)
+        let first = flow()
+        await first.continueWithApple()
+        await settle { first.stage == .name }
+        first.closing()
+        await settle { !service.profile.needsName }
+        #expect(service.calls.contains("declineProfileName"))
+        #expect(!service.calls.contains("setProfile"))
+        let next = flow()
+        #expect(next.stage == .home)
     }
 
     // MARK: Before the session is read

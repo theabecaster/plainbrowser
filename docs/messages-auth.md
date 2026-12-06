@@ -867,7 +867,8 @@ one system sheet. In one transaction, with the account counter (§6.6) and the a
 3. Delete all passkey credentials, sessions and ops sessions (with the `NOTIFY` of §7.3), unused
    invites (and their reservations), challenges and nonces stored with its sessions, and every
    signup ticket whose `sub` equals one of the account's Apple subjects. Set `invited_by` to null
-   where it names this account.
+   where it names this account. Delete the email address and the account's own profile blob
+   (`messages-api.md` §4A).
 4. Move the handle to held, unlinked: for good if the account is banned (moderation), else for
    30 days (§6.5).
 5. Run operations' `DeleteAccountData` (5.1 there): devices, queues, the rows the account sent
@@ -974,6 +975,7 @@ not by `created`: a sign-up can commit and lose its answer.
 | `identity_in_use`, `apple_already_linked`, `last_method` | 409 | Link or removal refused | One sentence each in the Passport |
 | `handle_invalid`, `handle_reserved`, `handle_taken` | 409 | `PUT /account/handle` refused | Red ring, "Handle unavailable" (UX plan) |
 | `handle_change_too_soon` | 409 | Within 7 days | "You can change your handle again on <date>." |
+| `revision_conflict` | 409 | `PUT /account/profile` on an older revision (`messages-api.md` §4A) | Read the profile again; the person's own save is written again on top |
 | `rate_limited` | 429 | §11 | Wait `retry_after_s`; the Passport shows "Try again later." |
 
 Other rules:
@@ -1019,12 +1021,14 @@ with `PLAIN_TRUST_CLOUDFLARE=1`, and only when that address is in Cloudflare's p
 | Link, remove a method | account | 5 | 1 day |
 | `POST /invites` | moderation's numbers | | |
 | `POST /account/delete` | account | 3 | 1 day |
+| `GET /account/profile` | account | 120 | 1 hour |
+| `PUT /account/profile` | account | 30 | 1 hour |
 | `POST /auth/apple/notifications` | address | 60 | 1 minute |
 
 - Limits are checked before any expensive work (signature checks, Apple calls).
 - A request over a limit answers `rate_limited` with `retry_after_s` = seconds to the window's
   end, and counts nothing else.
-- Sign-out and `GET` endpoints have no auth limit (the wire spec may set general ones).
+- Sign-out and the other `GET` endpoints have no auth limit (the wire spec may set general ones).
 
 ## 12. Share extension and the other processes
 

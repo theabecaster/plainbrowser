@@ -131,8 +131,14 @@ public final class MessagesService {
 
     /// Finishes Sign in with Apple. Throws `.inviteRequired` for a new account behind the invite
     /// gate: show the code field and call again with `inviteCode` (the same token and nonce).
-    public func signInWithApple(identityToken: String, authorizationCode: String, nonce: String, inviteCode: String? = nil) async throws {
-        try await backend.signInWithApple(identityToken: identityToken, authorizationCode: authorizationCode, nonce: nonce, inviteCode: inviteCode)
+    /// `name` is the one Apple shared (only on the first sign-in with that Apple Account): a new
+    /// account keeps it as its profile's name until the person changes it.
+    public func signInWithApple(
+        identityToken: String, authorizationCode: String, nonce: String, inviteCode: String? = nil, name: String? = nil
+    ) async throws {
+        try await backend.signInWithApple(
+            identityToken: identityToken, authorizationCode: authorizationCode, nonce: nonce, inviteCode: inviteCode, name: name
+        )
     }
 
     /// Plain Dev against the dev server only: an account without Apple, for tests and the

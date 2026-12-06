@@ -37,7 +37,8 @@ protocol MessagesBackend: Sendable {
     func authorizedData(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
 
     // Account.
-    func signInWithApple(identityToken: String, authorizationCode: String, nonce: String, inviteCode: String?) async throws
+    /// `name`: the one Apple shared, kept for a new account's profile.
+    func signInWithApple(identityToken: String, authorizationCode: String, nonce: String, inviteCode: String?, name: String?) async throws
     func signInForDevelopment(name: String) async throws
     func checkHandle(_ handle: String) async throws -> HandleAvailability
     func setHandle(_ handle: String) async throws
@@ -80,6 +81,7 @@ protocol MessagesBackend: Sendable {
     func appleNonce(purpose: AuthPurpose) async throws -> String
     func reauthenticateWithApple(identityToken: String, authorizationCode: String, nonce: String) async throws
     func setProfile(_ profile: MessagesProfile) async throws
+    func declineProfileName() async
 
     // Share profile.
     func check(handle: String, k: String?, scanned: Bool) async throws -> PersonCheck

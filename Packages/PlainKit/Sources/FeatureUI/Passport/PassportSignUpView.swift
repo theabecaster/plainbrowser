@@ -165,7 +165,7 @@ struct PassportSignUpView: View {
     /// "Messages" and what it is, as the intro's step says it; "Your Profile" once the account
     /// is in. The words change in place, as one heading.
     private var heading: some View {
-        let isProfile = flow.stage == .handle
+        let isProfile = flow.stage == .handle || flow.stage == .name
         return VStack(spacing: Spacing.s) {
             Text(isProfile ? "Your Profile" : "Messages")
                 .font(.system(.largeTitle, design: .serif).weight(.semibold))
@@ -221,6 +221,9 @@ struct PassportSignUpCard: View {
         case .handle:
             // The field below holds the caret; the card only shows what is written.
             return PassportCardFace(handle: flow.handleText)
+        case .name:
+            // A returning account: its card already carries its username.
+            return PassportCardFace(handle: flow.account?.handle ?? "")
         case .print:
             let handle = flow.account?.handle ?? flow.handleText
             var face = PassportCardFace(handle: handle, stamp: print.stamp, isWriting: !print.showsDetails)
@@ -237,6 +240,7 @@ struct PassportSignUpCard: View {
     private var label: String {
         switch flow.stage {
         case .handle where !flow.handleText.isEmpty: "Your card, @\(flow.handleText)"
+        case .name: "Your card, @\(flow.account?.handle ?? "")"
         case .print: "Your card, @\(flow.account?.handle ?? flow.handleText)"
         default: "Your card"
         }

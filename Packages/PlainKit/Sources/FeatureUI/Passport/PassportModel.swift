@@ -29,6 +29,12 @@ public nonisolated struct AppleCredential: Sendable, Equatable {
         self.givenName = givenName
         self.familyName = familyName
     }
+    /// The name Apple shared, as one line; nil when it shared none.
+    public var fullName: String? {
+        let name = [givenName, familyName].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return name.isEmpty ? nil : name
+    }
 }
 
 /// A scanned or linked code after its check (docs/research/messages-share-profile.md §3): who it
@@ -187,7 +193,11 @@ public protocol PassportService: AnyObject, Observable {
     func checkHandle(_ handle: String) async throws -> HandleAvailability
     func setHandle(_ handle: String) async throws
 
+    /// The account's name and photo (protocol §9A): from the sign-in on, kept by the engine and
+    /// saved to the account once its keys exist.
     func setProfile(_ profile: MessagesProfile) async throws
+    /// Not Now on the name step (`profile.needsName`).
+    func declineProfileName() async
 
     func check(_ code: PassportCode, scanned: Bool) async throws -> PassportCheck
     /// Pins, opens (or creates) the DM and returns its conversation id.
@@ -235,6 +245,9 @@ public final class PassportFixtureService: PassportService {
         public var accountDelay: Duration = .zero
         /// The id of the account the next sign-in finds.
         public var accountID = "00000000-0000-7000-8000-000000000001"
+        /// The profile an existing account's sign-in restores; `needsName` when it has none
+        /// this device can read.
+        public var restoredProfile = MessagesProfile()
         public init() {}
     }
 
@@ -307,7 +320,8 @@ public final class PassportFixtureService: PassportService {
         if handle == nil {
             publish([.needsHandle(account)])
         } else {
-            // A returning account makes its keys, then is ready.
+            // A returning account makes its keys and restores its profile, then is ready.
+            profile = script.restoredProfile
             publish([.settingUp(account), .ready(account)])
             codeFingerprint = Self.fingerprint
         }
@@ -336,6 +350,8 @@ public final class PassportFixtureService: PassportService {
     public func signInWithApple(_ credential: AppleCredential) async throws {
         try await step("signInWithApple")
         try signIn(.apple)
+        // As the engine: a new account keeps Apple's name as its profile's.
+        if script.existingHandle == nil, profile.name.isEmpty, let name = credential.fullName { profile.name = name }
     }
 
     public func reauthenticateWithApple(_ credential: AppleCredential) async throws {
@@ -386,9 +402,14 @@ public final class PassportFixtureService: PassportService {
 
     public func setProfile(_ profile: MessagesProfile) async throws {
         try await step("setProfile")
-        // As the engine: the profile needs the account's store, made with its keys.
-        guard account.isReady else { throw MessagesError.notSignedIn }
-        self.profile = profile
+        // As the engine: any signed-in account; it is saved to the account once its keys exist.
+        guard account.account != nil else { throw MessagesError.notSignedIn }
+        self.profile = MessagesProfile(name: profile.name, photoJPEG: profile.photoJPEG)
+    }
+
+    public func declineProfileName() async {
+        calls.append("declineProfileName")
+        profile.needsName = false
     }
 
     public func check(_ code: PassportCode, scanned: Bool) async throws -> PassportCheck {

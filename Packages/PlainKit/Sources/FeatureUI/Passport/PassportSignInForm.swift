@@ -64,6 +64,8 @@ struct PassportSignInForm: View {
             switch flow.stage {
             case .handle:
                 profile.transition(arrival)
+            case .name:
+                nameOnly.transition(arrival)
             case .print:
                 if place.isIntro {
                     // The intro's print is here, where the fields were; the sheet's is its card.
@@ -386,6 +388,34 @@ struct PassportSignInForm: View {
         }
     }
 
+    /// A returning account whose name did not come back (protocol §9A): the name alone, once.
+    private var nameOnly: some View {
+        VStack(spacing: Spacing.m) {
+            TextField("Name (optional)", text: Binding(get: { flow.nameText }, set: { flow.setNameText($0) }))
+                .textContentType(.name)
+                .textInputAutocapitalization(.words)
+                .submitLabel(.continue)
+                .font(.body)
+                .focused($focus, equals: .name)
+                .onSubmit { Task { await flow.saveName() } }
+                .accessibilityLabel("Name, optional")
+                .accessibilityIdentifier("passportNameField")
+                .passportField(ring: .rest)
+                .id(PassportFormAnchor.handle)
+            PassportLine(text: flow.failure?.line ?? "People you message see your name.", isProblem: flow.failure != nil)
+                .accessibilityIdentifier("passportNameLine")
+            Button { Task { await flow.saveName() } } label: {
+                PassportButtonLabel(title: "Continue", isBusy: flow.busy == .name)
+            }
+            .passportMainButton()
+            .disabled(!flow.canSaveName)
+            .accessibilityLabel(flow.busy == .name ? "Saving" : "Continue")
+            .accessibilityIdentifier("passportNameContinue")
+            .padding(.bottom, Spacing.s)
+            .id(PassportFormAnchor.profileEnd)
+        }
+    }
+
     private var handleRing: PassportFieldRing {
         if flow.handleStatus.isUnavailable { return .problem }
         return flow.handleStatus == .available ? .good : .rest
@@ -399,7 +429,7 @@ struct PassportSignInForm: View {
         let field: PassportFormField? = switch phase {
         case .email: .email
         case .code: .code
-        case .profile: flow.nameText.isEmpty ? .name : .handle
+        case .profile: flow.nameText.isEmpty || flow.stage == .name ? .name : .handle
         case .start, .other: nil
         }
         if phase == .code {
@@ -422,8 +452,9 @@ struct PassportSignInForm: View {
         let anchor: PassportFormAnchor = switch field {
         case .email: .email
         case .code: .code
-        // The name with the username under it; the username with its line and Continue.
-        case .name: .handle
+        // The name with the username under it (or, alone, its Continue); the username with its
+        // line and Continue.
+        case .name: flow.stage == .name ? .profileEnd : .handle
         case .handle: .profileEnd
         }
         Task { @MainActor in

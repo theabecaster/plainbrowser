@@ -28,6 +28,24 @@ final class PassportCaptureTests: XCTestCase {
         }
     }
 
+    /// A returning account whose profile did not come back (protocol §9A): the name step, on the
+    /// sheet and on the intro's Messages step.
+    func testCapture5NameStep() throws {
+        let sheet = XCUIApplication.introSeen()
+        sheet.launchArguments += ["-PlainPassport", "name"]
+        sheet.launch()
+        pause(4)
+        shot("passport-name")
+        sheet.terminate()
+        let intro = XCUIApplication.isolated()
+        intro.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages", "-PlainIntroPassport", "name"]
+        intro.launch()
+        _ = intro.buttons["introNotNow"].waitForExistence(timeout: 20)
+        pause(3.5)
+        shot("intro-messages-name")
+        intro.terminate()
+    }
+
     /// The camera scene asks for the camera: answered at once, or the system's alert sits over
     /// every later capture.
     private func answerCameraPrompt() {

@@ -85,6 +85,11 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>PlainDevAuthSecret</key>
 	<string>$(PLAIN_DEV_AUTH_SECRET_DEBUG)</string>
+	<!-- Export compliance (docs/app-store-readiness.md, "Encryption"): Messages' end-to-end
+	     encryption and iCloud sync's use only the encryption in Apple's operating system
+	     (CryptoKit, Security, URLSession). Apple's table for that case: "No documentation required
+	     in App Store Connect". A crypto library of Plain's own, or a standard algorithm implemented
+	     here, would make this YES and need the French declaration. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>

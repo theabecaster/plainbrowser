@@ -580,7 +580,7 @@ extension MessagesEngine {
         // A DM holds only its create commits; the row is the one that counts.
         if commit.commit.kind == .dm { chainToBuild = fetched.filter { $0.commit.commitHash == commit.commitHash } }
         guard let chain = MembershipChain(
-            bootstrap: chainToBuild, row: commit, rowSeq: row.seq, actorKey: { [trust] a, d in trust[a]?.historicalDeviceKey(d) }
+            bootstrap: chainToBuild, row: commit, rowSeq: row.seq, actorKey: { [trust] a, d in trust[a]?.bootstrapDeviceKey(d) }
         ) else {
             // Everything it needed answered: the chain itself does not verify.
             Self.log.error("conversation chain did not verify; row dropped")
@@ -910,6 +910,9 @@ extension MessagesEngine {
                     SELECT DISTINCT h.conversation_server_id FROM held_commit h WHERE h.received_at < ? AND NOT EXISTS (
                       SELECT 1 FROM held_commit w JOIN contact p ON p.account_id = w.actor_account
                       WHERE w.conversation_server_id = h.conversation_server_id AND p.key_state = 2)
+                    AND NOT EXISTS (
+                      SELECT 1 FROM conversation c JOIN member m ON m.conversation_id = c.id JOIN contact p ON p.id = m.contact_id
+                      WHERE c.server_id = h.conversation_server_id AND m.left_version IS NULL AND p.key_state = 2)
                     """,
                 arguments: [Int64(oldest)]
             )

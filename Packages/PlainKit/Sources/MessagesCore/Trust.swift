@@ -137,6 +137,10 @@ public struct ContactTrust: Equatable, Sendable {
         public var positions: [UInt64: ListSource] = [:]
         /// The version of the list that made this a candidate: the old chain's devices leave there.
         public var baseVersion: UInt64 = 0
+        /// The friend was verified when this change came (the pin's state, which `changed`
+        /// replaces): it waits for the person, also across a relaunch ("hold only verified
+        /// friends").
+        public var wasVerified = false
         public var head: SignedDeviceList { chain[chain.count - 1] }
     }
 
@@ -265,7 +269,8 @@ public struct ContactTrust: Equatable, Sendable {
             for next in extension_ { positions[next.list.version] = source }
             candidate = Candidate(
                 chain: base + extension_, source: candidate?.source ?? source, prompt: replaced ? .identityChanged : prompt,
-                positions: positions, baseVersion: candidate?.baseVersion ?? extension_[0].list.version
+                positions: positions, baseVersion: candidate?.baseVersion ?? extension_[0].list.version,
+                wasVerified: candidate?.wasVerified ?? (state == .verified)
             )
             state = .changed
             return .changed(candidate!.prompt)
@@ -328,7 +333,10 @@ public struct ContactTrust: Equatable, Sendable {
             return .refused(.removedDeviceReturned)
         }
         let prompt: ChangePrompt = serverHead.list.accountKey == pinnedKey ? .devicesChanged : .identityChanged
-        candidate = Candidate(chain: full, source: source, prompt: prompt, positions: [serverHead.list.version: source], baseVersion: serverHead.list.version)
+        candidate = Candidate(
+            chain: full, source: source, prompt: prompt, positions: [serverHead.list.version: source], baseVersion: serverHead.list.version,
+            wasVerified: (candidate?.wasVerified ?? false) || state == .verified
+        )
         state = .changed
         return .changed(prompt)
     }
@@ -399,15 +407,33 @@ public struct ContactTrust: Equatable, Sendable {
         else { return nil }
         if i > 0 { _ = t.addHistory(Array(full[..<i])) }
         guard case .changed = t.offer(Array(full[(i + 1)...]), source: source) else { return nil }
+        t.candidate?.wasVerified = true
         return t
     }
+
+    /// A chain the server showed (`GET .../devices/history`) that may be read at all: this
+    /// account's lists from version 1, each linked to the one before and signed by its own key
+    /// (§5 "Forks"). Anything else is no chain.
+    public static func verifiesFromFirst(_ full: [SignedDeviceList], account: ID16) -> Bool {
+        full.allSatisfy { $0.list.accountID == account } && ListSuccession.validateFromFirst(full)
+    }
+
+    /// Held for review (`holdForReview`): the pin itself is the question. Its devices are not
+    /// trusted for anything new, a conversation's bootstrap included.
+    public var isHeldForReview: Bool { candidate.map { $0.head.listHash == head.listHash } ?? false }
+
+    /// The key of a device for a conversation's bootstrap: any list of the accepted chain, but
+    /// nothing from a pin held for review (its key is the one waiting for the person).
+    public func bootstrapDeviceKey(_ device: ID16) -> Bytes32? { isHeldForReview ? nil : historicalDeviceKey(device) }
 
     /// The account verified a key that none of this contact's lists holds: the whole accepted
     /// chain waits as the candidate, for the user to accept or check (review N13). Nothing from
     /// the account is trusted meanwhile.
     public mutating func holdForReview(source: ListSource) {
         guard candidate == nil else { return }
-        candidate = Candidate(chain: chain, source: source, prompt: .identityChanged, positions: [:], baseVersion: head.list.version)
+        candidate = Candidate(
+            chain: chain, source: source, prompt: .identityChanged, positions: [:], baseVersion: head.list.version, wasVerified: true
+        )
         state = .changed
     }
 
@@ -535,6 +561,8 @@ extension ContactTrust {
         var prompt: String
         var positions: [String: PlaceRecord]
         var baseVersion: UInt64
+        /// Absent in records written before 2026-12-06: not known to have been verified.
+        var verified: Bool?
     }
 
     private struct Record: Codable {
@@ -582,7 +610,7 @@ extension ContactTrust {
                 CandidateRecord(
                     chain: c.chain.map(list), source: place(c.source), prompt: c.prompt == .identityChanged ? "identity" : "devices",
                     positions: Dictionary(uniqueKeysWithValues: c.positions.map { (String($0.key), place($0.value)) }),
-                    baseVersion: c.baseVersion
+                    baseVersion: c.baseVersion, verified: c.wasVerified ? true : nil
                 )
             },
             deleted: deleted
@@ -646,7 +674,7 @@ extension ContactTrust {
             }
             candidate = Candidate(
                 chain: candidateChain, source: try place(c.source), prompt: c.prompt == "identity" ? .identityChanged : .devicesChanged,
-                positions: positions, baseVersion: c.baseVersion
+                positions: positions, baseVersion: c.baseVersion, wasVerified: c.verified ?? false
             )
         }
         // A candidate is what `changed` waits on; a `changed` pin without one is held as changed.

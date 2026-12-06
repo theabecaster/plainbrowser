@@ -140,6 +140,10 @@ actor FakeServer: MessagesTransport {
     /// Every list each account published, by name, for `GET .../devices/history` (api §4).
     private var listLog: [String: [[String: Any]]] = [:]
 
+    /// A hostile server: the account's list history comes back in reverse order.
+    func reverseListHistory(_ name: String) { reversedHistory.insert(name) }
+    private var reversedHistory: Set<String> = []
+
     private func logList(_ name: String, _ list: [String: Any]?) {
         guard let list else { return }
         listLog[name, default: []].append(list)
@@ -509,7 +513,7 @@ actor FakeServer: MessagesTransport {
             let after = UInt64(query.first { $0.name == "after" }?.value ?? "0") ?? 0
             let limit = Int(query.first { $0.name == "limit" }?.value ?? "100") ?? 100
             let lists = (listLog[name] ?? []).filter { Self.listVersion($0) > after }.prefix(limit)
-            return (200, ["lists": Array(lists)])
+            return (200, ["lists": reversedHistory.contains(name) ? Array(lists.reversed()) : Array(lists)])
         case ("GET", "handles") where parts.count == 3:
             guard let a = accounts.values.first(where: { $0.handle == parts[2] }) else { return error(404, "not_found") }
             return (200, ["account_id": a.id.uuidString, "handle": parts[2]])

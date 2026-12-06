@@ -80,7 +80,15 @@ extension MessagesEngine {
             } else if wasChanged, !isChanged {
                 // Commits that waited on this change wait no longer than any other from now on
                 // (review N12): their age counts from the Accept, not from their arrival.
-                try db.execute(sql: "UPDATE held_commit SET received_at = ? WHERE actor_account = ?", arguments: [Int64(now), account.uuidString])
+                // Every held change of a conversation that waited on it, whoever made it (one
+                // waits behind another), counts from now.
+                try db.execute(
+                    sql: """
+                        UPDATE held_commit SET received_at = ? WHERE actor_account = ? OR conversation_server_id IN (
+                          SELECT c.server_id FROM conversation c JOIN member m ON m.conversation_id = c.id WHERE m.contact_id = ?)
+                        """,
+                    arguments: [Int64(now), account.uuidString, contact]
+                )
                 return try Self.settleKeyChange(contact: contact, quiet: notice?.quiet ?? false, nowMs: now, in: db)
             } else if let notice {
                 return try Self.noteSettledKeyChange(contact: contact, notice: notice, nowMs: now, in: db)
@@ -299,12 +307,23 @@ extension MessagesEngine {
     func offerList(_ list: SignedDeviceList, of account: ID16, source: ListSource) async -> ListOutcome {
         guard var t = await pin(of: account) else {
             guard let first = try? ContactTrust(firstContact: list) else { return .refused(.badSignature) }
-            await saveTrust(first)
             // A new phone or a reinstall: the account may have verified or accepted another key
-            // for them (review N13).
-            if account != own?.account, let entry = await accountTrust(account), entry.key != Base64URL.encode(first.pinnedKey.raw) {
+            // for them (review N13). Where someone verified another key, the pin is decided
+            // before it is saved: this key is never usable, not even for a moment.
+            let entry = account == own?.account ? nil : await accountTrust(account)
+            if let entry, entry.verified, entry.key != Base64URL.encode(first.pinnedKey.raw), let key = Base64URL.decode(entry.key).flatMap(Bytes32.init) {
+                if trust[account] == nil {
+                    let held = await heldForVerified(account, pin: first, key: key)
+                    trustReconciled.insert(Self.reconcilePair(account, key: entry.key, pinned: first.pinnedKey, verified: true))
+                    await saveTrust(held)
+                    await publishAll()
+                }
+                return .changed(trust[account]?.candidate?.prompt ?? .identityChanged)
+            }
+            guard trust[account] == nil else { return .unchanged }
+            await saveTrust(first)
+            if let entry, entry.key != Base64URL.encode(first.pinnedKey.raw) {
                 await reconcileTrust(account, key: entry.key, verified: entry.verified, auto: entry.auto)
-                if let held = trust[account], held.state == .changed { return .changed(held.candidate?.prompt ?? .identityChanged) }
             }
             return .accepted(added: first.head.list.devices.map(\.deviceID), removed: [])
         }
@@ -429,7 +448,7 @@ extension MessagesEngine {
         if let entry, !devicesOnly, entry.key == Base64URL.encode(candidate.head.list.accountKey.raw) {
             return (entry.verified, KeyNotice(quiet: entry.auto, devicesOnly: false))
         }
-        if before.state == .verified || entry?.verified == true { return nil }
+        if before.state == .verified || before.candidate?.wasVerified == true || entry?.verified == true { return nil }
         return (false, KeyNotice(quiet: true, devicesOnly: devicesOnly))
     }
 
@@ -478,9 +497,9 @@ extension MessagesEngine {
             }
             return
         }
-        // The pin holds a key the record does not name. Each pair is looked at once, so a record
-        // read again does not fetch again.
-        let pair = "\(account.uuidString) \(key) \(pinned)"
+        // The pin holds a key the record does not name. Each comparison is made once, so a
+        // record read again does not fetch again; a change in the verified mark is a new one.
+        let pair = Self.reconcilePair(account, key: key, pinned: t.pinnedKey, verified: verified)
         guard !trustReconciled.contains(pair), let keyBytes = Base64URL.decode(key).flatMap(Bytes32.init) else { return }
         trustReconciled.insert(pair)
         let source = ListSource.outOfBand(nowMs: nowMs)
@@ -492,38 +511,76 @@ extension MessagesEngine {
             await holdVerified(ContactTrust.held(at: keyBytes, chain: local, source: source), else: t, source: source)
             return
         }
-        // Not in this device's lists (a new phone, a reinstall): the server's chain shows where
-        // the account's key stands against the one pinned here.
-        guard let full = await listHistory(account, after: 0), let here = full.firstIndex(where: { $0.listHash == t.head.listHash }) else {
-            // No chain to compare with (refused, unreachable, or one without this pin): a
-            // verified friend's key is never taken on the server's silence. It waits for the
-            // person; anyone else's is looked at again with the next record.
-            if verified { await holdVerified(nil, else: t, source: source) } else { trustReconciled.remove(pair) }
+        // Not in this device's lists (a new phone, a reinstall): the server's chain, checked
+        // link by link from version 1, shows where the account's key stands against this pin.
+        let full = await verifiedServerChain(account)
+        let here = full?.firstIndex { $0.listHash == t.head.listHash }
+        let later = full.flatMap { f in here.map { f[($0 + 1)...].contains { $0.list.accountKey == keyBytes } } } ?? false
+        if verified {
+            if later {
+                // The account verified a key this device has not seen yet: the list brings it,
+                // and the record's choice takes it (`keyPolicy`). If it does not come, nothing
+                // from them is trusted meanwhile.
+                _ = try? await refreshDevices(account)
+                if let now = trust[account], now.pinnedKey != keyBytes, now.state != .changed {
+                    await holdVerified(nil, else: now, source: source)
+                }
+            } else {
+                // An earlier key someone verified (a new phone, review N13), a key none of their
+                // lists holds, or no chain to read: the pin waits for the person, never taken on
+                // the server's word.
+                await saveTrust(await heldForVerified(account, pin: t, key: keyBytes, chain: full))
+                await publishAll()
+            }
+            return
+        }
+        guard let full, let here else {
+            trustReconciled.remove(pair)
             return
         }
         if full[..<here].contains(where: { $0.list.accountKey == keyBytes }) {
-            if verified {
-                await holdVerified(ContactTrust.held(at: keyBytes, chain: Array(full[...here]), source: source), else: t, source: source)
-            } else {
-                // Changed since the account last took their key, and nobody verified it: it goes
-                // on, and the conversations say so quietly. On a new phone the conversation may
-                // not be here yet: this waits for it (the record is applied again when one comes).
-                guard await sharesActiveConversation(account) else {
-                    trustReconciled.remove(pair)
-                    return
-                }
-                await saveTrust(t, notice: KeyNotice(quiet: true, devicesOnly: false))
-                await noteTrustChoice(account, automatic: true)
+            // Changed since the account last took their key, and nobody verified it: it goes
+            // on, and the conversations say so quietly. On a new phone the conversation may not
+            // be here yet: this waits for it (the record is applied again when one comes).
+            guard await sharesActiveConversation(account) else {
+                trustReconciled.remove(pair)
+                return
             }
-        } else if full[here...].contains(where: { $0.list.accountKey == keyBytes }) {
-            // The account took a key this device has not seen yet: the list brings it, and the
-            // record's choice decides (`keyPolicy`).
+            await saveTrust(t, notice: KeyNotice(quiet: true, devicesOnly: false))
+            await noteTrustChoice(account, automatic: true)
+        } else if later {
+            // The account took a key this device has not seen yet: the list brings it.
             _ = try? await refreshDevices(account)
-        } else if verified {
-            // The person verified a key that none of their lists holds: nothing from them is
-            // trusted until the person accepts or checks again.
-            await holdVerified(nil, else: t, source: source)
         }
+    }
+
+    nonisolated static func reconcilePair(_ account: ID16, key: String, pinned: Bytes32, verified: Bool) -> String {
+        "\(account.uuidString) \(key) \(Base64URL.encode(pinned.raw)) \(verified)"
+    }
+
+    /// The server's chain of an account from version 1, only when it verifies link by link.
+    private func verifiedServerChain(_ account: ID16) async -> [SignedDeviceList]? {
+        guard let full = await listHistory(account, after: 0), ContactTrust.verifiesFromFirst(full, account: account) else { return nil }
+        return full
+    }
+
+    /// `pin` as it must stand when someone on the account verified `key` and the pin holds
+    /// another: back at the last list `key` signed with the rest waiting (when the verified
+    /// chain shows `key` before this pin), else the pin itself held for review.
+    private func heldForVerified(_ account: ID16, pin: ContactTrust, key: Bytes32, chain: [SignedDeviceList]?? = nil) async -> ContactTrust {
+        let source = ListSource.outOfBand(nowMs: nowMs)
+        let full: [SignedDeviceList]? = if let chain { chain } else { await verifiedServerChain(account) }
+        var out: ContactTrust
+        if let full, let here = full.firstIndex(where: { $0.listHash == pin.head.listHash }),
+           full[..<here].contains(where: { $0.list.accountKey == key }),
+           let held = ContactTrust.held(at: key, chain: Array(full[...here]), source: source) {
+            out = held
+        } else {
+            out = pin
+            out.holdForReview(source: source)
+        }
+        if pin.deleted { out.markDeleted() }
+        return out
     }
 
     /// A verified friend's later key waits: from the last list of the verified key when `held`

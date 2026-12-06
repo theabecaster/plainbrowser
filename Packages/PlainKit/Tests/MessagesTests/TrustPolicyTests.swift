@@ -203,6 +203,63 @@ import Testing
         await c.ben.probe.stop()
     }
 
+    /// A server that shows the lists out of order (or not linked) gives no chain to read: the new
+    /// phone still holds (Codex round 1).
+    @Test func aNewPhoneHoldsWhenTheServerShowsABrokenChain() async throws {
+        let c = try await chat()
+        let anaAccount = try await account(c.ana)
+        try await verify(c.ben, c.ana, handle: "ana")
+        try await eventually("the mark reached the server") { await c.server.settings["ben"] != nil }
+        await c.ben.engine.setActive(false)
+        let ana2 = try await newKey(c.ana, server: c.server, ben: c.ben)
+        await c.server.reverseListHistory("ana")
+
+        let ben2 = try await phone(of: c.ben, name: "ben", server: c.server)
+        _ = await ana2.send("new phone", in: c.conversation)
+        try await eventually("held on the new phone", seconds: 20) { await ben2.engine.pin(of: anaAccount)?.state == .changed }
+        try await eventually("the message waits") { await count(ben2, "SELECT count(*) FROM held_envelope") == 1 }
+        await stop(ben2, ana2)
+        await c.ben.probe.stop()
+    }
+
+    /// A held change of a friend verified on this phone stays held across a relaunch, even when
+    /// the account's record says nothing (lost, or not written yet): the pin remembers why it
+    /// waits (Codex round 1).
+    @Test func aHeldChangeStaysHeldWithoutTheRecord() async throws {
+        let server = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let benSecrets = InMemorySecretStore()
+        let ana = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+        let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: benSecrets, directory: directory)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        let anaAccount = try await account(ana)
+        let conversation = try await ben.engine.openConversation(withAccount: anaAccount.uuidString)
+        _ = await ben.send("hello", in: conversation)
+        try await eventually("Ana has it") { await ana.texts(in: conversation) == ["hello"] }
+        try await verify(ben, ana, handle: "ana")
+        let ana2 = try await newKey(ana, server: server, ben: ben)
+        _ = await ana2.send("new phone", in: conversation)
+        try await eventually("held") { await count(ben, "SELECT count(*) FROM held_envelope") == 1 }
+
+        // The record is gone from this phone and the server will not give it.
+        await ben.engine.setActive(false)
+        await ben.probe.stop()
+        _ = try await ben.engine.store?.write { db in try db.execute(sql: "DELETE FROM engine_value WHERE key LIKE 'settings.%'") }
+        await server.refuse("/v1/account/settings", times: 1000, status: 503, code: "unavailable")
+        let again = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: benSecrets, directory: directory)
+        try await eventually("Ben is back") { await again.probe.account.isReady }
+        await again.engine.setActive(true)
+        await again.engine.applyKeyPolicyToHeld()
+        #expect(await again.engine.pin(of: anaAccount)?.state == .changed)
+        #expect(await again.engine.accountTrust(anaAccount) == nil)
+        #expect(!(await again.texts(in: conversation).contains("new phone")))
+        await stop(again, ana2)
+    }
+
     /// The account took Ana's earlier key without verifying it; her key changed since. Ben's new
     /// phone goes on with the new key, says so quietly, and the account records it.
     @Test func aNewPhoneGoesOnForAnUnverifiedFriend() async throws {
@@ -242,6 +299,9 @@ import Testing
         MessagesEngine.apply(verifiedFirst, to: &record)
         MessagesEngine.apply(.trustAuto(anaAccount.uuidString, key: "later"), to: &record)
         #expect(((record["trust"] as? [String: Any])?[anaAccount.uuidString] as? [String: Any])?["key"] as? String == firstKey)
+        // The same key seen unverified first changes nothing; the mark that follows still holds.
+        await c.ben.engine.reconcileTrust(anaAccount, key: firstKey, verified: false, auto: false)
+        #expect(await c.ben.engine.pin(of: anaAccount)?.state == .tofu)
         await c.ben.engine.reconcileTrust(anaAccount, key: firstKey, verified: true, auto: false)
         #expect(await c.ben.engine.pin(of: anaAccount)?.state == .changed)
         try await eventually("the card waits") { await rows(c.ben, c.conversation).last?.keyChange?.isPending == true }

@@ -247,6 +247,27 @@ Lane rules that would help most and need no code: pin a job to a host only when 
 host (Device Hub: test Mac B), else `auto:`; never boot a simulator outside a slot; shut down what you
 boot.
 
+## 4. 2026-12-06: warm lanes, one queue, a cheaper perf A/B
+
+Measured on the test Macs on 2026-12-06 (audit: build/ empty at every job start, perf A/Bs of
+85 to 110 min holding a whole host, simulator daemons at 40 to 75% CPU each).
+
+- **Why lanes built clean every time:** not the queue (rsync `--delete` never touches excluded
+  `build/`). Jobs ended with `rm -rf build/...`, used a new lane name per job, or removed the lane
+  after each job. Fix: one lane name per worktree, keep `build/`, remove the lane once at the end
+  (`docs/development.md`, "Test Macs"); the queue removes lanes idle for 2 days, so nobody needs
+  to clean after each job. Measured: RESULT_WARM.
+- **One queue:** `scripts/lib/plain-remote.zsh` (installed as `~/.claude/scripts/plain-remote.zsh`
+  by `scripts/install-plain-remote.sh`) is the only slot implementation; `lib/remote.zsh` and
+  `perf-ab.sh` call it. It no longer syncs `.claude` (265 MB of other worktrees), logs every job
+  to `~/plain-lanes/.queue.log`, and has a both-slots mode that takes the two slots together or
+  not at all.
+- **Perf A/B:** builds in one slot, then measures holding both (never one idle while waiting for
+  the other); the base build is cached per commit per host; it measures only the metrics the diff
+  can move and nothing for a diff without app code. Of the last 60 merges into `dev`, 5 changed
+  no app code. Measured: RESULT_AB.
+- **Simulator template v2:** RESULT_SIM
+
 ## Rejected
 
 - **Shared compilation cache** (`COMPILATION_CACHE_ENABLE_CACHING`, a per-host CAS; this Mac): a

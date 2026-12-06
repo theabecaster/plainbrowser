@@ -33,9 +33,13 @@ final class KeyboardLayoutTests: XCTestCase {
             let address = app.descendants(matching: .any)["passportSentTo"].firstMatch
             let below = { address.exists ? address.frame.minY : app.textFields["passportEmailField"].firstMatch.frame.minY }
             let header = { done.frame.maxY + 6 }
+            // On a tall phone the whole form fits over the keyboard: the button stays in view (it
+            // went under the header on the iPhone 17, final batch 2026-12-06). On a short one the
+            // open field may go to the top, the button wholly behind the header.
+            let tall = app.windows.firstMatch.frame.height >= 800
             let settled = settle {
                 let bottom = below() - Spacing.apple
-                return bottom - 52 >= header() - 6 || bottom <= header()
+                return bottom - 52 >= header() - 6 || (!tall && bottom <= header())
             }
             XCTAssertTrue(settled, "\(scene): Continue with Apple cut by the header: field at \(below()), Done \(done.frame), button \(apple.frame)")
             XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1, "\(scene): the field over the keys: \(field.frame), keys \(keyboard.frame)")

@@ -823,7 +823,7 @@ extension MessagesEngine {
         // A commit that waited past the limit will not be applied: its conversation can't be
         // verified (and says so) rather than waiting without end.
         let oldest = nowMs - min(nowMs, UInt64(FixedChoices.messagesHeldCommitMaxAge * 1000))
-        let stale = (try? await store.write { db in
+        let stale = (try? await store.write { db -> [String] in
             let stale = try String.fetchAll(db, sql: "SELECT DISTINCT conversation_server_id FROM held_commit WHERE received_at < ?", arguments: [Int64(oldest)])
             for conversation in stale {
                 try Self.dropHeld(conversation, in: db)

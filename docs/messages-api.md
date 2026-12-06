@@ -221,7 +221,7 @@ account's devices accepted, kept once per record id, numbered per account by `po
 | Method and path | Body | Answer |
 |---|---|---|
 | `POST /v1/history/records` | `{"records": [{"id": "<16 bytes, base64url>", "blob": "<base64url>"}]}`, 1 to 100 | 200 `{"head", "floor", "stored"}`. An id already stored or forgotten is skipped; new ones take the next `pos`. 400 `malformed` for an id not 16 bytes or a blob under 45 or over 32,829 bytes or not version 1. 507 `history_full` when the server's total would pass its cap |
-| `GET /v1/history/records?after=pos&limit=n` | — | 200 `{"records": [{"pos", "id", "blob"}], "head", "floor"}`: records above `after`, ascending, `limit` 1 to 500 (default 200), from one snapshot |
+| `GET /v1/history/records?after=pos&limit=n` | — | 200 `{"records": [{"pos", "id", "blob"}], "head", "floor"}`: records above `after`, ascending, `limit` 1 to 500 (default 200), from one snapshot. 429 `quota` past the day's read budget (below), with `retry_after_s` to the end of the UTC day |
 | `POST /v1/history/forget` | `{"ids": [...]}`, 1 to 200 | 204. The records go and their ids are never stored again. 507 `history_full` past 200,000 forgotten ids per account |
 
 - **Caller:** a bound session (`NeedBound`); 403 `device_required` otherwise. Each account sees
@@ -233,6 +233,14 @@ account's devices accepted, kept once per record id, numbered per account by `po
   `floor` becomes the highest `pos` cut. 8 GiB for the whole server, checked under one global
   advisory lock: above it uploads answer 507 and are logged; sending messages is not affected.
 - **Limits:** body 4 MiB; uploads and forgets 1,200 an hour, reads 600 an hour per account.
+- **Read budgets (review N17, 2026-12-06):** history bytes sent per UTC day, about what the pages
+  cost on the wire: 256 MiB per account (`PLAIN_HISTORY_READ_ACCOUNT_BYTES`, four full restores of
+  the 64 MiB cap) and 4 GiB for the whole service (`PLAIN_HISTORY_READ_TOTAL_BYTES`, egress inside
+  the cost cap). A read charges its page's largest size before it runs and gets the unused part
+  back after, so concurrent reads pass a budget by at most one page. Past either, reads answer 429 `quota` until the UTC day ends; uploads, forgets and
+  everything else go on. The app keeps its cursor and reads on at a later catch-up or `history`
+  event, signed in, with no error shown: history arrives late, never lost. `/readyz` shows
+  `history_reads` from 80 % of the service's budget (operations 9.2).
 - **Deletion:** the records, the forgotten ids and the head go with the account (operations 5.1).
 
 ## 5. Conversations, commits and bundles
@@ -412,7 +420,8 @@ Rules:
 1. **[app]** A row is processed when it is committed to `messages.sqlite` as a message, a pending
    or held record, a failure record (protocol §11), a state change, or an ignored `void` or unknown
    kind. Acknowledge through `q` only when every row ≤ `q` is processed. Extensions never
-   acknowledge.
+   acknowledge. An acknowledgement whose answer was lost goes again with the next batch and on
+   the next connect, so the last batch's is not left out (review round 2, 2026-12-06).
 2. **[app]** Photos and card images up to 2 MB are fetched before their row is acknowledged (plan
    §8). A fetch that fails for good (410 `gone`, 403, a wrong hash) records the attachment as
    unavailable and does not hold the queue. A transient failure (network, 5xx) commits the
@@ -493,7 +502,7 @@ Client rules **[app]**:
 | `GET /v1/unread` | — | `{"badge", "conversations": [{"id", "unread", "pings", "read_seq", "last_seq"}], "reads": [{"id", "seq"}]}`; `last_seq` is the highest `seq` the count covered (storage S6.11); `reads` is the account's read position (`account_read`) in each conversation it is a member of, unread or not, so a device that was away learns what was read elsewhere (added 2026-12-05) |
 | `PUT /v1/conversations/{id}/mute` | `{"until": ms}` or `{"until": null}` (always) | 204 |
 | `DELETE /v1/conversations/{id}/mute` | — | 204 |
-| `POST /v1/conversations/{id}/visible` | — | 204. A 15 s signal; the app repeats it every 10 s while the conversation is on screen |
+| `POST /v1/conversations/{id}/visible` | — | 204. A 15 s signal; the app repeats it every 10 s while the conversation is on screen, and starts it again when Plain returns from the background with the conversation still there (1 s retries until the stream is up) |
 
 - **Read positions.** Per (device, conversation) the server keeps the maximum `seq` read, and per
   (account, conversation) a separate monotonic `account_read` = the maximum ever reported by any

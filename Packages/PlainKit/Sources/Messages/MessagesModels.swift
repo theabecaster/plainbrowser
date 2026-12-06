@@ -149,6 +149,9 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public var previewDelivery: MessageItem.Delivery?
     public var lastActivity: Date
     public var unreadCount: Int
+    /// Of `unreadCount`, the messages that mention this account or reply to it. Read only for a
+    /// muted group, where they still raise the badge (notifications §5); 0 elsewhere.
+    public var unreadMentions = 0
     /// Text typed and not sent, kept on this device.
     public var draft: String?
     /// Nil: not muted. `.distantFuture`: always.

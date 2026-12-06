@@ -57,11 +57,25 @@ private enum PassportFormAnchor: Hashable {
     /// Each field's top in the form: where the whole form doesn't fit, the part from the open
     /// field to the form's end may (the intro's code, with Not Now under it).
     var tops: [PassportFormField: CGFloat] = [:]
-    /// The part from `field` to the form's end fits over the keyboard.
+    /// The part from `field` to the form's end fits over the keyboard, with a margin over it.
     func tailFits(from field: PassportFormField) -> Bool {
         guard room > 0, height > 0, let top = tops[field] else { return false }
-        return height - top <= room
+        return height - top + Spacing.m <= room
     }
+
+    /// The room left under the form's end once `field` sits at the top of the room: the form
+    /// makes it below itself, so the controls over the field go wholly out of view, never half
+    /// under the header or the dawn window (design round, 2026-12-06).
+    func slack(under field: PassportFormField) -> CGFloat {
+        guard let top = tops[field] else { return 0 }
+        return max(0, room - (height - top) - Spacing.m)
+    }
+}
+
+/// Where the open field's top is, a margin above it: the scroll's target when the form doesn't
+/// fit but the field and all under it do.
+private struct FieldTop: Hashable {
+    let field: PassportFormField
 }
 
 private let passportFormSpace = "passportForm"
@@ -70,6 +84,12 @@ private extension View {
     /// Records this field's top in the form (`PassportFormFit.tops`).
     func formTop(of field: PassportFormField, in fit: PassportFormFit) -> some View {
         onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(passportFormSpace)).minY } action: { fit.tops[field] = $0 }
+            .overlay(alignment: .top) {
+                Color.clear.frame(height: 1)
+                    .alignmentGuide(.top) { $0[.top] + Spacing.m }
+                    .accessibilityHidden(true)
+                    .id(FieldTop(field: field))
+            }
     }
 }
 
@@ -87,6 +107,8 @@ struct PassportSignInForm: View {
     @State private var width: CGFloat = 0
     @State private var confirmsNewAccount = false
     @State private var fit = PassportFormFit()
+    /// Room under the form so the open field can sit at the top of the room (`slack(under:)`).
+    @State private var slack: CGFloat = 0
 
     private var phase: PassportFlow.FormPhase { flow.formPhase }
     private var reveal: Animation { reduceMotion ? IntroMotion.crossfade : Motion.reveal }
@@ -178,6 +200,8 @@ struct PassportSignInForm: View {
             // typo check, Resend, the spam line when the wait ends) is kept in view too.
             if grew, focus != nil { keepInView(focus, after: 0.1) }
         }
+        // Outside the measured height: the form's own size never counts it.
+        .padding(.bottom, slack)
         .onChange(of: room, initial: true) { _, room in
             fit.room = room
             // The keyboard rising or settling changes the room: scroll again for the room it leaves.
@@ -614,7 +638,10 @@ struct PassportSignInForm: View {
     /// Now with it), else the field with its line and the controls under it.
     private func keepInView(_ field: PassportFormField?, after delay: TimeInterval) {
         fit.pending?.cancel()
-        guard let field, let scroll else { return }
+        guard let field, let scroll else {
+            if slack != 0 { withAnimation(reveal) { slack = 0 } }
+            return
+        }
         let own: PassportFormAnchor = switch field {
         case .email: .email
         case .code: .code
@@ -630,7 +657,17 @@ struct PassportSignInForm: View {
             // The whole form, or where it doesn't fit, the open field and all under it (the
             // intro's Not Now whole, never cut by the keyboard's edge), else the field, its line
             // and the controls under it.
-            let anchor = fit.fits || fit.tailFits(from: field) ? PassportFormAnchor.end : own
+            if !fit.fits, fit.tailFits(from: field) {
+                // The field at the top of the room, everything under it whole, and what is over it
+                // wholly out of view.
+                slack = fit.slack(under: field)
+                try? await Task.sleep(for: .milliseconds(30))
+                guard !Task.isCancelled else { return }
+                withAnimation(reveal) { scroll.scrollTo(FieldTop(field: field), anchor: .top) }
+                return
+            }
+            slack = 0
+            let anchor = fit.fits ? PassportFormAnchor.end : own
             withAnimation(reveal) { scroll.scrollTo(anchor, anchor: .bottom) }
         }
     }

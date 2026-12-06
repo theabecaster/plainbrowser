@@ -2,7 +2,8 @@ import Foundation
 
 /// The one switch for slow tests: long sweeps, stress runs, big seeds, benchmarks and wall-clock
 /// budgets. A plain `swift test` leaves them out (or runs a fixed small sample) so the agent loop
-/// stays fast; the nightly and pre-release runs turn them on:
+/// stays fast. Turn them on for a full run (the nightly and pre-release tiers are meant to; that
+/// wiring belongs to the test scripts, not to this file):
 ///
 ///     PLAIN_SLOW_TESTS=1 swift test
 ///     TEST_RUNNER_PLAIN_SLOW_TESTS=1 xcodebuild test -scheme PlainKit-Package ...   (simulator)

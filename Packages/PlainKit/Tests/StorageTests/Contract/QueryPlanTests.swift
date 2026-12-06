@@ -32,15 +32,20 @@ import Testing
         let fresh = try await Self.captureEveryScenario()
         #expect(fresh.count == 16, "a scenario stopped capturing: \(fresh.keys.sorted())")
         let s0Text = Dictionary(try TranscriptGate.allowlist().map { ($0.candidate, $0.s0) }, uniquingKeysWith: { a, _ in a })
-        // The first time each SELECT ran, in a fixed order, with that run's bindings.
+        // Every SELECT run, with its own bindings (each distinct SQL-and-bindings pair once): plans
+        // may depend on the bound values. `first`: each statement's first run, in a fixed order.
+        var all: [QueryPlanCheck.Candidate] = []
+        var seen: Set<String> = []
         var first: [String: QueryPlanCheck.Candidate] = [:]
         for scenario in fresh.keys.sorted() {
             for step in fresh[scenario]!.steps {
                 for statement in step.statements where statement.kind == .application && QueryPlanCheck.isSelect(statement.sql) {
                     let key = s0Text[statement.sql] ?? statement.sql
-                    guard first[key] == nil else { continue }
-                    first[key] = QueryPlanCheck.Candidate(
+                    let candidate = QueryPlanCheck.Candidate(
                         s0SQL: key, sql: statement.sql, arguments: statement.decodedArguments.map(QueryPlanCheck.Binding.init))
+                    guard seen.insert("\(statement.sql)\u{0}\(candidate.arguments)").inserted else { continue }
+                    all.append(candidate)
+                    if first[key] == nil { first[key] = candidate }
                 }
             }
         }
@@ -55,7 +60,7 @@ import Testing
         let frozen = Set(try QueryPlanCheck.frozen().keys)
         #expect(Set(first.keys).subtracting(frozen).isEmpty, "SELECTs with no frozen plan: \(Set(first.keys).subtracting(frozen).sorted().prefix(5))")
         #expect(frozen.subtracting(first.keys).isEmpty, "frozen plans no scenario runs: \(frozen.subtracting(first.keys).sorted().prefix(5))")
-        let problems = try QueryPlanCheck.compare(Array(first.values).filter { frozen.contains($0.s0SQL) })
+        let problems = try QueryPlanCheck.compare(all.filter { frozen.contains($0.s0SQL) })
         #expect(problems.isEmpty, "\(problems.prefix(5))")
     }
 

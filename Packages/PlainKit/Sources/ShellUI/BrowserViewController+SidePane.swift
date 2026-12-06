@@ -114,6 +114,9 @@ extension BrowserViewController {
     /// Closes the pane; the page gets its width back inside the same spring.
     func closeSidePane(animated: Bool, flicked: Bool = false) {
         guard sidePaneUI.isRequested else { return }
+        #if DEBUG
+        SidePaneDiag.note(self, "close " + Thread.callStackSymbols.dropFirst().prefix(5).map { String($0.split(separator: " ", omittingEmptySubsequences: true).dropFirst(3).prefix(1).joined()) }.joined(separator: "<"))
+        #endif
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.sidePaneClose, id: signposter.makeSignpostID())
         sidePaneUI.divider?.cancel()
@@ -474,6 +477,18 @@ extension BrowserViewController {
 /// on the pane closes it. The edge swipe takes the trailing edge only where the pane can open and
 /// the page has nothing forward; with a page forward it never begins and WebKit's swipe forward
 /// runs, as Back's edge does (the opener swipe takes over only without history).
+#if DEBUG
+/// TEMPORARY diagnostic (ui-polish-2): what closed the pane, read by the capture test.
+@MainActor enum SidePaneDiag {
+    static var log: [String] = []
+    static func note(_ browser: BrowserViewController, _ line: String) {
+        log.append(line)
+        if log.count > 12 { log.removeFirst(log.count - 12) }
+        browser.view.window?.accessibilityIdentifier = "DIAG " + log.joined(separator: " | ")
+    }
+}
+#endif
+
 final class SidePaneGestures: NSObject, UIGestureRecognizerDelegate {
     private weak var browser: BrowserViewController?
 
@@ -506,6 +521,9 @@ final class SidePaneGestures: NSObject, UIGestureRecognizerDelegate {
         guard gestureRecognizer is UISwipeGestureRecognizer, let browser, let divider = browser.sidePaneUI.divider else {
             return true
         }
+        #if DEBUG
+        SidePaneDiag.note(browser, "swipeTouch x=\(Int(touch.location(in: browser.view).x)) strip=\(Int(divider.strip.minX))-\(Int(divider.strip.maxX))")
+        #endif
         if Self.isOnListRow(touch.view) { return false }
         if let pane = browser.sidePaneUI.controller?.view, Self.listRow(at: touch.location(in: pane), in: pane) { return false }
         return !divider.strip.contains(touch.location(in: browser.view))

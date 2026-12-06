@@ -121,6 +121,10 @@ struct PassportSignInForm: View {
     @State private var fit = PassportFormFit()
     /// Room under the form so the open field can sit at the top of the room (`slack(under:)`).
     @State private var slack: CGFloat = 0
+    /// Not Now steps out of sight while a field is open and it can't be whole over the keyboard
+    /// (the accessibility sizes): it is never half under the keys. Its room stays, so nothing
+    /// moves; Skip is the way out meanwhile, and it is back with the keyboard down.
+    @State private var hidesNotNow = false
 
     private var phase: PassportFlow.FormPhase { flow.formPhase }
     private var reveal: Animation { reduceMotion ? IntroMotion.crossfade : Motion.reveal }
@@ -200,6 +204,10 @@ struct PassportSignInForm: View {
                         .contentShape(.rect)
                 }
                 .accessibilityIdentifier("introNotNow")
+                .opacity(hidesNotNow ? 0 : 1)
+                .disabled(hidesNotNow)
+                .accessibilityHidden(hidesNotNow)
+                .animation(Motion.quick, value: hidesNotNow)
             }
             Color.clear.frame(height: 0).id(PassportFormAnchor.end)
         }
@@ -654,6 +662,7 @@ struct PassportSignInForm: View {
         fit.pending?.cancel()
         guard let field, let scroll else {
             if slack != 0 { withAnimation(reveal) { slack = 0 } }
+            hidesNotNow = false
             return
         }
         let own: PassportFormAnchor = switch field {
@@ -671,6 +680,8 @@ struct PassportSignInForm: View {
             // The whole form, or where it doesn't fit, the open field and all under it (the
             // intro's Not Now whole, never cut by the keyboard's edge), else the field, its line
             // and the controls under it.
+            // What follows the field's controls can't all be whole: Not Now steps out of sight.
+            hidesNotNow = !fit.fits && !fit.tailFits(from: field)
             if !fit.fits, fit.tailFits(from: field) || fit.controlsFit(from: field, to: own) {
                 // The field at the top of the room, everything under it whole (or at least its
                 // line and controls), and what is over it wholly out of view: never half under the

@@ -10055,8 +10055,9 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
   (`PassportFormFit.tailFits`), the field sits at the top of the room with all under it in view,
   Not Now included, and the controls over it go wholly out of view: the form makes the room for
   that scroll under itself (`slack(under:)`), since Continue with Apple was left half under the
-  intro's dawn window (Codex design round). Otherwise the field, its line and its controls come
-  first.
+  intro's dawn window (Codex design round). Otherwise (the accessibility sizes) the field sits at
+  the top with its line and controls, and Not Now steps out of sight while the keyboard is up
+  (its room kept, so nothing moves; Skip is the way out meanwhile).
 - **The address on the code step wraps.** It is no longer a text field in that step: it is the
   address as text, a tap on it or Change goes back to the email, and at the accessibility sizes
   Change moves under it, so the whole address reads ("ana@exa…" at AX3).

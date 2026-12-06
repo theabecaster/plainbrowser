@@ -208,6 +208,24 @@ final class TabSearchTests: XCTestCase {
 
     // MARK: Captures
 
+    /// The private list's Search Tabs finds private tabs only.
+    func testSearchTabsOnThePrivateSideFindsOnlyPrivateTabs() throws {
+        let app = try launch()
+        twoTabs(app)
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/c", heading: "Page C")
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/a", heading: "Page A")
+        _ = openGallery(app)
+        let field = openSearchTabs(app)
+        field.typeText("plain test")
+        let rows = app.buttons.matching(identifier: "tabSearch.open")
+        XCTAssertTrue(rows.firstMatch.waitFor(timeout: 3))
+        XCTAssertEqual(rows.count, 2, "the two private tabs, never the regular ones")
+        XCTAssertFalse(app.buttons.matching(identifier: "tabSearch.archived").firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Private Tabs"].exists)
+    }
+
     /// Screens for the design review (PLAIN_CAPTURE=1, `scripts/matrix.sh`): Switch to Tab rows,
     /// the Search Tabs sheet before typing and with results, and its private side.
     func testCaptureTabFind() throws {

@@ -116,16 +116,19 @@ extension XCTestCase {
     // MARK: - Wide windows
 
     /// Skips, before the app launches, a test that needs a wide window (the top bar, the strip,
-    /// the sidebar, a split, the side pane), where this run can never have one. A phone's window
-    /// is never wide, except the Duo's inner screen; a run on the Duo open sets `PLAIN_WIDE=1`
-    /// (the Wide test plan, or `TEST_RUNNER_PLAIN_WIDE=1` by hand). An iPad may always be wide.
-    /// The test's own width check after launch still decides on an iPad or the open Duo.
-    /// Checking here instead of after `launch()` saves a launch (5-7 s) per test on every phone.
+    /// the sidebar, a split, the side pane), where this run can never have one: a phone with one
+    /// screen (every iPhone but the Duo). The Duo (two screens) and an iPad launch, and the test's
+    /// own width check after launch decides, as before (the Duo open is wide, closed is not).
+    /// `PLAIN_WIDE` overrides: `1` never skips here, `0` skips on every phone (a runner that knows
+    /// the Duo is closed, e.g. `TEST_RUNNER_PLAIN_WIDE=0`, saves the launch there too).
+    /// Checking here instead of after `launch()` saves a launch (5-7 s) per test on an iPhone.
     @MainActor
     func skipUnlessAWideWindowIsPossible() throws {
-        if ProcessInfo.processInfo.environment["PLAIN_WIDE"] == "1" { return }
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .phone,
-                      "needs a wide window: an iPad, or the Duo open with PLAIN_WIDE=1 (Wide test plan)")
+        let override = ProcessInfo.processInfo.environment["PLAIN_WIDE"]
+        if override == "1" { return }
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        try XCTSkipIf(override == "0" || XCUIScreen.screens.count < 2,
+                      "needs a wide window: an iPad or the Duo open (Wide test plan)")
     }
 
     /// Skips, before the app launches, a test that runs only on an iPad.

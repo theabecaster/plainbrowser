@@ -1,0 +1,58 @@
+{
+  "configurations": [
+    {
+      "id": "D4B2F1C3-6E5A-4D7B-9F8C-3A2E1D0C9B82",
+      "name": "Default",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {
+    "commandLineArgumentEntries": [
+      {
+        "argument": "-PlainInMemoryStore"
+      }
+    ],
+    "targetForVariableExpansion": {
+      "containerPath": "container:Plain.xcodeproj",
+      "identifier": "4B32C1CDDD0A4D2F137F5F2A",
+      "name": "Plain"
+    }
+  },
+  "testTargets": [
+    {
+      "selectedTests": [
+        "DuoTests",
+        "IPadSplitTests",
+        "PrivateWideTests",
+        "SidebarBarTests",
+        "SidebarSplitDragTests",
+        "SidePaneDividerTests",
+        "SidePaneTests",
+        "SplitCardTests",
+        "SplitEntryTests",
+        "StickyHeaderTests",
+        "StripCollapseTests",
+        "StripEdgeTests",
+        "StripSplitDragTests",
+        "TabReorderTests",
+        "TopBarOrderTests",
+        "DarkPagesUITests/testInnerScreenSuggestionShowsOnceUnderTheTopBarAndStrip()",
+        "DownloadsTests/testDownloadFromASplitPane()",
+        "GestureTests/testPinchInASplitSummarizesTheFocusedPane()",
+        "GestureTests/testPinchAcrossASplitsPanesDoesNothing()",
+        "KeyCommandTests/testOptionCommandWClosesOtherTabsAndCommandZBringsThemBack()",
+        "PrivateLockTests/testRelaunchKeepsAPrivateSplit()",
+        "TabCloseTests/testCloseOtherTabsFromAStripTab()",
+        "TabCloseTests/testCloseOtherTabsFromASidebarRow()",
+        "TabCloseTests/testCloseOtherTabsKeepsTheSplitPartner()",
+        "TypeInPlaceTests/testTypingOnTheDuoInnerScreenLoadsInTheSameTab()"
+      ],
+      "target": {
+        "containerPath": "container:Plain.xcodeproj",
+        "identifier": "7E2C5837224225F691EC81FA",
+        "name": "PlainUITests"
+      }
+    }
+  ],
+  "version": 1
+}

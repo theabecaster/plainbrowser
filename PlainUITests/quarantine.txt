@@ -1,0 +1,5 @@
+# UI tests that scripts/check.sh skips in tiers 1 and 2 (docs/testing.md, "Flaky tests").
+# Tier 3 (nightly, --all) still runs them. One id per line, Class/test, then a comment with the
+# date, the reason and who fixes it, e.g.:
+#   TabsTests/testSwipingTheAddressBarSwitchesTabs   # 2026-12-06 flaked twice this week; tests-ui
+# A test leaves this list when it is fixed. An empty list is the goal.

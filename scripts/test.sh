@@ -1,68 +1,214 @@
 #!/bin/zsh
-# Run every test that doesn't need the device:
-#   1. `swift test` for Packages/PlainKit (BrowserCore, Storage) on macOS.
-#   2. The Smoke test plan (UI tests minus perf) on two simulators this script owns:
-#      <prefix>-duo (iPhone Duo) and <prefix>-17 (iPhone 17); the prefix is PLAIN_SIM_PREFIX,
-#      default `plain`. Agents running in parallel each set their own (e.g. plain-r).
-# The simulators are made when missing (cloned from the Mac's template for that device,
-# scripts/lib/sim.zsh) and deleted afterwards, unless KEEP_SIMS=1.
-# Only simulators named plain-* are ever touched.
-# Each test is capped by XCTest's execution time allowance, so a stuck test cannot hang the run.
-# Usage: scripts/test.sh            KEEP_SIMS=1 scripts/test.sh     PLAIN_SIM_PREFIX=plain-r scripts/test.sh
+# Runs Plain's tests on the Mac it runs on. Agents don't call it directly: scripts/check.sh picks
+# the tests for a change and runs this on a test Mac through the job queue (docs/testing.md).
+#
+#   scripts/test.sh [--swift all|none|<Target,...>] [--package-ios all|none|<Target,...>]
+#                   [--plan <name>] [--only <id>]... [--skip <id>]... [--devices duo,17,ipad]
+#                   [--no-ui] [--no-retry] [--slow]
+#
+#   --swift         `swift test` for PlainKit on macOS: every test target (default), none, or these
+#                   targets only (--filter '^(A|B)\.').
+#   --package-ios   PlainKit's tests on the first device's simulator (`xcodebuild test -scheme
+#                   PlainKit-Package`): the tests behind #if canImport(UIKit) / os(iOS) run only
+#                   there. Default none.
+#   --plan          the test plan for the UI run (default Smoke, the full UI suite). Check is the
+#                   end-to-end set, Wide the tests that need a window at least 600 pt wide.
+#   --only, --skip  -only-testing / -skip-testing ids (PlainUITests/Class[/test], PlainTests).
+#   --devices       simulators, one after another (default duo,17): duo (iPhone Duo, closed),
+#                   17 (iPhone 17), ipad (iPad Pro 13-inch, for the Wide plan).
+#   --no-ui         package tests only.
+#   --no-retry      no second try for failed tests.
+#   --slow          PLAIN_SLOW_TESTS=1: the long sweeps that run nightly (docs/testing.md).
+#
+# With no options it does what it always did: all of `swift test`, then the Smoke plan on the
+# iPhone Duo and iPhone 17 simulators.
+# Simulators are <prefix>-<device>, prefix PLAIN_SIM_PREFIX (default plain), cloned from the Mac's
+# templates (scripts/lib/sim.zsh) and deleted afterwards unless KEEP_SIMS=1. Only simulators named
+# plain-* are ever touched. Each test is capped by XCTest's execution time allowance.
+# Failed tests run once more, alone. A test that passes the second time is FLAKY: it is reported
+# and logged (build/test/flaky.txt), never silently green. One that fails twice is a failure.
+# Output: a line per step in build/test/summary.txt (also printed); logs and result bundles in
+# build/test/. Exit status 0 only when nothing failed.
 set -euo pipefail
 source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/sim.zsh"
 
+swift=all pkg_ios=none plan=Smoke ui=1 retry=1 slow=0
+only=() skip=() devices=(duo 17)
+while (( $# )); do
+  case $1 in
+    --swift) swift=$2; shift ;;
+    --package-ios) pkg_ios=$2; shift ;;
+    --plan) plan=$2; shift ;;
+    --only) only+=("-only-testing:$2"); shift ;;
+    --skip) skip+=("-skip-testing:$2"); shift ;;
+    --devices) devices=(${(s:,:)2}); shift ;;
+    --no-ui) ui=0 ;;
+    --no-retry) retry=0 ;;
+    --slow) slow=1 ;;
+    -h|--help) sed -n '2,30p' $0; exit 0 ;;
+    *) print -u2 "test.sh: unknown argument $1 (see --help)"; exit 2 ;;
+  esac
+  shift
+done
+[[ -f PlainUITests/$plan.xctestplan ]] || { print -u2 "test.sh: no plan PlainUITests/$plan.xctestplan"; exit 2; }
+(( slow )) && export PLAIN_SLOW_TESTS=1 TEST_RUNNER_PLAIN_SLOW_TESTS=1
+
 PREFIX=${PLAIN_SIM_PREFIX:-plain}
 [[ $PREFIX == plain || $PREFIX == plain-* ]] || { print -u2 "PLAIN_SIM_PREFIX must start with plain"; exit 1; }
-typeset -A SIMS=(
-  $PREFIX-duo "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4"
-  $PREFIX-17  "com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2"
+typeset -A TYPES=(
+  duo  "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4"
+  17   "com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2"
+  ipad "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB com.apple.CoreSimulator.SimRuntime.iOS-27-2"
 )
+for d in $devices; do [[ -n ${TYPES[$d]:-} ]] || { print -u2 "test.sh: unknown device $d (duo, 17, ipad)"; exit 2; }; done
 
-# Every UI test launch must use throwaway state, wherever it runs. Refuse otherwise.
-scripts/lib/check-isolation.zsh
-
-echo "== swift test (PlainKit)"
-(cd Packages/PlainKit && swift test 2>&1 | grep -E 'Test run with|error|failed' )
-
-echo "== build for testing"
-scripts/build.sh
+mkdir -p build/test
+summary=build/test/summary.txt
+note() { print -r -- "$*" | tee -a $summary; }
+failed=0
+results=$ROOT/scripts/lib/test_results.py
 
 created=()
 cleanup() {
   [[ "${KEEP_SIMS:-0}" == 1 ]] && return
   for name in $created; do
     local udid=$(sim_udid $name)
-    [[ -n "$udid" ]] && { xcrun simctl shutdown "$udid" 2>/dev/null || true; xcrun simctl delete "$udid"; }
+    [[ -n "$udid" ]] && { xcrun simctl shutdown "$udid" 2>/dev/null || true; xcrun simctl delete "$udid" 2>/dev/null || true; }
   done
 }
 trap cleanup EXIT
 
-mkdir -p build/test
-failed=0
-for name in $PREFIX-duo $PREFIX-17; do
+# The udid of <prefix>-<device>, made when missing.
+sim_for() {
+  local name=$PREFIX-$1 udid
   udid=$(sim_udid $name)
-  if [[ -z "$udid" ]]; then
-    # A clone of the Mac's template for this device (scripts/lib/sim.zsh), first boot done.
-    udid=$(sim_new $name ${=SIMS[$name]})
+  if [[ -z $udid ]]; then
+    udid=$(sim_new $name ${=TYPES[$1]})
     created+=$name
   fi
-  echo "== UI smoke on $name"
-  rm -rf build/test/$name.xcresult
-  if xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan Smoke -destination "id=$udid" \
-      -derivedDataPath build/sim -resultBundlePath build/test/$name.xcresult \
-      -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
-      -maximum-test-execution-time-allowance 300 \
-      test-without-building > build/test/$name.log 2>&1; then
-    xcrun xcresulttool get test-results summary --path build/test/$name.xcresult \
-      | jq -r '"\(.result): \(.passedTests) passed, \(.failedTests) failed, \(.skippedTests) skipped"'
+  print -r -- $udid
+}
+
+# Every UI test launch must use throwaway state, wherever it runs. Refuse otherwise.
+scripts/lib/check-isolation.zsh
+
+# --- swift test (macOS) ---
+if [[ $swift != none ]]; then
+  filter=()
+  [[ $swift != all ]] && filter=(--filter "^(${(j:|:)${(s:,:)swift}})\\.")
+  rm -f build/test/swift*.xml
+  label="swift test${filter:+ ($swift)}"
+  if (cd Packages/PlainKit && swift test $filter --xunit-output $ROOT/build/test/swift.xml) > build/test/swift.log 2>&1; then
+    read run bad <<<"$(python3 $results swift-count build/test/swift*.xml(N))"
+    note "PASS $label: $run tests"
   else
-    failed=1
-    grep -E 'error:|failed' build/test/$name.log | head -20 || true
-    print -u2 "UI smoke failed on $name; log: build/test/$name.log"
+    fails=(${(f)"$(python3 $results swift-failed build/test/swift*.xml(N) | sort -u)"})
+    if (( ! ${#fails} )); then
+      failed=1
+      note "FAIL $label: no test failed, so the build or the runner did (build/test/swift.log)"
+      grep -E 'error:' build/test/swift.log | sort -u | head -15 || true
+    elif (( retry )); then
+      rm -rf build/test/swift-rerun && mkdir -p build/test/swift-rerun
+      (cd Packages/PlainKit && swift test --skip-build --filter "^(${(j:|:)fails})\$" \
+        --xunit-output $ROOT/build/test/swift-rerun/swift.xml) > build/test/swift-rerun.log 2>&1 || true
+      again=(${(f)"$(python3 $results swift-failed build/test/swift-rerun/swift*.xml(N) | sort -u)"})
+      read rerun_run _ <<<"$(python3 $results swift-count build/test/swift-rerun/swift*.xml(N))"
+      if (( ${#again} || rerun_run < ${#fails} )); then
+        failed=1
+        note "FAIL $label: ${#fails} failed, ${#again} again on a second try (build/test/swift.log)"
+        print -l -- "  ${^${again:-$fails}}" | sed 's/\\//g' | tee -a $summary
+      else
+        note "FLAKY $label: ${#fails} failed, then passed alone (build/test/swift.log)"
+        print -l -- "  ${^fails}" | sed 's/\\//g' | tee -a $summary
+        print -l -- "${^fails}" | sed 's/\\//g; s/^/swift /' >> build/test/flaky.txt
+      fi
+    else
+      failed=1
+      note "FAIL $label: ${#fails} failed (build/test/swift.log)"
+      print -l -- "  ${^fails}" | sed 's/\\//g' | tee -a $summary
+    fi
   fi
-  # One booted simulator at a time: the machine is shared.
-  xcrun simctl shutdown "$udid" 2>/dev/null || true
-done
+fi
+
+# run_tests <label> <xcresult> <log> <xcodebuild args...>: the run, a second try for the
+# failures, and its summary lines. The xcodebuild args come last, without the result bundle.
+run_tests() {
+  local label=$1 bundle=$2 log=$3; shift 3
+  local rc=0 counts fails again
+  rm -rf $bundle ${bundle:r}-rerun.xcresult
+  "$@" -resultBundlePath $bundle > $log 2>&1 || rc=$?
+  if [[ ! -d $bundle ]]; then
+    failed=1
+    note "FAIL $label: no results, the build or the runner failed ($log)"
+    grep -E 'error:|failed' $log | sort -u | head -15 || true
+    return
+  fi
+  read p f s secs <<<"$(python3 $results xcresult-count $bundle)"
+  if (( rc == 0 )); then
+    note "PASS $label: $p passed, $s skipped, ${secs}s ($bundle)"
+    return
+  fi
+  fails=(${(f)"$(python3 $results xcresult-failed $bundle)"})
+  if (( ! ${#fails} )); then
+    failed=1
+    note "FAIL $label: $p passed, but the run failed without a failed test (crash or timeout?) ($log)"
+    grep -E 'error:|failed|encountered an error' $log | sort -u | head -15 || true
+    return
+  fi
+  if (( ! retry )); then
+    failed=1
+    note "FAIL $label: $f failed, $p passed ($bundle)"
+    print -l -- "  ${^fails}" | tee -a $summary
+    return
+  fi
+  # Only the failures, once. The args that chose tests go; these ids choose instead.
+  local args=() a
+  for a in "$@"; do [[ $a == -only-testing:* || $a == -skip-testing:* ]] || args+=$a; done
+  args=(${args:/test/test-without-building})
+  "${args[@]}" ${^fails/#/-only-testing:} -resultBundlePath ${bundle:r}-rerun.xcresult > ${log:r}-rerun.log 2>&1 || true
+  again=(); local rp=0
+  if [[ -d ${bundle:r}-rerun.xcresult ]]; then
+    again=(${(f)"$(python3 $results xcresult-failed ${bundle:r}-rerun.xcresult)"})
+    read rp _ _ _ <<<"$(python3 $results xcresult-count ${bundle:r}-rerun.xcresult)"
+  fi
+  if (( ${#again} || rp < ${#fails} )); then
+    failed=1
+    note "FAIL $label: $f failed, ${#again} again on a second try ($bundle)"
+    print -l -- "  ${^${again:-$fails}}" | tee -a $summary
+  else
+    note "FLAKY $label: $f failed, then passed alone ($bundle)"
+    print -l -- "  ${^fails}" | tee -a $summary
+    print -l -- "${^fails}" | sed "s/^/$plan /" >> build/test/flaky.txt
+  fi
+}
+
+timeouts=(-test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 300)
+
+# --- PlainKit on an iOS simulator ---
+if [[ $pkg_ios != none ]]; then
+  udid=$(sim_for ${devices[1]})
+  targets=()
+  [[ $pkg_ios != all ]] && targets=(${^${(s:,:)pkg_ios}/#/-only-testing:})
+  # The package builds into its own derived data: its scheme is not the app's.
+  run_tests "package tests on $PREFIX-${devices[1]}${targets:+ ($pkg_ios)}" \
+    $ROOT/build/test/package-ios.xcresult $ROOT/build/test/package-ios.log \
+    zsh -c 'cd Packages/PlainKit && exec xcodebuild "$@"' xcodebuild \
+    -scheme PlainKit-Package -destination "id=$udid" -derivedDataPath $ROOT/build/pkg $timeouts test $targets
+fi
+
+# --- UI tests ---
+if (( ui )); then
+  scripts/build.sh
+  for d in $devices; do
+    udid=$(sim_for $d)
+    run_tests "UI $plan on $PREFIX-$d${only:+ (${#only} ids)}" \
+      build/test/$plan-$d.xcresult build/test/$plan-$d.log \
+      xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $plan -destination "id=$udid" \
+      -derivedDataPath build/sim $timeouts test-without-building $only $skip
+    # One booted simulator at a time: the machine is shared.
+    xcrun simctl shutdown "$udid" 2>/dev/null || true
+  done
+fi
+[[ $pkg_ios != none ]] && { xcrun simctl shutdown "$(sim_udid $PREFIX-${devices[1]})" 2>/dev/null || true; }
 exit $failed

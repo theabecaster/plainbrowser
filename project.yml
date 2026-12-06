@@ -176,9 +176,13 @@ schemes:
     test:
       config: Debug
       testPlans:
-        # Every UI test except the perf tests. scripts/test.sh runs it on simulators.
+        # Every UI test except the perf tests: the full UI suite, tier 3 (docs/testing.md).
         - path: PlainUITests/Smoke.xctestplan
           defaultPlan: true
+        # About 30 end-to-end flows on phone-size screens, plus PlainTests: tier 2, before dev.
+        - path: PlainUITests/Check.xctestplan
+        # The tests that need a window at least 600 pt wide, on an iPad simulator.
+        - path: PlainUITests/Wide.xctestplan
         # Only the perf tests. scripts/perf-gate.sh runs it on the device in Release.
         - path: PlainUITests/Perf.xctestplan
     archive:

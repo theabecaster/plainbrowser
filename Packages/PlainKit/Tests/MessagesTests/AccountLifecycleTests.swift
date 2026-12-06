@@ -123,6 +123,16 @@ import Testing
         await phone.engine.setActive(false)
     }
 
+    /// The helper package 3 builds on: Ana's key is replaced on a new phone and Ben is told.
+    @Test func replaceKeyHelperReachesTheFriend() async throws {
+        let pair = try await Pair.make()
+        let phone = try await pair.replaceKey(of: "ana")
+        #expect(await phone.accountID == (await pair.ana.accountID))
+        try await eventually("Ana's old phone is told") { await pair.ana.probe.sessionEnd == .replaced }
+        await phone.engine.setActive(false)
+        await pair.stop()
+    }
+
     // MARK: M14
 
     /// Delete Account on one phone: the other erases everything it held for the account.

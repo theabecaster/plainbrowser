@@ -206,6 +206,30 @@ struct Pair {
         return out + "bundles=\(await server.count("POST /v1/bundles"))"
     }
 
+    /// For trust tests (review B4, package 3): `name` ("ana" or "ben") sets Messages up again on a
+    /// new phone without the account key, the live way (protocol §6 "Asking first"): the phone
+    /// waits, reaches the choice, picks Set Up Again, and the server takes the new key. The old
+    /// phone is signed out (`device_replaced`). Returns the new phone, active; the friend then
+    /// sees "identity changed" and can Accept.
+    func replaceKey(of name: String) async throws -> TestDevice {
+        let sleeps = sleeps, clock = clock
+        let phone = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x",
+            sleep: { seconds in
+                sleeps.record(seconds)
+                clock.advance(seconds)
+                try? await Task.sleep(for: .milliseconds(5))
+            },
+            now: { clock.now }
+        )
+        try await phone.engine.signInForDevelopment(name: name)
+        try await eventually("\(name)'s choice") { await phone.probe.setupStep == .keyMissing }
+        try await phone.engine.replaceAccountKey()
+        try await eventually("\(name)'s new phone is ready") { await phone.probe.account.isReady }
+        await phone.engine.setActive(true)
+        return phone
+    }
+
     func stop() async {
         await ana.engine.setActive(false)
         await ben.engine.setActive(false)

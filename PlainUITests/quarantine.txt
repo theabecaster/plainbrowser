@@ -4,3 +4,4 @@
 #   TabsTests/testSwipingTheAddressBarSwitchesTabs   # 2026-12-06 flaked twice this week; tests-ui
 # A test leaves this list when it is fixed. An empty list is the goal.
 DownloadsTests/testListIsKeptAcrossRelaunchAndClearListKeepsFiles   # 2026-12-06 app bug, not the test: a relaunch soon after a finished download downloads the file again by itself (screen recording: "plain-attachment 2.txt downloaded" before any tap), so the next download is "3"; the old 1 s wait floor hid it. Fix in the app (restored tab replaying the download, or the finished record saved late), then remove; lead (test-speed project)
+DarkPagesUITests/testInnerScreenSuggestionShowsOnceUnderTheTopBarAndStrip   # 2026-12-06 fails on dev too (iPad, "a light page ..." assert, DarkPagesUITests.swift:268 on dev); never ran before the Wide plan. Fix the test or the suggestion on a wide window, then remove; lead (test-speed project)

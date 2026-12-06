@@ -68,6 +68,10 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         placeholder.adjustsFontForContentSizeCategory = true
         placeholder.textColor = Palette.placeholderInk
         placeholder.isAccessibilityElement = false
+        // A read-only reason is longer than "Message": in a narrow column it shrinks a little,
+        // then ends with an ellipsis, never runs past the field.
+        placeholder.adjustsFontSizeToFitWidth = true
+        placeholder.minimumScaleFactor = 0.75
 
         var configuration = UIButton.Configuration.filled()
         configuration.image = UIImage(systemName: "arrow.up")
@@ -85,6 +89,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         countdown.adjustsFontForContentSizeCategory = true
         countdown.textColor = Palette.inkSecondary
         countdown.textAlignment = .center
+        countdown.numberOfLines = 2
         countdown.alpha = 0
         countdown.accessibilityIdentifier = "chat.composer.countdown"
 
@@ -120,6 +125,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             textHeight,
             placeholder.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: 15),
             placeholder.topAnchor.constraint(equalTo: textView.topAnchor, constant: 9),
+            placeholder.trailingAnchor.constraint(lessThanOrEqualTo: field.trailingAnchor, constant: -Spacing.m),
             sendButton.trailingAnchor.constraint(equalTo: field.trailingAnchor, constant: -5),
             sendButton.bottomAnchor.constraint(equalTo: field.bottomAnchor, constant: -5),
             sendButton.widthAnchor.constraint(equalToConstant: 30),
@@ -187,7 +193,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         sendButton.isEnabled = canSend
         let counts = left <= FixedChoices.messagesComposerCountdownFrom
         if counts {
-            countdown.text = left.formatted()
+            // The number and what it means, stacked in Send's own column (words beside it would
+            // cover the text).
+            countdown.text = over ? String(localized: "\((-left).formatted())\nover") : String(localized: "\(left.formatted())\nleft")
             countdown.textColor = over ? MessagesDesign.failed : Palette.inkSecondary
             countdown.accessibilityLabel = over
                 ? String(localized: "\(-left) characters over the limit") : String(localized: "\(left) characters left")
@@ -225,7 +233,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         placeholder.text = line
         textView.accessibilityLabel = placeholder.text
         if readOnly, !text.isEmpty { text = "" }
-        field.alpha = readOnly ? 0.6 : 1
+        // The reason is read, not typed over: it keeps the secondary text's contrast, and the
+        // field says "nothing to type here" by its empty, unfocusable state.
+        placeholder.textColor = readOnly ? Palette.inkSecondary : Palette.placeholderInk
     }
 
     /// A hairline above the composer while messages are under it.

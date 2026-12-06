@@ -307,6 +307,16 @@ public final class PassportFixtureService: PassportService {
 
     public func cancelAccountSwitch() async { calls.append("cancelAccountSwitch") }
 
+    /// Tests and Debug scenes: the account as the engine would leave it.
+    public func show(
+        _ state: MessagesAccountState, setup: MessagesSetupStep = .publishing, end: MessagesSessionEnd? = nil, method: SignInMethod? = nil
+    ) {
+        account = state
+        setupStep = setup
+        sessionEnd = end
+        if let method { signInMethod = method }
+    }
+
     public var script = Script()
     public private(set) var account: MessagesAccountState
     public private(set) var profile = MessagesProfile()

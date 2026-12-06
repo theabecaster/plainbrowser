@@ -61,6 +61,7 @@ extension MessagesEngine {
                 if response.statusCode == 200 {
                     setConnection(.connected)
                     wakeOutbox()
+                    Task { await self.didConnect() }
                     end = await readStream(chunks)
                 } else {
                     var body = Data()

@@ -181,19 +181,23 @@ extension MessagesEngine {
 
     // MARK: Sending
 
-    func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async {
-        _ = await store(message, id: id, conversationID: conversationID)
+    @discardableResult
+    func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> Bool {
+        await store(message, id: id, conversationID: conversationID)
     }
 
     /// Stores a message and its outbox row in one transaction, under the id given. True once
     /// both are durable, or when this device already holds a message with that id.
     @discardableResult
     func store(_ message: OutgoingMessage, id: String, conversationID: String) async -> Bool {
+        // A notification's reply can be the first thing a background launch does.
+        await boot()
         guard let store, let own, let client = ID16(uuidString: id), let conversation = ID16(uuidString: conversationID),
               let senderTs = Identifiers.clientIDTimestamp(client)
         else { return false }
         let now = nowMs
         let limit = MessagesRules.maxTextScalars
+        let message = Self.linkAsTextUnlessHTTPS(message)
         let text = String(String.UnicodeScalarView(BodyEncoder.clean(message.text).unicodeScalars.prefix(limit)))
         guard !text.isEmpty || message.card != nil else { return false }
 
@@ -304,6 +308,19 @@ extension MessagesEngine {
         await publishUnsent()
         wakeOutbox()
         return true
+    }
+
+    /// A card carries only an https address (protocol §9 `card`): any other link goes as text, so
+    /// it reaches people instead of being refused by every device.
+    nonisolated static func linkAsTextUnlessHTTPS(_ message: OutgoingMessage) -> OutgoingMessage {
+        guard let card = message.card, card.url.scheme?.lowercased() != "https" else { return message }
+        var message = message
+        let link = card.url.absoluteString
+        let note = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        message.text = note.isEmpty || note == link ? link : note.contains(link) ? note : note + "\n" + link
+        message.card = nil
+        message.cardImage = nil
+        return message
     }
 
     func retry(messageID: String, conversationID: String) async {
@@ -478,7 +495,7 @@ extension MessagesEngine {
                     db,
                     sql: """
                         SELECT m.client_id, c.account_id FROM message m JOIN contact c ON c.id = m.author_id
-                        WHERE m.conversation_id = ? AND m.state = 3 AND m.seq > ? ORDER BY m.seq DESC LIMIT 100
+                        WHERE m.conversation_id = ? AND m.state = 3 AND m.kind != 3 AND m.seq > ? ORDER BY m.seq DESC LIMIT 100
                         """,
                     arguments: [id, readSeq]
                 )
@@ -515,10 +532,19 @@ extension MessagesEngine {
                 .map { (read: $0["read_seq"] as Int64, sent: $0["read_seq_sent"] as Int64) }
         }
         guard let position = position ?? nil, position.read > position.sent else { return }
-        guard (try? await api.call(
-            "POST", "/v1/conversations/\(conversation.uuidString)/read", token: token, body: Wire.ReadPosition(seq: UInt64(position.read)),
-            as: Wire.ReadPosition.self
-        )) != nil else { return }
+        do {
+            _ = try await api.call(
+                "POST", "/v1/conversations/\(conversation.uuidString)/read", token: token, body: Wire.ReadPosition(seq: UInt64(position.read)),
+                as: Wire.ReadPosition.self
+            )
+        } catch {
+            // No answer: the next connect sends it again (`resendReadPositions`). A refusal is
+            // final (the conversation is gone for this account): it is not asked again.
+            handleSessionError(error)
+            if error.isUnknownOutcome || ["session_invalid", "account_banned", "upgrade_required", "device_required", "rate_limited"].contains(error.code ?? "") {
+                return
+            }
+        }
         _ = try? await store.write { db in
             try db.execute(
                 sql: "UPDATE conversation SET read_seq_sent = max(read_seq_sent, ?) WHERE server_id = ?", arguments: [position.read, conversation.uuidString]

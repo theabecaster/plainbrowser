@@ -70,7 +70,10 @@ public final class MessagesService {
             if connection != state { connection = state }
         case .conversations(let list):
             if conversations != list { conversations = list }
-            let unread = list.reduce(0) { $0 + $1.unreadCount }
+            // A muted conversation keeps its own count in the list but raises no badge
+            // (notifications §5: muted rows do not count).
+            let now = Date()
+            let unread = list.reduce(0) { $0 + ($1.mutedUntil.map { $0 > now } == true ? 0 : $1.unreadCount) }
             if unreadCount != unread { unreadCount = unread }
         case .requests(let list):
             if requests != list { requests = list }
@@ -222,6 +225,24 @@ public final class MessagesService {
     /// delivers it and retries by itself. Returns the message's id.
     @discardableResult
     public func send(_ message: OutgoingMessage, in conversationID: String) -> String {
+        let (id, now) = showOptimistic(message, in: conversationID)
+        save(message, id: id, sentAt: now, in: conversationID)
+        return id
+    }
+
+    /// Sends and waits, for an inline reply from a notification: the message is stored, then the
+    /// outbox runs until it has left or `seconds` pass, even with Plain in the background. True
+    /// when it left; otherwise it stays in the outbox and goes on the next run.
+    public func sendAndWait(_ message: OutgoingMessage, in conversationID: String, within seconds: TimeInterval) async -> Bool {
+        let (id, now) = showOptimistic(message, in: conversationID)
+        guard await backend.send(message, id: id, sentAt: now, conversationID: conversationID) else {
+            threads[conversationID]?.thread?.markUnsaved(id, message: message, sentAt: now)
+            return false
+        }
+        return await backend.sendDueNow(within: seconds)
+    }
+
+    private func showOptimistic(_ message: OutgoingMessage, in conversationID: String) -> (id: String, at: Date) {
         let now = Date()
         let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString
         if let me = account.account {
@@ -235,12 +256,29 @@ public final class MessagesService {
                 )
             )
         }
-        Task { await backend.send(message, id: id, sentAt: now, conversationID: conversationID) }
-        return id
+        return (id, now)
+    }
+
+    /// Stores a send. One that could not be stored shows "Not Delivered" and keeps what it
+    /// carries, so Retry stores it again (it never sits on "Sending" with nothing behind it).
+    private func save(_ message: OutgoingMessage, id: String, sentAt: Date, in conversationID: String) {
+        Task {
+            guard await !backend.send(message, id: id, sentAt: sentAt, conversationID: conversationID) else { return }
+            threads[conversationID]?.thread?.markUnsaved(id, message: message, sentAt: sentAt)
+        }
+    }
+
+    /// Sends what the outbox holds now, while Plain is in the background (an inline reply from a
+    /// notification). True once no own message is left on its way.
+    public func sendDueNow(within seconds: TimeInterval) async -> Bool {
+        await backend.sendDueNow(within: seconds)
     }
 
     /// Tries a "Not Delivered" message again.
     public func retry(_ message: MessageItem) {
+        if let thread = threads[message.conversationID]?.thread, let unsaved = thread.takeUnsaved(message.id) {
+            return save(unsaved.message, id: message.id, sentAt: unsaved.sentAt, in: message.conversationID)
+        }
         Task { await backend.retry(messageID: message.id, conversationID: message.conversationID) }
     }
 
@@ -261,6 +299,9 @@ public final class MessagesService {
 
     /// Removes a message from this device only.
     public func deleteLocally(_ message: MessageItem) {
+        if let thread = threads[message.conversationID]?.thread, thread.takeUnsaved(message.id) != nil {
+            return thread.dropOptimistic(message.id)
+        }
         Task { await backend.deleteLocally(messageID: message.id, conversationID: message.conversationID) }
     }
 
@@ -333,6 +374,7 @@ public final class MessagesThread {
     @ObservationIgnored private var limit = MessagesThread.pageSize
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var optimistic: [MessageItem] = []
+    @ObservationIgnored private var unsaved: [String: (message: OutgoingMessage, sentAt: Date)] = [:]
 
     init(conversationID: String, backend: any MessagesBackend) {
         self.conversationID = conversationID
@@ -355,6 +397,28 @@ public final class MessagesThread {
     func insertOptimistic(_ item: MessageItem) {
         optimistic.append(item)
         messages.append(item)
+    }
+
+    /// A send the store did not take: its bubble says "Not Delivered", and Retry stores it again.
+    func markUnsaved(_ id: String, message: OutgoingMessage, sentAt: Date) {
+        unsaved[id] = (message, sentAt)
+        guard let i = optimistic.firstIndex(where: { $0.id == id }) else { return }
+        optimistic[i].delivery = .failed
+        if let j = messages.firstIndex(where: { $0.id == id }) { messages[j].delivery = .failed }
+    }
+
+    /// The unsaved send behind a "Not Delivered" bubble, taken for a Retry or a Cancel. Its
+    /// bubble goes back to "Sending".
+    func takeUnsaved(_ id: String) -> (message: OutgoingMessage, sentAt: Date)? {
+        guard let entry = unsaved.removeValue(forKey: id) else { return nil }
+        if let i = optimistic.firstIndex(where: { $0.id == id }) { optimistic[i].delivery = .sending }
+        if let j = messages.firstIndex(where: { $0.id == id }) { messages[j].delivery = .sending }
+        return entry
+    }
+
+    func dropOptimistic(_ id: String) {
+        optimistic.removeAll { $0.id == id }
+        messages.removeAll { $0.id == id }
     }
 
     func quote(of id: String) -> MessageItem.ReplyQuote? {

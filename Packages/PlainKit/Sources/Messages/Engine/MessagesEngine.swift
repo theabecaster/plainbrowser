@@ -107,6 +107,12 @@ actor MessagesEngine: MessagesBackend {
     var processGate: Task<Void, Never>?
     /// Delivered receipts waiting for the end of a queue batch: (conversation, sender) to client ids.
     var pendingDelivered: [ID16: [ID16: [ID16]]] = [:]
+    /// One outbox drain at a time: the active loop's and a background send's never interleave.
+    var draining = false
+    var drainAgain = false
+    /// The push token and environment the server last confirmed; nil until it does, so a failed
+    /// upload is tried again on the next connect.
+    var pushSentKey: String?
 
     // Share profile.
     var liveCodes: [(n: String, issued: ContinuousClock.Instant)] = []

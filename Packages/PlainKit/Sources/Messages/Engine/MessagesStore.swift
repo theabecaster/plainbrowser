@@ -144,6 +144,12 @@ struct StoredCardData: Codable, Sendable, Equatable {
     var attachmentRowID: Int64?
 }
 
+/// What a `system` message row says (`message.card_data`): today only a group's new name.
+struct StoredNotice: Codable, Sendable, Equatable {
+    /// The group's new name; empty when it was cleared.
+    var renamed: String?
+}
+
 extension ID16 {
     /// Client ids are stored as 16-byte blobs (S5 "Value encoding").
     init?(blob: Data?) {

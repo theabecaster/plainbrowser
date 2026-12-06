@@ -70,6 +70,19 @@ nonisolated enum MessagesWording {
     static let sendTo = String(localized: "Send To")
     static let webPost = String(localized: "Link")
     static let readOnly = String(localized: "You can't send messages here.")
+    static let readOnlyLeft = String(localized: "You left this group.")
+    static let readOnlyRemoved = String(localized: "You were removed from this group.")
+    static let readOnlyUnverifiable = String(localized: "Can't verify this group.")
+    static let groupFull = String(localized: "A group holds up to 32 people.")
+
+    static func readOnly(_ reason: ChatReadOnlyReason?) -> String {
+        switch reason {
+        case .left?: readOnlyLeft
+        case .removed?: readOnlyRemoved
+        case .unverifiable?: readOnlyUnverifiable
+        case nil: readOnly
+        }
+    }
 
     static func you(_ text: String) -> String { String(localized: "You: \(text)") }
     /// The frame's header says the same ("Open in Instagram"): one name for one action.

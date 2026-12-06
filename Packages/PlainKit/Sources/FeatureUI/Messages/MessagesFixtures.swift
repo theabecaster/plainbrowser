@@ -127,12 +127,13 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
 
-    public func edit(_ message: UUID, text: String, in conversation: UUID) {
+    public func edit(_ message: UUID, text: String, in conversation: UUID) async -> Bool {
         change(message, in: conversation) {
             $0.text = text
             $0.isEdited = true
         }
         refreshSummary(conversation)
+        return true
     }
 
     public func unsend(_ message: UUID, in conversation: UUID) {

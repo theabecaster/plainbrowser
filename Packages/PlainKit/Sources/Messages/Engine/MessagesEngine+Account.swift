@@ -554,6 +554,7 @@ extension MessagesEngine {
         guard session?.enrolled == true, let token else { return }
         // The push secret keys the conversation references in push payloads (protocol §4).
         guard let secret = try? PushSecret.ensure(in: config.secrets) else { return }
+        let key = pushKey(pushToken, sandbox: sandbox)
         do {
             try await api.run(
                 "PUT", "/v1/devices/me/push", token: token,
@@ -561,7 +562,13 @@ extension MessagesEngine {
                     token: Hex.encode(pushToken), environment: sandbox ? .sandbox : .production, pushSecret: secret, filtering: false
                 )
             )
-        } catch { handleSessionError(error) }
+            pushSentKey = key
+        } catch {
+            // Not taken: the next connect tries again (`didConnect`), so notifications never
+            // wait for a cold launch.
+            pushSentKey = nil
+            handleSessionError(error)
+        }
     }
 
     // MARK: Leaving

@@ -66,6 +66,10 @@ extension FixedChoices {
     /// instead of "Sending" forever. The server refuses a bundle older than 30 days anyway; a
     /// person wants to know within minutes.
     public static let messagesOutboxGiveUpAfter: TimeInterval = 10 * 60
+    /// "Not Delivered" for want of an answer is tried again by itself when the connection comes
+    /// back, for messages sent within this long: a message from this morning still goes once the
+    /// phone is online; one from last week waits for the person's Retry (it may no longer fit).
+    public static let messagesOutboxAutoRetryWithin: TimeInterval = 24 * 60 * 60
     /// Queue rows asked for per page (api §6: at most 500; 200 is the server's default and keeps
     /// one page's decrypt-and-store transaction short).
     public static let messagesQueuePage = 200

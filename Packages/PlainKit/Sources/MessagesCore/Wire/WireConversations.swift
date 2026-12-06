@@ -210,6 +210,24 @@ extension Wire {
         public init(seq: UInt64) { self.seq = seq }
     }
 
+    /// `GET /v1/unread` (wire §7): the account's counted rows above its read position, per
+    /// conversation, from one snapshot. A conversation with none is left out.
+    public struct UnreadSummary: Wire.Model {
+        public struct Entry: Wire.Model {
+            public let id: ID16
+            public let unread: UInt64
+            public let pings: UInt64
+            public let readSeq: UInt64
+            /// The highest `seq` the count covered.
+            public let lastSeq: UInt64
+
+            enum CodingKeys: String, CodingKey { case id, unread, pings, readSeq = "read_seq", lastSeq = "last_seq" }
+        }
+
+        public let badge: UInt64
+        public let conversations: [Entry]
+    }
+
     /// `PUT /v1/conversations/{id}/mute`: `until` is always sent, null for "until unmuted" (wire §7).
     public struct MuteRequest: Wire.Model {
         @Nullable public var until: UInt64?

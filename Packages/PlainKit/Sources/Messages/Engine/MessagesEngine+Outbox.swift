@@ -36,9 +36,45 @@ extension MessagesEngine {
         }
     }
 
+    /// Sends what is due now, outside the loop that runs while Plain is active: an inline reply
+    /// from a notification, with Plain in the background or not running (notifications §5).
+    /// Returns once nothing due is left or `seconds` have passed; true when no own message is
+    /// still on its way.
+    func sendDueNow(within seconds: TimeInterval) async -> Bool {
+        await boot()
+        guard store != nil, token != nil, session?.enrolled == true else { return false }
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while ContinuousClock.now < deadline, !Task.isCancelled {
+            // A drain already running (the active loop's) is asked to look again instead.
+            await drainOutbox(waitingOnce: false)
+            if await dueMessages() == 0 { break }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        return await dueMessages() == 0
+    }
+
+    /// Own messages that are due or on their way (not held for an accept, not failed).
+    private func dueMessages() async -> Int64 {
+        guard let store else { return 0 }
+        return (try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (1, 2)") } ?? 0) ?? 0
+    }
+
     /// Sends what is due, oldest first. One item at a time: a conversation's order is its
-    /// messages' order.
-    private func drainOutbox() async {
+    /// messages' order. One drain runs at a time; a call while one runs makes it look again.
+    private func drainOutbox(waitingOnce: Bool = true) async {
+        if draining {
+            drainAgain = true
+            return
+        }
+        draining = true
+        defer { draining = false }
+        repeat {
+            drainAgain = false
+            await drainDue(scheduleWake: waitingOnce)
+        } while drainAgain && !Task.isCancelled
+    }
+
+    private func drainDue(scheduleWake: Bool) async {
         while !Task.isCancelled, let store, token != nil, session?.enrolled == true {
             let now = nowMs
             let due = try? await store.read { db -> (item: OutboxItem?, next: Int64?) in
@@ -70,7 +106,7 @@ extension MessagesEngine {
             }
             guard let due, let item = due.item else {
                 // Nothing due now: come back when the earliest wait ends.
-                if let next = due?.next, UInt64(next) > now {
+                if scheduleWake, let next = due?.next, UInt64(next) > now {
                     let wait = Double(UInt64(next) - now) / 1000
                     Task { [weak self, sleep = config.sleep] in
                         await sleep(wait)
@@ -216,7 +252,10 @@ extension MessagesEngine {
             // The first message of a new DM is the request the other side sees.
         case .retry(let after):
             let age = Double(now - min(now, item.createdAt)) / 1000
-            if after == nil, age >= FixedChoices.messagesOutboxGiveUpAfter, item.kind != .receipt {
+            // "Not Delivered" only after a run of real tries: an item that waited while Plain was
+            // closed gets its tries before it gives up (and comes back on the next connect).
+            let tried = item.attempts + 1 >= FixedChoices.messagesOutboxBackoff.count
+            if after == nil, age >= FixedChoices.messagesOutboxGiveUpAfter, tried, item.kind != .receipt {
                 await markFailed(item, error: "no_answer")
             } else if item.kind == .receipt, age >= FixedChoices.messagesOutboxGiveUpAfter {
                 _ = try? await store.write { db in try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [item.id]) }
@@ -378,6 +417,41 @@ extension MessagesEngine {
                 """,
             arguments: [clientID.bytes, conversationRow, messageID, kind.rawValue, try JSONEncoder().encode(content), Int64(nowMs), Int64(nowMs)]
         )
+    }
+
+    /// The connection is back: items that gave up for want of an answer try again by themselves,
+    /// with their stored bundle (the reseal rule), within a day of their send.
+    func requeueUnanswered() async {
+        guard let store else { return }
+        let now = nowMs
+        let since = Int64(now) - Int64(FixedChoices.messagesOutboxAutoRetryWithin * 1000)
+        let moved = (try? await store.write { db -> Int in
+            let ids = try Int64.fetchAll(
+                db,
+                sql: """
+                    SELECT o.id FROM outbox o LEFT JOIN message m ON m.id = o.message_id
+                    WHERE o.state = 3 AND o.last_error = 'no_answer' AND o.kind != 4 AND coalesce(m.sent_at, o.created_at) >= ?
+                    """,
+                arguments: [since]
+            )
+            for id in ids {
+                try db.execute(
+                    sql: """
+                        UPDATE outbox SET state = CASE WHEN bundle IS NULL THEN 1 ELSE 2 END, attempts = 0, next_attempt_at = ?, created_at = ?,
+                          last_error = NULL WHERE id = ?
+                        """,
+                    arguments: [Int64(now), Int64(now), id]
+                )
+                try db.execute(sql: "UPDATE message SET state = 0 WHERE state = 2 AND id = (SELECT message_id FROM outbox WHERE id = ? AND kind = 0)", arguments: [id])
+            }
+            return ids.count
+        }) ?? 0
+        guard moved > 0 else { return }
+        await publishAll()
+        for conversation in (try? await store.read({ db in try String.fetchAll(db, sql: "SELECT DISTINCT c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.state IN (1, 2)") })) ?? [] {
+            emit(.messagesChanged(conversationID: conversation))
+        }
+        wakeOutbox()
     }
 
     func publishUnsent() async {

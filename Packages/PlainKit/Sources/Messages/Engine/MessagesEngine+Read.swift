@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 import PlainSQLite

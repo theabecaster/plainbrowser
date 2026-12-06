@@ -52,8 +52,10 @@ private struct KeyboardReveal<ID: Hashable, Growth: Equatable>: ViewModifier {
                 reveal(after: FixedChoices.passportKeyboardSettle)
             }
             .onChange(of: growth) {
+                // The text wrapped to another line, or the field just took the keyboard: after the
+                // keyboard's rise either way, so a scroll for the growth never runs ahead of it.
                 guard focused else { return }
-                reveal(after: 0)
+                reveal(after: FixedChoices.passportKeyboardSettle)
             }
     }
 

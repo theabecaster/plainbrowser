@@ -128,7 +128,11 @@ struct PassportSignInForm: View {
             // typo check, Resend, the spam line when the wait ends) is kept in view too.
             if grew, focus != nil { keepInView(focus, after: 0.1) }
         }
-        .onChange(of: room, initial: true) { _, room in fit.room = room }
+        .onChange(of: room, initial: true) { _, room in
+            fit.room = room
+            // The keyboard rising or settling changes the room: scroll again for the room it leaves.
+            if focus != nil { keepInView(focus, after: 0.05) }
+        }
         .animation(reveal, value: phase)
         .animation(reveal, value: flow.stage == .print)
         .onChange(of: phase, initial: true) { _, phase in focusFor(phase) }

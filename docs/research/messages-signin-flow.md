@@ -74,7 +74,9 @@ Step B, **Check Your Email**, same screen:
 - VoiceOver: when the code field appears, "Code sent to ana@example.com" is announced and focus
   moves to it.
 
-Then: a new account goes to screen 3, a returning one opens Messages.
+Then: a new account goes to screen 3, a returning one opens Messages with its name and photo,
+restored from the account (protocol §9A). A returning account with no profile this phone can
+read (its account key was replaced, or it never saved one) gets screen 3a first.
 
 ### 3. Your profile (new accounts only)
 
@@ -93,6 +95,15 @@ Then: a new account goes to screen 3, a returning one opens Messages.
 Start Messaging saves both. The card's stamp lands while the save runs (no added wait), then the
 sheet closes into Messages. If the person closes the sheet here, the account exists without a
 username; the next open of Messages comes back to this screen.
+
+### 3a. Your name (a returning account whose profile did not come back)
+
+- Title: **Your Profile**. The card above shows the account's username.
+- Field: **Name (optional)**, empty, focused.
+- Line under it: **People you message see your name.**
+- Button: **Continue**. Always on: an empty name is an answer too, and saves the account's profile.
+- Asked once: Continue, Not Now (the intro's), or closing the sheet ends it for this phone. A
+  name typed before closing is saved.
 
 ### 4. Messages
 

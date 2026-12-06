@@ -8869,6 +8869,13 @@ design is this, user data isn't per device." The name lived only in the device's
   the account once the keys are made. `AppleNameMemory` shrinks to its one job no account can
   do: Apple's name for an Apple ID whose sign-in failed before any account existed. The pending
   slot and the per-account store are gone.
+- **A returning account's sign-in waits for ready.** The Apple or email button stays busy while
+  the device enrolls and reads the profile (at most `passportSessionWait` more), so the Passport
+  never flashes its home before the name step, and `onSignedIn` fires once the account is ready
+  (it may still turn out to need the name). Past the wait the home shows and the step follows.
+- **The handle step is the profile's answer.** A new account's name field is optional; the device
+  that sets the username writes the profile (empty name included), so a person who skipped the
+  name is never asked again.
 - **The photo is kept now**, in the blob and in a file beside the session, at most 160 KiB
   sealed (a 320-pixel JPEG is far under). It is not yet sent to friends: `profile.avatar` needs
   an attachment upload per conversation, left for the avatar lane.

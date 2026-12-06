@@ -37,8 +37,9 @@ enum PassportFormField: Hashable {
 /// controls under it.
 private enum PassportFormAnchor: Hashable {
     case email, code
-    /// The username row (kept in view with the name over it) and the profile's Continue.
-    case handle, profileEnd
+    /// The username row (kept in view with the name over it), the username's line and the name
+    /// step's line.
+    case handle, handleLine, nameLine
     /// The form's foot, under its last control (the intro's Not Now): kept in view whenever the
     /// whole form fits over the keyboard, so nothing it offers hides under the keys.
     case end
@@ -439,6 +440,7 @@ struct PassportSignInForm: View {
                 isProblem: flow.handleStatus.isUnavailable || flow.failure != nil
             )
             .accessibilityIdentifier("passportHandleLine")
+            .id(PassportFormAnchor.handleLine)
             if case .failed = flow.handleStatus {
                 Button("Try Again") { flow.retryHandleCheck() }
                     .font(.subheadline.weight(.semibold))
@@ -454,7 +456,6 @@ struct PassportSignInForm: View {
             .accessibilityLabel(flow.busy == .handle ? "Saving" : "Continue")
             .accessibilityIdentifier("passportHandleContinue")
             .padding(.bottom, Spacing.s)
-            .id(PassportFormAnchor.profileEnd)
         }
     }
 
@@ -477,6 +478,7 @@ struct PassportSignInForm: View {
                 .id(PassportFormAnchor.handle)
             PassportLine(text: flow.failure?.line ?? "People you message see your name.", isProblem: flow.failure != nil)
                 .accessibilityIdentifier("passportNameLine")
+                .id(PassportFormAnchor.nameLine)
             Button { Task { await flow.saveName() } } label: {
                 PassportButtonLabel(title: "Continue", isBusy: flow.busy == .name)
             }
@@ -485,7 +487,6 @@ struct PassportSignInForm: View {
             .accessibilityLabel(flow.busy == .name ? "Saving" : "Continue")
             .accessibilityIdentifier("passportNameContinue")
             .padding(.bottom, Spacing.s)
-            .id(PassportFormAnchor.profileEnd)
         }
     }
 
@@ -533,10 +534,11 @@ struct PassportSignInForm: View {
         let own: PassportFormAnchor = switch field {
         case .email: .email
         case .code: .code
-        // The name with the username under it (or, alone, its Continue); the username with its
-        // line and Continue.
-        case .name: flow.stage == .name ? .profileEnd : .handle
-        case .handle: .profileEnd
+        // Where the whole form doesn't fit (a phone on its side, an accessibility size), the field
+        // and its line come first; Continue is a scroll away, and Return is Continue. The name
+        // keeps the username under it in view.
+        case .name: flow.stage == .name ? .nameLine : .handle
+        case .handle: .handleLine
         }
         fit.pending = Task { @MainActor in
             try? await Task.sleep(for: .seconds(delay))

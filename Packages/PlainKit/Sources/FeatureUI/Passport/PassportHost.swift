@@ -108,14 +108,13 @@ public final class PassportHost {
     ///   root); asked each time, so it follows the active window.
     public func install(messages: MessagesService, presenter: @escaping () -> UIViewController?) {
         install(service: MessagesPassportService(messages), authorizer: PassportAuthorizer(), presenter: presenter)
-        // People Nearby over Bluetooth and Messages' session (docs/research/nearby.md). Off while
-        // the app has no Bluetooth usage string: WebKit turns off a browser's page scripts when its
-        // Info.plist carries one (In-App Browser Privacy), so the key is out until People Nearby
-        // moves to a transport that needs no prohibited string (docs/decisions.md).
-        let radioAllowed = Bundle.main.object(forInfoDictionaryKey: "NSBluetoothAlwaysUsageDescription") != nil
-        nearby = radioAllowed ? { service in
+        // People Nearby over Wi-Fi (Bonjour) and Messages' session (docs/research/nearby.md),
+        // only when Info.plist lets the app advertise and browse its service. Never Bluetooth:
+        // WebKit turns off a browser's page scripts when its Info.plist has a Bluetooth usage
+        // string (In-App Browser Privacy, docs/decisions.md).
+        nearby = BonjourNearbyTransport.isAvailable() ? { service in
             PassportNearby(session: NearbySession(
-                transport: BluetoothNearbyTransport(), directory: NearbyServerDirectory(api: messages), me: PassportNearby.me(service)
+                transport: BonjourNearbyTransport(), directory: NearbyServerDirectory(api: messages), me: PassportNearby.me(service)
             ))
         } : nil
         let safety = MessagesSafety(engine: messages)
@@ -351,7 +350,7 @@ public final class PassportHost {
         }
     }
 
-    /// People Nearby on a scripted radio and server: the simulator has no Bluetooth.
+    /// People Nearby on a scripted radio and server: captures need people around.
     private static func debugNearby(_ name: String) -> (any PassportService) -> PassportNearby? {
         { service in
             let radio = ScriptedNearbyTransport(
@@ -364,10 +363,10 @@ public final class PassportHost {
             let session = NearbySession(transport: radio, directory: server, me: PassportNearby.me(service))
             if name == "nearby-found" {
                 Task { @MainActor in
-                    var around: [(broadcast: String, rssi: Int)] = []
-                    around.append((await server.add(name: "Leo Martínez", handle: "leo"), -48))
-                    around.append((await server.add(name: "", handle: "mara.k"), -61))
-                    around.append((await server.add(name: "Sam Okafor", handle: "sam"), -70))
+                    var around: [String] = []
+                    around.append(await server.add(name: "Leo Martínez", handle: "leo"))
+                    around.append(await server.add(name: "", handle: "mara.k"))
+                    around.append(await server.add(name: "Sam Okafor", handle: "sam"))
                     radio.around = around
                 }
             }

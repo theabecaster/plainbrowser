@@ -32,9 +32,9 @@ All read 2026-12-06.
 | B1 | Privacy policy URL works | **Blocker, Owner** | `plainbrowser.com/privacy` answered 404. The server now serves it (`/privacy`, from `docs/privacy.md`); it goes live with the next production server deploy. Check `curl -sI https://plainbrowser.com/privacy` answers 200, then enter it in App Store Connect |
 | B2 | Terms page and agreeing to it (1.2) | **Fixed; Owner deploys** | `/terms` answered 404, and nothing in the app asked users to agree to terms. `docs/terms.md` is served at `/terms`; the sign-in form says "By continuing, you agree to the Terms of Use and Privacy Policy." with both as links |
 | B3 | Privacy manifests | **Fixed** | No target had a `PrivacyInfo.xcprivacy`; App Store Connect refuses such uploads (since 2024-05-01). The app and the three extensions now have one; see "Privacy manifests" |
-| B4 | CoreBluetooth in the binary without a usage string | **Blocker (nearby-mpc lane)** | People Nearby's `BluetoothNearbyTransport` still links CoreBluetooth into the Release app, and `NSBluetoothAlwaysUsageDescription` must stay out (prohibited for browsers). Upload validation rejects a binary that references a protected API without its purpose string (ITMS-90683). The MultipeerConnectivity move must remove every CoreBluetooth reference from the Release binary before upload; see the symbol proof |
-| B5 | Site Comments' word filter is empty | **Blocker, Owner** | 1.2 asks for "a method for filtering objectionable material from being posted". `server/internal/comments/blocked-words.txt` has no entries, so the word filter refuses nothing (the link filter and limits work). Seed it with long, specific slurs and threats before review, as its header says |
-| B7 | People Nearby ships dormant (2.5.19) | **Blocker (nearby-mpc lane)** | "Don't include any hidden, dormant, or undocumented features." People Nearby's code is in the Release binary with its row hidden. Ship it working and visible, or compile it out of Release, before submission |
+| B4 | CoreBluetooth in the binary without a usage string | **Closed (nearby-mpc lane, 2026-12-06)** | People Nearby moved to Network.framework Bonjour (Multipeer Connectivity is deprecated in iOS 27). The CoreBluetooth transport is deleted. A Release build for iOS links no CoreBluetooth in the app or any extension, and `nm -m` finds no `CBCentralManager`, `CBPeripheralManager` or `CBUUID` symbol |
+| B5 | Site Comments' word filter is empty | **Fixed (word-filter lane, 2026-12-06); Owner deploys** | 1.2 asks for "a method for filtering objectionable material from being posted". `server/internal/comments/blocked-words.txt` now holds 249 slurs, hate terms and sexually explicit terms from LDNOOBW (en, es; CC-BY-4.0), trimmed of words with innocent uses, matched by whole words. It goes live with the next production server deploy |
+| B7 | People Nearby ships dormant (2.5.19) | **Closed (nearby-mpc lane, 2026-12-06)** | People Nearby is wired whenever Info.plist lists its Bonjour service, which Release does: it ships visible and working |
 | B6 | A reviewer can sign in | **Owner** | Messages and Site Comments need an account. Put a demo account (an email that receives codes, or steps for Sign in with Apple) in App Review notes; sign-up must be open and under `max_accounts` while in review, and the away switch off |
 
 ## Info.plist and entitlements, every target
@@ -42,7 +42,7 @@ All read 2026-12-06.
 | Item | Status | Proof and notes |
 |---|---|---|
 | No prohibited browser usage strings (`NSPhotoLibraryUsageDescription`, `NSLocationAlways…`, `NSHomeKitUsageDescription`, `NSBluetoothAlwaysUsageDescription`, `NSHealth…`) | **Done** | Release `Plain.app/Info.plist` dump: none present. The extensions have no usage strings |
-| Usage strings present are used and worded for what they do | **Done** | Camera (sites, Passport's code scanner), Microphone (sites, dictation), Speech Recognition (`requiresOnDeviceRecognition = true`, so "nothing you say is sent anywhere" holds), Location When In Use (sites only; Plain itself only reads the status), Local Network (pages on the network; the nearby-mpc lane must widen it if MultipeerConnectivity uses it, and add `NSBonjourServices`), Face ID (private tabs), Photo Library Add (saving images) |
+| Usage strings present are used and worded for what they do | **Done** | Camera (sites, Passport's code scanner), Microphone (sites, dictation), Speech Recognition (`requiresOnDeviceRecognition = true`, so "nothing you say is sent anywhere" holds), Location When In Use (sites only; Plain itself only reads the status), Local Network (pages on the network, and People Nearby; `NSBonjourServices` lists `_plain-nearby._tcp`), Face ID (private tabs), Photo Library Add (saving images) |
 | http and https in `CFBundleURLTypes` | **Done** | Default-browser requirement 1 |
 | No `UIWebView` | **Done** | Not referenced anywhere |
 | On launch, a field for a URL | **Done** | The browser opens on the search field; the first-run intro is skipped when Plain is launched for a link (`SceneDelegate`, `showsIntro`) |
@@ -116,7 +116,7 @@ The app's `PrivacyInfo.xcprivacy` lists the same collected types.
 
 | Requirement | Messages | Site Comments | Status |
 |---|---|---|---|
-| Filter objectionable material | E2EE, so no content filter is possible; what stands in: a stranger's request carries one text message until accepted, 3 declined requests stop that person for good, rate limits (moderation §4), Block | Word filter (**empty**, B5), link filter (URL shorteners), duplicates, rate limits, per-host switches | **Owner** (B5). **Watch** for Messages: Apple has approved end-to-end encrypted messengers without content scanning, but no guideline exempts them; App Review notes must explain the request gate |
+| Filter objectionable material | E2EE, so no content filter is possible; what stands in: a stranger's request carries one text message until accepted, 3 declined requests stop that person for good, rate limits (moderation §4), Block | Word filter (LDNOOBW, trimmed; B5), link filter (URL shorteners), duplicates, rate limits, per-host switches | **Owner** deploys (B5). **Watch** for Messages: Apple has approved end-to-end encrypted messengers without content scanning, but no guideline exempts them; App Review notes must explain the request gate |
 | Report offensive content | Long press, Report…; chat menu; requests | Comment menu, Report | **Done** |
 | Timely response | Owner reads every report within 24 hours (moderation §10), with a push per report | Same | **Owner**: keep the 24-hour promise during review and after |
 | Block abusive users | Chat menu, Block; requests | Comment menu, Block @handle (their comments leave the view) | **Done** |
@@ -142,7 +142,7 @@ The app's `PrivacyInfo.xcprivacy` lists the same collected types.
 | 2.5.1 public APIs only | **Done** | The private selectors in the tree (`_killWebContentProcess`, `_webProcessIdentifier`, `_setDragInteractionPolicy:`, `IdleProbe`, `TestKeyboard`) are all inside `#if DEBUG`; the Release binary's strings carry none of them (symbol proof) |
 | 2.5.6 WebKit | **Done** | `WKWebView` only |
 | 2.5.16 extensions related to the app | **Done** | Widgets (search, favorites), notifications (Messages), share (send to a chat) |
-| 2.5.19 no hidden or dormant features | **Blocker** (B7) | People Nearby ships dormant. Launch-argument test hooks cannot be reached from an App Store install |
+| 2.5.19 no hidden or dormant features | **Done** (B7 closed) | People Nearby ships visible and working. Launch-argument test hooks cannot be reached from an App Store install |
 | 3.1 payments | **Done** | No StoreKit, purchases or tips |
 | 4.2 minimum functionality, 4.3 spam | **Done** | A full browser with its own engine features, sync and Messages |
 | 4.5.4 push | **Done** | Notifications are asked for after sign-up, never required, never marketing; pushes carry only ciphertext |
@@ -180,12 +180,12 @@ algorithms. Plain is a mass-market product; Apple's table asks for no documents 
 2. App Store Connect: privacy policy URL `https://plainbrowser.com/privacy`, support URL `https://plainbrowser.com/support`.
 3. App Store Connect: the App Privacy answers above.
 4. App Store Connect: the age rating answers above (16+).
-5. Seed `server/internal/comments/blocked-words.txt` (B5) and deploy.
+5. Deploy the server with the seeded word filter (B5).
 6. App Review notes: a demo account and how to sign in; that Messages is end-to-end encrypted, so moderation is report-based (the terms, Report, Block, the 24-hour review); sign-ups open during review (B6).
 7. Developer portal: Sign in with Apple server notification URL on the production App ID.
 8. Confirm data processing agreements with Railway, Cloudflare and Resend.
 9. The lawyer's read of `docs/terms.md`, the GPL question and Texas SB 2420.
-10. Before upload: the nearby-mpc lane leaves no CoreBluetooth reference in the Release binary (B4) and no dormant Nearby code (B7).
+10. Done (nearby-mpc lane): no CoreBluetooth reference in the Release binary (B4) and no dormant Nearby code (B7).
 
 ## Proofs
 
@@ -202,9 +202,9 @@ From a Release build of `store-ready` (generic iOS, unsigned), on m6desk:
   `NSFileModificationDate`, `URLResourceValues.creationDate`, `.contentModificationDate`,
   `mach_absolute_time`; Notifications and Share `NSUserDefaults`, `NSFileModificationDate`;
   Widgets `NSUserDefaults`.
-- **CoreBluetooth (B4):** the Release `Plain` binary imports `CBCentralManager`,
-  `CBPeripheralManager`, `CBMutableService`, `CBUUID` and their option keys (People Nearby's
-  transport). This must read empty before an upload.
+- **CoreBluetooth (B4):** reads empty since the nearby-mpc lane: `otool -L` shows no
+  CoreBluetooth in `Plain` or any extension, and `nm -m` finds no `CB*` symbol (Release, iOS,
+  2026-12-06).
 - **Private API:** `strings` over all four binaries finds none of `_killWebContentProcess`,
   `_webProcessIdentifier`, `_setDragInteractionPolicy`, `_isPlayingAudio`,
   `TIPreferencesController`, `UIViewAnimationState`, `allWindowsIncludingInternalWindows`, `localhost:`.

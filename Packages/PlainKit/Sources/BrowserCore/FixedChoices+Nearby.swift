@@ -13,19 +13,10 @@ extension FixedChoices {
     /// What the server said a heard token names is trusted this long, then asked again: a little
     /// over one rotation, so a recorded token replayed later can't keep someone on the list.
     public static let nearbyNamingLife: TimeInterval = 300
-    /// "Close range": a phone heard weaker than this is left out. About one room in practice
-    /// (-60 at arm's length, -80 across a large room); farther away is not "nearby".
-    public static let nearbySignalFloor = -82
-    /// A person not heard for this long leaves the list: longer than a scan pause and a body
-    /// blocking the signal for a moment, short enough that someone who walked off goes.
+    /// A person not heard for this long leaves the list: three missed answers (one every
+    /// `nearbyProbeInterval`), so one dropped packet never hides anyone, and someone who walked
+    /// off or closed it goes within half a minute.
     public static let nearbyForget: TimeInterval = 30
-    /// Scanning runs without a pause this long after the view opens, so the first people show
-    /// within seconds…
-    public static let nearbyContinuousScan: TimeInterval = 20
-    /// …then on and off in these spans: half the radio time, and a phone that advertises the
-    /// whole time is still heard within one cycle.
-    public static let nearbyScanOn: TimeInterval = 4
-    public static let nearbyScanOff: TimeInterval = 4
     /// Heard tokens are asked about at most this often, in one request.
     public static let nearbyResolveInterval: TimeInterval = 1
     /// A token the server did not name (someone blocked, or a token that just rotated) is not
@@ -36,9 +27,27 @@ extension FixedChoices {
     public static let nearbyRetryInterval: TimeInterval = 10
     /// The server's limit on ids per resolve (wire §8A).
     public static let nearbyResolveBatch = 16
-    /// A phone that offers its service but no token in its advertisement is asked over a
-    /// connection at most this often (the GATT read fallback).
-    public static let nearbyReadRetry: TimeInterval = 30
-    /// GATT reads at once: a crowded room never opens more connections than this.
-    public static let nearbyReadsAtOnce = 2
+    /// A phone found on the network is checked this often with a bare connection (no data):
+    /// Bonjour keeps a phone that walked off in its list for minutes, so only a phone that
+    /// answers counts as here.
+    public static let nearbyProbeInterval: TimeInterval = 10
+    /// A check that gets no answer in this long counts as missed.
+    public static let nearbyProbeTimeout: TimeInterval = 5
+    /// Checks at once: a crowded room never opens more connections than this.
+    public static let nearbyProbesAtOnce = 4
+    /// Phones followed at once: anything beyond is left out, so a flood of fake services can't
+    /// turn into a flood of connections or server requests.
+    public static let nearbyPeersAtMost = 64
+    /// A phone that missed this many checks in a row is checked only every `nearbyProbeBackoff`,
+    /// and is the first to give up its place to a newcomer when `nearbyPeersAtMost` is full.
+    public static let nearbyProbeMisses = 3
+    public static let nearbyProbeBackoff: TimeInterval = 60
+    /// Connections this phone's own listener takes per second; more wait or are refused by the
+    /// system. Each is closed unread, and 64 phones checking every 10 s make about 6.
+    public static let nearbyConnectionsPerSecond = 16
+    /// This phone's last names it never checks or hears: the browser finds its own service too,
+    /// and Bonjour can keep a rotated name for a while (8 names: over half an hour of rotations).
+    public static let nearbyOwnNamesKept = 8
+    /// A browser or listener that failed (the network changed under it) is made again after this.
+    public static let nearbyRestartDelay: TimeInterval = 3
 }

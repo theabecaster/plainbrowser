@@ -2,10 +2,10 @@
 import Foundation
 import MessagesCore
 
-/// A scripted radio and server for People Nearby (Debug builds and tests): the simulator has no
-/// Bluetooth. `-PlainPassport nearby-<scene>` uses them for captures.
+/// A scripted radio and server for People Nearby (Debug builds and tests): captures need people
+/// around who aren't there. `-PlainPassport nearby-<scene>` uses them.
 public final class ScriptedNearbyTransport: NearbyTransport, @unchecked Sendable {
-    public enum Call: Equatable, Sendable { case start, advertise(String?), scan(Bool), stop }
+    public enum Call: Equatable, Sendable { case start, advertise(String?), stop }
 
     private let lock = NSLock()
     private var _authorization: NearbyAuthorization
@@ -15,11 +15,11 @@ public final class ScriptedNearbyTransport: NearbyTransport, @unchecked Sendable
     public var radioOnStart: NearbyRadio?
     /// Broadcasts heard every second, when the script runs by itself (read at each beat, so a
     /// script can fill it after `start`).
-    public var around: [(broadcast: String, rssi: Int)] {
+    public var around: [String] {
         get { lock.withLock { _around } }
         set { lock.withLock { _around = newValue } }
     }
-    private var _around: [(broadcast: String, rssi: Int)] = []
+    private var _around: [String] = []
     /// Beats on their own (Debug captures); tests deliver events themselves.
     public var runsByItself = false
     private var loop: Task<Void, Never>?
@@ -49,14 +49,13 @@ public final class ScriptedNearbyTransport: NearbyTransport, @unchecked Sendable
             try? await Task.sleep(for: .milliseconds(300))
             if let radio { self?.emit(.radio(radio)) }
             while !Task.isCancelled, let self {
-                for (broadcast, rssi) in self.around { self.emit(.heard(peer: UUID(), broadcast: broadcast, rssi: rssi)) }
+                for broadcast in self.around { self.emit(.heard(broadcast: broadcast)) }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
     }
 
     public func advertise(_ broadcast: String?) { lock.withLock { _calls.append(.advertise(broadcast)) } }
-    public func scan(_ on: Bool) { lock.withLock { _calls.append(.scan(on)) } }
 
     public func stop() {
         loop?.cancel()

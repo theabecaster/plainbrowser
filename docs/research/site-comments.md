@@ -453,10 +453,12 @@ category is 5 (Something else). The header line says the thread is not the site'
 
 ### Filters, before a comment is stored
 
-- **Word filter:** a short list of slurs and threats in `server/comments/blocked-words.txt`
-  (owner-maintained). Body and entries are both normalized (NFKC, lowercase, every character that
-  is not a letter or digit removed); a match is an entry occurring as a substring of the
-  normalized body. A match: `422 blocked_text` ("This comment can't be posted."). It is a
+- **Word filter:** slurs, hate terms and sexually explicit terms in
+  `server/internal/comments/blocked-words.txt` (owner-maintained, seeded from LDNOOBW and
+  trimmed; decisions 2026-12-06). Body and entries are both folded (NFKD, lowercase, accents
+  dropped) and split into words at every character that is not a letter or digit; a match is an
+  entry's words in a row (the last maybe plural), or run together as one word. Never part of a
+  word. A match: `422 blocked_text` ("This comment can't be posted."). It is a
   floor, not a judge; reports do the rest.
 - **Links:** section 7.
 - **Link filter:** a link whose host, or any parent domain of it, is in

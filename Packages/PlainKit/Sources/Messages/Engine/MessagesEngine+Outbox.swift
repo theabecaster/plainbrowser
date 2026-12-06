@@ -390,8 +390,11 @@ extension MessagesEngine {
             )
             if let message = try item.message(in: db), item.kind == .message {
                 try db.execute(sql: "UPDATE message SET state = 2 WHERE id = ? AND state = 0", arguments: [message])
-                // Unsent while it was on its way and never delivered: nothing is left to keep.
-                if try db.int("SELECT 1 FROM message WHERE id = ? AND state = ? AND seq IS NULL", [message, StoredMessageState.unsent.rawValue]) != nil {
+                // Unsent while it was on its way, and refused: nothing is left to keep. With no
+                // answer the server may hold it: the bundle stays, goes again on the next connect
+                // (`requeueUnanswered`), and the unsend follows its `seq` (review N5).
+                if error != "no_answer",
+                   try db.int("SELECT 1 FROM message WHERE id = ? AND state = ? AND seq IS NULL", [message, StoredMessageState.unsent.rawValue]) != nil {
                     try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
                     try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [message])
                 }

@@ -533,6 +533,10 @@ actor PreviewBackend: MessagesBackend {
 
     func sendDueNow(within seconds: TimeInterval) -> Bool { true }
 
+    func conversationID(forPushThread thread: String) -> String? { nil }
+
+    func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) -> Bool { false }
+
     @discardableResult
     func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) -> Bool {
         guard var c = byID[conversationID], let me = account.account else { return false }

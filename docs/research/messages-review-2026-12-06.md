@@ -46,10 +46,10 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 |---|---|---|---|
 | **B1** | TestFlight talks to an old production server. Read Receipts never send, settings and deletions never sync, and history never reaches a new phone. | Railway prod deploys `server-prod` = `e7990a79`; migrations 0016 and 0017 and `history_log.go` are missing | Do package 1: validate the keys, fast-forward `server-prod`, and let migrations 0016 and 0017 run. **Server side ready (r2-prod-promote, 2026-12-06); closes when the lead promotes (`messages-prod-deploy.md` §9).** |
 | N1 | A deploy that fails after its migrations leaves the old build serving. Its next restart crash-loops, and Messages, sign-in and the apex pages go down. On 12-06 at 02:26, production logged "apple: key is not PEM" 6 times. | `internal/app/app.go:133-145,405-408,449-458`; `internal/db/migrate.go:127-131` | Parse the `.p8` keys in `config.Load` before `Migrate`. Document "fix forward, never restart the old deployment". **Closed (r2-prod-promote, 2026-12-06).** |
-| N2 | A message read while the chat is open never sends Read. The sender stays on Delivered. | Engine`+Apply.swift:229-236,467`; `+Actions.swift:503,512` | Queue a `read` receipt in the visible-chat branch of `applyBody`, batched per sender. |
-| N3 | On a cold launch, tapping a generic "New message" row does nothing, and an inline reply typed there is lost. | `Messages/Notifications/MessagesNotifications.swift:254-255,278-283`; `NotificationPresenter.swift:31-41` | Resolve the thread ref after boot and the list load. Wait for the engine before a reply. Keep the text as a draft if it still fails. |
+| N2 | A message read while the chat is open never sends Read. The sender stays on Delivered. | Engine`+Apply.swift:229-236,467`; `+Actions.swift:503,512` | Queue a `read` receipt in the visible-chat branch of `applyBody`, batched per sender. **Closed 2026-12-06 (r2-not-lost).** |
+| N3 | On a cold launch, tapping a generic "New message" row does nothing, and an inline reply typed there is lost. | `Messages/Notifications/MessagesNotifications.swift:254-255,278-283`; `NotificationPresenter.swift:31-41` | Resolve the thread ref after boot and the list load. Wait for the engine before a reply. Keep the text as a draft if it still fails. **Closed 2026-12-06 (r2-not-lost).** |
 | N4 | A new phone waiting for its account key shows only Continue and Not Now. The Messages list is then empty and says nothing, so the user gets no history and no explanation. | `FeatureUI/Passport/PassportFlow.swift:266-273`; `PassportSignInForm.swift:99-124`; `PassportView.swift:162-170` | Show the setup rows in the intro, the Passport sheet and a Messages-list banner while `.settingUp`. Gate Add a Friend on the setup step. |
-| N5 | An unsend on a send that got no answer is dropped. The recipient keeps the message. | Engine`+Outbox.swift:339-341,391-397`; `+Actions.swift:386-393,450-456` | Never delete on `no_answer`. Keep the sealed bundle so the resend gets its position number and the unsend follows. |
+| N5 | An unsend on a send that got no answer is dropped. The recipient keeps the message. | Engine`+Outbox.swift:339-341,391-397`; `+Actions.swift:386-393,450-456` | Never delete on `no_answer`. Keep the sealed bundle so the resend gets its position number and the unsend follows. **Closed 2026-12-06 (r2-not-lost).** |
 | N6 | A pending key-change card can fall outside the loaded messages. Accept is nowhere on screen, and messages stay held. | Engine`+Read.swift:236-237`; `FeatureUI/Messages/ConversationViewController.swift:250` | Always load unaccepted key notices and pin them in view, or make the "Not delivered to Leo" footer jump to the card. |
 | N7 | History records from a sender device this phone has not learned yet are marked seen and lost for good. This covers a phone offline past 30 days, a key change, and a friend with more than 101 device lists. | Engine`+History.swift:392-395,409-425`; `MessagesCore/Trust.swift:412-428` | Refresh the sender's device list and page through its history. Park unknown records, do not mark them seen, and retry after a list change or Accept. **Closed (r2-history, 2026-12-06): `history_wait`, retried when the pin moves.** |
 | N8 | History restore stops for good at the first record from a deleted account whose keys the server purged after 90 days. Nothing after it arrives, in any chat. | Engine`+History.swift:296-303,409-413`; `internal/devices/history.go:95-160` | Treat 404 and "deleted" as final: skip the record and keep reading. Wait only when the outcome is unknown. **Closed (r2-history, 2026-12-06).** |
@@ -62,9 +62,9 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 | N15 | Delete Account never reaches a phone that shows "Sign in again". That phone keeps the readable history. | Engine`.swift:396-415`; `+Read.swift:29-30`; `internal/auth/delete.go:154-187` | Keep a deletion-check credential and the account id in `ended_sessions`. Erase everything at activation on `account_deleted`. |
 | N16 | After two cancelled or failed re-checks, Delete Account is locked until 00:00 UTC, and the screen says "a few minutes". | `internal/auth/delete.go:41,61`; `internal/auth/limits.go:31`; `PassportHome.swift:280-285` | Count the limit only when a deletion commits. Show the real wait from `retry_after_s`. |
 | N17 | One free account can download about 10 GB of history an hour and reach the $20 Railway cap in about a day. All users then go down. This opens once B1 ships. | `internal/devices/history_log.go:45,220,240-241` | Add a per-account daily byte budget for history reads. **Closed (r2-prod-promote, 2026-12-06): per account and service-wide, with alerts.** |
-| N18 | One source can use up the 90-a-day email budget. Email sign-in, "Sign in again" and email Delete then stop for everyone. | `internal/auth/email.go:248,286-293,312,325` | Reserve per-source allowances atomically. Give re-checks their own reserve. Add a lower per-source daily cap. |
-| N19 | Ten addresses can use up the 50-a-day account limit, which closes sign-up silently with the wrong message. | `internal/auth/limits.go:22`; `create.go:62-67`; `passkey.go:441-475` | Count only accounts that get a handle. Alert at 80%. Show "New accounts are paused for now. Try again tomorrow." |
-| N20 | An abusive edit in a report never verifies, so moderation sees only the harmless original. | `internal/devices/report_items.go:99,139` | Check the class against the body kind (control for edits). Add a flow test that reports an edited message. |
+| N18 (fixed, r2-abuse-privacy) | One source can use up the 90-a-day email budget. Email sign-in, "Sign in again" and email Delete then stop for everyone. | `internal/auth/email.go:248,286-293,312,325` | Reserve per-source allowances atomically. Give re-checks their own reserve. Add a lower per-source daily cap. |
+| N19 (fixed, r2-abuse-privacy) | Ten addresses can use up the 50-a-day account limit, which closes sign-up silently with the wrong message. | `internal/auth/limits.go:22`; `create.go:62-67`; `passkey.go:441-475` | Count only accounts that get a handle. Alert at 80%. Show "New accounts are paused for now. Try again tomorrow." |
+| N20 (fixed, r2-abuse-privacy) | An abusive edit in a report never verifies, so moderation sees only the harmless original. | `internal/devices/report_items.go:99,139` | Check the class against the body kind (control for edits). Add a flow test that reports an edited message. |
 
 ## 4. Minors
 
@@ -75,7 +75,7 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 - A 426 answer counts as a confirmed sign-out, so the token is dropped and the phone keeps getting notifications (Engine`+Account.swift:912-926`).
 - An offline sign-out throws away settings and history changes that have not synced (Engine`+Account.swift:861-869`).
 - A returning phone blocks again someone the user unblocked elsewhere (Engine`+Account.swift:635-643`).
-- Plain Dev only: dev sign-in without a launch argument fails, because the default name "Tester" fails the server's lowercase pattern (`PassportFlow.swift:718-722`).
+- (Fixed, r2-abuse-privacy.) Plain Dev only: dev sign-in without a launch argument fails, because the default name "Tester" fails the server's lowercase pattern (`PassportFlow.swift:718-722`).
 
 **Sync and history**
 - Your own concurrent reactions or edits from two phones can stay different for good (Engine`+Actions.swift:359-362,423-426`).
@@ -89,10 +89,10 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 - History traffic grows with devices times messages and can hit the shared per-account limits (Engine`+Receive.swift:245`; `history_log.go:44-45,186-189`).
 
 **Sending and notifications**
-- A cancelled stream task clears the handle of the stream that replaced it (Engine`+Receive.swift:100,109-110`).
-- The "visible" signal stops after a return from background, so the other phone buzzes (Engine`.swift:356-359`).
-- A mention in a muted group is dropped from the app badge (`Messages/MessagesService.swift:76-81`).
-- A lost acknowledgement of the last batch is not retried on reconnect (Engine`+Receive.swift:176,215-216`).
+- A cancelled stream task clears the handle of the stream that replaced it (Engine`+Receive.swift:100,109-110`). **Closed (r2-not-lost).**
+- The "visible" signal stops after a return from background, so the other phone buzzes (Engine`.swift:356-359`). **Closed (r2-not-lost).**
+- A mention in a muted group is dropped from the app badge (`Messages/MessagesService.swift:76-81`). **Closed (r2-not-lost).**
+- A lost acknowledgement of the last batch is not retried on reconnect (Engine`+Receive.swift:176,215-216`). **Closed (r2-not-lost).**
 - Stream rows are processed one at a time, so each costs one ack, one republish and one thread reload (Engine`+Receive.swift:124-125,236-249`).
 - Send in Plain to 5 or more chats always ends on "Waiting to send" (`ShellUI/Messages/MessagesService+UI.swift:116-123`).
 - A long note silently cuts the http link in the share extension and in Send in Plain (`PlainShare/ShareViewController.swift:280-285`; `MessagesSheets.swift:520-522`; Engine`+Actions.swift:206-208`).
@@ -100,19 +100,22 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 **Security and privacy**
 - A card image is downloaded whole before its size is checked (Engine`+Extras.swift:521-524`).
 - The notification extension removes rows by the push's plain `s`, not the decrypted target. This is inactive until the filtering entitlement is granted (`NotificationProcessor.swift:92-96`).
-- Group invites can be resent without limit after Delete (`internal/devices/delivery.go:67-80`).
+- (Fixed, r2-abuse-privacy.) Group invites can be resent without limit after Delete (`internal/devices/delivery.go:67-80`).
 - The Read Receipts row shows "On" before the settings restore, while the engine treats it as Off (Engine`+Actions.swift:710-713`).
-- A reported, deleted account's handle is kept as plain text, not as a keyed hash (`internal/devices/devices.go:749-754`).
-- `privacy.md` does not mention the encrypted history, settings and profile copies on the server (`docs/privacy.md:7-8`).
-- Used invites keep the inviter-invitee link after deletion (`internal/auth/delete.go:188`).
-- The legacy `email_codes` table keeps plain addresses forever (`migrations/0013_email.sql:15`).
+- (Fixed, r2-abuse-privacy.) A reported, deleted account's handle is kept as plain text, not as a keyed hash (`internal/devices/devices.go:749-754`).
+- (Fixed, r2-abuse-privacy.) `privacy.md` does not mention the encrypted history, settings and profile copies on the server (`docs/privacy.md:7-8`).
+- (Fixed, r2-abuse-privacy.) Used invites keep the inviter-invitee link after deletion (`internal/auth/delete.go:188`).
+- (Fixed, r2-abuse-privacy: dropped in 0019.) The legacy `email_codes` table keeps plain addresses forever (`migrations/0013_email.sql:15`).
 
 **Server**
 - History caps count bytes before removing duplicates, so retries near a cap get 507 and stall (`history_log.go:142,296`). **Closed (r2-history).**
 - The history byte cap ignores per-row overhead, so the real disk use is about 5 times higher (`history_log.go:25,33-34`). **Closed (r2-history: 256 bytes a row).**
 - `/readyz` can stay green during a database network stall (`internal/health/health.go:57-72`).
+- History caps count bytes before removing duplicates, so retries near a cap get 507 and stall (`history_log.go:142,296`).
+- The history byte cap ignores per-row overhead, so the real disk use is about 5 times higher (`history_log.go:25,33-34`).
+- (Fixed, r2-abuse-privacy.) `/readyz` can stay green during a database network stall (`internal/health/health.go:57-72`).
 - During the deploy overlap, the old build's deletion fails on the new foreign keys (`migrations/0017_account_data.sql`). **Closed (r2-prod-promote: 0018 cascades).**
-- Every history upload waits on one global lock and a full scan (`history_log.go:135-141`). **Closed (r2-history: sharded running total, 0019).**
+- Every history upload waits on one global lock and a full scan (`history_log.go:135-141`). **Closed (r2-history: sharded running total, 0020).**
 - There is no alert when the 8 GiB history total fills (`history_log.go:138-145`; `app.go:142-150`). **Closed (r2-prod-promote: `history_space`).**
 - The deploy doc names the wrong production branch and has no promotion steps (`docs/messages-prod-deploy.md:12-14`). **Closed (r2-prod-promote: §9).**
 

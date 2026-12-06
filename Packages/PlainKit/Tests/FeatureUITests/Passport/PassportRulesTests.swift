@@ -219,9 +219,11 @@ extension PassportQR.Rendered: Equatable {
     }
 
     @Test @MainActor func developmentAccountName() {
-        #expect(PassportFlow.developmentAccountName(arguments: ["Plain"]) == "Tester")
-        #expect(PassportFlow.developmentAccountName(arguments: ["Plain", "-PlainDevAccount"]) == "Tester")
-        #expect(PassportFlow.developmentAccountName(arguments: ["Plain", "-PlainDevAccount", ""]) == "Tester")
+        // The server's dev names are [a-z0-9_]{1,40}: the default and a picked name both fit.
+        #expect(PassportFlow.developmentAccountName(arguments: ["Plain"]) == "tester")
+        #expect(PassportFlow.developmentAccountName(arguments: ["Plain", "-PlainDevAccount"]) == "tester")
+        #expect(PassportFlow.developmentAccountName(arguments: ["Plain", "-PlainDevAccount", ""]) == "tester")
         #expect(PassportFlow.developmentAccountName(arguments: ["Plain", "-PlainDevAccount", "walk1"]) == "walk1")
+        #expect(PassportFlow.developmentAccountName(arguments: ["Plain", "-PlainDevAccount", "Walk2"]) == "walk2")
     }
 }

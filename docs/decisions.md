@@ -8523,7 +8523,7 @@ page. What was decided where the spec is silent:
   a Debug build of the release bundle id talks to dev, so its relying party, links and test
   sign-in must too. Before, such a build hid the test sign-in and named prod's host.
 - **`-PlainDevAccount <name>`** (Debug, dev server only) names the test sign-in's account; a
-  fresh name is a new account, for a sign-up walk. Without it the account is "Tester".
+  fresh name is a new account, for a sign-up walk. Without it the account is "tester" (lowercased: the server takes only `[a-z0-9_]`; review round 2).
 - **A Passport button in the Messages list's header**, after New Message
   (`person.crop.circle`, "Passport"). Signed in, the chip opens Messages, and the empty list's
   Add a Friend goes away with the first conversation, so nothing else reached Sign Out and
@@ -9500,6 +9500,114 @@ user." Research: `docs/research/messages-key-change.md`.
   "Change in Settings" line under the Off row (the brief fixes the row as "Off", and its sheet
   says Open Settings).
 
+## Messages: abuse limits and privacy text (2026-12-06, r2-abuse-privacy lane, review round 2 package 8)
+
+- **Email sends reserve atomically (N18).** Each allowance of a send (the source's hour and day,
+  the account's re-checks, the address's hour and day, the service's day) is taken in one
+  conditional upsert (`ratelimit.Reserve`) and given back when no code goes out. Before, the
+  source and address limits were looked at, then counted after the send, so concurrent starts
+  passed together.
+- **A source sends 5 codes an hour and 10 a day** (was 20 an hour, no day cap: one source could
+  use the whole 90). Shared addresses (offices, carrier NAT) are the cost; IPv6 phones get a /64
+  each, and a person needs one or two codes a day.
+- **The last 20 of the day's budget are for re-checks.** A re-check is `reauth` (Delete Account)
+  or a sign-in to an address that already has an account ("Sign in again", a new phone): the
+  person has an account to lose access to. The server tells them apart from the address, so the
+  app needs no change. New addresses stop at 70 (of 90) with `email_unavailable`; re-checks go on
+  to 90. Accepted: once the new-address part is used up, whether an address has an account shows
+  in the answer (204 or 503). That window is the alert's case, and each source still has only 10
+  sends a day. `email_budget` now alerts at 80 % of the new-address part, which fills first.
+- **A failed send keeps every allowance counted** (Codex round): the provider may have counted it,
+  and a source retrying through an outage must still stop at its 5 an hour. Only the code row goes,
+  so the 30-second wait does not hold the retry back.
+- **The 50 a day counts accounts that get a handle (N19).** The limit is checked when an account
+  is made and counted at its first handle, in the handle's transaction; it never refuses there, so
+  an account made just before the limit still finishes (the overshoot is bounded by the source's
+  5 a day). Sign-ups that stop at the handle step no longer close sign-up. A dev sign-in's account
+  is not counted, as before. Past the limit the answer is `429 signups_paused` with the seconds to
+  the UTC day's end, and the Passport says "New accounts are paused for now. Try again tomorrow."
+  (`PassportFailure.signUpsPausedToday`); older builds read the code as "Couldn't sign in."
+  `accounts_day` alerts at 80 %.
+- **Report evidence checks class against kind (N20).** An `edit` is a `control` envelope, so its
+  item verifies with class control; `text`, `card` and `media` need class message. A ban can rest
+  on an edit alone.
+- **Group requests stop after 3 deletions from one account** (M17's group leftover). A leave
+  while still a request counts in `group_declines(account_id, requester)`; at 3, that requester's
+  create or add naming the account answers `not_allowed`, the same "Couldn't add @ana." as a
+  block. Refusing, rather than adding silently as the DM rule does, because a group's member list
+  is signed and shown to everyone: there is no hidden way to add someone. Accepting the requester
+  ends it, as for DMs. The table has no foreign keys, like `accepted` (Codex round): a key check
+  would lock an `accounts` row after the commit's identity locks, the reverse of Delete Account's
+  order, and a requester deleted since would make the leave fail. A requester that is gone is not
+  counted; Delete Account removes an account's rows both ways, and the daily `expire_reports` job
+  sweeps rows an older build left during a deploy and hashes any case handle such a build wrote.
+- **A pending case keeps the handle only as a keyed hash.** `pending_cases.handle_tag` =
+  HMAC-SHA256(`TOMBSTONE_KEY`, "plain-case-handle-v1\0" || handle); `handle` stays only for a row
+  the previous build writes during a deploy, and a ban hashes that one. A ban after deletion puts
+  `handle_tag` in the `banned/` object instead of the handle.
+- **Used invites forget deleted accounts.** Delete Account removes every invite the account made,
+  used or not, and clears `used_by` where it was the invitee. Migration 0019 does the same for
+  accounts deleted before.
+- **`email_codes` is dropped** (0019). No build since 0015 reads or writes it (production's
+  `e7990a79` included), so the drop is safe during the deploy overlap. The plan stays additive:
+  a build first stops using a table, a later migration drops it.
+- **Readiness checks have deadlines.** Each check gets 10 seconds, and `/readyz` reports
+  `checks_stalled` when no evaluation finished in 3 minutes, so a database network stall can no
+  longer leave the last green answer standing.
+- **Migration 0019** adds a table and a nullable column, drops an unused table and clears links,
+  under `lock_timeout = 5s` (db.Migrate tries a timed-out migration again, as for 0018). It is
+  numbered after r2-prod-promote's 0018 (the account-data cascade and the `history_space` alert
+  are that lane's, so this lane adds neither).
+- **`privacy.md`** names the server's encrypted copies of the account's history, settings and
+  profile, and that invites no longer link a deleted account.
+
+## Messages: nothing lost without notice (2026-12-06, r2-not-lost lane)
+
+Review round 2 (`docs/research/messages-review-2026-12-06.md`), package 2: N2, N3, N5 and four
+minors.
+
+- **N2, Read for what lands on screen.** A message that arrives in the conversation on screen
+  now gets a `read` receipt. Receipts wait for the end of the queue batch, like `delivered`: one
+  `read` per sender, and a message read as it landed gets no separate `delivered` (`read` sets
+  both on the sender's side). The read position moves in that same transaction, not when the
+  message is stored (Codex round 1): a quit in between leaves the message unread, and the next
+  read of the chat sends its receipt, so it is never read without one. Only while Plain is active: a
+  message a background reply's queue read takes is not read by anyone yet. The switch and the
+  request rule are the same as `markRead`'s.
+- **N3, generic notification rows.** A row the extension could not open carries no conversation
+  id, only its push ref (thread). The app used to look it up in the loaded list, which is empty at
+  a cold launch, and computed the refs on the main thread. Now the engine finds it: it waits for
+  its boot, computes the refs off the main thread, and reads the queue once when the conversation
+  is not stored yet (a group whose first message came by push). A tap opens it; no match leaves
+  Plain where it opens. An inline reply is stored and sent as before. If it cannot be stored, it
+  becomes the chat's draft, appended after any draft there in one transaction, and one row says
+  "Reply not sent" / "It's saved as a draft in the chat." (a tap opens the chat). A reply whose
+  chat is not found yet (offline at a cold launch, the chat's first message only seen by push)
+  waits in the store (`engine_value` `notification.replies`, erased with the store) and becomes
+  the chat's draft on the next connect, after the queue is read; it goes after 30 days, like the
+  queue row that would bring the chat (`FixedChoices.messagesWaitingReplyKeep`). Only with no
+  store at all (not set up on this phone) is the row's body the reply itself. No optimistic bubble
+  for a notification reply: the store's change reloads an open thread, and nothing can sit on
+  "Sending" with nothing behind it. Codex round 1 asked for the waiting store and the atomic
+  append; both taken.
+- **N5, unsend after no answer.** A sealed bundle that got no answer may be on the server. It is
+  never dropped: an unsend before the message has its `seq` keeps the bundle, including one that
+  gave up ("Not Delivered" for `no_answer`), which goes again at once. A send that gives up after
+  it was unsent keeps its bundle too, and goes again on the next connect
+  (`requeueUnanswered`). The resend gets the `seq` (or the self copy brings it), and the unsend
+  follows. Only a refusal, which the server answered, still removes it.
+- **Stream handle.** Each stream run has a number; a cancelled run that ends after the next one
+  started leaves its handle and the connection state alone.
+- **Last acknowledgement.** `didConnect` acknowledges the committed cursor when the last ack's
+  answer was lost. The stored mark only grows (the connect's and a batch's can cross).
+- **"Visible" after the background.** `setActive(true)` reads what came meanwhile in the
+  conversation still on screen and starts its signal again; before the stream is up it retries
+  every second (`FixedChoices.messagesVisibleRetry`), so the first push back is held.
+- **Muted mention.** A muted group still alerts for a mention of you or a reply to you
+  (notifications §5), so those unread messages count in the badge (`unreadMentions`, read only for
+  a muted group). A muted DM still counts nothing. This replaces "mentions in a muted group are not
+  counted either" in the delivery entry above.
+
 ## Messages: promoting the server to production (2026-12-06, r2-prod-promote lane)
 
 Round 2's package 1 (`docs/research/messages-review-2026-12-06.md`: B1, N1, N17, two deploy
@@ -9577,7 +9685,7 @@ apart. Design detail in `docs/messages-account-data.md` §4.4, wire in protocol 
   `pending_effect.parked_at` (store migration `m6.history-wait`).
 - **Upload debounce:** 3 s (`FixedChoices.messagesHistoryUploadDelay`), so a burst of stream rows
   is one request. Start and forget still flush at once.
-- **Server caps (migration 0019):** each record is charged blob + 256 bytes for its row; caps count
+- **Server caps (migration 0020):** each record is charged blob + 256 bytes for its row; caps count
   only what a write adds after duplicates (a retry at the cap is never 507); the forget cap counts
   only new ids. The whole-server total is a running sum in 16 shards (`history_space`, kept by a
   trigger on `history_logs`), so uploads take no global lock and scan nothing. The migration locks

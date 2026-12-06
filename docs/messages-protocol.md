@@ -619,7 +619,7 @@ so two clients never read one signed body two ways:
 | `reaction` | `target` (client id), `target_author` (account id), `emoji` (one grapheme, ≤ 32 bytes), `remove` (bool) | The target is the message of this conversation with that author and client id (client ids are unique only per sender) |
 | `edit` (its bundle, and a `reaction`'s, MUST include a `self` envelope to the sending device: every device applies these from its queue, in `seq` order) | `target`; `mode` (`text` or `card_data`); for `text`: the new `text`; for `card_data`: the card's optional members above, and `url` | Only the target's sender account and the target's conversation. `text`: within 15 min of the target's `sender_ts` (by the edit's own `sender_ts`), at most 5, applied in conversation `seq` order (a `text` edit with a lower `seq` than a `text` edit already applied changes no text, and still counts toward the 5; storage S6.6). `card_data`: once per target, within 24 h, only when the target is a `card` with only `url`; `url` MUST equal the target's; it fills the card and changes no text. Edits of an unsent target are dropped |
 | `unsend` | `target`; `target_seq` (the target's conversation `seq`, which the bundle also states in the clear so the server can recount, `messages-api.md` §7); optional `previous` (`seq`, `sender` account id, `text` ≤ 500 bytes) | Only the target's sender account; within 24 h of the target's `sender_ts`. `previous` is the conversation's message before the target, as the sender saw it, for rebuilding a notification row (NSE rule 9) |
-| `receipt` | `state` (`delivered` or `read`), `targets` (1 to 100 client ids) | To the targets' senders only. `read` only when the sender's read-receipt switch is on |
+| `receipt` | `state` (`delivered` or `read`), `targets` (1 to 100 client ids) | To the targets' senders only. `read` only when the sender's read-receipt switch is on. A message read as it lands in the conversation on screen gets `read` with the batch's receipts, one per sender, in place of `delivered` |
 | `group_meta` | `commit` (`commit_hash` of the commit it describes, base64url), `name` ≤ 64, `photo` (attachment ref, optional) | `commit` MUST equal the envelope's own `membership_hash`, and the sender MUST be an admin at that version (a demoted admin cannot name an older commit). Else `malformed` |
 | `profile` | `name` ≤ 64, `avatar` (attachment ref, optional) | Names and avatars are never sent to the server in the clear |
 | `resend_request` | `targets` (1 to 20 client ids) | §11 |
@@ -1069,7 +1069,8 @@ moderator's tool MUST check: `H` parses (§8); `body_len` = the body's length an
 `sender_device`'s key from a list of `sender_account` that verifies with that account's key, from
 the server's list history (`messages-api.md` §4; kept 90 days after an account is deleted,
 `messages-operations.md`); `recipient_account` is the reporter; `conversation_id` is the reported
-conversation. An item that fails is shown as "Could not be verified" and never as text. A report of an
+conversation; `class` is the one §8's matrix gives the body's kind (`message` for `text`, `card`
+and `media`; `control` for `edit`; review N20). An item that fails is shown as "Could not be verified" and never as text. A report of an
 edited message carries the original envelope and each `edit` envelope applied to it, each an item
 checked the same way, so the words shown at the time of the report are proven too. A report
 cannot add or change words without failing these checks. It can omit messages: the up to 20

@@ -114,6 +114,9 @@ actor MessagesEngine: MessagesBackend {
     private var bootTask: Task<Void, Never>?
     var active = false
     var streamTask: Task<Void, Never>?
+    /// Which `runStream` owns `streamTask`: a cancelled run that ends after a new one started
+    /// never clears the new one's handle or its connection state (review round 2, minor).
+    var streamRun = 0
     var outboxTask: Task<Void, Never>?
     var outboxWake: AsyncStream<Void>.Continuation?
     /// A run of `flushReports` is under way: a reconnect does not start a second.
@@ -130,6 +133,9 @@ actor MessagesEngine: MessagesBackend {
     var processGate: Task<Void, Never>?
     /// Delivered receipts waiting for the end of a queue batch: (conversation, sender) to client ids.
     var pendingDelivered: [ID16: [ID16: [ID16]]] = [:]
+    /// Read receipts for messages that landed in the conversation on screen, flushed with the
+    /// delivered ones: (conversation, sender) to client ids (review N2).
+    var pendingRead: [ID16: [ID16: [ReadTarget]]] = [:]
     /// One outbox drain at a time: the active loop's and a background send's never interleave.
     var draining = false
     var drainAgain = false
@@ -359,6 +365,12 @@ actor MessagesEngine: MessagesBackend {
             Task { await self.retryPendingSignOut() }
             if session?.banned == true, token != nil { Task { _ = try? await self.banRule() } }
             await resume()
+            // Back from the background with a conversation still on screen: what came meanwhile
+            // is read, and its signal runs again.
+            if let visible = visibleConversation {
+                await markRead(conversationID: visible.uuidString)
+                startVisibleSignal()
+            }
         } else {
             streamTask?.cancel()
             streamTask = nil

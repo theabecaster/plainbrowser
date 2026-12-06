@@ -237,6 +237,15 @@ func (s *Service) HandleCommit(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		c.Version, c.Hash, c.LastSeq = k.NewVersion, hash[:], out.Seq
+		// A group request its member deletes (a leave while still a request)
+		// is counted against the account that asked: after dmRequestMax, that
+		// account cannot add it to a group again (checkAdds; review round 2,
+		// as M17 did for DMs).
+		if k.Kind == protocol.KindGroup && k.Op == protocol.OpLeave {
+			if err := countDecline(ctx, tx, conv, sess.Account); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM conversation_members WHERE conversation_id = $1 AND NOT (account_id = ANY($2))`,
 			conv, memberIDs(k.Members)); err != nil {
 			return err

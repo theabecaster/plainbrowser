@@ -186,7 +186,7 @@ func TestHistoryLog(t *testing.T) {
 }
 
 // spaceAgrees checks an account's charged bytes and that the server's running total (migration
-// 0019's trigger) equals the sum of every account's.
+// 0020's trigger) equals the sum of every account's.
 func (e *env) spaceAgrees(account any, want int) {
 	e.t.Helper()
 	if n := e.count(`SELECT bytes FROM history_logs WHERE account_id = $1`, account); n != want {

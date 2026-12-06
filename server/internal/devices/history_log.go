@@ -35,7 +35,7 @@ const (
 	historyForgetCap   = 200_000
 	// historyRowOverhead is what a record costs on disk beside its blob: the heap tuple and its
 	// header, the account id, pos and record id, and its entries in the two indexes. The caps
-	// count it, so they hold real space (migration 0019 charges stored rows the same).
+	// count it, so they hold real space (migration 0020 charges stored rows the same).
 	historyRowOverhead = 256
 	// The daily read budgets' defaults (N17); config.Load sets the real ones, with reasons.
 	historyReadAccount = 256 << 20
@@ -280,7 +280,7 @@ func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) erro
 		}
 		// The whole server's cap counts what this write adds after duplicates and trimming, so a
 		// retry of records already stored costs nothing and never meets it. The total is the
-		// running sum the history_logs trigger keeps (migration 0019), read without a lock:
+		// running sum the history_logs trigger keeps (migration 0020), read without a lock:
 		// uploads of other accounts committing at the same moment can pass it together, by at
 		// most their own batches, which an 8 GiB cap absorbs.
 		if grow := bytes - before; grow > 0 {

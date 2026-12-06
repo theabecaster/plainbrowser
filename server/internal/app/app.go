@@ -158,6 +158,7 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	a.Health.Register(a.Devs.HistoryCheck())
 	a.Health.Register(a.Auth.CapCheck())
 	a.Health.Register(a.Auth.EmailBudgetCheck())
+	a.Health.Register(a.Auth.CreationsCheck())
 	if !deps.ManualJobs {
 		// Not in tests: they set the fake bucket's failure hooks while the
 		// health loop would be reading them.

@@ -38,13 +38,23 @@ final class KeyboardLayoutTests: XCTestCase {
             // open field may go to the top, the button wholly behind the header.
             // (At an accessibility text size the form may not fit; Done is wider there.)
             let tall = app.windows.firstMatch.frame.height >= 800 && done.frame.width < 60
-            let settled = settle {
+            // Where the form can't all be in view the button steps out of sight (out of the
+            // accessibility tree) while the field is open; else whole, or wholly behind the header.
+            let appleClear = {
+                guard apple.exists else { return !tall }
                 let bottom = below() - Spacing.apple
                 // The address's frame is its tap area, a few points inside its card: 8 pt of slack.
                 return bottom - 52 >= header() - 8 || (!tall && bottom <= header() + 8)
             }
-            XCTAssertTrue(settled, "\(scene): Continue with Apple cut by the header: field at \(below()), Done \(done.frame), button \(apple.frame)")
+            XCTAssertTrue(settle(appleClear), "\(scene): Continue with Apple cut by the header: field at \(below()), Done \(done.frame), button \(apple.frame)")
             XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1, "\(scene): the field over the keys: \(field.frame), keys \(keyboard.frame)")
+            if field.identifier == "passportCodeField" {
+                // While the code is typed: the same, digit by digit.
+                field.typeText("12")
+                XCTAssertTrue(settle(appleClear), "\(scene), typing: Continue with Apple cut by the header: field at \(below()), button \(apple.frame)")
+                field.typeText("3")
+                XCTAssertTrue(settle(appleClear), "\(scene), typing: Continue with Apple cut by the header: field at \(below()), button \(apple.frame)")
+            }
             app.terminate()
         }
     }

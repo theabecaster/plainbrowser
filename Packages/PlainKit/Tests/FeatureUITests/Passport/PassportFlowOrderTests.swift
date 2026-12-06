@@ -154,6 +154,21 @@ import Testing
         #expect(next.nameText == "Abraham Gonzalez")
     }
 
+    /// A link cut the intro while Apple's sign-in was out: the link's Passport meets the account
+    /// first, and still has the name from Apple's sheet.
+    @Test func aPassportOpenedDuringTheSignInGetsTheName() async {
+        let first = flow()
+        async let signIn: Void = first.continueWithApple()
+        await settle { authorizer.log == ["apple"] }
+        first.closing()
+        let second = flow()
+        #expect(second.stage == .offer)
+        await signIn
+        await settle { second.stage == .handle }
+        #expect(second.nameText == "Abraham Gonzalez")
+        #expect(second.handleText == "abraham")
+    }
+
     /// A username saved, then the app killed before the keys were made: the next Passport that
     /// finds the account ready with no name saves the kept one.
     @Test func aLaterPassportSavesTheKeptName() async {

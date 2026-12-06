@@ -65,4 +65,29 @@ nonisolated enum AppleNameMemory {
     static func forget(account: String, defaults: UserDefaults = TestIsolation.defaults) {
         defaults.removeObject(forKey: accountPrefix + account)
     }
+
+    // MARK: Between Apple's sheet and the account
+
+    /// The name from Apple's sheet, before the server has said which account it is: a
+    /// Passport opened meanwhile (a link cut the intro while the sign-in was out) meets the
+    /// account first and takes the name from here. Good for `pendingLife`; the profile shows
+    /// it in an editable field, never sends it unseen.
+    static let pendingKey = "PlainProfileName.pending"
+    static let pendingLife: TimeInterval = 600
+
+    static func rememberPending(_ name: String, now: Date = Date(), defaults: UserDefaults = TestIsolation.defaults) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        defaults.set([trimmed, String(now.timeIntervalSince1970)], forKey: pendingKey)
+    }
+
+    /// The pending name, bound to `account` (kept by it from now on) and gone from here.
+    static func takePending(for account: String, now: Date = Date(), defaults: UserDefaults = TestIsolation.defaults) -> String? {
+        guard let saved = defaults.stringArray(forKey: pendingKey) else { return nil }
+        defaults.removeObject(forKey: pendingKey)
+        guard saved.count == 2, let at = TimeInterval(saved[1]), now.timeIntervalSince1970 - at < pendingLife, !saved[0].isEmpty
+        else { return nil }
+        remember(saved[0], account: account, defaults: defaults)
+        return saved[0]
+    }
 }

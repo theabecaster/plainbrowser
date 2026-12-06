@@ -33,4 +33,29 @@ struct AppleNameMemoryTests {
         AppleNameMemory.forget(user: "001.abc", defaults: defaults)
         #expect(AppleNameMemory.fill(credential(nil, nil), defaults: defaults).givenName == nil)
     }
+
+    @Test func keptByAccountUntilForgotten() {
+        let defaults = defaults()
+        AppleNameMemory.remember("  Abe G ", account: "a1", defaults: defaults)
+        #expect(AppleNameMemory.name(account: "a1", defaults: defaults) == "Abe G")
+        #expect(AppleNameMemory.name(account: "a2", defaults: defaults) == nil)
+        // An empty name clears it: a name cleared on purpose stays clear.
+        AppleNameMemory.remember(" ", account: "a1", defaults: defaults)
+        #expect(AppleNameMemory.name(account: "a1", defaults: defaults) == nil)
+        AppleNameMemory.remember("Abe", account: "a1", defaults: defaults)
+        AppleNameMemory.forget(account: "a1", defaults: defaults)
+        #expect(AppleNameMemory.name(account: "a1", defaults: defaults) == nil)
+    }
+
+    @Test func thePendingNameIsTakenOnce_andNotWhenOld() {
+        let defaults = defaults()
+        let now = Date()
+        AppleNameMemory.rememberPending("Abe", now: now, defaults: defaults)
+        #expect(AppleNameMemory.takePending(for: "a1", now: now.addingTimeInterval(5), defaults: defaults) == "Abe")
+        #expect(AppleNameMemory.name(account: "a1", defaults: defaults) == "Abe")
+        #expect(AppleNameMemory.takePending(for: "a2", now: now, defaults: defaults) == nil)
+        AppleNameMemory.rememberPending("Abe", now: now, defaults: defaults)
+        #expect(AppleNameMemory.takePending(for: "a3", now: now.addingTimeInterval(601), defaults: defaults) == nil)
+        #expect(AppleNameMemory.name(account: "a3", defaults: defaults) == nil)
+    }
 }

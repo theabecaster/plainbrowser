@@ -8791,3 +8791,29 @@ reveals itself".
 - **Kept:** Apple's name memory and the fresh-install sign-out (lead, `messages`), the server and
   its routes, `PassportFlow` as the one source of truth (it gained `formPhase` and `isBanned`
   only), every scripted scene; the intro's gained `-PlainIntroPassport <scene>` for captures.
+
+## Sign-in: every route lands, and the name Apple sends is never lost (2026-12-05, signup-reveal lane)
+
+The owner: "really figure this flow out so it's solid and makes sense no matter the route the user
+takes." A state walk of `PassportFlow` against the engine (whose account events reach the UI
+after each call returns) found these, now fixed:
+
+- **The name is kept by account until the profile is saved** (`AppleNameMemory.remember`). Apple
+  sends the name once and the credential is gone when the sign-in returns, but the profile can be
+  left at many points: Not Now on the intro's profile, the sheet swiped away, the app killed, a
+  link that cut the intro while Apple's sheet was up, a save tried before the account's keys were
+  made (it waited 30 s, then gave up for good). Each of those opened a later profile with an
+  empty name, or a Passport with none. Now: the name from Apple's sheet waits in one pending slot
+  (10 minutes) until the account is known, is then kept by account id (with whatever the person
+  typed, kept when the profile is left; a name cleared on purpose stays clear), and is saved by
+  whichever Passport next sees the account ready with no name. A failed save keeps it for the next
+  try; an account that already has a name keeps its own and the kept one is dropped. In the app's
+  own defaults, so deleting Plain deletes it.
+- **A username is sent once.** `setHandle` returned before the engine's account event: Continue
+  turned back on for a moment and a second tap sent the username again. It now waits for the
+  event (as the sign-in does since 72b619e3), up to `passportSessionWait`.
+- **The chip opens Messages once the account has a username**, not only once it is ready. A new
+  account's print and a returning account's sign-in end while the device's keys may still be
+  made; the chip then reopened the Passport over the Messages it had just asked for.
+- **Continue with Email works while the session is read.** In the first moments after launch the
+  tap did nothing visible; the field now opens at once.

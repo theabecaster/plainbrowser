@@ -393,8 +393,10 @@ public final class PassportFlow {
     /// the profile: this one, or a later one after Not Now, a swipe or a restart. An account
     /// that already has a name keeps its own.
     private func keepAppleName() {
-        guard let id = service.account.account?.id, let suggestedName, !suggestedName.isEmpty, service.profile.name.isEmpty,
-              AppleNameMemory.name(account: id, defaults: defaults) == nil else { return }
+        guard let id = service.account.account?.id, let suggestedName, !suggestedName.isEmpty else { return }
+        // Bound now, if a Passport opened meanwhile did not bind it first.
+        _ = AppleNameMemory.takePending(for: id, defaults: defaults)
+        guard service.profile.name.isEmpty, AppleNameMemory.name(account: id, defaults: defaults) == nil else { return }
         AppleNameMemory.remember(suggestedName, account: id, defaults: defaults)
     }
 
@@ -408,6 +410,7 @@ public final class PassportFlow {
             suggestedHandle = HandleRules.suggestion(givenName: credential.givenName, familyName: credential.familyName)
             suggestedName = [credential.givenName, credential.familyName].compactMap { $0 }.joined(separator: " ")
             appleUser = credential.user
+            if let suggestedName { AppleNameMemory.rememberPending(suggestedName, defaults: defaults) }
             try await service.signInWithApple(credential)
         }
     }
@@ -572,8 +575,9 @@ public final class PassportFlow {
     private func seedHandle() {
         failure = nil
         // A profile left earlier (Not Now, a swipe, a restart): its name comes back.
+        // A sign-in still out in another Passport (a link cut the intro): its name, from Apple's sheet.
         if nameText.isEmpty, suggestedName?.isEmpty ?? true, let id = service.account.account?.id,
-           let kept = AppleNameMemory.name(account: id, defaults: defaults)
+           let kept = AppleNameMemory.name(account: id, defaults: defaults) ?? AppleNameMemory.takePending(for: id, defaults: defaults)
         {
             suggestedName = kept
             if suggestedHandle == nil {

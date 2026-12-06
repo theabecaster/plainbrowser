@@ -89,6 +89,9 @@ extension FixedChoices {
     /// The "visible" signal's period while a conversation is on screen (api §7: a 15 s signal,
     /// repeated every 10 s).
     public static let messagesVisibleInterval: TimeInterval = 10
+    /// The "visible" signal's next try when the stream is not up yet (a return from the
+    /// background): soon enough that a push in the first seconds back is held.
+    public static let messagesVisibleRetry: TimeInterval = 1
     /// A card picture's inline stand-in: the protocol allows 2,048 bytes of JPEG; 32 px on the
     /// long side at low quality fits with room to spare and blurs well.
     public static let messagesCardThumbPixels = 32

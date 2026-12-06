@@ -58,6 +58,8 @@ extension MessagesEngine {
                       d.body AS draft,
                       (SELECT count(*) FROM member m WHERE m.conversation_id = c.id AND m.left_version IS NULL) AS members,
                       (SELECT count(*) FROM outbox o WHERE o.conversation_id = c.id AND o.kind = 0 AND o.state = 0) AS waiting,
+                      CASE WHEN c.kind = 1 AND c.muted_until IS NOT NULL THEN (SELECT count(*) FROM message u
+                        WHERE u.conversation_id = c.id AND u.mentions_me = 1 AND u.counted = 1 AND u.state = 3 AND u.seq > c.read_seq) ELSE 0 END AS unread_mentions,
                       CASE WHEN c.state = 2 THEN (SELECT mc.actor_id = (SELECT self_contact_id FROM account WHERE id = 1) FROM membership_change mc
                         WHERE mc.conversation_id = c.id ORDER BY mc.version DESC, mc.seq DESC LIMIT 1) END AS self_acted_last,
                       m.kind AS m_kind, m.state AS m_state, m.body AS m_body, m.card_title, m.card_caption, m.card_url, m.delivered, m.read,
@@ -167,6 +169,7 @@ extension MessagesEngine {
                 summary.isAdmin = isGroup && (r["my_role"] as Int64?) == 1
                 summary.isPinned = (r["pin_order"] as Int64?) != nil
                 summary.isMarkedUnread = (r["marked_unread"] as Int64) == 1
+                summary.unreadMentions = Int(r["unread_mentions"] as Int64)
                 summary.keyChanged = keyChanged[r["id"]] ?? []
                 out.conversations.append(summary)
                 if waiting, let peer, !isGroup {
@@ -497,5 +500,28 @@ extension MessagesEngine {
             )
             return (c.seq, item)
         }
+    }
+}
+
+// Notification rows the extension could not open (review N3).
+extension MessagesEngine {
+    /// The conversation whose push ref is `thread` (wire §13), found in the store: computed here,
+    /// off the main thread, once the engine has booted (a cold launch's tap or reply can come
+    /// before anything else). A conversation whose first message came by push is not stored yet:
+    /// the queue is read once, then the store again.
+    func conversationID(forPushThread thread: String) async -> String? {
+        await boot()
+        guard !thread.isEmpty, let secret = (try? config.secrets.read(.pushSecret)) ?? nil else { return nil }
+        func find() async -> String? {
+            guard let store else { return nil }
+            let ids = (try? await store.read { db in
+                try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE state != ?", arguments: [StoredConversationState.deleted.rawValue])
+            }) ?? []
+            return ids.first { ID16(uuidString: $0).map { PushRef.ref(pushSecret: secret, conversation: $0) } == thread }
+        }
+        if let found = await find() { return found }
+        guard token != nil, session?.enrolled == true else { return nil }
+        _ = await drainQueue()
+        return await find()
     }
 }

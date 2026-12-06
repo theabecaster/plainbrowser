@@ -76,9 +76,10 @@ public final class MessagesService {
         case .conversations(let list):
             if conversations != list { conversations = list }
             // A muted conversation keeps its own count in the list but raises no badge
-            // (notifications §5: muted rows do not count).
+            // (notifications §5: muted rows do not count), except a mention of this account or
+            // a reply to it in a muted group, which still alerts and so still counts.
             let now = Date()
-            let unread = list.reduce(0) { $0 + ($1.mutedUntil.map { $0 > now } == true ? 0 : $1.unreadCount) }
+            let unread = list.reduce(0) { $0 + ($1.mutedUntil.map { $0 > now } == true ? min($1.unreadMentions, $1.unreadCount) : $1.unreadCount) }
             if unreadCount != unread { unreadCount = unread }
         case .requests(let list):
             if requests != list { requests = list }
@@ -263,16 +264,47 @@ public final class MessagesService {
         return id
     }
 
-    /// Sends and waits, for an inline reply from a notification: the message is stored, then the
-    /// outbox runs until it has left or `seconds` pass, even with Plain in the background. True
-    /// when it left; otherwise it stays in the outbox and goes on the next run.
-    public func sendAndWait(_ message: OutgoingMessage, in conversationID: String, within seconds: TimeInterval) async -> Bool {
-        let (id, now) = showOptimistic(message, in: conversationID)
+    /// The conversation a generic notification row names by its push ref (a tap at a cold
+    /// launch, before the list has loaded; review N3). Nil when this account has no such one.
+    public func conversationID(forPushThread thread: String) async -> String? {
+        await backend.conversationID(forPushThread: thread)
+    }
+
+    /// What became of an inline reply typed on a notification.
+    public enum NotificationReply: Equatable, Sendable {
+        /// It left the device.
+        case sent
+        /// Stored; the outbox sends it on its next run.
+        case queued
+        /// It could not be stored as a message: it is the conversation's draft now.
+        case keptAsDraft(conversationID: String)
+        /// No conversation or store took it: the text exists only in this answer.
+        case notKept
+    }
+
+    /// An inline reply from a notification (notifications §5), with Plain in the background or
+    /// not running at all. The row's conversation id, or the conversation its push ref names,
+    /// found once the engine is up (a generic "New message" row carries no id; review N3). The
+    /// message is stored, then the outbox runs until it has left or `seconds` pass. A reply that
+    /// cannot be stored is kept as the conversation's draft, after any draft already there, so
+    /// nothing typed is lost without notice.
+    public func replyFromNotification(
+        _ text: String, conversationID direct: String?, pushThread: String, within seconds: TimeInterval
+    ) async -> NotificationReply {
+        let found: String? = if let direct { direct } else { await backend.conversationID(forPushThread: pushThread) }
+        guard let conversationID = found else { return .notKept }
+        let message = OutgoingMessage(text: text)
+        // The store's own change reloads an open thread: no optimistic bubble that could be left
+        // on "Sending" with nothing behind it.
+        let now = Date()
+        let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString
         guard await backend.send(message, id: id, sentAt: now, conversationID: conversationID) else {
-            threads[conversationID]?.thread?.markUnsaved(id, message: message, sentAt: now)
-            return false
+            let saved = await backend.draft(conversationID: conversationID)
+            let draft = saved.isEmpty ? text : saved + "\n" + text
+            await backend.setDraft(draft, conversationID: conversationID)
+            return await backend.draft(conversationID: conversationID) == draft ? .keptAsDraft(conversationID: conversationID) : .notKept
         }
-        return await backend.sendDueNow(within: seconds)
+        return await backend.sendDueNow(within: seconds) ? .sent : .queued
     }
 
     private func showOptimistic(_ message: OutgoingMessage, in conversationID: String) -> (id: String, at: Date) {

@@ -133,6 +133,11 @@ protocol MessagesBackend: Sendable {
     /// Sends what the outbox holds now, with Plain in the background (an inline reply): true once
     /// no own message is left on its way, false at the end of `seconds`.
     func sendDueNow(within seconds: TimeInterval) async -> Bool
+    /// The conversation a notification row names by its push ref (its thread identifier), for a
+    /// row the extension could not open ("New message", no conversation id in it). Waits for the
+    /// engine at a cold launch, and reads the queue for a conversation not stored yet. Nil when
+    /// this account holds no such conversation.
+    func conversationID(forPushThread thread: String) async -> String?
     func retry(messageID: String, conversationID: String) async
     func edit(messageID: String, conversationID: String, text: String) async throws
     func unsend(messageID: String, conversationID: String) async throws

@@ -16,7 +16,9 @@ extension MessagesEngine {
         guard let store, let own else { return }
         let now = nowMs
         let header = opened.header
-        let visible = visibleConversation == fields.conversationID
+        // On screen only while Plain is active: a message a background send's queue read takes
+        // is not read by anyone yet.
+        let visible = active && visibleConversation == fields.conversationID
         let metN = BodyEncoder.metNonce(opened.plaintext.body)
         let evidence = SignedBlob.encode(opened.plaintext.headerBytes, SignedBlob.encode(opened.plaintext.body, opened.plaintext.sig))
         let notify = opened.notify
@@ -461,6 +463,9 @@ extension MessagesEngine {
         if !result.forget.isEmpty { await forget(result.forget) }
         if let sender = result.deliveredTo {
             pendingDelivered[fields.conversationID, default: [:]][sender, default: []].append(fields.clientID)
+            // Read as it landed in the conversation on screen: `read` goes with the batch's
+            // receipts, one per sender (review N2).
+            if result.readNow { pendingRead[fields.conversationID, default: [:]][sender, default: []].append(fields.clientID) }
         }
         if let metFrom = result.metFrom, let n = metN { await noteScan(n: n, from: metFrom, conversation: fields.conversationID) }
         if let (messageID, ref) = result.image { fetchCardImage(messageID: messageID, ref: ref, conversation: fields.conversationID) }

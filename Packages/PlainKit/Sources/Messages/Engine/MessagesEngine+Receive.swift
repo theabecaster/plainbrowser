@@ -20,12 +20,14 @@ extension MessagesEngine {
             wake.yield()
         }
         if streamTask == nil {
+            streamRun += 1
+            let run = streamRun
             streamTask = Task { [weak self] in
                 await self?.resumeParked()
                 await self?.resumeHeld(from: nil)
                 await self?.maintainPrekeys()
                 await self?.flushReports()
-                await self?.runStream()
+                await self?.runStream(run: run)
             }
         }
     }
@@ -38,7 +40,15 @@ extension MessagesEngine {
     }
 
     /// Holds one stream while the app is active, reconnecting by the client rules of api §6.
-    func runStream() async {
+    /// `run`: the run `startLoops` started; only the current run clears the handle and the state.
+    func runStream(run: Int) async {
+        // A run cancelled by a trip to the background can end after the next run started: it
+        // leaves that run's handle and connection alone (review round 2, minor).
+        func ended() {
+            guard streamRun == run else { return }
+            setConnection(.offline)
+            streamTask = nil
+        }
         var failures = 0
         while !Task.isCancelled, active, session?.enrolled == true, let token {
             setConnection(.connecting)
@@ -93,11 +103,10 @@ extension MessagesEngine {
                 continue
             case .replaced, .revoked:
                 // Rule 4 and 5: not until the app next becomes active, or never.
-                setConnection(.offline)
+                ended()
                 // A revocation is a ban, an ended session or a device that left the list: the
                 // status call says which, instead of assuming "Sign in again" (account minors).
                 if end == .revoked { await streamRevoked(token: token) }
-                streamTask = nil
                 return
             case .dropped:
                 let stayedUp = Double(nowMs - min(nowMs, started)) / 1000
@@ -106,8 +115,7 @@ extension MessagesEngine {
                 await config.sleep(Self.reconnectDelay(failures: failures, random: config.random()))
             }
         }
-        setConnection(.offline)
-        streamTask = nil
+        ended()
     }
 
     enum StreamEnd { case rollover, resync, replaced, revoked, dropped }
@@ -230,17 +238,8 @@ extension MessagesEngine {
             }
             cursor = row.q
         }
-        let through = cursor
-        // Acknowledge what is committed (rule 1). A failed acknowledgement repeats with the next.
-        let acked = UInt64((try? await store.read { db in try db.int("SELECT queue_acked FROM account WHERE id = 1") } ?? 0) ?? 0)
-        if through > acked, let token {
-            if let answer: Wire.AckResponse = try? await api.call("POST", "/v1/queue/ack", token: token, body: Wire.AckRequest(through: through)) {
-                _ = try? await store.write { db in
-                    try db.execute(sql: "UPDATE account SET queue_acked = ? WHERE id = 1", arguments: [Int64(answer.ackedThrough)])
-                }
-            }
-        }
-        await flushDeliveredReceipts()
+        await ackCommitted(through: cursor)
+        await flushReceipts()
         // What this batch accepted goes to the account's history log.
         Task { await self.flushHistory() }
         if !touched.isEmpty {
@@ -253,6 +252,26 @@ extension MessagesEngine {
             await writeTrustSnapshotIfNeeded()
         }
         return ok
+    }
+
+    /// Acknowledges what is committed (rule 1). A failed acknowledgement repeats with the next
+    /// batch, and on the next connect (`didConnect`), so the last batch's is not left out.
+    /// `through`: the batch's cursor; nil reads the committed cursor.
+    func ackCommitted(through: UInt64? = nil) async {
+        guard let store, let token else { return }
+        let marks = try? await store.read { db in
+            try Row.fetchOne(db, sql: "SELECT queue_committed, queue_acked FROM account WHERE id = 1")
+                .map { (committed: UInt64($0["queue_committed"] as Int64), acked: UInt64($0["queue_acked"] as Int64)) }
+        }
+        guard let marks = marks ?? nil else { return }
+        let target = through ?? marks.committed
+        guard target > marks.acked else { return }
+        guard let answer: Wire.AckResponse = try? await api.call("POST", "/v1/queue/ack", token: token, body: Wire.AckRequest(through: target))
+        else { return }
+        _ = try? await store.write { db in
+            // The connect's retry and a batch's can cross: the mark only grows.
+            try db.execute(sql: "UPDATE account SET queue_acked = max(queue_acked, ?) WHERE id = 1", arguments: [Int64(answer.ackedThrough)])
+        }
     }
 
     /// Marks `q` committed inside the transaction that holds the row's effect.

@@ -9,6 +9,8 @@ import PlainSQLite
 extension MessagesEngine {
     /// The stream is up: everything that waited for the network goes now.
     func didConnect() async {
+        // The last batch's acknowledgement, if its answer was lost: no new row would repeat it.
+        await ackCommitted()
         await requeueUnanswered()
         if let pushToken, pushSentKey != pushKey(pushToken.token, sandbox: pushToken.sandbox) {
             await registerPushToken(pushToken.token, sandbox: pushToken.sandbox)

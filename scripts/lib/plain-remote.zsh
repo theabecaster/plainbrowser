@@ -204,7 +204,8 @@ for d in $gone; do rm -rf "$d"; done'
 # Sources only. build/ (Xcode), .build (SwiftPM), the generated project and the lane's own .git
 # are excluded, and so kept on the host between jobs (rsync --delete leaves excluded files alone).
 # .claude holds other worktrees (hundreds of MB); a lane synced before it was excluded loses its
-# copy here. Lanes whose .plain-lane mark is over 2 days old (no job since) are removed.
+# copy here. The lane's mark (.plain-lane) stays out of the snapshot, so the snapshot's tree is the
+# worktree's commit tree (check.sh records a tier-2 pass by it). Lanes whose .plain-lane mark is over 2 days old (no job since) are removed.
 sync_to() {
   local h=$1
   (( ${synced[(Ie)$h]} )) && return 0
@@ -215,7 +216,7 @@ sync_to() {
     --exclude 'scripts/local.env' --exclude /.claude --exclude .swiftpm --exclude DerivedData \
     --exclude node_modules --exclude .DS_Store --exclude /.plain-lane "$src/" "$h:plain-lanes/$lane/" || return 1
   [[ -n $main && -f $main/Config/Signing.local.xcconfig ]] && rsync -az $main/Config/Signing.local.xcconfig "$h:plain-lanes/$lane/Config/"
-  ssh "$h" "cd ~/plain-lanes/$lane && rm -rf .claude && { [ -d .git ] || git init -q; git add -A >/dev/null 2>&1; git -c user.email=lane@local -c user.name=lane commit -qm snapshot >/dev/null 2>&1 || true; }
+  ssh "$h" "cd ~/plain-lanes/$lane && rm -rf .claude && { [ -d .git ] || git init -q; grep -qx /.plain-lane .git/info/exclude 2>/dev/null || { mkdir -p .git/info; echo /.plain-lane >>.git/info/exclude; }; git rm -q --cached --ignore-unmatch .plain-lane >/dev/null 2>&1; git add -A >/dev/null 2>&1; git -c user.email=lane@local -c user.name=lane commit -qm snapshot >/dev/null 2>&1 || true; }
     /bin/sh -c ${(qq)reap} reap $lane; true"
   synced+=($h)
 }

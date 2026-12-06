@@ -9,8 +9,95 @@ const key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" // 32 zero bytes
 
 func env(m map[string]string) Getenv { return func(k string) string { return m[k] } }
 
+// withProd adds every setting production requires (requireProd) to m,
+// with stand-in values: Load checks presence and shape, not the keys.
+func withProd(m map[string]string) map[string]string {
+	out := map[string]string{"PLAIN_ENV": "prod", "PLAIN_APPLE_TEAM_ID": "ABCDE12345", "PLAIN_APPLE_KEY_ID": "KEY1234567",
+		"PLAIN_APPLE_PRIVATE_KEY": "pem", "PLAIN_APNS_KEY_ID": "KEY7654321", "PLAIN_APNS_PRIVATE_KEY": "pem",
+		"PLAIN_BUCKET_ENDPOINT": "https://bucket.example", "PLAIN_BUCKET_NAME": "b", "PLAIN_BUCKET_ACCESS_KEY_ID": "a",
+		"PLAIN_BUCKET_SECRET_ACCESS_KEY": "s", "PLAIN_RESEND_API_KEY": "re_x", "PLAIN_TRUST_PROXY": "1",
+		"PLAIN_SUPPORT_EMAIL": "help@example.com", "PLAIN_DB_VOLUME_BYTES": "1000000000"}
+	for k, v := range m {
+		if k != "PLAIN_ENV" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// M32: in prod every needed setting is required at start, and PLAIN_ENV
+// is required everywhere.
+func TestProdRequires(t *testing.T) {
+	base := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key})
+	if _, err := Load(env(base)); err != nil {
+		t.Fatal(err)
+	}
+	for name, drop := range map[string][]string{
+		"PLAIN_APPLE_TEAM_ID":   {"PLAIN_APPLE_TEAM_ID", "PLAIN_APPLE_KEY_ID", "PLAIN_APPLE_PRIVATE_KEY"},
+		"PLAIN_APNS_KEY_ID":     {"PLAIN_APNS_KEY_ID", "PLAIN_APNS_PRIVATE_KEY"},
+		"PLAIN_BUCKET_*":        {"PLAIN_BUCKET_ENDPOINT", "PLAIN_BUCKET_NAME", "PLAIN_BUCKET_ACCESS_KEY_ID", "PLAIN_BUCKET_SECRET_ACCESS_KEY"},
+		"PLAIN_RESEND_API_KEY":  {"PLAIN_RESEND_API_KEY"},
+		"PLAIN_TRUST_PROXY=1":   {"PLAIN_TRUST_PROXY"},
+		"PLAIN_SUPPORT_EMAIL":   {"PLAIN_SUPPORT_EMAIL"},
+		"PLAIN_DB_VOLUME_BYTES": {"PLAIN_DB_VOLUME_BYTES"},
+	} {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for _, k := range drop {
+			delete(m, k)
+		}
+		_, err := Load(env(m))
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: got %v", name, err)
+		}
+		if err != nil && (strings.Contains(err.Error(), "re_x") || strings.Contains(err.Error(), "pem")) {
+			t.Errorf("%s: error leaks a value: %v", name, err)
+		}
+	}
+	// Mail off and host routing off are refused too.
+	for name, over := range map[string][2]string{"PLAIN_RESEND_API_KEY": {"PLAIN_MAIL", "off"}, "PLAIN_HOST_ROUTING": {"PLAIN_HOST_ROUTING", "0"},
+		"PLAIN_SUPPORT_EMAIL": {"PLAIN_SUPPORT_EMAIL", "nobody"}} {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		m[over[0]] = over[1]
+		if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s=%s: got %v", over[0], over[1], err)
+		}
+	}
+	// PLAIN_ENV unset: never a silent dev default.
+	dev := map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+	if _, err := Load(env(dev)); err == nil || !strings.Contains(err.Error(), "PLAIN_ENV is required") {
+		t.Fatalf("no PLAIN_ENV: %v", err)
+	}
+	// Dev needs none of the production settings.
+	dev["PLAIN_ENV"] = "dev"
+	if _, err := Load(env(dev)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBudgets(t *testing.T) {
+	base := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+	c, err := Load(env(base))
+	if err != nil || c.MailDailyBudget != 90 || c.StorageBudgetBytes != 50<<30 || c.TrustCloudflare {
+		t.Fatalf("%+v %v", c, err)
+	}
+	base["PLAIN_MAIL_DAILY_BUDGET"], base["PLAIN_STORAGE_BUDGET_BYTES"], base["PLAIN_TRUST_CLOUDFLARE"] = "5000", "1000", "1"
+	if c, err = Load(env(base)); err != nil || c.MailDailyBudget != 5000 || c.StorageBudgetBytes != 1000 || !c.TrustCloudflare {
+		t.Fatalf("%+v %v", c, err)
+	}
+	base["PLAIN_MAIL_DAILY_BUDGET"] = "0"
+	if _, err := Load(env(base)); err == nil {
+		t.Fatal("a zero budget was accepted")
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
-	c, err := Load(env(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}))
+	c, err := Load(env(map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,8 +107,8 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestLoadPortWins(t *testing.T) {
-	c, err := Load(env(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key,
-		"PLAIN_TOMBSTONE_KEY": key, "PORT": "9000", "PLAIN_ADDR": "127.0.0.1:1", "PLAIN_ENV": "prod", "PLAIN_TRUST_PROXY": "1"}))
+	c, err := Load(env(withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key,
+		"PLAIN_TOMBSTONE_KEY": key, "PORT": "9000", "PLAIN_ADDR": "127.0.0.1:1", "PLAIN_TRUST_PROXY": "1"})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,11 +118,11 @@ func TestLoadPortWins(t *testing.T) {
 }
 
 func TestLoadRefusals(t *testing.T) {
-	base := map[string]string{"DATABASE_URL": "postgres://secret@x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+	base := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://secret@x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
 	cases := map[string]map[string]string{
 		"DATABASE_URL":           {"DATABASE_URL": ""},
 		"PLAIN_RATE_KEY":         {"PLAIN_RATE_KEY": "c2hvcnQ"},
-		"PLAIN_ENV":              {"PLAIN_ENV": "staging"},
+		"PLAIN_ENV is required":  {"PLAIN_ENV": "staging"},
 		"PORT":                   {"PORT": "http"},
 		"PLAIN_LOG_LEVEL":        {"PLAIN_LOG_LEVEL": "loud"},
 		"PLAIN_DB_MAX_CONNS":     {"PLAIN_DB_MAX_CONNS": "3"},
@@ -65,7 +152,7 @@ func TestLoadRefusals(t *testing.T) {
 }
 
 func TestEnvironmentIdentifiers(t *testing.T) {
-	base := map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+	base := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
 	dev, err := Load(env(base))
 	if err != nil {
 		t.Fatal(err)
@@ -74,8 +161,7 @@ func TestEnvironmentIdentifiers(t *testing.T) {
 		len(dev.AppleAudiences) != 1 || dev.AppleAudiences[0] != "dev.abrahamgonzalez.plainbrowser.dev" {
 		t.Fatalf("dev: %+v", dev)
 	}
-	base["PLAIN_ENV"] = "prod"
-	prod, err := Load(env(base))
+	prod, err := Load(env(withProd(base)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +172,7 @@ func TestEnvironmentIdentifiers(t *testing.T) {
 }
 
 func TestWebSettings(t *testing.T) {
-	base := map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+	base := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
 	c, err := Load(env(base))
 	if err != nil {
 		t.Fatal(err)
@@ -95,14 +181,15 @@ func TestWebSettings(t *testing.T) {
 		c.AppScheme != "plainbrowser.dev" || !c.GetPlainAuto || c.GetPlainURL != "" {
 		t.Fatalf("%+v", c)
 	}
-	base["PLAIN_ENV"], base["PLAIN_HOST_ROUTING"], base["GET_PLAIN_AUTO"] = "prod", "0", "0"
+	base = withProd(base)
+	base["GET_PLAIN_AUTO"] = "0"
 	// A bad link value must never stop the service: Load accepts it.
 	base["GET_PLAIN_URL"] = "http://evil.example/"
 	c, err = Load(env(base))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.HostRouting || c.APIHost != "api.plainbrowser.com" || c.WebHost != "plainbrowser.com" ||
+	if !c.HostRouting || c.APIHost != "api.plainbrowser.com" || c.WebHost != "plainbrowser.com" ||
 		c.AppScheme != "plainbrowser" || c.GetPlainAuto || c.GetPlainURL != "http://evil.example/" {
 		t.Fatalf("%+v", c)
 	}
@@ -110,7 +197,7 @@ func TestWebSettings(t *testing.T) {
 
 func TestDevAuthSecretIsDevOnly(t *testing.T) {
 	base := map[string]string{
-		"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
 		"PLAIN_TOMBSTONE_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
 	}
 	load := func(over map[string]string) (Config, error) {
@@ -134,7 +221,7 @@ func TestDevAuthSecretIsDevOnly(t *testing.T) {
 }
 
 func TestMailModes(t *testing.T) {
-	base := map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+	base := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
 	load := func(over map[string]string) (Config, error) {
 		return Load(func(k string) string {
 			if v, ok := over[k]; ok {

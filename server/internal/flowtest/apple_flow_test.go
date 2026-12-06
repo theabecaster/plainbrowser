@@ -13,7 +13,7 @@ import (
 	"plainbrowser.com/server/internal/apple"
 )
 
-const subA, subB = "001234.aaaa1111bbbb.0001", "001234.cccc2222dddd.0002"
+const subA, subB, subC = "001234.aaaa1111bbbb.0001", "001234.cccc2222dddd.0002", "001234.eeee3333ffff.0003"
 
 // A1: a valid token signs in; SignedIn has the spec's shape.
 func TestAppleSignUpGateOff(t *testing.T) {
@@ -155,8 +155,11 @@ func TestAppleSignUpOpenByDefault(t *testing.T) {
 		t.Fatal("an open sign-up did not make one uninvited account")
 	}
 	e.exec(`UPDATE settings SET max_accounts = 1`)
-	r = e.want(e.call("POST", "/v1/auth/apple", "", e.appleBody("sign_in", subB, "", nil)), 403, "invite_required")
-	if r.Body["signup_ticket"] != nil || e.count(`SELECT count(*) FROM accounts`) != 1 {
+	// M20: the cap counts accounts with a handle; the first has none yet.
+	tokB := e.secret(e.want(e.call("POST", "/v1/auth/apple", "", e.appleBody("sign_in", subB, "", nil)), 201, "").str("session_token"))
+	e.setHandle(tokB, "bea")
+	r = e.want(e.call("POST", "/v1/auth/apple", "", e.appleBody("sign_in", subC, "", nil)), 403, "invite_required")
+	if r.Body["signup_ticket"] != nil || e.count(`SELECT count(*) FROM accounts`) != 2 {
 		t.Fatal("a sign-up past the cap made an account or a ticket")
 	}
 }

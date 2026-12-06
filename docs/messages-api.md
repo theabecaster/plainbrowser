@@ -528,7 +528,9 @@ a server restore (operations 7.5).
 
 **Reserve.** Checks: member, not a request (403 `request_pending`), `size` ≤ 25 MiB for `image`
 and `card_image` and ≤ 100 MiB for `video` (encrypted sizes, protocol §9), and the account's day
-quota, 1 GiB and 200 reservations counted at reserve (429 `quota`). `upload.headers` are exactly the
+quota, 1 GiB and 200 reservations counted at reserve (429 `quota`), and the service's storage
+budget (2026-12-05): when the bytes the bucket holds (rows whose objects are not gone) plus this
+size pass `PLAIN_STORAGE_BUDGET_BYTES` (default 50 GiB), 429 `quota` with `retry_after_s` 3600. `upload.headers` are exactly the
 signed ones: `Content-Length` and `x-amz-checksum-sha256`; storage refuses any other body (proof in
 plan §14). The URL names a random, single-use staging key and expires in 5 minutes.
 

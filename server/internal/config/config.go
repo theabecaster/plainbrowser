@@ -15,8 +15,10 @@ import (
 
 // Config is every setting the server reads at start.
 type Config struct {
-	// Env is "dev" or "prod" (auth §3). It selects nothing by itself; the
-	// identifiers below are set per environment.
+	// Env is PLAIN_ENV, "dev" or "prod" (auth §3). Required: a missing
+	// value must never start a production database in dev mode with the
+	// dev routes open. In prod, Load also requires every setting a
+	// working service needs (requireProd).
 	Env string
 	// Addr is the API listen address. PORT (Railway) wins over PLAIN_ADDR.
 	Addr string
@@ -32,6 +34,12 @@ type Config struct {
 	// TrustProxyHeader says whether X-Real-IP is set by a trusted edge
 	// (Railway). Off, the connection's remote address is used.
 	TrustProxyHeader bool
+	// TrustCloudflare is PLAIN_TRUST_CLOUDFLARE=1: the web host sits
+	// behind Cloudflare's proxy (the plainbrowser.com Worker), so a
+	// request whose peer is in Cloudflare's published ranges is counted
+	// under its CF-Connecting-IP (httpx.Middleware). Off, the header is
+	// never read.
+	TrustCloudflare bool
 	// LogLevel is debug, info, warn or error.
 	LogLevel string
 	// ShutdownGrace is how long in-flight requests get at shutdown.
@@ -94,7 +102,26 @@ type Config struct {
 	ResendAPIKey string
 	// MailFrom is PLAIN_MAIL_FROM, the codes' sender.
 	MailFrom string
+	// MailDailyBudget is PLAIN_MAIL_DAILY_BUDGET: the most sign-in emails
+	// the whole service sends in a UTC day (auth §4A, M21), so one abuser
+	// cannot spend the provider's quota and stop email sign-in for
+	// everyone. 0: the default (mailDailyBudget).
+	MailDailyBudget int
+	// StorageBudgetBytes is PLAIN_STORAGE_BUDGET_BYTES: the most attachment
+	// bytes the bucket holds at once (wire §9). 0: the default.
+	StorageBudgetBytes int64
 }
+
+// Defaults of the budgets. Reasons in docs/decisions.md ("Messages:
+// production server", 2026-12-05).
+const (
+	// Resend's free tier sends 100 emails a day; the budget stays under it
+	// so the last few are never refused by the provider mid-sign-in.
+	mailDailyBudget = 90
+	// 50 GiB of attachments is about $0.75 a month of bucket storage, well
+	// inside the $20 cost cap, and far above what the alpha uses.
+	storageBudgetBytes = 50 << 30
+)
 
 // Bucket holds the PLAIN_BUCKET_* settings.
 type Bucket struct {
@@ -121,12 +148,13 @@ type Getenv func(string) string
 // Load reads and validates the configuration.
 func Load(get Getenv) (Config, error) {
 	c := Config{
-		Env:              def(get("PLAIN_ENV"), "dev"),
+		Env:              get("PLAIN_ENV"),
 		Addr:             def(get("PLAIN_ADDR"), "127.0.0.1:8080"),
 		HealthAddr:       get("PLAIN_HEALTH_ADDR"),
 		DatabaseURL:      get("DATABASE_URL"),
 		LogLevel:         def(get("PLAIN_LOG_LEVEL"), "info"),
 		TrustProxyHeader: get("PLAIN_TRUST_PROXY") == "1",
+		TrustCloudflare:  get("PLAIN_TRUST_CLOUDFLARE") == "1",
 		DBMaxConns:       20,
 		ShutdownGrace:    20 * time.Second,
 	}
@@ -139,7 +167,7 @@ func Load(get Getenv) (Config, error) {
 		}
 	}
 	if c.Env != "dev" && c.Env != "prod" {
-		errs = append(errs, "PLAIN_ENV must be dev or prod")
+		errs = append(errs, "PLAIN_ENV is required: dev or prod")
 	}
 	if c.DatabaseURL == "" {
 		errs = append(errs, "DATABASE_URL is required")
@@ -261,6 +289,23 @@ func Load(get Getenv) (Config, error) {
 	default:
 		errs = append(errs, "PLAIN_MAIL must be resend, log or off")
 	}
+	c.MailDailyBudget, c.StorageBudgetBytes = mailDailyBudget, storageBudgetBytes
+	if v := get("PLAIN_MAIL_DAILY_BUDGET"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 1_000_000 {
+			errs = append(errs, "PLAIN_MAIL_DAILY_BUDGET must be 1 to 1000000")
+		} else {
+			c.MailDailyBudget = n
+		}
+	}
+	if v := get("PLAIN_STORAGE_BUDGET_BYTES"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 1 {
+			errs = append(errs, "PLAIN_STORAGE_BUDGET_BYTES must be a byte count")
+		} else {
+			c.StorageBudgetBytes = n
+		}
+	}
 	c.GetPlainURL = get("GET_PLAIN_URL")
 	c.GetPlainAuto = get("GET_PLAIN_AUTO") != "0"
 	key, err := decodeKey(get("PLAIN_RATE_KEY"))
@@ -273,10 +318,51 @@ func Load(get Getenv) (Config, error) {
 	default:
 		errs = append(errs, "PLAIN_LOG_LEVEL must be debug, info, warn or error")
 	}
+	if c.Env == "prod" {
+		errs = append(errs, requireProd(c)...)
+	}
 	if len(errs) > 0 {
 		return Config{}, errors.New("config: " + strings.Join(errs, "; "))
 	}
 	return c, nil
+}
+
+// requireProd names every setting production needs that is missing (M32):
+// without each one the service would start "healthy" with a feature
+// silently broken. Values are never echoed, only names.
+func requireProd(c Config) []string {
+	var missing []string
+	need := func(ok bool, what string) {
+		if !ok {
+			missing = append(missing, what)
+		}
+	}
+	need(c.AppleKeyPEM != "", "PLAIN_APPLE_TEAM_ID, PLAIN_APPLE_KEY_ID and PLAIN_APPLE_PRIVATE_KEY (Sign in with Apple)")
+	need(c.APNs.KeyPEM != "", "PLAIN_APNS_KEY_ID and PLAIN_APNS_PRIVATE_KEY (push)")
+	need(c.Bucket.Endpoint != "", "PLAIN_BUCKET_* (attachments and the deletion list)")
+	need(c.Mail == "resend", "PLAIN_RESEND_API_KEY (email sign-in)")
+	need(c.TrustProxyHeader, "PLAIN_TRUST_PROXY=1 (per-address rate limits behind Railway's edge)")
+	need(supportAddress(c.SupportEmail), "PLAIN_SUPPORT_EMAIL (the /support page and the ban notice)")
+	need(c.DBVolumeBytes > 0, "PLAIN_DB_VOLUME_BYTES (the disk check)")
+	need(c.HostRouting, "PLAIN_HOST_ROUTING on (the API and web hosts apart)")
+	if len(missing) == 0 {
+		return nil
+	}
+	return []string{"prod needs " + strings.Join(missing, ", ")}
+}
+
+// supportAddress is web's rule for a published address: one "@", no
+// space, quote, bracket or control character, at most 254 bytes.
+func supportAddress(v string) bool {
+	if len(v) < 3 || len(v) > 254 || strings.Count(v, "@") != 1 || strings.HasPrefix(v, "@") || strings.HasSuffix(v, "@") {
+		return false
+	}
+	for _, r := range v {
+		if r <= ' ' || r >= 0x7f || strings.ContainsRune(`"'<>&?#,;:\/`, r) {
+			return false
+		}
+	}
+	return true
 }
 
 func def(v, d string) string {

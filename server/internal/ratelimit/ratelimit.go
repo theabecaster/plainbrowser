@@ -111,6 +111,15 @@ func Check(ctx context.Context, q db.Querier, now time.Time, rule Rule, key []by
 	return nil
 }
 
+// Current returns rule's count for key in the window holding now.
+func Current(ctx context.Context, q db.Querier, now time.Time, rule Rule, key []byte) (int, error) {
+	start, _ := windowOf(now, rule.Window)
+	var n int
+	err := q.QueryRow(ctx, `SELECT coalesce((SELECT n FROM rate_limits
+		WHERE bucket = $1 AND key = $2 AND window_start = $3), 0)`, rule.Bucket, key, start).Scan(&n)
+	return n, err
+}
+
 // Add counts one event in rule's window without refusing.
 func Add(ctx context.Context, q db.Querier, now time.Time, rule Rule, key []byte) error {
 	start, end := windowOf(now, rule.Window)

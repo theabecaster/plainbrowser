@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -125,7 +126,7 @@ func (s *Service) ExpireAuth(ctx context.Context) error {
 	for _, q := range []string{
 		`DELETE FROM auth_challenges WHERE expires_at <= $1`,
 		`DELETE FROM signup_tickets WHERE expires_at <= $1`,
-		`DELETE FROM email_codes WHERE expires_at <= $1`,
+		`DELETE FROM email_purpose_codes WHERE expires_at <= $1`,
 		`DELETE FROM handles WHERE NOT active AND held_until <= $1`,
 		`UPDATE invites SET reserved_until = NULL, reserved_challenge = NULL WHERE reserved_until <= $1`,
 	} {
@@ -280,13 +281,24 @@ func (s *Service) ExpireDeletionList(ctx context.Context) error {
 	return nil
 }
 
+// finishDeletes is the finish_deletes job: the reconcile, then the
+// fan-out, so an account the reconcile deleted is notified in the same run.
+// A failed reconcile (the bucket down) never holds the fan-out back.
+func (s *Service) finishDeletes(ctx context.Context) error {
+	err := s.Reconcile(ctx)
+	if s.NotifyDeletes != nil {
+		err = errors.Join(err, s.NotifyDeletes(ctx))
+	}
+	return err
+}
+
 // Jobs returns auth's jobs for the runner.
 func (s *Service) Jobs() []jobs.Job {
 	return []jobs.Job{
 		{Name: "apple_revocations", Interval: time.Minute, Run: s.RunRevocations},
 		{Name: "expire_challenges", Interval: 10 * time.Minute, Run: s.ExpireChallenges},
 		{Name: "expire_auth", Interval: time.Hour, Run: s.ExpireAuth},
-		{Name: "finish_deletes", Interval: 10 * time.Minute, Run: s.Reconcile},
+		{Name: "finish_deletes", Interval: 10 * time.Minute, Run: s.finishDeletes},
 		{Name: "expire_deletion_list", Interval: 24 * time.Hour, Run: s.ExpireDeletionList},
 	}
 }

@@ -162,6 +162,9 @@ struct PassportSignInForm: View {
         }
         .onChange(of: room, initial: true) { _, room in
             fit.room = room
+            #if DEBUG
+            PassportScrollTrace.shared.log("room \(room.rounded()) focus=\(String(describing: focus))")
+            #endif
             // The keyboard rising or settling changes the room: scroll again for the room it leaves.
             if focus != nil { keepInView(focus, after: 0.05) }
         }
@@ -554,6 +557,9 @@ struct PassportSignInForm: View {
     /// A tap on the address while the code is out changes it; any field that takes the keyboard
     /// is scrolled clear of it, with what follows it.
     private func fieldFocused(_ field: PassportFormField?) {
+        #if DEBUG
+        PassportScrollTrace.shared.log("focus \(String(describing: field))")
+        #endif
         if field == .email, flow.emailStep == .code, flow.stage == .email { changeEmail() }
         // After the keyboard's own rise, so the room it leaves is known.
         keepInView(field, after: FixedChoices.passportKeyboardSettle)
@@ -577,6 +583,9 @@ struct PassportSignInForm: View {
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
             let anchor = fit.fits ? PassportFormAnchor.end : own
+            #if DEBUG
+            PassportScrollTrace.shared.log("scrollTo \(anchor) fits=\(fit.fits) form=\(fit.height.rounded()) room=\(fit.room.rounded()) field=\(field)")
+            #endif
             withAnimation(reveal) { scroll.scrollTo(anchor, anchor: .bottom) }
         }
     }

@@ -316,6 +316,10 @@ for row in $rows; do
   xcrun simctl ui $udid content_size $size
   # A new simulator's keyboard first shows its slide-to-type introduction over the keys.
   xcrun simctl spawn $udid defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true
+  # iOS 27 still showed it with that key alone (keyboard pass, 2026-12-05): the keyboard's own
+  # domain and the gesture keyboard's key too.
+  xcrun simctl spawn $udid defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+  xcrun simctl spawn $udid defaults write com.apple.Preferences DidShowGestureKeyboardIntroduction -bool true
   if [[ $motion == reduce ]]; then
     xcrun simctl spawn $udid defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
   elif [[ $motion == contrast ]]; then

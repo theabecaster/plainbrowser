@@ -42,6 +42,7 @@ func (a *App) routes() http.Handler {
 	if au.DevAuthEnabled() {
 		app("POST /v1/auth/dev", au.HandleDev)
 		app("POST /v1/dev/email-code", au.HandleDevEmailCode)
+		app("POST /v1/dev/accounts", au.HandleDevAccounts)
 	}
 	// The testers command over HTTP, under the same condition (ops/testers.go).
 	if ops.TestersEnabled(au) {

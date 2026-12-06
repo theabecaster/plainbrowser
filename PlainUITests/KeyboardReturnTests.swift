@@ -116,6 +116,29 @@ final class KeyboardReturnTests: XCTestCase {
                        "a hardware Return posts")
     }
 
+    /// Report's note: typed into, it stays above the keyboard (the owner's rule: every field
+    /// stays above the keyboard). On the iPhone SE it stayed under it (final batch, 2026-12-06).
+    func testReportNoteStaysAboveTheKeyboard() throws {
+        let app = XCUIApplication.introSeen()
+        // The harness opens the report over the start page (its search keyboard goes as the
+        // sheet comes).
+        app.launchArguments += ["-PlainDesign", "safety:report", "-PlainDesignDelay", "1"]
+        app.launch()
+        let note = app.descendants(matching: .any)["report.note"].firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 20))
+        pause(1)
+        for _ in 0..<5 where !note.isHittable {
+            app.descendants(matching: .any)["reportSheet"].firstMatch.swipeUp()
+            pause(0.6)
+        }
+        note.tap()
+        note.typeText("They keep sending this after I asked them to stop.")
+        pause(2)
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.exists, "the keyboard is up")
+        XCTAssertLessThanOrEqual(note.frame.maxY, keyboard.frame.minY + 1, "the note is above the keyboard: \(note.frame) over \(keyboard.frame)")
+    }
+
     // MARK: Pieces
 
     /// The simulator on the test Macs can hand a typed hardware key to the app's window and to no

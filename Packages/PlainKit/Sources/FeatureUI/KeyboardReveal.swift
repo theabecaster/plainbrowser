@@ -105,6 +105,36 @@ final class KeyboardFittingSheet<Content: View>: UIViewController {
         hosting.didMove(toParent: self)
         // The view already ends at the keyboard: SwiftUI makes no second room for it.
         hosting.safeAreaRegions = .container
+        // Once the keyboard is up (or a field of the sheet takes it while it is), the focused
+        // field scrolls clear of it. The list's own scroll to the field (`revealsAboveKeyboard`)
+        // left the report's note under the keyboard on the iPhone SE (final batch, 2026-12-06).
+        // Selector observers: the center drops them with the sheet.
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(revealFocusedField), name: UIResponder.keyboardDidShowNotification, object: nil)
+        center.addObserver(self, selector: #selector(revealFocusedField), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+        center.addObserver(self, selector: #selector(fieldBegan), name: UITextView.textDidBeginEditingNotification, object: nil)
+        center.addObserver(self, selector: #selector(fieldBegan), name: UITextField.textDidBeginEditingNotification, object: nil)
+    }
+
+    /// A field began editing with the keyboard already up: no keyboard notification follows.
+    @objc private func fieldBegan() {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(FixedChoices.passportKeyboardSettle))
+            self?.revealFocusedField()
+        }
+    }
+
+    /// Scrolls the sheet's focused field, with a little room around it, into the part of its
+    /// scroll view the keyboard leaves. Only this sheet's own field, and only when it is hidden.
+    @objc private func revealFocusedField() {
+        guard presentedViewController == nil, let field = view.firstResponderView, field.isDescendant(of: view) else { return }
+        var ancestor = field.superview
+        while let view = ancestor, !(view is UIScrollView) || view === field { ancestor = view.superview }
+        guard let scroll = ancestor as? UIScrollView else { return }
+        let rect = field.convert(field.bounds, to: scroll).insetBy(dx: 0, dy: -Spacing.m)
+        let visible = scroll.bounds.inset(by: scroll.adjustedContentInset)
+        guard !visible.contains(rect) else { return }
+        scroll.scrollRectToVisible(rect, animated: !UIAccessibility.isReduceMotionEnabled)
     }
 
     override func viewWillAppear(_ animated: Bool) {

@@ -96,7 +96,7 @@ scripts/lib/check-isolation.zsh
 if [[ $swift != none ]]; then
   filter=()
   [[ $swift != all ]] && filter=(--filter "^(${(j:|:)${(s:,:)swift}})\\.")
-  rm -f build/test/swift*.xml
+  rm -f build/test/swift*.xml(N)
   label="swift test${filter:+ ($swift)}"
   if (cd Packages/PlainKit && swift test $filter --xunit-output $ROOT/build/test/swift.xml) > build/test/swift.log 2>&1; then
     read run bad <<<"$(python3 $results swift-count build/test/swift*.xml(N))"

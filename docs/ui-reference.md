@@ -90,6 +90,23 @@ Holding ⌘ lists the shortcuts where the system shows that overlay. VoiceOver a
 get the bar's gestures as actions on the pill (Previous Tab, Next Tab, New Tab, Show All Tabs),
 and the two-finger scrub closes the search field or the overview.
 
+### Forms with the keyboard up (2026-12-05, keyboard pass)
+
+Every text field lays out on every screen Plain supports with the keyboard up
+(`KeyboardCaptureTests` on the matrix rows, docs/device-matrix.md):
+
+- **The open field and its one line stay above the keyboard.** A form's scroll view scrolls them
+  clear once the keyboard has risen (`PassportSignInForm`, `revealsAboveKeyboard` for List notes),
+  and again when a line, a suggestion or a button arrives under the field.
+- **The whole form when it fits.** Where the form fits over the keyboard it is all kept in view,
+  so its last control (the intro's Not Now) never hides under the keys; where it doesn't (an
+  accessibility text size, a phone on its side), the open field, its line and the controls under
+  it come first, and the rest is a scroll away.
+- **The intro gives up its picture first.** While a Messages field is open on a phone the dawn
+  window closes to a band and the conversation steps aside; they come back with the keyboard down.
+- **Composers ride the keyboard** (`keyboardLayoutGuide`); their counter and context rows stay in
+  them.
+
 ### The Return key (owner, 2026-12-05)
 
 Every text field's Return says what it does and does it, as iOS users expect:

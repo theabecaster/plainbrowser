@@ -55,6 +55,9 @@ struct MessagesPage: View {
                                     .hidden()
                                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pictureHeight = $0 }
                             }
+                            // Measured while hidden too, so the choice holds.
+                            .opacity(showsHeading(in: proxy.size.height) ? 1 : 0)
+                            .frame(height: showsHeading(in: proxy.size.height) ? nil : 0, alignment: .top)
                         if showsPicture(in: proxy.size.height) {
                             MessagesConversation()
                                 .padding(.top, 24)
@@ -75,6 +78,13 @@ struct MessagesPage: View {
                 .scrollDismissesKeyboard(.interactively)
             }
         }
+    }
+
+    /// The headline steps aside while a field is open and it would not fit over the keyboard with
+    /// the form: cut in half under the dawn window it read as broken (keyboard pass, 2026-12-05).
+    private func showsHeading(in height: CGFloat) -> Bool {
+        guard model.messagesEngaged, height > 0, headingHeight > 0 else { return true }
+        return 24 + headingHeight + 12 + 14 + formHeight + 12 <= height
     }
 
     /// The conversation shows at the start, when the headline, it and the form all fit.

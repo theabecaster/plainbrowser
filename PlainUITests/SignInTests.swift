@@ -10,23 +10,12 @@ final class SignInTests: XCTestCase {
 
     private func launch() throws -> XCUIApplication {
         continueAfterFailure = false
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore"]
         app.launch()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         return app
-    }
-
-    private func go(_ app: XCUIApplication, to path: String) {
-        let field = app.textFields["searchField"]
-        if !(field.exists && field.hasKeyboardFocus) {
-            app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
-        }
-        field.typeText(server.address(path) + "\n")
     }
 
     private func attachScreenshot(_ name: String) {
@@ -44,16 +33,16 @@ final class SignInTests: XCTestCase {
     /// so this skips there and the device checks cover the button.
     func testLoginFieldBringsUpTheKeyboard() throws {
         let app = try launch()
-        go(app, to: "/login")
+        app.submit(server.address("/login"))
         // The username field, not the password one: iOS blanks the keyboard in screenshots while a
         // secure field is focused.
         let user = app.webViews.textFields.firstMatch
-        XCTAssertTrue(user.waitForExistence(timeout: 10))
+        XCTAssertTrue(user.waitFor(timeout: 10))
         user.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the keyboard came up")
-        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 2), "the page's form bar is there")
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "the keyboard came up")
+        XCTAssertTrue(app.buttons["Done"].waitFor(timeout: 2), "the page's form bar is there")
         let autoFill = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'password'")).firstMatch
-        let shown = autoFill.waitForExistence(timeout: 3)
+        let shown = autoFill.waitFor(timeout: 3)
         attachScreenshot("login-keyboard")
         if !shown {
             // Measured 2026-12-02: the simulator shows no button even signed with the entitlement.

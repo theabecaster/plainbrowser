@@ -12,9 +12,7 @@ final class LaunchTests: XCTestCase {
     private func launch(_ arguments: [String]) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         let app = XCUIApplication.introSeen()
         app.launchArguments += arguments
@@ -26,14 +24,9 @@ final class LaunchTests: XCTestCase {
         "http://" + server.address(path)
     }
 
-    private func waitForPage(_ app: XCUIApplication, _ heading: String, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show",
-                      file: file, line: line)
-    }
-
     private func type(_ app: XCUIApplication, _ path: String) {
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         if !field.hasKeyboardFocus { app.buttons["addressPill"].tap() }
         field.typeText(server.address(path) + "\n")
     }
@@ -43,13 +36,13 @@ final class LaunchTests: XCTestCase {
     private func leaveWithLaunchPage() throws {
         let app = try launch(["-PlainTestStore", "-PlainResetStore"])
         type(app, "/a")
-        waitForPage(app, "Page A")
+        app.waitForPage("Page A")
         app.buttons["tabs"].press(forDuration: 1)
         let newTab = app.buttons["menu.newTab"]
-        XCTAssertTrue(newTab.waitForExistence(timeout: 3))
+        XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()
         type(app, "/launch")
-        waitForPage(app, "Launch Page")
+        app.waitForPage("Launch Page")
         keep(XCUIScreen.main.screenshot(), "left on")
         XCUIApplication.leaveForAnotherApp()
         // The picture has up to 2 s to come back, then is encoded and written.
@@ -90,23 +83,23 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(color.blue > 0.8 && color.red < 0.4, "the first screen shows the last tab's page, not paper: \(color)")
         XCTAssertFalse(app.keyboards.firstMatch.exists, "the last tab opens with the bar resting, no keyboard")
         let pill = app.buttons["addressPill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 2))
+        XCTAssertTrue(pill.waitFor(timeout: 2))
         XCTAssertEqual(pill.value as? String, address("/launch"))
         // The live page takes over, still with no keyboard, and the other tab is a swipe away.
-        waitForPage(app, "Launch Page")
+        app.waitForPage("Launch Page")
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         pill.swipeRight(velocity: .fast)
-        waitForPage(app, "Page A")
+        app.waitForPage("Page A")
         keep(XCUIScreen.main.screenshot(), "live page")
     }
 
     func testRelaunchWithNoTabsOpensSearch() throws {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         type(app, "/a")
-        waitForPage(app, "Page A")
+        app.waitForPage("Page A")
         app.buttons["tabs"].press(forDuration: 1)
         let close = app.buttons["menu.closeTab"]
-        XCTAssertTrue(close.waitForExistence(timeout: 3))
+        XCTAssertTrue(close.waitFor(timeout: 3))
         close.tap()
         XCUIApplication.leaveForAnotherApp()
         Thread.sleep(forTimeInterval: 2)
@@ -115,8 +108,8 @@ final class LaunchTests: XCTestCase {
         app = try launch(["-PlainTestStore"])
         keep(XCUIScreen.main.screenshot(), "first screen")
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no tab: search with the keyboard up")
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "no tab: search with the keyboard up")
         XCTAssertTrue(field.hasKeyboardFocus)
     }
 
@@ -129,8 +122,8 @@ final class LaunchTests: XCTestCase {
         let color = pageColor(first)
         XCTAssertTrue(color.blue > color.red + 0.1, "the last tab shows behind the search: \(color)")
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "a fresh search, keyboard up")
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "a fresh search, keyboard up")
         XCTAssertTrue(field.hasKeyboardFocus)
         XCTAssertFalse((field.value as? String ?? "").contains("/launch"), "the fresh search starts empty")
 
@@ -138,8 +131,8 @@ final class LaunchTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         app.otherElements["searchCard"].swipeDown()
         let gone = NSPredicate { _, _ in !app.keyboards.firstMatch.exists }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 3), .completed)
-        waitForPage(app, "Launch Page")
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 3), .completed)
+        app.waitForPage("Launch Page")
         XCTAssertEqual(app.buttons["addressPill"].value as? String, address("/launch"))
         keep(XCUIScreen.main.screenshot(), "back on the tab")
     }
@@ -147,31 +140,31 @@ final class LaunchTests: XCTestCase {
     func testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab() throws {
         let app = try launch(["-PlainTestStore", "-PlainResetStore"] + Self.longAway)
         type(app, "/launch")
-        waitForPage(app, "Launch Page")
+        app.waitForPage("Launch Page")
         XCUIApplication.leaveForAnotherApp()
         Thread.sleep(forTimeInterval: 1)
         app.activate()
 
         let field = app.textFields["searchField"]
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "back after a long time: a fresh search")
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "back after a long time: a fresh search")
         XCTAssertTrue(field.hasKeyboardFocus)
         keep(XCUIScreen.main.screenshot(), "fresh search on return")
         // A search from it opens a new tab; the page the user came back to stays.
         field.typeText(server.address("/c") + "\n")
-        waitForPage(app, "Page C")
+        app.waitForPage("Page C")
         let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitForExistence(timeout: 3))
+        XCTAssertTrue(tabs.waitFor(timeout: 3))
         XCTAssertEqual(tabs.value as? String, "2 tabs")
     }
 
     func testReturnAfterAShortTimeChangesNothing() throws {
         let app = try launch(["-PlainTestStore", "-PlainResetStore"])
         type(app, "/launch")
-        waitForPage(app, "Launch Page")
+        app.waitForPage("Launch Page")
         XCUIApplication.leaveForAnotherApp()
         Thread.sleep(forTimeInterval: 1)
         app.activate()
-        waitForPage(app, "Launch Page")
-        XCTAssertFalse(app.keyboards.firstMatch.waitForExistence(timeout: 1), "a short break comes back to the page as it was")
+        app.waitForPage("Launch Page")
+        XCTAssertFalse(app.keyboards.firstMatch.waitFor(timeout: 1), "a short break comes back to the page as it was")
     }
 }

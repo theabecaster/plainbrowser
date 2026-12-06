@@ -15,9 +15,7 @@ final class StripOnBandTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = true
         executionTimeAllowance = 500
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
     }
 
     private var environment: [String: String] { ProcessInfo.processInfo.environment }
@@ -33,7 +31,7 @@ final class StripOnBandTests: XCTestCase {
         XCTAssertTrue(app.waitForFirstScreen(timeout: 10))
         // One tab: before D7 A there was no row (the "before" captures), so only a list of two or
         // more tells a window without a top bar.
-        let shows = strip(app).waitForExistence(timeout: 8)
+        let shows = strip(app).waitFor(timeout: 8)
         try XCTSkipUnless(shows || paths.count == 1, "no tab row in this window")
         return app
     }
@@ -53,24 +51,8 @@ final class StripOnBandTests: XCTestCase {
         while query.count < count, Date() < deadline { pause(0.5) }
     }
 
-    private func pause(_ seconds: TimeInterval) {
-        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
-    }
-
     private func mark(_ step: String) {
         print("[sob] \(step) \(String(format: "%.2f", Date().timeIntervalSince1970))")
-    }
-
-    private func shot(_ name: String) {
-        let screens = XCUIScreen.screens
-        for screen in screens {
-            let image = screen.screenshot()
-            let size = image.image.size
-            let attachment = XCTAttachment(screenshot: image)
-            attachment.name = screens.count > 1 ? "\(name)-\(Int(size.width))x\(Int(size.height))" : name
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
     }
 
     /// Taps the close button at the trailing end of the tab on screen.
@@ -84,18 +66,18 @@ final class StripOnBandTests: XCTestCase {
         // One tab: the row shows with it (D7 A).
         var app = try launch(["/titled1"])
         pause(2)
-        shot("sob-1-one-tab")
+        attachEveryScreen("sob-1-one-tab")
         // A tab added with the bar's "+": it grows in at its place, the other narrows.
         mark("add-start")
         app.buttons["newTab"].firstMatch.tap()
         let field = app.textFields["searchField"]
-        if field.waitForExistence(timeout: 4) {
+        if field.waitFor(timeout: 4) {
             field.typeText(server.address("/titled2") + "\n")
         }
         waitForTabs(app, count: 2, timeout: 10)
         pause(2)
         mark("add-end")
-        shot("sob-2-two-tabs")
+        attachEveryScreen("sob-2-two-tabs")
         app.terminate()
 
         // Four tabs, then × three times in a row on the tab on screen: the widths hold, the next
@@ -105,7 +87,7 @@ final class StripOnBandTests: XCTestCase {
         let tabs = stripTabs(app)
         if tabs.count == 4 { tabs[0].tap() }
         pause(2)
-        shot("sob-3-four-tabs")
+        attachEveryScreen("sob-3-four-tabs")
         mark("close-start")
         for _ in 0..<2 {
             closeFocused(app)
@@ -113,7 +95,7 @@ final class StripOnBandTests: XCTestCase {
         }
         pause(2.5)
         mark("close-end")
-        shot("sob-4-after-closes")
+        attachEveryScreen("sob-4-after-closes")
         app.terminate()
 
         // Fourteen tabs: the narrowest, then the row scrolls with "+N" at its edges.
@@ -122,16 +104,16 @@ final class StripOnBandTests: XCTestCase {
         waitForTabs(app, count: 6, timeout: 30)
         pause(6)
         pause(2)
-        shot("sob-5-overflow-start")
+        attachEveryScreen("sob-5-overflow-start")
         strip(app).swipeRight(velocity: 600)
         pause(2)
-        shot("sob-6-overflow-middle")
+        attachEveryScreen("sob-6-overflow-middle")
         app.terminate()
 
         // The collapse while reading: down, up mid-page, back to the top.
         // A page with a colored top (a green sticky header), as the owner's report of the pill's ends.
         app = try launch(["/a", "/sticky-header"])
-        XCTAssertTrue(app.webViews.staticTexts["Sticky Header Page"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.webViews.staticTexts["Sticky Header Page"].waitFor(timeout: 20))
         pause(1.5)
         let page = app.webViews.firstMatch
         mark("collapse-start")
@@ -139,7 +121,7 @@ final class StripOnBandTests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)),
                     withVelocity: .slow, thenHoldForDuration: 0.3)
         pause(1.2)
-        shot("sob-7-collapsed")
+        attachEveryScreen("sob-7-collapsed")
         let up = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
         up.press(forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)),
                  withVelocity: .slow, thenHoldForDuration: 0.3)
@@ -147,7 +129,7 @@ final class StripOnBandTests: XCTestCase {
         for _ in 0..<4 { page.swipeDown(velocity: .fast) }
         pause(1.5)
         mark("collapse-end")
-        shot("sob-8-back-at-top")
+        attachEveryScreen("sob-8-back-at-top")
         app.terminate()
     }
 

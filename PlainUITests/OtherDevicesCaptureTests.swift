@@ -10,20 +10,7 @@ final class OtherDevicesCaptureTests: XCTestCase {
     override func setUp() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         continueAfterFailure = false
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
-    }
-
-    private func shot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
-
-    private func pause(_ seconds: Double) {
-        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+        server = try startTestServer()
     }
 
     func testCaptureOtherDevices() {
@@ -34,21 +21,21 @@ final class OtherDevicesCaptureTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             app.buttons["addressPill"].firstMatch.tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
+            XCTAssertTrue(field.waitFor(timeout: 2))
         }
         field.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 15))
         pause(1)
         let tabs = app.buttons["tabs"].firstMatch
-        if tabs.waitForExistence(timeout: 3), tabs.isHittable {
+        if tabs.waitFor(timeout: 3), tabs.isHittable {
             tabs.press(forDuration: 1.0)
             pause(1.2)
-            shot("otherdevices-tabsmenu")
+            attachMainScreen("otherdevices-tabsmenu")
             let pad = app.buttons["otherDevice.0"]
-            if pad.waitForExistence(timeout: 3) {
+            if pad.waitFor(timeout: 3) {
                 pad.tap()
                 pause(1.2)
-                shot("otherdevices-device")
+                attachMainScreen("otherdevices-device")
             }
             app.tapOutsideOverlay()
             pause(1)
@@ -56,13 +43,13 @@ final class OtherDevicesCaptureTests: XCTestCase {
         // The switcher's More menu.
         for _ in 0..<2 where !app.scrollViews["tabGallery"].exists {
             if tabs.exists, tabs.isHittable { tabs.tap() }
-            _ = app.scrollViews["tabGallery"].waitForExistence(timeout: 3)
+            _ = app.scrollViews["tabGallery"].waitFor(timeout: 3)
         }
         let more = app.buttons["galleryMenu"].firstMatch
-        if more.waitForExistence(timeout: 3) {
+        if more.waitFor(timeout: 3) {
             more.tap()
             pause(1.2)
-            shot("otherdevices-switchermore")
+            attachMainScreen("otherdevices-switchermore")
             app.tapOutsideOverlay()
         }
     }

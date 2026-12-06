@@ -53,7 +53,7 @@ final class IconCaptureTests: XCTestCase {
             let third = launch([])
             openAppIcon(third)
             let row = third.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(choice):")).firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 3))
+            XCTAssertTrue(row.waitFor(timeout: 3))
             XCTAssertTrue(row.isSelected, "\(choice) is checked after a relaunch (\(tag))")
             shot("\(choice)-\(tag)-4-settings-relaunch", third.screenshot())
             third.terminate()
@@ -61,7 +61,7 @@ final class IconCaptureTests: XCTestCase {
             // 5. The intro: its mark (the promise step), the icon step and the mark on the last step.
             let intro = launch(["-PlainShowIntro", "-PlainForceDefaultBrowserPrompts"], waitForSearch: false)
             let next = intro.buttons["introNext"]
-            XCTAssertTrue(next.waitForExistence(timeout: 6))
+            XCTAssertTrue(next.waitFor(timeout: 6))
             pause(1.8)
             shot("\(choice)-\(tag)-5-intro-promise", intro.screenshot())
             next.tap()
@@ -89,7 +89,7 @@ final class IconCaptureTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launchArguments += [IconCaptureTests.realIcon] + arguments
         app.launch()
-        if waitForSearch { XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 8)) }
+        if waitForSearch { XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 8)) }
         return app
     }
 
@@ -101,13 +101,13 @@ final class IconCaptureTests: XCTestCase {
         if field.exists && field.hasKeyboardFocus {
             app.closeSearchSheet()
         }
-        XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["more"].waitFor(timeout: 3))
         app.buttons["more"].tap()
         let settings = app.buttons["menu.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 3))
+        XCTAssertTrue(settings.waitFor(timeout: 3))
         settings.tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "App Icon")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.waitFor(timeout: 3))
         row.tap()
         pause(1.2)
     }
@@ -115,13 +115,13 @@ final class IconCaptureTests: XCTestCase {
     private func pick(_ choice: String, in app: XCUIApplication) {
         openAppIcon(app)
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(choice):")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 3), "\(choice) is a choice")
+        XCTAssertTrue(row.waitFor(timeout: 3), "\(choice) is a choice")
         guard !row.isSelected else { return }
         row.tap()
         // The system's "You have changed the icon" alert.
         for source in [app, springboard] {
             let ok = source.alerts.firstMatch.buttons.firstMatch
-            if ok.waitForExistence(timeout: 3) {
+            if ok.waitFor(timeout: 3) {
                 ok.tap()
                 break
             }
@@ -155,7 +155,4 @@ final class IconCaptureTests: XCTestCase {
         add(attachment)
     }
 
-    private func pause(_ seconds: Double) {
-        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
-    }
 }

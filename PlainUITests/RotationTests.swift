@@ -14,9 +14,7 @@ final class RotationTests: XCTestCase {
 
     private func launch(_ arguments: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore"] + arguments
         app.launch()
@@ -27,7 +25,7 @@ final class RotationTests: XCTestCase {
     /// The page's report: its scroll position and width once it rests.
     private func rest(_ app: XCUIApplication) -> (scroll: Double, width: Int)? {
         let text = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Turn scroll'")).firstMatch
-        guard text.waitForExistence(timeout: 5) else { return nil }
+        guard text.waitFor(timeout: 5) else { return nil }
         let parts = text.label.split(separator: " ")
         guard parts.count == 5, let scroll = Double(parts[2]), let width = Int(parts[4]) else { return nil }
         return (scroll, width)
@@ -37,7 +35,7 @@ final class RotationTests: XCTestCase {
     /// brought however briefly (`every`), in order.
     private func widths(_ app: XCUIApplication, _ kind: String = "Widths") -> [Int] {
         let text = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", kind)).firstMatch
-        guard text.waitForExistence(timeout: 5) else { return [] }
+        guard text.waitFor(timeout: 5) else { return [] }
         return text.label.split(separator: " ").dropFirst().compactMap { Int($0) }
     }
 
@@ -46,9 +44,9 @@ final class RotationTests: XCTestCase {
         try XCTSkipIf(XCUIScreen.screens.count > 1 && !external, "the Duo turns with Device Hub (TEST_RUNNER_PLAIN_TURN_EXTERNAL=1)")
         let app = try launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/turn") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Turn"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Turn"].waitFor(timeout: 10))
         let page = app.webViews.firstMatch
         for _ in 0..<3 { page.swipeUp(velocity: .slow) }
         Thread.sleep(forTimeInterval: 2)
@@ -96,16 +94,16 @@ final class RotationTests: XCTestCase {
         // The pane probe says the window's safe area sides, as UIKit has them.
         let app = try launch(["-PlainPaneProbe"])
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/turn") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Turn"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Turn"].waitFor(timeout: 10))
         defer { XCUIDevice.shared.orientation = .portrait }
         for (orientation, name) in [(UIDeviceOrientation.landscapeLeft, "left"), (.landscapeRight, "right")] {
             XCUIDevice.shared.orientation = orientation
             Thread.sleep(forTimeInterval: 2.5)
             attach("side-\(name)")
             let band = app.webViews.images["Turn band"]
-            XCTAssertTrue(band.waitForExistence(timeout: 5))
+            XCTAssertTrue(band.waitFor(timeout: 5))
             let window = app.windows.firstMatch.frame
             let page = try XCTUnwrap(rest(app))
             // The body's own margin is 20 pt; the rest of each side is the page's inset.

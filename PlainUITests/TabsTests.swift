@@ -10,32 +10,13 @@ final class TabsTests: XCTestCase {
     private func launch(_ arguments: [String] = ["-PlainInMemoryStore"]) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         let app = XCUIApplication.isolated()
         app.launchArguments += arguments
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen())
         return app
-    }
-
-    private func go(_ app: XCUIApplication, to path: String) {
-        let field = app.textFields["searchField"]
-        if !(field.exists && field.hasKeyboardFocus) {
-            app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
-        }
-        field.typeText(server.address(path) + "\n")
-    }
-
-    private func waitForPage(
-        _ app: XCUIApplication, _ heading: String, timeout: TimeInterval = 10,
-        file: StaticString = #filePath, line: UInt = #line
-    ) {
-        let text = app.webViews.staticTexts[heading]
-        XCTAssertTrue(text.waitForExistence(timeout: timeout), "page \"\(heading)\" did not show", file: file, line: line)
     }
 
     private func address(_ path: String) -> String {
@@ -45,7 +26,7 @@ final class TabsTests: XCTestCase {
     /// Picks `item` from the tabs button's menu (a long press).
     private func tabsMenu(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
         let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitForExistence(timeout: 2), file: file, line: line)
+        XCTAssertTrue(tabs.waitFor(timeout: 2), file: file, line: line)
         tabs.press(forDuration: 1.0)
         // Items with a subtitle read as "title, subtitle": match the start. In a regular window
         // the strip's and the sidebar's + are "New Tab" too, under the menu: not them.
@@ -53,7 +34,7 @@ final class TabsTests: XCTestCase {
             format: "label BEGINSWITH %@ AND NOT (identifier IN %@)", item, ["tabStrip.newTab", "sideTabs.newTab"]
         )
         let action = app.buttons.matching(inMenu).firstMatch
-        XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in the tabs menu", file: file, line: line)
+        XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the tabs menu", file: file, line: line)
         action.tap()
     }
 
@@ -61,15 +42,15 @@ final class TabsTests: XCTestCase {
     private func openTabs(_ app: XCUIApplication, _ pages: [(path: String, heading: String)]) {
         for (index, page) in pages.enumerated() {
             if index > 0 { tabsMenu(app, pick: "New Tab") }
-            go(app, to: page.path)
-            waitForPage(app, page.heading)
+            app.submit(server.address(page.path))
+            app.waitForPage(page.heading)
         }
     }
 
     private func openGallery(_ app: XCUIApplication) -> XCUIElement {
         app.buttons["tabs"].tap()
         let gallery = app.scrollViews["tabGallery"]
-        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        XCTAssertTrue(gallery.waitFor(timeout: 3))
         return gallery
     }
 
@@ -83,7 +64,7 @@ final class TabsTests: XCTestCase {
         let value = count == 1 ? "1 tab" : "\(count) tabs"
         let predicate = NSPredicate(format: "value == %@", value)
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: gallery)
-        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+        return fastWait(for: [expectation], timeout: timeout) == .completed
     }
 
     func testGalleryShowsEveryTabFlickClosesOneAndReopenBringsItBack() throws {
@@ -98,18 +79,18 @@ final class TabsTests: XCTestCase {
         gallery.swipeRight(velocity: .fast)
         gallery.swipeRight(velocity: .fast)
         let first = card(gallery, "Plain Test A")
-        XCTAssertTrue(first.waitForExistence(timeout: 2))
+        XCTAssertTrue(first.waitFor(timeout: 2))
         first.swipeUp(velocity: .fast)
         XCTAssertTrue(waitForTabCount(gallery, 2))
         let reopen = app.buttons["reopenTab"]
-        XCTAssertTrue(reopen.waitForExistence(timeout: 2))
+        XCTAssertTrue(reopen.waitFor(timeout: 2))
         reopen.tap()
         XCTAssertTrue(waitForTabCount(gallery, 3))
-        XCTAssertTrue(card(gallery, "Plain Test A").waitForExistence(timeout: 2), "Page A came back")
+        XCTAssertTrue(card(gallery, "Plain Test A").waitFor(timeout: 2), "Page A came back")
 
         // Opening a card shows its page with its history.
         card(gallery, "Plain Test A").tap()
-        waitForPage(app, "Page A")
+        app.waitForPage("Page A")
         XCTAssertFalse(gallery.exists)
         XCTAssertEqual(app.buttons["addressPill"].value as? String, address("/a"))
     }
@@ -130,7 +111,7 @@ final class TabsTests: XCTestCase {
         let gallery = openGallery(app)
         XCTAssertTrue(waitForTabCount(gallery, 2))
         let cardB = card(gallery, "Plain Test B")
-        XCTAssertTrue(cardB.waitForExistence(timeout: 2))
+        XCTAssertTrue(cardB.waitFor(timeout: 2))
         let resting = cardB.frame
 
         dragUp(cardB, by: 90, speed: 400, hold: 0.4)
@@ -156,10 +137,10 @@ final class TabsTests: XCTestCase {
         gallery.swipeRight(velocity: .fast)
         gallery.swipeRight(velocity: .fast)
         let close = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Close Plain Test A")).firstMatch
-        XCTAssertTrue(close.waitForExistence(timeout: 2), "the card has a Close button")
+        XCTAssertTrue(close.waitFor(timeout: 2), "the card has a Close button")
         close.tap()
         XCTAssertTrue(waitForTabCount(gallery, 2), "the × closes the tab")
-        XCTAssertFalse(card(gallery, "Plain Test A").waitForExistence(timeout: 1), "the tapped card is the one that went")
+        XCTAssertFalse(card(gallery, "Plain Test A").waitFor(timeout: 1), "the tapped card is the one that went")
         XCTAssertTrue(card(gallery, "Plain Test B").exists)
 
         let last = card(gallery, "Plain Test B")
@@ -175,16 +156,16 @@ final class TabsTests: XCTestCase {
 
         // Finger to the right: the previous tab.
         pill.swipeRight(velocity: .fast)
-        waitForPage(app, "Page A")
+        app.waitForPage("Page A")
         XCTAssertEqual(pill.value as? String, address("/a"))
         // And back.
         pill.swipeLeft(velocity: .fast)
-        waitForPage(app, "Page B")
+        app.waitForPage("Page B")
         XCTAssertEqual(pill.value as? String, address("/b"))
 
         // The menu way to the same thing.
         tabsMenu(app, pick: "Previous Tab")
-        waitForPage(app, "Page A")
+        app.waitForPage("Page A")
     }
 
     func testRelaunchRestoresEveryTab() throws {
@@ -197,7 +178,7 @@ final class TabsTests: XCTestCase {
 
         app = try launch(["-PlainTestStore"])
         // The selected tab, as it was: its page, the bar resting, no keyboard.
-        waitForPage(app, "Page C")
+        app.waitForPage("Page C")
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         let gallery = openGallery(app)
         XCTAssertTrue(waitForTabCount(gallery, 3), "\(String(describing: gallery.value)) came back, not 3 tabs")
@@ -206,34 +187,34 @@ final class TabsTests: XCTestCase {
         gallery.swipeRight(velocity: .fast)
         gallery.swipeRight(velocity: .fast)
         let first = card(gallery, "Plain Test A")
-        XCTAssertTrue(first.waitForExistence(timeout: 2))
+        XCTAssertTrue(first.waitFor(timeout: 2))
         first.tap()
-        waitForPage(app, "Page A")
+        app.waitForPage("Page A")
     }
 
     func testPrivateTabLeavesNoHistory() throws {
         let app = try launch()
-        go(app, to: "/b")
-        waitForPage(app, "Page B")
+        app.submit(server.address("/b"))
+        app.waitForPage("Page B")
         tabsMenu(app, pick: "New Private Tab")
-        go(app, to: "/a")
-        waitForPage(app, "Page A")
+        app.submit(server.address("/a"))
+        app.waitForPage("Page A")
         XCTAssertEqual(app.buttons["addressPill"].label, "Private Address")
 
         app.buttons["more"].tap()
         let history = app.buttons["History"]
-        XCTAssertTrue(history.waitForExistence(timeout: 3))
+        XCTAssertTrue(history.waitFor(timeout: 3))
         history.tap()
         // A sheet on a phone, the side pane beside the page in a regular window (Duo inner, iPad).
         let sheet = app.otherElements["historySheet"]
         XCTAssertTrue(
-            sheet.waitForExistence(timeout: 3) || app.navigationBars["History"].waitForExistence(timeout: 1)
-                || app.otherElements["sidePane"].waitForExistence(timeout: 2)
+            sheet.waitFor(timeout: 3) || app.navigationBars["History"].waitFor(timeout: 1)
+                || app.otherElements["sidePane"].waitFor(timeout: 2)
         )
         // Only the list: in a regular window the strip beside it shows the private tab's title.
         let pane = app.otherElements["sidePane"]
         let list: XCUIElement = pane.exists ? pane : app
-        XCTAssertTrue(list.staticTexts["Plain Test B"].waitForExistence(timeout: 3), "the regular tab's visit is in history")
+        XCTAssertTrue(list.staticTexts["Plain Test B"].waitFor(timeout: 3), "the regular tab's visit is in history")
         XCTAssertFalse(list.staticTexts["Plain Test A"].exists, "the private tab's visit must not be in history")
     }
 }

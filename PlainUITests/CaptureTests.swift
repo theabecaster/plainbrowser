@@ -18,28 +18,28 @@ final class CaptureTests: XCTestCase {
         app.launch()
 
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         pause(1.5)
-        shot("1-launch")
+        attachEveryScreen("1-launch")
 
         for path in ["/a", "/b"] {
             if !(field.exists && field.hasKeyboardFocus) { app.buttons["addressPill"].tap() }
             field.typeText(server.address(path) + "\n")
-            XCTAssertTrue(app.webViews.staticTexts[path == "/a" ? "Page A" : "Page B"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.webViews.staticTexts[path == "/a" ? "Page A" : "Page B"].waitFor(timeout: 10))
         }
         app.buttons["addressPill"].tap()
         field.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 10))
         pause(2.5)
-        shot("2-page")
+        attachEveryScreen("2-page")
 
         // URL bar focus: the pill grows into the search sheet.
         app.buttons["addressPill"].tap()
         pause(1)
-        shot("3-focus")
+        attachEveryScreen("3-focus")
         field.typeText("Plain")
         pause(1.5)
-        shot("4-suggestions")
+        attachEveryScreen("4-suggestions")
         // Clear the field (no rows left), then close the sheet (its Close, or a tap outside it).
         field.buttons.firstMatch.tap()
         pause(0.5)
@@ -50,14 +50,14 @@ final class CaptureTests: XCTestCase {
         let webView = app.webViews.firstMatch
         webView.swipeUp(velocity: .slow)
         pause(1)
-        shot("5-collapsed")
+        attachEveryScreen("5-collapsed")
         webView.swipeDown(velocity: .slow)
         pause(1)
 
         // Page menu from the pill.
         app.buttons["addressPill"].press(forDuration: 0.8)
         pause(1)
-        shot("6-menu")
+        attachEveryScreen("6-menu")
         app.tapOutsideOverlay()
         pause(1)
 
@@ -66,7 +66,7 @@ final class CaptureTests: XCTestCase {
         let end = webView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
         start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 1)
         pause(2)
-        shot("7-after-refresh")
+        attachEveryScreen("7-after-refresh")
     }
 
     /// The sheets the shell presents: page menu, Settings, Search Engine, History, and the
@@ -81,23 +81,23 @@ final class CaptureTests: XCTestCase {
         app.launch()
 
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         for (path, heading) in [("/a", "Page A"), ("/b", "Page B"), ("/long", "Long Read")] {
             if !(field.exists && field.hasKeyboardFocus) { app.buttons["addressPill"].tap() }
             field.typeText(server.address(path) + "\n")
-            XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 10))
         }
         pause(2.5)
 
         app.buttons["more"].tap()
         pause(1)
-        shot("s1-page-menu")
+        attachEveryScreen("s1-page-menu")
         app.buttons["menu.settings"].tap()
         pause(1.5)
-        shot("s2-settings")
+        attachEveryScreen("s2-settings")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch.tap()
         pause(1)
-        shot("s3-search-engine")
+        attachEveryScreen("s3-search-engine")
         let back = app.otherElements["settingsSheet"].buttons["BackButton"]
         if back.exists { back.tap() } else { app.buttons["BackButton"].firstMatch.tap() }
         pause(0.8)
@@ -108,7 +108,7 @@ final class CaptureTests: XCTestCase {
         pause(1)
         app.buttons["History"].tap()
         pause(1.5)
-        shot("s4-history")
+        attachEveryScreen("s4-history")
         app.buttons["Done"].tap()
         pause(1)
 
@@ -116,13 +116,13 @@ final class CaptureTests: XCTestCase {
         pause(1)
         app.buttons["favorite.0"].press(forDuration: 1)
         pause(1)
-        shot("s5-favorites-menu")
+        attachEveryScreen("s5-favorites-menu")
         app.buttons["Edit Favorites"].tap()
         pause(1.5)
-        shot("s6-favorites-editor")
+        attachEveryScreen("s6-favorites-editor")
         app.buttons["Done"].tap()
         pause(1.5)
-        shot("s7-back-to-search")
+        attachEveryScreen("s7-back-to-search")
     }
 
     /// The bar over a page with a fixed footer, expanded and collapsed: the footer sits above
@@ -137,20 +137,20 @@ final class CaptureTests: XCTestCase {
         app.launch()
 
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/footer") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Footer Page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Footer Page"].waitFor(timeout: 10))
         pause(2)
-        shot("f1-footer-expanded")
+        attachEveryScreen("f1-footer-expanded")
         app.webViews.firstMatch.swipeUp(velocity: .slow)
         pause(2)
-        shot("f2-footer-collapsed")
+        attachEveryScreen("f2-footer-collapsed")
         // The page's end with the bar expanded: the last line clears the bar.
         for _ in 0..<10 { app.webViews.firstMatch.swipeUp(velocity: .fast) }
         pause(2)
         app.buttons["addressPill"].tap()
         pause(2)
-        shot("f3-page-end")
+        attachEveryScreen("f3-page-end")
     }
 
     /// The engine wiring: a page, its menu, the reader view and a permission prompt. Grant the
@@ -166,21 +166,21 @@ final class CaptureTests: XCTestCase {
         app.launch()
 
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/article") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["The Quiet Page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["The Quiet Page"].waitFor(timeout: 10))
         pause(2)
-        shot("e1-page")
+        attachEveryScreen("e1-page")
 
         app.buttons["more"].tap()
         pause(1)
-        shot("e2-page-menu")
+        attachEveryScreen("e2-page-menu")
         let reader = app.buttons["Show Reader"]
-        if reader.waitForExistence(timeout: 2) {
+        if reader.waitFor(timeout: 2) {
             reader.tap()
-            XCTAssertTrue(app.webViews["readerView"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.webViews["readerView"].waitFor(timeout: 5))
             pause(1.5)
-            shot("e3-reader")
+            attachEveryScreen("e3-reader")
             app.buttons["back"].tap()
             pause(1)
         }
@@ -190,15 +190,15 @@ final class CaptureTests: XCTestCase {
         app.terminate()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainPreviewPermissionPrompt"]
         app.launch()
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/b") + "\n")
         let allow = app.alerts.buttons["Allow"]
-        if allow.waitForExistence(timeout: 8) {
+        if allow.waitFor(timeout: 8) {
             pause(1)
-            shot("e4-permission")
+            attachEveryScreen("e4-permission")
             allow.tap()
         } else {
-            shot("e4-no-prompt")
+            attachEveryScreen("e4-no-prompt")
         }
         pause(1)
     }
@@ -216,7 +216,7 @@ final class CaptureTests: XCTestCase {
         app.launchArguments += ["-PlainInMemoryStore", "-PlainSeedFavorites", "-PlainSeedArchive"]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
 
         let sites = ["en.wikipedia.org/wiki/Web_browser", "news.ycombinator.com", "www.apple.com/iphone/", "github.com/WebKit/WebKit"]
         for (index, site) in sites.enumerated() {
@@ -226,15 +226,15 @@ final class CaptureTests: XCTestCase {
             }
             if !(field.exists && field.hasKeyboardFocus) { app.buttons["addressPill"].tap() }
             field.typeText(site + "\n")
-            _ = app.webViews.firstMatch.waitForExistence(timeout: 10)
+            _ = app.webViews.firstMatch.waitFor(timeout: 10)
             pause(4)
         }
-        shot("t1-page")
+        attachEveryScreen("t1-page")
 
         // Gallery from the tabs button, then back with a card.
         app.buttons["tabs"].tap()
         pause(1.5)
-        shot("t2-gallery")
+        attachEveryScreen("t2-gallery")
         let cards = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard")
         app.scrollViews["tabGallery"].swipeRight(velocity: .fast)
         cards.matching(NSPredicate(format: "label BEGINSWITH %@", "Hacker News")).firstMatch.tap()
@@ -262,22 +262,22 @@ final class CaptureTests: XCTestCase {
             app.buttons["tabs"].tap()
             pause(1.2)
         }
-        XCTAssertTrue(app.scrollViews["tabGallery"].waitForExistence(timeout: 3), "the gallery is open")
-        shot("t3-gallery-swipe")
+        XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 3), "the gallery is open")
+        attachEveryScreen("t3-gallery-swipe")
 
         // Private: the toggle, a private page, the private gallery.
         app.buttons["galleryPrivate"].tap()
         pause(1.2)
-        shot("t4-private-empty")
+        attachEveryScreen("t4-private-empty")
         // An empty list has one New Tab: the empty state's button (state rules, principle 8).
         app.buttons["emptyNewTab"].tap()
         pause(1)
         field.typeText("en.wikipedia.org/wiki/Private_browsing\n")
         pause(4)
-        shot("t5-private-page")
+        attachEveryScreen("t5-private-page")
         app.buttons["tabs"].tap()
         pause(1.5)
-        shot("t6-private-gallery")
+        attachEveryScreen("t6-private-gallery")
         app.buttons["galleryRegular"].tap()
         pause(1)
 
@@ -289,10 +289,10 @@ final class CaptureTests: XCTestCase {
         pause(0.8)
         app.buttons["Archived Tabs"].tap()
         pause(1.5)
-        shot("t7-archive")
+        attachEveryScreen("t7-archive")
         // The archive's own Done: the gallery under the sheet may have another.
         let archive = app.otherElements["archiveSheet"]
-        XCTAssertTrue(archive.waitForExistence(timeout: 3))
+        XCTAssertTrue(archive.waitFor(timeout: 3))
         archive.buttons["Done"].firstMatch.tap()
         pause(1)
         // The regular list while a private tab is on screen has no Done (state rules §6): a
@@ -303,27 +303,27 @@ final class CaptureTests: XCTestCase {
         // The page menu with the zoom row, after one step in.
         app.buttons["more"].tap()
         pause(1)
-        shot("t8-page-menu")
+        attachEveryScreen("t8-page-menu")
         app.buttons["menu.zoomIn"].tap()
         pause(1)
-        shot("t8b-page-menu-zoomed")
+        attachEveryScreen("t8b-page-menu-zoomed")
         app.tapOutsideOverlay()
         pause(1)
 
         // A download: the toast, then the Downloads sheet. While reading, the inner screen's bar
         // is a slim band: the first tap brings the bar back, the next one edits the address.
         app.buttons["addressPill"].tap()
-        if !field.waitForExistence(timeout: 2) { app.buttons["addressPill"].tap() }
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        if !field.waitFor(timeout: 2) { app.buttons["addressPill"].tap() }
+        XCTAssertTrue(field.waitFor(timeout: 3))
         field.typeText(server.address("/files") + "\n")
-        XCTAssertTrue(app.webViews.links["Download notes"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.links["Download notes"].waitFor(timeout: 10))
         app.webViews.links["Download notes"].tap()
         pause(1.5)
-        shot("t9-download-toast")
+        attachEveryScreen("t9-download-toast")
         let show = app.buttons["toastButton"]
-        if show.waitForExistence(timeout: 3) { show.tap() }
+        if show.waitFor(timeout: 3) { show.tap() }
         pause(1.5)
-        shot("t10-downloads")
+        attachEveryScreen("t10-downloads")
         app.buttons["Done"].firstMatch.tap()
         pause(1)
     }
@@ -339,11 +339,11 @@ final class CaptureTests: XCTestCase {
         app.launchArguments += ["-PlainInMemoryStore", "-PlainSeedFavorites"]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 10))
         pause(2.5)
-        shot("o1-page")
+        attachEveryScreen("o1-page")
 
         // The swipe up held at three heights, so the recording shows the page part way into its
         // card (a continuous drag drops frames in the simulator's recorder). The first is short of
@@ -360,7 +360,7 @@ final class CaptureTests: XCTestCase {
                 pause(1.5)
             }
         }
-        shot("o2-switcher")
+        attachEveryScreen("o2-switcher")
         app.buttons["galleryDone"].tap()
         pause(1.5)
 
@@ -369,7 +369,7 @@ final class CaptureTests: XCTestCase {
         pause(1.5)
         app.buttons["galleryNewTab"].tap()
         pause(1.5)
-        shot("o4-newtab-search")
+        attachEveryScreen("o4-newtab-search")
     }
 
     /// The bar in each main state of docs/state-rules.md: first run, the start screen, one page,
@@ -384,30 +384,30 @@ final class CaptureTests: XCTestCase {
         app.launchArguments += ["-PlainInMemoryStore", "-PlainSeedArchive"]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         pause(1)
-        shot("s1-first-run")
+        attachEveryScreen("s1-first-run")
         app.closeSearchSheet()
         pause(1)
-        shot("s2-start")
+        attachEveryScreen("s2-start")
         app.buttons["more"].tap()
         pause(1)
-        shot("s2b-start-more")
+        attachEveryScreen("s2b-start-more")
         app.tapOutsideOverlay()
         pause(0.8)
 
         app.buttons["addressPill"].tap()
         field.typeText(server.address("/a") + "\n")
         pause(2)
-        shot("s3-one-page")
+        attachEveryScreen("s3-one-page")
         // The start screen while typing: before (empty field) and after (a query with rows).
         app.buttons["tabs"].press(forDuration: 1)
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         pause(1.2)
-        shot("s7a-start-typing-before")
+        attachEveryScreen("s7a-start-typing-before")
         field.typeText("Plain Test")
         pause(1.5)
-        shot("s7b-start-typing-after")
+        attachEveryScreen("s7b-start-typing-after")
         app.closeSearchSheet()
         pause(1)
         // Back to the page: the empty tab goes away when left.
@@ -415,7 +415,7 @@ final class CaptureTests: XCTestCase {
         pause(1.5)
         app.buttons["tabs"].press(forDuration: 1)
         pause(1)
-        shot("s3b-one-page-tabs-menu")
+        attachEveryScreen("s3b-one-page-tabs-menu")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         field.typeText(server.address("/b") + "\n")
         pause(2)
@@ -423,24 +423,24 @@ final class CaptureTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         field.typeText(server.address("/c") + "\n")
         pause(2)
-        shot("s4-several-tabs")
+        attachEveryScreen("s4-several-tabs")
         app.buttons["more"].tap()
         pause(1)
-        shot("s4b-several-tabs-more")
+        attachEveryScreen("s4b-several-tabs-more")
         app.tapOutsideOverlay()
         pause(0.8)
 
         app.buttons["addressPill"].tap()
         field.typeText(server.address("/slow") + "\n")
         pause(1.5)
-        shot("s5-loading")
+        attachEveryScreen("s5-loading")
         pause(8)
 
         app.buttons["tabs"].press(forDuration: 1)
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch.tap()
         field.typeText(server.address("/b") + "\n")
         pause(2)
-        shot("s6-private")
+        attachEveryScreen("s6-private")
 
         // Something closed: the start screen offers it back, with the archive.
         app.buttons["tabs"].press(forDuration: 1)
@@ -455,7 +455,7 @@ final class CaptureTests: XCTestCase {
         pause(1)
         app.buttons["more"].tap()
         pause(1)
-        shot("s8a-more-with-closed")
+        attachEveryScreen("s8a-more-with-closed")
         app.tapOutsideOverlay()
         pause(0.8)
         app.buttons["tabs"].press(forDuration: 1)
@@ -463,7 +463,7 @@ final class CaptureTests: XCTestCase {
         pause(0.8)
         app.closeSearchSheet()
         pause(1.2)
-        shot("s8b-start-with-closed")
+        attachEveryScreen("s8b-start-with-closed")
     }
 
     /// The tab cards' close button: the regular gallery (three local tabs), then the private one.
@@ -478,7 +478,7 @@ final class CaptureTests: XCTestCase {
         app.launchArguments += ["-PlainInMemoryStore"]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         for (index, path) in ["/a", "/b", "/c"].enumerated() {
             if index > 0 {
                 app.buttons["tabs"].press(forDuration: 1)
@@ -490,10 +490,10 @@ final class CaptureTests: XCTestCase {
         }
         app.buttons["tabs"].tap()
         pause(1.5)
-        shot("cc-gallery-\(name)")
+        attachEveryScreen("cc-gallery-\(name)")
         app.scrollViews["tabGallery"].swipeRight(velocity: .fast)
         pause(1)
-        shot("cc-gallery-first-\(name)")
+        attachEveryScreen("cc-gallery-first-\(name)")
         app.scrollViews["tabGallery"].swipeLeft(velocity: .fast)
         pause(1)
         app.buttons["galleryPrivate"].tap()
@@ -504,7 +504,7 @@ final class CaptureTests: XCTestCase {
         pause(2.5)
         app.buttons["tabs"].tap()
         pause(1.5)
-        shot("cc-private-\(name)")
+        attachEveryScreen("cc-private-\(name)")
     }
 
     /// The reader view on its own, for the matrix rows that stress it: an accessibility text size
@@ -520,21 +520,21 @@ final class CaptureTests: XCTestCase {
         app.launchArguments += ["-PlainInMemoryStore"]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/article") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["The Quiet Page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["The Quiet Page"].waitFor(timeout: 10))
         pause(1.5)
         app.buttons["more"].tap()
         let reader = app.buttons["Show Reader"]
-        XCTAssertTrue(reader.waitForExistence(timeout: 3), "the article offers the reader")
+        XCTAssertTrue(reader.waitFor(timeout: 3), "the article offers the reader")
         reader.tap()
         let readerView = app.webViews["readerView"]
-        XCTAssertTrue(readerView.waitForExistence(timeout: 5))
+        XCTAssertTrue(readerView.waitFor(timeout: 5))
         pause(1.5)
-        shot("rd1-reader-\(name)")
+        attachEveryScreen("rd1-reader-\(name)")
         readerView.swipeUp(velocity: .slow)
         pause(1)
-        shot("rd2-reader-scrolled-\(name)")
+        attachEveryScreen("rd2-reader-scrolled-\(name)")
     }
 
     /// The Paper surfaces: the intro, the start screen (keyboard up and down), the page sheet, the reader view,
@@ -551,29 +551,29 @@ final class CaptureTests: XCTestCase {
             intro.launchArguments += ["-PlainShowIntro"]
             intro.launch()
             pause(3)
-            shot("p0-intro-\(name)")
+            attachEveryScreen("p0-intro-\(name)")
             intro.terminate()
 
             let app = XCUIApplication.isolated()
             app.launchArguments += ["-PlainInMemoryStore"]
             app.launch()
             let field = app.textFields["searchField"]
-            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            XCTAssertTrue(field.waitFor(timeout: 5))
             pause(1.5)
-            shot("p1-start-\(name)")
+            attachEveryScreen("p1-start-\(name)")
 
             field.typeText(server.address("/article") + "\n")
-            XCTAssertTrue(app.webViews.staticTexts["The Quiet Page"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.webViews.staticTexts["The Quiet Page"].waitFor(timeout: 10))
             pause(1.5)
             app.buttons["more"].tap()
             let reader = app.buttons["Show Reader"]
-            if reader.waitForExistence(timeout: 3) {
+            if reader.waitFor(timeout: 3) {
                 pause(1)
-                shot("p1a-page-sheet-\(name)")
+                attachEveryScreen("p1a-page-sheet-\(name)")
                 reader.tap()
-                XCTAssertTrue(app.webViews["readerView"].waitForExistence(timeout: 5))
+                XCTAssertTrue(app.webViews["readerView"].waitFor(timeout: 5))
                 pause(1.5)
-                shot("p2-reader-\(name)")
+                attachEveryScreen("p2-reader-\(name)")
                 app.buttons["back"].tap()
                 pause(1)
             }
@@ -581,7 +581,7 @@ final class CaptureTests: XCTestCase {
             app.buttons["more"].tap()
             app.buttons["menu.settings"].tap()
             pause(1.5)
-            shot("p3-settings-\(name)")
+            attachEveryScreen("p3-settings-\(name)")
             app.buttons["Done"].firstMatch.tap()
             pause(1)
 
@@ -593,14 +593,14 @@ final class CaptureTests: XCTestCase {
             let start = app.otherElements["emptyTab"]
             if start.exists { start.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap() }
             pause(1)
-            shot("p4-start-keyboard-down-\(name)")
-            if app.buttons["tabs"].waitForExistence(timeout: 2), app.buttons["tabs"].isHittable {
+            attachEveryScreen("p4-start-keyboard-down-\(name)")
+            if app.buttons["tabs"].waitFor(timeout: 2), app.buttons["tabs"].isHittable {
                 app.buttons["tabs"].tap()
             } else {
                 app.buttons["addressPill"].swipeUp(velocity: .fast)
             }
             pause(1.5)
-            shot("p5-gallery-\(name)")
+            attachEveryScreen("p5-gallery-\(name)")
         }
     }
 
@@ -616,22 +616,22 @@ final class CaptureTests: XCTestCase {
         app.launchArguments += ["-PlainInMemoryStore", "-PlainSeedFavorites"]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/a") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         app.buttons["addressPill"].tap()
         field.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 10))
         pause(2)
 
         app.buttons["more"].tap()
         pause(1)
-        shot("p1-page-menu")
+        attachEveryScreen("p1-page-menu")
         let site = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Site Settings'")).firstMatch
         if site.exists {
             site.tap()
             pause(1)
-            shot("p2-site-settings")
+            attachEveryScreen("p2-site-settings")
         }
         app.tapOutsideOverlay()
         pause(1)
@@ -642,27 +642,27 @@ final class CaptureTests: XCTestCase {
         pause(1.5)
         app.typeText("Paragraph")
         pause(1)
-        shot("p3-find")
+        attachEveryScreen("p3-find")
         app.typeText("\n")
         pause(1.5)
-        shot("p4-find-keyboard-down")
+        attachEveryScreen("p4-find-keyboard-down")
         let close = app.buttons.matching(NSPredicate(format: "label IN {'Done', 'Close'}")).firstMatch
         if close.exists { close.tap() }
         pause(1.5)
-        shot("p5-find-closed")
+        attachEveryScreen("p5-find-closed")
 
         // A load that fails: the pill shows the address that was tried.
         app.buttons["addressPill"].tap()
         field.typeText("127.0.0.1:9/nothing-here\n")
         pause(4)
-        shot("p6-failed")
+        attachEveryScreen("p6-failed")
 
         // Two cards in the switcher.
         app.buttons["tabs"].press(forDuration: 1)
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         pause(0.8)
         field.typeText(server.address("/b") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 10))
         pause(2)
         let pill = app.buttons["addressPill"]
         // The pill's pull with the bar at the bottom; a bar at the top (the Duo's inner screen)
@@ -675,16 +675,16 @@ final class CaptureTests: XCTestCase {
         } else {
             app.buttons["tabs"].tap()
         }
-        XCTAssertTrue(app.buttons["galleryNewTab"].waitForExistence(timeout: 3), "the switcher is open")
+        XCTAssertTrue(app.buttons["galleryNewTab"].waitFor(timeout: 3), "the switcher is open")
         pause(1.5)
-        shot("p7-switcher")
+        attachEveryScreen("p7-switcher")
 
         // A new tab with others open: Tabs and More beside the pill.
         app.buttons["galleryNewTab"].tap()
         pause(1)
         app.closeSearchSheet()
         pause(1.5)
-        shot("p8-start-with-tabs")
+        attachEveryScreen("p8-start-with-tabs")
     }
 
     /// Reading a long page with a fixed footer: expanded, the pill, hidden, and each way back
@@ -697,12 +697,12 @@ final class CaptureTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(field.waitFor(timeout: 20))
         field.typeText(server.address("/footer") + "\n")
         let webView = app.webViews.firstMatch
-        XCTAssertTrue(webView.staticTexts["Footer Page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(webView.staticTexts["Footer Page"].waitFor(timeout: 10))
         pause(2)
-        shot("scroll-1-expanded")
+        attachEveryScreen("scroll-1-expanded")
 
         func drag(_ from: CGFloat, _ to: CGFloat) {
             let start = webView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
@@ -711,24 +711,24 @@ final class CaptureTests: XCTestCase {
         }
         drag(0.6, 0.5)
         pause(1.5)
-        shot("scroll-2-pill")
+        attachEveryScreen("scroll-2-pill")
         webView.swipeUp(velocity: .slow)
         pause(2)
-        shot("scroll-3-hidden")
+        attachEveryScreen("scroll-3-hidden")
         drag(0.4, 0.5)
         pause(1.5)
-        shot("scroll-4-back-scroll-up")
+        attachEveryScreen("scroll-4-back-scroll-up")
         webView.swipeUp(velocity: .slow)
         pause(1.5)
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995)).tap()
         pause(1.5)
-        shot("scroll-5-back-edge-tap")
+        attachEveryScreen("scroll-5-back-edge-tap")
         webView.swipeUp(velocity: .slow)
         pause(1)
         let end = webView.staticTexts["End of page."]
         for _ in 0..<14 where !(end.exists && end.isHittable) { webView.swipeUp(velocity: .fast) }
         pause(2.5)
-        shot("scroll-6-back-page-end")
+        attachEveryScreen("scroll-6-back-page-end")
     }
 
     /// The hidden bar coming back over a fixed footer, for a frame strip: the caller records the
@@ -742,24 +742,24 @@ final class CaptureTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(field.waitFor(timeout: 20))
         field.typeText(server.address("/footer") + "\n")
         let webView = app.webViews.firstMatch
-        XCTAssertTrue(webView.staticTexts["Footer Page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(webView.staticTexts["Footer Page"].waitFor(timeout: 10))
         pause(1.5)
         webView.swipeUp(velocity: .slow)
         pause(2)
-        shot("reveal-0-hidden")
+        attachEveryScreen("reveal-0-hidden")
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995)).tap()
         pause(2)
-        shot("reveal-1-edge-tap")
+        attachEveryScreen("reveal-1-edge-tap")
         webView.swipeUp(velocity: .slow)
         pause(2)
         let start = webView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
         start.press(forDuration: 0.05, thenDragTo: webView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
                     withVelocity: .slow, thenHoldForDuration: 0.3)
         pause(2)
-        shot("reveal-2-scroll-up")
+        attachEveryScreen("reveal-2-scroll-up")
     }
 
     /// The bar over pages with a fixed, a sticky, a dark page's and no header, on any screen (the
@@ -782,15 +782,15 @@ final class CaptureTests: XCTestCase {
         }
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(field.waitFor(timeout: 20))
         let webView = app.webViews.firstMatch
         func open(_ path: String, _ heading: String) {
             if !(field.exists && field.hasKeyboardFocus) {
                 app.buttons["addressPill"].tap()
-                XCTAssertTrue(field.waitForExistence(timeout: 2))
+                XCTAssertTrue(field.waitFor(timeout: 2))
             }
             field.typeText(server.address(path) + "\n")
-            XCTAssertTrue(webView.staticTexts[heading].waitForExistence(timeout: 10))
+            XCTAssertTrue(webView.staticTexts[heading].waitFor(timeout: 10))
             pause(2)
         }
         func drag(_ from: CGFloat, _ to: CGFloat) {
@@ -803,27 +803,27 @@ final class CaptureTests: XCTestCase {
             ("/dark-header", "Dark Header Page", "dark"), ("/long", "Long Read", "none"),
         ] {
             open(path, heading)
-            shot("\(name)-1-rest")
+            attachEveryScreen("\(name)-1-rest")
             drag(0.6, 0.45)
             pause(2)
-            shot("\(name)-2-pill")
+            attachEveryScreen("\(name)-2-pill")
             webView.swipeUp(velocity: .slow)
             pause(2)
-            shot("\(name)-3-hidden")
+            attachEveryScreen("\(name)-3-hidden")
             drag(0.4, 0.55)
             pause(2)
-            shot("\(name)-4-revealed")
+            attachEveryScreen("\(name)-4-revealed")
             for _ in 0..<4 { webView.swipeDown(velocity: .fast) }
             pause(2)
-            shot("\(name)-5-top")
+            attachEveryScreen("\(name)-5-top")
         }
         // Back to a page with a fixed header from another page: restored at its top, as it was.
         open("/fixed-header", "Fixed Header Page")
         open("/b", "Page B")
         app.buttons["back"].tap()
-        XCTAssertTrue(webView.staticTexts["Fixed Header Page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(webView.staticTexts["Fixed Header Page"].waitFor(timeout: 10))
         pause(2)
-        shot("fixed-6-back")
+        attachEveryScreen("fixed-6-back")
     }
 
     /// The page menu on a readerable page, a foreign page, and a readerable foreign page with a
@@ -837,21 +837,21 @@ final class CaptureTests: XCTestCase {
         app.launchArguments += ["-PlainTestTranslator", "-PlainTranslateHintShown", "YES"]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(field.waitFor(timeout: 20))
         func open(_ path: String, _ heading: String) {
             if !(field.exists && field.hasKeyboardFocus) {
                 app.buttons["addressPill"].tap()
-                XCTAssertTrue(field.waitForExistence(timeout: 2))
+                XCTAssertTrue(field.waitFor(timeout: 2))
             }
             field.typeText(server.address(path) + "\n")
-            XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 10))
             pause(2)
         }
         func menuShot(_ name: String) {
             app.buttons["more"].tap()
-            XCTAssertTrue(app.buttons["menu.settings"].waitForExistence(timeout: 3))
+            XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
             pause(1)
-            shot(name)
+            attachEveryScreen(name)
             app.tapOutsideOverlay()
             pause(0.8)
         }
@@ -881,27 +881,27 @@ final class CaptureTests: XCTestCase {
         app.launchArguments += ["-PlainSeedArchive"]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(field.waitFor(timeout: 20))
         let pages = [("/a", "Page A"), ("/b", "Page B"), ("/c", "Page C"), ("/article", "The Quiet Page"),
                      ("/long", "Long Read"), ("/footer", "Footer Page"), ("/french", "Le marché du samedi"),
                      ("/files", "Files"), ("/count", "Load 1"), ("/light-site", "Light Only"), ("/french-article", "La page tranquille")]
         for (path, heading) in pages {
             if !(field.exists && field.hasKeyboardFocus) { app.buttons["addressPill"].tap() }
             field.typeText(server.address(path) + "\n")
-            _ = app.webViews.staticTexts[heading].waitForExistence(timeout: 10)
+            _ = app.webViews.staticTexts[heading].waitFor(timeout: 10)
         }
         pause(1.5)
         app.buttons["more"].tap()
-        XCTAssertTrue(app.buttons["menu.history"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["menu.history"].waitFor(timeout: 3))
         app.buttons["menu.history"].tap()
         pause(1.5)
-        shot("h1-history")
+        attachEveryScreen("h1-history")
         let search = app.searchFields.firstMatch
-        if search.waitForExistence(timeout: 2) {
+        if search.waitFor(timeout: 2) {
             search.tap()
             search.typeText("Page")
             pause(1.5)
-            shot("h2-history-searching")
+            attachEveryScreen("h2-history-searching")
             // Out of search (its close button).
             let close = app.buttons.matching(NSPredicate(format: "label IN {'Cancel', 'Close', 'close'}")).firstMatch
             if close.exists { close.tap() }
@@ -913,10 +913,10 @@ final class CaptureTests: XCTestCase {
             .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)),
                    withVelocity: .slow, thenHoldForDuration: 0.5)
         pause(1.5)
-        shot("h3-history-scrolled")
+        attachEveryScreen("h3-history-scrolled")
         app.swipeUp(velocity: .slow)
         pause(1.5)
-        shot("h4-history-scrolled-more")
+        attachEveryScreen("h4-history-scrolled-more")
         app.swipeDown(velocity: .fast)
         pause(0.5)
         let done = app.buttons["Done"].firstMatch
@@ -924,10 +924,10 @@ final class CaptureTests: XCTestCase {
         pause(1.5)
         app.buttons["more"].tap()
         let archive = app.buttons["more.archivedTabs"]
-        if archive.waitForExistence(timeout: 3) {
+        if archive.waitFor(timeout: 3) {
             archive.tap()
             pause(1.5)
-            shot("h5-archive")
+            attachEveryScreen("h5-archive")
         }
     }
 
@@ -943,18 +943,18 @@ final class CaptureTests: XCTestCase {
         app.launch()
         openArchive(app, server)
         pause(1.5)
-        shot("a1-archive")
+        attachEveryScreen("a1-archive")
         app.collectionViews.firstMatch.swipeUp(velocity: .slow)
         pause(1.5)
-        shot("a2-archive-footer")
+        attachEveryScreen("a2-archive-footer")
         app.collectionViews.firstMatch.swipeDown(velocity: .fast)
         pause(1)
         let search = app.searchFields.firstMatch
-        if search.waitForExistence(timeout: 2) {
+        if search.waitFor(timeout: 2) {
             search.tap()
             search.typeText("apple")
             pause(1.5)
-            shot("a3-archive-searching")
+            attachEveryScreen("a3-archive-searching")
         }
     }
 
@@ -978,9 +978,9 @@ final class CaptureTests: XCTestCase {
         app.launchArguments += ["-PlainInMemoryStore", seed]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/a") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         let load = XCTOSSignpostMetric(
             subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.archiveLoad)
         )
@@ -990,12 +990,12 @@ final class CaptureTests: XCTestCase {
         measure(metrics: [load, XCTClockMetric()], options: options) {
             app.buttons["more"].tap()
             let item = app.buttons["more.archivedTabs"]
-            XCTAssertTrue(item.waitForExistence(timeout: 3))
+            XCTAssertTrue(item.waitFor(timeout: 3))
             startMeasuring()
             item.tap()
-            XCTAssertTrue(app.buttons.matching(identifier: "archiveRow").firstMatch.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons.matching(identifier: "archiveRow").firstMatch.waitFor(timeout: 5))
             stopMeasuring()
-            shot("m-archive\(seed)")
+            attachEveryScreen("m-archive\(seed)")
             app.navigationBars.buttons["Done"].tap()
             XCTAssertTrue(app.otherElements["archiveSheet"].waitForNonExistence(timeout: 3))
         }
@@ -1011,14 +1011,14 @@ final class CaptureTests: XCTestCase {
         app.launchArguments += ["-PlainInMemoryStore", "-PlainSeedFullArchive"]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/a") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         app.buttons["more"].tap()
         app.buttons["more.archivedTabs"].tap()
         let list = app.collectionViews.firstMatch
-        XCTAssertTrue(list.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons.matching(identifier: "archiveRow").firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(list.waitFor(timeout: 5))
+        XCTAssertTrue(app.buttons.matching(identifier: "archiveRow").firstMatch.waitFor(timeout: 5))
         let scroll = XCTMeasureOptions()
         scroll.iterationCount = 5
         scroll.invocationOptions = [.manuallyStop]
@@ -1031,40 +1031,21 @@ final class CaptureTests: XCTestCase {
         }
         for _ in 0 ..< 6 { list.swipeUp(velocity: .fast) }
         pause(1)
-        shot("m-full-archive-scrolled")
+        attachEveryScreen("m-full-archive-scrolled")
     }
 
     /// Opens a page, then the Archive from the page sheet.
     private func openArchive(_ app: XCUIApplication, _ server: TestServer) {
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/a") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 20))
         pause(1)
         app.buttons["more"].tap()
         let item = app.buttons["more.archivedTabs"]
-        XCTAssertTrue(item.waitForExistence(timeout: 3))
+        XCTAssertTrue(item.waitFor(timeout: 3))
         item.tap()
-        XCTAssertTrue(app.otherElements["archiveSheet"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.otherElements["archiveSheet"].waitFor(timeout: 3))
     }
 
-    private func pause(_ seconds: TimeInterval) {
-        Thread.sleep(forTimeInterval: seconds)
-    }
-
-    /// The largest screen: the Duo's inner screen when it is open (the outer one is dark then),
-    /// the only screen elsewhere.
-    /// Every screen, named `<name>-<width>x<height>` when there is more than one (the Duo): the
-    /// closed Duo's inner screen is black, so the matrix keeps the largest one that shows something.
-    private func shot(_ name: String) {
-        let screens = XCUIScreen.screens
-        for screen in screens {
-            let image = screen.screenshot()
-            let size = image.image.size
-            let attachment = XCTAttachment(screenshot: image)
-            attachment.name = screens.count > 1 ? "\(name)-\(Int(size.width))x\(Int(size.height))" : name
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
-    }
 }

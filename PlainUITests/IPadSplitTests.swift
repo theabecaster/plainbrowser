@@ -15,9 +15,7 @@ final class IPadSplitTests: XCTestCase {
         continueAfterFailure = false
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only (the Duo's inner screen has DuoTests)")
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         XCUIDevice.shared.orientation = orientation
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
@@ -32,47 +30,37 @@ final class IPadSplitTests: XCTestCase {
         _ what: String, timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line, until condition: @escaping () -> Bool
     ) {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, what, file: file, line: line)
-    }
-
-    private func go(_ app: XCUIApplication, to path: String, heading: String, file: StaticString = #filePath, line: UInt = #line) {
-        let field = app.textFields["searchField"]
-        if !(field.exists && field.hasKeyboardFocus) {
-            app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2), file: file, line: line)
-        }
-        field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show", file: file, line: line)
+        XCTAssertEqual(fastWait(for: [expectation], timeout: timeout), .completed, what, file: file, line: line)
     }
 
     /// The page menu from a long press on the pill.
     private func openPageMenu(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let pill = app.buttons["addressPill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 2), file: file, line: line)
+        XCTAssertTrue(pill.waitFor(timeout: 2), file: file, line: line)
         pill.press(forDuration: 1.0)
-        XCTAssertTrue(app.buttons["menu.share"].waitForExistence(timeout: 3) || app.collectionViews.firstMatch.exists,
+        XCTAssertTrue(app.buttons["menu.share"].waitFor(timeout: 3) || app.collectionViews.firstMatch.exists,
                       "the page menu did not open", file: file, line: line)
     }
 
     private func pageMenu(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
         let pill = app.buttons["addressPill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 2), file: file, line: line)
+        XCTAssertTrue(pill.waitFor(timeout: 2), file: file, line: line)
         pill.press(forDuration: 1.0)
         let action = app.buttons[item]
-        XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in the page menu", file: file, line: line)
+        XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the page menu", file: file, line: line)
         action.tap()
     }
 
     /// Page A, then page B in a new tab (from the Tabs button's menu): two regular tabs, B shown.
     private func openTwoTabs(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        go(app, to: "/a", heading: "Page A", file: file, line: line)
+        app.go(to: server.address("/a"), heading: "Page A", file: file, line: line)
         let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitForExistence(timeout: 2), file: file, line: line)
+        XCTAssertTrue(tabs.waitFor(timeout: 2), file: file, line: line)
         tabs.press(forDuration: 1.0)
         let newTab = app.buttons["menu.newTab"]
-        XCTAssertTrue(newTab.waitForExistence(timeout: 3), "New Tab is not in the tabs menu", file: file, line: line)
+        XCTAssertTrue(newTab.waitFor(timeout: 3), "New Tab is not in the tabs menu", file: file, line: line)
         newTab.tap()
-        go(app, to: "/b", heading: "Page B", file: file, line: line)
+        app.go(to: server.address("/b"), heading: "Page B", file: file, line: line)
         let strip = app.otherElements["tabStrip"].descendants(matching: .any).matching(identifier: "stripTab")
         wait("two tabs in the strip", file: file, line: line) { strip.count == 2 }
     }
@@ -154,7 +142,7 @@ final class IPadSplitTests: XCTestCase {
         let window = app.windows.firstMatch
         let probe = app.descendants(matching: .any)["duo.paneProbe"]
         func drag(_ item: XCUIElement, atX x: CGFloat) {
-            XCTAssertTrue(item.waitForExistence(timeout: 3), "\(item) is in the strip")
+            XCTAssertTrue(item.waitFor(timeout: 3), "\(item) is in the strip")
             let target = window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.6))
             item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 .press(forDuration: 1.0, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 1.0)
@@ -165,7 +153,7 @@ final class IPadSplitTests: XCTestCase {
             let sideBySide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 left.exists && right.exists && left.frame.maxX <= right.frame.minX
             }, object: nil)
-            guard XCTWaiter().wait(for: [sideBySide], timeout: 10) != .completed else { return }
+            guard fastWait(for: [sideBySide], timeout: 10) != .completed else { return }
             attachEveryScreen("split-drop-missed")
             XCTFail("\(what): A \(a.exists ? "\(a.frame)" : "gone") B \(b.exists ? "\(b.frame)" : "gone") probe \((probe.value as? String) ?? "none")",
                     line: line)
@@ -181,7 +169,7 @@ final class IPadSplitTests: XCTestCase {
         let before = (probe.value as? String) ?? ""
         drag(entry, atX: 0.25)
         let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in (probe.value as? String) == before }, object: nil)
-        XCTAssertEqual(XCTWaiter().wait(for: [settled], timeout: 3), .completed,
+        XCTAssertEqual(fastWait(for: [settled], timeout: 3), .completed,
                        "the entry's drop moved the panes: \((probe.value as? String) ?? "none")")
         XCTAssertTrue(entries.count == 1 && strip.count == 0, "the split is still one entry")
         attachEveryScreen("split-entry-dropped")

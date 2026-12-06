@@ -14,26 +14,14 @@ final class TopBarOrderTests: XCTestCase {
     private func launch(_ layout: String) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainBarLog", "-PlainTabLayout", layout]
         app.launch()
-        XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 8))
         try XCTSkipUnless(app.chromeOnTop, "needs a top bar (the Duo's inner screen, an iPad)")
         return app
-    }
-
-    private func go(_ app: XCUIApplication, to path: String, heading: String) {
-        let field = app.textFields["searchField"]
-        if !(field.exists && field.hasKeyboardFocus) {
-            app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
-        }
-        field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show")
     }
 
     /// The bar log's events since the last read: every `swap` or `misaligned` fails, named for
@@ -42,7 +30,7 @@ final class TopBarOrderTests: XCTestCase {
         // The transition's springs settle.
         Thread.sleep(forTimeInterval: 1.2)
         let log = app.descendants(matching: .any).matching(identifier: "plainBarLog").firstMatch
-        XCTAssertTrue(log.waitForExistence(timeout: 2), "the bar log is on", file: file, line: line)
+        XCTAssertTrue(log.waitFor(timeout: 2), "the bar log is on", file: file, line: line)
         let parts = (log.value as? String ?? "0").split(separator: " ", maxSplits: 1)
         let count = parts.first.flatMap { Int($0) } ?? 0
         let recent = parts.count > 1 ? parts[1].split(separator: ",").map(String.init) : []
@@ -64,10 +52,10 @@ final class TopBarOrderTests: XCTestCase {
     func testBackLeadsForwardThroughEveryTransition() throws {
         let app = try launch("above")
         check(app, after: "launch")
-        go(app, to: "/opener", heading: "Opener Page")
+        app.go(to: server.address("/opener"), heading: "Opener Page")
         check(app, after: "the first page")
         app.webViews.links["Read the long page"].tap()
-        XCTAssertTrue(app.buttons["back"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["back"].firstMatch.waitFor(timeout: 3))
         check(app, after: "history arrives")
 
         let page = app.webViews.firstMatch
@@ -77,19 +65,19 @@ final class TopBarOrderTests: XCTestCase {
         check(app, after: "regrow")
 
         app.buttons["back"].firstMatch.tap()
-        XCTAssertTrue(app.webViews.staticTexts["Opener Page"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.webViews.staticTexts["Opener Page"].waitFor(timeout: 5))
         check(app, after: "back")
         app.buttons["forward"].firstMatch.tap()
         check(app, after: "forward")
 
         app.buttons["tabs"].tap()
-        XCTAssertTrue(app.buttons["galleryDone"].waitForExistence(timeout: 4), "the switcher")
+        XCTAssertTrue(app.buttons["galleryDone"].waitFor(timeout: 4), "the switcher")
         app.buttons["galleryDone"].tap()
         XCTAssertTrue(app.buttons["galleryDone"].waitForNonExistence(timeout: 4))
         check(app, after: "the switcher")
 
         app.buttons["newTab"].tap()
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         check(app, after: "a new tab")
         let stripTabs = app.otherElements["tabStrip"].descendants(matching: .any).matching(identifier: "stripTab")
         if stripTabs.count > 1 {
@@ -111,9 +99,9 @@ final class TopBarOrderTests: XCTestCase {
     /// before Back and back again, and Back and Forward keep their order the whole way.
     func testBackLeadsForwardThroughALayoutSwitch() throws {
         let app = try launch("above")
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         app.webViews.links["Go to B"].tap()
-        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 5))
         check(app, after: "history")
         for choice in ["Left", "Right", "Above"] {
             chooseTabLayout(app, choice)
@@ -126,13 +114,13 @@ final class TopBarOrderTests: XCTestCase {
         let more = app.buttons["more"]
         (more.exists ? more : app.buttons["sideTabs.more"]).tap()
         let settings = app.buttons["menu.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 3))
+        XCTAssertTrue(settings.waitFor(timeout: 3))
         settings.tap()
         let layout = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tab Layout'")).firstMatch
-        XCTAssertTrue(layout.waitForExistence(timeout: 3), "Tab Layout is in Settings")
+        XCTAssertTrue(layout.waitFor(timeout: 3), "Tab Layout is in Settings")
         layout.tap()
         let option = app.buttons[choice]
-        XCTAssertTrue(option.waitForExistence(timeout: 2), "\"\(choice)\" is not a Tab Layout choice")
+        XCTAssertTrue(option.waitFor(timeout: 2), "\"\(choice)\" is not a Tab Layout choice")
         option.tap()
         app.buttons["Done"].tap()
     }

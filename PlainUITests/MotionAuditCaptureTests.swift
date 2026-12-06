@@ -30,19 +30,19 @@ final class MotionAuditCaptureTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/tab1") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Tab 1"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Tab 1"].waitFor(timeout: 10))
         for n in 2...count {
             app.tapNewTab()
-            XCTAssertTrue(field.waitForExistence(timeout: 3))
+            XCTAssertTrue(field.waitFor(timeout: 3))
             field.typeText(server.address("/tab\(n)") + "\n")
-            XCTAssertTrue(app.webViews.staticTexts["Tab \(n)"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.webViews.staticTexts["Tab \(n)"].waitFor(timeout: 10))
             pause(0.4)
         }
         // Back to the middle, so the switcher has cards on both sides.
         let pill = app.buttons["addressPill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 5))
+        XCTAssertTrue(pill.waitFor(timeout: 5))
         for _ in 1...(count / 2) {
             pill.swipeRight(velocity: .fast)
             pause(0.9)
@@ -72,7 +72,7 @@ final class MotionAuditCaptureTests: XCTestCase {
                     withVelocity: XCUIGestureVelocity(1400), thenHoldForDuration: 0)
         pause(1.6)
         mark("close-done")
-        if done.waitForExistence(timeout: 2) { done.tap() }
+        if done.waitFor(timeout: 2) { done.tap() }
         pause(1.6)
 
         // 3. The swipe up held part way, then let go (the page follows the finger, then lands).
@@ -138,7 +138,4 @@ final class MotionAuditCaptureTests: XCTestCase {
         print("MOTIONMARK \(name) \(Date().timeIntervalSince1970)")
     }
 
-    private func pause(_ seconds: TimeInterval) {
-        Thread.sleep(forTimeInterval: seconds)
-    }
 }

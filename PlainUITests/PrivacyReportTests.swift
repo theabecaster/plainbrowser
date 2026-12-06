@@ -9,13 +9,11 @@ final class PrivacyReportTests: XCTestCase {
 
     private func launch() throws -> XCUIApplication {
         continueAfterFailure = false
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
         try XCTSkipIf(host == nil, "no network address to open the test site at")
         let app = XCUIApplication.isolated()
         app.launch()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         return app
     }
 
@@ -43,7 +41,7 @@ final class PrivacyReportTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
+            XCTAssertTrue(field.waitFor(timeout: 2))
         }
         let address = host.map { "http://\($0):\(server.port)\(path)" } ?? server.address(path)
         field.typeText(address + "\n")
@@ -51,19 +49,19 @@ final class PrivacyReportTests: XCTestCase {
 
     private func openPageMenu(_ app: XCUIApplication) {
         let more = app.buttons["more"].firstMatch
-        XCTAssertTrue(more.waitForExistence(timeout: 2))
+        XCTAssertTrue(more.waitFor(timeout: 2))
         more.tap()
-        XCTAssertTrue(app.buttons["menu.settings"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
     }
 
     /// Settings' Privacy Report row, scrolled to: below the fold on a short screen.
     private func settingsRow(_ app: XCUIApplication) -> XCUIElement {
         let row = app.buttons["settings.privacyReport"]
-        XCTAssertTrue(app.otherElements["settingsSheet"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.otherElements["settingsSheet"].waitFor(timeout: 3))
         for _ in 0..<4 where !(row.exists && row.isHittable) {
             app.otherElements["settingsSheet"].swipeUp()
         }
-        XCTAssertTrue(row.waitForExistence(timeout: 2))
+        XCTAssertTrue(row.waitFor(timeout: 2))
         return row
     }
 
@@ -76,21 +74,21 @@ final class PrivacyReportTests: XCTestCase {
         go(app, to: "/trackers")
         let deadline = Date().addingTimeInterval(120)
         while Date() < deadline {
-            _ = app.webViews.staticTexts["Tracker blocked"].waitForExistence(timeout: 15)
+            _ = app.webViews.staticTexts["Tracker blocked"].waitFor(timeout: 15)
             // The page's report arrives a moment after the load (batched).
             Thread.sleep(forTimeInterval: 1.5)
             openPageMenu(app)
             let site = app.buttons.matching(siteSettings).firstMatch
-            XCTAssertTrue(site.waitForExistence(timeout: 2))
+            XCTAssertTrue(site.waitFor(timeout: 2))
             site.tap()
             let item = app.buttons["menu.privacyReport"]
-            if item.waitForExistence(timeout: 2) { return item }
+            if item.waitFor(timeout: 2) { return item }
             // Close Site Settings, then reload from the page sheet.
             app.tapOutsideOverlay()
             Thread.sleep(forTimeInterval: 2)
             let reload = app.buttons["menu.reload"]
             if !reload.exists { openPageMenu(app) }
-            XCTAssertTrue(reload.waitForExistence(timeout: 2))
+            XCTAssertTrue(reload.waitFor(timeout: 2))
             reload.tap()
         }
         XCTFail("no tracker was ever counted")
@@ -114,24 +112,24 @@ final class PrivacyReportTests: XCTestCase {
         shot("p1-site-settings", app)
         item.tap()
         let sheet = app.otherElements["privacyReportSheet"]
-        XCTAssertTrue(sheet.waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["googletagmanager.com"].waitForExistence(timeout: 2))
+        XCTAssertTrue(sheet.waitFor(timeout: 3))
+        XCTAssertTrue(app.staticTexts["googletagmanager.com"].waitFor(timeout: 2))
         let last30 = app.buttons["privacyReport.last30Days"]
-        XCTAssertTrue(last30.waitForExistence(timeout: 2))
+        XCTAssertTrue(last30.waitFor(timeout: 2))
         Thread.sleep(forTimeInterval: 0.8)
         shot("p2-page-report", app)
         last30.tap()
         // Below the totals: off screen at the largest text sizes on a small phone.
         let tracker = app.staticTexts["googletagmanager.com"]
         let site = app.staticTexts[host ?? ""]
-        XCTAssertTrue(app.staticTexts["Trackers Blocked"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Trackers Blocked"].waitFor(timeout: 3))
         for _ in 0..<4 where !(tracker.exists && site.exists) { app.swipeUp() }
-        XCTAssertTrue(tracker.waitForExistence(timeout: 2), "the tracker, in the last 30 days")
+        XCTAssertTrue(tracker.waitFor(timeout: 2), "the tracker, in the last 30 days")
         XCTAssertTrue(site.exists, "the site it was blocked on")
         Thread.sleep(forTimeInterval: 0.8)
         shot("p3-last-30-days", app)
         app.buttons["BackButton"].firstMatch.tap()
-        XCTAssertTrue(last30.waitForExistence(timeout: 2))
+        XCTAssertTrue(last30.waitFor(timeout: 2))
         app.buttons["Done"].firstMatch.tap()
 
         // Settings > Privacy Report: the same 30 days.
@@ -145,14 +143,14 @@ final class PrivacyReportTests: XCTestCase {
     func testAPrivateTabsTrackersAreNeverStored() throws {
         let app = try launch()
         go(app, to: "/a")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         app.buttons["more"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["more.newPrivateTab"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["more.newPrivateTab"].waitFor(timeout: 3))
         app.buttons["more.newPrivateTab"].tap()
         let item = loadUntilCounted(app)
         item.tap()
-        XCTAssertTrue(app.otherElements["privacyReportSheet"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["googletagmanager.com"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.otherElements["privacyReportSheet"].waitFor(timeout: 3))
+        XCTAssertTrue(app.staticTexts["googletagmanager.com"].waitFor(timeout: 2))
         XCTAssertFalse(app.buttons["privacyReport.last30Days"].exists, "a private tab never shows the last 30 days")
         Thread.sleep(forTimeInterval: 0.8)
         shot("p6-private-page-report", app)
@@ -161,7 +159,7 @@ final class PrivacyReportTests: XCTestCase {
         openPageMenu(app)
         app.buttons["menu.settings"].tap()
         settingsRow(app).tap()
-        XCTAssertTrue(app.descendants(matching: .any)["sheetEmptyState"].waitForExistence(timeout: 3), "nothing was stored")
+        XCTAssertTrue(app.descendants(matching: .any)["sheetEmptyState"].waitFor(timeout: 3), "nothing was stored")
         Thread.sleep(forTimeInterval: 0.8)
         shot("p5-private-empty-report", app)
     }
@@ -173,14 +171,14 @@ final class PrivacyReportTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch()
         loadUntilCounted(app).tap()
-        XCTAssertTrue(app.otherElements["privacyReportSheet"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.otherElements["privacyReportSheet"].waitFor(timeout: 3))
         Thread.sleep(forTimeInterval: 0.8)
         shot("h1-privacy-report", app)
         app.buttons["Done"].firstMatch.tap()
         for (item, name) in [("menu.history", "h2-history"), ("menu.readingList", "h3-reading-list")] {
             openPageMenu(app)
             app.buttons[item].tap()
-            XCTAssertTrue(app.buttons["Done"].firstMatch.waitForExistence(timeout: 3))
+            XCTAssertTrue(app.buttons["Done"].firstMatch.waitFor(timeout: 3))
             Thread.sleep(forTimeInterval: 0.8)
             shot(name, app)
             app.buttons["Done"].firstMatch.tap()
@@ -188,11 +186,11 @@ final class PrivacyReportTests: XCTestCase {
         }
         openPageMenu(app)
         app.buttons["menu.settings"].tap()
-        XCTAssertTrue(app.otherElements["settingsSheet"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.otherElements["settingsSheet"].waitFor(timeout: 3))
         Thread.sleep(forTimeInterval: 0.8)
         shot("h4-settings", app)
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch.tap()
-        XCTAssertTrue(app.buttons["BackButton"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["BackButton"].firstMatch.waitFor(timeout: 3))
         Thread.sleep(forTimeInterval: 0.8)
         shot("h5-search-engine", app)
     }

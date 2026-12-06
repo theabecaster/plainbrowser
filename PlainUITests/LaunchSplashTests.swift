@@ -23,7 +23,7 @@ final class LaunchSplashTests: XCTestCase {
     /// How the splash ended, once it has.
     private func ending(_ app: XCUIApplication, within timeout: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line) -> String {
         let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
-        XCTAssertTrue(report.waitForExistence(timeout: timeout), "the splash did not end", file: file, line: line)
+        XCTAssertTrue(report.waitFor(timeout: timeout), "the splash did not end", file: file, line: line)
         let value = report.value as? String ?? ""
         let note = XCTAttachment(string: value)
         note.name = "splash report"
@@ -62,22 +62,20 @@ final class LaunchSplashTests: XCTestCase {
         let how = ending(app)
         XCTAssertTrue(how.hasPrefix("metal") || how.hasPrefix("iris"), "the dive did not run to its end: \(how)")
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no tab: search with the keyboard up")
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "no tab: search with the keyboard up")
         XCTAssertTrue(field.hasKeyboardFocus)
         keep(XCUIScreen.main.screenshot(), "after the dive")
     }
 
     /// A last tab: the dive opens onto its page, the bar resting.
     func testColdLaunchWithTabsDivesIntoTheLastTab() throws {
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
         var app = launch(["-PlainTestStore", "-PlainResetStore"], splash: false)
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/launch") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10))
         XCUIApplication.leaveForAnotherApp()
         Thread.sleep(forTimeInterval: 3)
         app.terminate()
@@ -87,7 +85,7 @@ final class LaunchSplashTests: XCTestCase {
         XCTAssertTrue(how.hasPrefix("metal") || how.hasPrefix("iris"), "the dive did not run to its end: \(how)")
         XCTAssertFalse(app.keyboards.firstMatch.exists, "the last tab opens with the bar resting, no keyboard")
         XCTAssertEqual(app.buttons["addressPill"].value as? String, "http://" + server.address("/launch"))
-        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10))
         keep(XCUIScreen.main.screenshot(), "after the dive")
     }
 
@@ -144,7 +142,7 @@ final class LaunchSplashTests: XCTestCase {
         app.tapInWindow(CGVector(dx: 0.5, dy: 0.5))
         XCTAssertTrue(ending(app, within: 2).hasPrefix("skipped"))
         XCTAssertTrue(app.textFields["searchField"].hasKeyboardFocus, "the tap that ended the splash acted on the app")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "the keyboard did not come once the splash ended")
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 10), "the keyboard did not come once the splash ended")
     }
 
     /// The first run: the dive opens onto the intro.
@@ -154,7 +152,7 @@ final class LaunchSplashTests: XCTestCase {
         app.launch()
         let how = ending(app)
         XCTAssertTrue(how.hasPrefix("metal") || how.hasPrefix("iris"), how)
-        XCTAssertTrue(app.buttons["introSkip"].waitForExistence(timeout: 5), "the intro is not under the splash")
+        XCTAssertTrue(app.buttons["introSkip"].waitFor(timeout: 5), "the intro is not under the splash")
     }
     #endif
 
@@ -163,7 +161,7 @@ final class LaunchSplashTests: XCTestCase {
     /// An isolated run without `-PlainSplash`, and a launch from a link, have no splash.
     func testNoSplashUnlessAskedFor() {
         let app = launch(splash: false)
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch.waitForExistence(timeout: 2))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch.waitFor(timeout: 2))
     }
 }

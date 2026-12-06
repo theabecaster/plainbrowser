@@ -19,9 +19,7 @@ final class MediaTests: XCTestCase {
     private func launch() throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", XCUIApplication.hapticLogArgument]
@@ -35,11 +33,11 @@ final class MediaTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
+            XCTAssertTrue(field.waitFor(timeout: 2))
         }
         field.typeText(server.address(path) + "\n")
         let loaded = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Element fullscreen'")).firstMatch
-        XCTAssertTrue(loaded.waitForExistence(timeout: 10), "\(path) did not load")
+        XCTAssertTrue(loaded.waitFor(timeout: 10), "\(path) did not load")
     }
 
     /// Waits for the page's heading to start with `text`, or with one of `alternatives`.
@@ -49,7 +47,7 @@ final class MediaTests: XCTestCase {
     ) {
         let predicates = ([text] + alternatives).map { NSPredicate(format: "label BEGINSWITH %@", $0) }
         let heading = app.webViews.staticTexts.matching(NSCompoundPredicate(orPredicateWithSubpredicates: predicates)).firstMatch
-        let found = heading.waitForExistence(timeout: timeout)
+        let found = heading.waitFor(timeout: timeout)
         let states = found ? [] : app.webViews.staticTexts.allElementsBoundByIndex.prefix(3).map(\.label)
         XCTAssertTrue(found, "the page never said \"\(text)\" (it shows \(states))", file: file, line: line)
     }
@@ -57,7 +55,7 @@ final class MediaTests: XCTestCase {
     /// Taps the page's button `label`, scrolling the page to it first when needed.
     private func tapPageButton(_ app: XCUIApplication, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
         let button = app.webViews.buttons[label]
-        XCTAssertTrue(button.waitForExistence(timeout: 5), "no \"\(label)\" button", file: file, line: line)
+        XCTAssertTrue(button.waitFor(timeout: 5), "no \"\(label)\" button", file: file, line: line)
         var swipes = 0
         while !button.isHittable && swipes < 4 {
             app.webViews.firstMatch.swipeUp(velocity: .slow)
@@ -71,7 +69,7 @@ final class MediaTests: XCTestCase {
     /// The page as fullscreen media leaves it: same address, bars back.
     private func expectPageBack(_ app: XCUIApplication, at path: String, file: StaticString = #filePath, line: UInt = #line) {
         let pill = app.buttons["addressPill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 3), "the address bar did not come back", file: file, line: line)
+        XCTAssertTrue(pill.waitFor(timeout: 3), "the address bar did not come back", file: file, line: line)
         XCTAssertEqual((pill.value as? String)?.contains(path), true,
                        "the tab shows \(String(describing: pill.value)), not \(path)", file: file, line: line)
     }
@@ -80,7 +78,7 @@ final class MediaTests: XCTestCase {
     /// `document.pictureInPictureEnabled` false too). These run on a device.
     private func requirePictureInPicture(_ app: XCUIApplication) throws {
         let on = app.webViews.staticTexts["Picture in picture on"]
-        try XCTSkipUnless(on.waitForExistence(timeout: 2), "no picture in picture here (the simulator has none)")
+        try XCTSkipUnless(on.waitFor(timeout: 2), "no picture in picture here (the simulator has none)")
     }
 
     /// The Duo's inner screen and other regular-width windows.
@@ -98,7 +96,7 @@ final class MediaTests: XCTestCase {
         // On the Duo's inner screen the page comes back 7 pt higher (measured 969 to 962, every
         // run; cause not found yet, docs/research/media-playback.md, "Measured"): allowed there.
         go(app, to: "/custom-player?exit=12" + (isWide(app) ? "&slack=8" : ""))
-        XCTAssertTrue(app.webViews.staticTexts["Element fullscreen off"].waitForExistence(timeout: 3),
+        XCTAssertTrue(app.webViews.staticTexts["Element fullscreen off"].waitFor(timeout: 3),
                       "the page may take element fullscreen, which Safari on iPhone never allows")
         shot("custom-player-inline")
         tapPageButton(app, "Play Video")
@@ -150,13 +148,13 @@ final class MediaTests: XCTestCase {
         if isPad(app) {
             // A full iPad window (the test's): the desktop site; a narrow split would be mobile.
             guard isWide(app) else { return }
-            XCTAssertTrue(app.webViews.staticTexts["Desktop player"].waitForExistence(timeout: 3),
+            XCTAssertTrue(app.webViews.staticTexts["Desktop player"].waitFor(timeout: 3),
                           "an iPad gets the desktop site, as Safari there")
             tapPageButton(app, "Go Fullscreen")
             waitForState(app, "Left element fullscreen", timeout: 15)
             return
         }
-        XCTAssertTrue(app.webViews.staticTexts["Mobile player"].waitForExistence(timeout: 3),
+        XCTAssertTrue(app.webViews.staticTexts["Mobile player"].waitFor(timeout: 3),
                       "an iPhone screen (\(Int(app.windows.firstMatch.frame.width)) pt) got the desktop site, which Safari never asks for")
         tapPageButton(app, "Go Fullscreen")
         waitForState(app, "Native player", or: ["Left native player"], timeout: 10)
@@ -212,23 +210,23 @@ final class MediaTests: XCTestCase {
         pause(1)
         shot("pip-in-page")
         let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitForExistence(timeout: 2))
+        XCTAssertTrue(tabs.waitFor(timeout: 2))
         tabs.press(forDuration: 1.0)
         let newTab = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Tab")).firstMatch
-        XCTAssertTrue(newTab.waitForExistence(timeout: 3))
+        XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertTrue(field.waitFor(timeout: 3))
         field.typeText(server.address("/a") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         pause(3)
         shot("pip-other-tab")
         app.buttons["tabs"].tap()
         let gallery = app.scrollViews["tabGallery"]
-        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        XCTAssertTrue(gallery.waitFor(timeout: 3))
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard")
             .matching(NSPredicate(format: "label BEGINSWITH %@", "Plain Video")).firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 3))
+        XCTAssertTrue(card.waitFor(timeout: 3))
         card.tap()
         waitForState(app, "Kept playing in picture in picture")
         expectPageBack(app, at: "/video")
@@ -252,10 +250,6 @@ final class MediaTests: XCTestCase {
         pause(2)
         shot("pip-back-in-app")
         waitForState(app, "Kept playing in picture in picture")
-    }
-
-    private func pause(_ seconds: TimeInterval) {
-        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 
     /// Every screen (the Duo's inner one is the largest), as CaptureTests does.

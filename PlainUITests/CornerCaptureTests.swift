@@ -18,17 +18,11 @@ final class CornerCaptureTests: XCTestCase {
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let path = try XCTUnwrap(environment["PLAIN_CORNER_DIR"], "PLAIN_CORNER_DIR: where the handshake files go")
         directory = URL(fileURLWithPath: path)
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
     }
 
     override func tearDown() async throws {
         XCUIDevice.shared.orientation = .portrait
-    }
-
-    private func pause(_ seconds: Double) {
-        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 
     /// One state, held until the script has taken it (at most 30 s).
@@ -58,10 +52,10 @@ final class CornerCaptureTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 3))
+            XCTAssertTrue(field.waitFor(timeout: 3))
         }
         field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 10))
     }
 
     /// Start, a page, reading (the bar collapsed), the search sheet, a toast and the switcher.
@@ -78,16 +72,16 @@ final class CornerCaptureTests: XCTestCase {
         hold("\(prefix)search")
         let field = app.textFields["searchField"]
         field.typeText(server.address("/files") + "\n")
-        if toast, app.webViews.links["Download notes"].waitForExistence(timeout: 10) {
+        if toast, app.webViews.links["Download notes"].waitFor(timeout: 10) {
             app.webViews.links["Download notes"].tap()
             pause(0.4)
             hold("\(prefix)toast")
             pause(3)
         }
-        if app.buttons["tabs"].waitForExistence(timeout: 3) {
+        if app.buttons["tabs"].waitFor(timeout: 3) {
             app.buttons["tabs"].tap()
             hold("\(prefix)switcher")
-            if app.buttons["galleryDone"].waitForExistence(timeout: 2) { app.buttons["galleryDone"].tap() }
+            if app.buttons["galleryDone"].waitFor(timeout: 2) { app.buttons["galleryDone"].tap() }
             pause(1)
         }
     }

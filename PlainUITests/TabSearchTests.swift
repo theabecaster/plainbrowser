@@ -12,9 +12,7 @@ final class TabSearchTests: XCTestCase {
     private func launch(_ arguments: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         let app = XCUIApplication.introSeen()
         app.launchArguments += arguments
@@ -30,9 +28,9 @@ final class TabSearchTests: XCTestCase {
         let field = field(app)
         if !(field.exists && field.hasKeyboardFocus) {
             let pill = app.buttons["addressPill"]
-            XCTAssertTrue(pill.waitForExistence(timeout: 3))
+            XCTAssertTrue(pill.waitFor(timeout: 3))
             pill.tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 3))
+            XCTAssertTrue(field.waitFor(timeout: 3))
             Thread.sleep(forTimeInterval: 0.6)
         }
         field.typeText(text)
@@ -40,29 +38,29 @@ final class TabSearchTests: XCTestCase {
 
     private func go(_ app: XCUIApplication, to path: String, heading: String) {
         type(app, server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show")
+        XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 10), "page \"\(heading)\" did not show")
     }
 
     /// Picks `item` from the tabs button's menu (a long press).
     private func tabsMenu(_ app: XCUIApplication, pick item: String) {
         let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitForExistence(timeout: 3))
+        XCTAssertTrue(tabs.waitFor(timeout: 3))
         tabs.press(forDuration: 1.0)
         let inMenu = NSPredicate(
             format: "label BEGINSWITH %@ AND NOT (identifier IN %@)", item, ["tabStrip.newTab", "sideTabs.newTab"]
         )
         let action = app.buttons.matching(inMenu).firstMatch
-        XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in the tabs menu")
+        XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the tabs menu")
         action.tap()
     }
 
     private func openGallery(_ app: XCUIApplication) -> XCUIElement {
         let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitForExistence(timeout: 3))
+        XCTAssertTrue(tabs.waitFor(timeout: 3))
         let gallery = app.scrollViews["tabGallery"]
         for _ in 0..<2 {
             tabs.tap()
-            if gallery.waitForExistence(timeout: 3) { break }
+            if gallery.waitFor(timeout: 3) { break }
         }
         XCTAssertTrue(gallery.exists, "the switcher opened")
         // The zoom lands before the bar's controls take touches.
@@ -77,17 +75,17 @@ final class TabSearchTests: XCTestCase {
     /// The switcher's More → Search Tabs; returns the sheet's field, focused.
     private func openSearchTabs(_ app: XCUIApplication) -> XCUIElement {
         let more = app.buttons["galleryMenu"]
-        XCTAssertTrue(more.waitForExistence(timeout: 3))
+        XCTAssertTrue(more.waitFor(timeout: 3))
         more.tap()
         let item = app.buttons["gallery.searchTabs"]
-        XCTAssertTrue(item.waitForExistence(timeout: 3), "More offers Search Tabs")
+        XCTAssertTrue(item.waitFor(timeout: 3), "More offers Search Tabs")
         item.tap()
         let sheet = app.otherElements["tabSearchSheet"]
-        XCTAssertTrue(sheet.waitForExistence(timeout: 4), "the Search Tabs sheet opened")
+        XCTAssertTrue(sheet.waitFor(timeout: 4), "the Search Tabs sheet opened")
         let field = app.searchFields["tabSearchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertTrue(field.waitFor(timeout: 3))
         let focused = NSPredicate { _, _ in field.hasKeyboardFocus }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: focused, object: nil)], timeout: 3), .completed,
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: focused, object: nil)], timeout: 3), .completed,
                        "the field has the keyboard as the sheet opens")
         return field
     }
@@ -108,13 +106,13 @@ final class TabSearchTests: XCTestCase {
         twoTabs(app)
         type(app, "Plain Test")
         let row = app.buttons["suggestion.tab.0"]
-        XCTAssertTrue(row.waitForExistence(timeout: 3), "a Switch to Tab row shows")
+        XCTAssertTrue(row.waitFor(timeout: 3), "a Switch to Tab row shows")
         XCTAssertEqual(row.label, "Plain Test A", "it is page A's tab, never the one on screen")
         XCTAssertTrue((row.value as? String)?.hasPrefix("Switch to Tab") == true)
         XCTAssertFalse(app.buttons["suggestion.tab.1"].exists, "page B is on screen: not offered")
         mark("switch row tap")
         row.tap()
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 5), "page A's tab shows")
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 5), "page A's tab shows")
         _ = openGallery(app)
         XCTAssertEqual(cardCount(app), 2, "no tab was added")
     }
@@ -129,7 +127,7 @@ final class TabSearchTests: XCTestCase {
         // A private field: page C's private tab, never the regular A or B.
         type(app, "Plain Test")
         let row = app.buttons["suggestion.tab.0"]
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.waitFor(timeout: 3))
         XCTAssertEqual(row.label, "Plain Test C")
         XCTAssertFalse(app.buttons["suggestion.tab.1"].exists, "regular tabs stay out of private")
         // Back to a regular tab: page C is never offered there.
@@ -138,7 +136,7 @@ final class TabSearchTests: XCTestCase {
         app.buttons["galleryRegular"].tap()
         let card = app.descendants(matching: .any).matching(identifier: "tabCard")
             .matching(NSPredicate(format: "label BEGINSWITH %@", "Plain Test B")).firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 3))
+        XCTAssertTrue(card.waitFor(timeout: 3))
         card.tap()
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 4))
         type(app, "Plain Test C")
@@ -158,14 +156,14 @@ final class TabSearchTests: XCTestCase {
             NSPredicate(format: "label BEGINSWITH %@", "Find an open or archived tab")).firstMatch.exists, "it says what it finds")
         field.typeText("test a")
         let row = app.buttons.matching(identifier: "tabSearch.open").firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.waitFor(timeout: 3))
         XCTAssertTrue(row.label.hasPrefix("Plain Test A"))
         XCTAssertEqual(app.buttons.matching(identifier: "tabSearch.open").count, 1)
         mark("sheet row tap")
         row.tap()
         XCTAssertTrue(app.otherElements["tabSearchSheet"].waitForNonExistence(timeout: 4))
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 4), "the card opened")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 5))
     }
 
     /// An archived tab is found after the open ones, and a tap brings it back and opens it.
@@ -182,19 +180,19 @@ final class TabSearchTests: XCTestCase {
         app = try launch(["-PlainTestStore"] + Self.weekAway)
         let grabber = app.buttons["search.close"], cancel = app.buttons["search.cancel"]
         let ready = NSPredicate { _, _ in (grabber.exists && grabber.isHittable) || cancel.exists }
-        if XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3) == .completed {
+        if fastWait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3) == .completed {
             (grabber.exists && grabber.isHittable ? grabber : cancel).tap()
         }
-        XCTAssertTrue(app.webViews.staticTexts["Page C"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page C"].waitFor(timeout: 10))
         Thread.sleep(forTimeInterval: 2)
         let gallery = openGallery(app)
         let field = openSearchTabs(app)
         field.typeText("plain test")
         let open = app.buttons.matching(identifier: "tabSearch.open").firstMatch
-        XCTAssertTrue(open.waitForExistence(timeout: 3))
+        XCTAssertTrue(open.waitFor(timeout: 3))
         XCTAssertTrue(open.label.hasPrefix("Plain Test C"))
         let archived = app.buttons.matching(identifier: "tabSearch.archived")
-        XCTAssertTrue(archived.firstMatch.waitForExistence(timeout: 4), "archived tabs follow")
+        XCTAssertTrue(archived.firstMatch.waitFor(timeout: 4), "archived tabs follow")
         XCTAssertEqual(archived.count, 2)
         // Open tabs come first.
         XCTAssertLessThan(open.frame.minY, archived.firstMatch.frame.minY)
@@ -202,7 +200,7 @@ final class TabSearchTests: XCTestCase {
         XCTAssertTrue(b.exists)
         b.tap()
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 5), "the restored tab opened")
-        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 10))
     }
 
     /// The private list's Search Tabs finds private tabs only.
@@ -217,7 +215,7 @@ final class TabSearchTests: XCTestCase {
         let field = openSearchTabs(app)
         field.typeText("plain test")
         let rows = app.buttons.matching(identifier: "tabSearch.open")
-        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(rows.firstMatch.waitFor(timeout: 3))
         XCTAssertEqual(rows.count, 2, "the two private tabs, never the regular ones")
         XCTAssertFalse(app.buttons.matching(identifier: "tabSearch.archived").firstMatch.exists)
         XCTAssertTrue(app.staticTexts["Private Tabs"].exists)
@@ -235,29 +233,29 @@ final class TabSearchTests: XCTestCase {
         tabsMenu(app, pick: "New Tab")
         go(app, to: "/c", heading: "Page C")
         type(app, "plain test")
-        XCTAssertTrue(app.buttons["suggestion.tab.0"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["suggestion.tab.0"].waitFor(timeout: 3))
         Thread.sleep(forTimeInterval: 1)
-        shot("tabfind-1-switch-rows")
+        attachEveryScreen("tabfind-1-switch-rows")
         let close = app.buttons["search.close"], cancel = app.buttons["search.cancel"]
         (close.exists && close.isHittable ? close : cancel).tap()
         Thread.sleep(forTimeInterval: 1)
         _ = openGallery(app)
         let more = app.buttons["galleryMenu"]
         more.tap()
-        XCTAssertTrue(app.buttons["gallery.searchTabs"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["gallery.searchTabs"].waitFor(timeout: 3))
         Thread.sleep(forTimeInterval: 0.6)
-        shot("tabfind-2-more-menu")
+        attachEveryScreen("tabfind-2-more-menu")
         app.buttons["gallery.searchTabs"].tap()
         let field = app.searchFields["tabSearchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 4))
+        XCTAssertTrue(field.waitFor(timeout: 4))
         Thread.sleep(forTimeInterval: 1.2)
-        shot("tabfind-3-sheet-empty")
+        attachEveryScreen("tabfind-3-sheet-empty")
         field.typeText("plain test")
         Thread.sleep(forTimeInterval: 1.2)
-        shot("tabfind-4-sheet-results")
+        attachEveryScreen("tabfind-4-sheet-results")
         field.typeText(" zzz")
         Thread.sleep(forTimeInterval: 1.2)
-        shot("tabfind-5-sheet-none")
+        attachEveryScreen("tabfind-5-sheet-none")
     }
 
     /// A wall-clock mark in the log, to find a touch in a screen recording (motion frame strips).
@@ -265,15 +263,4 @@ final class TabSearchTests: XCTestCase {
         print("MOTION MARK \(name) \(Date().timeIntervalSince1970)")
     }
 
-    private func shot(_ name: String) {
-        let screens = XCUIScreen.screens
-        for screen in screens {
-            let image = screen.screenshot()
-            let size = image.image.size
-            let attachment = XCTAttachment(screenshot: image)
-            attachment.name = screens.count > 1 ? "\(name)-\(Int(size.width))x\(Int(size.height))" : name
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
-    }
 }

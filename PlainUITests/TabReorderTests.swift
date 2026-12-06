@@ -15,33 +15,21 @@ final class TabReorderTests: XCTestCase {
         continueAfterFailure = false
         // Six pages typed and a dozen held drags: over the default allowance on a slow simulator.
         executionTimeAllowance = 300
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore"]
         app.launch()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         try XCTSkipUnless(app.windows.firstMatch.frame.width >= 900, "needs the Duo's inner screen (window is \(Int(app.windows.firstMatch.frame.width)) pt wide)")
         return app
     }
 
-    private func go(_ app: XCUIApplication, to path: String, heading: String) {
-        let field = app.textFields["searchField"]
-        if !(field.exists && field.hasKeyboardFocus) {
-            app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
-        }
-        field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show")
-    }
-
     private func tabsMenu(_ app: XCUIApplication, pick item: String) {
         let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitForExistence(timeout: 2))
+        XCTAssertTrue(tabs.waitFor(timeout: 2))
         tabs.press(forDuration: 1.0)
         let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
-        XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in the tabs menu")
+        XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the tabs menu")
         action.tap()
     }
 
@@ -70,7 +58,7 @@ final class TabReorderTests: XCTestCase {
     private func drag(_ app: XCUIApplication, _ title: String, onto target: String, hold: TimeInterval = 0.8,
                       velocity: XCUIGestureVelocity = .default, settle: TimeInterval = 0.4) {
         let from = tab(app, title), to = tab(app, target)
-        XCTAssertTrue(from.waitForExistence(timeout: 3), "\(title) is not in the strip")
+        XCTAssertTrue(from.waitFor(timeout: 3), "\(title) is not in the strip")
         XCTAssertTrue(to.exists, "\(target) is not in the strip")
         let edge: CGFloat = to.frame.midX > from.frame.midX ? 0.92 : 0.08
         from.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: hold, thenDragTo: to.coordinate(withNormalizedOffset: CGVector(dx: edge, dy: 0.5)),
@@ -93,24 +81,24 @@ final class TabReorderTests: XCTestCase {
 
     private func waitForStrip(_ app: XCUIApplication, toList titles: [String], file: StaticString = #filePath, line: UInt = #line) {
         let listed = NSPredicate { _, _ in self.stripTabs(app).allElementsBoundByIndex.map(\.label).sorted() == titles.sorted() }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: listed, object: nil)], timeout: 8), .completed,
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: listed, object: nil)], timeout: 8), .completed,
                        "the strip lists \(titles)", file: file, line: line)
     }
 
     private func waitForPill(_ app: XCUIApplication, toShow path: String, file: StaticString = #filePath, line: UInt = #line) {
         let pill = app.buttons["addressPill"]
         let shows = NSPredicate { _, _ in (pill.value as? String)?.hasSuffix(path) == true }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: shows, object: nil)], timeout: 5), .completed,
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: shows, object: nil)], timeout: 5), .completed,
                        "the page at \(path) shows", file: file, line: line)
     }
 
     func testDraggingStripTabsAcrossOthersKeepsPlainRunningInEachMode() throws {
         let app = try launch()
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         tabsMenu(app, pick: "New Tab")
-        go(app, to: "/b", heading: "Page B")
+        app.go(to: server.address("/b"), heading: "Page B")
         tabsMenu(app, pick: "New Tab")
-        go(app, to: "/c", heading: "Page C")
+        app.go(to: server.address("/c"), heading: "Page C")
         waitForStrip(app, toList: regular)
         XCTAssertEqual(order(app, count: regular.count), regular)
 
@@ -139,11 +127,11 @@ final class TabReorderTests: XCTestCase {
 
         // The private tabs: the strip lists them alone (no regular tab to drag onto, none joins).
         tabsMenu(app, pick: "New Private Tab")
-        go(app, to: "/long", heading: "Long Read")
+        app.go(to: server.address("/long"), heading: "Long Read")
         tabsMenu(app, pick: "New Private Tab")
-        go(app, to: "/files", heading: "Files")
+        app.go(to: server.address("/files"), heading: "Files")
         tabsMenu(app, pick: "New Private Tab")
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         waitForStrip(app, toList: privateTitles)
         XCTAssertEqual(order(app, count: privateTitles.count), privateTitles)
         drag(app, "Private, Plain Long Read", onto: "Private, Plain Test A")

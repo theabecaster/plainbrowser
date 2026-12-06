@@ -9,26 +9,24 @@ final class SearchSheetTests: XCTestCase {
 
     private func launch(_ extra: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
         let app = XCUIApplication.introSeen()
         app.launchArguments += extra
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(field.waitFor(timeout: 20))
         field.typeText(server.address("/a") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 15))
         return app
     }
 
     private func focus(_ app: XCUIApplication) -> XCUIElement {
         let pill = app.buttons["addressPill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 3))
+        XCTAssertTrue(pill.waitFor(timeout: 3))
         pill.tap()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 2))
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(field.waitFor(timeout: 2))
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 3))
         // The sheet at rest.
         Thread.sleep(forTimeInterval: 0.6)
         return field
@@ -36,9 +34,9 @@ final class SearchSheetTests: XCTestCase {
 
     private func waitForClosed(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let pill = app.buttons["addressPill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 3), "the pill rests again", file: file, line: line)
+        XCTAssertTrue(pill.waitFor(timeout: 3), "the pill rests again", file: file, line: line)
         let gone = NSPredicate { _, _ in !app.keyboards.firstMatch.exists && !app.otherElements["searchCard"].exists }
-        let waited = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 3)
+        let waited = fastWait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 3)
         XCTAssertEqual(waited, .completed, "the sheet and the keyboard left", file: file, line: line)
         XCTAssertTrue(app.webViews.staticTexts["Page A"].exists, "the page is still there", file: file, line: line)
     }
@@ -54,9 +52,9 @@ final class SearchSheetTests: XCTestCase {
         XCTAssertTrue(card.exists)
         XCTAssertLessThan(field.frame.midY, window.height * 0.4, "the field is at the top")
         XCTAssertLessThan(field.frame.minY - card.frame.minY, 40, "the field is the sheet's first thing")
-        XCTAssertTrue(app.buttons["field.copy"].waitForExistence(timeout: 1), "Copy inside the field, on the page's address")
+        XCTAssertTrue(app.buttons["field.copy"].waitFor(timeout: 1), "Copy inside the field, on the page's address")
         let page = app.buttons["suggestion.page.0"]
-        XCTAssertTrue(page.waitForExistence(timeout: 1), "a recent page's row")
+        XCTAssertTrue(page.waitFor(timeout: 1), "a recent page's row")
         let favorite = app.buttons["favorite.0"]
         XCTAssertTrue(favorite.exists)
         XCTAssertGreaterThan(favorite.frame.minY, field.frame.maxY - 1, "favorites under the field")
@@ -69,7 +67,7 @@ final class SearchSheetTests: XCTestCase {
         }
         field.typeText("pag")
         let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'suggestion.'")).firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 3))
+        XCTAssertTrue(first.waitFor(timeout: 3))
         XCTAssertLessThan(first.frame.minY - field.frame.maxY, 80, "the best suggestion is right under the field")
     }
 
@@ -125,24 +123,24 @@ final class SearchSheetTests: XCTestCase {
         let app = try launch()
         func tabsMenu(_ item: String) {
             let tabs = app.buttons["tabs"]
-            XCTAssertTrue(tabs.waitForExistence(timeout: 2))
+            XCTAssertTrue(tabs.waitFor(timeout: 2))
             tabs.press(forDuration: 1.0)
             let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
-            XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in the tabs menu")
+            XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the tabs menu")
             action.tap()
         }
         tabsMenu("New Tab")
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertTrue(field.waitFor(timeout: 3))
         field.typeText(server.address("/b") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 15))
         tabsMenu("Close Tab")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         let toast = app.buttons["toastButton"]
-        XCTAssertTrue(toast.waitForExistence(timeout: 3.5), "the close offers Reopen")
+        XCTAssertTrue(toast.waitFor(timeout: 3.5), "the close offers Reopen")
         _ = focus(app)
         let gone = NSPredicate { _, _ in !toast.exists || !toast.isHittable }
-        let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 2)
+        let result = fastWait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 2)
         XCTAssertEqual(result, .completed, "the toast left with the sheet's opening")
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "toast-after-open"
@@ -158,7 +156,7 @@ final class SearchSheetTests: XCTestCase {
         try XCTSkipUnless(handle.exists, "a top bar's field does not move")
         handle.tap()
         app.buttons["addressPill"].tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 3))
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertTrue(field.hasKeyboardFocus)
         XCTAssertLessThan(field.frame.midY, app.windows.firstMatch.frame.height * 0.4)
@@ -175,18 +173,18 @@ final class SearchSheetTests: XCTestCase {
         XCTAssertTrue(app.buttons["field.copy"].exists, "the page's address, untouched: Copy")
         XCTAssertFalse(option.exists)
         field.typeText(XCUIKeyboardKey.delete.rawValue)
-        XCTAssertTrue(option.waitForExistence(timeout: 2), "Browse for Me in the emptied field")
+        XCTAssertTrue(option.waitFor(timeout: 2), "Browse for Me in the emptied field")
         field.typeText("trail shoes")
         let row = app.buttons["browseForMe"]
-        XCTAssertTrue(row.waitForExistence(timeout: 2), "the row under the field while typing")
+        XCTAssertTrue(row.waitFor(timeout: 2), "the row under the field while typing")
         XCTAssertLessThan(row.frame.minY - field.frame.maxY, 30)
         XCTAssertFalse(option.exists, "typing swaps the options for the clear button")
         field.clearText()
-        XCTAssertTrue(option.waitForExistence(timeout: 2))
+        XCTAssertTrue(option.waitFor(timeout: 2))
         option.tap()
         XCTAssertEqual(option.value as? String, "On")
         field.typeText("trail shoes\n")
-        XCTAssertTrue(app.staticTexts["Browse for Me"].waitForExistence(timeout: 5), "Return browsed")
+        XCTAssertTrue(app.staticTexts["Browse for Me"].waitFor(timeout: 5), "Return browsed")
     }
 
     /// The microphone dictates into the field (a scripted phrase here) and suggestions follow.
@@ -196,10 +194,10 @@ final class SearchSheetTests: XCTestCase {
         // The page's address is selected: clearing it brings the microphone back.
         field.typeText(XCUIKeyboardKey.delete.rawValue)
         let mic = app.buttons["field.mic"]
-        XCTAssertTrue(mic.waitForExistence(timeout: 2))
+        XCTAssertTrue(mic.waitFor(timeout: 2))
         mic.tap()
         let heard = NSPredicate { _, _ in (field.value as? String) == "plain browser" }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: heard, object: nil)], timeout: 3), .completed)
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: heard, object: nil)], timeout: 3), .completed)
         XCTAssertTrue(field.hasKeyboardFocus)
     }
 

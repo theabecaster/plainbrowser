@@ -19,9 +19,7 @@ final class SplitCardTests: XCTestCase {
     private func launch(pages: [String] = ["/a", "/b", "/c"], extra: [String] = [], dragsCards: Bool = false) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         if UIDevice.current.userInterfaceIdiom == .pad {
             XCUIDevice.shared.orientation = .landscapeLeft
@@ -32,7 +30,7 @@ final class SplitCardTests: XCTestCase {
         if !pages.isEmpty { arguments += ["-PlainOpen", pages.map(url).joined(separator: ",")] }
         app.launchArguments += arguments
         app.launch()
-        XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 8))
         let width = app.windows.firstMatch.frame.width
         try XCTSkipUnless(width >= 900, "needs a window a split fits in (window is \(Int(width)) pt wide)")
         return app
@@ -42,7 +40,7 @@ final class SplitCardTests: XCTestCase {
         _ what: String, timeout: TimeInterval = 6, file: StaticString = #filePath, line: UInt = #line, until condition: @escaping () -> Bool
     ) {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-        if XCTWaiter().wait(for: [expectation], timeout: timeout) != .completed {
+        if fastWait(for: [expectation], timeout: timeout) != .completed {
             for (index, screen) in XCUIScreen.screens.enumerated() {
                 let attachment = XCTAttachment(screenshot: screen.screenshot())
                 attachment.name = "failed-\(index)"
@@ -76,7 +74,7 @@ final class SplitCardTests: XCTestCase {
         let pill = app.buttons["addressPill"]
         pill.press(forDuration: 1.0)
         let other = app.buttons["menu.otherPane"]
-        XCTAssertTrue(other.waitForExistence(timeout: 3), "Open in Other Pane is not in the page menu", file: file, line: line)
+        XCTAssertTrue(other.waitFor(timeout: 3), "Open in Other Pane is not in the page menu", file: file, line: line)
         other.tap()
         let c = heading(app, "C"), b = heading(app, "B")
         wait("pages C and B side by side", timeout: 10, file: file, line: line) { c.exists && b.exists && c.frame.maxX <= b.frame.minX }
@@ -84,20 +82,11 @@ final class SplitCardTests: XCTestCase {
 
     private func openSwitcher(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         app.buttons["tabs"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["galleryDone"].waitForExistence(timeout: 5), "the switcher opened", file: file, line: line)
+        XCTAssertTrue(app.buttons["galleryDone"].waitFor(timeout: 5), "the switcher opened", file: file, line: line)
     }
 
     private func card(_ app: XCUIApplication, _ title: String) -> XCUIElement {
         cards(app).matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
-    }
-
-    private func shot(_ name: String) {
-        for screen in XCUIScreen.screens {
-            let attachment = XCTAttachment(screenshot: screen.screenshot())
-            attachment.name = name
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
     }
 
     // MARK: One card
@@ -117,7 +106,7 @@ final class SplitCardTests: XCTestCase {
         XCTAssertLessThan(seam, 10, "the halves read as one card (seam \(seam))")
         // One card wide (owner, 2026-12-01: "One card wide, same scale").
         XCTAssertEqual(b.frame.maxX - c.frame.minX, a.frame.width, accuracy: 3, "the split takes one card's width")
-        shot("split-card")
+        attachEveryScreen("split-card")
         // A tap on a half brings the split back with that half focused.
         c.tap()
         let pageC = heading(app, "C"), pageB = heading(app, "B")
@@ -130,11 +119,11 @@ final class SplitCardTests: XCTestCase {
         openSplit(app)
         openSwitcher(app)
         let close = app.buttons["closeSplit"]
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(close.waitFor(timeout: 5))
         close.tap()
         wait("only A is left") { self.cards(app).count == 1 && self.card(app, "Plain Test A").exists }
         let reopen = app.buttons["reopenTab"]
-        XCTAssertTrue(reopen.waitForExistence(timeout: 3), "a split of pages offers Reopen")
+        XCTAssertTrue(reopen.waitFor(timeout: 3), "a split of pages offers Reopen")
         reopen.tap()
         wait("the split card is back", timeout: 8) {
             self.cards(app).count == 3 && app.buttons.matching(identifier: "closeSplit").count == 1
@@ -147,10 +136,10 @@ final class SplitCardTests: XCTestCase {
         openSplit(app)
         openSwitcher(app)
         let c = card(app, "Plain Test C")
-        XCTAssertTrue(c.waitForExistence(timeout: 5))
+        XCTAssertTrue(c.waitFor(timeout: 5))
         c.press(forDuration: 1.0)
         let separate = app.buttons["splitCard.separate"]
-        XCTAssertTrue(separate.waitForExistence(timeout: 3), "Separate Tabs is in the split card's menu")
+        XCTAssertTrue(separate.waitFor(timeout: 3), "Separate Tabs is in the split card's menu")
         XCTAssertTrue(app.buttons["splitCard.close"].exists, "Close Split is in the menu")
         separate.tap()
         wait("three cards of their own") {
@@ -164,10 +153,10 @@ final class SplitCardTests: XCTestCase {
         openSplit(app)
         openSwitcher(app)
         let c = card(app, "Plain Test C")
-        XCTAssertTrue(c.waitForExistence(timeout: 5))
+        XCTAssertTrue(c.waitFor(timeout: 5))
         c.press(forDuration: 1.0)
         let others = app.buttons["menu.closeOtherTabs"]
-        XCTAssertTrue(others.waitForExistence(timeout: 3), "Close Other Tabs is in the split card's menu")
+        XCTAssertTrue(others.waitFor(timeout: 3), "Close Other Tabs is in the split card's menu")
         XCTAssertEqual(others.label, "Close 1 Other Tab", "only A: the split's halves are one entry")
         others.tap()
         wait("A gone, the split card whole") {
@@ -195,7 +184,7 @@ final class SplitCardTests: XCTestCase {
             c.frame.maxX <= b.frame.minX && b.frame.maxX < a.frame.minX + 1
                 && app.buttons.matching(identifier: "closeSplit").count == 1
         }
-        shot("split-card-dragged")
+        attachEveryScreen("split-card-dragged")
         // The strip reads the same list: the split's entry first, then A.
         app.buttons["galleryDone"].tap()
         let strip = app.otherElements["tabStrip"]
@@ -214,7 +203,7 @@ final class SplitCardTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         app.terminate()
         app = try launch(pages: [], extra: ["-PlainTestStore"])
-        if app.buttons["search.cancel"].waitForExistence(timeout: 3) { app.buttons["search.cancel"].tap() }
+        if app.buttons["search.cancel"].waitFor(timeout: 3) { app.buttons["search.cancel"].tap() }
         let c = heading(app, "C"), b = heading(app, "B")
         wait("the split shows again", timeout: 20) { c.exists && b.exists && c.frame.maxX <= b.frame.minX }
         openSwitcher(app)

@@ -41,17 +41,17 @@ final class PageSheetMotionCaptureTests: XCTestCase {
             if let speed { app.launchArguments += ["-PlainAnimationSpeed", String(speed)] }
             app.launch()
             let field = app.textFields["searchField"]
-            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            XCTAssertTrue(field.waitFor(timeout: 5))
             field.typeText(server.address("/a") + "\n")
-            XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 30))
+            XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 30))
             let more = app.buttons["more"]
-            XCTAssertTrue(more.waitForExistence(timeout: 3))
+            XCTAssertTrue(more.waitFor(timeout: 3))
             let address = app.buttons["pageSheet.address"]
             pause(1.5)
             for _ in 0..<(speed == nil ? 5 : 1) {
                 mark("open \(round)", recording: true)
                 more.tap()
-                XCTAssertTrue(address.waitForExistence(timeout: 3 * stretch), "the page sheet opens from More")
+                XCTAssertTrue(address.waitFor(timeout: 3 * stretch), "the page sheet opens from More")
                 pause(0.8 * stretch)
                 mark("close \(round)", recording: true)
                 tapOutside(app)
@@ -74,7 +74,7 @@ final class PageSheetMotionCaptureTests: XCTestCase {
             more.tap()
             address.tap()
             let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
-            XCTAssertEqual(XCTWaiter().wait(for: [focused], timeout: 3 * stretch), .completed, "a tap on the address while the sheet grows edits it")
+            XCTAssertEqual(fastWait(for: [focused], timeout: 3 * stretch), .completed, "a tap on the address while the sheet grows edits it")
             pause(0.5 * stretch)
             XCTAssertFalse(address.exists, "the sheet went as the address went to the field")
             mark("settle-tapped \(round)", recording: false)
@@ -86,9 +86,9 @@ final class PageSheetMotionCaptureTests: XCTestCase {
         if let speed { app.launchArguments += ["-PlainAnimationSpeed", String(speed)] }
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/a") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 30))
         pause(1.5)
         mark("midopen", recording: true)
         app.buttons["more"].tap()
@@ -118,7 +118,4 @@ final class PageSheetMotionCaptureTests: XCTestCase {
         }
     }
 
-    private func pause(_ seconds: TimeInterval) {
-        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
-    }
 }

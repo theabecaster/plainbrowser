@@ -12,9 +12,7 @@ final class StripEdgeTests: XCTestCase {
     private func launch(_ paths: [String]) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         if UIDevice.current.userInterfaceIdiom == .pad {
             XCUIDevice.shared.orientation = .landscapeLeft
@@ -27,7 +25,7 @@ final class StripEdgeTests: XCTestCase {
         ]
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen(timeout: 10))
-        try XCTSkipUnless(strip(app).waitForExistence(timeout: 8), "no tab strip in this window")
+        try XCTSkipUnless(strip(app).waitFor(timeout: 8), "no tab strip in this window")
         return app
     }
 
@@ -39,7 +37,7 @@ final class StripEdgeTests: XCTestCase {
 
     private func wait(_ what: String, timeout: TimeInterval = 6, until condition: @escaping () -> Bool) {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-        if XCTWaiter().wait(for: [expectation], timeout: timeout) != .completed {
+        if fastWait(for: [expectation], timeout: timeout) != .completed {
             for (index, screen) in XCUIScreen.screens.enumerated() {
                 let attachment = XCTAttachment(screenshot: screen.screenshot())
                 attachment.name = "failed-\(index)"
@@ -62,11 +60,11 @@ final class StripEdgeTests: XCTestCase {
         lastApp = app
         wait("two tabs", timeout: 20) { self.stripTabs(app).count == 2 }
         let focused = stripTabs(app).matching(NSPredicate(format: "value == 'Selected'")).firstMatch
-        XCTAssertTrue(focused.waitForExistence(timeout: 5))
+        XCTAssertTrue(focused.waitFor(timeout: 5))
         // The × sits in the tab's last 44 pt.
         focused.coordinate(withNormalizedOffset: CGVector(dx: (focused.frame.width - 22) / focused.frame.width, dy: 0.5)).tap()
         // The same close as ⌘W: the Reopen toast (read at once: it leaves on its own).
-        XCTAssertTrue(app.buttons["toastButton"].waitForExistence(timeout: 3), "the strip's close offers Reopen, as ⌘W does")
+        XCTAssertTrue(app.buttons["toastButton"].waitFor(timeout: 3), "the strip's close offers Reopen, as ⌘W does")
         wait("one tab") { self.stripTabs(app).count == 1 }
         wait("no edge fades with one tab") { self.fadesNothing(app) }
     }
@@ -87,7 +85,7 @@ final class StripEdgeTests: XCTestCase {
         wait("three tabs, the New Tab kept") { self.stripTabs(app).count == 3 }
         wait("no edge fades with three tabs fitting") { self.fadesNothing(app) }
         let focused = stripTabs(app).matching(NSPredicate(format: "value == 'Selected'")).firstMatch
-        XCTAssertTrue(focused.waitForExistence(timeout: 5))
+        XCTAssertTrue(focused.waitFor(timeout: 5))
         focused.coordinate(withNormalizedOffset: CGVector(dx: (focused.frame.width - 22) / focused.frame.width, dy: 0.5)).tap()
         wait("two tabs again") { self.stripTabs(app).count == 2 }
         wait("no edge fades with the tabs fitting") { self.fadesNothing(app) }

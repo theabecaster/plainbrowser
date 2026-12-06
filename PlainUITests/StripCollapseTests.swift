@@ -13,9 +13,7 @@ final class StripCollapseTests: XCTestCase {
 
     private func launch(_ extra: [String] = [], paths: [String] = ["/a", "/b", "/long"]) throws -> XCUIApplication {
         continueAfterFailure = false
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
         let app = XCUIApplication.isolated()
         let pages = paths.map { "http://" + server.address($0) }.joined(separator: ",")
         app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainTabLayout", "above", "-PlainOpen", pages] + extra
@@ -26,9 +24,9 @@ final class StripCollapseTests: XCTestCase {
             XCUIDevice.shared.orientation = .landscapeLeft
         }
         app.launch()
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 20), "the long page did not load")
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 20), "the long page did not load")
         let strip = app.otherElements["tabStrip"]
-        try XCTSkipUnless(strip.waitForExistence(timeout: 5), "no tab strip here (no top bar, or Tab Layout is not Above)")
+        try XCTSkipUnless(strip.waitFor(timeout: 5), "no tab strip here (no top bar, or Tab Layout is not Above)")
         pause(1.5)
         headingAtTop = app.webViews.staticTexts["Long Read"].frame.minY
         return app
@@ -83,7 +81,7 @@ final class StripCollapseTests: XCTestCase {
             guard pill.exists else { return collapsed }
             return collapsed ? pill.frame.height < 40 : pill.frame.height > 42
         }
-        let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: state, object: nil)], timeout: 4)
+        let result = fastWait(for: [XCTNSPredicateExpectation(predicate: state, object: nil)], timeout: 4)
         XCTAssertEqual(result, .completed, message, file: file, line: line)
     }
 
@@ -112,7 +110,7 @@ final class StripCollapseTests: XCTestCase {
         pause(1.5)
         let band = app.buttons["topBand"]
         waitForBar(app, collapsed: true, "reading")
-        XCTAssertTrue(band.waitForExistence(timeout: 3))
+        XCTAssertTrue(band.waitFor(timeout: 3))
         band.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
         pause(1.5)
         waitForBar(app, collapsed: false, "the band's tap brings the bar back")
@@ -124,28 +122,28 @@ final class StripCollapseTests: XCTestCase {
     func testCaptureStripCollapse() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch()
-        shot("1-rest")
+        attachEveryScreen("1-rest")
         // Slow: 1:1 with the finger, held at the end.
         drag(app, from: 0.75, to: 0.55, hold: 1.0)
         pause(2)
-        shot("2-slow")
+        attachEveryScreen("2-slow")
         drag(app, from: 0.7, to: 0.4)
         pause(2)
-        shot("3-read")
+        attachEveryScreen("3-read")
         // A flick down the page.
         app.webViews.firstMatch.swipeUp(velocity: .fast)
         pause(2.5)
-        shot("4-flick")
+        attachEveryScreen("4-flick")
         // A move up mid-page.
         drag(app, from: 0.4, to: 0.6)
         pause(2)
-        shot("5-up")
+        attachEveryScreen("5-up")
         drag(app, from: 0.7, to: 0.4)
         pause(2)
-        shot("6-read-again")
+        attachEveryScreen("6-read-again")
         backToTop(app)
         pause(2.5)
-        shot("7-top")
+        attachEveryScreen("7-top")
         if let line = topOfReadablePage(app) { print("strip-collapse: first paragraph at \(line)") }
     }
 
@@ -217,36 +215,36 @@ final class StripCollapseTests: XCTestCase {
         }
         readDeeper()
         log("1-read")
-        shot("g1-read")
+        attachEveryScreen("g1-read")
         print("regrow-cap mark slow t=\(Date().timeIntervalSince1970)")
         drag(app, from: 0.45, to: 0.6, velocity: 60, hold: 1)
         pause(1.5)
         log("2-slow")
-        shot("g2-slow")
+        attachEveryScreen("g2-slow")
         readDeeper()
         print("regrow-cap mark short t=\(Date().timeIntervalSince1970)")
         drag(app, from: 0.45, to: 0.5, hold: 0)
         pause(1.5)
         log("3-short")
-        shot("g3-short")
+        attachEveryScreen("g3-short")
         readDeeper()
         print("regrow-cap mark flick t=\(Date().timeIntervalSince1970)")
         drag(app, from: 0.4, to: 0.55, velocity: .fast, hold: 0)
         pause(2)
         log("4-flick")
-        shot("g4-flick")
+        attachEveryScreen("g4-flick")
         readDeeper()
         print("regrow-cap mark switch t=\(Date().timeIntervalSince1970)")
         drag(app, from: 0.45, to: 0.5, hold: 0)
         app.typeKey("3", modifierFlags: .command)
         pause(2)
         log("5-switch")
-        shot("g5-switch")
+        attachEveryScreen("g5-switch")
         print("regrow-cap mark top t=\(Date().timeIntervalSince1970)")
         backToTop(app)
         pause(2)
         log("6-top")
-        shot("g6-top")
+        attachEveryScreen("g6-top")
     }
 
     /// The address handed from the pill to the slim band's host, slowly (about 40 pt/s, so the
@@ -258,10 +256,10 @@ final class StripCollapseTests: XCTestCase {
         let start = app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)), withVelocity: 40, thenHoldForDuration: 1)
         pause(1.5)
-        shot("h1-collapsed")
+        attachEveryScreen("h1-collapsed")
         drag(app, from: 0.4, to: 0.6, velocity: 40, hold: 1)
         pause(1.5)
-        shot("h2-back")
+        attachEveryScreen("h2-back")
     }
 
     /// A strip part way under the band (the page's top part way in view, the bar out) and another
@@ -293,11 +291,11 @@ final class StripCollapseTests: XCTestCase {
             pause(1)
         }
         print("gc: page \(short) pt from its top before the switch")
-        shot("r1-part")
+        attachEveryScreen("r1-part")
         pause(1)
         app.typeKey("1", modifierFlags: .command)
         pause(2)
-        shot("r2-switched")
+        attachEveryScreen("r2-switched")
     }
 
     /// A page's own smooth scroll back to its top (a "back to top" button): it eases into the
@@ -310,10 +308,10 @@ final class StripCollapseTests: XCTestCase {
         pause(1)
         drag(app, from: 0.4, to: 0.6)
         pause(1.5)
-        shot("s1-mid")
+        attachEveryScreen("s1-mid")
         app.webViews.buttons["Back to top"].tap()
         pause(2.5)
-        shot("s2-top")
+        attachEveryScreen("s2-top")
         if let line = topOfReadablePage(app) { print("smooth-top: first paragraph at \(line)") }
         print("smooth-top: heading at \(app.webViews.staticTexts["Long Read"].frame.minY), rest \(headingAtTop)")
     }
@@ -328,11 +326,11 @@ final class StripCollapseTests: XCTestCase {
         pause(1.5)
         drag(app, from: 0.4, to: 0.6)
         pause(1.5)
-        shot("d1-latched")
+        attachEveryScreen("d1-latched")
         app.typeKey("1", modifierFlags: .command)
         drag(app, from: 0.7, to: 0.45, velocity: 300, hold: 0.5)
         pause(1.5)
-        shot("d2-dragged")
+        attachEveryScreen("d2-dragged")
     }
 
     /// The collapse's cost (`PLAIN_PERF=1` only, for an A/B on one host): a slow drag that
@@ -358,19 +356,4 @@ final class StripCollapseTests: XCTestCase {
         }
     }
 
-    private func pause(_ seconds: TimeInterval) {
-        Thread.sleep(forTimeInterval: seconds)
-    }
-
-    private func shot(_ name: String) {
-        let screens = XCUIScreen.screens
-        for screen in screens {
-            let image = screen.screenshot()
-            let size = image.image.size
-            let attachment = XCTAttachment(screenshot: image)
-            attachment.name = screens.count > 1 ? "\(name)-\(Int(size.width))x\(Int(size.height))" : name
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
-    }
 }

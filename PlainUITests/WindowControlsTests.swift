@@ -15,15 +15,13 @@ final class WindowControlsTests: XCTestCase {
 
     private func openLongRead() throws -> XCUIApplication {
         continueAfterFailure = false
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
         let app = XCUIApplication.introSeen()
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(field.waitFor(timeout: 10))
         field.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 15))
         return app
     }
 

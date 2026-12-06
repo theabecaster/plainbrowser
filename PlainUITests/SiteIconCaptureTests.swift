@@ -31,29 +31,18 @@ final class SiteIconCaptureTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         continueAfterFailure = true
         var app = launch(["-PlainTabLayout", "above"])
-        shot("i1-strip")
+        attachEveryScreen("i1-strip")
         // The switcher's cards.
         app.buttons["tabs"].firstMatch.tap()
         Thread.sleep(forTimeInterval: 2)
-        shot("i2-switcher")
+        attachEveryScreen("i2-switcher")
         app.terminate()
         app = launch(["-PlainTabLayout", "left", "-PlainSidebar", "expanded"])
-        shot("i3-sidebar")
+        attachEveryScreen("i3-sidebar")
         app.terminate()
         app = launch(["-PlainTabLayout", "above", "-PlainSplit"])
-        shot("i4-split")
+        attachEveryScreen("i4-split")
         app.terminate()
     }
 
-    private func shot(_ name: String) {
-        let screens = XCUIScreen.screens
-        for screen in screens {
-            let image = screen.screenshot()
-            let size = image.image.size
-            let attachment = XCTAttachment(screenshot: image)
-            attachment.name = screens.count > 1 ? "\(name)-\(Int(size.width))x\(Int(size.height))" : name
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
-    }
 }

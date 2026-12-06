@@ -15,9 +15,7 @@ final class PrivateLockTests: XCTestCase {
     private func startServer() throws {
         continueAfterFailure = false
         guard server == nil else { return }
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
     }
 
     private func launch(_ arguments: [String]) throws -> XCUIApplication {
@@ -36,7 +34,7 @@ final class PrivateLockTests: XCTestCase {
         if let biometry { arguments += ["-PlainPrivateLock", biometry] }
         if let answer { arguments += ["-PlainPrivateLockAnswer", answer] }
         let app = try launch(arguments)
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10), "the private page")
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10), "the private page")
         Thread.sleep(forTimeInterval: 0.5)
         return app
     }
@@ -53,10 +51,10 @@ final class PrivateLockTests: XCTestCase {
     /// an ask is up), so the tap is the retry, never the first ask.
     private func tapUnlock(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let unlock = unlockButton(app)
-        XCTAssertTrue(unlock.waitForExistence(timeout: 3), file: file, line: line)
+        XCTAssertTrue(unlock.waitFor(timeout: 3), file: file, line: line)
         Thread.sleep(forTimeInterval: 0.8)
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: unlock)
-        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 3), .completed, "the first ask ended", file: file, line: line)
+        XCTAssertEqual(fastWait(for: [enabled], timeout: 3), .completed, "the first ask ended", file: file, line: line)
         unlock.tap()
     }
 
@@ -69,7 +67,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertFalse(unlockButton(app).exists, "not locked while in the app")
         leaveAndReturn(app)
         let unlock = unlockButton(app)
-        XCTAssertTrue(unlock.waitForExistence(timeout: 3), "locked after leaving")
+        XCTAssertTrue(unlock.waitFor(timeout: 3), "locked after leaving")
         XCTAssertTrue(app.staticTexts["Private Browsing is Locked"].exists)
         XCTAssertTrue(app.staticTexts["1 tab hidden"].exists, "the count of hidden tabs")
         XCTAssertEqual(unlock.label, "Unlock with Face ID")
@@ -80,7 +78,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].isHittable, "the page is back")
         // A second return locks again.
         leaveAndReturn(app)
-        XCTAssertTrue(unlockButton(app).waitForExistence(timeout: 3))
+        XCTAssertTrue(unlockButton(app).waitFor(timeout: 3))
     }
 
     /// A cancelled or failed unlock stays locked; Leave Private goes to the regular tabs with no
@@ -89,7 +87,7 @@ final class PrivateLockTests: XCTestCase {
         let app = try launchPrivatePage(answer: "cancel")
         leaveAndReturn(app)
         let unlock = unlockButton(app)
-        XCTAssertTrue(unlock.waitForExistence(timeout: 3))
+        XCTAssertTrue(unlock.waitFor(timeout: 3))
         tapUnlock(app)
         Thread.sleep(forTimeInterval: 1)
         XCTAssertTrue(unlock.exists, "a cancel stays locked")
@@ -97,14 +95,14 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(waitForGone(unlock), "Leave Private needs no unlock")
         app.closeSearchSheet()
         let pill = app.buttons["addressPill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 3))
+        XCTAssertTrue(pill.waitFor(timeout: 3))
         XCTAssertFalse(pill.label.contains("Private"), "out of private: \(pill.label)")
         // The switcher's Private side is still locked.
         app.buttons["tabs"].firstMatch.tap()
         let privateSide = app.buttons["galleryPrivate"]
-        XCTAssertTrue(privateSide.waitForExistence(timeout: 3))
+        XCTAssertTrue(privateSide.waitFor(timeout: 3))
         privateSide.tap()
-        XCTAssertTrue(unlockButton(app).waitForExistence(timeout: 3), "the private cards are covered")
+        XCTAssertTrue(unlockButton(app).waitFor(timeout: 3), "the private cards are covered")
     }
 
     /// Switching away from private in the app locks it too (Safari).
@@ -113,7 +111,7 @@ final class PrivateLockTests: XCTestCase {
         // The switcher's Tabs side over a private screen is not leaving yet: the page is under it.
         app.buttons["tabs"].firstMatch.tap()
         let regular = app.buttons["galleryRegular"]
-        XCTAssertTrue(regular.waitForExistence(timeout: 3))
+        XCTAssertTrue(regular.waitFor(timeout: 3))
         regular.tap()
         Thread.sleep(forTimeInterval: 0.6)
         app.buttons["galleryPrivate"].tap()
@@ -129,16 +127,16 @@ final class PrivateLockTests: XCTestCase {
     private func lockAfterLeavingPrivate(_ app: XCUIApplication) {
         app.buttons["more"].firstMatch.tap()
         let leave = app.buttons["more.leavePrivate"]
-        XCTAssertTrue(leave.waitForExistence(timeout: 3))
+        XCTAssertTrue(leave.waitFor(timeout: 3))
         leave.tap()
         Thread.sleep(forTimeInterval: 0.6)
         XCTAssertFalse(unlockButton(app).exists, "a regular tab shows as it is")
         app.closeSearchSheet()
         app.buttons["tabs"].firstMatch.tap()
         let privateSide = app.buttons["galleryPrivate"]
-        XCTAssertTrue(privateSide.waitForExistence(timeout: 3))
+        XCTAssertTrue(privateSide.waitFor(timeout: 3))
         privateSide.tap()
-        XCTAssertTrue(unlockButton(app).waitForExistence(timeout: 3), "back to private asks again")
+        XCTAssertTrue(unlockButton(app).waitFor(timeout: 3), "back to private asks again")
         tapUnlock(app)
         XCTAssertTrue(waitForGone(unlockButton(app)))
     }
@@ -169,9 +167,9 @@ final class PrivateLockTests: XCTestCase {
             "-PlainPrivateLockAnswer", "cancel",
         ])
         let play = app.webViews.buttons["Play Audio"]
-        XCTAssertTrue(play.waitForExistence(timeout: 10), "the audio page")
+        XCTAssertTrue(play.waitFor(timeout: 10), "the audio page")
         play.tap()
-        XCTAssertTrue(app.webViews.staticTexts["Audio playing"].waitForExistence(timeout: 10), "the audio plays")
+        XCTAssertTrue(app.webViews.staticTexts["Audio playing"].waitFor(timeout: 10), "the audio plays")
         Thread.sleep(forTimeInterval: 1)
         leaveAndReturn(app)
         Thread.sleep(forTimeInterval: 1)
@@ -179,10 +177,10 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Audio playing"].exists, "it played on while away")
         // Stopped: the next time away locks.
         app.webViews.buttons["Pause Audio"].tap()
-        XCTAssertTrue(app.webViews.staticTexts["Audio paused"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.webViews.staticTexts["Audio paused"].waitFor(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         leaveAndReturn(app)
-        XCTAssertTrue(unlockButton(app).waitForExistence(timeout: 3), "nothing plays: locked")
+        XCTAssertTrue(unlockButton(app).waitFor(timeout: 3), "nothing plays: locked")
     }
 
     /// Playback that ends while the app is away: the first return locks.
@@ -193,14 +191,14 @@ final class PrivateLockTests: XCTestCase {
             "-PlainPrivateLockAnswer", "cancel",
         ])
         let play = app.webViews.buttons["Play Audio"]
-        XCTAssertTrue(play.waitForExistence(timeout: 10), "the audio page")
+        XCTAssertTrue(play.waitFor(timeout: 10), "the audio page")
         play.tap()
-        XCTAssertTrue(app.webViews.staticTexts["Audio playing"].waitForExistence(timeout: 10), "the audio plays")
+        XCTAssertTrue(app.webViews.staticTexts["Audio playing"].waitFor(timeout: 10), "the audio plays")
         XCUIApplication.leaveForAnotherApp()
         // The tail is four seconds: it ends while Plain is away.
         Thread.sleep(forTimeInterval: 8)
         app.activate()
-        XCTAssertTrue(unlockButton(app).waitForExistence(timeout: 5), "nothing plays any more: locked on return")
+        XCTAssertTrue(unlockButton(app).waitFor(timeout: 5), "nothing plays any more: locked on return")
     }
 
     /// The button names what will ask.
@@ -210,7 +208,7 @@ final class PrivateLockTests: XCTestCase {
             let app = try launchPrivatePage(biometry, answer: "cancel")
             leaveAndReturn(app)
             let unlock = unlockButton(app)
-            XCTAssertTrue(unlock.waitForExistence(timeout: 3), biometry)
+            XCTAssertTrue(unlock.waitFor(timeout: 3), biometry)
             XCTAssertEqual(unlock.label, label)
             app.terminate()
         }
@@ -227,10 +225,10 @@ final class PrivateLockTests: XCTestCase {
             // A regular page too, so every launch has the Tabs button.
             "-PlainOpen", "http://" + server.address("/c"),
         ])
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         // A second page in the same tab: its history comes back too.
         app.webViews.links["Go to B"].firstMatch.tap()
-        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 10))
         XCUIApplication.leaveForAnotherApp()
         Thread.sleep(forTimeInterval: 2)
         app.terminate()
@@ -240,36 +238,36 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertFalse(unlockButton(app).exists, "a relaunch opens regular: nothing over it")
         app.closeSearchSheet()
         let pill = app.buttons["addressPill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 3))
+        XCTAssertTrue(pill.waitFor(timeout: 3))
         XCTAssertFalse(pill.label.contains("Private"), "a relaunch is never private: \(pill.label)")
         app.buttons["tabs"].firstMatch.tap()
         let privateSide = app.buttons["galleryPrivate"]
-        XCTAssertTrue(privateSide.waitForExistence(timeout: 3))
+        XCTAssertTrue(privateSide.waitFor(timeout: 3))
         privateSide.tap()
         let unlock = unlockButton(app)
-        XCTAssertTrue(unlock.waitForExistence(timeout: 3), "the kept private tabs are locked")
+        XCTAssertTrue(unlock.waitFor(timeout: 3), "the kept private tabs are locked")
         Thread.sleep(forTimeInterval: 1)
         XCTAssertTrue(unlock.exists, "the ask it made by itself was cancelled: no second ask")
         tapUnlock(app)
         XCTAssertTrue(waitForGone(unlock), "unlocked")
         let card = app.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 3), "the kept private tab is in the list")
+        XCTAssertTrue(card.waitFor(timeout: 3), "the kept private tab is in the list")
         card.tap()
-        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10), "its page came back")
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 10), "its page came back")
         app.buttons["back"].firstMatch.tap()
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10), "and its history")
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10), "and its history")
 
         // The last private tab closed: the next launch has none.
         app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
         let close = app.buttons["menu.closeTab"]
-        XCTAssertTrue(close.waitForExistence(timeout: 3))
+        XCTAssertTrue(close.waitFor(timeout: 3))
         close.tap()
         Thread.sleep(forTimeInterval: 2)
         app.terminate()
         app = try launch(["-PlainTestStore", "-PlainPrivateLock", "faceID"])
         app.closeSearchSheet()
         app.buttons["tabs"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["galleryPrivate"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["galleryPrivate"].waitFor(timeout: 3))
         app.buttons["galleryPrivate"].tap()
         Thread.sleep(forTimeInterval: 1)
         XCTAssertFalse(unlockButton(app).exists, "nothing kept, nothing locked")
@@ -287,8 +285,8 @@ final class PrivateLockTests: XCTestCase {
             "-PlainOpenPrivate", "http://" + server.address("/a") + ",http://" + server.address("/b"),
         ])
         try XCTSkipUnless(app.windows.firstMatch.frame.width >= 700, "a split needs a wide window")
-        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 15), "the private split shows both pages")
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 15), "the private split shows both pages")
         XCUIApplication.leaveForAnotherApp()
         Thread.sleep(forTimeInterval: 2)
         app.terminate()
@@ -297,15 +295,15 @@ final class PrivateLockTests: XCTestCase {
         app.closeSearchSheet()
         app.buttons["tabs"].firstMatch.tap()
         let privateSide = app.buttons["galleryPrivate"]
-        XCTAssertTrue(privateSide.waitForExistence(timeout: 3))
+        XCTAssertTrue(privateSide.waitFor(timeout: 3))
         privateSide.tap()
         tapUnlock(app)
         XCTAssertTrue(waitForGone(unlockButton(app)), "unlocked")
         let splitClose = app.buttons.matching(identifier: "closeSplit").firstMatch
-        XCTAssertTrue(splitClose.waitForExistence(timeout: 3), "the private split came back as one split card")
+        XCTAssertTrue(splitClose.waitFor(timeout: 3), "the private split came back as one split card")
         app.descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10), "its left page")
-        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10), "and its right page, side by side")
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10), "its left page")
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 10), "and its right page, side by side")
     }
 
     /// The locked screen asks by itself once per appearance: a cancel stays locked with no second
@@ -315,7 +313,7 @@ final class PrivateLockTests: XCTestCase {
         let app = try launchPrivatePage(answer: "cancel,cancel,unlock")
         leaveAndReturn(app)
         let unlock = unlockButton(app)
-        XCTAssertTrue(unlock.waitForExistence(timeout: 3), "locked")
+        XCTAssertTrue(unlock.waitFor(timeout: 3), "locked")
         Thread.sleep(forTimeInterval: 2)
         XCTAssertTrue(unlock.exists, "one ask per appearance: a cancel is not asked again")
         tapUnlock(app)
@@ -335,10 +333,10 @@ final class PrivateLockTests: XCTestCase {
             "-PlainOpenPrivate", "http://" + server.address("/a") + ",http://" + server.address("/b") + ",http://" + server.address("/c"),
             "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "cancel",
         ])
-        XCTAssertTrue(app.webViews.staticTexts["Page C"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page C"].waitFor(timeout: 10))
         app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
         let close = app.buttons["menu.closeTab"]
-        XCTAssertTrue(close.waitForExistence(timeout: 3))
+        XCTAssertTrue(close.waitFor(timeout: 3))
         close.tap()
         Thread.sleep(forTimeInterval: 1)
         XCTAssertFalse(unlockButton(app).exists, "a close that stays in private never locks")
@@ -346,7 +344,7 @@ final class PrivateLockTests: XCTestCase {
         // The switcher's ×.
         app.buttons["tabs"].firstMatch.tap()
         let cardClose = app.buttons["closeTab"].firstMatch
-        XCTAssertTrue(cardClose.waitForExistence(timeout: 3))
+        XCTAssertTrue(cardClose.waitFor(timeout: 3))
         cardClose.tap()
         Thread.sleep(forTimeInterval: 1)
         XCTAssertFalse(unlockButton(app).exists, "nor from the switcher")
@@ -360,10 +358,10 @@ final class PrivateLockTests: XCTestCase {
             "-PlainOpenPrivate", "http://" + server.address("/autoplay"), "-PlainPrivateLock", "faceID",
             "-PlainPrivateLockAnswer", "cancel",
         ])
-        XCTAssertTrue(app.webViews.staticTexts["Playing inline"].waitForExistence(timeout: 10), "the muted video plays")
+        XCTAssertTrue(app.webViews.staticTexts["Playing inline"].waitFor(timeout: 10), "the muted video plays")
         Thread.sleep(forTimeInterval: 1)
         leaveAndReturn(app)
-        XCTAssertTrue(unlockButton(app).waitForExistence(timeout: 3), "muted playback: locked")
+        XCTAssertTrue(unlockButton(app).waitFor(timeout: 3), "muted playback: locked")
     }
 
     /// Captures for review (`PLAIN_CAPTURE=1`): the cover while Control Center makes the app
@@ -373,7 +371,7 @@ final class PrivateLockTests: XCTestCase {
         for biometry in ["faceID", "touchID", "opticID", "none"] {
             let app = try launchPrivatePage(biometry, answer: biometry == "faceID" ? "cancel,unlock" : "cancel")
             if biometry == "faceID" {
-                shot("lock-0-page")
+                attachEveryScreen("lock-0-page")
                 // Control Center over the app: it resigns active and the cover goes up.
                 let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
                 let window = springboard.windows.firstMatch.frame
@@ -381,27 +379,27 @@ final class PrivateLockTests: XCTestCase {
                     .withOffset(CGVector(dx: window.width - 20, dy: 4))
                     .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.7)))
                 Thread.sleep(forTimeInterval: 1)
-                shot("lock-1-cover-control-center")
+                attachEveryScreen("lock-1-cover-control-center")
                 XCUIApplication.leaveForAnotherApp()
                 Thread.sleep(forTimeInterval: 1.5)
                 app.activate()
             } else {
                 leaveAndReturn(app)
             }
-            XCTAssertTrue(unlockButton(app).waitForExistence(timeout: 3))
+            XCTAssertTrue(unlockButton(app).waitFor(timeout: 3))
             Thread.sleep(forTimeInterval: 0.5)
-            shot("lock-2-locked-\(biometry)")
+            attachEveryScreen("lock-2-locked-\(biometry)")
             if biometry == "faceID" {
                 XCUIDevice.shared.orientation = .landscapeLeft
                 Thread.sleep(forTimeInterval: 1)
-                shot("lock-2-locked-landscape")
+                attachEveryScreen("lock-2-locked-landscape")
                 XCUIDevice.shared.orientation = .portrait
                 Thread.sleep(forTimeInterval: 1)
                 tapUnlock(app)
                 Thread.sleep(forTimeInterval: 0.12)
-                shot("lock-3-unlocking-fade")
+                attachEveryScreen("lock-3-unlocking-fade")
                 Thread.sleep(forTimeInterval: 0.6)
-                shot("lock-4-unlocked")
+                attachEveryScreen("lock-4-unlocked")
             }
             app.terminate()
         }
@@ -413,7 +411,7 @@ final class PrivateLockTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launchPrivatePage(answer: "cancel,unlock")
         leaveAndReturn(app)
-        XCTAssertTrue(unlockButton(app).waitForExistence(timeout: 3))
+        XCTAssertTrue(unlockButton(app).waitFor(timeout: 3))
         Thread.sleep(forTimeInterval: 2)
         tapUnlock(app)
         XCTAssertTrue(waitForGone(app.otherElements["privateShield"]))
@@ -422,16 +420,7 @@ final class PrivateLockTests: XCTestCase {
 
     private func waitForGone(_ element: XCUIElement, timeout: TimeInterval = 3) -> Bool {
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
-        return XCTWaiter.wait(for: [gone], timeout: timeout) == .completed
+        return fastWait(for: [gone], timeout: timeout) == .completed
     }
 
-    /// Every screen (the Duo's inner one too; the one that is off is black).
-    private func shot(_ name: String) {
-        for (index, screen) in XCUIScreen.screens.enumerated() {
-            let attachment = XCTAttachment(screenshot: screen.screenshot())
-            attachment.name = XCUIScreen.screens.count > 1 ? "\(name)-screen\(index)" : name
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
-    }
 }

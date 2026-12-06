@@ -16,9 +16,7 @@ final class IPadCaptureTests: XCTestCase {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         tag = environment["PLAIN_CAPTURE_TAG"] ?? "ipad"
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
     }
 
     private func launch(_ arguments: [String] = []) -> XCUIApplication {
@@ -26,8 +24,8 @@ final class IPadCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainSeedFavorites", "-PlainSeedHistory"] + arguments
         app.launch()
         // The search field, or a page's address once `-PlainOpen` pages load.
-        let ready = app.textFields["searchField"].waitForExistence(timeout: 10)
-            || app.buttons["addressPill"].firstMatch.waitForExistence(timeout: 10)
+        let ready = app.textFields["searchField"].waitFor(timeout: 10)
+            || app.buttons["addressPill"].firstMatch.waitFor(timeout: 10)
         XCTAssertTrue(ready, "Plain did not come up")
         return app
     }
@@ -36,10 +34,10 @@ final class IPadCaptureTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             app.buttons["addressPill"].firstMatch.tap()
-            _ = field.waitForExistence(timeout: 3)
+            _ = field.waitFor(timeout: 3)
         }
         field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 15), "page \"\(heading)\" did not show")
+        XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 15), "page \"\(heading)\" did not show")
     }
 
     /// The pages the layout tests open at launch (`-PlainOpen`).
@@ -82,7 +80,7 @@ final class IPadCaptureTests: XCTestCase {
         pause(1.2)
         shot("05-page-sheet")
         let settings = app.buttons["menu.settings"]
-        if settings.waitForExistence(timeout: 2) {
+        if settings.waitFor(timeout: 2) {
             settings.tap()
             pause(1.5)
             shot("06-settings")
@@ -112,25 +110,25 @@ final class IPadCaptureTests: XCTestCase {
     func testCaptureLayouts() throws {
         try start()
         var app = launch(["-PlainOpen", pages])
-        _ = app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 15)
+        _ = app.webViews.staticTexts["Long Read"].waitFor(timeout: 15)
         pause(2.5)
         shot("10-strip")
         app.terminate()
 
         app = launch(["-PlainOpen", pages, "-PlainTabLayout", "left"])
-        _ = app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 15)
+        _ = app.webViews.staticTexts["Long Read"].waitFor(timeout: 15)
         pause(2.5)
         shot("11-rail")
         app.terminate()
 
         app = launch(["-PlainOpen", pages, "-PlainSplit"])
-        _ = app.webViews.firstMatch.waitForExistence(timeout: 15)
+        _ = app.webViews.firstMatch.waitFor(timeout: 15)
         pause(3)
         shot("12-split")
         app.terminate()
 
         app = launch(["-PlainOpen", "http://" + server.address("/article"), "-PlainSidePane", "reader"])
-        _ = app.webViews.firstMatch.waitForExistence(timeout: 15)
+        _ = app.webViews.firstMatch.waitFor(timeout: 15)
         pause(6)
         shot("13-side-pane")
     }
@@ -143,7 +141,7 @@ final class IPadCaptureTests: XCTestCase {
         for width in ["narrow", "wide"] {
             let app = launch(["-PlainOpen", "http://" + server.address("/article"), "-PlainSidePane", "reader",
                               "-PlainSidePaneWidth", width])
-            _ = app.webViews.firstMatch.waitForExistence(timeout: 15)
+            _ = app.webViews.firstMatch.waitFor(timeout: 15)
             pause(4)
             shot("14-side-pane-http-\(width)")
             app.terminate()
@@ -182,14 +180,7 @@ final class IPadCaptureTests: XCTestCase {
         pause(1)
     }
 
-    private func pause(_ seconds: TimeInterval) {
-        Thread.sleep(forTimeInterval: seconds)
-    }
-
     private func shot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = "\(tag)-\(name)"
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        attachMainScreen("\(tag)-\(name)")
     }
 }

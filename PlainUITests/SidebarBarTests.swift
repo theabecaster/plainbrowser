@@ -16,34 +16,22 @@ final class SidebarBarTests: XCTestCase {
     private func launch(_ layout: String, _ arguments: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainTabLayout", layout] + arguments
         app.launch()
-        XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 8))
         let width = app.windows.firstMatch.frame.width
         try XCTSkipUnless(width >= 640, "needs a regular-width window (window is \(Int(width)) pt wide)")
         return app
-    }
-
-    private func go(_ app: XCUIApplication, to path: String, heading: String) {
-        let field = app.textFields["searchField"]
-        if !(field.exists && field.hasKeyboardFocus) {
-            app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
-        }
-        field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show")
     }
 
     private func wait(
         _ what: String, timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line, until condition: @escaping () -> Bool
     ) {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, what, file: file, line: line)
+        XCTAssertEqual(fastWait(for: [expectation], timeout: timeout), .completed, what, file: file, line: line)
     }
 
     private func sidebar(_ app: XCUIApplication) -> XCUIElement { app.otherElements["sideTabs"] }
@@ -62,10 +50,10 @@ final class SidebarBarTests: XCTestCase {
     func testTheSkinnyBarHasTheToggleOnTheSidebarsSide() throws {
         for layout in ["left", "right"] {
             let app = try launch(layout)
-            go(app, to: "/a", heading: "Page A")
+            app.go(to: server.address("/a"), heading: "Page A")
             let toggle = app.buttons["tabs"]
             let pill = app.buttons["addressPill"]
-            XCTAssertTrue(toggle.waitForExistence(timeout: 3))
+            XCTAssertTrue(toggle.waitFor(timeout: 3))
             XCTAssertTrue(app.buttons["back"].exists && app.buttons["forward"].exists, "\(layout): Back and Forward stay")
             XCTAssertFalse(app.buttons["newTab"].exists, "\(layout): no + on the bar")
             XCTAssertFalse(app.buttons["more"].exists, "\(layout): no More on the bar")
@@ -75,7 +63,7 @@ final class SidebarBarTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(toggle.frame.minX, pill.frame.maxX - 1, "Right: the toggle trails, after the pill")
             }
             let sidebar = sidebar(app)
-            XCTAssertTrue(sidebar.waitForExistence(timeout: 3))
+            XCTAssertTrue(sidebar.waitFor(timeout: 3))
             XCTAssertEqual(toggle.label, "Hide Sidebar")
             let window = app.windows.firstMatch
             toggle.tap()
@@ -87,7 +75,7 @@ final class SidebarBarTests: XCTestCase {
             XCTAssertEqual(toggle.label, "Hide Sidebar")
             // Its long press is still the tabs menu.
             toggle.press(forDuration: 1.0)
-            XCTAssertTrue(app.buttons["menu.newPrivateTab"].waitForExistence(timeout: 3), "\(layout): the tabs menu")
+            XCTAssertTrue(app.buttons["menu.newPrivateTab"].waitFor(timeout: 3), "\(layout): the tabs menu")
             app.terminate()
         }
     }
@@ -96,22 +84,22 @@ final class SidebarBarTests: XCTestCase {
     /// (the switcher), More (the page sheet) and the Private switch.
     func testTheSidebarHoldsWhatLeftTheBar() throws {
         let app = try launch("left")
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         // New Tab: a new tab, the field up.
         app.buttons["sideTabs.newTab"].tap()
-        go(app, to: "/b", heading: "Page B")
+        app.go(to: server.address("/b"), heading: "Page B")
         wait("two rows") { self.rows(app).count == 2 }
 
         // All Tabs: the switcher, on the shown mode.
         app.buttons["sideTabs.allTabs"].tap()
-        XCTAssertTrue(app.buttons["galleryRegular"].waitForExistence(timeout: 4), "the switcher")
+        XCTAssertTrue(app.buttons["galleryRegular"].waitFor(timeout: 4), "the switcher")
         XCTAssertTrue(app.buttons["galleryRegular"].isSelected)
         app.buttons["galleryDone"].tap()
         wait("back on the page") { !app.buttons["galleryRegular"].exists }
 
         // More: the page sheet.
         app.buttons["sideTabs.more"].tap()
-        XCTAssertTrue(app.otherElements["pageSheet"].waitForExistence(timeout: 4), "the page sheet")
+        XCTAssertTrue(app.otherElements["pageSheet"].waitFor(timeout: 4), "the page sheet")
         // A touch on the page, away from the sheet, closes it.
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.85)).tap()
         wait("the sheet closed") { !app.otherElements["pageSheet"].exists }
@@ -121,7 +109,7 @@ final class SidebarBarTests: XCTestCase {
         let privateSwitch = app.descendants(matching: .any)["sideTabs.private"].firstMatch
         XCTAssertFalse(privateSwitch.isSelected)
         privateSwitch.tap()
-        go(app, to: "/c", heading: "Page C")
+        app.go(to: server.address("/c"), heading: "Page C")
         wait("private") { self.isPrivate(app) }
         XCTAssertTrue(privateSwitch.isSelected, "the switch is on while private")
         wait("the sidebar lists the private page only") { self.rows(app).count == 1 }
@@ -141,9 +129,7 @@ final class SidebarBarTests: XCTestCase {
     func testSidebarPerf() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_PERF"] == "1", "perf runs on request only")
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         let pages = ["/long", "/a", "/b"].map { "http://" + server.address($0) }.joined(separator: ",")
         let app = try launch("left", ["-PlainOpen", pages, "-PlainSidebar", "rail"])
@@ -179,15 +165,15 @@ final class SidebarBarTests: XCTestCase {
     func testTheEdgeGoesThroughHistoryBeforeItShowsTheSidebar() throws {
         for layout in ["left", "right"] {
             let app = try launch(layout)
-            go(app, to: "/a", heading: "Page A")
-            go(app, to: "/b", heading: "Page B")
+            app.go(to: server.address("/a"), heading: "Page A")
+            app.go(to: server.address("/b"), heading: "Page B")
             let fromLeft = layout == "left"
             if !fromLeft {
                 app.buttons["back"].tap()
-                XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 5), "right: back on A, B forward")
+                XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 5), "right: back on A, B forward")
             }
             let sidebar = sidebar(app)
-            XCTAssertTrue(sidebar.waitForExistence(timeout: 3))
+            XCTAssertTrue(sidebar.waitFor(timeout: 3))
             app.buttons["tabs"].tap()
             wait("\(layout): hidden") { !sidebar.exists }
             let window = app.windows.firstMatch
@@ -203,11 +189,11 @@ final class SidebarBarTests: XCTestCase {
             // WebKit's own swipe: synthesized screen-edge drags don't always reach it on the
             // simulator (GestureTests says the same); the button stands in when it did not run.
             XCTExpectFailure("synthesized drags don't always reach WebKit's edge swipe on the simulator", strict: false) {
-                XCTAssertTrue(app.webViews.staticTexts[target].waitForExistence(timeout: 3), "\(layout): the edge went through history")
+                XCTAssertTrue(app.webViews.staticTexts[target].waitFor(timeout: 3), "\(layout): the edge went through history")
             }
             if !app.webViews.staticTexts[target].exists {
                 app.buttons[fromLeft ? "back" : "forward"].tap()
-                XCTAssertTrue(app.webViews.staticTexts[target].waitForExistence(timeout: 5))
+                XCTAssertTrue(app.webViews.staticTexts[target].waitFor(timeout: 5))
             }
             // Nothing more that way: the same swipe shows the sidebar.
             swipe()
@@ -222,9 +208,9 @@ final class SidebarBarTests: XCTestCase {
     func testTheEdgeSwipeShowsTheHiddenSidebar() throws {
         for layout in ["left", "right"] {
             let app = try launch(layout)
-            go(app, to: "/a", heading: "Page A")
+            app.go(to: server.address("/a"), heading: "Page A")
             let sidebar = sidebar(app)
-            XCTAssertTrue(sidebar.waitForExistence(timeout: 3))
+            XCTAssertTrue(sidebar.waitFor(timeout: 3))
             app.buttons["tabs"].tap()
             wait("\(layout): hidden") { !sidebar.exists }
             let window = app.windows.firstMatch
@@ -250,10 +236,10 @@ final class SidebarBarTests: XCTestCase {
     /// it toward that edge hides it, and the footer's All Tabs and More still work from there.
     func testTheEdgeSwipeAndTheFooterInRightToLeft() throws {
         let app = try launch("left", SidePaneDividerTests.rightToLeft)
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         let sidebar = sidebar(app)
         let window = app.windows.firstMatch
-        XCTAssertTrue(sidebar.waitForExistence(timeout: 3))
+        XCTAssertTrue(sidebar.waitFor(timeout: 3))
         XCTAssertGreaterThan(sidebar.frame.midX, window.frame.midX, "Left in right-to-left: the sidebar is on the right")
         app.buttons["tabs"].tap()
         wait("hidden") { !sidebar.exists }
@@ -265,11 +251,11 @@ final class SidebarBarTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].exists, "still on page A")
         // The footer from the mirrored side.
         app.buttons["sideTabs.allTabs"].tap()
-        XCTAssertTrue(app.buttons["galleryRegular"].waitForExistence(timeout: 4), "the switcher")
+        XCTAssertTrue(app.buttons["galleryRegular"].waitFor(timeout: 4), "the switcher")
         app.buttons["galleryDone"].tap()
         wait("back on the page") { !app.buttons["galleryRegular"].exists }
         app.buttons["sideTabs.more"].tap()
-        XCTAssertTrue(app.otherElements["pageSheet"].waitForExistence(timeout: 4), "the page sheet")
+        XCTAssertTrue(app.otherElements["pageSheet"].waitFor(timeout: 4), "the page sheet")
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.85)).tap()
         wait("the sheet closed") { !app.otherElements["pageSheet"].exists }
         // A swipe on it toward its edge (rightward) hides it.
@@ -291,12 +277,12 @@ final class SidebarBarTests: XCTestCase {
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] where window.frame.width >= window.frame.height {
             XCUIDevice.shared.orientation = orientation
             let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in window.frame.width < window.frame.height }, object: nil)
-            _ = XCTWaiter().wait(for: [rotated], timeout: 3)
+            _ = fastWait(for: [rotated], timeout: 3)
         }
         try XCTSkipUnless(window.frame.width < window.frame.height && window.frame.width >= 640, "needs a regular-width portrait window")
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         let sidebar = sidebar(app)
-        XCTAssertTrue(sidebar.waitForExistence(timeout: 3))
+        XCTAssertTrue(sidebar.waitFor(timeout: 3))
         app.buttons["tabs"].tap()
         wait("hidden") { !sidebar.exists }
         let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.55)).withOffset(CGVector(dx: 1, dy: 0))
@@ -306,7 +292,7 @@ final class SidebarBarTests: XCTestCase {
         // Expanded (a drawer where the page has no room beside it).
         func expand() {
             if sidebar.frame.width < 100 {
-                XCTAssertTrue(titles.waitForExistence(timeout: 3))
+                XCTAssertTrue(titles.waitFor(timeout: 3))
                 titles.tap()
             }
             wait("expanded") { sidebar.frame.width > 200 }
@@ -316,7 +302,7 @@ final class SidebarBarTests: XCTestCase {
         let isDrawer = sidebar.frame.maxX > app.buttons["back"].frame.minX + 1
         // All Tabs: a drawer closes to the rail first, then the switcher.
         app.buttons["sideTabs.allTabs"].tap()
-        XCTAssertTrue(app.buttons["galleryRegular"].waitForExistence(timeout: 4), "the switcher")
+        XCTAssertTrue(app.buttons["galleryRegular"].waitFor(timeout: 4), "the switcher")
         app.buttons["galleryDone"].tap()
         wait("back on the page") { !app.buttons["galleryRegular"].exists }
         if isDrawer {
@@ -325,7 +311,7 @@ final class SidebarBarTests: XCTestCase {
         }
         // More: the same, then the page sheet.
         app.buttons["sideTabs.more"].tap()
-        XCTAssertTrue(app.otherElements["pageSheet"].waitForExistence(timeout: 4), "the page sheet")
+        XCTAssertTrue(app.otherElements["pageSheet"].waitFor(timeout: 4), "the page sheet")
         if isDrawer { wait("More closed the drawer to the rail") { sidebar.frame.width < 100 } }
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.85)).tap()
         wait("the sheet closed") { !app.otherElements["pageSheet"].exists }
@@ -350,15 +336,15 @@ final class SidebarBarTests: XCTestCase {
             for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] where window.frame.width >= window.frame.height {
                 XCUIDevice.shared.orientation = orientation
                 let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in window.frame.width < window.frame.height }, object: nil)
-                _ = XCTWaiter().wait(for: [rotated], timeout: 3)
+                _ = fastWait(for: [rotated], timeout: 3)
             }
             try XCTSkipUnless(window.frame.width < window.frame.height && window.frame.width >= 640, "needs a regular-width portrait window")
-            go(app, to: "/a", heading: "Page A")
+            app.go(to: server.address("/a"), heading: "Page A")
             checkTopArea(app, "\(layout), after the rotation")
             // Launched upright: the first layouts, before the status items' region arrives.
             app.terminate()
             app = try launch(layout)
-            go(app, to: "/a", heading: "Page A")
+            app.go(to: server.address("/a"), heading: "Page A")
             checkTopArea(app, "\(layout), launched upright")
             app.terminate()
         }
@@ -366,7 +352,7 @@ final class SidebarBarTests: XCTestCase {
 
     private func checkTopArea(_ app: XCUIApplication, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
         let band = app.buttons["topBand"], pill = app.buttons["addressPill"]
-        XCTAssertTrue(band.waitForExistence(timeout: 3), "\(what): the band", file: file, line: line)
+        XCTAssertTrue(band.waitFor(timeout: 3), "\(what): the band", file: file, line: line)
         let window = app.windows.firstMatch.frame
         // Safari's top area in this pose: Duo inner upright (669 wide) 84 pt, iPad portrait 86.
         let safari: CGFloat = window.width < 700 ? 84 : 86

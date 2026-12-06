@@ -29,13 +29,13 @@ final class TabDragCaptureTests: XCTestCase {
         if layout == "left" { app.launchArguments += ["-PlainSidebar", "expanded"] }
         app.launch()
         let wide = NSPredicate { _, _ in app.windows.firstMatch.exists && app.windows.firstMatch.frame.width >= 900 }
-        try XCTSkipUnless(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: wide, object: nil)], timeout: 15) == .completed,
+        try XCTSkipUnless(fastWait(for: [XCTNSPredicateExpectation(predicate: wide, object: nil)], timeout: 15) == .completed,
                           "needs a wide window (iPad, the Duo's inner screen)")
 
         let id = layout == "left" ? "sideTab" : "stripTab"
         let tabs = app.descendants(matching: .any).matching(identifier: id)
         let listed = NSPredicate { _, _ in tabs.count >= 4 }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: listed, object: nil)], timeout: 20), .completed,
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: listed, object: nil)], timeout: 20), .completed,
                        "four tabs listed")
         // Titles and icons in.
         Thread.sleep(forTimeInterval: 3)

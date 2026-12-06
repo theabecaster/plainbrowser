@@ -13,18 +13,18 @@ final class SuggestionTests: XCTestCase {
         let app = XCUIApplication.isolated()
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
 
         for (path, heading) in [("/a", "Page A"), ("/b", "Page B"), ("/c", "Page C")] {
             if !(field.exists && field.hasKeyboardFocus) { app.buttons["addressPill"].tap() }
             field.typeText(server.address(path) + "\n")
-            XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 10))
         }
         // History is written in batches (FixedChoices.historyFlushInterval, 2 s).
         Thread.sleep(forTimeInterval: 2.5)
 
         app.buttons["addressPill"].tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 2))
+        XCTAssertTrue(field.waitFor(timeout: 2))
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'suggestion.'"))
         for letter in "Plain Test" {
             field.typeText(String(letter))
@@ -35,10 +35,10 @@ final class SuggestionTests: XCTestCase {
             }
         }
         let row = app.buttons["Plain Test A"]
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "history suggestion for page A did not show")
+        XCTAssertTrue(row.waitFor(timeout: 5), "history suggestion for page A did not show")
         XCTAssertTrue(row.isHittable)
         row.tap()
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
     }
 
     /// After typing and clearing the field, the favorites are back under the (now empty) rows and
@@ -50,19 +50,19 @@ final class SuggestionTests: XCTestCase {
         app.launchArguments += ["-PlainSeedFavorites"]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         let tile = app.buttons["favorite.0"]
-        XCTAssertTrue(tile.waitForExistence(timeout: 3))
+        XCTAssertTrue(tile.waitFor(timeout: 3))
 
         field.typeText("wi")
         field.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue)
-        XCTAssertTrue(tile.waitForExistence(timeout: 3))
+        XCTAssertTrue(tile.waitFor(timeout: 3))
         Thread.sleep(forTimeInterval: 0.5)
         XCTAssertTrue(tile.isHittable)
         tile.tap()
         let pill = app.buttons["addressPill"]
         let opened = NSPredicate { _, _ in (pill.value as? String)?.contains("wikipedia.org") == true }
-        wait(for: [XCTNSPredicateExpectation(predicate: opened, object: nil)], timeout: 10)
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: opened, object: nil)], timeout: 10), .completed)
     }
 
     /// Types "github" letter by letter with pauses, for a screen recording of the list
@@ -73,7 +73,7 @@ final class SuggestionTests: XCTestCase {
         let app = XCUIApplication.isolated()
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         // History to match: the site and a page on it.
         for address in ["github.com", "github.com/features", "docs.github.com"] {
             if !(field.exists && field.hasKeyboardFocus) { app.buttons["addressPill"].tap() }
@@ -85,7 +85,7 @@ final class SuggestionTests: XCTestCase {
         // Twice: once cold, once with the engine's answers cached.
         for _ in 0..<2 {
             app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
+            XCTAssertTrue(field.waitFor(timeout: 2))
             Thread.sleep(forTimeInterval: 1.5)
             for letter in "github" {
                 field.typeText(String(letter))

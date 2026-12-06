@@ -139,7 +139,7 @@ final class ClarityCaptureTests: XCTestCase {
 
         // Zoom.
         openSheet(app)
-        if app.buttons["menu.zoomIn"].waitForExistence(timeout: 2) {
+        if app.buttons["menu.zoomIn"].waitFor(timeout: 2) {
             app.buttons["menu.zoomIn"].tap()
             app.buttons["menu.zoomIn"].tap()
             pause(0.8)
@@ -153,21 +153,21 @@ final class ClarityCaptureTests: XCTestCase {
         // Errors: a refused port, an unknown host, then the site going away under a page.
         // Port 2: nothing listens there, so the connection is refused (port 9 is one WebKit never opens).
         type(app, "127.0.0.1:2/nothing", local: false)
-        _ = app.otherElements["pageState"].waitForExistence(timeout: 20)
+        _ = app.otherElements["pageState"].waitFor(timeout: 20)
         pause(1)
         shot("page-13-error-refused")
         openSheet(app)
         shot("page-14-error-sheet")
         dismissSheet(app)
         type(app, "no-such-host.invalid", local: false)
-        _ = app.otherElements["pageState"].waitForExistence(timeout: 20)
+        _ = app.otherElements["pageState"].waitFor(timeout: 20)
         pause(1.5)
         shot("page-15-error-no-host")
         go(app, "/b", "Page B")
         server.stop()
         openSheet(app)
         if tap(app.buttons["menu.reload"], or: nil) {
-            _ = app.otherElements["pageState"].waitForExistence(timeout: 20)
+            _ = app.otherElements["pageState"].waitFor(timeout: 20)
             pause(1.5)
             shot("page-16-error-site-gone")
         } else {
@@ -210,7 +210,7 @@ final class ClarityCaptureTests: XCTestCase {
         // Reader, and the sheet over it.
         openSheet(app)
         if tap(app.buttons["menu.reader"], or: nil) {
-            _ = app.webViews["readerView"].waitForExistence(timeout: 5)
+            _ = app.webViews["readerView"].waitFor(timeout: 5)
             pause(1.5)
             shot("sheet-07-reader")
             openSheet(app)
@@ -244,7 +244,7 @@ final class ClarityCaptureTests: XCTestCase {
         openSheet(app)
         shot("sheet-12-foreign-sheet")
         if tap(app.buttons["menu.translate"], or: nil) {
-            _ = app.webViews.staticTexts["The Saturday market"].waitForExistence(timeout: 10)
+            _ = app.webViews.staticTexts["The Saturday market"].waitFor(timeout: 10)
             pause(1)
             shot("sheet-13-translated")
             openSheet(app)
@@ -298,7 +298,7 @@ final class ClarityCaptureTests: XCTestCase {
     func test06Tabs() {
         let app = launch(["-PlainSeedArchive"])
         go(app, "/a", "Page A")
-        guard app.buttons["tabs"].waitForExistence(timeout: 3) else { return }
+        guard app.buttons["tabs"].waitFor(timeout: 3) else { return }
         tap(app.buttons["tabs"], or: nil)
         pause(1.5)
         shot("tabs-01-gallery-one")
@@ -368,7 +368,7 @@ final class ClarityCaptureTests: XCTestCase {
             if tap(app.buttons["emptyNewTab"], or: nil) {
                 pause(1)
                 type(app, "/b")
-                _ = app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10)
+                _ = app.webViews.staticTexts["Page B"].waitFor(timeout: 10)
                 pause(1.5)
                 shot("tabs-11-private-page")
                 openSheet(app)
@@ -393,7 +393,7 @@ final class ClarityCaptureTests: XCTestCase {
     func test07Profiles() {
         let app = launch()
         go(app, "/a", "Page A")
-        guard app.buttons["tabs"].waitForExistence(timeout: 3) else { return }
+        guard app.buttons["tabs"].waitFor(timeout: 3) else { return }
         tap(app.buttons["tabs"], or: nil)
         pause(1.2)
         guard tap(app.buttons["galleryMenu"], or: nil) else { return }
@@ -401,7 +401,7 @@ final class ClarityCaptureTests: XCTestCase {
         shot("profiles-01-gallery-menu")
         guard tapLabel(app, "New Profile") else { return }
         let alert = app.alerts.firstMatch
-        guard alert.waitForExistence(timeout: 3) else { return }
+        guard alert.waitFor(timeout: 3) else { return }
         pause(0.8)
         shot("profiles-02-new-alert")
         alert.textFields.firstMatch.typeText("Work\n")
@@ -499,7 +499,7 @@ final class ClarityCaptureTests: XCTestCase {
         tap(app.buttons["menu.readLater"], or: nil)
         dismissSheet(app)
         go(app, "/files", nil)
-        if app.webViews.links["Download notes"].waitForExistence(timeout: 10) {
+        if app.webViews.links["Download notes"].waitFor(timeout: 10) {
             app.webViews.links["Download notes"].tap()
             pause(1.5)
             shot("sheets-01-download-toast")
@@ -532,7 +532,7 @@ final class ClarityCaptureTests: XCTestCase {
                 if name == "history" {
                     let search = app.searchFields.firstMatch
                     if search.exists || tapLabel(app, "Search") {
-                        if search.waitForExistence(timeout: 2) {
+                        if search.waitFor(timeout: 2) {
                             search.tap()
                             search.typeText("zzzz")
                             pause(1.2)
@@ -557,18 +557,18 @@ final class ClarityCaptureTests: XCTestCase {
         var app = launch(["-PlainTestSummaries"])
         let field = app.textFields["searchField"]
         field.typeText("trail running shoes")
-        if app.buttons["browseForMe"].waitForExistence(timeout: 3) {
+        if app.buttons["browseForMe"].waitFor(timeout: 3) {
             pause(0.6)
             shot("summary-01-row")
             app.buttons["browseForMe"].tap()
             pause(0.5)
             shot("summary-02-searching")
-            _ = app.staticTexts["field-notes.example"].waitForExistence(timeout: 4)
+            _ = app.staticTexts["field-notes.example"].waitFor(timeout: 4)
             pause(0.5)
             shot("summary-03-reading")
-            _ = app.staticTexts["The short answer"].waitForExistence(timeout: 15)
+            _ = app.staticTexts["The short answer"].waitFor(timeout: 15)
             shot("summary-04-writing")
-            _ = app.buttons["summarySource.1"].waitForExistence(timeout: 20)
+            _ = app.buttons["summarySource.1"].waitFor(timeout: 20)
             pause(0.6)
             shot("summary-05-done")
             app.swipeUp()
@@ -590,7 +590,7 @@ final class ClarityCaptureTests: XCTestCase {
         if tap(app.buttons["menu.summarize"], or: nil) {
             pause(0.5)
             shot("summary-08-page-start")
-            _ = app.staticTexts["The short answer"].waitForExistence(timeout: 15)
+            _ = app.staticTexts["The short answer"].waitFor(timeout: 15)
             pause(2.5)
             shot("summary-09-page-done")
             done(app)
@@ -659,7 +659,7 @@ final class ClarityCaptureTests: XCTestCase {
         var app = launch()
         go(app, "/a", "Page A")
         let link = app.webViews.links["Go to B"]
-        if link.waitForExistence(timeout: 5) {
+        if link.waitFor(timeout: 5) {
             link.press(forDuration: 1.2)
             pause(1.5)
             shot("misc-01-link-menu")
@@ -677,14 +677,14 @@ final class ClarityCaptureTests: XCTestCase {
         go(app, "/login", nil)
         pause(1)
         let input = app.webViews.textFields.firstMatch
-        if input.waitForExistence(timeout: 5) {
+        if input.waitFor(timeout: 5) {
             input.tap()
             pause(1.5)
             shot("misc-04-form-keyboard")
             tapLabel(app, "Done")
         }
         go(app, "/passkey", nil)
-        if app.webViews.buttons["Sign In with a Passkey"].waitForExistence(timeout: 5) {
+        if app.webViews.buttons["Sign In with a Passkey"].waitFor(timeout: 5) {
             app.webViews.buttons["Sign In with a Passkey"].tap()
             pause(1.5)
             shot("misc-05-passkey-toast")
@@ -759,7 +759,7 @@ final class ClarityCaptureTests: XCTestCase {
 
         app = launch(["-PlainPreviewPermissionPrompt"])
         go(app, "/b", nil)
-        if app.alerts.firstMatch.waitForExistence(timeout: 8) {
+        if app.alerts.firstMatch.waitFor(timeout: 8) {
             pause(0.8)
             shot("misc-13-camera-prompt")
             tapLabel(app, "Don’t Allow")
@@ -853,7 +853,7 @@ final class ClarityCaptureTests: XCTestCase {
         let app = launch()
         go(app, "/a", "Page A")
         let link = app.webViews.links["Go to B"]
-        guard link.waitForExistence(timeout: 5) else { return }
+        guard link.waitFor(timeout: 5) else { return }
         link.press(forDuration: 1.2)
         pause(1.5)
         shot("misc-01-link-menu")
@@ -862,8 +862,8 @@ final class ClarityCaptureTests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         pause(2.5)
         // A rotation can leave the web view's links out of the tree for a moment: load again.
-        if !link.waitForExistence(timeout: 3) { go(app, "/a", "Page A") }
-        if link.waitForExistence(timeout: 5) {
+        if !link.waitFor(timeout: 3) { go(app, "/a", "Page A") }
+        if link.waitFor(timeout: 5) {
             link.press(forDuration: 1.2)
             pause(1.5)
             shot("misc-01b-link-menu-landscape")
@@ -911,7 +911,7 @@ final class ClarityCaptureTests: XCTestCase {
             _ = app.waitForStoreReady(timeout: 15)
             // A fresh simulator's keyboard opens on its slide-to-type tip, over the keys.
             let tip = app.buttons["Continue"]
-            if tip.waitForExistence(timeout: 1) { tip.tap() }
+            if tip.waitFor(timeout: 1) { tip.tap() }
         }
         return app
     }
@@ -926,9 +926,9 @@ final class ClarityCaptureTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             let pill = app.buttons["addressPill"].firstMatch
-            guard pill.waitForExistence(timeout: 5) else { return }
+            guard pill.waitFor(timeout: 5) else { return }
             pill.tap()
-            guard field.waitForExistence(timeout: 3) else { return }
+            guard field.waitFor(timeout: 3) else { return }
         }
         field.typeText((local ? server.address(path) : path) + "\n")
     }
@@ -936,16 +936,16 @@ final class ClarityCaptureTests: XCTestCase {
     private func go(_ app: XCUIApplication, _ path: String, _ heading: String?) {
         type(app, path)
         if let heading {
-            _ = app.webViews.staticTexts[heading].waitForExistence(timeout: 20)
+            _ = app.webViews.staticTexts[heading].waitFor(timeout: 20)
         } else {
-            _ = app.webViews.firstMatch.waitForExistence(timeout: 10)
+            _ = app.webViews.firstMatch.waitFor(timeout: 10)
             pause(1.5)
         }
     }
 
     private func newTab(_ app: XCUIApplication) {
         let tabs = app.buttons["tabs"].firstMatch
-        guard tabs.waitForExistence(timeout: 3) else { return }
+        guard tabs.waitFor(timeout: 3) else { return }
         tabs.press(forDuration: 1)
         if !tap(app.buttons["menu.newTab"], or: nil) { dismissMenu(app) }
         pause(0.8)
@@ -954,12 +954,12 @@ final class ClarityCaptureTests: XCTestCase {
     /// The page sheet: More, or a long press on the pill where More is not in reach.
     private func openSheet(_ app: XCUIApplication) {
         let more = app.buttons["more"].firstMatch
-        if more.waitForExistence(timeout: 2), more.isHittable {
+        if more.waitFor(timeout: 2), more.isHittable {
             more.tap()
         } else if app.buttons["addressPill"].firstMatch.exists {
             app.buttons["addressPill"].firstMatch.press(forDuration: 0.9)
         }
-        _ = app.buttons["menu.settings"].waitForExistence(timeout: 3)
+        _ = app.buttons["menu.settings"].waitFor(timeout: 3)
         pause(0.8)
     }
 
@@ -1004,7 +1004,7 @@ final class ClarityCaptureTests: XCTestCase {
 
     @discardableResult
     private func tap(_ element: XCUIElement, or fallback: XCUIElement?) -> Bool {
-        if element.waitForExistence(timeout: 1.5), element.isHittable, element.isEnabled {
+        if element.waitFor(timeout: 1.5), element.isHittable, element.isEnabled {
             element.tap()
             return true
         }
@@ -1030,13 +1030,9 @@ final class ClarityCaptureTests: XCTestCase {
     @discardableResult
     private func tapLabel(_ app: XCUIApplication, _ label: String) -> Bool {
         let element = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
-        guard element.waitForExistence(timeout: 1.5), element.isHittable else { return false }
+        guard element.waitFor(timeout: 1.5), element.isHittable else { return false }
         element.tap()
         return true
-    }
-
-    private func pause(_ seconds: TimeInterval) {
-        Thread.sleep(forTimeInterval: seconds)
     }
 
     private func shot(_ name: String) {

@@ -9,9 +9,7 @@ final class OtherDevicesTests: XCTestCase {
 
     private func launch(_ arguments: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainFakeOtherDevices", "-PlainUITestNoMenuDrag"] + arguments
         app.launch()
@@ -19,34 +17,24 @@ final class OtherDevicesTests: XCTestCase {
         return app
     }
 
-    private func go(_ app: XCUIApplication, to path: String, heading: String) {
-        let field = app.textFields["searchField"]
-        if !(field.exists && field.hasKeyboardFocus) {
-            app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
-        }
-        field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show")
-    }
-
     private func openTabsMenu(_ app: XCUIApplication) {
         let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitForExistence(timeout: 3))
+        XCTAssertTrue(tabs.waitFor(timeout: 3))
         tabs.press(forDuration: 1.0)
-        XCTAssertTrue(app.buttons["menu.newTab"].waitForExistence(timeout: 3), "the tabs menu opened")
+        XCTAssertTrue(app.buttons["menu.newTab"].waitFor(timeout: 3), "the tabs menu opened")
     }
 
     func testTheTabsMenuListsOtherDevicesAndOpensTheirTabsHere() throws {
         let app = try launch()
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         openTabsMenu(app)
         let pad = app.buttons["otherDevice.0"]
-        XCTAssertTrue(pad.waitForExistence(timeout: 3), "the newest device is listed")
+        XCTAssertTrue(pad.waitFor(timeout: 3), "the newest device is listed")
         XCTAssertTrue(pad.label.contains("Abe's iPad"))
         XCTAssertTrue(app.buttons["otherDevice.1"].exists, "every fresh device is listed")
         pad.tap()
         let tab = app.buttons.matching(identifier: "otherDeviceTab").firstMatch
-        XCTAssertTrue(tab.waitForExistence(timeout: 3), "the device's tabs show")
+        XCTAssertTrue(tab.waitFor(timeout: 3), "the device's tabs show")
         XCTAssertTrue(tab.label.hasPrefix("Liquid glass"), "most recent first: \(tab.label)")
         tab.tap()
         // A new tab here, on that page; the page it came from stays a tab of its own.
@@ -57,18 +45,18 @@ final class OtherDevicesTests: XCTestCase {
 
     func testPrivateModeNeverOffersThem() throws {
         let app = try launch()
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         openTabsMenu(app)
-        XCTAssertTrue(app.buttons["otherDevice.0"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["otherDevice.0"].waitFor(timeout: 3))
         app.buttons["menu.newPrivateTab"].tap()
-        go(app, to: "/b", heading: "Page B")
+        app.go(to: server.address("/b"), heading: "Page B")
         openTabsMenu(app)
-        XCTAssertFalse(app.buttons["otherDevice.0"].waitForExistence(timeout: 1.5), "private mode lists no other devices")
+        XCTAssertFalse(app.buttons["otherDevice.0"].waitFor(timeout: 1.5), "private mode lists no other devices")
     }
 }
 
 private extension XCUIElement {
     func wait(for predicate: NSPredicate, timeout: TimeInterval) -> Bool {
-        XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: self)], timeout: timeout) == .completed
+        fastWait(for: [XCTNSPredicateExpectation(predicate: predicate, object: self)], timeout: timeout) == .completed
     }
 }

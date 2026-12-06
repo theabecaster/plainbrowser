@@ -12,9 +12,7 @@ final class ShellFixesCaptureTests: XCTestCase {
 
     override func setUp() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
     }
 
     override func tearDown() async throws {
@@ -26,10 +24,6 @@ final class ShellFixesCaptureTests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
-    }
-
-    private func pause(_ seconds: Double) {
-        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 
     private func launch() -> XCUIApplication {
@@ -44,10 +38,10 @@ final class ShellFixesCaptureTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
+            XCTAssertTrue(field.waitFor(timeout: 2))
         }
         field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 10))
     }
 
     /// The whole screen as the user sees it, in any orientation (the app's own screenshot comes
@@ -67,21 +61,21 @@ final class ShellFixesCaptureTests: XCTestCase {
         app.launch()
         // 8. The intro's inside step (the unfold row only on a foldable's window).
         let next = app.buttons["introNext"]
-        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        XCTAssertTrue(next.waitFor(timeout: 8))
         next.tap()
-        XCTAssertTrue(app.staticTexts["Private Tabs"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Private Tabs"].waitFor(timeout: 5))
         pause(1.5)
         screen("all-8a-intro")
         app.buttons["introSkip"].tap()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         pause(0.8)
         // 8. The empty private tab's "Regular Tab".
         app.closeSearchSheet()
-        if app.buttons["start.privateTab"].waitForExistence(timeout: 3) {
+        if app.buttons["start.privateTab"].waitFor(timeout: 3) {
             app.buttons["start.privateTab"].tap()
             pause(0.8)
             app.closeSearchSheet()
-            XCTAssertTrue(app.buttons["start.regularTab"].waitForExistence(timeout: 3))
+            XCTAssertTrue(app.buttons["start.regularTab"].waitFor(timeout: 3))
             pause(1)
             screen("all-8b-private-start")
             app.buttons["start.regularTab"].tap()
@@ -97,10 +91,10 @@ final class ShellFixesCaptureTests: XCTestCase {
         // 3. Back to the opener (before and after; the motion is in the screen recording).
         go(app, "/opener", heading: "Opener Page")
         app.webViews.links["Open B in a new tab"].tap()
-        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 10))
         pause(1)
         app.buttons["back"].tap()
-        XCTAssertTrue(app.webViews.staticTexts["Opener Page"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.webViews.staticTexts["Opener Page"].waitFor(timeout: 5))
         pause(0.8)
         screen("all-3-back-opener")
         // 6. A refused connection.
@@ -110,19 +104,19 @@ final class ShellFixesCaptureTests: XCTestCase {
         closed?.stop()
         app.buttons["addressPill"].tap()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 2))
+        XCTAssertTrue(field.waitFor(timeout: 2))
         field.typeText("http://127.0.0.1:\(port)/nothing\n")
-        XCTAssertTrue(app.staticTexts["The site refused the connection."].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["The site refused the connection."].waitFor(timeout: 6))
         pause(0.8)
         screen("all-6-refused")
         // 7. An empty sheet.
         app.buttons["more"].tap()
         let favorites = app.buttons["menu.editFavorites"]
-        if favorites.waitForExistence(timeout: 3) {
+        if favorites.waitFor(timeout: 3) {
             favorites.tap()
             pause(1.2)
             screen("all-7-favorites-empty")
-            if app.buttons["Done"].waitForExistence(timeout: 2) { app.buttons["Done"].tap() }
+            if app.buttons["Done"].waitFor(timeout: 2) { app.buttons["Done"].tap() }
             pause(1)
         }
         // 2. Landscape: the page, while reading, the link preview.
@@ -141,7 +135,7 @@ final class ShellFixesCaptureTests: XCTestCase {
         // 4. The link preview and its whole menu, beside it here; last, since a live preview
         // keeps the app from idling for a minute after it closes.
         app.webViews.links["Read the long page"].press(forDuration: 1.2)
-        if app.buttons["linkMenu.downloadLinkedFile"].waitForExistence(timeout: 5) {
+        if app.buttons["linkMenu.downloadLinkedFile"].waitFor(timeout: 5) {
             pause(1.2)
             screen("all-4b-landscape-preview")
         }
@@ -159,7 +153,7 @@ final class ShellFixesCaptureTests: XCTestCase {
         // A private tab's tint.
         app.buttons["more"].tap()
         let privateTab = app.buttons["more.newPrivateTab"]
-        if privateTab.waitForExistence(timeout: 2) {
+        if privateTab.waitFor(timeout: 2) {
             privateTab.tap()
             go(app, "/long", heading: "Long Read")
             webView.swipeUp(velocity: .slow)
@@ -175,13 +169,13 @@ final class ShellFixesCaptureTests: XCTestCase {
         go(app, "/long", heading: "Long Read")
         app.buttons["more"].tap()
         let settings = app.buttons["menu.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 3))
+        XCTAssertTrue(settings.waitFor(timeout: 3))
         settings.tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Appearance'")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.waitFor(timeout: 3))
         pause(1)
         row.tap()
-        XCTAssertTrue(app.buttons["Dark"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["Dark"].waitFor(timeout: 2))
         app.buttons["Dark"].tap()
         app.buttons["Done"].tap()
         pause(1)
@@ -198,13 +192,13 @@ final class ShellFixesCaptureTests: XCTestCase {
         let app = launch()
         go(app, "/opener", heading: "Opener Page")
         app.webViews.links["Open B in a new tab"].tap()
-        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 10))
         pause(1.5)
         shot("back-1-child", app)
         app.buttons["back"].tap()
         pause(0.12)
         shot("back-2-mid", app)
-        XCTAssertTrue(app.webViews.staticTexts["Opener Page"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.webViews.staticTexts["Opener Page"].waitFor(timeout: 5))
         pause(1)
         shot("back-3-opener", app)
     }
@@ -214,7 +208,7 @@ final class ShellFixesCaptureTests: XCTestCase {
         let app = launch()
         go(app, "/opener", heading: "Opener Page")
         app.webViews.links["Read the long page"].press(forDuration: 1.2)
-        XCTAssertTrue(app.buttons["linkMenu.downloadLinkedFile"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["linkMenu.downloadLinkedFile"].waitFor(timeout: 5))
         pause(1.5)
         shot("preview-1-portrait", app)
         let download = app.buttons["linkMenu.downloadLinkedFile"].frame
@@ -227,28 +221,28 @@ final class ShellFixesCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro"]
         app.launch()
         let next = app.buttons["introNext"]
-        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        XCTAssertTrue(next.waitFor(timeout: 8))
         next.tap()
-        XCTAssertTrue(app.staticTexts["Private Tabs"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Private Tabs"].waitFor(timeout: 5))
         pause(1.5)
         shot("small-1-intro-inside", app)
         app.buttons["introSkip"].tap()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         pause(0.8)
         app.closeSearchSheet()
-        XCTAssertTrue(app.buttons["start.privateTab"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["start.privateTab"].waitFor(timeout: 3))
         app.buttons["start.privateTab"].tap()
         pause(0.8)
         app.closeSearchSheet()
-        XCTAssertTrue(app.buttons["start.regularTab"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["start.regularTab"].waitFor(timeout: 3))
         pause(1)
         shot("small-2-private-start", app)
         app.buttons["more"].tap()
         let favorites = app.buttons["menu.editFavorites"]
-        XCTAssertTrue(favorites.waitForExistence(timeout: 3))
+        XCTAssertTrue(favorites.waitFor(timeout: 3))
         favorites.tap()
-        XCTAssertTrue(app.otherElements["sheetEmptyState"].waitForExistence(timeout: 3)
-            || app.staticTexts["Add favorites from the page menu."].waitForExistence(timeout: 1))
+        XCTAssertTrue(app.otherElements["sheetEmptyState"].waitFor(timeout: 3)
+            || app.staticTexts["Add favorites from the page menu."].waitFor(timeout: 1))
         pause(1)
         shot("small-3-favorites-empty", app)
     }
@@ -268,7 +262,7 @@ final class ShellFixesCaptureTests: XCTestCase {
         webView.swipeDown(velocity: 300)
         pause(3)
         app.buttons["back"].tap()
-        XCTAssertTrue(app.webViews.staticTexts["Footer Page"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.webViews.staticTexts["Footer Page"].waitFor(timeout: 5))
         pause(3)
         app.buttons["addressPill"].tap()
         pause(3)

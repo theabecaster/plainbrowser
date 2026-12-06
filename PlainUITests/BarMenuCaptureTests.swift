@@ -10,20 +10,7 @@ final class BarMenuCaptureTests: XCTestCase {
     override func setUp() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         continueAfterFailure = false
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
-    }
-
-    private func shot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
-
-    private func pause(_ seconds: Double) {
-        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+        server = try startTestServer()
     }
 
     func testCaptureBarMenuLift() {
@@ -33,17 +20,17 @@ final class BarMenuCaptureTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             app.buttons["addressPill"].firstMatch.tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
+            XCTAssertTrue(field.waitFor(timeout: 2))
         }
         field.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 15))
         pause(1)
         for kind in ["newTab", "tabs"] {
             let button = app.buttons[kind].firstMatch
-            guard button.waitForExistence(timeout: 3), button.isHittable else { continue }
+            guard button.waitFor(timeout: 3), button.isHittable else { continue }
             button.press(forDuration: 1.0)
             pause(1.2)
-            shot("barmenu-lift-\(kind)")
+            attachMainScreen("barmenu-lift-\(kind)")
             app.tapOutsideOverlay()
             pause(1)
         }

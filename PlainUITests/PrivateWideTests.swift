@@ -14,18 +14,16 @@ final class PrivateWideTests: XCTestCase {
     private func launch(_ arguments: [String] = ["-PlainInMemoryStore"]) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         let app = XCUIApplication.isolated()
         app.launchArguments += arguments
         app.launch()
         if arguments.contains("-PlainTabLayout") || arguments.contains("-PlainOpen") {
-            XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 8))
+            XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 8))
             let field = app.textFields["searchField"]
             let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !field.exists }, object: nil)
-            _ = XCTWaiter().wait(for: [closed], timeout: 6)
+            _ = fastWait(for: [closed], timeout: 6)
         } else {
             XCTAssertTrue(app.waitForFirstScreen())
         }
@@ -42,10 +40,10 @@ final class PrivateWideTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
+            XCTAssertTrue(field.waitFor(timeout: 2))
         }
         field.typeText(server.address(path) + "\n")
-        guard app.webViews.staticTexts[heading].waitForExistence(timeout: 10) else {
+        guard app.webViews.staticTexts[heading].waitFor(timeout: 10) else {
             // What the screen showed instead, for the triage (the inner screen is not `main`).
             for (index, screen) in XCUIScreen.screens.enumerated() {
                 let attachment = XCTAttachment(screenshot: screen.screenshot())
@@ -63,19 +61,19 @@ final class PrivateWideTests: XCTestCase {
 
     private func tabsMenu(_ app: XCUIApplication, pick item: String) {
         let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitForExistence(timeout: 2))
+        XCTAssertTrue(tabs.waitFor(timeout: 2))
         tabs.press(forDuration: 1.0)
         let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
-        XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in the tabs menu")
+        XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the tabs menu")
         action.tap()
     }
 
     private func pageMenu(_ app: XCUIApplication, pick item: String) {
         let pill = app.buttons["addressPill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 2))
+        XCTAssertTrue(pill.waitFor(timeout: 2))
         pill.press(forDuration: 1.0)
         let action = app.buttons[item]
-        XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in the page menu")
+        XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the page menu")
         action.tap()
     }
 
@@ -83,7 +81,7 @@ final class PrivateWideTests: XCTestCase {
         _ what: String, timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line, until condition: @escaping () -> Bool
     ) {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, what, file: file, line: line)
+        XCTAssertEqual(fastWait(for: [expectation], timeout: timeout), .completed, what, file: file, line: line)
     }
 
     private func pillShows(_ app: XCUIApplication, _ path: String) -> Bool {
@@ -98,11 +96,11 @@ final class PrivateWideTests: XCTestCase {
     /// no page shows outside it to tap).
     private func closeSearch(_ app: XCUIApplication) {
         let cancel = app.buttons["search.cancel"]
-        XCTAssertTrue(cancel.waitForExistence(timeout: 3))
+        XCTAssertTrue(cancel.waitFor(timeout: 3))
         cancel.tap()
         let field = app.textFields["searchField"]
         wait("the field closed") { !(field.exists && field.hasKeyboardFocus) }
-        XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 2))
     }
 
     private func stripTabs(_ app: XCUIApplication) -> XCUIElementQuery {
@@ -128,7 +126,7 @@ final class PrivateWideTests: XCTestCase {
         wait("two regular tabs in the strip") { tabs.count == 2 }
 
         app.buttons["newTab"].firstMatch.press(forDuration: 1.0)
-        XCTAssertTrue(app.buttons["newTabMenu.private"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["newTabMenu.private"].waitFor(timeout: 3))
         app.buttons["newTabMenu.private"].tap()
         go(app, to: "/c", heading: "Page C")
         // The row is part of the bar (D7 A): in private it lists the one private page.
@@ -138,12 +136,12 @@ final class PrivateWideTests: XCTestCase {
         wait("the strip lists the two private pages") { tabs.count == 2 }
 
         app.buttons["tabs"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["galleryRegular"].waitForExistence(timeout: 3), "the switcher")
+        XCTAssertTrue(app.buttons["galleryRegular"].waitFor(timeout: 3), "the switcher")
         XCTAssertTrue(app.buttons["galleryPrivate"].isSelected, "on Private")
         XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "2 tabs")
         app.buttons["galleryRegular"].tap()
         let card = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 3))
+        XCTAssertTrue(card.waitFor(timeout: 3))
         card.tap()
         wait("out of private") { !self.isPrivate(app) }
         wait("the strip lists the regular tabs again") { tabs.count == 2 }
@@ -155,10 +153,10 @@ final class PrivateWideTests: XCTestCase {
         try requireWide(app)
         go(app, to: "/a", heading: "Page A")
         let plus = app.buttons["newTab"].firstMatch
-        XCTAssertTrue(plus.waitForExistence(timeout: 2))
+        XCTAssertTrue(plus.waitFor(timeout: 2))
         plus.press(forDuration: 1.0)
         let other = app.buttons["newTabMenu.private"]
-        XCTAssertTrue(other.waitForExistence(timeout: 3), "New Private Tab on the long press")
+        XCTAssertTrue(other.waitFor(timeout: 3), "New Private Tab on the long press")
         other.tap()
         go(app, to: "/b", heading: "Page B")
         wait("in private") { self.isPrivate(app) }
@@ -183,7 +181,7 @@ final class PrivateWideTests: XCTestCase {
         wait("two private tabs") { self.stripTabs(app).count == 2 }
         tabsMenu(app, pick: "Close All 2 Private Tabs")
         let confirm = app.buttons["confirm.closeAllTabs"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "Close All asks first, in private too")
+        XCTAssertTrue(confirm.waitFor(timeout: 3), "Close All asks first, in private too")
         XCTAssertEqual(confirm.label, "Close All 2 Private Tabs")
         confirm.tap()
         let field = app.textFields["searchField"]
@@ -217,7 +215,7 @@ final class PrivateWideTests: XCTestCase {
         XCTAssertLessThan(c.frame.minX, app.windows.firstMatch.frame.width / 3, "the private page fills the window")
 
         app.buttons["tabs"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["galleryRegular"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["galleryRegular"].waitFor(timeout: 3))
         // A and B are one split: one entry, counted once (owner, 2026-12-01).
         XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "1 tab", "A and B are still open, one split")
     }
@@ -236,7 +234,7 @@ final class PrivateWideTests: XCTestCase {
 
         // The empty pane: a touch on its paper focuses it (and may open its field).
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.6)).tap()
-        if app.buttons["search.cancel"].waitForExistence(timeout: 3) { closeSearch(app) }
+        if app.buttons["search.cancel"].waitFor(timeout: 3) { closeSearch(app) }
         wait("the empty pane has the focus") { !self.pillShows(app, "/a") }
         tabsMenu(app, pick: "New Private Tab")
         go(app, to: "/c", heading: "Page C")
@@ -244,11 +242,11 @@ final class PrivateWideTests: XCTestCase {
 
         app.buttons["tabs"].firstMatch.tap()
         let regular = app.buttons["galleryRegular"]
-        XCTAssertTrue(regular.waitForExistence(timeout: 3))
+        XCTAssertTrue(regular.waitFor(timeout: 3))
         regular.tap()
         let card = app.descendants(matching: .any).matching(identifier: "tabCard")
             .matching(NSPredicate(format: "label CONTAINS %@", "Plain Test A")).firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 5), "A is still open")
+        XCTAssertTrue(card.waitFor(timeout: 5), "A is still open")
         card.tap()
         wait("the split comes back: A in its pane beside the empty half", timeout: 10) {
             a.exists && a.frame.minX > width / 3 && !self.isPrivate(app)
@@ -259,7 +257,7 @@ final class PrivateWideTests: XCTestCase {
 
     /// The private start screen with the private chrome, the regular page gone.
     private func expectPrivateStart(_ app: XCUIApplication, _ why: String, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(app.staticTexts["start.privateTitle"].waitForExistence(timeout: 3), "\(why): the private start screen", file: file, line: line)
+        XCTAssertTrue(app.staticTexts["start.privateTitle"].waitFor(timeout: 3), "\(why): the private start screen", file: file, line: line)
         XCTAssertTrue(isPrivate(app), "\(why): the bar says private", file: file, line: line)
         XCTAssertFalse(app.webViews.staticTexts["Page A"].exists, "\(why): not back on the regular page", file: file, line: line)
     }
@@ -275,7 +273,7 @@ final class PrivateWideTests: XCTestCase {
             ("tabs menu", { self.tabsMenu(app, pick: "New Private Tab") }),
             ("+ long press", {
                 app.buttons["newTab"].firstMatch.press(forDuration: 1.0)
-                XCTAssertTrue(app.buttons["newTabMenu.private"].waitForExistence(timeout: 3))
+                XCTAssertTrue(app.buttons["newTabMenu.private"].waitFor(timeout: 3))
                 app.buttons["newTabMenu.private"].tap()
             }),
         ]
@@ -283,11 +281,11 @@ final class PrivateWideTests: XCTestCase {
             do {
                 go(app, to: "/a", heading: "Page A")
                 enter()
-                XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
+                XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 3))
                 closeSearch(app)
                 expectPrivateStart(app, "\(name), Cancel")
                 app.buttons["start.regularTab"].tap()
-                XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 2))
+                XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 2))
             }
         }
     }
@@ -312,11 +310,11 @@ final class PrivateWideTests: XCTestCase {
         wait("the sidebar lists the two private pages") { self.sideRows(app).count == 2 && self.isPrivate(app) }
 
         tabsMenu(app, pick: "Show All Tabs")
-        XCTAssertTrue(app.buttons["galleryPrivate"].waitForExistence(timeout: 3), "the switcher, on Private")
+        XCTAssertTrue(app.buttons["galleryPrivate"].waitFor(timeout: 3), "the switcher, on Private")
         XCTAssertTrue(app.buttons["galleryPrivate"].isSelected)
         app.buttons["galleryRegular"].tap()
         let card = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 3))
+        XCTAssertTrue(card.waitFor(timeout: 3))
         card.tap()
         wait("out of private") { !self.isPrivate(app) }
         wait("the regular rows again") { self.sideRows(app).count == 2 }
@@ -369,7 +367,7 @@ final class PrivateWideTests: XCTestCase {
         XCTAssertFalse(b.exists, "the split ended")
         // A and B are still open: the switcher's Tabs side counts them.
         tabsMenu(app, pick: "Show All Tabs")
-        XCTAssertTrue(app.buttons["galleryRegular"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["galleryRegular"].waitFor(timeout: 3))
         // A and B are one split: one entry, counted once (owner, 2026-12-01).
         XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "1 tab", "A and B are still open, one split")
     }
@@ -389,7 +387,7 @@ final class PrivateWideTests: XCTestCase {
         wait("the private '+' stays, private") { app.staticTexts["start.privateTitle"].exists && self.isPrivate(app) }
 
         app.buttons["newTab"].firstMatch.press(forDuration: 1.0)
-        XCTAssertTrue(app.buttons["newTabMenu.regular"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["newTabMenu.regular"].waitFor(timeout: 3))
         app.buttons["newTabMenu.regular"].tap()
         closeSearch(app)
         wait("still regular") { !self.isPrivate(app) }
@@ -412,13 +410,13 @@ final class PrivateWideTests: XCTestCase {
             tabsMenu(app, pick: "New Tab")
             go(app, to: "/b", heading: "Page B")
             settle(1)
-            shot("\(tag)ow-\(name)-1-regular")
+            attachEveryScreen("\(tag)ow-\(name)-1-regular")
             tabsMenu(app, pick: "New Private Tab")
             settle(1)
-            shot("\(tag)ow-\(name)-2-sheet")
+            attachEveryScreen("\(tag)ow-\(name)-2-sheet")
             closeSearch(app)
             settle(0.8)
-            shot("\(tag)ow-\(name)-3-closed")
+            attachEveryScreen("\(tag)ow-\(name)-3-closed")
             app.terminate()
         }
         let app = try launch()
@@ -428,13 +426,13 @@ final class PrivateWideTests: XCTestCase {
         go(app, to: "/b", heading: "Page B")
         pageMenu(app, pick: "menu.otherPane")
         settle(2)
-        shot("\(tag)ow-split-1-regular")
+        attachEveryScreen("\(tag)ow-split-1-regular")
         tabsMenu(app, pick: "New Private Tab")
         settle(1)
-        shot("\(tag)ow-split-2-sheet")
+        attachEveryScreen("\(tag)ow-split-2-sheet")
         closeSearch(app)
         settle(0.8)
-        shot("\(tag)ow-split-3-closed")
+        attachEveryScreen("\(tag)ow-split-3-closed")
     }
 
     /// Screenshots of wide private states for design review, with `PLAIN_CAPTURE=1` only:
@@ -446,9 +444,7 @@ final class PrivateWideTests: XCTestCase {
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let tag = environment["PLAIN_CAPTURE_TAG"] ?? "wide"
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         let url = { (path: String) in "http://" + self.server.address(path) }
         let five = ["/long", "/light-site", "/article", "/a", "/dark-site"].map(url).joined(separator: ",")
@@ -475,7 +471,7 @@ final class PrivateWideTests: XCTestCase {
             let listed = count > 1 ? count : 0
             wait("all \(count) private pages open", timeout: 40) { list.count == listed && self.isPrivate(app) }
             settle(2)
-            shot("\(tag)-\(name)-private")
+            attachEveryScreen("\(tag)-\(name)-private")
             // Its regular twin, through the switcher (the one mode control): the same tabs open.
             // The tabs button opens it, except beside a sidebar (it shows and hides the sidebar
             // there): then the tabs menu's Show All Tabs.
@@ -484,13 +480,13 @@ final class PrivateWideTests: XCTestCase {
             } else {
                 tabsMenu(app, pick: "Show All Tabs")
             }
-            if app.buttons["galleryRegular"].waitForExistence(timeout: 3) {
+            if app.buttons["galleryRegular"].waitFor(timeout: 3) {
                 app.buttons["galleryRegular"].tap()
                 app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
             }
             wait("out of private", timeout: 5) { !self.isPrivate(app) }
             settle(1.5)
-            shot("\(tag)-\(name)-regular")
+            attachEveryScreen("\(tag)-\(name)-regular")
             app.terminate()
         }
 
@@ -499,20 +495,20 @@ final class PrivateWideTests: XCTestCase {
         var app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "above", "-PlainOpen", two])
         tabsMenu(app, pick: "New Private Tab")
         settle(1.5)
-        shot("\(tag)-focus-private")
+        attachEveryScreen("\(tag)-focus-private")
         closeSearch(app)
         settle(1)
-        shot("\(tag)-start-private")
+        attachEveryScreen("\(tag)-start-private")
         app.buttons["start.regularTab"].tap()
         closeSearch(app)
         tabsMenu(app, pick: "Show All Tabs")
-        if app.buttons["galleryRegular"].waitForExistence(timeout: 3) {
+        if app.buttons["galleryRegular"].waitFor(timeout: 3) {
             app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
         }
         settle(1)
         app.buttons["newTab"].firstMatch.press(forDuration: 1.0)
-        if app.buttons["newTabMenu.private"].waitForExistence(timeout: 3) { app.buttons["newTabMenu.private"].tap() }
-        for index in 0..<4 { shot("\(tag)-entry-\(index)") }
+        if app.buttons["newTabMenu.private"].waitFor(timeout: 3) { app.buttons["newTabMenu.private"].tap() }
+        for index in 0..<4 { attachEveryScreen("\(tag)-entry-\(index)") }
         app.terminate()
 
         // A private split: two private pages side by side (five pages: they open one at a time,
@@ -524,7 +520,7 @@ final class PrivateWideTests: XCTestCase {
         let strip = stripTabs(app)
         wait("three private pages", timeout: 40) { strip.count == 3 && self.isPrivate(app) }
         settle(4)
-        shot("\(tag)-split-private")
+        attachEveryScreen("\(tag)-split-private")
         app.terminate()
     }
 
@@ -532,16 +528,4 @@ final class PrivateWideTests: XCTestCase {
         Thread.sleep(forTimeInterval: seconds)
     }
 
-    private func shot(_ name: String) {
-        // Every screen, named with its size: the one that is off (the Duo's other screen, or a
-        // resizable display the app is not on) is black, and the sheets keep the one that shows.
-        for screen in XCUIScreen.screens {
-            let image = screen.screenshot()
-            let size = image.image.size
-            let attachment = XCTAttachment(screenshot: image)
-            attachment.name = XCUIScreen.screens.count > 1 ? "\(name)@\(Int(size.width))x\(Int(size.height))" : name
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
-    }
 }

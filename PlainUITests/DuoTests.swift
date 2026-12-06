@@ -16,21 +16,19 @@ final class DuoTests: XCTestCase {
     private func launch(_ arguments: [String] = ["-PlainInMemoryStore"]) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         let app = XCUIApplication.isolated()
         app.launchArguments += arguments
         app.launch()
         if arguments.contains("-PlainTabLayout") {
-            XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 5))
             // The layout is set a moment after launch, and closes the field then.
             let field = app.textFields["searchField"]
             let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !field.exists }, object: nil)
-            _ = XCTWaiter().wait(for: [closed], timeout: 6)
+            _ = fastWait(for: [closed], timeout: 6)
         } else {
-            XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         }
         return app
     }
@@ -41,32 +39,22 @@ final class DuoTests: XCTestCase {
         try XCTSkipUnless(width >= 900, "needs the Duo's inner screen in landscape (window is \(Int(width)) pt wide)")
     }
 
-    private func go(_ app: XCUIApplication, to path: String, heading: String) {
-        let field = app.textFields["searchField"]
-        if !(field.exists && field.hasKeyboardFocus) {
-            app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
-        }
-        field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show")
-    }
-
     /// The page menu from a long press on the pill (it acts on the focused pane), then `item`.
     private func pageMenu(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
         let pill = app.buttons["addressPill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 2), file: file, line: line)
+        XCTAssertTrue(pill.waitFor(timeout: 2), file: file, line: line)
         pill.press(forDuration: 1.0)
         let action = app.buttons[item]
-        XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in the page menu", file: file, line: line)
+        XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the page menu", file: file, line: line)
         action.tap()
     }
 
     private func tabsMenu(_ app: XCUIApplication, pick item: String) {
         let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitForExistence(timeout: 2))
+        XCTAssertTrue(tabs.waitFor(timeout: 2))
         tabs.press(forDuration: 1.0)
         let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
-        XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in the tabs menu")
+        XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the tabs menu")
         action.tap()
     }
 
@@ -74,7 +62,7 @@ final class DuoTests: XCTestCase {
         let pill = app.buttons["addressPill"]
         let shows = NSPredicate { _, _ in (pill.value as? String)?.hasSuffix(path) == true }
         let expectation = XCTNSPredicateExpectation(predicate: shows, object: nil)
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 5), .completed,
+        XCTAssertEqual(fastWait(for: [expectation], timeout: 5), .completed,
                        "the pill shows \(String(describing: pill.value)), not \(path)", file: file, line: line)
     }
 
@@ -84,16 +72,16 @@ final class DuoTests: XCTestCase {
         let b = app.webViews.staticTexts["Page B"]
         let split = NSPredicate { _, _ in a.exists && b.exists && a.frame.maxX <= b.frame.minX }
         let expectation = XCTNSPredicateExpectation(predicate: split, object: nil)
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: 10), .completed,
+        XCTAssertEqual(fastWait(for: [expectation], timeout: 10), .completed,
                        "pages A and B are not side by side", file: file, line: line)
     }
 
     func testSplitOpensFromThePageMenuFocusesByTouchAndCloses() throws {
         let app = try launch()
         try requireInnerLandscape(app)
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         tabsMenu(app, pick: "New Tab")
-        go(app, to: "/b", heading: "Page B")
+        app.go(to: server.address("/b"), heading: "Page B")
 
         // B moves to the other pane, A (its neighbour) fills the first; the new pane is focused.
         pageMenu(app, pick: "menu.otherPane")
@@ -124,18 +112,18 @@ final class DuoTests: XCTestCase {
         XCTAssertTrue(headingA.waitForNonExistence(timeout: 5), "the closed pane's page left the screen")
         waitForPill(app, showing: "/b")
         let filled = NSPredicate { _, _ in headingB.frame.minX < 100 }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: filled, object: nil)], timeout: 3), .completed,
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: filled, object: nil)], timeout: 3), .completed,
                        "the remaining page fills the window")
         // The tab is still open: the tabs menu goes back to it.
         tabsMenu(app, pick: "Previous Tab")
-        XCTAssertTrue(headingA.waitForExistence(timeout: 5))
+        XCTAssertTrue(headingA.waitFor(timeout: 5))
     }
 
     /// What the app's pane probe says (`-PlainPaneProbe`): one entry per shown pane, the focused
     /// one's name ending in "*", each a list of `key=value`.
     private func paneProbe(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> [String: [String: String]] {
         let probe = app.descendants(matching: .any)["duo.paneProbe"]
-        XCTAssertTrue(probe.waitForExistence(timeout: 3), "the pane probe is not on screen", file: file, line: line)
+        XCTAssertTrue(probe.waitFor(timeout: 3), "the pane probe is not on screen", file: file, line: line)
         var panes: [String: [String: String]] = [:]
         for entry in ((probe.value as? String) ?? "").split(separator: ";") {
             let parts = entry.split(separator: ":", maxSplits: 1).map(String.init)
@@ -157,9 +145,9 @@ final class DuoTests: XCTestCase {
     func testSplitPanesShareInsetsAndHideEdgeEffects() throws {
         let app = try launch(["-PlainInMemoryStore", "-PlainPaneProbe"])
         try requireInnerLandscape(app)
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         tabsMenu(app, pick: "New Tab")
-        go(app, to: "/b", heading: "Page B")
+        app.go(to: server.address("/b"), heading: "Page B")
         pageMenu(app, pick: "menu.otherPane")
         waitForSplit(app)
         waitForPill(app, showing: "/b")
@@ -200,7 +188,7 @@ final class DuoTests: XCTestCase {
         let app = try launch(["-PlainInMemoryStore", "-PlainPaneProbe"])
         let window = app.windows.firstMatch.frame
         try XCTSkipUnless(window.width > window.height && window.height < 500, "needs a phone on its side (\(window.size))")
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         // The single bottom row has Back beside the pill; the system's vertical bar (the Duo's
         // outer screen) holds it at the side, and the page stops at that bar's column.
         let back = app.buttons["back"].firstMatch
@@ -225,10 +213,10 @@ final class DuoTests: XCTestCase {
     func testOpenInOtherPaneFromTheLinkMenu() throws {
         let app = try launch()
         try requireInnerLandscape(app)
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         app.webViews.links["Go to B"].press(forDuration: 1.2)
         let open = app.buttons["Open in Other Pane"]
-        XCTAssertTrue(open.waitForExistence(timeout: 3), "the link menu offers the other pane")
+        XCTAssertTrue(open.waitFor(timeout: 3), "the link menu offers the other pane")
         open.tap()
         waitForSplit(app)
         waitForPill(app, showing: "/b")
@@ -240,14 +228,14 @@ final class DuoTests: XCTestCase {
         let more = app.buttons["more"]
         (more.exists ? more : app.buttons["sideTabs.more"]).tap()
         let settings = app.buttons["menu.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 3), file: file, line: line)
+        XCTAssertTrue(settings.waitFor(timeout: 3), file: file, line: line)
         settings.tap()
         let layout = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tab Layout'")).firstMatch
-        XCTAssertTrue(layout.waitForExistence(timeout: 3), "Tab Layout is in Settings", file: file, line: line)
+        XCTAssertTrue(layout.waitFor(timeout: 3), "Tab Layout is in Settings", file: file, line: line)
         XCTAssertTrue(layout.isEnabled, "Tab Layout applies on the inner screen", file: file, line: line)
         layout.tap()
         let option = app.buttons[choice]
-        XCTAssertTrue(option.waitForExistence(timeout: 2), "\"\(choice)\" is not a Tab Layout choice", file: file, line: line)
+        XCTAssertTrue(option.waitFor(timeout: 2), "\"\(choice)\" is not a Tab Layout choice", file: file, line: line)
         option.tap()
         app.buttons["Done"].tap()
     }
@@ -255,24 +243,24 @@ final class DuoTests: XCTestCase {
     func testTabLayoutAboveByDefaultThenLeftThenRightAndItSurvivesRelaunch() throws {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         try requireInnerLandscape(app)
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         let strip = app.otherElements["tabStrip"]
         let window = app.windows.firstMatch.frame
         // Above is the default, as Safari on the inner screen: the top bar holds the buttons, and
         // the tab row is part of the bar, one tab too (D7 A, `FixedChoices.tabRowShowsWithOneTab`).
         XCTAssertLessThan(app.buttons["back"].frame.midY, window.midY, "the buttons are in the top bar")
         XCTAssertLessThan(app.buttons["addressPill"].frame.midY, window.midY, "the address is in the top bar")
-        XCTAssertTrue(strip.waitForExistence(timeout: 3), "one tab: the tab row shows")
+        XCTAssertTrue(strip.waitFor(timeout: 3), "one tab: the tab row shows")
         let rowTop = strip.frame.minY
         tabsMenu(app, pick: "New Tab")
-        go(app, to: "/b", heading: "Page B")
-        XCTAssertTrue(strip.waitForExistence(timeout: 3), "two tabs: the row stays")
+        app.go(to: server.address("/b"), heading: "Page B")
+        XCTAssertTrue(strip.waitFor(timeout: 3), "two tabs: the row stays")
         XCTAssertEqual(strip.frame.minY, rowTop, accuracy: 1, "nothing moves when the second tab opens")
         XCTAssertLessThan(strip.frame.maxY, app.webViews.staticTexts["Page B"].frame.minY, "the page starts under the strip")
 
         chooseTabLayout(app, "Left")
         let sidebar = app.otherElements["sideTabs"]
-        XCTAssertTrue(sidebar.waitForExistence(timeout: 3), "Left: the sidebar shows")
+        XCTAssertTrue(sidebar.waitFor(timeout: 3), "Left: the sidebar shows")
         XCTAssertLessThan(sidebar.frame.minX, window.midX)
         XCTAssertFalse(strip.exists)
         // One New Tab button: beside the sidebar the bar is skinny (2026-12-01), so it is the
@@ -283,13 +271,13 @@ final class DuoTests: XCTestCase {
         // The Tabs button hides the sidebar and brings it back.
         app.buttons["tabs"].tap()
         let hidden = NSPredicate { _, _ in !sidebar.exists }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: hidden, object: nil)], timeout: 3), .completed)
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: hidden, object: nil)], timeout: 3), .completed)
         app.buttons["tabs"].tap()
-        XCTAssertTrue(sidebar.waitForExistence(timeout: 3))
+        XCTAssertTrue(sidebar.waitFor(timeout: 3))
 
         chooseTabLayout(app, "Right")
         let onRight = NSPredicate { _, _ in sidebar.exists && sidebar.frame.minX > window.midX }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: onRight, object: nil)], timeout: 3), .completed,
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: onRight, object: nil)], timeout: 3), .completed,
                        "the sidebar moved to the right")
 
         // Settings are written at once.
@@ -298,13 +286,13 @@ final class DuoTests: XCTestCase {
         app = try launch(["-PlainTestStore"])
         let back = app.otherElements["sideTabs"]
         let comesBack = NSPredicate { _, _ in back.exists && back.frame.minX > window.midX }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: comesBack, object: nil)], timeout: 5), .completed,
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: comesBack, object: nil)], timeout: 5), .completed,
                        "Right comes back after a relaunch")
     }
 
     private func wait(_ what: String, timeout: TimeInterval = 4, file: StaticString = #filePath, line: UInt = #line, until condition: @escaping () -> Bool) {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, what, file: file, line: line)
+        XCTAssertEqual(fastWait(for: [expectation], timeout: timeout), .completed, what, file: file, line: line)
     }
 
     /// The sidebar is a rail of site icons that widens to titles (Show Titles at its foot), and
@@ -312,13 +300,13 @@ final class DuoTests: XCTestCase {
     func testSidebarWidensToTitlesAndStaysInPortrait() throws {
         let app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "left"])
         try requireInnerLandscape(app)
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         tabsMenu(app, pick: "New Tab")
-        go(app, to: "/b", heading: "Page B")
+        app.go(to: server.address("/b"), heading: "Page B")
         tabsMenu(app, pick: "New Tab")
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         let sidebar = app.otherElements["sideTabs"]
-        XCTAssertTrue(sidebar.waitForExistence(timeout: 5), "Left: the sidebar shows")
+        XCTAssertTrue(sidebar.waitFor(timeout: 5), "Left: the sidebar shows")
         let rows = sidebar.descendants(matching: .any).matching(identifier: "sideTab")
         wait("three tabs in the rail") { rows.count == 3 }
         XCTAssertLessThan(sidebar.frame.width, 60, "it rests as a rail")
@@ -342,7 +330,7 @@ final class DuoTests: XCTestCase {
         addTeardownBlock { XCUIDevice.shared.orientation = .landscapeLeft }
         let window = app.windows.firstMatch
         let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in window.frame.width < 700 }, object: nil)
-        try XCTSkipUnless(XCTWaiter().wait(for: [rotated], timeout: 4) == .completed, "the simulator did not rotate the inner screen")
+        try XCTSkipUnless(fastWait(for: [rotated], timeout: 4) == .completed, "the simulator did not rotate the inner screen")
         XCTAssertTrue(sidebar.exists, "portrait keeps the sidebar")
         XCTAssertLessThan(sidebar.frame.width, 60)
         XCTAssertFalse(app.otherElements["tabStrip"].exists, "Left is not the strip in portrait")
@@ -363,15 +351,15 @@ final class DuoTests: XCTestCase {
     func testSidebarShowsFromTheFirstTab() throws {
         let app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "left"])
         try requireInnerLandscape(app)
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         let sidebar = app.otherElements["sideTabs"]
         let window = app.windows.firstMatch
-        XCTAssertTrue(sidebar.waitForExistence(timeout: 5), "one tab: the sidebar shows")
+        XCTAssertTrue(sidebar.waitFor(timeout: 5), "one tab: the sidebar shows")
         XCTAssertFalse(app.otherElements["tabStrip"].exists, "one tab: no strip")
         wait("the page sits beside the rail") { abs(app.webViews.firstMatch.frame.minX - sidebar.frame.maxX) < 2 }
         let pageMinX = app.webViews.firstMatch.frame.minX
         app.buttons["sideTabs.newTab"].tap()
-        go(app, to: "/b", heading: "Page B")
+        app.go(to: server.address("/b"), heading: "Page B")
         let rows = sidebar.descendants(matching: .any).matching(identifier: "sideTab")
         wait("two rows") { rows.count == 2 }
         XCTAssertEqual(app.webViews.firstMatch.frame.minX, pageMinX, accuracy: 2, "the second tab moves nothing")
@@ -383,20 +371,20 @@ final class DuoTests: XCTestCase {
     func testSidebarAndStripListTheTabsAndSwitchThem() throws {
         let app = try launch()
         try requireInnerLandscape(app)
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         tabsMenu(app, pick: "New Tab")
-        go(app, to: "/b", heading: "Page B")
+        app.go(to: server.address("/b"), heading: "Page B")
 
         let stripTabs = app.otherElements["tabStrip"].descendants(matching: .any).matching(identifier: "stripTab")
         let twoInStrip = NSPredicate { _, _ in stripTabs.count == 2 }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: twoInStrip, object: nil)], timeout: 5), .completed)
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: twoInStrip, object: nil)], timeout: 5), .completed)
         stripTabs.matching(NSPredicate(format: "label == 'Plain Test A'")).firstMatch.tap()
         waitForPill(app, showing: "/a")
 
         chooseTabLayout(app, "Left")
         let rows = app.otherElements["sideTabs"].descendants(matching: .any).matching(identifier: "sideTab")
         let two = NSPredicate { _, _ in rows.count == 2 }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: two, object: nil)], timeout: 5), .completed)
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: two, object: nil)], timeout: 5), .completed)
         rows.matching(NSPredicate(format: "label == 'Plain Test B'")).firstMatch.tap()
         waitForPill(app, showing: "/b")
 
@@ -405,22 +393,6 @@ final class DuoTests: XCTestCase {
         chooseTabLayout(app, "Above")
         XCTAssertFalse(app.buttons["tabStrip.newTab"].exists, "one New Tab button on screen")
         app.buttons["newTab"].firstMatch.tap()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
-    }
-}
-
-extension XCTestCase {
-    /// Attaches every screen that is on, named `name` (with the screen's size where there are two:
-    /// on the Duo `XCUIApplication.screenshot()` is the outer screen, dark while the phone is open).
-    @MainActor
-    func attachEveryScreen(_ name: String) {
-        for screen in XCUIScreen.screens {
-            let image = screen.screenshot()
-            let size = image.image.size
-            let attachment = XCTAttachment(screenshot: image)
-            attachment.name = XCUIScreen.screens.count > 1 ? "\(name)-\(Int(size.width))x\(Int(size.height))" : name
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 3))
     }
 }

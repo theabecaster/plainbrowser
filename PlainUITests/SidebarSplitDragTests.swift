@@ -20,9 +20,7 @@ final class SidebarSplitDragTests: XCTestCase {
     ) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         if UIDevice.current.userInterfaceIdiom == .pad {
             XCUIDevice.shared.orientation = .landscapeLeft
@@ -34,7 +32,7 @@ final class SidebarSplitDragTests: XCTestCase {
         if !privatePages.isEmpty { arguments += ["-PlainOpenPrivate", privatePages.map(url).joined(separator: ",")] }
         app.launchArguments += arguments + extra
         app.launch()
-        XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 8))
         let width = app.windows.firstMatch.frame.width
         try XCTSkipUnless(width >= 900, "needs a window a split fits in (window is \(Int(width)) pt wide)")
         return app
@@ -44,20 +42,9 @@ final class SidebarSplitDragTests: XCTestCase {
         _ what: String, timeout: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line, until condition: @escaping () -> Bool
     ) {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-        if XCTWaiter().wait(for: [expectation], timeout: timeout) != .completed {
-            shot("failed")
+        if fastWait(for: [expectation], timeout: timeout) != .completed {
+            attachEveryScreen("failed")
             XCTFail(what, file: file, line: line)
-        }
-    }
-
-    private func shot(_ name: String) {
-        for screen in XCUIScreen.screens {
-            let image = screen.screenshot()
-            let size = image.image.size
-            let attachment = XCTAttachment(screenshot: image)
-            attachment.name = XCUIScreen.screens.count > 1 ? "\(name)@\(Int(size.width))x\(Int(size.height))" : name
-            attachment.lifetime = .keepAlways
-            add(attachment)
         }
     }
 
@@ -124,7 +111,7 @@ final class SidebarSplitDragTests: XCTestCase {
         let pageA = heading(app, "A"), pageC = heading(app, "C")
         wait("pages A and C side by side", timeout: 10) { pageA.exists && pageC.exists && pageA.frame.maxX <= pageC.frame.minX }
         wait("C, the dragged tab, has the focus") { (app.buttons["addressPill"].value as? String)?.hasSuffix("/c") == true }
-        shot("combined")
+        attachEveryScreen("combined")
     }
 
     func testDroppingBetweenRowsStillReorders() throws {
@@ -164,7 +151,7 @@ final class SidebarSplitDragTests: XCTestCase {
         let split = splits(app).firstMatch
         wait("one private split") { split.exists && self.rows(app).count == 1 }
         XCTAssertEqual(split.label, "Private, Split, Plain Test A and Plain Test C")
-        shot("combined-private")
+        attachEveryScreen("combined-private")
     }
 
     // MARK: Separate
@@ -192,7 +179,7 @@ final class SidebarSplitDragTests: XCTestCase {
         wait("three rows, no split") { self.rows(app).count == 3 && !split.exists }
         // The page on screen stays.
         XCTAssertTrue(heading(app, "B").exists && !heading(app, "A").exists)
-        shot("separated")
+        attachEveryScreen("separated")
     }
 
     /// ⌘Z undoes Split Tabs and ⇧⌘Z does it again; the same for Separate Tabs. Each step's
@@ -226,7 +213,7 @@ final class SidebarSplitDragTests: XCTestCase {
         // (B shows alone since `parkSplit`.)
         tile(row(app, "Plain Test C")).press(forDuration: 0.8)
         let other = app.descendants(matching: .any).matching(identifier: "sideTabs.otherPane").firstMatch
-        XCTAssertTrue(other.waitForExistence(timeout: 4), "the row's menu offers Open in Other Pane")
+        XCTAssertTrue(other.waitFor(timeout: 4), "the row's menu offers Open in Other Pane")
         other.tap()
         wait("Open in Other Pane: one split", until: isSplit)
         Thread.sleep(forTimeInterval: 0.6)
@@ -244,17 +231,17 @@ final class SidebarSplitDragTests: XCTestCase {
         let app = try launch(extra: SidePaneDividerTests.rightToLeft)
         wait("three rows", timeout: 30) { self.rows(app).count == 3 }
         Thread.sleep(forTimeInterval: 1.5)
-        shot("rtl-expanded")
+        attachEveryScreen("rtl-expanded")
         app.buttons["sideTabs.titles"].tap()
         wait("the rail") { self.sidebar(app).frame.width < 80 }
         Thread.sleep(forTimeInterval: 1)
-        shot("rtl-rail")
+        attachEveryScreen("rtl-rail")
         app.terminate()
 
         let large = try launch(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         wait("three rows", timeout: 30) { self.rows(large).count == 3 }
         Thread.sleep(forTimeInterval: 1.5)
-        shot("ax5-expanded")
+        attachEveryScreen("ax5-expanded")
     }
 
     func testASmallPinchLeavesTheSplit() throws {

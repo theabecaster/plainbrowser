@@ -15,13 +15,11 @@ final class ContentModeFoldTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_FOLD_DRIVER"] == "1",
                           "needs the fold driver (Device Hub)")
         continueAfterFailure = false
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore"]
         app.launch()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         // Every test starts on the outer screen; one that failed while open leaves the Duo open.
         if app.windows.firstMatch.frame.width >= 500 { fold(app, "Closed") }
         try XCTSkipUnless(app.windows.firstMatch.frame.width < 500, "starts on the outer screen")
@@ -32,10 +30,10 @@ final class ContentModeFoldTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
+            XCTAssertTrue(field.waitFor(timeout: 2))
         }
         field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show")
+        XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 10), "page \"\(heading)\" did not show")
     }
 
     /// Asks the driver to fold or unfold, then waits for the window to change size.
@@ -43,18 +41,18 @@ final class ContentModeFoldTests: XCTestCase {
         print("PLAIN-FOLD-REQUEST \(state)")
         let window = app.windows.firstMatch
         let done = NSPredicate { _, _ in state == "Open" ? window.frame.width >= 900 : window.frame.width < 500 }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: done, object: nil)], timeout: 60),
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: done, object: nil)], timeout: 60),
                        .completed, "the simulator did not reach \(state)")
     }
 
     private func waitFor(_ element: XCUIElement, _ what: String, timeout: TimeInterval = 10) {
-        XCTAssertTrue(element.waitForExistence(timeout: timeout), what)
+        XCTAssertTrue(element.waitFor(timeout: timeout), what)
     }
 
     /// Paragraph 40 is still near the top of the page on screen.
     private func assertParagraphNearTop(_ app: XCUIApplication, _ when: String) {
         let paragraph = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Fold paragraph 40.'")).firstMatch
-        XCTAssertTrue(paragraph.waitForExistence(timeout: 5))
+        XCTAssertTrue(paragraph.waitFor(timeout: 5))
         let window = app.windows.firstMatch.frame
         let y = paragraph.frame.minY
         XCTAssertTrue(y > -20 && y < window.height * 0.45,
@@ -95,7 +93,7 @@ final class ContentModeFoldTests: XCTestCase {
         let app = try launch()
         go(app, to: "/fold", heading: "Mobile UA")
         let field = app.webViews.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         // The page scrolled away from the field; bring it back.
         app.webViews.firstMatch.swipeDown(velocity: .fast)
         app.webViews.firstMatch.swipeDown(velocity: .fast)

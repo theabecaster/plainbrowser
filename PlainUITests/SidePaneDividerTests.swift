@@ -11,9 +11,7 @@ final class SidePaneDividerTests: XCTestCase {
     private func launch(_ arguments: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         let app = XCUIApplication.isolated()
         app.launchArguments += [XCUIApplication.hapticLogArgument] + arguments
@@ -24,37 +22,27 @@ final class SidePaneDividerTests: XCTestCase {
         return app
     }
 
-    private func go(_ app: XCUIApplication, to path: String, heading: String) {
-        let field = app.textFields["searchField"]
-        if !(field.exists && field.hasKeyboardFocus) {
-            app.buttons["addressPill"].firstMatch.tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
-        }
-        field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show")
-    }
-
     private func more(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
         app.buttons["more"].firstMatch.tap()
         let action = app.buttons[item]
-        XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in More", file: file, line: line)
+        XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in More", file: file, line: line)
         action.tap()
     }
 
     private func wait(_ condition: @escaping () -> Bool, timeout: TimeInterval = 5, _ message: @autoclosure () -> String,
                       file: StaticString = #filePath, line: UInt = #line) {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, message(), file: file, line: line)
+        XCTAssertEqual(fastWait(for: [expectation], timeout: timeout), .completed, message(), file: file, line: line)
     }
 
     /// The page on a long article with the pane open beside it, at rest.
     private func openPane(_ app: XCUIApplication) -> (pane: XCUIElement, divider: XCUIElement) {
-        go(app, to: "/long", heading: "Long Read")
+        app.go(to: server.address("/long"), heading: "Long Read")
         more(app, pick: "menu.sidePane")
         let pane = app.otherElements["sidePane"]
-        XCTAssertTrue(pane.waitForExistence(timeout: 3))
+        XCTAssertTrue(pane.waitFor(timeout: 3))
         let divider = app.descendants(matching: .any)["sidePane.divider"]
-        XCTAssertTrue(divider.waitForExistence(timeout: 3), "the divider's handle shows on the seam")
+        XCTAssertTrue(divider.waitFor(timeout: 3), "the divider's handle shows on the seam")
         Thread.sleep(forTimeInterval: 0.6)
         return (pane, divider)
     }
@@ -208,10 +196,10 @@ final class SidePaneDividerTests: XCTestCase {
         wait({ !pane.exists || !pane.isHittable || pane.frame.width < 1 }, "the pane closed")
         app.buttons["more"].firstMatch.tap()
         let item = app.buttons["menu.sidePane"]
-        XCTAssertTrue(item.waitForExistence(timeout: 3))
+        XCTAssertTrue(item.waitFor(timeout: 3))
         XCTAssertEqual(item.label, "Show Side Pane", "More offers it again")
         item.tap()
-        XCTAssertTrue(pane.waitForExistence(timeout: 3))
+        XCTAssertTrue(pane.waitFor(timeout: 3))
         let window = span(app)
         wait({ self.isWidth(pane, 0.3, of: window) }, "it opens beside the page again (\(pane.frame))")
     }
@@ -243,13 +231,13 @@ final class SidePaneDividerTests: XCTestCase {
         try XCTSkipUnless(window.width * 0.5 >= 375, "no Half on this width")
         divider.press(forDuration: 1.0)
         let half = app.buttons["menu.sidePaneWidth.half"]
-        XCTAssertTrue(half.waitForExistence(timeout: 3), "the handle's menu lists the widths")
+        XCTAssertTrue(half.waitFor(timeout: 3), "the handle's menu lists the widths")
         XCTAssertTrue(app.buttons["menu.sidePaneWidth.full"].exists)
         half.tap()
         wait({ self.isWidth(pane, 0.5, of: window) }, "the menu's Half")
         let picker = app.segmentedControls["sidePane.picker"]
         picker.buttons.element(boundBy: 1).tap()
-        XCTAssertTrue(app.descendants(matching: .any)["sidePane.findField"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.descendants(matching: .any)["sidePane.findField"].waitFor(timeout: 2))
         XCTAssertTrue(isWidth(pane, 0.5, of: window), "Find keeps the width")
         picker.buttons.element(boundBy: 2).tap()
         Thread.sleep(forTimeInterval: 0.5)
@@ -264,7 +252,7 @@ final class SidePaneDividerTests: XCTestCase {
         let (pane, divider) = openPane(app)
         app.segmentedControls["sidePane.picker"].buttons.element(boundBy: 1).tap()
         let field = app.descendants(matching: .any)["sidePane.findField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 2))
+        XCTAssertTrue(field.waitFor(timeout: 2))
         field.tap()
         field.typeText("paragraph")
         wait({ field.hasKeyboardFocus }, "Find has the keyboard")
@@ -273,7 +261,7 @@ final class SidePaneDividerTests: XCTestCase {
         drag(divider, by: -(window.width * 0.5 - pane.frame.width))
         wait({ self.isWidth(pane, 0.5, of: window) }, "rests at Half with the keyboard up")
         XCTAssertTrue(field.hasKeyboardFocus, "the field keeps the keyboard")
-        XCTAssertTrue(app.cells["sidePane.match.0"].waitForExistence(timeout: 3), "the matches are still listed")
+        XCTAssertTrue(app.cells["sidePane.match.0"].waitFor(timeout: 3), "the matches are still listed")
     }
 
     /// VoiceOver finds the handle as an adjustable element that names the width (its increment and
@@ -296,7 +284,7 @@ final class SidePaneDividerTests: XCTestCase {
         app.terminate()
         app = try launch(["-PlainTestStore"])
         let back = app.otherElements["sidePane"]
-        XCTAssertTrue(back.waitForExistence(timeout: 8), "the pane comes back open with the window")
+        XCTAssertTrue(back.waitFor(timeout: 8), "the pane comes back open with the window")
         wait({ self.isWidth(back, 0.5, of: window) }, "at Half (\(back.frame))")
     }
 
@@ -309,7 +297,7 @@ final class SidePaneDividerTests: XCTestCase {
         wait({ self.isWidth(pane, 0.5, of: window) }, "rests at Half")
         XCUIDevice.shared.orientation = .portrait
         let rotated = NSPredicate { _, _ in app.windows.firstMatch.frame.width < app.windows.firstMatch.frame.height }
-        guard XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: rotated, object: nil)], timeout: 5) == .completed else {
+        guard fastWait(for: [XCTNSPredicateExpectation(predicate: rotated, object: nil)], timeout: 5) == .completed else {
             XCUIDevice.shared.orientation = .landscapeLeft
             throw XCTSkip("the window did not rotate here")
         }

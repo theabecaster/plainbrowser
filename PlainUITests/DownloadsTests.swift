@@ -13,9 +13,7 @@ final class DownloadsTests: XCTestCase {
     private func launch(_ arguments: [String] = ["-PlainInMemoryStore"]) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         let app = XCUIApplication.isolated()
         app.launchArguments += arguments + ["-PlainUITestNoMenuDrag"]
@@ -24,23 +22,13 @@ final class DownloadsTests: XCTestCase {
         return app
     }
 
-    private func go(_ app: XCUIApplication, to path: String, heading: String, file: StaticString = #filePath, line: UInt = #line) {
-        let field = app.textFields["searchField"]
-        if !(field.exists && field.hasKeyboardFocus) {
-            app.buttons["addressPill"].firstMatch.tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2), file: file, line: line)
-        }
-        field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show", file: file, line: line)
-    }
-
     private func downloadsPage(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        go(app, to: "/downloads", heading: "Downloads", file: file, line: line)
+        app.go(to: server.address("/downloads"), heading: "Downloads", file: file, line: line)
     }
 
     private func tapLink(_ app: XCUIApplication, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
         let link = app.webViews.links[label]
-        XCTAssertTrue(link.waitForExistence(timeout: 5), "link \"\(label)\"", file: file, line: line)
+        XCTAssertTrue(link.waitFor(timeout: 5), "link \"\(label)\"", file: file, line: line)
         link.tap()
     }
 
@@ -53,22 +41,22 @@ final class DownloadsTests: XCTestCase {
         let predicate = NSPredicate { _, _ in
             toast.exists && (toast.label.contains(contains) || toast.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", contains)).count > 0)
         }
-        let found = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: timeout)
+        let found = fastWait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: timeout)
         // Kept for diagnosis: what was on screen when no toast came.
-        if found != .completed { shot("no-toast") }
+        if found != .completed { attachMainScreen("no-toast") }
         XCTAssertEqual(found, .completed, "a toast saying \"\(contains)\"", file: file, line: line)
         return toast
     }
 
     private func wait(_ what: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line, until condition: @escaping () -> Bool) {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, what, file: file, line: line)
+        XCTAssertEqual(fastWait(for: [expectation], timeout: timeout), .completed, what, file: file, line: line)
     }
 
     /// The page sheet (More).
     private func openPageSheet(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let more = app.buttons["more"].firstMatch
-        XCTAssertTrue(more.waitForExistence(timeout: 3), file: file, line: line)
+        XCTAssertTrue(more.waitFor(timeout: 3), file: file, line: line)
         more.tap()
     }
 
@@ -79,16 +67,16 @@ final class DownloadsTests: XCTestCase {
         let row = app.buttons["menu.downloads"]
         // The page sheet is built as it opens: a download WebKit has not handed over yet (a loaded
         // test Mac) is not in it. Open it once more before calling it missing.
-        if !row.waitForExistence(timeout: 3) {
+        if !row.waitFor(timeout: 3) {
             app.tapOutsideOverlay()
             Thread.sleep(forTimeInterval: 2)
             openPageSheet(app, file: file, line: line)
         }
-        if !row.waitForExistence(timeout: 3) { shot("no-downloads-row") }
+        if !row.waitFor(timeout: 3) { attachMainScreen("no-downloads-row") }
         XCTAssertTrue(row.exists, "Downloads is in the page sheet", file: file, line: line)
         row.tap()
         let sheet = app.otherElements["downloadsSheet"]
-        XCTAssertTrue(sheet.waitForExistence(timeout: 3), "the Downloads sheet", file: file, line: line)
+        XCTAssertTrue(sheet.waitFor(timeout: 3), "the Downloads sheet", file: file, line: line)
         return sheet
     }
 
@@ -108,13 +96,6 @@ final class DownloadsTests: XCTestCase {
         sheet.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
-    private func shot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
-
     // MARK: What becomes a download
 
     /// An attachment and files WebKit can't show (zip, dmg, pkg) are saved, each with its toast,
@@ -130,7 +111,7 @@ final class DownloadsTests: XCTestCase {
         }
         let sheet = openDownloads(app)
         for name in ["plain-attachment.txt", "archive.zip", "installer.dmg", "package.pkg"] {
-            XCTAssertTrue(finishedRow(sheet, name).waitForExistence(timeout: 3), "\(name)'s row")
+            XCTAssertTrue(finishedRow(sheet, name).waitFor(timeout: 3), "\(name)'s row")
         }
     }
 
@@ -141,11 +122,11 @@ final class DownloadsTests: XCTestCase {
         tapLink(app, "PDF to read")
         let pill = app.buttons["addressPill"].firstMatch
         wait("the PDF shows in the tab") { (pill.value as? String)?.contains("report.pdf") == true }
-        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "toast").firstMatch.waitForExistence(timeout: 2),
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "toast").firstMatch.waitFor(timeout: 2),
                        "showing a PDF is not a download")
         openPageSheet(app)
         let save = app.buttons["menu.savePDF"]
-        XCTAssertTrue(save.waitForExistence(timeout: 3), "Save PDF to Files on a PDF")
+        XCTAssertTrue(save.waitFor(timeout: 3), "Save PDF to Files on a PDF")
         save.tap()
         expectToast(app, "report.pdf downloaded")
 
@@ -166,7 +147,7 @@ final class DownloadsTests: XCTestCase {
         expectToast(app, "data-notes.txt downloaded")
         let sheet = openDownloads(app)
         for name in ["page.txt", "blob-notes.txt", "data-notes.txt"] {
-            XCTAssertTrue(finishedRow(sheet, name).waitForExistence(timeout: 3), "\(name)'s row")
+            XCTAssertTrue(finishedRow(sheet, name).waitFor(timeout: 3), "\(name)'s row")
         }
     }
 
@@ -176,7 +157,7 @@ final class DownloadsTests: XCTestCase {
         downloadsPage(app)
         app.webViews.links["Zip archive"].press(forDuration: 1.2)
         let item = app.buttons["linkMenu.downloadLinkedFile"]
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "Download File in the link menu")
+        XCTAssertTrue(item.waitFor(timeout: 5), "Download File in the link menu")
         item.tap()
         expectToast(app, "archive.zip downloaded")
     }
@@ -192,13 +173,13 @@ final class DownloadsTests: XCTestCase {
         // The row appears once WebKit hands the download over; the page sheet lists it from then.
         Thread.sleep(forTimeInterval: 1.5)
         let sheet = openDownloads(app)
-        XCTAssertTrue(sheet.buttons["downloads.cancel"].waitForExistence(timeout: 5), "Cancel while it runs")
+        XCTAssertTrue(sheet.buttons["downloads.cancel"].waitFor(timeout: 5), "Cancel while it runs")
         wait("bytes so far of the total") {
             sheet.staticTexts.matching(NSPredicate(format: "label CONTAINS ' of '")).count > 0
                 || sheet.progressIndicators.count > 0
         }
-        shot("downloads-progress")
-        XCTAssertTrue(finishedRow(sheet, "slow.zip").waitForExistence(timeout: 60), "the finished row")
+        attachMainScreen("downloads-progress")
+        XCTAssertTrue(finishedRow(sheet, "slow.zip").waitFor(timeout: 60), "the finished row")
         XCTAssertFalse(sheet.buttons["downloads.cancel"].exists)
     }
 
@@ -210,13 +191,13 @@ final class DownloadsTests: XCTestCase {
         tapLink(app, "Flaky file")
         expectToast(app, "flaky.zip didn't download", timeout: 20)
         let sheet = openDownloads(app)
-        XCTAssertTrue(text(sheet, "Failed").waitForExistence(timeout: 3), "the failed row")
+        XCTAssertTrue(text(sheet, "Failed").waitFor(timeout: 3), "the failed row")
         XCTAssertFalse(finishedRow(sheet, "flaky.zip").exists, "a failed row is not a file")
         let retry = sheet.buttons["downloads.retry"]
-        XCTAssertTrue(retry.waitForExistence(timeout: 3), "Retry on the failed row")
-        shot("downloads-failed")
+        XCTAssertTrue(retry.waitFor(timeout: 3), "Retry on the failed row")
+        attachMainScreen("downloads-failed")
         retry.tap()
-        XCTAssertTrue(finishedRow(sheet, "flaky.zip").waitForExistence(timeout: 20), "the retried download finished")
+        XCTAssertTrue(finishedRow(sheet, "flaky.zip").waitFor(timeout: 20), "the retried download finished")
         XCTAssertFalse(text(sheet, "Failed").exists, "the retry took the failed row's place")
     }
 
@@ -229,9 +210,9 @@ final class DownloadsTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         let sheet = openDownloads(app)
         let cancel = sheet.buttons["downloads.cancel"]
-        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertTrue(cancel.waitFor(timeout: 5))
         cancel.tap()
-        XCTAssertTrue(text(sheet, "Cancelled").waitForExistence(timeout: 5), "the row says Cancelled")
+        XCTAssertTrue(text(sheet, "Cancelled").waitFor(timeout: 5), "the row says Cancelled")
         XCTAssertTrue(sheet.buttons["downloads.retry"].exists, "Retry on a cancelled row")
         XCTAssertFalse(finishedRow(sheet, "slow.zip").exists)
     }
@@ -245,7 +226,7 @@ final class DownloadsTests: XCTestCase {
         tapLink(app, "Attachment")
         expectToast(app, "plain-attachment 2.txt downloaded")
         let sheet = openDownloads(app)
-        XCTAssertTrue(finishedRow(sheet, "plain-attachment 2.txt").waitForExistence(timeout: 3))
+        XCTAssertTrue(finishedRow(sheet, "plain-attachment 2.txt").waitFor(timeout: 3))
         XCTAssertTrue(finishedRow(sheet, "plain-attachment.txt").exists)
     }
 
@@ -261,7 +242,7 @@ final class DownloadsTests: XCTestCase {
         Thread.sleep(forTimeInterval: 8)
         app.activate()
         let sheet = openDownloads(app)
-        XCTAssertTrue(finishedRow(sheet, "big.zip").waitForExistence(timeout: 20), "finished after coming back")
+        XCTAssertTrue(finishedRow(sheet, "big.zip").waitFor(timeout: 20), "finished after coming back")
     }
 
     /// Finished downloads are listed after a relaunch; Clear List empties the list and the row
@@ -283,18 +264,18 @@ final class DownloadsTests: XCTestCase {
         let field = app.textFields["searchField"]
         if field.exists, field.hasKeyboardFocus {
             app.closeSearchSheet()
-            XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 3))
+            XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 3))
             Thread.sleep(forTimeInterval: 0.6)
         }
         let sheet = openDownloads(app)
-        XCTAssertTrue(finishedRow(sheet, "plain-attachment.txt").waitForExistence(timeout: 5), "kept across the relaunch")
+        XCTAssertTrue(finishedRow(sheet, "plain-attachment.txt").waitFor(timeout: 5), "kept across the relaunch")
         let clear = sheet.buttons["downloads.clear"]
         XCTAssertTrue(clear.exists, "Clear List")
         clear.tap()
         XCTAssertTrue(finishedRow(sheet, "plain-attachment.txt").waitForNonExistence(timeout: 3), "the list is empty")
         closeDownloads(app)
         openPageSheet(app)
-        XCTAssertFalse(app.buttons["menu.downloads"].waitForExistence(timeout: 2), "no Downloads row with an empty list")
+        XCTAssertFalse(app.buttons["menu.downloads"].waitFor(timeout: 2), "no Downloads row with an empty list")
         app.tapOutsideOverlay()
 
         if !app.webViews.staticTexts["Downloads"].exists { downloadsPage(app) }
@@ -310,13 +291,13 @@ final class DownloadsTests: XCTestCase {
         expectToast(app, "archive.zip downloaded")
         let sheet = openDownloads(app)
         let row = finishedRow(sheet, "archive.zip")
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.waitFor(timeout: 3))
         row.press(forDuration: 1.0)
         let delete = app.buttons["Delete File"]
-        XCTAssertTrue(delete.waitForExistence(timeout: 3), "Delete File in the row's menu")
+        XCTAssertTrue(delete.waitFor(timeout: 3), "Delete File in the row's menu")
         delete.tap()
         let confirm = app.buttons.matching(NSPredicate(format: "label == 'Delete File'")).firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "the confirmation")
+        XCTAssertTrue(confirm.waitFor(timeout: 3), "the confirmation")
         confirm.tap()
         XCTAssertTrue(row.waitForNonExistence(timeout: 3), "the row went with the file")
         closeDownloads(app)
@@ -331,45 +312,45 @@ final class DownloadsTests: XCTestCase {
     /// when the last private tab closes.
     func testPrivateDownloadsLeaveWithThePrivateSession() throws {
         let app = try launch()
-        go(app, to: "/a", heading: "Page A")
+        app.go(to: server.address("/a"), heading: "Page A")
         let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitForExistence(timeout: 2))
+        XCTAssertTrue(tabs.waitFor(timeout: 2))
         tabs.press(forDuration: 1.0)
         let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
-        XCTAssertTrue(newPrivate.waitForExistence(timeout: 3))
+        XCTAssertTrue(newPrivate.waitFor(timeout: 3))
         newPrivate.tap()
         downloadsPage(app)
         tapLink(app, "Attachment")
         expectToast(app, "plain-attachment.txt downloaded")
         let sheet = openDownloads(app)
-        XCTAssertTrue(finishedRow(sheet, "plain-attachment.txt").waitForExistence(timeout: 3), "listed in the private session")
+        XCTAssertTrue(finishedRow(sheet, "plain-attachment.txt").waitFor(timeout: 3), "listed in the private session")
         closeDownloads(app)
 
         // A second private tab, so the tabs menu offers Close All Private Tabs (as PrivateModeTests).
         tabs.press(forDuration: 1.0)
-        XCTAssertTrue(newPrivate.waitForExistence(timeout: 3))
+        XCTAssertTrue(newPrivate.waitFor(timeout: 3))
         newPrivate.tap()
-        go(app, to: "/b", heading: "Page B")
+        app.go(to: server.address("/b"), heading: "Page B")
         tabs.press(forDuration: 1.0)
         // "Close All 2 Private Tabs", which asks first (private-exit lane, owner D8).
         let closeAll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close All' AND label CONTAINS 'Private'")).firstMatch
-        XCTAssertTrue(closeAll.waitForExistence(timeout: 3))
+        XCTAssertTrue(closeAll.waitFor(timeout: 3))
         closeAll.tap()
         let confirm = app.buttons["confirm.closeAllTabs"].firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "Close All asks first")
+        XCTAssertTrue(confirm.waitFor(timeout: 3), "Close All asks first")
         confirm.tap()
         // The private session ended; a fresh private start screen shows (owner D3). Leave Private,
         // then the regular side's page sheet: no Downloads row, the list is empty.
         let field = app.textFields["searchField"]
-        if field.waitForExistence(timeout: 3), field.hasKeyboardFocus { app.closeSearchSheet() }
+        if field.waitFor(timeout: 3), field.hasKeyboardFocus { app.closeSearchSheet() }
         let leave = app.buttons["start.regularTab"]
-        XCTAssertTrue(leave.waitForExistence(timeout: 5), "the private start screen")
+        XCTAssertTrue(leave.waitFor(timeout: 5), "the private start screen")
         leave.tap()
         Thread.sleep(forTimeInterval: 1)
         if field.exists, field.hasKeyboardFocus { app.closeSearchSheet() }
         Thread.sleep(forTimeInterval: 0.6)
         openPageSheet(app)
-        XCTAssertFalse(app.buttons["menu.downloads"].waitForExistence(timeout: 2), "the private download left the list")
+        XCTAssertFalse(app.buttons["menu.downloads"].waitFor(timeout: 2), "the private download left the list")
     }
 
     /// Clear History and Data empties the Downloads list.
@@ -379,29 +360,29 @@ final class DownloadsTests: XCTestCase {
         tapLink(app, "Attachment")
         expectToast(app, "plain-attachment.txt downloaded")
         openPageSheet(app)
-        XCTAssertTrue(app.buttons["menu.downloads"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["menu.downloads"].waitFor(timeout: 3))
         let settings = app.buttons["menu.settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 3))
+        XCTAssertTrue(settings.waitFor(timeout: 3))
         settings.tap()
         // As SystemAccessTests: the row's label can carry more than its title.
         let clear = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Clear History and Data'"))
         // The row sits low in Settings; a list loads rows as they come on screen (iPad's form sheet).
-        for _ in 0..<6 where !clear.firstMatch.waitForExistence(timeout: 1) {
+        for _ in 0..<6 where !clear.firstMatch.waitFor(timeout: 1) {
             app.otherElements["settingsSheet"].exists ? app.otherElements["settingsSheet"].swipeUp() : app.swipeUp()
         }
-        XCTAssertTrue(clear.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(clear.firstMatch.waitFor(timeout: 5))
         clear.firstMatch.tap()
         // The confirmation's own button, over the row of the same name.
         let confirm = app.sheets.buttons["Clear History and Data"].exists
             ? app.sheets.buttons["Clear History and Data"] : clear.element(boundBy: clear.count - 1)
-        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "the confirmation")
+        XCTAssertTrue(confirm.waitFor(timeout: 3), "the confirmation")
         confirm.tap()
         Thread.sleep(forTimeInterval: 2)
         let done = app.buttons["Done"].firstMatch
         if done.exists { done.tap() } else { app.tapOutsideOverlay() }
         Thread.sleep(forTimeInterval: 1)
         openPageSheet(app)
-        XCTAssertFalse(app.buttons["menu.downloads"].waitForExistence(timeout: 2), "the list is empty")
+        XCTAssertFalse(app.buttons["menu.downloads"].waitFor(timeout: 2), "the list is empty")
     }
 
     // MARK: Panes and sheets
@@ -414,21 +395,21 @@ final class DownloadsTests: XCTestCase {
         let app = try launch()
         downloadsPage(app)
         let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitForExistence(timeout: 2))
+        XCTAssertTrue(tabs.waitFor(timeout: 2))
         tabs.press(forDuration: 1.0)
         let newTab = app.buttons["menu.newTab"]
-        XCTAssertTrue(newTab.waitForExistence(timeout: 3))
+        XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()
-        go(app, to: "/b", heading: "Page B")
+        app.go(to: server.address("/b"), heading: "Page B")
         app.buttons["addressPill"].firstMatch.press(forDuration: 1.0)
         let otherPane = app.buttons["menu.otherPane"]
-        XCTAssertTrue(otherPane.waitForExistence(timeout: 3), "Open in Other Pane")
+        XCTAssertTrue(otherPane.waitFor(timeout: 3), "Open in Other Pane")
         otherPane.tap()
         wait("both panes") { app.webViews.staticTexts["Downloads"].exists && app.webViews.staticTexts["Page B"].exists }
         tapLink(app, "Zip archive")
         expectToast(app, "archive.zip downloaded")
         let sheet = openDownloads(app)
-        XCTAssertTrue(finishedRow(sheet, "archive.zip").waitForExistence(timeout: 3))
+        XCTAssertTrue(finishedRow(sheet, "archive.zip").waitFor(timeout: 3))
     }
 
     /// A finished file's long press offers Open, Show in Files, Share and Delete File; Share opens
@@ -436,20 +417,20 @@ final class DownloadsTests: XCTestCase {
     /// ShareLink, which has no hook for the signpost).
     func testShareFromADownloadsRowOpensTheShareSheet() throws {
         let app = try launch()
-        go(app, to: "/files", heading: "Files")
+        app.go(to: server.address("/files"), heading: "Files")
         tapLink(app, "Download notes")
-        XCTAssertTrue(app.buttons["toastButton"].waitForExistence(timeout: 5), "the downloaded toast")
+        XCTAssertTrue(app.buttons["toastButton"].waitFor(timeout: 5), "the downloaded toast")
         let sheet = openDownloads(app)
         let row = finishedRow(sheet, "plain-notes")
-        XCTAssertTrue(row.waitForExistence(timeout: 3), "the finished file's row")
+        XCTAssertTrue(row.waitFor(timeout: 3), "the finished file's row")
         row.press(forDuration: 1.0)
-        XCTAssertTrue(app.buttons["Delete File"].waitForExistence(timeout: 3), "the row's menu offers Delete File")
+        XCTAssertTrue(app.buttons["Delete File"].waitFor(timeout: 3), "the row's menu offers Delete File")
         let share = app.buttons["Share"]
-        XCTAssertTrue(share.waitForExistence(timeout: 3), "the row's menu offers Share")
+        XCTAssertTrue(share.waitFor(timeout: 3), "the row's menu offers Share")
         share.tap()
         // The system share sheet with the file: Save to Files is one of its actions.
         let files = app.cells.matching(NSPredicate(format: "label CONTAINS 'Save to Files'")).firstMatch
-        XCTAssertTrue(files.waitForExistence(timeout: 10), "the share sheet offers the file")
+        XCTAssertTrue(files.waitFor(timeout: 10), "the share sheet offers the file")
     }
 
     // MARK: Captures
@@ -463,31 +444,31 @@ final class DownloadsTests: XCTestCase {
         downloadsPage(app)
         tapLink(app, "Zip archive")
         expectToast(app, "archive.zip downloaded")
-        shot("toast")
+        attachMainScreen("toast")
         tapLink(app, "Flaky file")
         expectToast(app, "didn't download", timeout: 20)
-        shot("toast-failed")
+        attachMainScreen("toast-failed")
         tapLink(app, "Slow file")
         // The row appears once WebKit hands the download over; the page sheet lists it from then.
         Thread.sleep(forTimeInterval: 1.5)
         let sheet = openDownloads(app)
-        XCTAssertTrue(sheet.buttons["downloads.cancel"].waitForExistence(timeout: 5))
+        XCTAssertTrue(sheet.buttons["downloads.cancel"].waitFor(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
-        shot("list")
+        attachMainScreen("list")
         sheet.buttons["downloads.cancel"].tap()
         closeDownloads(app)
 
         let tabs = app.buttons["tabs"]
         tabs.press(forDuration: 1.0)
         let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
-        XCTAssertTrue(newPrivate.waitForExistence(timeout: 3))
+        XCTAssertTrue(newPrivate.waitFor(timeout: 3))
         newPrivate.tap()
         downloadsPage(app)
         tapLink(app, "Attachment")
         expectToast(app, "plain-attachment.txt downloaded")
-        shot("private-toast")
+        attachMainScreen("private-toast")
         openDownloads(app)
         Thread.sleep(forTimeInterval: 1)
-        shot("private-list")
+        attachMainScreen("private-list")
     }
 }

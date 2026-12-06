@@ -12,9 +12,7 @@ final class ProfilesTests: XCTestCase {
     private func launch(_ arguments: [String] = ["-PlainInMemoryStore"]) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         let app = XCUIApplication.isolated()
         app.launchArguments += arguments
@@ -24,43 +22,26 @@ final class ProfilesTests: XCTestCase {
         return app
     }
 
-    private func go(_ app: XCUIApplication, to path: String) {
-        let field = app.textFields["searchField"]
-        if !(field.exists && field.hasKeyboardFocus) {
-            app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
-        }
-        field.typeText(server.address(path) + "\n")
-    }
-
-    /// 25 s: a new profile's first page starts its own website data store (its own networking
-    /// session), which is slow on a loaded build machine.
-    private func waitForPage(_ app: XCUIApplication, _ heading: String, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(
-            app.webViews.staticTexts[heading].waitForExistence(timeout: 25), "page \"\(heading)\" did not show",
-            file: file, line: line
-        )
-    }
 
     private func openGallery(_ app: XCUIApplication) -> XCUIElement {
         app.buttons["tabs"].tap()
         let gallery = app.scrollViews["tabGallery"]
-        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        XCTAssertTrue(gallery.waitFor(timeout: 3))
         return gallery
     }
 
     private func pick(_ app: XCUIApplication, _ item: String, file: StaticString = #filePath, line: UInt = #line) {
         let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
-        XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in the menu", file: file, line: line)
+        XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the menu", file: file, line: line)
         action.tap()
     }
 
     /// Types `name` into the profile name alert and confirms with `button`.
     private func name(_ app: XCUIApplication, _ name: String, confirm button: String) {
         let alert = app.alerts.firstMatch
-        XCTAssertTrue(alert.waitForExistence(timeout: 3))
+        XCTAssertTrue(alert.waitFor(timeout: 3))
         let field = alert.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 2))
+        XCTAssertTrue(field.waitFor(timeout: 2))
         XCTAssertFalse(alert.buttons[button].isEnabled && (field.value as? String ?? "").isEmpty, "\(button) waits for a name")
         if let current = field.value as? String, !current.isEmpty, current != field.placeholderValue {
             let clear = field.buttons["Clear text"]
@@ -82,8 +63,8 @@ final class ProfilesTests: XCTestCase {
 
     func testAProfileKeepsItsOwnLoginsAndGoesAfterOneConfirmation() throws {
         let app = try launch()
-        go(app, to: "/cookie?set")
-        waitForPage(app, "Signed In")
+        app.submit(server.address("/cookie?set"))
+        app.waitForPage("Signed In", timeout: 25)
 
         // One profile: New Profile is in the gallery's More menu; no switcher yet.
         let gallery = openGallery(app)
@@ -93,24 +74,24 @@ final class ProfilesTests: XCTestCase {
         name(app, "Work", confirm: "Create")
 
         // The new profile's empty list, under the switcher; its New Tab opens a Work tab.
-        XCTAssertTrue(profileButton(app).waitForExistence(timeout: 3))
+        XCTAssertTrue(profileButton(app).waitFor(timeout: 3))
         XCTAssertEqual(profileButton(app).label, "Profile: Work")
-        XCTAssertTrue(app.staticTexts["Tabs in Work show up here, with Work's own logins and history."].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["Tabs in Work show up here, with Work's own logins and history."].waitFor(timeout: 2))
         app.buttons["emptyNewTab"].tap()
-        go(app, to: "/cookie")
-        waitForPage(app, "Signed Out")
+        app.submit(server.address("/cookie"))
+        app.waitForPage("Signed Out", timeout: 25)
 
         // The switcher shows Personal's list; its card opens Personal's page, still signed in.
         _ = openGallery(app)
         XCTAssertEqual(profileButton(app).label, "Profile: Work")
         profileButton(app).tap()
         pick(app, "Personal")
-        XCTAssertTrue(profileButton(app).waitForExistence(timeout: 2))
+        XCTAssertTrue(profileButton(app).waitFor(timeout: 2))
         XCTAssertEqual(profileButton(app).label, "Profile: Personal")
         let personalCard = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
-        XCTAssertTrue(personalCard.waitForExistence(timeout: 2))
+        XCTAssertTrue(personalCard.waitFor(timeout: 2))
         personalCard.tap()
-        waitForPage(app, "Signed In")
+        app.waitForPage("Signed In", timeout: 25)
 
         // Rename Work, then delete it: one confirmation that says what goes.
         _ = openGallery(app)
@@ -119,11 +100,11 @@ final class ProfilesTests: XCTestCase {
         profileButton(app).tap()
         pick(app, "Rename Profile")
         name(app, "Office", confirm: "Rename")
-        XCTAssertTrue(app.buttons["Profile: Office"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["Profile: Office"].waitFor(timeout: 2))
         profileButton(app).tap()
         pick(app, "Delete Profile")
         let confirm = app.alerts.firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        XCTAssertTrue(confirm.waitFor(timeout: 3))
         XCTAssertTrue(confirm.label.contains("Office"))
         let message = confirm.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "can't be undone")).firstMatch
         XCTAssertTrue(message.exists, "the confirmation says it can't be undone")
@@ -133,7 +114,7 @@ final class ProfilesTests: XCTestCase {
         // Back to Personal alone: no switcher, Personal's card, the cookie still there.
         XCTAssertTrue(profileButton(app).waitForNonExistence(timeout: 3))
         personalCard.tap()
-        waitForPage(app, "Signed In")
+        app.waitForPage("Signed In", timeout: 25)
     }
 
     /// Screenshots of every profile state for design review; runs only with `PLAIN_CAPTURE=1`
@@ -141,10 +122,10 @@ final class ProfilesTests: XCTestCase {
     func testCaptureProfiles() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch()
-        go(app, to: "/a")
-        waitForPage(app, "Page A")
-        go(app, to: "/c")
-        waitForPage(app, "Page C")
+        app.submit(server.address("/a"))
+        app.waitForPage("Page A", timeout: 25)
+        app.submit(server.address("/c"))
+        app.waitForPage("Page C", timeout: 25)
         _ = openGallery(app)
         pause(1.5)
         app.buttons["galleryMenu"].tap()
@@ -159,8 +140,8 @@ final class ProfilesTests: XCTestCase {
         app.buttons["emptyNewTab"].tap()
         pause(1.5)
         shot("p4-work-start")
-        go(app, to: "/cookie")
-        waitForPage(app, "Signed Out")
+        app.submit(server.address("/cookie"))
+        app.waitForPage("Signed Out", timeout: 25)
         _ = openGallery(app)
         pause(1.5)
         shot("p5-work-gallery")
@@ -180,10 +161,6 @@ final class ProfilesTests: XCTestCase {
         app.alerts.firstMatch.buttons["Delete Profile"].tap()
         pause(1.5)
         shot("p9-after-delete")
-    }
-
-    private func pause(_ seconds: TimeInterval) {
-        Thread.sleep(forTimeInterval: seconds)
     }
 
     private func shot(_ name: String) {
@@ -222,26 +199,26 @@ final class ProfilesTests: XCTestCase {
     /// `ProfileStoreTests` and `TabSplitTests` cover the store's refusal.)
     func testTheWindowsProfileChangesOnlyByAnExplicitPick() throws {
         let app = try launch()
-        go(app, to: "/a")
-        waitForPage(app, "Page A")
+        app.submit(server.address("/a"))
+        app.waitForPage("Page A", timeout: 25)
         // Work, with one page: New Tab in Work's list is the pick.
         _ = openGallery(app)
         app.buttons["galleryMenu"].tap()
         pick(app, "New Profile")
         name(app, "Work", confirm: "Create")
-        XCTAssertTrue(app.buttons["emptyNewTab"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["emptyNewTab"].waitFor(timeout: 3))
         app.buttons["emptyNewTab"].tap()
-        go(app, to: "/b")
-        waitForPage(app, "Page B")
+        app.submit(server.address("/b"))
+        app.waitForPage("Page B", timeout: 25)
         XCTAssertEqual(tabsValue(app), "2 tabs, Work")
 
         // Personal's card, after the capsule pick: the window is Personal again.
         var gallery = openGallery(app)
         profileButton(app).tap()
         pick(app, "Personal")
-        XCTAssertTrue(card(gallery, "Plain Test A").waitForExistence(timeout: 2))
+        XCTAssertTrue(card(gallery, "Plain Test A").waitFor(timeout: 2))
         card(gallery, "Plain Test A").tap()
-        waitForPage(app, "Page A")
+        app.waitForPage("Page A", timeout: 25)
         XCTAssertEqual(tabsValue(app), "2 tabs, Personal")
 
         // Work's list, looked at: its last card closed, the switcher stays on the empty list with
@@ -252,25 +229,25 @@ final class ProfilesTests: XCTestCase {
         let empty = app.staticTexts["Tabs in Work show up here, with Work's own logins and history."]
         func closeWorkCard() {
             let workCard = card(gallery, "Plain Test B")
-            XCTAssertTrue(workCard.waitForExistence(timeout: 3))
+            XCTAssertTrue(workCard.waitFor(timeout: 3))
             Thread.sleep(forTimeInterval: 0.8)
             workCard.swipeUp(velocity: .fast)
-            XCTAssertTrue(empty.waitForExistence(timeout: 3), "the switcher stays on Work's empty list")
+            XCTAssertTrue(empty.waitFor(timeout: 3), "the switcher stays on Work's empty list")
             XCTAssertTrue(gallery.exists)
             XCTAssertEqual(profileButton(app).label, "Profile: Work")
         }
         closeWorkCard()
-        XCTAssertTrue(app.buttons["reopenTab"].waitForExistence(timeout: 2), "Work's own Reopen")
+        XCTAssertTrue(app.buttons["reopenTab"].waitFor(timeout: 2), "Work's own Reopen")
         app.buttons["reopenTab"].tap()
-        XCTAssertTrue(card(gallery, "Plain Test B").waitForExistence(timeout: 3), "the card is back in Work's list")
+        XCTAssertTrue(card(gallery, "Plain Test B").waitFor(timeout: 3), "the card is back in Work's list")
         // Left without a pick (the capsule back to Personal, then Done, which a list without the
         // tab on screen does not offer): the page and the window's profile are as they were.
         profileButton(app).tap()
         pick(app, "Personal")
-        XCTAssertTrue(app.buttons["galleryDone"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["galleryDone"].waitFor(timeout: 3))
         app.buttons["galleryDone"].tap()
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
-        waitForPage(app, "Page A")
+        app.waitForPage("Page A", timeout: 25)
         XCTAssertEqual(tabsValue(app), "2 tabs, Personal")
 
         // Closed again and left by the capsule: the window was Personal all along.
@@ -280,9 +257,9 @@ final class ProfilesTests: XCTestCase {
         closeWorkCard()
         profileButton(app).tap()
         pick(app, "Personal")
-        XCTAssertTrue(card(gallery, "Plain Test A").waitForExistence(timeout: 3))
+        XCTAssertTrue(card(gallery, "Plain Test A").waitFor(timeout: 3))
         card(gallery, "Plain Test A").tap()
-        waitForPage(app, "Page A")
+        app.waitForPage("Page A", timeout: 25)
         XCTAssertEqual(tabsValue(app), "1 tab, Personal")
         app.typeKey("z", modifierFlags: .command)
         Thread.sleep(forTimeInterval: 1.0)
@@ -294,8 +271,8 @@ final class ProfilesTests: XCTestCase {
         components.queryItems = [URLQueryItem(name: "url", value: "http://" + server.address("/c"))]
         XCUIDevice.shared.system.open(components.url!)
         let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
-        if confirm.waitForExistence(timeout: 3) { confirm.tap() }
-        waitForPage(app, "Page C")
+        if confirm.waitFor(timeout: 3) { confirm.tap() }
+        app.waitForPage("Page C", timeout: 25)
         XCTAssertEqual(tabsValue(app), "2 tabs, Personal")
 
         // Work's Reopen Closed Tab kept the close: from Work's list it comes back there, and
@@ -305,35 +282,35 @@ final class ProfilesTests: XCTestCase {
         pick(app, "Work")
         app.buttons["galleryMenu"].tap()
         pick(app, "Reopen Closed Tab")
-        XCTAssertTrue(card(gallery, "Plain Test B").waitForExistence(timeout: 3), "back in Work's list")
+        XCTAssertTrue(card(gallery, "Plain Test B").waitFor(timeout: 3), "back in Work's list")
         card(gallery, "Plain Test B").tap()
-        waitForPage(app, "Page B")
+        app.waitForPage("Page B", timeout: 25)
         XCTAssertEqual(tabsValue(app), "3 tabs, Work")
     }
 
     func testTheWindowsProfileComesBackAfterARelaunch() throws {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
-        go(app, to: "/a")
-        waitForPage(app, "Page A")
+        app.submit(server.address("/a"))
+        app.waitForPage("Page A", timeout: 25)
         _ = openGallery(app)
         app.buttons["galleryMenu"].tap()
         pick(app, "New Profile")
         name(app, "Work", confirm: "Create")
-        XCTAssertTrue(app.buttons["emptyNewTab"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["emptyNewTab"].waitFor(timeout: 3))
         app.buttons["emptyNewTab"].tap()
-        go(app, to: "/cookie?set")
-        waitForPage(app, "Signed In")
+        app.submit(server.address("/cookie?set"))
+        app.waitForPage("Signed In", timeout: 25)
         XCUIApplication.leaveForAnotherApp()
         app.terminate()
 
         app = try launch(["-PlainTestStore"])
         // The Work tab is back, signed in: its own store kept its cookie.
-        waitForPage(app, "Signed In")
+        app.waitForPage("Signed In", timeout: 25)
         _ = openGallery(app)
         XCTAssertEqual(profileButton(app).label, "Profile: Work")
         profileButton(app).tap()
         pick(app, "Personal")
         XCTAssertTrue(app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch
-            .waitForExistence(timeout: 2))
+            .waitFor(timeout: 2))
     }
 }

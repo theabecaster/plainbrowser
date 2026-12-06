@@ -26,12 +26,12 @@ final class FocusCaptureTests: XCTestCase {
 
         if environment["PLAIN_CAPTURE_ORIENTATION"] == "landscape" { XCUIDevice.shared.orientation = .landscapeLeft }
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(field.waitFor(timeout: 10))
         pause(2)
         shot("1-start-focus")
 
         field.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 15))
         pause(2)
         shot("2-page")
 
@@ -60,7 +60,7 @@ final class FocusCaptureTests: XCTestCase {
         // The empty field's options: Browse for Me armed, then dictation (scripted).
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
         let browse = app.buttons["field.browse"]
-        if browse.waitForExistence(timeout: 1) {
+        if browse.waitFor(timeout: 1) {
             browse.tap()
             pause(0.6)
             shot("5a-browse-armed")
@@ -83,7 +83,7 @@ final class FocusCaptureTests: XCTestCase {
             pause(1.2)
             shot("6-page-sheet")
             let host = app.buttons["pageSheet.address"]
-            if host.waitForExistence(timeout: 2) {
+            if host.waitFor(timeout: 2) {
                 host.tap()
                 pause(1.2)
                 shot("7-edit-address")
@@ -104,9 +104,9 @@ final class FocusCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainSeedFavorites", "-PlainSeedHistory"]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(field.waitFor(timeout: 10))
         field.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 15))
         pause(1)
         app.buttons["addressPill"].tap()
         pause(1.5)
@@ -141,11 +141,11 @@ final class FocusCaptureTests: XCTestCase {
         if let corner = environment["PLAIN_CAPTURE_CORNER"] { app.launchArguments += ["-PlainStatusCorner", corner] }
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(field.waitFor(timeout: 20))
         pause(2)
         shot("1-start-focus")
         field.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 15))
         pause(2)
         shot("2-page")
         // Closed, the sheet is out of the hierarchy's reach.
@@ -154,7 +154,7 @@ final class FocusCaptureTests: XCTestCase {
         app.typeKey("l", modifierFlags: .command)
         pause(0.05)
         shot("3-page-focus-first-frames")
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "Command-L opened the search sheet")
+        XCTAssertTrue(field.waitFor(timeout: 5), "Command-L opened the search sheet")
         pause(1.2)
         shot("4-page-focus")
         field.typeText("pla")
@@ -192,20 +192,20 @@ final class FocusCaptureTests: XCTestCase {
         if let corner = environment["PLAIN_CAPTURE_CORNER"] { app.launchArguments += ["-PlainStatusCorner", corner] }
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(field.waitFor(timeout: 20))
         field.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 15))
         pause(1.5)
         let pill = app.buttons["addressPill"]
         let keyboard = app.keyboards.firstMatch
         func open(_ name: String) {
             tap(pill, app)
-            XCTAssertTrue(keyboard.waitForExistence(timeout: 4), "\(name): the tap opened the sheet")
+            XCTAssertTrue(keyboard.waitFor(timeout: 4), "\(name): the tap opened the sheet")
             pause(1)
         }
         func closed(_ name: String) {
             let gone = NSPredicate { _, _ in !keyboard.exists }
-            let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 4)
+            let result = fastWait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 4)
             XCTAssertEqual(result, .completed, "\(name) closed the sheet")
             pause(1)
             shot(name)
@@ -240,17 +240,17 @@ final class FocusCaptureTests: XCTestCase {
         if let corner = environment["PLAIN_CAPTURE_CORNER"] { app.launchArguments += ["-PlainStatusCorner", corner] }
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(field.waitFor(timeout: 10))
         try XCTSkipUnless(app.windows.firstMatch.frame.width * tapScale >= 900, "needs the Duo's inner screen in landscape")
         let pill = app.buttons["addressPill"]
         func go(_ path: String, _ heading: String) {
             if !(field.exists && field.hasKeyboardFocus) { tap(pill, app) }
             field.typeText(server.address(path) + "\n")
-            XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 10))
         }
         func pageMenu(_ item: String) {
             press(pill, app)
-            XCTAssertTrue(app.buttons[item].waitForExistence(timeout: 3), "\(item) is not in the page menu")
+            XCTAssertTrue(app.buttons[item].waitFor(timeout: 3), "\(item) is not in the page menu")
             tap(app.buttons[item], app)
         }
         func focusShot(_ name: String) {
@@ -275,7 +275,7 @@ final class FocusCaptureTests: XCTestCase {
         pageMenu("menu.closePane")
         pause(1)
         tap(app.buttons["more"].firstMatch, app)
-        if app.buttons["menu.sidePane"].waitForExistence(timeout: 3) {
+        if app.buttons["menu.sidePane"].waitFor(timeout: 3) {
             tap(app.buttons["menu.sidePane"], app)
             focusShot("sidepane")
         }
@@ -303,20 +303,8 @@ final class FocusCaptureTests: XCTestCase {
         if tapScale == 1 { element.press(forDuration: 1.0) } else { point(element, app).press(forDuration: 1.0) }
     }
 
-    private func pause(_ seconds: TimeInterval) {
-        Thread.sleep(forTimeInterval: seconds)
-    }
-
     /// Every screen that shows something (the Duo's inner screen when it is open), named by size.
     private func shot(_ name: String) {
-        for screen in XCUIScreen.screens {
-            let image = screen.screenshot()
-            let size = image.image.size
-            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
-            let attachment = XCTAttachment(screenshot: image)
-            attachment.name = "\(tag)-\(name)\(suffix)"
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
+        attachEveryScreen("\(tag)-\(name)")
     }
 }

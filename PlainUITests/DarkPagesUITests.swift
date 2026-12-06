@@ -14,30 +14,18 @@ final class DarkPagesUITests: XCTestCase {
     private func launch(_ arguments: [String] = ["-PlainInMemoryStore"]) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         let app = XCUIApplication.isolated()
         app.launchArguments += arguments
         app.launch()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         return app
     }
 
     /// The other site: the same server by its address instead of `localhost`.
     private func otherSite(_ path: String) -> String {
         server.address(path).replacingOccurrences(of: "localhost", with: "127.0.0.1")
-    }
-
-    private func go(_ app: XCUIApplication, to address: String, heading: String) {
-        let field = app.textFields["searchField"]
-        if !(field.exists && field.hasKeyboardFocus) {
-            app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
-        }
-        field.typeText(address + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 15), "page \"\(heading)\" did not show")
     }
 
     private func openSettings(_ app: XCUIApplication) {
@@ -50,14 +38,14 @@ final class DarkPagesUITests: XCTestCase {
         // a tap on More under the sheet would land on whatever the sheet shows there. A popover on
         // its way out (the inner screen) still lists Settings, not hittable: wait for it to go.
         let leaving = NSPredicate(format: "exists == false OR hittable == true")
-        _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: leaving, object: settings)], timeout: 3)
+        _ = fastWait(for: [XCTNSPredicateExpectation(predicate: leaving, object: settings)], timeout: 3)
         if !(settings.exists && settings.isHittable) {
-            XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 3))
+            XCTAssertTrue(app.buttons["more"].waitFor(timeout: 3))
             app.buttons["more"].tap()
             // On a wide screen the first tap can only end the field's editing: tap again.
-            if !settings.waitForExistence(timeout: 2) { app.buttons["more"].tap() }
+            if !settings.waitFor(timeout: 2) { app.buttons["more"].tap() }
         }
-        XCTAssertTrue(settings.waitForExistence(timeout: 3))
+        XCTAssertTrue(settings.waitFor(timeout: 3))
         settings.tap()
     }
 
@@ -73,15 +61,15 @@ final class DarkPagesUITests: XCTestCase {
     /// while it still moves misses the row.
     private func chooseInSettings(_ app: XCUIApplication, row identifier: String, _ choice: String) {
         let row = app.buttons[identifier]
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        XCTAssertTrue(row.waitFor(timeout: 3))
         // On a short screen (the Duo's inner screen) a row can start below the sheet's fold.
         let landed = NSPredicate(format: "isEnabled == true")
-        _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: landed, object: row)], timeout: 5)
+        _ = fastWait(for: [XCTNSPredicateExpectation(predicate: landed, object: row)], timeout: 5)
         if !row.isHittable { app.swipeUp() }
         let ready = NSPredicate(format: "isEnabled == true AND isHittable == true")
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ready, object: row)], timeout: 5), .completed)
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: ready, object: row)], timeout: 5), .completed)
         row.tap()
-        XCTAssertTrue(app.buttons[choice].waitForExistence(timeout: 2), "\(choice) is in \(identifier)")
+        XCTAssertTrue(app.buttons[choice].waitFor(timeout: 2), "\(choice) is in \(identifier)")
         app.buttons[choice].tap()
     }
 
@@ -119,25 +107,25 @@ final class DarkPagesUITests: XCTestCase {
     /// phone turns on its side, where the pill has the room, and stays so for the test.
     private func shown(_ app: XCUIApplication) -> XCUIElement {
         let glyph = control(app)
-        if !glyph.waitForExistence(timeout: 3), XCUIDevice.shared.orientation == .portrait, app.onPhoneBar {
+        if !glyph.waitFor(timeout: 3), XCUIDevice.shared.orientation == .portrait, app.onPhoneBar {
             addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
             XCUIDevice.shared.orientation = .landscapeLeft
-            _ = glyph.waitForExistence(timeout: 5)
+            _ = glyph.waitFor(timeout: 5)
         }
         return glyph
     }
 
     private func waitForValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval = 8) -> Bool {
         let predicate = NSPredicate(format: "value == %@", value)
-        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed
+        return fastWait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed
     }
 
     /// Picks `appearance` ("dark", "light", "off") from the control's menu in the pill.
     private func pick(_ app: XCUIApplication, _ appearance: String) {
-        XCTAssertTrue(shown(app).waitForExistence(timeout: 8))
+        XCTAssertTrue(shown(app).waitFor(timeout: 8))
         control(app).tap()
         let item = app.buttons["pageAppearance.\(appearance)"]
-        XCTAssertTrue(item.waitForExistence(timeout: 3), "\(appearance) is in the menu")
+        XCTAssertTrue(item.waitFor(timeout: 3), "\(appearance) is in the menu")
         item.tap()
     }
 
@@ -146,12 +134,12 @@ final class DarkPagesUITests: XCTestCase {
     private func pickFromSiteSettings(_ app: XCUIApplication, _ appearance: String) {
         app.buttons["more"].tap()
         let site = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Site Settings'")).firstMatch
-        if site.waitForExistence(timeout: 2) { site.tap() }
+        if site.waitFor(timeout: 2) { site.tap() }
         let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Page Appearance'")).firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 3), "Site Settings offers Page Appearance")
+        XCTAssertTrue(menu.waitFor(timeout: 3), "Site Settings offers Page Appearance")
         menu.tap()
         let item = app.buttons["pageAppearance.\(appearance)"]
-        XCTAssertTrue(item.waitForExistence(timeout: 3))
+        XCTAssertTrue(item.waitFor(timeout: 3))
         item.tap()
     }
 
@@ -167,7 +155,7 @@ final class DarkPagesUITests: XCTestCase {
         }
         Thread.sleep(forTimeInterval: 1)
         app.activate()
-        XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 5))
     }
 
     private func leftForeground(_ app: XCUIApplication, timeout: TimeInterval = 5) -> Bool {
@@ -179,9 +167,9 @@ final class DarkPagesUITests: XCTestCase {
     func testTurnOnMakesDarkTheDefaultAndASiteKeepsItsOwnChoice() throws {
         let app = try launch()
         chooseAppearance(app, "Dark")
-        go(app, to: server.address("/light-site"), heading: "Light Only")
+        app.go(to: server.address("/light-site"), heading: "Light Only", timeout: 15)
         XCTAssertFalse(control(app).exists, "nothing chosen: nothing changed, nothing to show")
-        XCTAssertTrue(suggestion(app).waitForExistence(timeout: suggestionWait), "a light page in dark colors suggests it")
+        XCTAssertTrue(suggestion(app).waitFor(timeout: suggestionWait), "a light page in dark colors suggests it")
         XCTAssertEqual(suggestion(app).label, "Use Dark")
         XCTAssertEqual(suggestionWords(app, "Page Appearance. Show every website dark").count, 1)
         suggestion(app).tap()
@@ -190,28 +178,28 @@ final class DarkPagesUITests: XCTestCase {
         // A site that looks wrong: Off for it alone, the default stays.
         pick(app, "off")
         XCTAssertTrue(waitForValue(shown(app), "Off, this site"))
-        go(app, to: server.address("/light-site-2"), heading: "Light Only")
+        app.go(to: server.address("/light-site-2"), heading: "Light Only", timeout: 15)
         XCTAssertTrue(waitForValue(shown(app), "Off, this site"), "remembered for the site")
-        go(app, to: otherSite("/light-site"), heading: "Light Only")
+        app.go(to: otherSite("/light-site"), heading: "Light Only", timeout: 15)
         XCTAssertTrue(waitForValue(shown(app), "Dark, all sites"), "the default applies to a new site")
-        XCTAssertFalse(suggestion(app).waitForExistence(timeout: 4), "answered: never again")
+        XCTAssertFalse(suggestion(app).waitFor(timeout: 4), "answered: never again")
         openSettings(app)
-        XCTAssertTrue(pageAppearanceRow(app).waitForExistence(timeout: 3))
+        XCTAssertTrue(pageAppearanceRow(app).waitFor(timeout: 3))
         XCTAssertTrue(pageAppearanceRow(app).label.contains("Dark"), "Turn On is the default in Settings: \(pageAppearanceRow(app).label)")
         app.buttons["Done"].tap()
     }
 
     func testTheFirstPickBecomesTheDefaultAndAnExceptionSurvivesItsChange() throws {
         let app = try launch()
-        go(app, to: server.address("/light-site"), heading: "Light Only")
+        app.go(to: server.address("/light-site"), heading: "Light Only", timeout: 15)
         XCTAssertFalse(control(app).exists)
         // Plain is light; the page can still be dark: the first pick is the default for every site.
         pickFromSiteSettings(app, "dark")
         // The toast first: it is up for a few seconds only, and `shown` may turn the phone first.
         let toast = app.buttons["toastButton"]
-        XCTAssertTrue(toast.waitForExistence(timeout: 3), "the toast says it is now the default, with This Site Only")
+        XCTAssertTrue(toast.waitFor(timeout: 3), "the toast says it is now the default, with This Site Only")
         XCTAssertTrue(waitForValue(shown(app), "Dark, all sites"))
-        go(app, to: otherSite("/light-site"), heading: "Light Only")
+        app.go(to: otherSite("/light-site"), heading: "Light Only", timeout: 15)
         XCTAssertTrue(waitForValue(shown(app), "Dark, all sites"), "the learned default reaches another site")
 
         // This site its own Light; then the default changes in Settings: the exception stays.
@@ -219,34 +207,34 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertTrue(waitForValue(shown(app), "Light, this site"))
         choosePageDefault(app, "Off")
         XCTAssertTrue(waitForValue(shown(app), "Light, this site"), "a site's own choice survives a change of the default")
-        go(app, to: server.address("/light-site-2"), heading: "Light Only")
-        XCTAssertFalse(control(app).waitForExistence(timeout: 3), "the default is Off now: the page as made")
+        app.go(to: server.address("/light-site-2"), heading: "Light Only", timeout: 15)
+        XCTAssertFalse(control(app).waitFor(timeout: 3), "the default is Off now: the page as made")
     }
 
     func testNoThanksIsFinal() throws {
         let app = try launch()
         chooseAppearance(app, "Dark")
-        go(app, to: server.address("/light-site"), heading: "Light Only")
+        app.go(to: server.address("/light-site"), heading: "Light Only", timeout: 15)
         let noThanks = app.buttons["darkPagesSuggestion.noThanks"]
-        XCTAssertTrue(noThanks.waitForExistence(timeout: suggestionWait))
+        XCTAssertTrue(noThanks.waitFor(timeout: suggestionWait))
         noThanks.tap()
-        XCTAssertFalse(control(app).waitForExistence(timeout: 2), "declined: the page stays as made")
+        XCTAssertFalse(control(app).waitFor(timeout: 2), "declined: the page stays as made")
         nextSession(app)
-        go(app, to: otherSite("/light-site"), heading: "Light Only")
-        XCTAssertFalse(suggestion(app).waitForExistence(timeout: suggestionWait), "declined once: never again")
+        app.go(to: otherSite("/light-site"), heading: "Light Only", timeout: 15)
+        XCTAssertFalse(suggestion(app).waitFor(timeout: suggestionWait), "declined once: never again")
     }
 
     func testIgnoredShowsAgainOnAnotherSiteNextTime() throws {
         let app = try launch()
         chooseAppearance(app, "Dark")
-        go(app, to: server.address("/light-site"), heading: "Light Only")
-        XCTAssertTrue(suggestion(app).waitForExistence(timeout: suggestionWait))
+        app.go(to: server.address("/light-site"), heading: "Light Only", timeout: 15)
+        XCTAssertTrue(suggestion(app).waitFor(timeout: suggestionWait))
         XCTAssertTrue(suggestion(app).waitForNonExistence(timeout: 14), "it leaves after a few seconds")
-        go(app, to: otherSite("/light-site"), heading: "Light Only")
-        XCTAssertFalse(suggestion(app).waitForExistence(timeout: 6), "not again in the same session")
+        app.go(to: otherSite("/light-site"), heading: "Light Only", timeout: 15)
+        XCTAssertFalse(suggestion(app).waitFor(timeout: 6), "not again in the same session")
         nextSession(app)
-        go(app, to: otherSite("/light-site-2"), heading: "Light Only")
-        XCTAssertTrue(suggestion(app).waitForExistence(timeout: suggestionWait), "ignored: it comes back next time")
+        app.go(to: otherSite("/light-site-2"), heading: "Light Only", timeout: 15)
+        XCTAssertTrue(suggestion(app).waitFor(timeout: suggestionWait), "ignored: it comes back next time")
     }
 
     /// The Duo's inner screen (TestFlight lane capture, 2026-11-28: the card never showed there,
@@ -260,12 +248,12 @@ final class DarkPagesUITests: XCTestCase {
         chooseAppearance(app, "Dark")
         // A first tab with a dark design of its own (nothing to suggest), then the light page in a
         // second, so the strip shows.
-        go(app, to: server.address("/dark-site"), heading: "Own Dark Design")
+        app.go(to: server.address("/dark-site"), heading: "Own Dark Design", timeout: 15)
         app.tapNewTab()
-        go(app, to: server.address("/light-site"), heading: "Light Only")
+        app.go(to: server.address("/light-site"), heading: "Light Only", timeout: 15)
         let strip = app.otherElements["tabStrip"]
-        XCTAssertTrue(strip.waitForExistence(timeout: 3), "two tabs: the strip shows")
-        XCTAssertTrue(suggestion(app).waitForExistence(timeout: suggestionWait), "a light page in dark colors suggests it")
+        XCTAssertTrue(strip.waitFor(timeout: 3), "two tabs: the strip shows")
+        XCTAssertTrue(suggestion(app).waitFor(timeout: suggestionWait), "a light page in dark colors suggests it")
         Thread.sleep(forTimeInterval: 0.6)
         XCTAssertEqual(suggestionWords(app).count, 1, "one card, in the window looked at")
         // The card's glass, padding and all; its sentence and buttons where VoiceOver shows no frame.
@@ -276,11 +264,11 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertLessThan(card.maxY, window.midY, "by the bar, high on the screen")
         XCTAssertEqual(card.midX, pill.midX, accuracy: 24, "centered on the pill")
         XCTAssertTrue(window.contains(card))
-        shot("dp-inner-suggestion")
+        attachEveryScreen("dp-inner-suggestion")
         // Left alone it goes, and not again in this session.
         XCTAssertTrue(suggestion(app).waitForNonExistence(timeout: 14))
-        go(app, to: otherSite("/light-site"), heading: "Light Only")
-        XCTAssertFalse(suggestion(app).waitForExistence(timeout: 6), "once a session")
+        app.go(to: otherSite("/light-site"), heading: "Light Only", timeout: 15)
+        XCTAssertFalse(suggestion(app).waitFor(timeout: 6), "once a session")
     }
 
     func testLightColorsSuggestNothing() throws {
@@ -288,8 +276,8 @@ final class DarkPagesUITests: XCTestCase {
         // Appearance starts on System, so on a dark simulator Plain is dark and the suggestion is
         // right to show (testTurnOn… covers that). Light here makes the test mean what it says.
         chooseAppearance(app, "Light")
-        go(app, to: server.address("/light-site"), heading: "Light Only")
-        XCTAssertFalse(suggestion(app).waitForExistence(timeout: 6), "a light page in light colors: nothing to suggest")
+        app.go(to: server.address("/light-site"), heading: "Light Only", timeout: 15)
+        XCTAssertFalse(suggestion(app).waitFor(timeout: 6), "a light page in light colors: nothing to suggest")
         XCTAssertFalse(control(app).exists)
     }
 
@@ -302,9 +290,9 @@ final class DarkPagesUITests: XCTestCase {
     func testLightIsSuggestedOnADarkOnlySiteAndBecomesTheDefault() throws {
         let app = try launch()
         chooseAppearance(app, "Light")
-        go(app, to: server.address("/dark-only-site"), heading: "Dark Only")
+        app.go(to: server.address("/dark-only-site"), heading: "Dark Only", timeout: 15)
         XCTAssertFalse(control(app).exists, "nothing chosen: nothing changed, nothing to show")
-        XCTAssertTrue(suggestion(app).waitForExistence(timeout: suggestionWait), "a dark page in light colors suggests Light")
+        XCTAssertTrue(suggestion(app).waitFor(timeout: suggestionWait), "a dark page in light colors suggests Light")
         Thread.sleep(forTimeInterval: 0.6)
         XCTAssertEqual(suggestion(app).label, "Use Light")
         XCTAssertEqual(suggestionWords(app, "Page Appearance. Show every website light").count, 1, "one card, in the same words")
@@ -313,15 +301,15 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertTrue(window.contains(card), "inside the window: \(card) in \(window)")
         XCTAssertEqual(card.midX, pill.midX, accuracy: 24, "centered on the pill")
         XCTAssertTrue(card.maxY <= pill.minY + 1 || card.minY >= pill.maxY - 1, "beside the pill, never over it: \(card) vs \(pill)")
-        shot("pt-light-suggestion")
+        attachEveryScreen("pt-light-suggestion")
         suggestion(app).tap()
         XCTAssertTrue(waitForValue(shown(app), "Light, all sites"), "the control shows the default it applies")
         Thread.sleep(forTimeInterval: 0.8)
-        shot("pt-light-applied")
+        attachEveryScreen("pt-light-applied")
 
         // Plain's own Appearance is untouched: still Light, in its own row.
         openSettings(app)
-        XCTAssertTrue(pageAppearanceRow(app).waitForExistence(timeout: 3))
+        XCTAssertTrue(pageAppearanceRow(app).waitFor(timeout: 3))
         XCTAssertTrue(pageAppearanceRow(app).label.contains("Light"), "Use Light is the default in Settings: \(pageAppearanceRow(app).label)")
         XCTAssertTrue(app.buttons["settings.appearance"].label.contains("Light"), "Plain's own colors stay as chosen")
         app.buttons["Done"].tap()
@@ -329,9 +317,9 @@ final class DarkPagesUITests: XCTestCase {
         // A site that looks wrong: Off for it alone, the default stays.
         pick(app, "off")
         XCTAssertTrue(waitForValue(shown(app), "Off, this site"))
-        go(app, to: otherSite("/dark-only-site"), heading: "Dark Only")
+        app.go(to: otherSite("/dark-only-site"), heading: "Dark Only", timeout: 15)
         XCTAssertTrue(waitForValue(shown(app), "Light, all sites"), "the default applies to a new site")
-        XCTAssertFalse(suggestion(app).waitForExistence(timeout: 4), "answered: never again")
+        XCTAssertFalse(suggestion(app).waitFor(timeout: 4), "answered: never again")
         // Dark for this site: Plain stays light, the site shows as it was made.
         pick(app, "dark")
         XCTAssertTrue(waitForValue(shown(app), "Dark, this site"))
@@ -342,21 +330,21 @@ final class DarkPagesUITests: XCTestCase {
     func testLightOnADarkSiteFromSiteSettings() throws {
         let app = try launch()
         chooseAppearance(app, "Light")
-        go(app, to: server.address("/dark-player-site"), heading: "Dark Player")
-        XCTAssertFalse(suggestion(app).waitForExistence(timeout: 6), "dark for what it shows: nothing to suggest")
+        app.go(to: server.address("/dark-player-site"), heading: "Dark Player", timeout: 15)
+        XCTAssertFalse(suggestion(app).waitFor(timeout: 6), "dark for what it shows: nothing to suggest")
         XCTAssertFalse(control(app).exists)
-        go(app, to: otherSite("/dark-only-site"), heading: "Dark Only")
+        app.go(to: otherSite("/dark-only-site"), heading: "Dark Only", timeout: 15)
         pickFromSiteSettings(app, "light")
         XCTAssertTrue(waitForValue(shown(app), "Light, all sites"), "the first pick is the default")
         control(app).tap()
         for (item, line) in [("dark", "Light sites turn dark"), ("light", "Dark sites turn light"), ("off", "As the site made it")] {
             let button = app.buttons["pageAppearance.\(item)"]
-            XCTAssertTrue(button.waitForExistence(timeout: 3), "\(item) is in the menu")
+            XCTAssertTrue(button.waitFor(timeout: 3), "\(item) is in the menu")
             XCTAssertTrue(button.isEnabled, "\(item) is offered on a site made only in dark")
             XCTAssertTrue(button.label.contains(line), "\(item) says what it does: \(button.label)")
         }
         Thread.sleep(forTimeInterval: 0.6)
-        shot("pt-light-menu")
+        attachEveryScreen("pt-light-menu")
         app.buttons["pageAppearance.light"].tap()
         XCTAssertTrue(waitForValue(shown(app), "Light, all sites"))
     }
@@ -373,10 +361,10 @@ final class DarkPagesUITests: XCTestCase {
         try launch().terminate()
         let app = try launch()
         chooseAppearance(app, "Light")
-        go(app, to: server.address("/dark-only-site"), heading: "Dark Only")
-        XCTAssertTrue(suggestion(app).waitForExistence(timeout: suggestionWait), "the card shows for the capture")
+        app.go(to: server.address("/dark-only-site"), heading: "Dark Only", timeout: 15)
+        XCTAssertTrue(suggestion(app).waitFor(timeout: suggestionWait), "the card shows for the capture")
         Thread.sleep(forTimeInterval: 0.6)
-        shot("pt-app-light-0-suggestion")
+        attachEveryScreen("pt-app-light-0-suggestion")
         app.buttons["darkPagesSuggestion.noThanks"].tap()
         // A default of Off chosen by hand, so each pick below is for its site only.
         for choice in ["Dark", "Off"] { choosePageDefault(app, choice) }
@@ -384,32 +372,32 @@ final class DarkPagesUITests: XCTestCase {
             if appearance == "Dark" { chooseAppearance(app, "Dark") }
             let pages = [(server.address("/dark-only-site"), "Dark Only", "dark-site"), (otherSite("/light-site"), "Light Only", "light-site")]
             for (address, heading, site) in pages {
-                go(app, to: address, heading: heading)
+                app.go(to: address, heading: heading, timeout: 15)
                 // Off (the default): the site's own choice from the round before goes.
-                if control(app).waitForExistence(timeout: 2) {
+                if control(app).waitFor(timeout: 2) {
                     pick(app, "off")
                     XCTAssertTrue(control(app).waitForNonExistence(timeout: 5), "Off is the default: nothing to show")
                 }
                 Thread.sleep(forTimeInterval: 1.0)
-                shot("pt-\(tag)-\(site)-1-off")
+                attachEveryScreen("pt-\(tag)-\(site)-1-off")
                 pickFromSiteSettings(app, "light")
                 XCTAssertTrue(waitForValue(shown(app), "Light, this site"))
                 Thread.sleep(forTimeInterval: 1.0)
-                shot("pt-\(tag)-\(site)-2-light")
+                attachEveryScreen("pt-\(tag)-\(site)-2-light")
                 pick(app, "dark")
                 XCTAssertTrue(waitForValue(shown(app), "Dark, this site"))
                 Thread.sleep(forTimeInterval: 1.0)
-                shot("pt-\(tag)-\(site)-3-dark")
+                attachEveryScreen("pt-\(tag)-\(site)-3-dark")
             }
             control(app).tap()
             Thread.sleep(forTimeInterval: 0.8)
-            shot("pt-\(tag)-4-menu")
+            attachEveryScreen("pt-\(tag)-4-menu")
             app.buttons["pageAppearance.dark"].tap()
             Thread.sleep(forTimeInterval: 0.6)
             openSettings(app)
-            XCTAssertTrue(pageAppearanceRow(app).waitForExistence(timeout: 3))
+            XCTAssertTrue(pageAppearanceRow(app).waitFor(timeout: 3))
             Thread.sleep(forTimeInterval: 0.8)
-            shot("pt-\(tag)-5-settings")
+            attachEveryScreen("pt-\(tag)-5-settings")
             app.buttons["Done"].tap()
         }
     }
@@ -434,17 +422,17 @@ final class DarkPagesUITests: XCTestCase {
             let field = app.textFields["searchField"]
             if !(field.exists && field.hasKeyboardFocus) {
                 app.buttons["addressPill"].tap()
-                XCTAssertTrue(field.waitForExistence(timeout: 2))
+                XCTAssertTrue(field.waitFor(timeout: 2))
             }
             field.typeText(address + "\n")
             Thread.sleep(forTimeInterval: name == "live" ? 6 : 2)
-            shot("status-\(name)-top")
+            attachEveryScreen("status-\(name)-top")
             print("status-area: \(name) top \(statusAreaBrightness(app))")
             let page = app.webViews.firstMatch
             let start = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: .slow, thenHoldForDuration: 0.3)
             Thread.sleep(forTimeInterval: 1.5)
-            shot("status-\(name)-scrolled")
+            attachEveryScreen("status-\(name)-scrolled")
             let brightness = statusAreaBrightness(app)
             print("status-area: \(name) scrolled \(brightness)")
             XCTAssertLessThan(brightness, 0.35, "the status area over \(name) is dark (\(brightness))")
@@ -472,7 +460,7 @@ final class DarkPagesUITests: XCTestCase {
             let field = app.textFields["searchField"]
             if !(field.exists && field.hasKeyboardFocus) {
                 app.buttons["addressPill"].tap()
-                XCTAssertTrue(field.waitForExistence(timeout: 2))
+                XCTAssertTrue(field.waitFor(timeout: 2))
             }
             field.typeText(address + "\n")
             Thread.sleep(forTimeInterval: name == "live" ? 6 : 2)
@@ -485,12 +473,12 @@ final class DarkPagesUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
             choosePageDefault(app, "Dark")
             Thread.sleep(forTimeInterval: 2.5)
-            shot("status-inplace-\(name)-dark")
+            attachEveryScreen("status-inplace-\(name)-dark")
             let top = statusAreaBrightness(app)
             print("status-area: inplace-\(name) darkened top \(top)")
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: .slow, thenHoldForDuration: 0.3)
             Thread.sleep(forTimeInterval: 1.5)
-            shot("status-inplace-\(name)-dark-scrolled")
+            attachEveryScreen("status-inplace-\(name)-dark-scrolled")
             let scrolled = statusAreaBrightness(app)
             print("status-area: inplace-\(name) darkened scrolled \(scrolled)")
             XCTAssertLessThan(max(top, scrolled), 0.35, "the status area over \(name), darkened in place, is dark")
@@ -498,7 +486,7 @@ final class DarkPagesUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
             chooseAppearance(app, "Dark")
             Thread.sleep(forTimeInterval: 2.5)
-            shot("status-inplace-\(name)-plain-dark")
+            attachEveryScreen("status-inplace-\(name)-plain-dark")
             let both = statusAreaBrightness(app)
             print("status-area: inplace-\(name) plain-dark \(both)")
             XCTAssertLessThan(both, 0.35, "and with Plain dark too")
@@ -516,18 +504,18 @@ final class DarkPagesUITests: XCTestCase {
         continueAfterFailure = true
         chooseAppearance(app, "Light")
         choosePageDefault(app, "Off")
-        go(app, to: server.address("/light-sticky-glass"), heading: "Sticky Nav")
+        app.go(to: server.address("/light-sticky-glass"), heading: "Sticky Nav", timeout: 15)
         Thread.sleep(forTimeInterval: 1)
         print("status-area: bfcache first \(statusAreaBrightness(app))")
-        go(app, to: server.address("/light-sticky"), heading: "Sticky Nav")
+        app.go(to: server.address("/light-sticky"), heading: "Sticky Nav", timeout: 15)
         // The same heading as the first page: give the second time to replace it.
         Thread.sleep(forTimeInterval: 2)
         choosePageDefault(app, "Dark")
         Thread.sleep(forTimeInterval: 2.5)
-        shot("status-bfcache-next-dark")
+        attachEveryScreen("status-bfcache-next-dark")
         app.buttons["back"].firstMatch.tap()
         Thread.sleep(forTimeInterval: 3)
-        shot("status-bfcache-back")
+        attachEveryScreen("status-bfcache-back")
         let back = statusAreaBrightness(app)
         print("status-area: bfcache back \(back)")
         XCTAssertLessThan(back, 0.35, "the status area over the page back from the cache, darkened, is dark (\(back))")
@@ -545,20 +533,20 @@ final class DarkPagesUITests: XCTestCase {
         continueAfterFailure = true
         chooseAppearance(app, "Light")
         choosePageDefault(app, "Off")
-        go(app, to: server.address("/light-sticky-glass"), heading: "Sticky Nav")
+        app.go(to: server.address("/light-sticky-glass"), heading: "Sticky Nav", timeout: 15)
         Thread.sleep(forTimeInterval: 1)
         choosePageDefault(app, "Dark")
         Thread.sleep(forTimeInterval: 2.5)
         // A second tab, a dark page of its own.
         let tabs = app.buttons["tabs"].firstMatch
-        XCTAssertTrue(tabs.waitForExistence(timeout: 2))
+        XCTAssertTrue(tabs.waitFor(timeout: 2))
         tabs.press(forDuration: 1.0)
         let newTab = app.buttons["menu.newTab"]
-        XCTAssertTrue(newTab.waitForExistence(timeout: 3))
+        XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()
-        go(app, to: server.address("/dark-header"), heading: "Dark Header Page")
+        app.go(to: server.address("/dark-header"), heading: "Dark Header Page", timeout: 15)
         Thread.sleep(forTimeInterval: 2)
-        shot("status-swipe-0-second")
+        attachEveryScreen("status-swipe-0-second")
         // Toward the first tab (a finger moving right), held a third of the way, then let go:
         // it springs back.
         let pill = app.buttons["addressPill"].firstMatch
@@ -571,7 +559,7 @@ final class DarkPagesUITests: XCTestCase {
         // All the way over.
         pill.swipeRight(velocity: .slow)
         Thread.sleep(forTimeInterval: 1.5)
-        shot("status-swipe-1-first")
+        attachEveryScreen("status-swipe-1-first")
         let landed = statusAreaBrightness(app)
         print("status-area: swipe landed \(landed)")
         XCTAssertLessThan(landed, 0.35, "the status area over the first tab, darkened in place, is dark (\(landed))")
@@ -597,17 +585,4 @@ final class DarkPagesUITests: XCTestCase {
         return values.sorted()[values.count / 2]
     }
 
-    /// Every screen (the Duo has two, and the one that is off is black); the matrix keeps the one
-    /// that shows something.
-    private func shot(_ name: String) {
-        for screen in XCUIScreen.screens {
-            let image = screen.screenshot()
-            let size = image.image.size
-            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
-            let attachment = XCTAttachment(screenshot: image)
-            attachment.name = "\(name)\(suffix)"
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
-    }
 }

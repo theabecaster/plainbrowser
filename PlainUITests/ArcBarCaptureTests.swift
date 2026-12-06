@@ -19,12 +19,12 @@ final class ArcBarCaptureTests: XCTestCase {
         app.launch()
 
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(field.waitFor(timeout: 10))
         let address = environment["PLAIN_CAPTURE_URL"] ?? server.address("/long")
         field.typeText(address + "\n")
         pause(5)
         let pill = app.buttons["addressPill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 5))
+        XCTAssertTrue(pill.waitFor(timeout: 5))
 
         // 1. Tap, rest, type, then the handle.
         mark("open-1")
@@ -64,7 +64,4 @@ final class ArcBarCaptureTests: XCTestCase {
         print("MARK \(name) \(String(format: "%.2f", Date().timeIntervalSince(began)))")
     }
 
-    private func pause(_ seconds: TimeInterval) {
-        Thread.sleep(forTimeInterval: seconds)
-    }
 }

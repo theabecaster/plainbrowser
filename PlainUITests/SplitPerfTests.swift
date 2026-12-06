@@ -19,9 +19,7 @@ final class SplitPerfTests: XCTestCase {
     private func launch() throws -> XCUIApplication {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_SPLIT_PERF"] == "1", "a measurement run only")
         continueAfterFailure = false
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
         if UIDevice.current.userInterfaceIdiom == .pad {
             XCUIDevice.shared.orientation = .landscapeLeft
             addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
@@ -31,11 +29,11 @@ final class SplitPerfTests: XCTestCase {
         let walk = "wait,wait,wait,wait,wait,wait,show:1,split,show:5,split,show:9,split,show:0"
         app.launchArguments += ["-PlainTabLayout", "above", "-PlainOpen", pages, "-PlainTopWalk", walk, "-PlainTopWalkStep", "2.5"]
         app.launch()
-        XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 10))
         try XCTSkipUnless(app.windows.firstMatch.frame.width >= 900, "needs a window a split fits in")
         // The walk ends 8 s + 13 steps of 2.5 s after launch; then the page settles.
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "setup")], timeout: 45)
-        XCTAssertTrue(app.webViews.staticTexts["Tab 1"].waitForExistence(timeout: 10), "Tab 1 is on screen")
+        XCTAssertTrue(app.webViews.staticTexts["Tab 1"].waitFor(timeout: 10), "Tab 1 is on screen")
         return app
     }
 
@@ -56,7 +54,7 @@ final class SplitPerfTests: XCTestCase {
         measure(metrics: [signpost(Signposts.galleryShow)], options: options) {
             app.buttons["tabs"].tap()
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "gallery settles")], timeout: Self.zoomWait)
-            XCTAssertTrue(done.waitForExistence(timeout: 3), "the gallery did not open")
+            XCTAssertTrue(done.waitFor(timeout: 3), "the gallery did not open")
             done.tap()
             XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
         }
@@ -70,13 +68,13 @@ final class SplitPerfTests: XCTestCase {
         measure(metrics: [signpost(Signposts.galleryOpenTab)], options: options) {
             app.buttons["tabs"].tap()
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "gallery settles")], timeout: Self.zoomWait)
-            XCTAssertTrue(app.buttons["galleryDone"].waitForExistence(timeout: 3), "the gallery did not open")
+            XCTAssertTrue(app.buttons["galleryDone"].waitFor(timeout: 3), "the gallery did not open")
             let card = gallery.descendants(matching: .any).matching(identifier: "tabCard")
                 .matching(NSPredicate(format: "label BEGINSWITH %@", target.card)).firstMatch
-            XCTAssertTrue(card.waitForExistence(timeout: 3), "no card \(target.card)")
+            XCTAssertTrue(card.waitFor(timeout: 3), "no card \(target.card)")
             card.tap()
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "page settles")], timeout: Self.zoomWait)
-            XCTAssertTrue(app.webViews.staticTexts[target.heading].waitForExistence(timeout: 3), "the card did not open its tab")
+            XCTAssertTrue(app.webViews.staticTexts[target.heading].waitFor(timeout: 3), "the card did not open its tab")
             target = target.card == "Tab 3," ? ("Tab 1,", "Tab 1") : ("Tab 3,", "Tab 3")
         }
     }

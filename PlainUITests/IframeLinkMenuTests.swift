@@ -11,14 +11,12 @@ final class IframeLinkMenuTests: XCTestCase {
     private func launch(_ extra: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
-            server = try TestServer()
-            try server.start()
-            addTeardownBlock { [server] in server?.stop() }
+            server = try startTestServer()
         }
         let app = XCUIApplication.isolated()
         app.launchArguments += extra
         app.launch()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         return app
     }
 
@@ -26,10 +24,10 @@ final class IframeLinkMenuTests: XCTestCase {
         let field = app.textFields["searchField"]
         if !(field.exists && field.hasKeyboardFocus) {
             app.buttons["addressPill"].tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 2))
+            XCTAssertTrue(field.waitFor(timeout: 2))
         }
         field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show")
+        XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 10), "page \"\(heading)\" did not show")
         // The picture and the iframe load after the heading.
         Thread.sleep(forTimeInterval: 1)
     }
@@ -38,11 +36,11 @@ final class IframeLinkMenuTests: XCTestCase {
     /// Skips when the simulator's long press didn't open it.
     private func openMenu(on label: String, in app: XCUIApplication) throws {
         let image = app.webViews.images[label]
-        let target = image.waitForExistence(timeout: 3) ? image : app.webViews.links.firstMatch
+        let target = image.waitFor(timeout: 3) ? image : app.webViews.links.firstMatch
         // The synthesized long press misses now and then: one more try before skipping.
         for _ in 0..<2 {
             target.press(forDuration: 1.2)
-            if app.buttons["linkMenu.copyLink"].waitForExistence(timeout: 6) { return }
+            if app.buttons["linkMenu.copyLink"].waitFor(timeout: 6) { return }
         }
         throw XCTSkip("the link menu didn't open on this simulator")
     }
@@ -53,7 +51,7 @@ final class IframeLinkMenuTests: XCTestCase {
         go(app, to: "/framed-photo", heading: "Framed Photo")
         try openMenu(on: "Framed sunset", in: app)
         XCTAssertTrue(app.buttons["linkMenu.copyImage"].exists, "the iframe's picture has the image items")
-        shot("f1-iframe-image-menu")
+        attachMainScreen("f1-iframe-image-menu")
     }
 
     /// A page that dispatches a press of its own after the real one can't hide the image items.
@@ -62,7 +60,7 @@ final class IframeLinkMenuTests: XCTestCase {
         go(app, to: "/photo-decoy", heading: "Photo Decoy")
         try openMenu(on: "Decoy sunset", in: app)
         XCTAssertTrue(app.buttons["linkMenu.copyImage"].exists, "the page's own press didn't count")
-        shot("f2-decoy-image-menu")
+        attachMainScreen("f2-decoy-image-menu")
     }
 
     /// The control: with dispatched presses counted (`-PlainSyntheticPresses`, tests only), the
@@ -74,10 +72,4 @@ final class IframeLinkMenuTests: XCTestCase {
         XCTAssertFalse(app.buttons["linkMenu.copyImage"].exists, "with the flag, the page's press moved it off the image")
     }
 
-    private func shot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
 }

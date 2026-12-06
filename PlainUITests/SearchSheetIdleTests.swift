@@ -26,18 +26,18 @@ final class SearchSheetIdleTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(field.waitFor(timeout: 20))
         field.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 15))
         Thread.sleep(forTimeInterval: 1)
         let width = app.windows.firstMatch.frame.width
         print("idle window width: \(width)")
 
         let pill = app.buttons["addressPill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 3))
+        XCTAssertTrue(pill.waitFor(timeout: 3))
         // Closed: the tap waits for the page at rest.
         let closed = timed("tap the pill (sheet closed)") { pill.tap() }
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5))
         // Open and still for a moment: each keystroke waits for the app to idle first.
         Thread.sleep(forTimeInterval: 1.5)
         let open1 = timed("type with the sheet open") { field.typeText("p") }

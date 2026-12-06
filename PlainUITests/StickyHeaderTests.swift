@@ -12,9 +12,7 @@ final class StickyHeaderTests: XCTestCase {
 
     private func launch(_ page: String, title: String, layout: String = "above") throws -> XCUIApplication {
         continueAfterFailure = false
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
         let app = XCUIApplication.isolated()
         let pages = ["/a", page].map { "http://" + server.address($0) }.joined(separator: ",")
         app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainTabLayout", layout, "-PlainOpen", pages]
@@ -25,8 +23,8 @@ final class StickyHeaderTests: XCTestCase {
             XCUIDevice.shared.orientation = .landscapeLeft
         }
         app.launch()
-        XCTAssertTrue(app.webViews.staticTexts[title].waitForExistence(timeout: 20), "the page did not load")
-        try XCTSkipUnless(app.buttons["topBand"].waitForExistence(timeout: 5), "no top bar here")
+        XCTAssertTrue(app.webViews.staticTexts[title].waitFor(timeout: 20), "the page did not load")
+        try XCTSkipUnless(app.buttons["topBand"].waitFor(timeout: 5), "no top bar here")
         pause(1.5)
         return app
     }
@@ -61,7 +59,7 @@ final class StickyHeaderTests: XCTestCase {
             guard pill.exists else { return collapsed }
             return collapsed ? pill.frame.height < 40 : pill.frame.height > 42
         }
-        let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: state, object: nil)], timeout: 4)
+        let result = fastWait(for: [XCTNSPredicateExpectation(predicate: state, object: nil)], timeout: 4)
         XCTAssertEqual(result, .completed, message, file: file, line: line)
     }
 
@@ -118,7 +116,4 @@ final class StickyHeaderTests: XCTestCase {
         followTheBar(app)
     }
 
-    private func pause(_ seconds: TimeInterval) {
-        Thread.sleep(forTimeInterval: seconds)
-    }
 }

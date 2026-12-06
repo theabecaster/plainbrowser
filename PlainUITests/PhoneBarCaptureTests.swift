@@ -33,7 +33,7 @@ final class PhoneBarCaptureTests: XCTestCase {
     private func go(_ app: XCUIApplication, _ address: String) {
         app.buttons["addressPill"].tap()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         pause(0.8)
         field.typeText(address + "\n")
     }
@@ -41,7 +41,7 @@ final class PhoneBarCaptureTests: XCTestCase {
     private func regular(_ variant: String, server: TestServer) {
         let app = launch(variant, ["-PlainOpen", Self.first])
         let pill = app.buttons["addressPill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 15))
+        XCTAssertTrue(pill.waitFor(timeout: 15))
         pause(5)
         // A second page, so Back is live.
         go(app, Self.second)
@@ -82,9 +82,9 @@ final class PhoneBarCaptureTests: XCTestCase {
         // Somewhere forward: a local page, its link, then Back; Back again closes that tab, back to the article.
         go(app, "http://" + server.address("/a"))
         let link = app.webViews.links["Go to B"]
-        if link.waitForExistence(timeout: 10) {
+        if link.waitFor(timeout: 10) {
             link.tap()
-            XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 10))
             pause(1)
             app.buttons["back"].firstMatch.tap()
             // Forward's arrival, as fast as the runner takes the frames.
@@ -100,17 +100,17 @@ final class PhoneBarCaptureTests: XCTestCase {
         // its narrowest case.
         more.tap()
         let settings = app.buttons["menu.settings"]
-        if settings.waitForExistence(timeout: 3) {
+        if settings.waitFor(timeout: 3) {
             settings.tap()
             let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Appearance'")).firstMatch
-            if row.waitForExistence(timeout: 3) {
+            if row.waitFor(timeout: 3) {
                 let enabled = NSPredicate(format: "isEnabled == true")
-                _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: enabled, object: row)], timeout: 3)
+                _ = fastWait(for: [XCTNSPredicateExpectation(predicate: enabled, object: row)], timeout: 3)
                 row.tap()
-                if app.buttons["Dark"].waitForExistence(timeout: 2) { app.buttons["Dark"].tap() }
+                if app.buttons["Dark"].waitFor(timeout: 2) { app.buttons["Dark"].tap() }
                 pause(0.6)
                 app.buttons["settings.pageAppearance"].tap()
-                if app.buttons["Dark"].waitForExistence(timeout: 2) { app.buttons["Dark"].tap() }
+                if app.buttons["Dark"].waitFor(timeout: 2) { app.buttons["Dark"].tap() }
                 pause(0.6)
             }
             app.buttons["Done"].tap()
@@ -132,7 +132,7 @@ final class PhoneBarCaptureTests: XCTestCase {
 
     private func privatePage(_ variant: String) {
         let app = launch(variant, ["-PlainOpenPrivate", Self.second])
-        XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 15))
         pause(7)
         shot(variant, "10-private")
         app.terminate()
@@ -143,12 +143,8 @@ final class PhoneBarCaptureTests: XCTestCase {
         let grabber = app.buttons["search.close"]
         let cancel = app.buttons["search.cancel"]
         let ready = NSPredicate { _, _ in grabber.isHittable || cancel.isHittable }
-        guard XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3) == .completed else { return }
+        guard fastWait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3) == .completed else { return }
         (grabber.isHittable ? grabber : cancel).tap()
-    }
-
-    private func pause(_ seconds: TimeInterval) {
-        Thread.sleep(forTimeInterval: seconds)
     }
 
     private func shot(_ variant: String, _ name: String) {

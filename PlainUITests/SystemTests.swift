@@ -20,7 +20,7 @@ final class SystemTests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launch()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         return app
     }
 
@@ -46,28 +46,28 @@ final class SystemTests: XCTestCase {
     private func open(_ app: XCUIApplication, _ url: URL, cold: Bool = false) {
         if cold { app.open(url) } else { XCUIDevice.shared.system.open(url) }
         let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
-        if confirm.waitForExistence(timeout: 3) { confirm.tap() }
+        if confirm.waitFor(timeout: 3) { confirm.tap() }
     }
 
     func testAWidgetFavoriteOpensItsPage() {
         let app = launch()
         open(app, link("open", ["url": "http://" + server.address("/a")]))
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
     }
 
     func testAColdLaunchFromALinkOpensThePage() {
         let app = XCUIApplication.introSeen()
         open(app, link("open", ["url": "http://" + server.address("/b")]), cold: true)
-        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 15))
     }
 
     func testTheSearchWidgetFocusesANewTabsField() {
         let app = launch()
         let field = app.textFields["searchField"]
         field.typeText(server.address("/a") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         open(app, link("search"))
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         XCTAssertTrue(waitFor { field.hasKeyboardFocus }, "the search field takes focus")
         XCTAssertEqual(field.value as? String ?? "", field.placeholderValue ?? "", "a new tab's field is empty")
     }
@@ -75,7 +75,7 @@ final class SystemTests: XCTestCase {
     func testThePrivateTabControlOpensAPrivateTab() {
         let app = launch()
         let pill = app.descendants(matching: .any)["addressPill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 5))
+        XCTAssertTrue(pill.waitFor(timeout: 5))
         XCTAssertNotEqual(pill.label, "Private Address")
         open(app, link("private-tab"))
         XCTAssertTrue(waitFor { pill.label == "Private Address" }, "the pill says private, not \(pill.label)")
@@ -85,9 +85,9 @@ final class SystemTests: XCTestCase {
         let app = launch()
         let field = app.textFields["searchField"]
         field.typeText(server.address("/a") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         open(app, link("tabs"))
-        XCTAssertTrue(app.scrollViews["tabGallery"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 5))
     }
 
     /// Siri's Show Tabs launching Plain cold: the switcher waits for the saved tabs, then opens.
@@ -96,9 +96,9 @@ final class SystemTests: XCTestCase {
         app.launchArguments += ["-PlainTestStore", "-PlainResetStore"]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/a") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         // Leaving the app writes the tab list.
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval: 2)
@@ -107,7 +107,7 @@ final class SystemTests: XCTestCase {
         app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainTestStore"]
         open(app, link("tabs"), cold: true)
-        XCTAssertTrue(app.scrollViews["tabGallery"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 10))
     }
 
     /// Show Tabs, then another command before the saved tabs are back: the later command wins, and
@@ -119,9 +119,9 @@ final class SystemTests: XCTestCase {
         app.launchArguments += ["-PlainTestStore", "-PlainResetStore"]
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/a") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval: 2)
         app.terminate()
@@ -131,7 +131,7 @@ final class SystemTests: XCTestCase {
         open(app, link("tabs"), cold: true)
         open(app, link("search"))
         let searchField = app.textFields["searchField"]
-        XCTAssertTrue(searchField.waitForExistence(timeout: 10))
+        XCTAssertTrue(searchField.waitFor(timeout: 10))
         XCTAssertTrue(waitFor(10) { searchField.hasKeyboardFocus }, "the later command (search) is the one that ran")
         // The switcher would have opened by now if Show Tabs had survived the later command.
         Thread.sleep(forTimeInterval: 2)

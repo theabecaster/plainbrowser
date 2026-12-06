@@ -17,9 +17,7 @@ final class StripSplitDragTests: XCTestCase {
 
     private func launch(_ extra: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
+        server = try startTestServer()
         if UIDevice.current.userInterfaceIdiom == .pad {
             XCUIDevice.shared.orientation = .landscapeLeft
             addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
@@ -29,7 +27,7 @@ final class StripSplitDragTests: XCTestCase {
             "-PlainInMemoryStore", "-PlainTabLayout", "above", "-PlainOpen", ["/a", "/b", "/c"].map(url).joined(separator: ","),
         ] + extra
         app.launch()
-        XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 8))
         let width = app.windows.firstMatch.frame.width
         try XCTSkipUnless(width >= 900, "needs a window a split fits in (window is \(Int(width)) pt wide)")
         return app
@@ -39,20 +37,9 @@ final class StripSplitDragTests: XCTestCase {
         _ what: String, timeout: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line, until condition: @escaping () -> Bool
     ) {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
-        if XCTWaiter().wait(for: [expectation], timeout: timeout) != .completed {
-            shot("failed")
+        if fastWait(for: [expectation], timeout: timeout) != .completed {
+            attachEveryScreen("failed")
             XCTFail(what, file: file, line: line)
-        }
-    }
-
-    private func shot(_ name: String) {
-        for screen in XCUIScreen.screens {
-            let image = screen.screenshot()
-            let size = image.image.size
-            let attachment = XCTAttachment(screenshot: image)
-            attachment.name = XCUIScreen.screens.count > 1 ? "\(name)@\(Int(size.width))x\(Int(size.height))" : name
-            attachment.lifetime = .keepAlways
-            add(attachment)
         }
     }
 
@@ -113,12 +100,12 @@ final class StripSplitDragTests: XCTestCase {
         let pageC = heading(app, "C"), pageA = heading(app, "A")
         wait("pages C and A side by side", timeout: 10) { pageC.exists && pageA.exists && pageC.frame.maxX <= pageA.frame.minX }
         wait("A, the dragged tab, has the focus") { (app.buttons["addressPill"].value as? String)?.hasSuffix("/a") == true }
-        shot("combined")
+        attachEveryScreen("combined")
         // Parked: the joined icons on their shared plate.
         tab(app, "Plain Test B").tap()
         wait("page B alone", timeout: 10) { self.heading(app, "B").exists && !self.heading(app, "A").exists }
         Thread.sleep(forTimeInterval: 1)
-        shot("parked")
+        attachEveryScreen("parked")
     }
 
     /// A tab moved in the strip, once the tip's time has come (forced here): the one-time tip
@@ -132,10 +119,10 @@ final class StripSplitDragTests: XCTestCase {
             forDuration: 0.8, thenDragTo: to.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)),
             withVelocity: .default, thenHoldForDuration: 0.4
         )
-        XCTAssertTrue(app.staticTexts["Drop a Tab on Another"].waitForExistence(timeout: 5), "the split tip shows after a drag")
+        XCTAssertTrue(app.staticTexts["Drop a Tab on Another"].waitFor(timeout: 5), "the split tip shows after a drag")
         XCTAssertEqual(splits(app).count, 0, "a move made no split")
         Thread.sleep(forTimeInterval: 0.8)
-        shot("split-tip")
+        attachEveryScreen("split-tip")
     }
 
     func testASplitEntryRefusesATab() throws {
@@ -167,6 +154,6 @@ final class StripSplitDragTests: XCTestCase {
         // as a hand does.
         split.pinch(withScale: 8, velocity: 8)
         wait("three tabs, no split") { self.tabs(app).count == 3 && self.splits(app).count == 0 }
-        shot("separated")
+        attachEveryScreen("separated")
     }
 }

@@ -14,13 +14,7 @@ final class StripCaptureTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         continueAfterFailure = true
         executionTimeAllowance = 400
-        server = try TestServer()
-        try server.start()
-        addTeardownBlock { [server] in server?.stop() }
-    }
-
-    private func pause(_ seconds: TimeInterval) {
-        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+        server = try startTestServer()
     }
 
     private func launch(_ paths: [String]) -> XCUIApplication {
@@ -44,18 +38,6 @@ final class StripCaptureTests: XCTestCase {
         while stripTabs(app).count < count, Date() < deadline { pause(0.5) }
     }
 
-    private func shot(_ name: String) {
-        let screens = XCUIScreen.screens
-        for screen in screens {
-            let image = screen.screenshot()
-            let size = image.image.size
-            let attachment = XCTAttachment(screenshot: image)
-            attachment.name = screens.count > 1 ? "\(name)-\(Int(size.width))x\(Int(size.height))" : name
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
-    }
-
     private func note(_ name: String, _ text: String) {
         let attachment = XCTAttachment(string: text)
         attachment.name = name
@@ -68,10 +50,10 @@ final class StripCaptureTests: XCTestCase {
         // Three long titles: the strip is narrower than its lane, its tabs as wide as the titles
         // need (up to the widest a tab may be).
         var app = launch((1...3).map { "/titled\($0)" })
-        try XCTSkipUnless(strip(app).waitForExistence(timeout: 8), "no tab strip in this window")
+        try XCTSkipUnless(strip(app).waitFor(timeout: 8), "no tab strip in this window")
         waitForTabs(app, count: 3, timeout: 20)
         pause(2)
-        shot("strip-1-titles")
+        attachEveryScreen("strip-1-titles")
 
         // Reloads over three taps, each on another tab.
         let before = strip(app).value as? String ?? ""
@@ -87,19 +69,19 @@ final class StripCaptureTests: XCTestCase {
 
         // Fourteen tabs: more than fit, "+N" at the trailing edge, then at both.
         app = launch((1...14).map { "/tab\($0)" })
-        XCTAssertTrue(strip(app).waitForExistence(timeout: 8))
+        XCTAssertTrue(strip(app).waitFor(timeout: 8))
         waitForTabs(app, count: 14, timeout: 60)
         pause(2)
-        shot("strip-2-overflow-start")
+        attachEveryScreen("strip-2-overflow-start")
         strip(app).swipeRight(velocity: 600)
         pause(2)
-        shot("strip-3-overflow-middle")
+        attachEveryScreen("strip-3-overflow-middle")
 
         // The gallery over a dense grid: its bar on a paper ground.
         app.buttons["tabs"].tap()
-        XCTAssertTrue(app.scrollViews["tabGallery"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 5))
         pause(2)
-        shot("strip-4-gallery")
+        attachEveryScreen("strip-4-gallery")
         app.terminate()
     }
 }

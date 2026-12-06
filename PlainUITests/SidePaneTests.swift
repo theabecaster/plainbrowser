@@ -230,6 +230,13 @@ final class SidePaneTests: XCTestCase {
         }
         let row = app.descendants(matching: .any).matching(identifier: "messages.row").element(boundBy: 0)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
+        // The other way first, as the capture does: its actions, then a tap that puts them away.
+        row.swipeLeft()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertTrue(list.exists && list.isHittable, "the pane stays open after the trailing swipe")
+        list.tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertTrue(list.exists && list.isHittable, "the pane stays open after the tap")
         row.swipeRight()
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         XCTAssertTrue(list.exists && list.isHittable, "the pane stays open")

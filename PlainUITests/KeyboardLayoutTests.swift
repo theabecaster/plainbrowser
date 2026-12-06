@@ -46,8 +46,9 @@ final class KeyboardLayoutTests: XCTestCase {
             XCTAssertTrue(keyboard.exists, "\(scene): the keyboard is up")
             let keys = keyboard.frame
             XCTAssertLessThanOrEqual(field.frame.maxY, keys.minY + 1, "\(scene): the code over the keys: \(field.frame), keys \(keys)")
-            let whole = notNow.frame.maxY <= keys.minY + 1
-            let under = notNow.frame.minY >= keys.minY - 1
+            // The button's frame may meet the keys' rounded top by a few points; its label can't.
+            let whole = notNow.frame.maxY <= keys.minY + 4
+            let under = notNow.frame.minY >= keys.minY - 4
             XCTAssertTrue(whole || under, "\(scene): Not Now cut by the keys: \(notNow.frame), keys \(keys)")
             app.terminate()
         }

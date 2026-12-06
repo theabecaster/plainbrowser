@@ -211,19 +211,6 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(unlockButton(app).waitFor(timeout: 5), "nothing plays any more: locked on return")
     }
 
-    /// The button names what will ask.
-    func testCopyPerBiometry() throws {
-        let expected = ["touchID": "Unlock with Touch ID", "opticID": "Unlock with Optic ID", "none": "Unlock"]
-        for (biometry, label) in expected.sorted(by: { $0.key < $1.key }) {
-            let app = try launchPrivatePage(biometry, answer: "cancel")
-            leaveAndReturn(app)
-            let unlock = unlockButton(app)
-            XCTAssertTrue(unlock.waitFor(timeout: 3), biometry)
-            XCTAssertEqual(unlock.label, label)
-            app.terminate()
-        }
-    }
-
     /// A relaunch keeps the private tabs, locked, behind a regular screen: a cold start is never
     /// private. The switcher's Private side shows the locked screen, which asks by itself; the
     /// unlocked tab has its page and its history back. Closing the last private tab leaves

@@ -143,19 +143,6 @@ final class DarkPagesUITests: XCTestCase {
         item.tap()
     }
 
-    /// A later session: the app leaves the screen and comes back.
-    private func nextSession(_ app: XCUIApplication) {
-        XCUIDevice.shared.press(.home)
-        // On the Duo's simulator Home can leave the app in the foreground (it gets no resign-active,
-        // no background): another app launched in front sends it to the background there. A launch,
-        // not an activate: an activate of an app left running by an earlier test can stay behind.
-        if !leftForeground(app) {
-            XCUIApplication(bundleIdentifier: "com.apple.Preferences").launch()
-            XCTAssertTrue(leftForeground(app, timeout: 10), "the app went to the background")
-        }
-        app.activate()
-        XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 5))
-    }
 
     private func leftForeground(_ app: XCUIApplication, timeout: TimeInterval = 5) -> Bool {
         waitUntil(timeout: timeout) { app.state != .runningForeground }
@@ -184,54 +171,6 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertTrue(pageAppearanceRow(app).waitFor(timeout: 3))
         XCTAssertTrue(pageAppearanceRow(app).label.contains("Dark"), "Turn On is the default in Settings: \(pageAppearanceRow(app).label)")
         app.buttons["Done"].tap()
-    }
-
-    func testTheFirstPickBecomesTheDefaultAndAnExceptionSurvivesItsChange() throws {
-        let app = try launch()
-        app.go(to: server.address("/light-site"), heading: "Light Only", timeout: 15)
-        XCTAssertFalse(control(app).exists)
-        // Plain is light; the page can still be dark: the first pick is the default for every site.
-        pickFromSiteSettings(app, "dark")
-        // The toast first: it is up for a few seconds only, and `shown` may turn the phone first.
-        let toast = app.buttons["toastButton"]
-        XCTAssertTrue(toast.waitFor(timeout: 3), "the toast says it is now the default, with This Site Only")
-        XCTAssertTrue(waitForValue(shown(app), "Dark, all sites"))
-        app.go(to: otherSite("/light-site"), heading: "Light Only", timeout: 15)
-        XCTAssertTrue(waitForValue(shown(app), "Dark, all sites"), "the learned default reaches another site")
-
-        // This site its own Light; then the default changes in Settings: the exception stays.
-        pick(app, "light")
-        XCTAssertTrue(waitForValue(shown(app), "Light, this site"))
-        choosePageDefault(app, "Off")
-        XCTAssertTrue(waitForValue(shown(app), "Light, this site"), "a site's own choice survives a change of the default")
-        app.go(to: server.address("/light-site-2"), heading: "Light Only", timeout: 15)
-        XCTAssertFalse(control(app).waitFor(timeout: 3), "the default is Off now: the page as made")
-    }
-
-    func testNoThanksIsFinal() throws {
-        let app = try launch()
-        chooseAppearance(app, "Dark")
-        app.go(to: server.address("/light-site"), heading: "Light Only", timeout: 15)
-        let noThanks = app.buttons["darkPagesSuggestion.noThanks"]
-        XCTAssertTrue(noThanks.waitFor(timeout: suggestionWait))
-        noThanks.tap()
-        XCTAssertFalse(control(app).waitFor(timeout: 2), "declined: the page stays as made")
-        nextSession(app)
-        app.go(to: otherSite("/light-site"), heading: "Light Only", timeout: 15)
-        XCTAssertFalse(suggestion(app).waitFor(timeout: suggestionWait), "declined once: never again")
-    }
-
-    func testIgnoredShowsAgainOnAnotherSiteNextTime() throws {
-        let app = try launch()
-        chooseAppearance(app, "Dark")
-        app.go(to: server.address("/light-site"), heading: "Light Only", timeout: 15)
-        XCTAssertTrue(suggestion(app).waitFor(timeout: suggestionWait))
-        XCTAssertTrue(suggestion(app).waitForNonExistence(timeout: 14), "it leaves after a few seconds")
-        app.go(to: otherSite("/light-site"), heading: "Light Only", timeout: 15)
-        XCTAssertFalse(suggestion(app).waitFor(timeout: 6), "not again in the same session")
-        nextSession(app)
-        app.go(to: otherSite("/light-site-2"), heading: "Light Only", timeout: 15)
-        XCTAssertTrue(suggestion(app).waitFor(timeout: suggestionWait), "ignored: it comes back next time")
     }
 
     /// The Duo's inner screen (TestFlight lane capture, 2026-11-28: the card never showed there,

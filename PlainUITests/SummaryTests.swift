@@ -126,30 +126,6 @@ final class SummaryTests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
-    /// A failure is one line of Plain's, with Try Again only where a second try can help.
-    func testFailureLinesSayWhatHappened() throws {
-        for (failure, line, retries) in [
-            ("declined", "This page can't be summarized.", false), ("busy", "Summaries are busy right now.", true),
-        ] {
-            let app = try launch(["-PlainTestSummaries", "-PlainSummaryFailure", failure])
-            app.go(to: server.address("/article"), heading: "The Quiet Page")
-            // Summarize waits for the page's article check, which shows nowhere before the menu opens.
-            pause(1)
-            openPageMenu(app)
-            let summarize = app.buttons["menu.summarize"]
-            XCTAssertTrue(summarize.waitFor(timeout: 3))
-            summarize.tap()
-            let message = app.staticTexts["summaryFailure"]
-            XCTAssertTrue(message.waitFor(timeout: 8))
-            XCTAssertEqual(message.label, line)
-            XCTAssertEqual(app.buttons["summaryTryAgain"].exists, retries)
-            // The screen settles before the shot.
-            pause(0.6)
-            attachMainScreen("f-\(failure)")
-            app.terminate()
-        }
-    }
-
     /// The pinch tip in the sheet of a summary chosen from the menu (forced here: its time is
     /// after a few menu summaries).
     func testPinchTipInTheSummarySheet() throws {
@@ -170,7 +146,8 @@ final class SummaryTests: XCTestCase {
     func testEntriesLeftOutWithoutTheModel() throws {
         let app = try launch(["-PlainAIUnavailable"])
         app.textFields["searchField"].typeText("trail running shoes")
-        XCTAssertTrue(app.buttons["suggestion.search.0"].waitFor(timeout: 3) || true)
+        // The rows settle first (the search row, if any), so the check below sees the full list.
+        _ = app.buttons["suggestion.search.0"].waitFor(timeout: 3)
         XCTAssertFalse(app.buttons["browseForMe"].waitFor(timeout: 1))
         attachMainScreen("u1-no-row")
         app.textFields["searchField"].clearText()

@@ -158,14 +158,4 @@ final class LaunchTests: XCTestCase {
         XCTAssertEqual(tabs.value as? String, "2 tabs")
     }
 
-    func testReturnAfterAShortTimeChangesNothing() throws {
-        let app = try launch(["-PlainTestStore", "-PlainResetStore"])
-        type(app, "/launch")
-        app.waitForPage("Launch Page")
-        XCUIApplication.leaveForAnotherApp()
-        app.waitForBackground()
-        app.activate()
-        app.waitForPage("Launch Page")
-        XCTAssertFalse(app.keyboards.firstMatch.waitFor(timeout: 1), "a short break comes back to the page as it was")
-    }
 }

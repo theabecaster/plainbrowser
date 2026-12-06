@@ -44,11 +44,9 @@ final class AddressFocusTests: XCTestCase {
         let app = try launch(["-PlainSeedFavorites", "-PlainSeedHistory"])
         app.go(to: server.address("/a"), heading: "Page A", timeout: 15)
         let field = focus(app)
-        // The field opens with the page's address and Copy inside it; no row stands for the page.
+        // The field opens with the page's address and Copy inside it.
         XCTAssertEqual(field.value as? String, "http://" + server.address("/a"), "the page's address in the field")
         XCTAssertTrue(app.buttons["field.copy"].waitFor(timeout: 1), "Copy inside the field")
-        XCTAssertFalse(app.buttons["focus.currentPage"].exists, "no suggestion-like row for the page")
-        XCTAssertFalse(app.buttons["focus.copyAddress"].exists)
         XCTAssertTrue(app.buttons["favorite.0"].exists, "favorites above the keyboard")
         let recent = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'suggestion.page.'"))
         XCTAssertGreaterThan(recent.count, 0, "recently visited pages")

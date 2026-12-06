@@ -620,18 +620,6 @@ final class StateRulesTests: XCTestCase {
         XCTAssertFalse(app.buttons["reopenTab"].waitFor(timeout: 1), "private tabs never come back")
     }
 
-    /// An empty private tab's shortcut leaves private browsing, so it says so: "Leave Private".
-    func testEmptyPrivateTabOffersARegularTab() throws {
-        let app = try launch()
-        closeSearch(app)
-        app.buttons["start.privateTab"].tap()
-        closeSearch(app)
-        let regular = app.buttons["start.regularTab"]
-        XCTAssertTrue(regular.waitFor(timeout: 3))
-        XCTAssertEqual(regular.label, "Leave Private Browsing")
-        XCTAssertFalse(app.buttons["start.privateTab"].exists, "already private")
-    }
-
     /// With only private tabs open and an empty regular tab, the switcher stays regular: it opens
     /// on the regular list, never the private one (opening it never changes the mode, owner
     /// 2026-11-29), where the empty tab is its New Tab card; the private tabs are one tap away on

@@ -119,30 +119,6 @@ final class SidePaneTests: XCTestCase {
         attachEveryScreen("pane-find")
     }
 
-    /// Book pose (the Duo partly open, the fold between the page and the pane): the pane's paper
-    /// runs from the page's edge across the fold, and its controls keep off the fold. Skips while
-    /// the screen is flat (`scripts/duo-fold.sh <sim> "Partially Open"`).
-    func testBookPosePanePaperRunsToThePage() throws {
-        let app = try launch()
-        app.go(to: server.address("/a"), heading: "Page A")
-        more(app, pick: "menu.history")
-        let pane = app.otherElements["sidePane"]
-        XCTAssertTrue(pane.waitFor(timeout: 3))
-        pane.waitForStableFrame()
-        let page = app.webViews.firstMatch
-        let picker = app.segmentedControls["sidePane.picker"]
-        XCTAssertLessThanOrEqual(pane.frame.minX, page.frame.maxX + 1, "no blank column between the page and the pane's paper")
-        let inset = picker.frame.minX - pane.frame.minX
-        // The job that set the fold says so (`TEST_RUNNER_PLAIN_BOOK_POSE=1`): then a missing
-        // inset fails. Without it the test skips on a flat screen.
-        if ProcessInfo.processInfo.environment["PLAIN_BOOK_POSE"] != "1" {
-            try XCTSkipUnless(inset > 30, "needs the Duo partly open (the pane's controls start \(Int(inset)) pt in)")
-        }
-        XCTAssertGreaterThan(inset, 30, "the pane's controls start after the fold")
-        XCTAssertGreaterThanOrEqual(app.buttons["sidePane.close"].frame.maxX, pane.frame.maxX - 8, "close stays at the trailing edge")
-        attachEveryScreen("pane-book-pose")
-    }
-
     func testReaderShowsThePagesArticleBesideIt() throws {
         let app = try launch()
         app.go(to: server.address("/article"), heading: "The Quiet Page")

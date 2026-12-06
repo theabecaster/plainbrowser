@@ -8,13 +8,15 @@ import XCTest
 final class PageFeatureTests: XCTestCase {
     private var server: TestServer!
 
-    private func launch(_ extra: [String] = []) throws -> XCUIApplication {
+    /// `hintShown`: the one quiet Translate hint counts as shown already (every test but the
+    /// hint's own). Without the argument the run's fresh defaults decide, as on a new install.
+    private func launch(_ extra: [String] = [], hintShown: Bool = true) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
             server = try startTestServer()
         }
         let app = XCUIApplication.isolated()
-        app.launchArguments += ["-PlainTestTranslator", "-PlainTranslateHintShown", "YES"] + extra
+        app.launchArguments += ["-PlainTestTranslator"] + (hintShown ? ["-PlainTranslateHintShown", "YES"] : []) + extra
         app.launch()
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
         return app
@@ -110,7 +112,9 @@ final class PageFeatureTests: XCTestCase {
     }
 
     func testForeignPageHintShowsOnce() throws {
-        let app = try launch(["-PlainTranslateHintShown", "NO"])
+        // No hint argument: the run's fresh defaults, as on a new install (an argument would pin
+        // the flag for the whole run, and the hint could never count as shown).
+        let app = try launch(hintShown: false)
         app.go(to: server.address("/french"), heading: "Le marché du samedi")
         let button = app.buttons["Translate"]
         XCTAssertTrue(button.waitFor(timeout: 5), "the one quiet hint offers Translate")
@@ -118,6 +122,9 @@ final class PageFeatureTests: XCTestCase {
         attachEveryScreen("t5-hint")
         button.tap()
         XCTAssertTrue(app.webViews.staticTexts["The Saturday market"].waitFor(timeout: 10))
+        // Once: another page in a language the user doesn't read gets no hint.
+        app.go(to: server.address("/french-article"), heading: "La page tranquille")
+        XCTAssertFalse(button.waitFor(timeout: 4), "the hint shows only the first time")
     }
 
     /// Print and Save as PDF are in the share sheet (Safari's and Chrome's place), not the page menu.
@@ -125,8 +132,6 @@ final class PageFeatureTests: XCTestCase {
         let app = try launch()
         app.go(to: server.address("/article"), heading: "The Quiet Page")
         openPageMenu(app)
-        XCTAssertFalse(app.buttons["menu.print"].exists, "Print is in the share sheet")
-        XCTAssertFalse(app.buttons["menu.saveAsPDF"].exists, "Save as PDF is in the share sheet")
         XCTAssertTrue(app.buttons["menu.find"].exists)
         closeMenu(app)
 

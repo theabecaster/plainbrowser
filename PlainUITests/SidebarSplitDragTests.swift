@@ -233,6 +233,8 @@ final class SidebarSplitDragTests: XCTestCase {
     /// The rows in right-to-left (titled, then the rail) and at the largest accessibility size,
     /// for reading: mirrored rows, the × capped with the title.
     func testCaptureTheRowsInRightToLeftAndAtTheLargestSize() throws {
+        // Shots only, no checks: a capture, on request like the others.
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch(extra: SidePaneDividerTests.rightToLeft)
         wait("three rows", timeout: 30) { self.rows(app).count == 3 }
         // Settle before the shot.

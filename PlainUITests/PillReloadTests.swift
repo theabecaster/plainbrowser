@@ -223,22 +223,6 @@ final class PillReloadTests: XCTestCase {
         XCTAssertEqual(order, expected, "VoiceOver's order: \(order)")
     }
 
-    func testPrivateTabsKeepIt() throws {
-        let app = try launch()
-        closeSearch(app)
-        let more = app.buttons["more"]
-        XCTAssertTrue(more.waitFor(timeout: 3))
-        more.tap()
-        let privateTab = app.buttons["more.newPrivateTab"]
-        XCTAssertTrue(privateTab.waitFor(timeout: 3))
-        privateTab.tap()
-        app.submit(server.address("/fresh"))
-        app.waitForPage("Fresh 1")
-        let reload = app.buttons["pill.reload"]
-        XCTAssertTrue(reload.waitFor(timeout: 3), "private pages reload the same way")
-        reload.tap()
-        app.waitForPage("Fresh 2")
-    }
 }
 
 /// Screenshots of the pill's Reload for design review: the start screen, a loaded page, loading

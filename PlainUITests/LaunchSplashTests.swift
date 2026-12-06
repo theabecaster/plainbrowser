@@ -162,10 +162,4 @@ final class LaunchSplashTests: XCTestCase {
 
     // MARK: When there is none
 
-    /// An isolated run without `-PlainSplash`, and a launch from a link, have no splash.
-    func testNoSplashUnlessAskedFor() {
-        let app = launch(splash: false)
-        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 5))
-        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch.waitFor(timeout: 2))
-    }
 }

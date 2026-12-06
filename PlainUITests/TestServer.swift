@@ -25,7 +25,6 @@ import UIKit
 /// - `/article`: a readerable article (Reader), with a link to `/b`.
 /// - `/location`: asks for the location (a permission prompt).
 /// - `/framed-location`: an iframe (`/location-frame`) whose Find Me button asks for the location.
-/// - `/motion`:a button that asks for motion sensors (a permission prompt after a tap).
 /// - `/camera`: asks for the camera and microphone as it loads (a video call's first page).
 /// - `/photo`: a picture (`/sunset.svg`) to long-press for Save Image.
 /// - `/framed-photo`: the same linked picture inside an iframe (`/photo-frame`).
@@ -387,7 +386,7 @@ final class TestServer: @unchecked Sendable {
         // Query strings don't change the page (tests use long tracking addresses).
         let path = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
         // `/tab<n>`: a page in its own strong color with a big number, so frames of the switcher's
-        // motion tell every card apart (SwitcherMotionCaptureTests).
+        // motion tell every card apart (the strip walks in CaptureTests).
         if path.hasPrefix("/tab"), let n = Int(path.dropFirst(4)) {
             let hue = (n * 47) % 360
             let css = "html,body{margin:0;min-height:100%;background:hsl(\(hue),70%,48%);color:#fff}"
@@ -648,7 +647,7 @@ final class TestServer: @unchecked Sendable {
                 + " if (text !== shown) { shown = text; document.getElementById('stats').textContent = text; } }, 500);"
                 + "</script>"
             return ("200 OK", styled("Plain Light Site", "body{background:#fff;color:#222;margin:0}", body))
-        case "/dark-only-site", "/dark-only-site-2":
+        case "/dark-only-site":
             // A site designed only in dark, the mirror of `/light-site`: a near-black page, a
             // colored header, a raised card, a picture, an emoji. Light lightens it.
             let photo = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='120'>"
@@ -838,15 +837,6 @@ final class TestServer: @unchecked Sendable {
             return ("200 OK", Self.bigPage)
         case "/slow", "/held":
             return ("200 OK", html("Plain Slow", "<h1>Slow Page</h1>"))
-        case "/motion":
-            return ("200 OK", html("Plain Motion", """
-                <h1 id="state">Motion</h1>
-                <p><button id="ask" style="font-size:22px;padding:12px 20px" onclick="
-                  DeviceMotionEvent.requestPermission()
-                    .then(r => { document.getElementById('state').textContent = 'Motion ' + r; })
-                    .catch(e => { document.getElementById('state').textContent = 'Motion error'; });
-                ">Use Motion</button></p>
-                """))
         case "/camera":
             return ("200 OK", html("Plain Camera", """
                 <h1 id="state">Calling</h1>

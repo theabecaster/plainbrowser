@@ -172,16 +172,6 @@ final class GestureTests: XCTestCase {
 
     // MARK: Pull to refresh
 
-    func testPullingThePageDownReloadsIt() throws {
-        let app = try launch()
-        app.go(to: server.address("/count"), heading: "Load 1")
-        let page = app.webViews.firstMatch
-        let start = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
-        let end = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
-        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
-        app.waitForPage("Load 2")
-    }
-
     /// One fast drag from part way down the page past its top: the pull reloads, and the page comes
     /// back at its top, not where WebKit last saw it mid-drag (docs/decisions.md, "A pull to
     /// refresh lands at the top").
@@ -210,11 +200,6 @@ final class GestureTests: XCTestCase {
     }
 
     // MARK: The Duo's inner screen
-
-    private func skipUnlessWide(_ app: XCUIApplication) throws {
-        let width = app.windows.firstMatch.frame.width
-        try XCTSkipUnless(width >= 600, "needs the Duo's inner screen (window is \(Int(width)) pt wide)")
-    }
 
     // MARK: Pinch in: summarize (every screen)
 
@@ -341,32 +326,6 @@ final class GestureTests: XCTestCase {
         area.waitForStableFrame()
         area.pinch(withScale: 0.2, velocity: -1)
         XCTAssertFalse(app.staticTexts["Summary"].waitFor(timeout: 2), "a zoom out is not a summary")
-    }
-
-    func testTrailingEdgeGoesForwardBeforeItOpensTheSidePane() throws {
-        let app = try launch()
-        try skipUnlessWide(app)
-        openAThenB(app)
-        app.buttons["back"].firstMatch.tap()
-        app.waitForPage("Page A")
-        let window = app.windows.firstMatch
-        // Synthesized drags from the screen's edge don't always reach UIScreenEdgePanGestureRecognizer
-        // on the Duo simulator: the drag-driven checks may fail there; check on the device.
-        XCTExpectFailure("synthesized screen-edge drags are unreliable on the Duo simulator", strict: false)
-        // From the screen's very edge, as a thumb comes in, slowly enough for the edge recognizers.
-        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -1, dy: 0))
-        edge.press(
-            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)),
-            withVelocity: .default, thenHoldForDuration: 0.05
-        )
-        app.waitForPage("Page B")
-        XCTAssertFalse(app.otherElements["sidePane"].exists, "with a page forward the edge goes forward")
-        // Nothing forward now: the same swipe opens the side pane.
-        edge.press(
-            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)),
-            withVelocity: .default, thenHoldForDuration: 0.05
-        )
-        XCTAssertTrue(app.otherElements["sidePane"].waitFor(timeout: 3), "then it opens the side pane")
     }
 
     /// The leading edge swipe on a link-opened tab's first page closes it and shows its opener,

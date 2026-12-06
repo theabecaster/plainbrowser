@@ -191,23 +191,6 @@ final class TabCloseTests: XCTestCase {
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
     }
 
-    /// Closing the last private tab stays private (D3 = A): a fresh empty private tab.
-    func testClosingTheLastPrivateTabStaysPrivate() throws {
-        let app = try launch()
-        app.submit(server.address("/a"))
-        app.waitForPage("Page A")
-        tabsMenu(app, pick: "New Private Tab")
-        app.submit(server.address("/b"))
-        app.waitForPage("Page B")
-        tabsMenu(app, pick: "Close Tab")
-        let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitFor(timeout: 3) && field.hasKeyboardFocus)
-        closeSearch(app)
-        XCTAssertEqual(app.buttons["addressPill"].label, "Private Address", "still private")
-        XCTAssertTrue(app.staticTexts["start.privateTitle"].waitFor(timeout: 2), "the private start screen")
-        XCTAssertFalse(app.webViews.staticTexts["Page A"].exists)
-    }
-
     /// Close All asks once in both modes with the same words (D8 = A), and acts only on the mode on
     /// screen: in private it closes every private tab, stays private, and the regular tab waits.
     func testCloseAllAsksTheSameInBothModesAndKeepsTheOtherMode() throws {

@@ -33,16 +33,17 @@ final class IframeLinkMenuTests: XCTestCase {
     }
 
     /// Long-presses the picture named `label` and waits for the link menu (its Copy Link item).
-    /// Skips when the simulator's long press didn't open it.
-    private func openMenu(on label: String, in app: XCUIApplication) throws {
+    /// Fails when two long presses didn't open it: a menu that never opens is a regression, not a
+    /// reason to skip (a skip here once hid every check below).
+    private func openMenu(on label: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) throws {
         let image = app.webViews.images[label]
         let target = image.waitFor(timeout: 3) ? image : app.webViews.links.firstMatch
-        // The synthesized long press misses now and then: one more try before skipping.
+        // The synthesized long press misses now and then: one more try before failing.
         for _ in 0..<2 {
             target.press(forDuration: 1.2)
             if app.buttons["linkMenu.copyLink"].waitFor(timeout: 6) { return }
         }
-        throw XCTSkip("the link menu didn't open on this simulator")
+        XCTFail("the link menu didn't open after two long presses on \(label)", file: file, line: line)
     }
 
     /// A linked picture inside an iframe gets Copy Image, as one in the page itself does.

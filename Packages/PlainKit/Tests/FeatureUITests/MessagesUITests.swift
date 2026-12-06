@@ -179,7 +179,7 @@ import Testing
         let model = MessagesFixtureModel(.standard)
         let conversation = MessagesFixtureModel.Conversation.leo
         let id = model.send(text: "Helo", card: nil, replyingTo: nil, in: conversation)
-        model.edit(id, text: "Hello", in: conversation)
+        #expect(await model.edit(id, text: "Hello", in: conversation))
         let edited = try #require(model.messages(in: conversation).last)
         #expect(edited.text == "Hello" && edited.isEdited)
         model.unsend(id, in: conversation)

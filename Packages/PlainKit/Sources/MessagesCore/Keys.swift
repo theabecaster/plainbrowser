@@ -96,6 +96,16 @@ public enum SecretItem: Hashable, Sendable {
     case session
     case pushSecret
     case snapshotKey
+    /// A new account key this device made to set Messages up again (protocol §6), held on this
+    /// device only until the server takes it; then it becomes `accountKey` and syncs. Written
+    /// to iCloud first, a refused replacement would overwrite the real key on the person's
+    /// other devices (review B3).
+    case pendingAccountKey(ID16)
+    /// The session token of a Sign Out the server has not confirmed yet (offline): retried until
+    /// it is, so the server stops pushing to this phone (review M15). One item per token (its
+    /// id is the token's hash), in the app's own group, so a later Sign Out, which deletes the
+    /// device items, never drops an earlier one.
+    case signOutToken(ID16)
 
     public enum Group: Sendable { case appOnly, shared }
     public enum Accessibility: Sendable { case whenUnlocked, afterFirstUnlockThisDeviceOnly }
@@ -109,11 +119,19 @@ public enum SecretItem: Hashable, Sendable {
         case .session: "session"
         case .pushSecret: "push-secret"
         case .snapshotKey: "snapshot-key"
+        case .pendingAccountKey(let id): "pending-account-key.\(id.hex)"
+        case .signOutToken(let id): "sign-out-token.\(id.hex)"
         }
     }
 
-    /// The account key is in the app's own group, so no extension can reach it (rule 2).
-    public var group: Group { isAccountKey ? .appOnly : .shared }
+    /// The account key is in the app's own group, so no extension can reach it (rule 2); so is a
+    /// pending one.
+    public var group: Group {
+        switch self {
+        case .pendingAccountKey, .signOutToken: .appOnly
+        default: isAccountKey ? .appOnly : .shared
+        }
+    }
 
     /// The account key is `WhenUnlocked`: only foreground user actions use it. Everything else is
     /// `AfterFirstUnlockThisDeviceOnly`, so the NSE opens envelopes while the phone is locked and
@@ -155,6 +173,7 @@ extension SecretStore {
     /// Delete Account (rule 4): the device items, and the account key too.
     public func deleteEverything(account: ID16) throws {
         try deleteDeviceItems()
+        try delete(.pendingAccountKey(account))
         try delete(.accountKey(account))
     }
 
@@ -235,6 +254,8 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
     }
 
     public func deleteDeviceItems() throws {
-        withItems { items in items = items.filter { $0.key.synchronizable } }
+        // As the Keychain store: the shared group's items only (the app's own group keeps the
+        // account key, a pending one and pending sign-outs).
+        withItems { items in items = items.filter { $0.key.synchronizable || $0.key.group == .appOnly } }
     }
 }

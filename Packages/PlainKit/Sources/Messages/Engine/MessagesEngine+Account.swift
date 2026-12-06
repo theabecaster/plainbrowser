@@ -34,7 +34,9 @@ extension MessagesEngine {
                 "POST", "/v1/auth/apple", token: nil,
                 body: AuthWire.Apple(
                     purpose: "sign_in", nonce: nonce, identity_token: identityToken, authorization_code: authorizationCode,
-                    allow_create: true
+                    // "Sign in again" (a session is still on this device) never makes an account
+                    // (review M10): the person picked the wrong method, they did not ask for one.
+                    allow_create: session == nil
                 )
             )
             try await adopt(signedIn, method: .apple, suggestedName: name)
@@ -80,7 +82,8 @@ extension MessagesEngine {
         await boot()
         do {
             let signedIn: AuthWire.SignedIn = try await api.call(
-                "POST", "/v1/auth/email/finish", token: nil, body: AuthWire.EmailFinish(email: email, code: code, purpose: nil)
+                "POST", "/v1/auth/email/finish", token: nil,
+                body: AuthWire.EmailFinish(email: email, code: code, purpose: nil, allow_create: session == nil ? nil : false)
             )
             try await adopt(signedIn, method: .email)
         } catch { throw surfaced(error) }
@@ -188,16 +191,30 @@ extension MessagesEngine {
     }
 
     /// A sign-in's answer becomes this device's session (auth §9.1). A different account than
-    /// the one whose data is on the device first removes that data. `suggestedName` (Apple's)
-    /// becomes a new account's profile name, kept with the session so nothing can lose it; it
-    /// never replaces a profile the account has (protocol §9A, `kept`).
-    private func adopt(_ signedIn: AuthWire.SignedIn, method: SignInMethod, suggestedName: String? = nil) async throws {
+    /// the one whose data is on the device is held, not adopted: the person confirms before that
+    /// data is erased (`confirmAccountSwitch`, review M10). `suggestedName` (Apple's) becomes a
+    /// new account's profile name, kept with the session so nothing can lose it; it never
+    /// replaces a profile the account has (protocol §9A, `kept`).
+    private func adopt(
+        _ signedIn: AuthWire.SignedIn, method: SignInMethod, suggestedName: String? = nil, switchConfirmed: Bool = false
+    ) async throws {
         guard let raw = Base64URL.decode(signedIn.session_token), raw.count == 32 else {
             throw MessagesError.server(code: "bad_token")
         }
         let accountID = signedIn.account.id.uuidString
-        if let old = session, old.accountID != accountID { await eraseLocal(deleteAccountKey: false) }
+        if let old = session, old.accountID != accountID {
+            guard switchConfirmed else {
+                pendingSwitch = (signedIn, method)
+                throw MessagesError.differentAccount
+            }
+            await eraseLocal(deleteAccountKey: false)
+        }
+        pendingSwitch = nil
         do { try config.secrets.write(.session, raw) } catch { throw MessagesError.server(code: "keychain") }
+        // Whatever ran under the session before (an enrollment, a late answer) stops here.
+        sessionEpoch += 1
+        endNotice = nil
+        setSetupStep(.publishing)
         token = signedIn.session_token
         var next = session ?? StoredSession(
             accountID: accountID, handle: nil, memberNumber: signedIn.account.member_number,
@@ -214,6 +231,8 @@ extension MessagesEngine {
         // (the phone returns as a new device, protocol §5 "Returning").
         next.enrolled = false
         next.enrollmentKey = nil
+        next.enrollmentPrekeys = nil
+        next.ended = nil
         let suggested = Self.cleanName(suggestedName ?? "")
         if (signedIn.created || signedIn.account.handle == nil), next.profileName.isEmpty, next.profilePending == nil, !suggested.isEmpty {
             next.profileName = suggested
@@ -229,6 +248,20 @@ extension MessagesEngine {
             await resume()
             emitAccount()
         }
+    }
+
+    /// "Sign in again" reached another account: the person chose to use it. This device's
+    /// Messages data for the old account is erased first.
+    func confirmAccountSwitch() async throws {
+        guard let pending = pendingSwitch else { throw MessagesError.notSignedIn }
+        try await adopt(pending.signedIn, method: pending.method, switchConfirmed: true)
+    }
+
+    /// The person kept the device as it was: the other account's new session is ended.
+    func cancelAccountSwitch() async {
+        guard let pending = pendingSwitch else { return }
+        pendingSwitch = nil
+        try? await api.run("POST", "/v1/auth/sign-out", token: pending.signedIn.session_token, body: MessagesAPI.Empty())
     }
 
     // MARK: Handle
@@ -287,13 +320,36 @@ extension MessagesEngine {
         }
     }
 
+    /// Runs one enrollment at a time: a second resume (or Set Up Again) waits for the one under
+    /// way instead of starting another beside it, which would make two device keys and leave the
+    /// store matching neither (account minors).
+    func runEnrollment(replaceKey: Bool) async throws {
+        while let running = enrollTask {
+            _ = try? await running.value
+            if enrollTask == running { enrollTask = nil }
+        }
+        if !replaceKey, session?.enrolled == true, store != nil { return }
+        let task = Task { try await self.enroll(replaceKey: replaceKey) }
+        enrollTask = task
+        defer { if enrollTask == task { enrollTask = nil } }
+        try await task.value
+    }
+
     /// Publishes this device under the account: the first identity, a new device under the
-    /// account key from iCloud Keychain, or (no account key on this device) a replaced identity.
-    /// Then it opens the store and records the device there.
-    func enroll() async throws {
+    /// account key from iCloud Keychain, or a replaced identity. Then it opens the store and
+    /// records the device there.
+    ///
+    /// Without the account key, setup first waits for iCloud Keychain to bring it (bounded),
+    /// then stops at `.keyMissing` and asks. Only `replaceKey` (the person chose Set Up Again)
+    /// makes a new key, and that key reaches iCloud Keychain only after the server took it
+    /// (protocol §6 "Asking first", review B3).
+    func enroll(replaceKey: Bool = false) async throws {
         guard var session, let token, let account = ID16(uuidString: session.accountID) else { throw MessagesError.notSignedIn }
+        let epoch = sessionEpoch
+        setSetupStep(.publishing)
         emit(.account(accountState))
         let current: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
+        try stillCurrent(epoch, token)
 
         // The device's keys: kept from an attempt whose answer never came, else new.
         let previousDevice = session.enrolled ? nil : session.deviceID.flatMap(ID16.init(uuidString:))
@@ -301,107 +357,129 @@ extension MessagesEngine {
         var deviceID = ID16.random()
         var key = DeviceKey()
         var idempotency = Identifiers.makeClientID(nowMs: nowMs).uuidString
+        var reused = false
         if let pending = session.enrollmentKey, let id = previousDevice, let stored = try config.secrets.deviceKey(),
            serverHead?.list.device(id) == nil || serverHead?.list.device(id)?.deviceKey == stored.publicKey
         {
             deviceID = id
             key = stored
             idempotency = pending
+            reused = true
         }
         try config.secrets.store(key)
         session.deviceID = deviceID.uuidString
         session.enrollmentKey = idempotency
+        if !reused { session.enrollmentPrekeys = nil }
         // Onto the current session, not the snapshot taken before the request (a profile saved
         // meanwhile stays).
         guard var stored = self.session, stored.accountID == session.accountID, self.token == token else { throw MessagesError.notSignedIn }
         stored.deviceID = session.deviceID
         stored.enrollmentKey = session.enrollmentKey
+        stored.enrollmentPrekeys = session.enrollmentPrekeys
         self.session = stored
         saveSession()
 
         var accountKey = try config.secrets.accountKey(account)
+        let pendingKey = try config.secrets.read(.pendingAccountKey(account)).map { try AccountKey(seed: $0) }
         let signed: SignedDeviceList
-        var chain: [SignedDeviceList]
+        var prekeys: [SignedPrekey]
         let now = nowMs
         if let serverHead, serverHead.list.device(deviceID)?.deviceKey == key.publicKey {
             // The earlier attempt was accepted: the session is bound (or binds now with a repeat).
+            // Its prekeys are the ones it sent, which the server holds (review M13).
             signed = serverHead
-            chain = [serverHead]
+            prekeys = (session.enrollmentPrekeys ?? []).compactMap { try? SignedPrekey(pk: $0.pk, sig: $0.sig) }
+            // A replacement the server took while its answer was lost: its key syncs now.
+            if let pendingKey, pendingKey.publicKey == serverHead.list.accountKey {
+                try promoteAccountKey(pendingKey, account: account)
+                accountKey = pendingKey
+            }
             if accountKey?.publicKey != serverHead.list.accountKey { accountKey = nil }
         } else if let serverHead {
+            if accountKey?.publicKey != serverHead.list.accountKey, !replaceKey {
+                // The key is on the person's other device: iCloud Keychain brings it, usually in
+                // seconds. A first-time user sees "Waiting for iCloud Keychain", never a dead end.
+                accountKey = try await waitForAccountKey(account, serverHead.list.accountKey, epoch: epoch, token: token)
+            }
             if let accountKey, accountKey.publicKey == serverHead.list.accountKey {
-                var list: DeviceList
-                do {
-                    list = try DeviceListBuilder.enrollment(
-                        serverHead: serverHead, newDevice: (deviceID, key.publicKey), previousDevice: previousDevice, ownRemoved: [], nowMs: now
-                    )
-                } catch DeviceListBuildError.tooManyDevices {
-                    // Phase 1 has one device per person: at the cap, the oldest entry is a dead
-                    // install of this same phone and is the one replaced (docs/decisions.md).
-                    let oldest = serverHead.list.devices.min { $0.addedIn < $1.addedIn }?.deviceID
-                    list = try DeviceListBuilder.enrollment(
-                        serverHead: serverHead, newDevice: (deviceID, key.publicKey), previousDevice: previousDevice, ownRemoved: [],
-                        replacing: oldest, nowMs: now
+                let list = try enrollmentList(
+                    serverHead: serverHead, devices: current.devices ?? [], newDevice: (deviceID, key.publicKey),
+                    previousDevice: previousDevice, nowMs: now
+                )
+                signed = try SignedDeviceList(signing: list, with: accountKey)
+                prekeys = try makePrekeys(account: account, device: deviceID, listVersion: list.version, key: key, existing: [])
+                try saveEnrollmentPrekeys(prekeys, epoch: epoch, token: token)
+                try await sendEnrollment(token: token) { () async throws(APIError) in
+                    try await self.api.run(
+                        "POST", "/v1/devices", token: token,
+                        body: Wire.EnrollRequest(deviceID: deviceID, list: Wire.SignedList(signed), prekeys: prekeys.map(Wire.SignedPK.init)),
+                        idempotencyKey: idempotency
                     )
                 }
-                signed = try SignedDeviceList(signing: list, with: accountKey)
-                let prekeys = try makePrekeys(account: account, device: deviceID, listVersion: list.version, key: key, existing: [])
-                try await api.run(
-                    "POST", "/v1/devices", token: token,
-                    body: Wire.EnrollRequest(deviceID: deviceID, list: Wire.SignedList(signed), prekeys: prekeys.map(Wire.SignedPK.init)),
-                    idempotencyKey: idempotency
-                )
-                pendingPrekeys = prekeys
             } else {
-                // No account key here (a new phone without iCloud Keychain, a simulator): the
-                // account key is replaced (protocol §6). Contacts see "identity changed".
-                let newKey = AccountKey()
-                try config.secrets.store(newKey, account: account)
-                accountKey = newKey
+                guard replaceKey else {
+                    // The wait ran out: the person decides (Keep Waiting, or Set Up Again).
+                    setSetupStep(.keyMissing)
+                    throw MessagesError.accountKeyMissing
+                }
+                // Set Up Again (protocol §6): a new account key, held on this device only until
+                // the server takes it. Contacts see "identity changed"; the other devices of
+                // the old list are signed out and told why (auth §7.6).
+                let newKey = pendingKey ?? AccountKey()
+                try config.secrets.write(.pendingAccountKey(account), newKey.signing.seed)
                 let list = try DeviceListBuilder.replacement(
                     after: serverHead, newAccountKey: newKey.publicKey, newDevice: (deviceID, key.publicKey), nowMs: now
                 )
                 signed = try SignedDeviceList(signing: list, with: newKey)
-                let prekeys = try makePrekeys(account: account, device: deviceID, listVersion: list.version, key: key, existing: [])
-                try await api.run(
-                    "POST", "/v1/account/identity/replace", token: token,
-                    body: Wire.IdentityRequest(
-                        deviceID: deviceID, accountKey: newKey.publicKey, list: Wire.SignedList(signed),
-                        prekeys: prekeys.map(Wire.SignedPK.init)
-                    ),
-                    idempotencyKey: idempotency
-                )
-                pendingPrekeys = prekeys
+                prekeys = try makePrekeys(account: account, device: deviceID, listVersion: list.version, key: key, existing: [])
+                try saveEnrollmentPrekeys(prekeys, epoch: epoch, token: token)
+                try await sendEnrollment(token: token) { () async throws(APIError) in
+                    try await self.api.run(
+                        "POST", "/v1/account/identity/replace", token: token,
+                        body: Wire.IdentityRequest(
+                            deviceID: deviceID, accountKey: newKey.publicKey, list: Wire.SignedList(signed),
+                            prekeys: prekeys.map(Wire.SignedPK.init)
+                        ),
+                        idempotencyKey: idempotency
+                    )
+                }
+                // Only now, with the server's yes, does the key reach iCloud Keychain.
+                try promoteAccountKey(newKey, account: account)
+                accountKey = newKey
             }
-            chain = [signed]
         } else {
             let first = accountKey ?? AccountKey()
             try config.secrets.store(first, account: account)
             accountKey = first
             let list = try DeviceListBuilder.first(account: account, accountKey: first.publicKey, device: (deviceID, key.publicKey), nowMs: now)
             signed = try SignedDeviceList(signing: list, with: first)
-            let prekeys = try makePrekeys(account: account, device: deviceID, listVersion: 1, key: key, existing: [])
-            try await api.run(
-                "POST", "/v1/account/identity", token: token,
-                body: Wire.IdentityRequest(
-                    deviceID: deviceID, accountKey: first.publicKey, list: Wire.SignedList(signed), prekeys: prekeys.map(Wire.SignedPK.init)
-                ),
-                idempotencyKey: idempotency
-            )
-            pendingPrekeys = prekeys
-            chain = [signed]
+            prekeys = try makePrekeys(account: account, device: deviceID, listVersion: 1, key: key, existing: [])
+            try saveEnrollmentPrekeys(prekeys, epoch: epoch, token: token)
+            try await sendEnrollment(token: token) { () async throws(APIError) in
+                try await self.api.run(
+                    "POST", "/v1/account/identity", token: token,
+                    body: Wire.IdentityRequest(
+                        deviceID: deviceID, accountKey: first.publicKey, list: Wire.SignedList(signed), prekeys: prekeys.map(Wire.SignedPK.init)
+                    ),
+                    idempotencyKey: idempotency
+                )
+            }
         }
+        let chain = [signed]
+        // Signed out or signed in again meanwhile: nothing is written (a Sign Out during setup
+        // stays signed out; the store is not made again under a session that is gone).
+        try stillCurrent(epoch, token)
 
         // The store: a new one, or the one this phone kept (a returning device keeps its
         // history; its queue numbers start again under the new device id).
+        let opened = self.store == nil
         let store = try self.store ?? openStore()
         let handle = session.handle ?? ""
-        let prekeys = pendingPrekeys
-        pendingPrekeys = []
         let keyHash = Crypto.sha256(key.publicKey.raw).raw
         let device = deviceID
         let memberNumber = session.memberNumber
         let head = signed
+        let ownPrekeys = prekeys
         try await store.write { db in
             let contact = try db.contactID(account, nowMs: now)
             try db.execute(
@@ -423,7 +501,8 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE outbox SET bundle = NULL, state = 1 WHERE state = 2")
             try db.execute(sql: "UPDATE outbox SET bundle = NULL WHERE bundle IS NOT NULL")
             try db.execute(sql: "DELETE FROM held_envelope")
-            for p in prekeys {
+            try db.execute(sql: "DELETE FROM held_commit")
+            for p in ownPrekeys {
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO own_prekey (prekey_id, public_key, not_before, not_after, state, delete_by) VALUES (?, ?, ?, ?, 0, ?)",
                     arguments: [
@@ -433,12 +512,22 @@ extension MessagesEngine {
                 )
             }
         }
+        do { try stillCurrent(epoch, token) } catch {
+            // Signed out while the store was written: a store this enrollment made goes again.
+            if opened {
+                store.close()
+                if self.session == nil { removeStoreFiles() }
+            }
+            throw error
+        }
         self.store = store
         deviceKey = key
         own = OwnIdentity(account: account, device: device, handle: session.handle)
         trust = [:]
         chains = [:]
         offered = [:]
+        dataKeys = nil
+        lastSettings = nil
         // The own account's pin: the list this device just signed or found.
         if let pin = try? ContactTrust(firstContact: chain[0]) {
             trust[account] = pin
@@ -448,26 +537,97 @@ extension MessagesEngine {
         // photo are there before anything asks for them.
         // The session may have changed while this enrollment waited (a profile saved, a session
         // ended): only the enrollment's own fields are written onto the current one.
-        guard var current = self.session, current.accountID == session.accountID, self.token == token else {
-            throw MessagesError.notSignedIn
-        }
+        try stillCurrent(epoch, token)
+        guard var current = self.session, current.accountID == session.accountID else { throw MessagesError.notSignedIn }
         current.deviceID = session.deviceID
         current.enrollmentKey = session.enrollmentKey
         self.session = current
         await syncProfile()
-        guard var latest = self.session, latest.accountID == session.accountID, self.token == token else {
-            throw MessagesError.notSignedIn
-        }
+        try stillCurrent(epoch, token)
+        guard var latest = self.session, latest.accountID == session.accountID else { throw MessagesError.notSignedIn }
         latest.enrolled = true
         latest.enrollmentKey = nil
-        session = latest
-        self.session = session
+        latest.enrollmentPrekeys = nil
+        self.session = latest
         saveSession()
+        setSetupStep(.publishing)
         emitAccount()
         emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: head.list.accountKey)))
         writeSessionFile(signedIn: true)
         await afterEnrollment()
         await publishAll()
+    }
+
+    /// The enrollment list (protocol §5 "Returning", "Dormant entries"): the new device in; out go
+    /// the phone's own previous id and every entry the server says is signed out for good, so
+    /// dead entries never pile up. At the cap, the oldest dormant entry makes room; a device in
+    /// use is never pushed out (review M12).
+    private func enrollmentList(
+        serverHead: SignedDeviceList, devices: [Wire.DeviceEntry], newDevice: DeviceListBuilder.NewDevice, previousDevice: ID16?,
+        nowMs: UInt64
+    ) throws -> DeviceList {
+        var removing = Set(devices.filter { $0.signedOut == true }.map(\.deviceID)).filter { serverHead.list.device($0) != nil }
+        if let previousDevice, serverHead.list.device(previousDevice) != nil { removing.insert(previousDevice) }
+        do {
+            return try DeviceListBuilder.next(after: serverHead, adding: [newDevice], removing: removing, nowMs: nowMs)
+        } catch DeviceListBuildError.tooManyDevices {
+            let dormant = Set(devices.filter(\.dormant).map(\.deviceID))
+            let oldest = serverHead.list.devices
+                .filter { dormant.contains($0.deviceID) && !removing.contains($0.deviceID) }
+                .min { $0.addedIn < $1.addedIn }?.deviceID
+            guard let oldest else {
+                setSetupStep(.tooManyDevices)
+                throw MessagesError.tooManyDevices
+            }
+            removing.insert(oldest)
+            return try DeviceListBuilder.next(after: serverHead, adding: [newDevice], removing: removing, nowMs: nowMs)
+        }
+    }
+
+    /// Waits for iCloud Keychain to bring the account key whose public half is `wanted`, up to
+    /// the bounded wait. Nil when it did not come.
+    private func waitForAccountKey(_ account: ID16, _ wanted: Bytes32, epoch: Int, token: String) async throws -> AccountKey? {
+        let deadline = nowMs + UInt64(max(0, config.accountKeyWait) * 1000)
+        setSetupStep(.waitingForKey)
+        while true {
+            if let key = try config.secrets.accountKey(account), key.publicKey == wanted {
+                setSetupStep(.publishing)
+                return key
+            }
+            guard nowMs < deadline else { return nil }
+            await config.sleep(config.accountKeyPoll)
+            try stillCurrent(epoch, token)
+        }
+    }
+
+    /// The new account key, accepted by the server, becomes the account key and syncs.
+    private func promoteAccountKey(_ key: AccountKey, account: ID16) throws {
+        try config.secrets.store(key, account: account)
+        try? config.secrets.delete(.pendingAccountKey(account))
+    }
+
+    /// The enrollment's prekeys are kept with the session before they are sent: a lost answer
+    /// then still knows what the server holds (review M13).
+    private func saveEnrollmentPrekeys(_ prekeys: [SignedPrekey], epoch: Int, token: String) throws {
+        try stillCurrent(epoch, token)
+        session?.enrollmentPrekeys = prekeys.map { SavedPrekey(pk: $0.pk, sig: $0.sig) }
+        saveSession()
+    }
+
+    /// Sends an enrollment request. A final refusal (the server answered and will answer the same
+    /// to this request again) drops the attempt's idempotency key and device id, so the next try
+    /// is a new request rather than a key the server would refuse as reused.
+    private func sendEnrollment(token: String, _ send: () async throws(APIError) -> Void) async throws {
+        do { try await send() } catch {
+            if let status = error.status, [400, 404, 409, 410, 422].contains(status), error.code != "idempotency_in_progress" {
+                session?.enrollmentKey = nil
+                session?.enrollmentPrekeys = nil
+                session?.deviceID = nil
+                saveSession()
+            }
+            if error.code == "reauth_required" { throw MessagesError.reauthRequired }
+            throw error
+        }
     }
 
     /// Api §8 [app]: after every enrollment, before a push token, a stream or the queue, the
@@ -495,25 +655,64 @@ extension MessagesEngine {
 
     /// Keeps 5 prekey windows ahead (protocol §7 rule 1) and deletes private prekeys that are
     /// past their use (rule 6).
+    ///
+    /// New prekeys are recorded as pending (state 3, with their signed bytes) before the upload.
+    /// A lost answer then retries the same keys, which the server takes as a no-op, instead of
+    /// making new ones for windows the server already holds (refused for overlap until those
+    /// windows pass). Private prekeys the store does not know (an attempt that never finished)
+    /// are deleted (review M13).
     func maintainPrekeys() async {
-        guard let store, let own, let deviceKey, let token else { return }
+        guard !prekeyUpkeep, session?.enrolled == true, let store, let own, let deviceKey, let token else { return }
+        prekeyUpkeep = true
+        defer { prekeyUpkeep = false }
+        let epoch = sessionEpoch
         do {
             let now = nowMs
             struct Stored: Sendable {
-                let id: Data, pub: Data, notBefore: Int64, notAfter: Int64, state: Int64, watermark: Int64?
+                let id: Data, pub: Data, notBefore: Int64, notAfter: Int64, state: Int64, watermark: Int64?, pk: Data?, sig: Data?
             }
             let rows = try await store.read { db in
-                try Row.fetchAll(db, sql: "SELECT prekey_id, public_key, not_before, not_after, state, watermark FROM own_prekey").map {
-                    Stored(id: $0["prekey_id"], pub: $0["public_key"], notBefore: $0["not_before"], notAfter: $0["not_after"], state: $0["state"], watermark: $0["watermark"])
+                try Row.fetchAll(db, sql: "SELECT prekey_id, public_key, not_before, not_after, state, watermark, signed_pk, signed_sig FROM own_prekey").map {
+                    Stored(
+                        id: $0["prekey_id"], pub: $0["public_key"], notBefore: $0["not_before"], notAfter: $0["not_after"], state: $0["state"],
+                        watermark: $0["watermark"], pk: $0["signed_pk"], sig: $0["signed_sig"]
+                    )
+                }
+            }
+            // Orphans: private prekeys in the Keychain that no row records. Only while nothing
+            // else can be making prekeys (an enrollment keeps its own beside the session until
+            // they are recorded); no suspension between this check and the deletes.
+            let known = Set(rows.compactMap { ID16($0.id) })
+            if enrollTask == nil, sessionEpoch == epoch, session?.enrolled == true, self.store === store {
+                for id in (try? config.secrets.prekeyIDs()) ?? [] where !known.contains(id) {
+                    try? config.secrets.delete(.prekey(id))
                 }
             }
             let committed = try await store.read { db in try db.int("SELECT queue_committed FROM account WHERE id = 1") ?? 0 }
             let version = trust[own.account]?.head.list.version ?? 1
             var existing = [Prekey]()
             var held = [(id: ID16, notAfter: UInt64)](), retired = [(id: ID16, watermark: UInt64)]()
+            var pending = [SignedPrekey]()
             for row in rows {
                 guard let id = ID16(row.id), let pub = Bytes32(row.pub) else { continue }
                 let notBefore = UInt64(row.notBefore), notAfter = UInt64(row.notAfter)
+                if row.state == Self.prekeyPending {
+                    // Still within its window: sent again as it was.
+                    if notAfter > now, let pk = row.pk, let sig = row.sig, let signed = try? SignedPrekey(pk: pk, sig: sig) {
+                        pending.append(signed)
+                        existing.append(signed.prekey)
+                        continue
+                    }
+                    // Past it, unconfirmed: the server may have taken it (a lost answer) and
+                    // friends may have sealed to it, so it is held like any other and goes by
+                    // rule 6 (its watermark, or the hard limit), never early.
+                    try await store.write { db in
+                        try db.execute(
+                            sql: "UPDATE own_prekey SET state = 0, signed_pk = NULL, signed_sig = NULL WHERE prekey_id = ? AND state = ?",
+                            arguments: [row.id, Self.prekeyPending]
+                        )
+                    }
+                }
                 if row.state != 2 { held.append((id, notAfter)) }
                 if let w = row.watermark { retired.append((id, UInt64(w))) }
                 if let p = try? Prekey(accountID: own.account, deviceID: own.device, listVersion: version, prekeyPub: pub, notBefore: notBefore) {
@@ -528,32 +727,69 @@ extension MessagesEngine {
                 }
             }
             let fresh = try makePrekeys(account: own.account, device: own.device, listVersion: version, key: deviceKey, existing: existing)
-            guard !fresh.isEmpty else { return }
-            try await api.run(
-                "POST", "/v1/devices/me/prekeys", token: token, body: Wire.PrekeysRequest(prekeys: fresh.map(Wire.SignedPK.init))
-            )
+            let upload = Array((pending + fresh).prefix(MessagesRules.maxPrekeyUpload))
+            guard !upload.isEmpty else { return }
+            // A sign-in or erase meanwhile: these keys belong to a device that is gone.
+            do { try stillCurrent(epoch, token) } catch {
+                for p in fresh { try? config.secrets.delete(.prekey(p.prekey.prekeyID)) }
+                return
+            }
+            if !fresh.isEmpty {
+                try await store.write { db in
+                    for p in fresh {
+                        try db.execute(
+                            sql: """
+                                INSERT OR REPLACE INTO own_prekey (prekey_id, public_key, not_before, not_after, state, delete_by, signed_pk, signed_sig)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                                """,
+                            arguments: [
+                                p.prekey.prekeyID.bytes, p.prekey.prekeyPub.raw, Int64(p.prekey.notBefore), Int64(p.prekey.notAfter),
+                                Self.prekeyPending, Int64(p.prekey.notAfter + MessagesRules.prekeyHardDeleteMs), p.pk, p.sig,
+                            ]
+                        )
+                    }
+                }
+            }
+            do {
+                try await api.run(
+                    "POST", "/v1/devices/me/prekeys", token: token, body: Wire.PrekeysRequest(prekeys: upload.map(Wire.SignedPK.init))
+                )
+            } catch let error as APIError where !error.isUnknownOutcome && error.status != 401 && error.status != 403 && error.status != 429 {
+                // Refused for good (a window that overlaps one the server holds): this upkeep's
+                // new keys are dropped; the next makes keys for whatever windows are still free.
+                // Keys sent before stay pending: an earlier answer may have been lost after the
+                // server took them.
+                let dropped = fresh.filter { p in upload.contains { $0.prekey.prekeyID == p.prekey.prekeyID } }
+                for p in dropped { try? config.secrets.delete(.prekey(p.prekey.prekeyID)) }
+                try await store.write { db in
+                    for p in dropped { try db.execute(sql: "DELETE FROM own_prekey WHERE prekey_id = ? AND state = ?", arguments: [p.prekey.prekeyID.bytes, Self.prekeyPending]) }
+                }
+                throw error
+            }
             try await store.write { db in
-                for p in fresh {
+                for p in upload {
                     try db.execute(
-                        sql: "INSERT OR REPLACE INTO own_prekey (prekey_id, public_key, not_before, not_after, state, delete_by) VALUES (?, ?, ?, ?, 0, ?)",
-                        arguments: [
-                            p.prekey.prekeyID.bytes, p.prekey.prekeyPub.raw, Int64(p.prekey.notBefore), Int64(p.prekey.notAfter),
-                            Int64(p.prekey.notAfter + MessagesRules.prekeyHardDeleteMs),
-                        ]
+                        sql: "UPDATE own_prekey SET state = 0, signed_pk = NULL, signed_sig = NULL WHERE prekey_id = ? AND state = ?",
+                        arguments: [p.prekey.prekeyID.bytes, Self.prekeyPending]
                     )
                 }
             }
         } catch {
-            handleSessionError(error)
+            handleSessionError(error, token: token)
             Self.log.error("prekey upkeep failed: \(String(describing: error), privacy: .public)")
         }
     }
+
+    /// `own_prekey.state` for a prekey signed and stored but not yet taken by the server
+    /// (docs/messages-storage.md, engine state; review M13).
+    static let prekeyPending: Int64 = 3
 
     func registerPushToken(_ pushToken: Data, sandbox: Bool) async {
         self.pushToken = (pushToken, sandbox)
         guard session?.enrolled == true, let token else { return }
         // The push secret keys the conversation references in push payloads (protocol §4).
         guard let secret = try? PushSecret.ensure(in: config.secrets) else { return }
+        let key = pushKey(pushToken, sandbox: sandbox)
         do {
             try await api.run(
                 "PUT", "/v1/devices/me/push", token: token,
@@ -561,37 +797,202 @@ extension MessagesEngine {
                     token: Hex.encode(pushToken), environment: sandbox ? .sandbox : .production, pushSecret: secret, filtering: false
                 )
             )
-        } catch { handleSessionError(error) }
+            pushSentKey = key
+        } catch {
+            // Not taken: the next connect tries again (`didConnect`), so notifications never
+            // wait for a cold launch.
+            pushSentKey = nil
+            handleSessionError(error, token: token)
+        }
+    }
+
+    // MARK: Setup choices (review B3)
+
+    /// Set Up Again: a new account key for this account, after the person chose it. A sign-in
+    /// that is not fresh throws `.reauthRequired`; the Passport reauthenticates and calls again.
+    func replaceAccountKey() async throws {
+        await boot()
+        guard let session, token != nil, !session.invalid, !session.banned, session.handle != nil else { throw MessagesError.notSignedIn }
+        // Only while setting up: a ready device never replaces (it would enroll a second device).
+        guard !session.enrolled || store == nil else { return }
+        let used = token
+        do { try await runEnrollment(replaceKey: true) } catch {
+            // The choice stays on screen after a failure (offline, a fresh sign-in needed).
+            if setupStep == .publishing || setupStep == .waitingForKey { setSetupStep(.keyMissing) }
+            throw surfaced(error, token: used)
+        }
+        startLoops()
+    }
+
+    /// Keep Waiting: the bounded wait for the account key runs once more.
+    func retrySetup() async {
+        await boot()
+        setSetupStep(.publishing)
+        emitAccount()
+        await resume()
+    }
+
+    func clearSessionEnd() async {
+        endNotice = nil
+        if session?.ended != nil {
+            session?.ended = nil
+            saveSession()
+        }
+        emit(.sessionEnd(nil))
+    }
+
+    // MARK: Background (account minors: prekeys refreshed only while Plain is open)
+
+    /// A background wake: a sign-out to finish, and prekeys kept ahead. No stream, no queue.
+    func backgroundRefresh() async {
+        await boot()
+        await retryPendingSignOut()
+        guard let session, session.enrolled, !session.invalid, !session.banned, store != nil else { return }
+        await maintainPrekeys()
     }
 
     // MARK: Leaving
 
+    /// Sign Out. This device's Messages data goes at once, online or not. The server is told in
+    /// order: the push token first (no more notifications here), then this device out of the
+    /// account's list when this device holds the account key and is not the last one (so no
+    /// dead entry stays, review M12), then the session. Without an answer, the session token is
+    /// kept alone and the same steps run again at each start until the server confirms (M15).
     func signOut() async {
         await boot()
-        if let token {
-            // Best effort: the session also ends by itself; the device's data goes either way.
-            try? await api.run("POST", "/v1/auth/sign-out", token: token, body: MessagesAPI.Empty())
+        let held = token
+        var confirmed = true
+        if let held {
+            await removeOwnDevice(token: held)
+            confirmed = await finishSignOut(token: held)
         }
         await eraseLocal(deleteAccountKey: false)
+        if !confirmed, let held, let raw = Base64URL.decode(held), raw.count == 32, let id = ID16(Crypto.sha256(raw).raw.prefix(16)) {
+            do {
+                try config.secrets.write(.signOutToken(id), raw)
+                var ids = pendingSignOutIDs()
+                if !ids.contains(id) { ids.append(id) }
+                savePendingSignOutIDs(ids)
+            } catch {
+                Self.log.error("pending sign-out not kept: \(String(describing: error), privacy: .public)")
+            }
+        }
+    }
+
+    /// Where the pending sign-outs' ids are listed: beside the session file, which a sign-out
+    /// removes; this one stays until each is confirmed. Ids only, never the tokens.
+    private var signOutsURL: URL? { config.directory?.appending(path: "signouts.json") }
+
+    func pendingSignOutIDs() -> [ID16] {
+        let names: [String]
+        if let url = signOutsURL {
+            names = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+        } else {
+            names = memorySignOuts
+        }
+        return names.compactMap { Hex.decode($0).flatMap(ID16.init) }
+    }
+
+    private func savePendingSignOutIDs(_ ids: [ID16]) {
+        let names = ids.map(\.hex)
+        guard let url = signOutsURL, let directory = config.directory else {
+            memorySignOuts = names
+            return
+        }
+        if names.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(names).write(to: url, options: [.atomic])
+    }
+
+    /// The push token off, then the session ended. True when the server confirmed, or answered
+    /// that the session is already gone.
+    private func finishSignOut(token: String) async -> Bool {
+        do {
+            try await api.run("DELETE", "/v1/devices/me/push", token: token)
+        } catch {
+            if error.status == 401 { return true }
+            // An unbound session has no device to unregister (403): on to the sign-out.
+            if error.isUnknownOutcome || error.status == 429 { return false }
+        }
+        do {
+            try await api.run("POST", "/v1/auth/sign-out", token: token, body: MessagesAPI.Empty())
+            return true
+        } catch {
+            return !(error.isUnknownOutcome || error.status == 429)
+        }
+    }
+
+    /// Sign-outs the server has not confirmed: each tried again; only a confirmed one is dropped.
+    func retryPendingSignOut() async {
+        guard !signOutRetrying else { return }
+        signOutRetrying = true
+        defer { signOutRetrying = false }
+        for id in pendingSignOutIDs() {
+            let raw = (try? config.secrets.read(.signOutToken(id))).flatMap { $0 }
+            let done: Bool
+            if let raw { done = await finishSignOut(token: Base64URL.encode(raw)) } else { done = true }
+            guard done else { continue }
+            try? config.secrets.delete(.signOutToken(id))
+            savePendingSignOutIDs(pendingSignOutIDs().filter { $0 != id })
+        }
+    }
+
+    /// Removes this device from the account's list before signing out, when it can: it holds the
+    /// account key and is not the only device (a list is never empty). Best effort: offline,
+    /// the entry stays and the account's next enrollment drops it as signed out.
+    private func removeOwnDevice(token: String) async {
+        guard session?.enrolled == true, let own, let key = try? config.secrets.accountKey(own.account) else { return }
+        do {
+            let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(own.account.uuidString)/devices", token: token)
+            guard let head = try answer.list?.parsed(), head.list.accountKey == key.publicKey, head.isSignedByOwnKey,
+                  head.list.device(own.device) != nil, head.list.devices.count > 1
+            else { return }
+            let list = try DeviceListBuilder.next(after: head, removing: [own.device], nowMs: nowMs)
+            let signed = try SignedDeviceList(signing: list, with: key)
+            try await api.run("PUT", "/v1/account/devices", token: token, body: Wire.ListRequest(list: Wire.SignedList(signed)))
+        } catch {
+            Self.log.error("device removal at sign-out failed: \(String(describing: error), privacy: .public)")
+        }
     }
 
     func deleteAccount() async throws {
+        // This phone's own deletion: the stream's revocation that races the answer must not say
+        // "deleted from another device".
+        deletingAccount = true
+        defer { deletingAccount = false }
         do {
             try await authed { token throws(APIError) in
                 try await self.api.run("POST", "/v1/account/delete", token: token, body: MessagesAPI.Empty())
             }
         } catch {
+            // The deletion went through while its answer was lost, and the server told this
+            // device another way (the stream's revocation, a retry's 401): it is done.
+            if endNotice == .accountDeleted { return }
             // Only the server's yes deletes the account key: an ended session proves nothing.
             throw surfaced(error)
         }
         await eraseLocal(deleteAccountKey: true)
+        endNotice = nil
+        emit(.sessionEnd(nil))
     }
 
     /// Removes Messages from this device: the loops, the store and its files, the session and
     /// the device's Keychain items. The account key stays unless the account itself is deleted
     /// (protocol §4 rule 4: deleting a synchronizable item deletes it on every device).
-    func eraseLocal(deleteAccountKey: Bool) async {
+    /// `notice` is the line the signed-out Passport shows (an account deleted elsewhere).
+    func eraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) async {
+        eraseLocalNow(deleteAccountKey: deleteAccountKey, notice: notice)
+    }
+
+    /// `eraseLocal` without a suspension point, for callers that must erase exactly the account
+    /// they just checked (an `account_deleted` answer).
+    func eraseLocalNow(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) {
         stopLoops()
+        // Work begun under the session (an enrollment waiting for a key) stops before it writes.
+        sessionEpoch += 1
         let account = session.flatMap { ID16(uuidString: $0.accountID) }
         store?.close()
         store = nil
@@ -600,6 +1001,7 @@ extension MessagesEngine {
             try? config.secrets.deleteEverything(account: account)
         } else {
             try? config.secrets.deleteDeviceItems()
+            if let account { try? config.secrets.delete(.pendingAccountKey(account)) }
         }
         session = nil
         storePhoto(nil)
@@ -609,8 +1011,13 @@ extension MessagesEngine {
         trust = [:]
         chains = [:]
         offered = [:]
+        dataKeys = nil
+        lastSettings = nil
         liveCodes = []
         signupTicket = nil
+        pendingSwitch = nil
+        endNotice = notice
+        setSetupStep(.publishing)
         saveSession()
         writeSessionFile(signedIn: false)
         emitAccount()
@@ -636,6 +1043,27 @@ extension MessagesEngine {
                 if !banned { await resume() }
             }
             return banned ? status.rule : nil
-        } catch { throw surfaced(error) }
+        } catch {
+            throw surfaced(error, token: token)
+        }
+    }
+
+    /// The stream was revoked (api §6): a ban, a session that ended, or this device left the
+    /// list. The status call tells which; no answer changes nothing (account minors: a ban is
+    /// not shown as "Sign in again").
+    func streamRevoked(token: String) async {
+        do {
+            let status: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: token)
+            guard self.token == token else { return }
+            if status.state == "banned", session?.banned != true {
+                session?.banned = true
+                session?.bannedRule = status.rule
+                saveSession()
+                stopLoops()
+                emitAccount()
+            }
+        } catch {
+            handleSessionError(error, token: token)
+        }
     }
 }

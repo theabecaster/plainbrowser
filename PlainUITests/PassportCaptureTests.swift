@@ -77,6 +77,24 @@ final class PassportCaptureTests: XCTestCase {
         intro.terminate()
     }
 
+    /// A phone without the account key (review B3): the wait, the choice and its confirmation;
+    /// why a session ended; a sign-in that reached another account (M10, M14).
+    func testCapture6Lifecycle() throws {
+        for scene in ["setup-waiting", "setup-missing", "setup-confirm", "setup-many", "again-replaced", "again-email", "deleted", "switch"] {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainPassport", scene == "setup-confirm" ? "setup-missing" : scene]
+            app.launch()
+            pause(4)
+            if scene == "setup-confirm" {
+                let button = app.buttons["passportSetupAgain"]
+                if button.waitForExistence(timeout: 5) { button.tap() }
+                pause(1.5)
+            }
+            shot("passport-\(scene)")
+            app.terminate()
+        }
+    }
+
     /// The camera scene asks for the camera: answered at once, or the system's alert sits over
     /// every later capture.
     private func answerCameraPrompt() {

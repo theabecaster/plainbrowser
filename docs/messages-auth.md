@@ -254,22 +254,34 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
 
 - **Normalising:** trimmed and lowercased; one `@`, a local part, a domain with a dot and no
   empty label, no spaces, control characters or `<>,;"\`, at most 254 bytes. Provider forms
-  (dots, `+tags`) are not rewritten. Stored only so, and only to sign in.
+  (dots, `+tags`) are not rewritten. Stored only so, and only to sign in. Bans also cover the
+  canonical form (review minor, 2026-12-05): the local part without its `+tag` on every domain,
+  and on Gmail without its dots (`googlemail.com` as `gmail.com`). Creation checks both tags, and
+  a ban writes both (`auth.CanonicalEmail`).
 - **`POST /v1/auth/email/start`** `{"email"}`, no session: makes a new code and sends it; 204. A
-  new code replaces the address's last one (`email_codes`, one row per address), so only the
-  newest works. The code is six uniform decimal digits, stored as HMAC-SHA256 under the rate key
-  (`plain-email-code-v1\0 email \0 code`), live 10 minutes, at most 5 tries. A second start
-  within 30 seconds of the last is 429 `rate_limited` with `retry_after_s`. Limits: 20 starts an
-  hour per source address, 5 an hour per address mailed. A send that fails deletes the code
-  and answers 502 `email_send_failed`; no mailer answers 503 `email_unavailable`. A malformed
-  address is 400 `email_invalid`.
+  new code replaces the address's last one of the same purpose (`email_codes`, one row per
+  address and purpose, `email_purpose_codes`, migration `0015_prod.sql`; the old `email_codes`
+  stays only for the build still serving during that deploy), so only the newest works, and a sign-in code
+  never replaces a re-check code. The code is six uniform decimal digits, stored as HMAC-SHA256
+  under the rate key (`plain-email-code-v1\0 email \0 code`), live 10 minutes, at most 5 tries.
+  A second start within 30 seconds of the last is 429 `rate_limited` with `retry_after_s`, and
+  counts against nothing. Limits (M21, 2026-12-05), each per address kept per purpose: 20 starts
+  an hour per source address; 5 codes an hour and 10 a day per address mailed, checked first and
+  counted only when a code is sent; and the service's daily send budget
+  (`PLAIN_MAIL_DAILY_BUDGET`, default 90, under Resend's free 100 a day), past which start answers
+  503 `email_unavailable` and sends nothing. `/readyz` shows `email_budget` from 80 % of it. A
+  send that fails deletes the code and answers 502 `email_send_failed`; no mailer answers 503
+  `email_unavailable`. A malformed address is 400 `email_invalid`.
 - **`POST /v1/auth/email/finish`** `{"email", "code"}`: SignedIn like Apple (§9), 201 when the
   account was created, 200 for an existing one. The code row is locked, checked and deleted in
   the account's transaction, so a code signs in once. Wrong: 401 `email_code_wrong`, counted on
-  the row (the fifth ends the code) and against the address (15 failures an hour) and the
-  source address (§11's finish limits). Missing, expired, used up, or issued for another purpose:
+  the row (the fifth ends the code) and against the address, purpose and source address together
+  (15 failures an hour; M21: a stranger's guesses never lock the owner out, and guessing stays
+  bounded by 5 tries per code and the sends above) and the source address (§11's finish limits). Missing, expired, used up, or issued for another purpose:
   401 `email_code_expired`. New accounts go through §6.2 (cap, limits, tombstones; the tag is
   `plain-tombstone-v1\0email\0<address>`). Sessions carry `auth_method = 'email'`.
+  `"allow_create": false` (the app's "Sign in again", review M10) finds an existing account or
+  answers 404 `no_account`; the code stays usable. Absent means true.
 - **Reauthentication** (Delete Account, §5.5's rules): `start` with `{"purpose": "reauth"}` and
   the session's bearer sends a code to the account's own address; `finish` with
   `{"purpose": "reauth", "code"}` and the bearer marks the session re-authenticated (204). A
@@ -430,6 +442,12 @@ re-authentication with a method the account already has.
   sets `sessions.reauth_at = now()` and `sessions.reauth_version` = the account's current
   `auth_version` on the session that asked, under the account lock, after rechecking there that
   the method used still belongs to the account.
+- **A sign-in is itself a fresh proof** (review B3, 2026-12-05): every new session is created
+  with `reauth_at = now()` and the account's `auth_version`, so for its first 5 minutes it holds
+  one grant like a reauth's. A new phone that must set Messages up again (protocol §6 "Asking
+  first"), or a Delete Account right after signing in, needs no second sign-in. After 5 minutes,
+  or once spent, the guarded action answers `reauth_required` and the app runs the method's
+  reauth, then retries. Test R1 advances the clock past the sign-in's grant.
 - A guarded action consumes it in its transaction: `UPDATE sessions SET reauth_at = NULL WHERE
   id = $1 AND reauth_at > now() - interval '5 minutes' AND reauth_version = (SELECT auth_version
   FROM accounts WHERE id = $2) RETURNING id`. No row: `reauth_required`. So a grant earned with a
@@ -585,7 +603,12 @@ No email, phone, name, birthday or Apple data beyond `sub` and the refresh token
 An account is created only by `POST /v1/auth/signup` (Apple) or passkey registration finish
 with purpose `sign_up`. In one transaction:
 
-1. Check `max_accounts` and the gate (§6.3). Consume the invite.
+1. Check `max_accounts` and the gate (§6.3). Consume the invite. The cap counts accounts with a
+   handle (M20, 2026-12-05): under the counter row's lock, which still serializes creations,
+   creation counts `state = 'active'` accounts. An account that stops at the handle step holds
+   no place, so a run of such sign-ups cannot fill the cap. Setting a handle is never refused
+   for the cap, so it can be passed by at most the accounts waiting at the handle step (bounded
+   by §11's 50 creations a day). `/readyz` shows `accounts_cap` from 90 % of `max_accounts`.
 2. Check the tombstones (§6.3).
 3. Insert the account (`pending_handle`), the Apple identity or the passkey credential.
 4. Insert the session (unbound, §7.2).
@@ -832,6 +855,25 @@ The app, the Share extension and the Notification Service Extension share one Ke
   exists (§12), under the same lock, and gives up if a token appeared meanwhile.
 - Test K1 (Swift, two processes simulated by two clients over one lock file).
 
+### 7.7 Why a session ended (review B3, M12, M14; 2026-12-05)
+
+A phone whose session ended because of another device or a deletion learns why on its next call,
+instead of a bare "Sign in again".
+
+- When a device-list change removes devices (protocol §5, §6) or Delete Account deletes the
+  account (§8), the token hash of each session it ends is kept in `ended_sessions` with a
+  reason: `device_replaced` (the account key was replaced, `POST /v1/account/identity/replace`),
+  `device_removed` (any other list change that drops the device), `account_deleted`.
+- A request whose token no session holds answers 401 `session_invalid` as always, plus
+  `"reason"` when the token is in `ended_sessions`. Older apps ignore the member.
+- The app: `account_deleted` erases everything Messages holds for the account on that phone,
+  the account key included, and the signed-out Passport says "Your account was deleted from
+  another device." `device_replaced` and `device_removed` keep the phone's data and show the
+  reason on "Sign in again".
+- Rows hold only the token hash and live as long as a session can (90 days); the daily
+  `expire_ended_sessions` job deletes older ones. Plain session expiry and Sign Out record no
+  reason. Test `TestReplaceAfterSignInAndTheReason`, `TestRemovedAndDeletedReasons`.
+
 ## 8. Account deletion at the auth layer
 
 `POST /v1/account/delete`, guarded by a fresh re-authentication (§5.5) when the account has at
@@ -981,7 +1023,10 @@ Counted in Postgres in fixed windows (`INSERT ... ON CONFLICT (bucket, key, wind
 n = n + 1 RETURNING n`), so every process during a deploy overlap shares them. The key for a
 source address is HMAC-SHA256(`RATE_KEY`, address), with IPv6 cut to its /64; raw addresses are
 never stored. Rows are deleted one hour after their window ends. The address comes from the
-header Railway's edge sets (`X-Real-IP`; proof §14), never from a client-set header.
+header Railway's edge sets (`X-Real-IP`; proof §14), never from a client-set header. Behind
+Cloudflare's proxy (the plainbrowser.com Worker), that header holds a Cloudflare edge address;
+with `PLAIN_TRUST_CLOUDFLARE=1`, and only when that address is in Cloudflare's published ranges
+(`httpx/cloudflare.go`), the client is read from `CF-Connecting-IP` instead.
 
 | Bucket | Key | Limit | Window |
 |---|---|---|---|
@@ -992,6 +1037,9 @@ header Railway's edge sets (`X-Real-IP`; proof §14), never from a client-set he
 | Passkey finish failures | credential id | 10 | 1 hour (then `rate_limited` for that credential) |
 | Accounts created | address | 5 | 1 day |
 | Accounts created | whole service | 50 | 1 day (alpha; `plain-server status` shows the count) |
+| Email codes sent (§4A) | address and purpose | 5 / 10 | 1 hour / 1 day (counted only when sent) |
+| Email codes sent | whole service | `PLAIN_MAIL_DAILY_BUDGET` (90) | 1 day |
+| Wrong email codes | address, purpose and source address | 15 | 1 hour |
 | Invite redemption failures | Apple `sub` / address | 5 / 20 | 1 hour (moderation's numbers; the 500-a-day delay as §6.3 says) |
 | Handle check | account | 30 | 1 minute |
 | Handle check | account | 300 | 1 day |

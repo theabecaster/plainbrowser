@@ -56,6 +56,14 @@ func (s *Service) fail(ctx context.Context, rule ratelimit.Rule, key []byte) {
 	}
 }
 
+// count counts one use in its own committed statement, without refusing:
+// for a rule checked before the action and counted only once it happened.
+func (s *Service) count(ctx context.Context, rule ratelimit.Rule, key []byte) {
+	if err := ratelimit.Add(context.WithoutCancel(ctx), s.Pool, s.now(), rule, key); err != nil {
+		s.Log.Error("rate limit write failed", "bucket", rule.Bucket)
+	}
+}
+
 func accountKey(id ids.ID) []byte { return id[:] }
 
 // finishGuard is the limit every sign-in, sign-up and finish endpoint

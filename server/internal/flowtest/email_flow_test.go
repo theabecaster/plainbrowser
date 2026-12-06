@@ -57,7 +57,7 @@ func TestEmailSignUpAndSignIn(t *testing.T) {
 		!strings.Contains(sent[0].HTML, code) {
 		t.Fatalf("template %q", sent[0].Text)
 	}
-	if e.count(`SELECT count(*) FROM email_codes WHERE attempts < 5`) != 0 {
+	if e.count(`SELECT count(*) FROM email_purpose_codes WHERE attempts < 5`) != 0 {
 		t.Fatal("a used code still works")
 	}
 	// The resend wait outlives the code's use.
@@ -118,15 +118,16 @@ func TestEmailReauthAndDelete(t *testing.T) {
 	e := newEnv(t)
 	tok := e.emailSignIn("leo@example.com", 201)
 	e.setHandle(tok, "leo")
+	// The sign-in's own grant lasts 5 minutes (auth §5.5).
+	e.clock.Advance(5*time.Minute + time.Second)
 	e.want(e.call("POST", "/v1/account/delete", tok, map[string]any{}), 403, "reauth_required")
-	e.clock.Advance(31 * time.Second)
 	e.want(e.call("POST", "/v1/auth/email/start", tok, map[string]any{"purpose": "reauth"}), 204, "")
 	code := e.lastCode("leo@example.com")
 	// A reauth code does not sign in.
 	e.want(e.call("POST", "/v1/auth/email/finish", "", map[string]any{"email": "leo@example.com", "code": code}), 401, "email_code_expired")
 	e.want(e.call("POST", "/v1/auth/email/finish", tok, map[string]any{"purpose": "reauth", "code": code}), 204, "")
 	e.want(e.call("POST", "/v1/account/delete", tok, map[string]any{}), 200, "")
-	if e.count(`SELECT count(*) FROM email_identities`) != 0 || e.count(`SELECT count(*) FROM email_codes WHERE attempts < 5`) != 0 {
+	if e.count(`SELECT count(*) FROM email_identities`) != 0 || e.count(`SELECT count(*) FROM email_purpose_codes WHERE attempts < 5`) != 0 {
 		t.Fatal("the address outlived its account")
 	}
 	// An Apple account has no address to reauthenticate with.
@@ -140,7 +141,7 @@ func TestEmailUnavailableAndDevCode(t *testing.T) {
 	e := newEnv(t)
 	e.mail.SetFail(errors.New("provider down"))
 	e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "mia@example.com"}), 502, "email_send_failed")
-	if e.count(`SELECT count(*) FROM email_codes`) != 0 {
+	if e.count(`SELECT count(*) FROM email_purpose_codes`) != 0 {
 		t.Fatal("an unsent code was kept")
 	}
 	e.mail.SetFail(nil)

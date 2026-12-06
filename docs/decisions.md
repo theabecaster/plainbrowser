@@ -8936,3 +8936,341 @@ design is this, user data isn't per device." The name lived only in the device's
 - **The photo is kept now**, in the blob and in a file beside the session, at most 160 KiB
   sealed (a 320-pixel JPEG is far under). It is not yet sent to friends: `profile.avatar` needs
   an attachment upload per conversation, left for the avatar lane.
+
+## Messages accounts and the device lifecycle: review fixes (2026-12-05, fix-accounts lane)
+
+Closes B3, M9, M10, M12, M13, M14, M15 and the account and sign-in minors of
+`research/messages-review-2026-12-05.md` (the "+tag" email ban is the server lane's).
+
+- **A phone without the account key waits, then asks; it never replaces the key by itself**
+  (B3; protocol §6 "Asking first"). Setup waits up to 60 s for iCloud Keychain ("Waiting for
+  iCloud Keychain"), then the Passport offers Check Again or Set Up on This iPhone, which
+  confirms in one plain sentence first. This replaces the account-profile entry's "no account key
+  on this device already means a replaced key": the replacement now happens only on that choice,
+  and the profile's ask-once rule still follows it. Why a minute: iCloud usually syncs within
+  seconds; longer leaves a first-time user on a spinner, and each start waits again.
+- **A sign-in carries its own 5-minute re-authentication** (auth §5.5). Asking a person who just
+  signed in to sign in again before Set Up on This iPhone (an email code twice inside the 30 s
+  resend wait) is a dead end for a first-time user; the sign-in is the same proof a reauth is.
+  Later, `reauth_required` runs the account's reauth and retries. Delete Account right after a
+  sign-in also needs no second step.
+- **The new key reaches iCloud only after the server takes it.** It waits as a device-only
+  Keychain item (`pending-account-key.<id>`), so a refused replacement can't overwrite the real
+  key on the person's other devices.
+- **Sessions ended by another device or a deletion say why** (auth §7.7): `ended_sessions` keeps
+  the token hash and reason for 90 days. A phone whose account was deleted elsewhere erases
+  everything, the account key included (M14); a replaced or removed phone keeps its data and
+  says why on "Sign in again". The 401 keeps `session_invalid` and adds `reason`, so older apps
+  behave as before.
+- **"Sign in again" never makes an account and never erases without asking** (M10). With a
+  session still on the phone, Apple and email sign-ins send `allow_create: false` (email gained
+  the flag; no account answers 404 `no_account`, "No account uses that. Sign in the way you did
+  before."). An email account's "Sign in again" opens on the email step. A sign-in that reaches
+  another account is held: "This is a different account. Messages on this device from your other
+  account will be deleted." Use This Account erases; Cancel ends the new session.
+- **One enrollment at a time, and nothing written after a Sign Out** (minors). A second resume
+  waits for the running enrollment; a session epoch moves on every sign-in and erase, and an
+  enrollment that sees it move stops before it writes (and removes a store it made).
+- **Dead list entries are removed, and only dormant ones are evicted** (M12, protocol §5
+  "Dormant entries"). The server marks signed-out entries (`signed_out`); every enrollment drops
+  them; at the cap the oldest dormant entry goes, and with none dormant setup says "Messages is
+  on too many devices". Sign Out with the account key, not on the last device, removes itself
+  from the list first.
+- **Prekeys are pending before upload and retried byte for byte** (M13, protocol §7 rule 1),
+  with the enrollment's prekeys kept beside the session until its answer is known; orphaned
+  private prekeys are deleted. Engine migration `m4.pending_prekeys`.
+- **Sign Out works offline** (M15). The data goes at once; the token is kept alone
+  (`sign-out-token`) and each start or background wake removes the push token, then ends the
+  session, until the server confirms.
+- **An update is not a fresh install** (M9). Messages' own files in Application Support (the
+  session file or the store) mean this install signed in before: the fresh-install mark is set
+  and nothing is deleted.
+- **Background refresh** (minor). A daily `BGAppRefreshTask` (`<bundle id>.messages-refresh`,
+  the `fetch` background mode) keeps prekeys ahead and finishes a pending sign-out, so a phone
+  not opened for weeks stays reachable. iOS decides when it runs; an app never opened gets few
+  wakes, which is the accepted limit.
+- **Account-state minors.** A ban that reaches the open stream is checked with
+  `GET /v1/account/status` instead of being shown as "Sign in again"; a banned phone asks again
+  at each activation, so an unban is noticed. "Update required" is kept for the process's life,
+  so later events can't flip the screen back. An error for a token the phone no longer holds
+  never ends the current session. A Delete Account whose answer was lost counts as done once the
+  phone learns `account_deleted`.
+- **Design round (Codex, captures).** Taken: Cancel on every destructive confirmation; "Check
+  Again" instead of "Keep Waiting"; the wait's line says iCloud is bringing the key; the friend
+  rows (scan, share, add, requests) hide while setup waits, since they need this phone's keys.
+  Not taken: naming both accounts in "This is a different account" (a signed-out phone no longer
+  shows the old handle; left for the profile lane), and moving the session-end line above the
+  sign-in buttons (the shared sign-in form's layout, owned by signup-reveal).
+## Messages trust and delivery: what a key change leaves behind (2026-12-05, fix-trust lane)
+
+Review package 3 (docs/research/messages-review-2026-12-05.md): B4, M1, M2, M3, M6 and the six
+trust and groups minors.
+
+- **The pin is stored whole and read back as it was** (`contact.trust_record`, migration
+  `m4.trust`). A relaunch used to rebuild a pin by replaying its stored chain through the list
+  rules from the first list, so an accepted key replacement became a candidate again: the friend
+  was `changed` once more, with no banner, and messages both ways stopped (B4). The record keeps
+  the accepted chain, the history, every removal with its queue place or time, the retired keys,
+  the candidate with its positions, and the deleted mark. Reading it checks each list's signature
+  and the chain's links and that the pinned key is the head's; a record that fails falls back to
+  the stored chain, now taken as accepted as it stands (never replayed). `contact_device` also
+  gets `removed_at_q` and `removal_learned_at`, the spec's columns, which were never written. Any
+  change to a pin is saved, also an `unchanged` outcome: a `device_list` row that settles a
+  removal first learned out of band (minor). Rejected: filling the spec's columns alone (the
+  candidate chain, its per-version positions and the retired keys have no columns).
+- **Accept releases what waited** (M1). `acceptCandidate` applies waiting commits, then checks
+  held envelopes again, each at its own place: its queue number for the sender's device and its
+  `seq` for the membership version (`Opening.Place`), as protocol §10 rule 3 says. Before, a
+  re-check ran against the current list and the current receive state, so in a group that had
+  moved on every held message failed `not_member` and was deleted. A held envelope is deleted only
+  when a check at its own place fails; one whose conversation cannot be read now stays.
+- **A commit row's actor key is only the queue-relative one** (M2). The fallback to "any device
+  this account ever had" let a removed (or stolen) device's key move a group, add a reader
+  included. When no trusted key is found after a list fetch, the row is not applied and not
+  dropped either (it used to be consumed and skipped, losing the group's later messages): it is
+  stored in `held_commit` at its place in the queue and acknowledged, so the rest of the queue goes
+  on. Later commits of that conversation wait behind it, and every envelope after it waits in
+  `held_envelope` (reason 2), whatever version it names, so nothing is checked against the chain
+  as it stood before the commit. A `device_list` row, an Accept or the next start applies them in
+  order (`MembershipChain.applyCommitRow(admitted:)` takes the row's own `seq`). Only what can
+  still become valid waits: a commit whose signature no known key of the device verifies, or that
+  a device removed before the row's place signed (a revoked key), is refused and the
+  conversation says "Can't verify this group." Waiting is bounded: 64 commits per conversation
+  and 30 days (`FixedChoices.messagesHeldCommitsPerConversation`, `messagesHeldCommitMaxAge`),
+  past which the conversation can't be verified. Rejected: leaving the row unacknowledged, which
+  would stop every conversation's queue behind one friend's unaccepted key change. Gap fills
+  (rule 4) keep the chain rule, as the protocol says.
+- **"Not delivered to Ana"** (M3, and the restore minor). The accounts a send leaves out are saved
+  with the message (`message_exclusion`) and shown under the bubble, in the failed color, on every
+  such message, with no action: it goes by itself. A DM whose other side waits for Accept keeps the
+  message whole in the outbox (nothing goes to only this account's own devices); Accept sends it
+  under its own id. A message that reached everyone else (a group, or a DM sent while the server
+  showed an older list) gets a copy for that account alone after Accept, or when the account
+  publishes a list again, inside the 7-day resend window; an unsend or edit of the original
+  follows to its copies. A copy is a whole `message` bundle as the server requires (api §5 check
+  7): this account's own devices get a self copy (known here by its id, so no second bubble) and
+  every other member is named excluded. The kept text is erased with the message, and once the
+  copy lands or the window ends. Wording: the protocol's "Not delivered to Ana" stays (Codex's
+  design round offered "Delivery to Ana paused"; the spec's words were kept so the line reads the
+  same wherever the protocol shows it). Known limit: a reaction or reply to a copy does not link back to the
+  original on the sender's side. A 409 `devices_changed` that carries a list this device refuses
+  (a server restored to an older list), or a key change, leaves that account out of the send
+  instead of resealing to it four times and then failing for everyone (api §14).
+- **A new chat survives a network blip** (M6). The first row of a conversation needs every
+  member's pin and their list history; a fetch that fails for want of the network (no answer,
+  5xx, 401, 429) makes the row wait and come again. Before, the failure was swallowed, the chain
+  could not verify, and the row was dropped for good.
+- **A group name names the state it is sealed at** (minor). A `group_meta` queued before a
+  membership change, or resealed after a 409, named the old commit, so every device refused it.
+  The outbox rebinds it at seal time (`MessagesEngine.sealedContent`).
+- **The server's unsigned `conversation_state` never erases history** (minor). Api §8: the server
+  deletes nothing but a request still pending, and an accepted conversation never becomes a
+  request again. So `deleted` clears only a request, and neither `request` nor `deleted` moves an
+  accepted conversation (two rows in a row cannot either); deleting a whole conversation travels
+  signed, as a `sync` self copy.
+- **"Verified" is the key that was scanned** (minor). A Passport check stages the pinned key (or
+  the candidate's exact head list) it matched; Add acts only while it is still that one and ends
+  the attempt otherwise. `verified_at` is cleared whenever a pin leaves `verified`.
+- **The notification extension's copy follows device lists** (minor): a queue batch that changed
+  trust without touching a conversation writes the trust snapshot at once.
+- **Not built here**: the conversation row "Ana's identity changed." with Accept and the composer's
+  "Accept to send" (placement §5). Today a key change is accepted only from a scanned or linked
+  code (the Passport check). The engine's `acceptCandidate` is ready for that row.
+- **Codex rounds 2 and 3** (security): an envelope's bindings to its row are checked before it
+  waits; held envelopes are deduplicated and capped at 1000 per conversation
+  (`messagesHeldEnvelopesPerConversation`; past it, "couldn't be opened"); a conversation stored
+  unverifiable is never rebuilt by a later row; what waited goes with its conversation; recovery
+  fills a membership gap and runs again on each connect while commits wait; an existing replay
+  record stops every effect (storage R1), and every re-check runs in line with the queue. Known
+  limit: a copy's self copy shows a second bubble on this account's other devices (phase 1 has
+  one device per person).
+
+## Messages delivery: what is sent, what retries, what the counts say (2026-12-05, fix-delivery lane)
+
+Review package 5 (`docs/research/messages-review-2026-12-05.md`: M4, M5, M7, M8, M22, M23, M24,
+M29 and the sending and interface minors).
+
+- **A link that is not https goes as text.** A card carries only an https page (protocol §9
+  `card`), and every device refuses any other card, so the engine turns such a card into its
+  address in the text (`linkAsTextUnlessHTTPS`, every path: composer, Send in Plain, the Share
+  extension's records). The composer and Send in Plain build no card for an http page.
+- **An inline reply sends from the background.** The send loop runs only while Plain is active, so
+  a reply from a notification runs the outbox itself (`sendDueNow`) under a background task
+  (`UIApplication.beginBackgroundTask`) for up to `NotificationChoices.replyWait`. One drain runs
+  at a time; a second asks the first to look again; the wait's deadline cancels the drain. Boot is
+  one shared task, so a background launch's first call waits for the store instead of being
+  dropped, and a reply to a conversation the queue has not brought yet (the push showed its first
+  message) reads the queue first.
+- **"Not Delivered" needs real tries, and comes back by itself.** An item gives up for want of an
+  answer only after a full run of the backoff ladder past `messagesOutboxGiveUpAfter`, so a
+  message written before Plain was closed gets its tries. When the stream connects, unanswered
+  failures from the last `messagesOutboxAutoRetryWithin` (a day) go again with their stored
+  bundle; older ones wait for Retry.
+- **A send the store did not take shows "Not Delivered".** The service keeps what it carried, so
+  Retry stores it again and Delete takes the bubble away; nothing sits on "Sending" with nothing
+  behind it.
+- **What a connect repairs** (`didConnect`): the unanswered sends above, the push token when the
+  server has not confirmed it (`pushSentKey`, cleared on failure), read positions the server has
+  not confirmed (a refusal is final, no answer is tried again), and the unread summary.
+- **The unread summary moves read positions up, never down** (storage S6.12, a subset). The
+  summary now also carries `reads`, the account's read position in each of its conversations
+  (api §7), because a conversation with nothing unread is left out of the counts and a device
+  that was away would never learn it was read. Rejected: reading "left out" as "read" (a message
+  that came while muted, or whose count expired after 30 days, is not counted and would be marked
+  read without anyone reading it; Codex round 1). An older server without `reads` still moves the
+  listed conversations. The list keeps its own counts (S6.11's server-count caption is not built:
+  one number is less confusing). A message at or below the read position never counts as unread.
+- **A muted conversation raises no badge.** Its row keeps its count (notifications §5); the
+  service's `unreadCount`, the chip and the app badge leave it out. Mentions in a muted group are
+  not counted either (simpler; noted for the notifications lane).
+- **Group notices.** Joins, removals, leaves and the group's creation come from the stored,
+  verified membership changes (`membership_change`, each at its conversation `seq`), placed
+  among the messages when a window is read: nothing new is stored, and history from before this
+  account joined is not shown. A new name is a `system` row (storage kind 3) written when its
+  `group_meta` applies, so it has its place too; `system` rows are never unread, never the list's
+  preview, never given read receipts. Admin changes are not shown (quiet by design).
+- **A read-only composer says why**: "You were removed from this group.", "You left this group."
+  (left from another device: the last change is this account's own), "Can't verify this group."
+- **The composer counts down** from `messagesComposerCountdownFrom` (200) characters left of the
+  4,000, as "120 / left" stacked in Send's own column (a bare number made a first-time user guess;
+  words beside it would cover the text); past the limit it reads "23 / over" in red and Send dims
+  and stays off. The read-only reason keeps the secondary text's contrast (the field is no longer
+  dimmed) and shrinks, then truncates, in a narrow column (Codex design round). Send's target is a
+  44-point square around its 30-point circle, routed by the composer (the field clipped it).
+- **Drafts follow the conversation across screens.** The interface's model keeps the draft as
+  this process last wrote it, and a conversation reloads its field from it each time it comes on
+  screen, so the Duo's other screen never puts older text back after a fold. A refused edit comes
+  back into the field (never lost); a reply started during an edit brings the waiting draft back.
+- **A notification's tap lands.** On a cold launch the open waits (up to
+  `NotificationChoices.openWait`) for the window, the account and the conversation, then any
+  presented sheet closes first and the chat opens; signed out, Messages' chip path (the Passport)
+  takes it.
+- **Send in Plain** lists only conversations that can be sent to, and says "Sent to Ana" only
+  once the messages left (else "Waiting to send" after `messagesSendConfirmWait`, or "Not sent to
+  Ana").
+- **Smaller ones.** The connection line says "Messages can't be reached right now." when the
+  phone has a network (a path monitor tells offline from unreachable); Add People stops at the
+  group's room (32 people) and says so; the member list reloads when the group's size changes; a
+  quote of an older message reads back up to `messagesQuoteSearchPages` pages to find it; the
+  list re-lays every row when the text size changes; a group's new name counts when the info
+  sheet is swiped away.
+- **Not built: Unsend removing the other person's notification.** It needs Apple's notification
+  filtering entitlement (`com.apple.developer.usernotifications.filtering`), which Plain does not
+  have; devices register with `filtering: false` and the server sends no clear pushes. Request the
+  entitlement first.
+## Messages: production server (2026-12-05, fix-prod-server lane)
+
+Package 1 of `docs/research/messages-review-2026-12-05.md`, server code only. The lead makes the
+Railway service, database, bucket, domains and DNS by `docs/messages-prod-deploy.md`.
+
+- **Prod refuses to start half-configured (M32).** `PLAIN_ENV` is required everywhere (no silent
+  dev default). In prod, Load also requires the Sign in with Apple key, the APNs key, the bucket,
+  the Resend key (mail `off` refused), `PLAIN_TRUST_PROXY=1`, a valid `PLAIN_SUPPORT_EMAIL` (so
+  `/support` and the ban notice's appeal link never 404 there: the server half of M16),
+  `PLAIN_DB_VOLUME_BYTES` and host routing; the error names what is missing, never a value.
+  `apns_off` in `/readyz` is the second line. `GET_PLAIN_URL` stays optional by share-plain's
+  rule (an unset link never stops the service).
+- **`/startz` is the deploy check (M33).** 200 only once the API opened, which happens after the
+  migrations, the database check and any restore step. It reads no other check, so a bucket or
+  APNs outage never fails a deploy. `/healthz` stays the liveness answer for the monitor. Runbook:
+  fix forward; a rollback past a migration cannot start (operations 9.6).
+- **Disk and archive checks (M34)** as operations 9.2 wrote them: `pg_database_size` over 85 % of
+  the volume; `pg_stat_archiver` failing more recently than archiving, 60 evaluations in a row. A
+  database that never archived reports nothing.
+- **`expire_history` (M19)**, daily, `devices/history.go`. "Ever a member" is the member list
+  (deleted accounts stay there) plus `former_members`; the commit signer is read from the commit
+  bytes, and an unreadable commit keeps the history. Candidates are walked in pages, so ones that
+  must stay never hold later ones back; each deletion takes `reports` in SHARE mode and checks
+  again, so a report committing at that moment keeps the keys. The account's device rows go with its list
+  history (the migration's own rule: kept while the history is). Attachment rows stay for their
+  own 30-day life.
+- **The sign-up cap counts accounts with a handle (M20).** Creation counts `state = 'active'`
+  accounts under the counter row's lock (which still serializes creations and still counts every
+  account). No counter rewrite, so a build still serving during the deploy cannot skew it. Chosen
+  over expiring pending accounts in hours: a person who signs in and comes back tomorrow keeps
+  their account. Setting a handle is never refused for the cap, so it can be passed by the
+  accounts waiting at the handle step (≤ 50 a day). `accounts_cap` at 90 % is the alert. Residual, accepted for the alpha: someone who completes handles can still fill the cap in
+  days; the alert gives the owner time to raise the cap or turn the gate on.
+- **Email abuse (M21).** One code row per address and purpose (a new table,
+  `email_purpose_codes`, so the build still serving during the deploy keeps its own
+  `email_codes`; a later migration drops that), so a sign-in never replaces a Delete Account
+  code. The 30-second wait is checked first and counts nothing, not even the source's 20 starts
+  an hour or the account's re-check limit; 5 codes an hour and
+  10 a day per address and purpose, counted only when sent. Wrong codes count per address, purpose
+  and source, so a stranger's guesses never lock the owner out (guessing stays ≤ 5 tries per code,
+  ≤ 50 a day in 10^6). A daily send budget for the whole service (`PLAIN_MAIL_DAILY_BUDGET`, 90:
+  under Resend's free 100) answers `email_unavailable` past it; `email_budget` at 80 %. Residual:
+  someone who knows an address can still use up its 10 codes for a day, and five wrong guesses
+  from anyone still end the code the owner holds (they ask for a new one). Closing that needs a
+  per-start secret the app sends back at finish: a client change, deferred to the account lane.
+- **A ban covers an address's other forms.** Tags for the address as typed and its canonical form
+  (no `+tag`; Gmail without dots, googlemail as gmail). The sign-in identity stays as typed.
+- **`account_deleted` leaves the delete transaction.** `finish_deletes` runs the reconcile, then
+  the fan-out, which sets `notified_at` (operations 5.1 as written; the delete transaction now
+  locks only its own queues). Its audience includes conversations the account was removed from
+  meanwhile (`former_members`). `deletes` in `/readyz` after an hour unnotified.
+- **A global attachment storage budget**, `PLAIN_STORAGE_BUDGET_BYTES`, default 50 GiB (about
+  $0.75 a month, far under the $20 cap): past it reserve answers the existing `429 quota` with an
+  hour's wait (no new client code); `storage` at 90 %. Soft: two reserves at once may both pass.
+- **`/c`** is one static page (site-comments §9): Open in Plain hands the fragment to the app as
+  `<scheme>://open?url=https://plainbrowser.com/c#<host>/<id>`, after a shape check; the app's own
+  `SiteCommentLink` rules decide.
+- **Client address behind Cloudflare.** `CF-Connecting-IP` is read only with
+  `PLAIN_TRUST_CLOUDFLARE=1` and only when the edge address Railway saw is in Cloudflare's
+  published ranges (embedded, 2026-12-05). Both conditions, never the header alone.
+- **Routing (B2).** The Worker on `plainbrowser.com/*` passes every path but `/` and `/a/*` to
+  Railway with the Host kept; the apex `CNAME` is proxied (SSL mode Full, Railway's rule);
+  `api.` stays DNS-only for the stream. Steps in the deploy checklist.
+- **Codex code round (security focus), taken:** the new code table instead of a new key on the
+  old one (deploy overlap); the cap counted in the gate instead of a counter rewrite (same
+  reason); paging in `expire_history`; the `reports` lock before deleting keys; former groups in
+  the deletion fan-out; source and re-check limits counted only after the wait. **Deferred:** a
+  per-start secret so a stranger's wrong guesses cannot end the owner's code (needs the app).
+
+## Account data follows the account: settings record and history log (2026-12-05, fix-history lane)
+
+Review package 6; design in `docs/messages-account-data.md`, bytes in protocol §9B and §9C, wire
+in api §4B and §4C. Owner: "for the chat history accounts need to sync across devices and ensure
+it doesn't break apart and make conversations incoherent."
+
+- **Two stores, both sealed under keys the account key derives.** A settings record by revision
+  (like the profile) for what a person chooses, and an append-only history log for what the
+  account received. A record answers "what is the value now" for a new phone; a log answers "what
+  happened" without replaying settings history. Messages travel as before; the log only fills
+  what a device's queue missed, so one idempotent apply path makes backfill and live sync the
+  same thing (no seam at enrollment).
+- **The log keeps envelopes as opened, not rebuilt messages.** Every own device that accepted a
+  row makes the same record id (HMAC over conversation, `seq`, sender, device, client id), so the
+  server keeps one copy and dedupes with `ON CONFLICT DO NOTHING`. Applying a record runs the
+  existing rules (`seq` order, newest reaction, text edits by `seq`, parked effects, `cleared_seq`
+  and replay keys), so the order the records come in does not change the result.
+- **Older history goes up once as snapshots.** Messages stored before this build become one
+  snapshot record each (marked at migration time, `history_seed`), so the first new phone gets
+  the old chats too. A snapshot only fills a missing message; an edit at or below its last edit
+  `seq` is not applied twice.
+- **Unsend and Delete forget.** The erased messages' record ids go to `POST /v1/history/forget`;
+  the server never stores those ids again. Each message row now keeps its author device for this.
+- **Settings are operations merged on the server's revision**, never a snapshot overwrite: two
+  phones that pin at once both keep their pin. `cleared` takes the maximum.
+- **Read Receipts are Off until a phone has read the account's choice** (M18). Others' Read
+  shows only while the switch is On; Off drops `read` receipts still queued. A device that held Off
+  before this build writes Off when the record has none.
+- **Pins and "marked unread" moved into the engine**, out of `UserDefaults` and memory. Pins a
+  phone kept move to the account once it is ready.
+- **Trust follows the account.** A verified mark made on one phone marks the same key verified on
+  the others; an identity change accepted on one is accepted on the others when the candidate key
+  matches. A device change on the same key (a fork) is never accepted this way: it stays each
+  phone's own question.
+- **Names reach friends' new devices (M25).** A `device_list` row that grows a friend's list, and
+  an accepted key change, send this account's `profile` again to every conversation with them, and
+  the group's name from each admin of a named group they share. Adding people sends the name at the
+  new version.
+- **The profile photo picker is hidden** (`FixedChoices.profilePhotoToFriends`, M26): friends do
+  not receive the photo yet, and a photo only one's own devices show would mislead. A photo
+  already set can be removed.
+- **Costs.** 64 MiB of log per account (oldest trimmed, `floor` reported), 8 GiB per server
+  (507 `history_full`, sends unaffected), settings ≤ 64 KiB. About $2 a month at the worst case of
+  the server cap; a tester base costs cents.
+- **Deferred:** keeping card pictures past the server's 30 days for history (a per-account keep
+  budget, design §5); the group-name and verified-mark paths have no fake-server test (the fake
+  server is DM-only and has no scanner).

@@ -93,6 +93,12 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
     case codeWrong
     case codeExpired
     case codeNotSent
+    /// "Sign in again" found no account for that sign-in (review M10).
+    case noAccount
+    /// "Sign in again" reached another account; the Passport asks before erasing (review M10).
+    case differentAccount
+    /// Too many devices, all in use (review M12).
+    case tooManyDevices
     /// The user closed the system sheet. Nothing is shown.
     case cancelled
 
@@ -111,6 +117,9 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
         case .banned: "This account can't use Messages."
         case .updateRequired: "Update Plain to use Messages."
         case .handle(let problem): problem.line
+        case .noAccount: "No account uses that. Sign in the way you did before."
+        case .differentAccount: nil
+        case .tooManyDevices: "Messages is on too many devices. Sign out on one you don't use, then try again."
         case .cancelled: nil
         }
     }
@@ -140,7 +149,10 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
         case .server(let code) where code == "email_code_wrong": self = .codeWrong
         case .server(let code) where code == "email_code_expired": self = .codeExpired
         case .server(let code) where code == "email_send_failed" || code == "email_unavailable": self = .codeNotSent
-        case .notSignedIn, .tooLate, .tooLong, .server: self = .signIn
+        case .noAccount: self = .noAccount
+        case .differentAccount: self = .differentAccount
+        case .tooManyDevices: self = .tooManyDevices
+        case .accountKeyMissing, .notSignedIn, .tooLate, .tooLong, .server: self = .signIn
         }
     }
 }
@@ -217,6 +229,20 @@ public protocol PassportService: AnyObject, Observable {
     func refreshBan() async
     /// Throws `.reauthRequired` when the sign-in is not fresh: reauthenticate, then call again.
     func deleteAccount() async throws
+
+    /// Setting up this device (review B3): where it stands, and the person's choice when the
+    /// account key did not arrive.
+    var setupStep: MessagesSetupStep { get }
+    /// Set Up on This iPhone: a new account key. Throws `.reauthRequired` like Delete Account.
+    func replaceAccountKey() async throws
+    /// Keep Waiting.
+    func retrySetup()
+    /// Why the session ended, when the server said (auth §7.6).
+    var sessionEnd: MessagesSessionEnd? { get }
+    func clearSessionEnd()
+    /// "Sign in again" reached another account (`.differentAccount`): use it, or keep the device.
+    func confirmAccountSwitch() async throws
+    func cancelAccountSwitch() async
 }
 
 // MARK: - The fixture
@@ -252,7 +278,47 @@ public final class PassportFixtureService: PassportService {
         /// The profile an existing account's sign-in restores; `needsName` when it has none
         /// this device can read.
         public var restoredProfile = MessagesProfile()
+        /// Set Up on This iPhone asks for a fresh sign-in first.
+        public var setUpNeedsReauth = false
         public init() {}
+    }
+
+    public var setupStep: MessagesSetupStep = .publishing
+    public var sessionEnd: MessagesSessionEnd?
+
+    public func replaceAccountKey() async throws {
+        try await step("replaceAccountKey")
+        if script.setUpNeedsReauth { throw MessagesError.reauthRequired }
+        guard let account = account.account else { throw MessagesError.notSignedIn }
+        setupStep = .publishing
+        publish([.ready(account)])
+    }
+
+    public func retrySetup() {
+        calls.append("retrySetup")
+        setupStep = .waitingForKey
+    }
+
+    public func clearSessionEnd() {
+        calls.append("clearSessionEnd")
+        sessionEnd = nil
+    }
+
+    public func confirmAccountSwitch() async throws {
+        try await step("confirmAccountSwitch")
+        try signIn(.email)
+    }
+
+    public func cancelAccountSwitch() async { calls.append("cancelAccountSwitch") }
+
+    /// Tests and Debug scenes: the account as the engine would leave it.
+    public func show(
+        _ state: MessagesAccountState, setup: MessagesSetupStep = .publishing, end: MessagesSessionEnd? = nil, method: SignInMethod? = nil
+    ) {
+        account = state
+        setupStep = setup
+        sessionEnd = end
+        if let method { signInMethod = method }
     }
 
     public var script = Script()
@@ -375,6 +441,7 @@ public final class PassportFixtureService: PassportService {
     public func reauthenticateWithApple(_ credential: AppleCredential) async throws {
         try await step("reauthApple")
         script.needsReauth = false
+        script.setUpNeedsReauth = false
     }
 
     public func signInForDevelopment(name: String) async throws {
@@ -398,6 +465,7 @@ public final class PassportFixtureService: PassportService {
         try await step("emailReauthFinish:\(code)")
         guard code == script.emailCode else { throw MessagesError.server(code: "email_code_wrong") }
         script.needsReauth = false
+        script.setUpNeedsReauth = false
     }
 
     public func developmentEmailCode(email: String) async throws -> String { script.emailCode }

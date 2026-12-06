@@ -89,7 +89,13 @@ func readGate(ctx context.Context, q db.Querier, now time.Time, lock bool) (gate
 	if lock {
 		forUpdate, forShare = " FOR UPDATE", " FOR SHARE"
 	}
-	if err := q.QueryRow(ctx, `SELECT n FROM account_counter`+forUpdate).Scan(&g.count); err != nil {
+	// The counter row serializes creations (lock 1). The cap counts the
+	// accounts with a handle (M20): one that stops at the handle step
+	// holds no place, so a run of such sign-ups cannot fill it.
+	if _, err := q.Exec(ctx, `SELECT 1 FROM account_counter`+forUpdate); err != nil {
+		return g, err
+	}
+	if err := q.QueryRow(ctx, `SELECT count(*) FROM accounts WHERE state = 'active'`).Scan(&g.count); err != nil {
 		return g, err
 	}
 	if err := q.QueryRow(ctx, `SELECT invite_gate, away_until, max_accounts FROM settings`+forShare).Scan(&g.on, &away, &g.max); err != nil {
@@ -284,4 +290,20 @@ func (s *Service) HandleInvitePreview(w http.ResponseWriter, r *http.Request) er
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 	return nil
+}
+
+// CapCheck reports "accounts_cap" once the accounts with a handle reach
+// 90 % of max_accounts (M20), so the owner raises the cap or turns the
+// invite gate on before sign-up closes for everyone.
+func (s *Service) CapCheck() func(ctx context.Context) []string {
+	return func(ctx context.Context) []string {
+		var n, limit int
+		if err := s.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM accounts WHERE state = 'active'), (SELECT max_accounts FROM settings)`).Scan(&n, &limit); err != nil {
+			return nil
+		}
+		if n*10 >= limit*9 {
+			return []string{"accounts_cap"}
+		}
+		return nil
+	}
 }

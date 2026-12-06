@@ -144,6 +144,13 @@
 		<string>audio</string>
 		<!-- iCloud sync: CKSyncEngine's silent pushes. -->
 		<string>remote-notification</string>
+		<!-- Messages' background refresh (MessagesBackgroundRefresh): prekeys stay ahead while
+		     Plain is not opened for weeks. -->
+		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).messages-refresh</string>
 	</array>
 	<!-- iCloud sync's container (PLAIN_CLOUD_CONTAINER in project.yml), read by CloudKitSync. -->
 	<key>PlainCloudContainer</key>

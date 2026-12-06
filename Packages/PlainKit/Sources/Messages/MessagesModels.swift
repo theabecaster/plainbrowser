@@ -47,6 +47,32 @@ public enum MessagesAccountState: Hashable, Sendable {
     public var isReady: Bool { if case .ready = self { true } else { false } }
 }
 
+/// Where setting up this device stands while the account is `.settingUp` (review B3,
+/// docs/messages-protocol.md §6 "Asking first").
+public enum MessagesSetupStep: Hashable, Sendable {
+    /// Publishing this device's keys.
+    case publishing
+    /// The account key lives on the person's other iPhone and has not reached this one through
+    /// iCloud Keychain yet: a short, bounded wait.
+    case waitingForKey
+    /// The wait ended without the key. The person chooses: keep waiting, or set Messages up again
+    /// on this iPhone with a new key (the other iPhone is signed out of Messages, friends see a
+    /// key change).
+    case keyMissing
+    /// The account is on as many devices as it can be, and every one is in use.
+    case tooManyDevices
+}
+
+/// Why this device's session ended, when the server said (docs/messages-auth.md §7.6).
+public enum MessagesSessionEnd: String, Hashable, Sendable, Codable {
+    /// Messages was set up again on another iPhone, with a new account key.
+    case replaced = "device_replaced"
+    /// Another device removed this one from the account.
+    case removed = "device_removed"
+    /// The account was deleted from another device. This phone's Messages data is gone too.
+    case accountDeleted = "account_deleted"
+}
+
 /// The event stream's state, for a quiet "Connecting" mark. Never blocks the UI.
 public enum MessagesConnection: Hashable, Sendable {
     case offline, connecting, connected
@@ -134,6 +160,21 @@ public struct ConversationSummary: Identifiable, Hashable, Sendable {
     public var isReadOnly = false
     /// This account is an admin of the group.
     public var isAdmin = false
+    /// Pinned on the account (its settings record): the same on every device.
+    public var isPinned = false
+    /// Marked unread on the account until it is read.
+    public var isMarkedUnread = false
+    /// Why nothing can be sent here, when `isReadOnly`.
+    public var readOnlyReason: ReadOnlyReason?
+
+    public enum ReadOnlyReason: Hashable, Sendable {
+        /// This account left the group from another of its devices.
+        case left
+        /// An admin removed this account.
+        case removed
+        /// The group's membership could not be verified ("Can't verify this group.").
+        case unverifiable
+    }
 
     public init(
         id: String, kind: Kind, title: String, peer: Friend? = nil, memberCount: Int = 2, preview: String? = nil,
@@ -208,6 +249,19 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         case unreadable
         /// A kind this build does not know: "Update Plain to see this message."
         case unsupported
+        /// A line of the conversation itself: who joined, left or renamed the group. `sender` is
+        /// the person who did it.
+        case notice(Notice)
+    }
+
+    /// What a notice row says happened.
+    public enum Notice: Hashable, Sendable {
+        case created
+        case added([Sender])
+        case removed([Sender])
+        case left
+        /// Nil: the name was cleared (the group shows its members).
+        case renamed(String?)
     }
 
     /// The states under the last own message (plan §5, row 1). Ordered: a later one never moves back.
@@ -280,6 +334,9 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
     public var reactions: [Reaction]
     /// Own messages only.
     public var delivery: Delivery?
+    /// Own messages only: the people it has not reached because their identity change waits for
+    /// Accept ("Not delivered to Ana"), by shown name. Empty once it reaches them.
+    public var notDeliveredTo: [String] = []
     public var editCount: Int
     /// Earlier texts, oldest first, for "Edited" on tap.
     public var editHistory: [String]
@@ -290,7 +347,7 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
 
     public init(
         id: String, conversationID: String, sender: Sender, sentAt: Date, content: Content, reply: ReplyQuote? = nil,
-        reactions: [Reaction] = [], delivery: Delivery? = nil, editCount: Int = 0, editHistory: [String] = [],
+        reactions: [Reaction] = [], delivery: Delivery? = nil, notDeliveredTo: [String] = [], editCount: Int = 0, editHistory: [String] = [],
         canEdit: Bool = false, canUnsend: Bool = false
     ) {
         self.id = id
@@ -301,6 +358,7 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         self.reply = reply
         self.reactions = reactions
         self.delivery = delivery
+        self.notDeliveredTo = notDeliveredTo
         self.editCount = editCount
         self.editHistory = editHistory
         self.canEdit = canEdit
@@ -365,5 +423,15 @@ public enum MessagesError: Error, Hashable, Sendable {
     case tooLong
     /// The action needs a sign-in from the last 5 minutes (Delete Account): reauthenticate first.
     case reauthRequired
+    /// "Sign in again" reached another account than the one whose messages are on this device;
+    /// nothing was erased. `confirmAccountSwitch()` erases and continues, `cancelAccountSwitch()`
+    /// keeps the device as it was (review M10).
+    case differentAccount
+    /// "Sign in again" found no account for that sign-in: the person used another method before.
+    case noAccount
+    /// Setup stopped without the account key (`setupStep == .keyMissing`).
+    case accountKeyMissing
+    /// The account is on as many devices as it can be, all in use.
+    case tooManyDevices
     case server(code: String)
 }

@@ -111,7 +111,7 @@ Auth §4A owns the rules. The wire:
 |---|---|---|---|
 | `POST /v1/auth/email/start` | none | `{"email"}` | 204. 400 `email_invalid`, 429 `rate_limited` (`retry_after_s`), 502 `email_send_failed`, 503 `email_unavailable` |
 | `POST /v1/auth/email/start` | any (ban OK) | `{"purpose": "reauth"}` | 204; the code goes to the account's address. 403 `email_no_method` |
-| `POST /v1/auth/email/finish` | none | `{"email", "code"}` | 201 or 200 SignedIn (auth §9). 401 `email_code_wrong` or `email_code_expired` |
+| `POST /v1/auth/email/finish` | none | `{"email", "code", "allow_create"?}` | 201 or 200 SignedIn (auth §9). 401 `email_code_wrong` or `email_code_expired`. `allow_create: false` ("Sign in again"): 404 `no_account` instead of a new account |
 | `POST /v1/auth/email/finish` | any (ban OK) | `{"purpose": "reauth", "code"}` | 204 |
 | `POST /v1/dev/email-code` | none, dev only | `{"secret", "email"}` | 200 `{"code"}`; 404 otherwise |
 
@@ -137,7 +137,7 @@ Auth §4A owns the rules. The wire:
 ```json
 {"account_id": "…", "handle": "ben", "deleted": false,
  "list": {"dl": "<base64url DL>", "sig": "<base64url>"},
- "devices": [{"device_id": "…", "dormant": false,
+ "devices": [{"device_id": "…", "dormant": false, "signed_out": false,
               "prekeys": [{"pk": "<base64url PK>", "sig": "…"}]}]}
 ```
 
@@ -169,7 +169,8 @@ are deleted, and no prekey or session is accepted for it again. The server runs 
 operation, in the same transaction, whenever a bound session ends any other way: revocation or
 expiry (auth §7.5) and the restore step (operations 7.4). The device id stays in the list until a
 list removes it; the phone returns as a new device and drops its old entry in its enrollment list
-(protocol §5 "Returning"). `GET …/devices` reports such a device with `dormant: true`.
+(protocol §5 "Returning"). `GET …/devices` reports such a device with `dormant: true` and
+`signed_out: true`; the account's next enrollment removes it (protocol §5 "Dormant entries").
 A device whose own list removes it loses its session in that transaction (auth §7.5), so its
 `POST /v1/auth/sign-out` afterwards answers 401 `session_invalid`, which the app takes as signed out.
 
@@ -194,6 +195,45 @@ The sealed blob of protocol §9A: the account's name and photo, opaque to the se
 - **Deletion:** the row goes in auth §8 step 3. The restore step (operations 7.4) leaves it: a
   restored, older revision answers the next write with `revision_conflict`, and the app reads
   again.
+
+## 4B. The account's settings
+
+The sealed record of protocol §9B (docs/messages-account-data.md §3): Read Receipts, pins,
+"marked unread", deleted conversations, verified and accepted keys. Opaque to the server.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /v1/account/settings` | — | 200 `{"revision": n, "blob": "<base64url>"}`; with none stored `{"revision": 0, "blob": null}` |
+| `PUT /v1/account/settings` | `{"base": n, "blob": "<base64url>"}` | 200 `{"revision": n + 1}`. 409 `revision_conflict` with `revision` when `base` is not the current revision; a repeat whose `base + 1` is current and whose blob is byte-equal answers 200 with that revision. 400 `malformed` for a blob under 45 or over 65,536 bytes, or not version 1 |
+
+- **Caller:** a bound session (`NeedBound`); 403 `device_required` otherwise.
+- **Writes:** under the caller's lock 3 (shared) and the live session check, then a leaf advisory
+  lock on the account's settings. A stored write sends `settings` `{"revision"}` to the account's
+  other open streams (§6 "Event stream").
+- **Limits:** body 128 KiB; `GET` 240 and `PUT` 120 an hour per account.
+- **Deletion:** with the account (operations 5.1).
+
+## 4C. The history log
+
+The sealed records of protocol §9C (docs/messages-account-data.md §4): every envelope the
+account's devices accepted, kept once per record id, numbered per account by `pos` from 1.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `POST /v1/history/records` | `{"records": [{"id": "<16 bytes, base64url>", "blob": "<base64url>"}]}`, 1 to 100 | 200 `{"head", "floor", "stored"}`. An id already stored or forgotten is skipped; new ones take the next `pos`. 400 `malformed` for an id not 16 bytes or a blob under 45 or over 32,829 bytes or not version 1. 507 `history_full` when the server's total would pass its cap |
+| `GET /v1/history/records?after=pos&limit=n` | — | 200 `{"records": [{"pos", "id", "blob"}], "head", "floor"}`: records above `after`, ascending, `limit` 1 to 500 (default 200), from one snapshot |
+| `POST /v1/history/forget` | `{"ids": [...]}`, 1 to 200 | 204. The records go and their ids are never stored again. 507 `history_full` past 200,000 forgotten ids per account |
+
+- **Caller:** a bound session (`NeedBound`); 403 `device_required` otherwise. Each account sees
+  only its own log.
+- **Writes:** under the caller's lock 3 (shared), the live session check, then a leaf advisory
+  lock on the account's log. A write that stored anything sends `history` `{"head"}` to the
+  account's other open streams.
+- **Caps:** 64 MiB of blobs per account: above it the oldest records go, just enough of them, and
+  `floor` becomes the highest `pos` cut. 8 GiB for the whole server, checked under one global
+  advisory lock: above it uploads answer 507 and are logged; sending messages is not affected.
+- **Limits:** body 4 MiB; uploads and forgets 1,200 an hour, reads 600 an hour per account.
+- **Deletion:** the records, the forgotten ids and the head go with the account (operations 5.1).
 
 ## 5. Conversations, commits and bundles
 
@@ -397,6 +437,8 @@ Rules:
 | `row` | `q` | a row | Rows after the cursor, ascending, then live ones |
 | `typing` | — | `{"conversation_id", "sender_account", "sender_device", "prekey_id", "enc", "ct"}` | An `ephemeral` envelope. Never replayed |
 | `read` | — | `{"conversation_id", "seq"}` | This account's read position moved |
+| `settings` | — | `{"revision"}` | Another device of the account wrote the settings record (§4B) |
+| `history` | — | `{"head"}` | Another device of the account added history records (§4C) |
 | comment `: hb` | — | — | Heartbeat, 25 s after the last bytes written |
 | `rollover` | — | `{}` | Written at 14 minutes; the server then closes |
 | `resync` | — | `{"head"}` | The stream fell 256 rows behind; the server closes |
@@ -448,7 +490,7 @@ Client rules **[app]**:
 | Method and path | Body | Answer |
 |---|---|---|
 | `POST /v1/conversations/{id}/read` | `{"seq": s}` | 200 `{"seq": account_read}`. 400 `bad_seq` if `s` > the conversation's `last_seq` |
-| `GET /v1/unread` | — | `{"badge", "conversations": [{"id", "unread", "pings", "read_seq", "last_seq"}]}`; `last_seq` is the highest `seq` the count covered (storage S6.11) |
+| `GET /v1/unread` | — | `{"badge", "conversations": [{"id", "unread", "pings", "read_seq", "last_seq"}], "reads": [{"id", "seq"}]}`; `last_seq` is the highest `seq` the count covered (storage S6.11); `reads` is the account's read position (`account_read`) in each conversation it is a member of, unread or not, so a device that was away learns what was read elsewhere (added 2026-12-05) |
 | `PUT /v1/conversations/{id}/mute` | `{"until": ms}` or `{"until": null}` (always) | 204 |
 | `DELETE /v1/conversations/{id}/mute` | — | 204 |
 | `POST /v1/conversations/{id}/visible` | — | 204. A 15 s signal; the app repeats it every 10 s while the conversation is on screen |
@@ -531,7 +573,9 @@ a server restore (operations 7.5).
 
 **Reserve.** Checks: member, not a request (403 `request_pending`), `size` ≤ 25 MiB for `image`
 and `card_image` and ≤ 100 MiB for `video` (encrypted sizes, protocol §9), and the account's day
-quota, 1 GiB and 200 reservations counted at reserve (429 `quota`). `upload.headers` are exactly the
+quota, 1 GiB and 200 reservations counted at reserve (429 `quota`), and the service's storage
+budget (2026-12-05): when the bytes the bucket holds (rows whose objects are not gone) plus this
+size pass `PLAIN_STORAGE_BUDGET_BYTES` (default 50 GiB), 429 `quota` with `retry_after_s` 3600. `upload.headers` are exactly the
 signed ones: `Content-Length` and `x-amz-checksum-sha256`; storage refuses any other body (proof in
 plan §14). The URL names a random, single-use staging key and expires in 5 minutes.
 
@@ -655,7 +699,7 @@ alerts; 0 otherwise), `apns-topic` (the environment's bundle id).
 | 400 | `malformed`, `bad_length`, `bad_class_notify`, `hash_mismatch`, `bad_signature`, `bad_version`, `bad_window`, `bad_retract`, `bad_seq`, `device_id_reused`, `ack_ahead` | any | A bug: log, mark the item "Not Delivered", never retry unchanged |
 | 400 | `too_many_devices` | §4 | Show the account's devices; the user picks one to replace, and the app signs the enrollment list again without it (protocol §5) |
 | 400 | `clock_ahead` | §4, §5 | The outbox waits until the device clock is within 10 minutes, then retries |
-| 401 | `session_invalid` | any | Stop; "Sign in again to get messages." |
+| 401 | `session_invalid` | any | Stop; "Sign in again to get messages." With `reason` (auth §7.7): `account_deleted` erases the account's data on the phone; `device_replaced` and `device_removed` say why on "Sign in again" |
 | 403 | `device_required` | any | Enroll the device (§4) |
 | 403 | `forbidden`, `not_allowed` | any | Show the action failed ("Couldn't add @ana.") |
 | 403 | `not_member` | §5, §9 | Process the queue; if removed, "You were removed." |
@@ -713,6 +757,8 @@ bundle (protocol §14), so the dedup key answers.
 | Typing | 1 request per 3 s per device per conversation |
 | Handle lookups | 60 an hour per account |
 | Own profile (§4A) | blob ≤ 163,840 bytes; `GET` 120 and `PUT` 30 an hour per account |
+| Settings (§4B) | blob ≤ 65,536 bytes; `GET` 240 and `PUT` 120 an hour per account |
+| History log (§4C) | 100 records a request, blob ≤ 32,829 bytes; 64 MiB per account, 8 GiB per server; writes 1,200 and reads 600 an hour per account |
 | Queue page | 500 rows |
 | Stream | 1 per device (by generation); 256 events buffered; heartbeat 25 s; rollover 14 min |
 | Attachments | image 25 MiB, video 100 MiB (encrypted); 1 GiB and 200 a day per account; upload URL 5 min; download URL 5 min; staging 1 h; final 30 days |

@@ -27,4 +27,22 @@ struct FreshInstallSecretsTests {
         try store.write(.session, Data(repeating: 9, count: 32))
         #expect(try FreshInstallSecrets(base, defaults: defaults).read(.session) == Data(repeating: 9, count: 32))
     }
+
+    /// An update from a build before the mark (review M9): Messages' files are there, so the
+    /// session and keys are this install's. Marked, nothing deleted.
+    @Test func anUpdateKeepsItsSessionAndKeys() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-fresh-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data("{}".utf8).write(to: directory.appending(path: "session.json"))
+        let base = InMemorySecretStore()
+        try base.write(.session, Data(repeating: 7, count: 32))
+        try base.write(.deviceKey, Data(repeating: 3, count: 32))
+        let defaults = defaults()
+
+        let store = FreshInstallSecrets(base, defaults: defaults, directory: directory)
+        #expect(try store.read(.session) == Data(repeating: 7, count: 32))
+        #expect(try store.read(.deviceKey) == Data(repeating: 3, count: 32))
+        #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey))
+    }
 }

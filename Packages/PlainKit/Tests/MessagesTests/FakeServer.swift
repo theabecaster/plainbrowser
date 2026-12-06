@@ -29,6 +29,24 @@ actor FakeServer: MessagesTransport {
     private var dedup: [String: [String: Any]] = [:]
     /// Each account's own profile blob and its revision (api §4A), by account name.
     private(set) var profiles: [String: (revision: UInt64, blob: Data)] = [:]
+    /// Tokens of ended sessions and why (auth §7.6).
+    private(set) var ended: [String: String] = [:]
+    /// Devices whose session signed out: listed as dormant and signed out.
+    private(set) var signedOut: Set<ID16> = []
+    /// Banned accounts, by name, with their rule.
+    var banned: [String: Int] = [:]
+    /// Each account's settings record (api §4B) and history log (api §4C), by account name.
+    private(set) var settings: [String: (revision: UInt64, blob: Data)] = [:]
+    private(set) var history: [String: [(pos: UInt64, id: Data, blob: Data)]] = [:]
+    private var historyHeads: [String: UInt64] = [:]
+    private var forgotten: [String: Set<Data>] = [:]
+    private var settingsHistory: [String: [Data]] = [:]
+
+    /// Serves the account's previous settings blob again under a newer revision (a rollback).
+    func rollBackSettings(_ name: String) {
+        guard let old = settingsHistory[name]?.last, let current = settings[name] else { return }
+        settings[name] = (current.revision + 1, old)
+    }
 
     // Scripting.
     /// Requests whose path contains the key fail in transport, this many times.
@@ -45,10 +63,16 @@ actor FakeServer: MessagesTransport {
     private(set) var ciphertexts: [Data] = []
     var nowMs: @Sendable () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1000) }
 
+    /// What `GET /v1/unread` answers, by account name (api §7); unscripted: 404.
+    var unreadSummaries: [String: [String: Any]] = [:]
+    func setUnread(_ account: String, _ summary: [String: Any]) { unreadSummaries[account] = summary }
+
     func fail(_ path: String, times: Int) { failures[path] = times }
     func loseAnswer(_ path: String, times: Int) { lostAnswers[path] = times }
     func refuse(_ path: String, times: Int, status: Int, code: String) { refusals[path] = (times, status, code) }
     func count(_ path: String) -> Int { requests.filter { $0.contains(path) }.count }
+    /// Requests that are exactly "METHOD /path".
+    func exact(_ request: String) -> Int { requests.filter { $0 == request }.count }
 
     /// Closes every open stream as a dropped connection.
     func dropStreams() {
@@ -76,6 +100,71 @@ actor FakeServer: MessagesTransport {
     }
 
     private var allRows: [ID16: [[String: Any]]] = [:]
+
+    /// Queues a row the test wrote (a `commit`, `device_list` or `conversation_state` row) to
+    /// every device of an account, as the server would.
+    func inject(_ row: [String: Any], to account: String) {
+        for device in accounts[account]?.devices.keys.sorted() ?? [] { enqueue(row, to: device) }
+    }
+
+    /// Queues a commit row for an existing conversation at its next `seq`.
+    func injectCommit(_ conversation: ID16, commit: SignedCommit, to account: String) {
+        guard var c = conversations[conversation] else { return }
+        c.seq += 1
+        conversations[conversation] = c
+        inject([
+            "kind": "commit", "seq": c.seq, "at": nowMs(), "conversation_id": conversation.uuidString,
+            "commit": Base64URL.encode(commit.c), "sig": Base64URL.encode(commit.sig),
+        ], to: account)
+    }
+
+    /// A server restored to an earlier point (operations 7.7): it holds these accounts' older
+    /// lists, and a `message` bundle that seals to them without naming them excluded is a 409
+    /// `devices_changed` carrying the older list.
+    var behind: [ID16: [String: Any]] = [:]
+    private var remembered: [String: [String: Any]] = [:]
+
+    /// Keeps the list an account published last, for `restoreList`.
+    func rememberList(of name: String) { remembered[name] = accounts[name]?.list }
+
+    /// The server goes back to the list `rememberList` kept for that account.
+    func restoreList(of name: String) {
+        guard let id = accounts[name]?.id else { return }
+        behind[id] = remembered[name]
+    }
+
+    /// A never-stored event to the open streams of these devices (api §6 "Event stream").
+    private func publish(_ name: String, _ data: [String: Any], to devices: some Sequence<ID16>) {
+        for d in devices { for c in streams[d, default: [:]].values { c.yield(event(name, data, id: nil)) } }
+    }
+
+    /// The account's devices other than the caller's.
+    private func otherDevices(of name: String, except device: ID16?) -> [ID16] {
+        (accounts[name]?.devices.keys).map { Array($0) }?.filter { $0 != device } ?? []
+    }
+
+    /// A new list of an account: its `device_list` row to its own other devices and to every
+    /// device that shares a conversation with it (protocol §5 "Publishing").
+    private func announceList(of name: String, except device: ID16) {
+        guard let a = accounts[name], let list = a.list else { return }
+        var audience = Set(a.devices.keys)
+        for c in conversations.values where c.members.contains(a.id) {
+            for m in c.members { if let n = byID[m], let other = accounts[n] { audience.formUnion(other.devices.keys) } }
+        }
+        audience.remove(device)
+        for d in audience.sorted() {
+            enqueue(["kind": "device_list", "at": nowMs(), "account_id": a.id.uuidString, "list": list], to: d)
+        }
+    }
+
+    /// The history log's size, for tests.
+    func historyCount(_ name: String) -> Int { history[name]?.count ?? 0 }
+
+    /// Empties an account's log (as if its messages came before the log existed).
+    func dropHistory(_ name: String) {
+        history[name] = []
+        forgotten[name] = []
+    }
 
     // MARK: Transport
 
@@ -177,9 +266,17 @@ actor FakeServer: MessagesTransport {
                 "session_token": token, "session_expires_at": 1_896_464_800_000, "created": created, "account": accountJSON(accounts[name]!),
             ])
         }
+        if let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), let reason = ended[auth] {
+            return (401, ["error": "session_invalid", "message": "", "reason": reason])
+        }
         guard let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), let session = sessions[auth],
               var me = accounts[session.name]
         else { return error(401, "session_invalid") }
+        if method == "GET", path == "/v1/account/status" {
+            if let rule = banned[session.name] { return (200, ["state": "banned", "rule": rule]) }
+            return (200, ["state": "active"])
+        }
+        if banned[session.name] != nil { return error(403, "account_banned") }
 
         switch (method, parts.count >= 2 ? parts[1] : "") {
         case ("PUT", "account") where path == "/v1/account/handle":
@@ -196,12 +293,110 @@ actor FakeServer: MessagesTransport {
         case ("POST", "devices") where path == "/v1/devices", ("POST", "account") where path == "/v1/account/identity/replace":
             // A new device under the account (or a replaced key): the list as sent, bound.
             guard let device = (body["device_id"] as? String).flatMap(ID16.init(uuidString:)) else { return error(400, "malformed") }
+            // A repeat from the device the session is bound to (a lost answer retried) changes nothing.
+            if session.device == device { return (200, ["version": Self.listVersion(me.list)]) }
+            let before = Self.listDevices(me.list)
             me.list = body["list"] as? [String: Any]
+            let removed = before.subtracting(Self.listDevices(me.list))
             if path.hasSuffix("replace") { me.devices = [:] }
+            for d in removed { me.devices[d] = nil }
+            // Devices the new list leaves out are gone (a returning phone drops its old entry).
+            if let l = me.list, let dl = (l["dl"] as? String).flatMap(Base64URL.decode), let parsed = try? DeviceList(parsing: dl) {
+                let kept = Set(parsed.devices.map(\.deviceID))
+                for d in me.devices.keys where !kept.contains(d) { me.devices[d] = nil }
+            }
             me.devices[device] = body["prekeys"] as? [[String: Any]] ?? []
             accounts[session.name] = me
             sessions[auth] = (session.name, device)
-            return (200, ["version": 2])
+            endSessions(of: removed, except: auth, reason: path.hasSuffix("replace") ? "device_replaced" : "device_removed")
+            // Every conversation of the account starts on the new device with its head commit
+            // (api §4 "Enrollment side effects"); everyone who shares one hears of the device.
+            for (id, c) in conversations.sorted(by: { $0.key < $1.key }) where c.members.contains(me.id) {
+                enqueue(["kind": "commit", "seq": 1, "at": nowMs(), "conversation_id": id.uuidString, "commit": c.commit["commit"]!, "sig": c.commit["sig"]!], to: device)
+            }
+            announceList(of: session.name, except: device)
+            return (200, ["version": Self.listVersion(me.list)])
+        case ("PUT", "account") where path == "/v1/account/devices":
+            let before = Self.listDevices(me.list)
+            me.list = body["list"] as? [String: Any]
+            let removed = before.subtracting(Self.listDevices(me.list))
+            for d in removed { me.devices[d] = nil }
+            accounts[session.name] = me
+            endSessions(of: removed, except: nil, reason: "device_removed")
+            // The account's other phones and its friends hear of the new list (protocol §5).
+            if let d = session.device { announceList(of: session.name, except: d) }
+            return (200, ["version": Self.listVersion(me.list)])
+        case ("POST", "account") where path == "/v1/account/delete":
+            for (token, s) in sessions where s.name == session.name {
+                ended[token] = "account_deleted"
+                sessions[token] = nil
+            }
+            accounts[session.name] = nil
+            byID[me.id] = nil
+            // The account's data goes with it (api §4B, §4C).
+            settings[session.name] = nil
+            settingsHistory[session.name] = nil
+            history[session.name] = nil
+            historyHeads[session.name] = nil
+            forgotten[session.name] = nil
+            return (200, [:])
+        case ("POST", "auth") where path == "/v1/auth/sign-out":
+            if let device = session.device { signedOut.insert(device) }
+            sessions[auth] = nil
+            return (204, nil)
+        case ("DELETE", "devices") where path == "/v1/devices/me/push":
+            return (204, nil)
+        case ("GET", "account") where path == "/v1/account/settings":
+            guard session.device != nil else { return error(403, "device_required") }
+            guard let p = settings[session.name] else { return (200, ["revision": 0, "blob": NSNull()]) }
+            return (200, ["revision": p.revision, "blob": Base64URL.encode(p.blob)])
+        case ("PUT", "account") where path == "/v1/account/settings":
+            guard session.device != nil, let base = (body["base"] as? NSNumber)?.uint64Value,
+                  let blob = (body["blob"] as? String).flatMap(Base64URL.decode), blob.count >= 45, blob.count <= 65_536, blob.first == 1
+            else { return error(400, "malformed") }
+            let current = settings[session.name]?.revision ?? 0
+            guard base == current else {
+                if base + 1 == current, settings[session.name]?.blob == blob { return (200, ["revision": current]) }
+                return (409, ["error": "revision_conflict", "message": "", "revision": current])
+            }
+            if let old = settings[session.name] { settingsHistory[session.name, default: []].append(old.blob) }
+            settings[session.name] = (current + 1, blob)
+            publish("settings", ["revision": current + 1], to: otherDevices(of: session.name, except: session.device))
+            return (200, ["revision": current + 1])
+        case ("POST", "history") where path == "/v1/history/records":
+            guard session.device != nil, let list = body["records"] as? [[String: Any]], !list.isEmpty, list.count <= 100 else {
+                return error(400, "malformed")
+            }
+            var head = historyHeads[session.name] ?? 0
+            var stored = 0
+            for r in list {
+                guard let id = (r["id"] as? String).flatMap(Base64URL.decode), id.count == 16,
+                      let blob = (r["blob"] as? String).flatMap(Base64URL.decode), blob.count >= 45, blob.first == 1
+                else { return error(400, "malformed") }
+                guard forgotten[session.name]?.contains(id) != true, history[session.name]?.contains(where: { $0.id == id }) != true else { continue }
+                head += 1
+                history[session.name, default: []].append((head, id, blob))
+                stored += 1
+            }
+            historyHeads[session.name] = head
+            if stored > 0 { publish("history", ["head": head], to: otherDevices(of: session.name, except: session.device)) }
+            return (200, ["head": head, "floor": 0, "stored": stored])
+        case ("GET", "history") where path == "/v1/history/records":
+            guard session.device != nil else { return error(403, "device_required") }
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let after = UInt64(query.first { $0.name == "after" }?.value ?? "0") ?? 0
+            let limit = Int(query.first { $0.name == "limit" }?.value ?? "200") ?? 200
+            let page = (history[session.name] ?? []).filter { $0.pos > after }.prefix(limit).map {
+                ["pos": $0.pos, "id": Base64URL.encode($0.id), "blob": Base64URL.encode($0.blob)] as [String: Any]
+            }
+            return (200, ["records": Array(page), "head": historyHeads[session.name] ?? 0, "floor": 0])
+        case ("POST", "history") where path == "/v1/history/forget":
+            guard session.device != nil, let ids = (body["ids"] as? [String])?.compactMap(Base64URL.decode), !ids.isEmpty else {
+                return error(400, "malformed")
+            }
+            forgotten[session.name, default: []].formUnion(ids)
+            history[session.name]?.removeAll { ids.contains($0.id) }
+            return (204, nil)
         case ("GET", "account") where path == "/v1/account/profile":
             guard let p = profiles[session.name] else { return (200, ["revision": 0, "blob": NSNull(), "updated_at": NSNull()]) }
             return (200, ["revision": p.revision, "blob": Base64URL.encode(p.blob), "updated_at": nowMs()])
@@ -217,7 +412,21 @@ actor FakeServer: MessagesTransport {
             profiles[session.name] = (current + 1, blob)
             return (200, ["revision": current + 1])
         case ("POST", "devices") where path == "/v1/devices/me/prekeys":
-            if let device = session.device { me.devices[device, default: []] += body["prekeys"] as? [[String: Any]] ?? [] }
+            // Protocol §7 rule 2: an identical prekey is a no-op; another one over a held window
+            // is refused.
+            guard let device = session.device else { return error(403, "device_required") }
+            var held = me.devices[device] ?? []
+            for raw in body["prekeys"] as? [[String: Any]] ?? [] {
+                guard let new = Self.prekey(raw) else { return error(400, "malformed") }
+                if held.contains(where: { Self.prekey($0)?.pk == new.pk }) { continue }
+                let overlaps = held.contains { old in
+                    guard let o = Self.prekey(old) else { return false }
+                    return o.prekey.notBefore < new.prekey.notAfter && new.prekey.notBefore < o.prekey.notAfter
+                }
+                if overlaps { return error(400, "bad_window") }
+                held.append(raw)
+            }
+            me.devices[device] = held
             accounts[session.name] = me
             return (200, ["windows_ahead": 5])
         case ("PUT", "devices"), ("POST", "auth"): return (204, nil)
@@ -229,7 +438,8 @@ actor FakeServer: MessagesTransport {
                 "devices": a.devices.map { device, prekeys -> [String: Any] in
                     // The current window's prekey and the next (api §4); the fake sends the first two.
                     _ = now
-                    return ["device_id": device.uuidString, "dormant": false, "prekeys": Array(prekeys.prefix(2))]
+                    let out = signedOut.contains(device)
+                    return ["device_id": device.uuidString, "dormant": out, "signed_out": out, "prekeys": out ? [] : Array(prekeys.prefix(2))]
                 },
             ])
         case ("GET", "handles") where parts.count == 3:
@@ -237,6 +447,10 @@ actor FakeServer: MessagesTransport {
             return (200, ["account_id": a.id.uuidString, "handle": parts[2]])
         case ("GET", "blocks"): return (200, ["accounts": []])
         case ("POST", "reports"): return (202, ["report_id": (body["report_id"] as? String) ?? "", "status": "received"])
+        case ("GET", "unread"):
+            // Unscripted, the fake keeps no counts: it says nothing rather than "nothing unread".
+            guard let summary = unreadSummaries[session.name] else { return error(404, "not_found") }
+            return (200, summary)
         case ("GET", "queue"):
             guard let device = session.device else { return error(403, "device_required") }
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -251,6 +465,17 @@ actor FakeServer: MessagesTransport {
             guard let device = session.device, let data = request.httpBody, let bundle = try? Wire.decode(Wire.BundleRequest.self, from: data),
                   var conversation = conversations[bundle.conversationID]
             else { return error(400, "malformed") }
+            for (account, list) in behind where conversation.members.contains(account) && !bundle.excluded.contains(account)
+                && bundle.envelopes.contains(where: { $0.envelopeClass == .message }) {
+                guard let name = byID[account], let a = accounts[name] else { continue }
+                return (409, [
+                    "error": "devices_changed", "message": "",
+                    "accounts": [[
+                        "account_id": account.uuidString, "list": list,
+                        "devices": a.devices.map { d, p in ["device_id": d.uuidString, "dormant": false, "prekeys": Array(p.prefix(2))] },
+                    ]],
+                ])
+            }
             let key = device.uuidString + bundle.clientID.uuidString
             if var first = dedup[key] {
                 duplicateBundles += 1
@@ -308,6 +533,53 @@ actor FakeServer: MessagesTransport {
             return error(404, "not_found")
         }
     }
+}
+
+extension FakeServer {
+    /// The device ids of a list as the wire carries it.
+    static func listDevices(_ list: [String: Any]?) -> Set<ID16> {
+        guard let signed = parsedList(list) else { return [] }
+        return Set(signed.list.devices.map(\.deviceID))
+    }
+
+    static func listVersion(_ list: [String: Any]?) -> UInt64 { parsedList(list)?.list.version ?? 1 }
+
+    static func parsedList(_ list: [String: Any]?) -> SignedDeviceList? {
+        guard let dl = (list?["dl"] as? String).flatMap(Base64URL.decode), let sig = (list?["sig"] as? String).flatMap(Base64URL.decode) else { return nil }
+        return try? SignedDeviceList(dl: dl, sig: sig)
+    }
+
+    static func prekey(_ raw: [String: Any]) -> SignedPrekey? {
+        guard let pk = (raw["pk"] as? String).flatMap(Base64URL.decode), let sig = (raw["sig"] as? String).flatMap(Base64URL.decode) else { return nil }
+        return try? SignedPrekey(pk: pk, sig: sig)
+    }
+
+    /// Ends the sessions bound to `devices`, keeping `except`, with a reason (auth §7.6).
+    func endSessions(of devices: Set<ID16>, except: String?, reason: String) {
+        for (token, s) in sessions where token != except {
+            if let d = s.device, devices.contains(d) {
+                ended[token] = reason
+                sessions[token] = nil
+                // Its open stream ends with `revoked`, as the server's does (api §6).
+                for c in streams[d]?.values ?? [:].values {
+                    c.yield(Data("event: revoked\ndata: {}\n\n".utf8))
+                    c.finish()
+                }
+                streams[d] = nil
+            }
+        }
+    }
+
+    /// The device ids of an account's current list.
+    func devicesOf(_ name: String) -> Set<ID16> { Self.listDevices(accounts[name]?.list) }
+
+    /// Ends an account's sessions as the server would when they expire: no reason.
+    func expireSessions(of name: String) {
+        for (token, s) in sessions where s.name == name { sessions[token] = nil }
+    }
+
+    func ban(_ name: String, rule: Int) { banned[name] = rule }
+    func unban(_ name: String) { banned[name] = nil }
 }
 
 /// A clock a test moves.

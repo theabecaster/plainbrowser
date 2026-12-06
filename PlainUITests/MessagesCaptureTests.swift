@@ -264,6 +264,46 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// The delivery states (`-PlainMessagesDesign delivery`): the server out of reach, a group the
+    /// user was removed from with its notices, and drafts near and past the text limit.
+    func testCapture7DeliveryStates() throws {
+        let app = launch(scenario: "delivery", open: "list")
+        XCTAssertTrue(app.descendants(matching: .any)["messages.banner"].firstMatch.waitForExistence(timeout: 30), "unreachable is said")
+        pause(1.5)
+        shot("delivery-list")
+        let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        // Beside the page (a wide screen) the new tab's address field takes the focus first.
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.exists, cancel.isHittable {
+            cancel.tap()
+            pause(1)
+        }
+        for (name, title) in [("removed", "Book club"), ("near-limit", "Leo Park"), ("over-limit", "Dad")] {
+            let row = app.descendants(matching: .any).matching(identifier: "messages.row")
+                .matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+            for _ in 0..<4 where !row.isHittable {
+                app.descendants(matching: .any)["messages.list"].firstMatch.swipeUp()
+                pause(0.5)
+            }
+            XCTAssertTrue(row.waitForExistence(timeout: 10), title)
+            row.tap()
+            XCTAssertTrue(conversation.waitForExistence(timeout: 10), name)
+            pause(1.5)
+            if name != "removed" {
+                // The field's end, where the count shows.
+                app.textViews["chat.composer.field"].firstMatch.tap()
+                pause(1.2)
+                XCTAssertTrue(app.descendants(matching: .any)["chat.composer.countdown"].firstMatch.exists, "the count shows near the limit")
+            }
+            shot("delivery-\(name)")
+            // Beside the list (a wide screen) there is no Back: the next row is right there.
+            let back = app.buttons["chat.back"].firstMatch
+            if back.exists, back.isHittable { back.tap() }
+            pause(1)
+        }
+        app.terminate()
+    }
+
     // MARK: Pieces
 
     private func launch(scenario: String, open: String?) -> XCUIApplication {

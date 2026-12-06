@@ -62,14 +62,20 @@ extension MessagesEngine {
         let scanned: Bool
         let state: PersonCheck.State
         let verified: Bool
+        /// What the check matched: the pinned key for a contact, the candidate's head list for an
+        /// identity change. Add acts only while it is still that one, so "verified" is the key that
+        /// was scanned, never one that arrived after the scan.
+        var matched: Bytes32? = nil
     }
 
     func check(handle: String, k: String?, scanned: Bool) async throws -> PersonCheck {
         let found = try await lookUp(handle: handle)
         guard let account = ID16(uuidString: found.id), let own, account != own.account else { throw MessagesError.notFound }
         let token = UUID().uuidString
-        func result(_ state: PersonCheck.State, verified: Bool, list: SignedDeviceList? = nil) -> PersonCheck {
-            staged = [token: StagedCheck(account: account, handle: found.handle, list: list, k: k, scanned: scanned, state: state, verified: verified)]
+        func result(_ state: PersonCheck.State, verified: Bool, list: SignedDeviceList? = nil, matched: Bytes32? = nil) -> PersonCheck {
+            staged = [token: StagedCheck(
+                account: account, handle: found.handle, list: list, k: k, scanned: scanned, state: state, verified: verified, matched: matched
+            )]
             return PersonCheck(friend: found, verified: verified, state: state, token: token)
         }
         if found.isBlocked { return result(.blocked, verified: false) }
@@ -106,7 +112,7 @@ extension MessagesEngine {
             if candidateKey != t.pinnedKey {
                 // Identity changed: only a code that shows the new key settles it.
                 guard let k, k == SafetyNumber.codeFingerprint(accountKey: candidateKey) else { return result(.mismatch, verified: false) }
-                return result(.identityChanged, verified: scanned)
+                return result(.identityChanged, verified: scanned, matched: candidate.head.listHash)
             }
             // The same key with another device list: the key matches, the list choice stays
             // with the conversation's Accept.
@@ -114,7 +120,7 @@ extension MessagesEngine {
             return result(.devicesChanged, verified: false)
         }
         if let k, k != pinFP { return result(.mismatch, verified: false) }
-        return result(.contact, verified: t.state == .verified || (scanned && k != nil))
+        return result(.contact, verified: t.state == .verified || (scanned && k != nil), matched: t.pinnedKey)
     }
 
     func add(_ check: PersonCheck, n: String?) async throws -> String {
@@ -131,11 +137,24 @@ extension MessagesEngine {
             else { throw MessagesError.notAllowed }
             await saveTrust(pin)
         case .contact:
-            if stagedCheck.verified, var t = trust[account], t.state == .tofu {
-                t.markVerified()
-                await saveTrust(t)
+            // The seal is for the key that was scanned: a key or list that changed since the check
+            // ends the attempt, and the screen checks again.
+            if stagedCheck.verified {
+                guard var t = await pin(of: account), t.state != .changed, t.pinnedKey == stagedCheck.matched else {
+                    staged[check.token] = nil
+                    throw MessagesError.notAllowed
+                }
+                if t.state == .tofu {
+                    t.markVerified()
+                    await saveTrust(t)
+                }
             }
         case .identityChanged:
+            // Accept takes exactly the candidate the code matched, never a later one.
+            guard let t = await pin(of: account), t.candidate?.head.listHash == stagedCheck.matched else {
+                staged[check.token] = nil
+                throw MessagesError.notAllowed
+            }
             await acceptCandidate(account, verified: stagedCheck.verified)
         case .devicesChanged:
             break
@@ -145,10 +164,12 @@ extension MessagesEngine {
         if stagedCheck.verified {
             _ = try? await store.write { db in
                 try db.execute(
-                    sql: "UPDATE contact SET verified_at = coalesce(verified_at, ?), verified_method = 1 WHERE account_id = ?",
+                    sql: "UPDATE contact SET verified_at = ?, verified_method = 1 WHERE account_id = ? AND key_state = 1",
                     arguments: [Int64(now), account.uuidString]
                 )
             }
+            // Verified on this device is verified on the account (protocol §9B).
+            await noteTrustChoice(account)
         }
         staged[check.token] = nil
         let isNew = (try? await store.read { db in
@@ -311,7 +332,7 @@ extension MessagesEngine {
             return true
         } catch {
             if error.isUnknownOutcome { return false }
-            handleSessionError(error)
+            handleSessionError(error, token: token)
             switch error.code ?? "" {
             case "rate_limited" where throwing, "quota" where throwing:
                 // Sent from the sheet: it says the report did not go ("You can send more reports

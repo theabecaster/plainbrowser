@@ -49,10 +49,15 @@ type Service struct {
 	// JoinBase is the web origin of invite links ("https://plainbrowser.com").
 	JoinBase string
 	// Bucket is the object store for attachments.
-	Bucket   bucket.Store
-	Hub      *Hub
-	Shutdown context.Context
-	Stream   StreamConfig
+	Bucket bucket.Store
+	// StorageBudget caps the attachment bytes the bucket holds at once
+	// (wire §9). 0: no cap.
+	StorageBudget int64
+	Hub           *Hub
+	Shutdown      context.Context
+	Stream        StreamConfig
+	// History caps the history log's size (zero: the defaults, history_log.go).
+	History HistoryCaps
 }
 
 var b64 = base64.RawURLEncoding.Strict()
@@ -393,7 +398,13 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 		// included: its Sign Out call then finds the session gone.
 		keep = p.sess.ID
 	}
-	if err := auth.EndDeviceSessions(ctx, tx, removed, keep); err != nil {
+	// The phones that lose their place learn why (auth §7.6): replaced by a
+	// new account key, or removed by a list change.
+	reason := auth.EndRemoved
+	if p.kind == publishReplace {
+		reason = auth.EndReplaced
+	}
+	if err := auth.EndDeviceSessions(ctx, tx, removed, keep, reason, now); err != nil {
 		return 0, err
 	}
 	hash := protocol.ListHash(p.list.DL, p.list.Sig)
@@ -763,26 +774,17 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 	if err != nil {
 		return err
 	}
-	// Lock 5 once for the whole set, in id order: its own queues (they go)
-	// and the queues of every device that shared a conversation with it
-	// (they get the account_deleted row).
-	audience, err := s.audienceOf(ctx, tx, account)
-	if err != nil {
-		return err
-	}
+	// Lock 5 on its own queues only, in id order (operations 5.1). The
+	// account_deleted rows for everyone who shared a conversation with it
+	// go out after the commit, in finish_deletes (NotifyDeletes), so this
+	// transaction never holds other people's queues.
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM prekeys WHERE device_id = ANY($1) ORDER BY device_id, prekey_id FOR UPDATE`, own); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, audience); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, own); err != nil {
 		return err
 	}
 	if err := s.endDevices(ctx, tx, own, "signed_out_at", now); err != nil {
-		return err
-	}
-	// The server's word to everyone who shared a conversation with it
-	// (protocol §10 "Deleted accounts"). Its own queues are gone, so they
-	// get nothing.
-	if err := s.Enqueue(ctx, tx, audience, Row{Kind: "account_deleted", At: now, Body: map[string]any{"account_id": account}}); err != nil {
 		return err
 	}
 	// Withdraw what it sent: every envelope row it sent that still sits in
@@ -818,6 +820,11 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		`DELETE FROM idempotency_keys WHERE account_id = $1`,
 		`DELETE FROM sent_bundles WHERE account_id = $1`,
 		`DELETE FROM account_guard WHERE account_id = $1`,
+		// Its history log and settings record (wire §4B, §4C).
+		`DELETE FROM history_records WHERE account_id = $1`,
+		`DELETE FROM history_forgotten WHERE account_id = $1`,
+		`DELETE FROM history_logs WHERE account_id = $1`,
+		`DELETE FROM account_settings WHERE account_id = $1`,
 	} {
 		if _, err := tx.Exec(ctx, q, account); err != nil {
 			return err
@@ -836,6 +843,69 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 	// device rows stay too, so their ids never return.
 	_, err = tx.Exec(ctx, `UPDATE account_identity SET deleted_at = $2 WHERE account_id = $1`, account, now)
 	return err
+}
+
+// NotifyDeletes is the fan-out half of finish_deletes (operations 5.1):
+// for each deletion_list row not yet notified, one transaction locks the
+// queues of every device that shares a conversation with the deleted
+// account (its member rows stay, protocol §10), puts an account_deleted
+// row in each and sets notified_at.
+func (s *Service) NotifyDeletes(ctx context.Context) error {
+	rows, err := s.Pool.Query(ctx, `SELECT account_id FROM deletion_list WHERE notified_at IS NULL ORDER BY deleted_at LIMIT 200`)
+	if err != nil {
+		return err
+	}
+	pending, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
+	if err != nil {
+		return err
+	}
+	for _, account := range pending {
+		err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+			now := s.now()
+			// Everyone who shares or shared a conversation with it: a group
+			// that removed it before this run still hears.
+			rows, err := tx.Query(ctx, `SELECT DISTINCT q.device_id FROM (
+					SELECT conversation_id FROM conversation_members WHERE account_id = $1
+					UNION SELECT conversation_id FROM former_members WHERE account_id = $1) mine
+				JOIN conversation_members theirs ON theirs.conversation_id = mine.conversation_id
+				JOIN device_queues q ON q.account_id = theirs.account_id
+				WHERE theirs.account_id <> $1`, account)
+			if err != nil {
+				return err
+			}
+			audience, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
+			if err != nil {
+				return err
+			}
+			sortIDs(audience)
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, audience); err != nil {
+				return err
+			}
+			tag, err := tx.Exec(ctx, `UPDATE deletion_list SET notified_at = $2 WHERE account_id = $1 AND notified_at IS NULL`, account, now)
+			if err != nil || tag.RowsAffected() == 0 {
+				return err // another run notified it
+			}
+			return s.Enqueue(ctx, tx, audience, Row{Kind: "account_deleted", At: now, Body: map[string]any{"account_id": account}})
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeletesCheck reports "deletes" when a deletion has waited over an hour
+// for its account_deleted rows (operations 9.2).
+func (s *Service) DeletesCheck() func(ctx context.Context) []string {
+	return func(ctx context.Context) []string {
+		var late bool
+		err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM deletion_list WHERE notified_at IS NULL AND deleted_at < $1)`,
+			s.now().Add(-time.Hour)).Scan(&late)
+		if err == nil && late {
+			return []string{"deletes"}
+		}
+		return nil
+	}
 }
 
 // RetirePrekeys is the retire_prekeys job (operations 5.4, protocol §7

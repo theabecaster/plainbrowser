@@ -40,6 +40,7 @@ struct ChatInfoView: View {
     @State private var confirmsLeave = false
     @State private var confirmsDelete = false
     @State private var removing: ChatMember?
+    @State private var renamedTo: String?
     @FocusState private var nameFocused: Bool
 
     private var summary: ChatSummary? { model.summary(conversation) }
@@ -143,9 +144,12 @@ struct ChatInfoView: View {
             name = summary?.title ?? ""
             Signposts.signposter.emitEvent(Signposts.messagesInfo, "open")
         }
+        // A swipe down closes the sheet without Done: the new name still counts.
+        .onDisappear(perform: rename)
         .sheet(isPresented: $isAdding) {
             PeoplePickerView(
-                model: model, mode: .add(excluding: Set(members.map(\.id))), onCancel: { isAdding = false },
+                model: model, mode: .add(excluding: Set(members.map(\.id)), room: MessagesGroupLimit.members - max(members.count, summary?.memberCount ?? 0)),
+                onCancel: { isAdding = false },
                 onPick: { people, _ in
                     isAdding = false
                     Signposts.signposter.emitEvent(Signposts.messagesInfo, "add")
@@ -216,7 +220,9 @@ struct ChatInfoView: View {
 
     private func rename() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let summary, summary.isGroup, !trimmed.isEmpty, trimmed != summary.title else { return }
+        guard let summary, summary.isGroup, !trimmed.isEmpty, trimmed != summary.title, trimmed != renamedTo else { return }
+        // Done, Return and the sheet's close may each ask: the name goes once.
+        renamedTo = trimmed
         model.rename(conversation, to: trimmed)
     }
 
@@ -278,7 +284,8 @@ nonisolated enum MessagesGroupLimit {
 struct PeoplePickerView: View {
     enum Mode: Equatable {
         case new
-        case add(excluding: Set<UUID>)
+        /// `room`: how many more the group holds.
+        case add(excluding: Set<UUID>, room: Int)
     }
 
     let model: any MessagesUIModel
@@ -296,7 +303,7 @@ struct PeoplePickerView: View {
     @FocusState private var searchFocused: Bool
 
     private var candidates: [ChatPerson] {
-        let excluded: Set<UUID> = if case .add(let excluding) = mode { excluding } else { [] }
+        let excluded: Set<UUID> = if case .add(let excluding, _) = mode { excluding } else { [] }
         return model.friends.filter { person in
             !excluded.contains(person.id) && (query.isEmpty || person.name.localizedCaseInsensitiveContains(query)
                 || person.handle.localizedCaseInsensitiveContains(query))
@@ -304,6 +311,19 @@ struct PeoplePickerView: View {
     }
 
     private var allowsSeveral: Bool { model.capabilities.contains(.groups) }
+
+    /// How many may be picked: a new group holds the user and 31 more; a group being added to,
+    /// what room it has left.
+    private var maxPicks: Int {
+        switch mode {
+        case .new: MessagesGroupLimit.members - 1
+        case .add(_, let room): max(0, room)
+        }
+    }
+
+    private var isFull: Bool { picked.count >= maxPicks }
+
+    private func cannotPick(_ id: UUID) -> Bool { isFull && !picked.contains(id) && (allowsSeveral || mode != .new) }
 
     var body: some View {
         let friends = candidates
@@ -356,6 +376,14 @@ struct PeoplePickerView: View {
                     }
                     .accessibilityAddTraits(picked.contains(person.id) ? .isSelected : [])
                     .accessibilityIdentifier("messages.people.row")
+                    // Full: the people not picked can't be, and look it.
+                    .disabled(cannotPick(person.id))
+                    .opacity(cannotPick(person.id) ? 0.45 : 1)
+                }
+            } footer: {
+                if isFull, allowsSeveral || mode != .new, !friends.isEmpty {
+                    Text(MessagesWording.groupFull).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("messages.people.full")
                 }
             }
             .paperRows()
@@ -394,7 +422,7 @@ struct PeoplePickerView: View {
         if mode == .new, !allowsSeveral { return onPick([id], nil) }
         if let index = picked.firstIndex(of: id) {
             picked.remove(at: index)
-        } else if picked.count < MessagesGroupLimit.members - 1 {
+        } else if picked.count < maxPicks {
             picked.append(id)
         }
     }
@@ -406,13 +434,20 @@ struct PeoplePickerView: View {
 /// (`messages-placement.md`, "Composer"). Recent conversations lead as avatars; every
 /// conversation is in the list under them. Send is live as soon as someone is picked: the card
 /// never gates a send.
+/// One message Send in Plain handed to the outbox: where, which, and the conversation's name.
+nonisolated public struct ChatSend: Hashable, Sendable {
+    public var conversation: UUID
+    public var message: UUID
+    public var name: String
+}
+
 public struct SendPageView: View {
     let model: any MessagesUIModel
     let url: URL
     let title: String?
     var onCancel: () -> Void
-    /// Sent: the names it went to.
-    var onSent: ([String]) -> Void
+    /// Handed to the outbox: what went where. Whoever shows the sheet says "Sent" once they left.
+    var onSent: ([ChatSend]) -> Void
 
     @State private var card: PostCard
     @State private var picked: [UUID] = []
@@ -425,7 +460,7 @@ public struct SendPageView: View {
 
     public init(
         model: any MessagesUIModel, url: URL, title: String?, card: PostCard? = nil, onCancel: @escaping () -> Void,
-        onSent: @escaping ([String]) -> Void
+        onSent: @escaping ([ChatSend]) -> Void
     ) {
         self.model = model
         self.url = url
@@ -443,7 +478,7 @@ public struct SendPageView: View {
     /// The sheet, ready to present: paper, a medium and a large detent.
     public static func makeController(
         model: any MessagesUIModel, url: URL, title: String?, card: PostCard? = nil, onCancel: @escaping () -> Void,
-        onSent: @escaping ([String]) -> Void
+        onSent: @escaping ([ChatSend]) -> Void
     ) -> UIViewController {
         let host = UIHostingController(rootView: NavigationStack {
             SendPageView(model: model, url: url, title: title, card: card, onCancel: onCancel, onSent: onSent)
@@ -462,13 +497,19 @@ public struct SendPageView: View {
         return host
     }
 
+    /// Where something can be sent: not a group this account left or can't verify.
+    private var sendable: [ChatSummary] { model.conversations.filter { !$0.isReadOnly } }
+
     private var conversations: [ChatSummary] {
-        model.conversations.filter { query.isEmpty || ConversationListViewController.matches($0, query) }
+        sendable.filter { query.isEmpty || ConversationListViewController.matches($0, query) }
     }
+
+    /// A card carries only an https page (protocol §9 `card`): any other page goes as its link.
+    private var sendsCard: Bool { card.url.scheme?.lowercased() == "https" }
 
     public var body: some View {
         let all = conversations
-        let recent = Array(model.conversations.prefix(8))
+        let recent = Array(sendable.prefix(8))
         List {
             Section {
                 SendCardPreview(card: card)
@@ -520,7 +561,7 @@ public struct SendPageView: View {
         // One tight gap between the card, the recents and the list: the list starts higher.
         .listSectionSpacing(Spacing.l)
         .overlay {
-            if model.conversations.isEmpty {
+            if sendable.isEmpty {
                 PaperEmptyState(message: MessagesWording.emptyList, systemImage: "bubble.left.and.bubble.right")
             }
         }
@@ -537,7 +578,7 @@ public struct SendPageView: View {
         }
         .task {
             // The card's text, then its picture, as they are read. The basic card stands meanwhile.
-            guard !isCardFixed else { return }
+            guard !isCardFixed, sendsCard else { return }
             if let built = await model.card(for: url, textReady: { card = $0 }) { card = built }
         }
     }
@@ -583,14 +624,17 @@ public struct SendPageView: View {
 
     private func send() {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        var names: [String] = []
+        let link = card.url.absoluteString
+        var sent: [ChatSend] = []
         // Each conversation gets its own message: nothing tells one of them about the others.
         for id in picked {
-            model.send(text: trimmed, card: card, replyingTo: nil, in: id)
-            if let name = model.summary(id)?.title { names.append(name) }
+            let message = sendsCard
+                ? model.send(text: trimmed, card: card, replyingTo: nil, in: id)
+                : model.send(text: trimmed.isEmpty ? link : trimmed + "\n" + link, card: nil, replyingTo: nil, in: id)
+            sent.append(ChatSend(conversation: id, message: message, name: model.summary(id)?.title ?? ""))
         }
         Signposts.signposter.emitEvent(Signposts.messagesSendPageSent)
-        onSent(names)
+        onSent(sent)
     }
 }
 

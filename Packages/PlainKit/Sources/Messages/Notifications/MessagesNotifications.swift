@@ -27,6 +27,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private var importing = false
     private var activeObserver: (any NSObjectProtocol)?
     private let registerForRemote: @MainActor () -> Void
+    /// Starts a background task (`UIApplication.beginBackgroundTask`); the closure it returns ends it.
+    private let keepAlive: @MainActor () -> (@MainActor () -> Void)
     private let open: @MainActor (_ conversationID: String) -> Void
     private var center: UNUserNotificationCenter { .current() }
     private var token: Data?
@@ -42,15 +44,19 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     ///   - outbox: the engine's outbox for the Share extension's records; nil sends them through
     ///     `MessagesService.send` (see `ServiceHandoffOutbox`).
     ///   - registerForRemote: `UIApplication.shared.registerForRemoteNotifications()`.
+    ///   - keepAlive: begins a background task for an inline reply's send and returns its end.
     ///   - open: shows a conversation (a tap on its notification).
     @discardableResult
     public static func install(
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
         outbox: (any HandoffOutbox)? = nil,
-        registerForRemote: @escaping @MainActor () -> Void, open: @escaping @MainActor (_ conversationID: String) -> Void
+        registerForRemote: @escaping @MainActor () -> Void,
+        keepAlive: @escaping @MainActor () -> (@MainActor () -> Void) = { {} },
+        open: @escaping @MainActor (_ conversationID: String) -> Void
     ) -> MessagesNotifications {
         let n = MessagesNotifications(
-            service: service, secrets: secrets, environment: environment, outbox: outbox, registerForRemote: registerForRemote, open: open
+            service: service, secrets: secrets, environment: environment, outbox: outbox, registerForRemote: registerForRemote,
+            keepAlive: keepAlive, open: open
         )
         current = n
         // An isolated test run never asks for permission, registers a token, or touches the
@@ -72,13 +78,15 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
     private init(
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
-        outbox: (any HandoffOutbox)?, registerForRemote: @escaping @MainActor () -> Void, open: @escaping @MainActor (String) -> Void
+        outbox: (any HandoffOutbox)?, registerForRemote: @escaping @MainActor () -> Void,
+        keepAlive: @escaping @MainActor () -> (@MainActor () -> Void), open: @escaping @MainActor (String) -> Void
     ) {
         self.service = service
         self.secrets = secrets
         self.environment = environment
         self.outbox = outbox
         self.registerForRemote = registerForRemote
+        self.keepAlive = keepAlive
         self.open = open
     }
 
@@ -251,16 +259,13 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             guard !text.isEmpty else { return }
             let interval = Signposts.signposter.beginInterval(Signposts.messagesNotificationReply)
             defer { Signposts.signposter.endInterval(Signposts.messagesNotificationReply, interval) }
-            // The same send as the composer's: the store and the outbox, which retries by itself.
-            let thread = service.thread(for: conversation)
-            let id = service.send(OutgoingMessage(text: text), in: conversation)
-            // iOS may suspend the app once this returns, so wait, briefly, until the outbox has
-            // handed the message over. A slow network leaves it in the outbox for the next run.
-            let deadline = ContinuousClock.now + .seconds(NotificationChoices.replyWait)
-            while ContinuousClock.now < deadline {
-                if let delivery = thread.message(id)?.delivery, delivery != .sending { break }
-                try? await Task.sleep(for: .milliseconds(100))
-            }
+            // The same send as the composer's (the store and the outbox), and the outbox runs now,
+            // under a background task: Plain may be in the background or not running at all,
+            // where the loop that runs while Plain is active does not. A slow network leaves it
+            // in the outbox for the next run.
+            let end = keepAlive()
+            defer { end() }
+            _ = await service.sendAndWait(OutgoingMessage(text: text), in: conversation, within: TimeInterval(NotificationChoices.replyWait))
         case UNNotificationDefaultActionIdentifier:
             Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
             open(conversation)
@@ -331,5 +336,9 @@ extension NotificationChoices {
     /// How long an inline reply keeps the app awake for its send (seconds). iOS gives a
     /// notification action about 30 s; a send normally takes well under one.
     public static let replyWait = 15
+    /// How long a notification's tap waits on a cold launch for the window, the account and the
+    /// conversation (seconds). Launch and the queue's first page take a second or two; past this
+    /// Messages opens on its list rather than keep the person waiting on nothing.
+    public static let openWait = 10
 }
 #endif

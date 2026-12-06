@@ -84,6 +84,11 @@ extension FixedChoices {
     /// The profile photo as stored and sent: a square this many pixels wide, JPEG at this quality.
     /// Avatars draw at 44 to 96 pt, so 320 px holds at 3x, and the file stays near 30 KB.
     public static let profilePhotoSide = 320
+    /// Whether the profile offers a photo. Off until friends receive it (a sealed attachment
+    /// per conversation that outlives the server's 30 days, docs/messages-account-data.md §6):
+    /// a photo only this account's own devices show would mislead. A photo already set can still
+    /// be removed.
+    public static let profilePhotoToFriends = false
     public static let profilePhotoQuality = 0.8
     /// A profile name's longest, in characters: a full name fits, a paragraph does not.
     public static let profileNameMax = 40

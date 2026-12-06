@@ -28,6 +28,8 @@ nonisolated func withPassportTimeout<T: Sendable>(
 @Observable
 public final class PassportHomeModel {
     public enum Leaving: Equatable, Sendable { case signOut, delete }
+    /// What the email-code alert confirms (a fresh sign-in for Delete Account or Set Up Again).
+    public enum CodePurpose: Equatable, Sendable { case delete, setUp }
 
     /// The code the card's back shows now: the handle, the key fingerprint and a live number.
     public private(set) var code: PassportCode?
@@ -37,7 +39,11 @@ public final class PassportHomeModel {
     public private(set) var leaving: Leaving?
     /// Delete Account for an email account: the code field is up (docs/messages-auth.md §4A).
     public var asksForEmailCode = false
+    public private(set) var emailCodePurpose = CodePurpose.delete
     public var emailCodeText = ""
+    /// Set Up on This iPhone is running (review B3).
+    public private(set) var isSettingUpAgain = false
+    public private(set) var setUpFailure: PassportFailure?
     public private(set) var leaveFailure: PassportFailure?
     public private(set) var isSavingProfile = false
     public private(set) var profileFailure: PassportFailure?
@@ -274,7 +280,7 @@ public final class PassportHomeModel {
             do {
                 try await service.deleteAccount()
             } catch MessagesError.reauthRequired {
-                try await reauthenticate()
+                try await reauthenticate(for: .delete)
                 try await service.deleteAccount()
             }
             forget()
@@ -289,6 +295,56 @@ public final class PassportHomeModel {
         leaving = nil
     }
 
+    // MARK: Setting up (review B3, docs/messages-protocol.md §6 "Asking first")
+
+    /// Where setting up this iPhone stands, when it needs a line or a choice; nil once ready.
+    public var setupStep: MessagesSetupStep? {
+        guard case .settingUp = service.account else { return nil }
+        let step = service.setupStep
+        return step == .publishing ? nil : step
+    }
+
+    /// Keep Waiting: another bounded wait for the key from iCloud Keychain.
+    public func keepWaiting() {
+        Signposts.signposter.emitEvent(Signposts.passportSetUp, "keepWaiting")
+        setUpFailure = nil
+        service.retrySetup()
+    }
+
+    /// Set Up on This iPhone, confirmed: a new account key, behind a fresh sign-in when the one
+    /// that brought the person here is older than 5 minutes.
+    public func setUpAgain() async {
+        guard !isSettingUpAgain else { return }
+        isSettingUpAgain = true
+        setUpFailure = nil
+        let interval = Signposts.signposter.beginInterval(Signposts.passportSetUp, "setUpAgain")
+        do {
+            do {
+                try await service.replaceAccountKey()
+            } catch MessagesError.reauthRequired {
+                try await reauthenticate(for: .setUp)
+                try await service.replaceAccountKey()
+            }
+        } catch {
+            let failure = PassportFailure(error, isOnline: isOnline())
+            if failure != .cancelled {
+                setUpFailure = failure
+                Haptic.failed.play()
+            }
+        }
+        Signposts.signposter.endInterval(Signposts.passportSetUp, interval)
+        isSettingUpAgain = false
+    }
+
+    /// The line under the setup choice after a failure.
+    public var setUpLine: String? {
+        switch setUpFailure {
+        case nil: nil
+        case .offline?, .unreachable?, .rateLimited?, .tooManyDevices?: setUpFailure?.line
+        default: "Couldn't set up Messages. Try again."
+        }
+    }
+
     /// The line under Delete Account after a failure.
     public var leaveLine: String? {
         switch leaveFailure {
@@ -298,7 +354,7 @@ public final class PassportHomeModel {
         }
     }
 
-    private func reauthenticate() async throws {
+    private func reauthenticate(for purpose: CodePurpose) async throws {
         switch service.signInMethod {
         case .apple?, .passkey?:
             // No screen signs in with a passkey (decisions, 2026-12-05): an account from an older
@@ -311,6 +367,7 @@ public final class PassportHomeModel {
             // The Passport closed while the code went out: no alert to answer.
             guard !isClosed else { throw PassportFailure.cancelled }
             emailCodeText = ""
+            emailCodePurpose = purpose
             asksForEmailCode = true
             let code = await withCheckedContinuation { emailCodeAnswer = $0 }
             guard let code, !code.isEmpty else { throw PassportFailure.cancelled }

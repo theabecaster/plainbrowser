@@ -135,37 +135,58 @@ public enum OpenOutcome: Equatable, Sendable {
 
 /// Steps 4 to 10 of protocol §8 "Opening", in order; the first failure decides.
 public enum Opening {
-    public static func check(
-        _ p: EnvelopePlaintext, row: QueueRowFields?, own: OwnIdentity, prekeyID: ID16, nowMs: UInt64,
-        context: some OpeningContext
-    ) -> OpenOutcome {
-        let h = p.header
-        let parsed = try? Body.parse(p.body)
+    /// Where a held or pending envelope's row stood in the queue: its re-check runs at that place
+    /// (protocol §10 rule 3: "re-checked against the version that covered their own `seq`"), not
+    /// against whatever is current when it runs.
+    public struct Place: Equatable, Sendable {
+        public let q: UInt64
+        public let seq: UInt64
 
-        // 4. Bindings.
+        public init(q: UInt64, seq: UInt64) {
+            self.q = q
+            self.seq = seq
+        }
+    }
+
+    /// Step 4: the sealed header names this device and its prekey, the body is the one it
+    /// hashes, and it repeats the queue row's cleartext fields. Checked when the row comes, before
+    /// anything is stored to be checked later (a later check has no row to compare with).
+    public static func bindingsHold(_ p: EnvelopePlaintext, row: QueueRowFields?, own: OwnIdentity, prekeyID: ID16) -> Bool {
+        let h = p.header
         guard h.recipientAccount == own.account, h.recipientDevice == own.device, h.prekeyID == prekeyID,
               Crypto.sha256(p.body) == h.bodyHash
-        else { return .failed(.malformed) }
+        else { return false }
         if let row {
             guard h.conversationID == row.conversationID, h.senderAccount == row.senderAccount,
                   h.senderDevice == row.senderDevice, h.clientID == row.clientID, h.envelopeClass == row.envelopeClass
-            else { return .failed(.malformed) }
+            else { return false }
             // A row may carry `normal` where the header says `ping` (the server's ping cap lowers,
             // never raises); no other difference.
-            guard h.notify == row.notify || (h.notify == .ping && row.notify == .normal) else {
-                return .failed(.malformed)
-            }
+            guard h.notify == row.notify || (h.notify == .ping && row.notify == .normal) else { return false }
             // Read on its own, so an unsend with a wrong `target_seq` is `malformed` here even when
             // another member of its body is invalid.
             if let json = try? StrictJSON.parse(p.body), json.member("t") == .string("unsend") {
-                guard case .int(let targetSeq)? = json.member("target_seq"), row.retractSeq == targetSeq else {
-                    return .failed(.malformed)
-                }
+                guard case .int(let targetSeq)? = json.member("target_seq"), row.retractSeq == targetSeq else { return false }
             }
         }
+        return true
+    }
+
+    /// `row` is the queue row on first processing. A re-check passes `row` nil and `heldAt`, the
+    /// row's stored place; both nil is an envelope that never came from the queue.
+    public static func check(
+        _ p: EnvelopePlaintext, row: QueueRowFields?, heldAt: Place? = nil, own: OwnIdentity, prekeyID: ID16, nowMs: UInt64,
+        context: some OpeningContext
+    ) -> OpenOutcome {
+        let h = p.header
+        let place = row.map { Place(q: $0.q, seq: $0.seq) } ?? heldAt
+        let parsed = try? Body.parse(p.body)
+
+        // 4. Bindings.
+        guard bindingsHold(p, row: row, own: own, prekeyID: prekeyID) else { return .failed(.malformed) }
 
         // 5. Sender device. 6. Signature.
-        switch context.senderDevice(account: h.senderAccount, device: h.senderDevice, queue: row?.q) {
+        switch context.senderDevice(account: h.senderAccount, device: h.senderDevice, queue: place?.q) {
         case .unknown:
             return .unverified
         case .candidate(let key):
@@ -196,12 +217,12 @@ public enum Opening {
         }
         if case .groupMeta(let commit, _, _) = body, commit != h.membershipHash { return .failed(.malformed) }
         // `ephemeral` envelopes are never queued.
-        if row != nil, h.envelopeClass == .ephemeral { return .failed(.malformed) }
+        if place != nil, h.envelopeClass == .ephemeral { return .failed(.malformed) }
 
         // 10. Membership, at the chain version that covers the row's `seq`.
         switch context.membership(
             conversation: h.conversationID, version: h.membershipVersion, hash: h.membershipHash, sender: h.senderAccount,
-            seq: row?.seq
+            seq: place?.seq
         ) {
         case .needCommits: return .needCommits
         case .notMember: return .failed(.notMember)

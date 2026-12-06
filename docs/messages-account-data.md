@@ -1,0 +1,265 @@
+# Messages: account data follows the account
+
+Status: design, 2026-12-05 (fix-history lane, review package 6). Closes M11, M18, M25, M26 and the
+"Account data" minors of `docs/research/messages-review-2026-12-05.md`. Normative text for the wire
+and the bytes is in `docs/messages-protocol.md` §9B and §9C and `docs/messages-api.md` §4B and §4C;
+this note says why, how the parts fit, the conflict rules and the costs.
+
+Owner, 2026-12-05: "for the chat history accounts need to sync across devices and ensure it
+doesn't break apart and make conversations incoherent." User data belongs to the account, never to
+one device.
+
+## 1. The answer in one paragraph
+
+Two new account-owned stores, both sealed on the phone under keys that only the account key
+derives, both opaque to the server:
+
+1. **The account's settings** (§3): one small record per account, like the profile (§9A), read
+   and written by revision. It holds what a person chose: Read Receipts, pins, "marked unread",
+   deleted conversations and the people they verified or whose new key they accepted.
+2. **The history log** (§4): an append-only, per-account log of every envelope the account's
+   devices accepted, each sealed again under the account's history key. Every device uploads
+   what it accepts, the server keeps one copy of each (record ids are deterministic), and every
+   device reads the log behind its queue. A new phone or a reinstall reads it from the start
+   (backfill); a phone that is already set up reads only what is new (live repair).
+
+The transcript itself stays what it is today: the server's per-conversation `seq` orders it,
+`(conversation, author, client id)` names each message, and the existing apply rules (newest
+reaction by `seq`, text edits by `seq`, unsend wins, delete through a `seq`) make the result the
+same whatever order the records come in. The log only makes sure that every device eventually sees
+every record.
+
+## 2. What already converges, and what does not
+
+| Item | Live today | After this note |
+|---|---|---|
+| A message sent from any device | Sealed to every device of the account in the same bundle, the sender's included (protocol §8 "Required devices") | Same, plus the log for any device the sender did not know yet |
+| Edits, reactions, unsends | Sent to the own devices too (`members`/`everyone` audiences, `self` copies) | Same, plus the log |
+| Receipts for own messages | Sealed to every device of the author's account | Same, plus the log |
+| Read position | Server, monotonic `account_read`, `read` event (api §7) | Unchanged (package 5 fetches the summary) |
+| Deleting a conversation | `sync delete_conversation` to the own devices | Same, plus `cleared` in the settings, so a new phone does not bring it back |
+| Read Receipts switch | `sync prefs`, needs a conversation to travel in; default On on a new phone | Settings record; Off until restored |
+| Pins, "marked unread" | UserDefaults on one phone; memory only | Settings record, in the engine |
+| Verified marks, accepted key changes | One phone only | Settings record: the other phones follow |
+| Friends' names | One-time `profile` bodies | Logged, and sent again when a friend adds a device or changes key |
+| Group names | One-time `group_meta` | Logged, sent with every add and again when a member adds a device |
+| A request you sent | `outgoing_request` flag on one phone | Read from the server's member state at bootstrap |
+| History on a new phone | None (v1 limit, M11) | Backfilled from the log |
+
+## 3. The account's settings record
+
+**Why a record and not messages.** A setting has no conversation to travel in (`sync prefs` with no
+conversation was this device's alone), and a new phone must know the current value at once, not
+replay years of changes. A record read by revision gives both.
+
+**Key.** `settings_key` = HKDF-SHA256 over the account key's private seed, salt = `account_id`,
+info = `label("plain.settingskey.v1")`, 32 bytes; `key_id` as §9A. Sealed exactly like the profile
+blob (ChaChaPoly, random nonce, aad with its own label), padded to a multiple of 1,024 bytes.
+
+**Contents** (strict JSON, unknown members kept and written back):
+
+| Member | Meaning | Merge |
+|---|---|---|
+| `read_receipts` | bool | last writer |
+| `pins` | ordered conversation ids, at most 9 | per op: pin moves to the front, unpin removes |
+| `unread_marks` | conversation ids | per op: add or remove |
+| `cleared` | conversation id → `through_seq` | the larger `through_seq` wins |
+| `trust` | account id → `{"key": fingerprint of the accepted account key, "verified": bool}` | last writer per account |
+
+**Writes are operations, not snapshots.** A device keeps its pending operations (pin, unpin, mark,
+unmark, clear, read receipts, trust) until the server takes a write. To write, it reads the record,
+applies its pending operations on top, and writes with `base` = the revision it read; a
+`revision_conflict` reads again and re-applies. So two phones that pin different chats at the same
+moment both keep their pin, and no write ever undoes another device's change it did not see.
+
+**Live.** A write makes the server send `settings` (`{"revision"}`) to the account's other open
+streams; they read the record again. Every device also reads it once per start. Reading applies the
+whole record: pins and marks become exactly the record's, `cleared` deletes up to its `seq`, `trust`
+marks contacts whose pinned key matches as verified and accepts a pending key change whose candidate
+key matches.
+
+**Read Receipts (M18).** A phone that has not read the record yet treats the switch as Off: it
+sends no `read` receipts and shows no one's Read. Turning the switch Off also deletes the `read`
+receipts still waiting in the outbox. While it is Off, others' Read shows as Delivered (the rule
+is mutual, plan §5).
+
+## 4. The history log
+
+### 4.1 What a record is
+
+A record is one envelope this account accepted, as it was opened: the signed header `H`, the body
+and the sender's signature, plus the row's `seq` and server time. Every own device that accepts
+the same envelope makes the same record id:
+
+`record_id` = HMAC-SHA256(`history_id_key`, `label("plain.historyid.v1") || conversation_id ||
+u64 seq || sender_account || sender_device || client_id`)[0:16]
+
+with `history_id_key` = HKDF(account key seed, salt `account_id`, info
+`label("plain.historyidkey.v1")`). The server cannot link ids across accounts or guess them.
+
+A second record kind, **snapshot**, carries one message as a device stores it (author, client id,
+`seq`, times, kind, text, card fields, reply target, reactions, edit count, unsent). Devices write
+snapshots once, for the history they held before the log existed, so the first new phone after
+this release still gets the old chats. A snapshot only fills a message that is missing; an envelope
+record always wins over it.
+
+What is recorded: `text`, `card`, `media`, unknown message kinds, `reaction`, `edit`, `unsend`,
+`receipt`, `profile`, `group_meta` and `sync`. Not recorded: `typing` (never queued),
+`resend_request` and `resend` (repairs between two devices), `met` (shows nothing), anything that
+failed to open (another own device may have opened it and recorded it), commits (the server keeps
+every commit for the conversation's life; a device fetches them, protocol §10).
+
+### 4.2 Sealing
+
+`history_key` = HKDF(account key seed, salt `account_id`, info `label("plain.historykey.v1")`).
+Blob = `u8 1 || key_id || nonce(12) || ChaChaPoly(plaintext) || tag`, aad =
+`label("plain.history.v1") || account_id || record_id || u8 1`. The plaintext is padded to the
+envelope buckets (protocol §8: 256 to 16,384 bytes; a snapshot with a long card can need 32,768),
+so the server learns no more than it learns from the queue. The aad binds the blob to its id, so
+the server cannot move a blob under another id.
+
+### 4.3 Writing
+
+In the transaction that applies an accepted envelope (from the queue, or released from `held` or
+`pending`), the device also writes the record's plaintext to `history_out`. An uploader sends
+`history_out` in batches of up to 100 after each queue batch (`POST /v1/history/records`), and
+deletes what the server took. The server inserts each id once (`ON CONFLICT DO NOTHING`); a second
+own device's copy of the same record costs one request, not storage.
+
+### 4.3a Forgetting
+
+Unsend and Delete must take the words off the server's copy too, not only off the phones (storage
+S10.4). A device that applies an unsend, or deletes a conversation (its own tap or a `sync
+delete_conversation`), computes the record ids of the messages it erases (each message row keeps
+its author device for this) and their snapshot ids, drops them from its own `history_out`, and asks
+the server to delete them (`POST /v1/history/forget`). Every own device does the same when it
+applies the same unsend or deletion, so a copy uploaded late by a device that was offline is
+forgotten by that device right after. The unsend and the deletion records themselves stay: they
+name a target, never its words.
+
+### 4.4 Reading: backfill and live repair are one loop
+
+Each device keeps a cursor, the highest log position it has read. After its queue is drained
+(at every connect), and whenever the stream says `history` (another device added records), it
+reads `GET /v1/history/records?after=<cursor>` page by page to the head. For each record:
+
+1. Skip ids it wrote or read before (`history_seen`).
+2. Open the blob: version 1, its `key_id`, the AEAD. Parse the plaintext. Check the record id
+   equals the one computed from the opened fields, `recipient_account` is this account,
+   `SHA-256(body)` = `body_hash`, `sender_ts` equals the client id's time, and the sender's
+   signature verifies under a key from the sender's list chain. Any failure: the
+   record is skipped and logged. A blob under another `key_id` (a replaced account key) cannot be
+   read by design (§6 rule 5): that history is gone, as for the profile.
+3. The conversation must be known (its commit chain bootstrapped from the queue). If it is not yet,
+   the record waits in `history_inbox` and is applied when the conversation appears.
+4. Apply it with the same code as a queue envelope, in history mode: no queue cursor, no receipts,
+   no read position, no notification, no badge for messages older than this device's enrollment.
+   The replay record is written, so the same envelope from the queue later is a duplicate.
+5. Save the cursor with the page's last position after the page commits. A quit resumes from there.
+
+Backfill is this loop on a device whose cursor is 0. A phone already set up runs the same loop and
+finds only the records its own queue missed: the seam between "before I enrolled" and "after"
+does not exist, because both come through the same idempotent apply.
+
+### 4.5 Why the result is one coherent transcript
+
+- **One order.** Every message has the server's `seq` from the bundle that carried it, the same
+  number on every device; the list sorts by it. A device never invents an order.
+- **No duplicates.** A message is unique by `(conversation, author, client id)`; an envelope by its
+  replay key; a record by its id. Each of the three paths (queue, log, own send) checks them.
+- **No gaps.** Every envelope accepted by any own device lands in the log. A device that missed one
+  live (enrolled a minute before a friend learned of it, offline past the 30-day queue expiry, a
+  reinstall) reads it from the log.
+- **Effects in any order.** An edit, reaction or unsend whose message is not there yet waits in
+  `pending_effect` and applies when it lands (existing S6.6). A reaction applies only if its `seq`
+  is newer than the person's last; a text edit changes the text only if its `seq` is newer than the
+  last applied edit; an unsend erases for good; a deletion removes everything up to its `seq` and
+  keeps it gone (`cleared_seq` and replay keys, R4).
+
+### 4.6 Conflict rules (summary)
+
+| What | Rule |
+|---|---|
+| Message order | Server `seq`; unsent-yet messages after every ordered one on the device that sends them |
+| Same message twice | First copy wins; later copies only fill `seq` and time |
+| Reactions | One per person per message; the highest `seq` wins |
+| Text edits | The highest `seq` sets the text; each counts once toward the 5 |
+| Unsend | Terminal; a later edit or reaction of the message is dropped |
+| Delete conversation | `max(through_seq)`; newer messages bring the chat back |
+| Read position | Server maximum per account (unchanged) |
+| Settings | Per operation; last writer wins per key, `cleared` by maximum |
+| A snapshot and an envelope | The envelope wins; a snapshot only creates what is missing |
+
+### 4.7 What the server learns
+
+Per account: how many records, their padded sizes, and when they are written. It already learns all
+of that from the queue. Record ids are keyed per account, so it cannot join two accounts' logs. It
+never sees content, names, titles or which conversation a record belongs to.
+
+### 4.8 Accepted limits
+
+- The server can withhold records or serve an old prefix; it cannot forge, alter or move one.
+  (The same holds for the profile, §9A.) A missing record means a missing message on a new phone,
+  never a wrong one.
+- History sealed under a replaced account key (protocol §6) cannot be read: there is no forward
+  link from the old key.
+- A conversation the account has left or was removed from is not bootstrapped on a new phone, so
+  its records wait unused in `history_inbox`.
+- A message the account's devices never opened (no device had the prekey) is not in the log.
+- Edit history (the earlier texts behind "Edited") can differ between phones when edits arrive out
+  of order; the current text and the count are the same.
+- "Delete" on one message stays a delete on this phone only, as today; a new phone gets the
+  message back from the log.
+
+## 5. Sizes, retention and cost
+
+The Railway account has a hard $20 a month cap and today costs about $8 (review §4).
+
+| Item | Limit |
+|---|---|
+| Record blob | 45 to 32,829 bytes |
+| Upload | 100 records or 4 MiB per request; 1,200 requests an hour per account |
+| Forget | 200 ids per request, counted with uploads |
+| Read | 500 records a page; 600 pages an hour per account |
+| Per account | 64 MiB of blobs (about 100,000 messages at the usual 512-byte bucket). Above it, the oldest records go first; the read answer says where the log now starts (`floor`) |
+| Whole server | 8 GiB of blobs. Above it, uploads answer 507 `history_full`, sends are not affected; the server logs it |
+| Settings record | 45 to 65,536 bytes; `GET` 240 and `PUT` 120 an hour per account |
+| Deletion | Both go with the account (auth §8 step 3), in the deleting transaction |
+
+Cost: Postgres storage on Railway is about $0.25 per GB a month. The worst case of the whole-server
+cap is 8 GiB, about $2 a month; a realistic tester base (200 accounts, a few MiB each) is well
+under $0.25. Writes are one small request per queue batch per device.
+
+**Media.** Plain sends no photo or video messages yet; the only attachments are card pictures
+(at most 2 MB, deleted 30 days after upload, api §9). A restored card keeps its sealed 2 KiB
+thumbnail and its link, and fetches the full picture while the server still has it. When photo
+messages ship, the device that has a photo marks it kept for the account (`POST
+/v1/history/keep`), within a budget of 256 MiB per account and 4 GiB per server, oldest kept first
+to expire; until then no bucket storage is added. This is the deferred part of this note.
+
+## 6. Other account data
+
+- **Friends' names (M25).** A `device_list` row that adds a device to a contact (or a key change
+  the user accepts) sends this account's `profile` again to every active conversation with that
+  contact. The new device learns the name; the others drop the repeat.
+- **Group names (M25).** An admin who adds people sends the group's current name at the new
+  version, so the new members see it. When a member adds a device, every admin device resends the
+  name of each named group they share.
+- **A request you sent (minor).** At bootstrap a DM whose other member is still in `request` state
+  on the server is an outgoing request, not a friend.
+- **The profile photo (M26).** Photos are not sent to friends yet (they would need a sealed
+  attachment per conversation that outlives 30 days). The picker is hidden until they are; the
+  name is the profile.
+
+## 7. Tests
+
+- Go flow tests: records upload, dedupe by id, paging and `floor`, the per-account cap, a foreign
+  session, a deleted account; the settings record by revision and its stream event.
+- Engine tests (fake server): settings restore on a new phone (Read Receipts Off until restored,
+  pins, marks, deletions, verified marks); profile and group name resends.
+- **Convergence (owner):** three devices of one account and a friend. Interleaved sends from all
+  four, edits, reactions, an unsend, a deleted chat; one device offline and back; a device enrolled
+  midway; a reinstall midway. At the end every device of the account shows the same transcript:
+  the same messages in the same `seq` order, the same texts, edits, reactions, unsends, read
+  receipts and deletions. Deterministic: the fake server orders everything; the test waits on
+  states, never on time.

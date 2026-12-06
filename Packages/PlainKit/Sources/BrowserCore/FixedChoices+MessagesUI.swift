@@ -27,6 +27,10 @@ extension FixedChoices {
     /// The composer grows to this many lines, then scrolls (placement §3, "a field that grows to
     /// 5 lines").
     public static let messagesComposerMaxLines = 5
+    /// The composer shows how many characters are left once this few remain of the 4,000 a
+    /// message holds (protocol §9): early enough to trim before Send turns off, late enough that
+    /// nobody writing a normal message ever sees a number.
+    public static let messagesComposerCountdownFrom = 200
     /// A swipe on a bubble arms Reply after this travel; it follows the finger at half speed past it.
     public static let messagesReplySwipeArm = 56.0
     /// How far the conversation slides to show its times.
@@ -45,11 +49,18 @@ extension FixedChoices {
     /// How many messages are measured in one go off the main thread (`messages.md` §8: "windows
     /// of about 200 messages").
     public static let messagesMeasureWindow = 200
+    /// A tap on a quote of a message older than what is loaded reads back this many pages
+    /// (`MessagesThread.pageSize` each, about 600 messages) looking for it before it says the
+    /// original is not available: weeks of a busy chat, without reading a whole history.
+    public static let messagesQuoteSearchPages = 10
     /// Older messages are asked for when the top of the history is this close.
     public static let messagesLoadEarlierDistance = 800.0
     /// Decoded card pictures kept in memory, in bytes: about a screen and a half of cards at 3x.
     /// The rest decode again when scrolled back to (off the main thread).
     public static let messagesPictureCacheBytes = 48 * 1024 * 1024
+    /// Send in Plain says "Sent" once its messages have left; this long without that (no
+    /// network), it says "Waiting to send" instead. A send online takes well under a second.
+    public static let messagesSendConfirmWait: Duration = .seconds(4)
     /// The page sheet's Send row shows this many recent people (placement, "up to four").
     public static let messagesSendRowPeople = 4
 }

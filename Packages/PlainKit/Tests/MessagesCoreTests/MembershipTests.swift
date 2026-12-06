@@ -167,6 +167,24 @@ struct TestGroup {
         #expect(m.check(version: 1, hash: s1.hash, sender: b, seq: nil) == .notMember)
     }
 
+    /// Review M2: a commit row that waited for its actor's key applies at its own `seq`, after
+    /// later rows of the conversation were admitted; the version it makes covers them.
+    @Test func aHeldCommitAppliesAtItsOwnPlace() throws {
+        var g = TestGroup()
+        let a = g.account(1), b = g.account(2), c = g.account(3)
+        let create = g.sign(.create, by: a, after: nil, members: [admin(a), member(b)])
+        var m = try #require(MembershipChain(bootstrap: [.init(seq: 1, commit: create)], row: create, rowSeq: 1, actorKey: g.actorKey))
+        let add = g.sign(.add, by: a, after: m.receiveState, targets: [c], members: [admin(a), member(b), member(c)])
+        let key = g.actorKey(a, g.accounts[a]!.firstDevice)
+        // The commit at seq 4 waits; an envelope at seq 6 is admitted meanwhile.
+        #expect({ m.admit(rowSeq: 4) && m.admit(rowSeq: 6) }())
+        #expect({ m.applyCommitRow(add, seq: 4, actorKey: key) == .refusedSeq }())
+        #expect({ m.applyCommitRow(add, seq: 4, actorKey: key, admitted: true) == .applied }())
+        #expect(m.lastRowSeq == 6)
+        #expect(m.check(version: 2, hash: add.commitHash, sender: c, seq: 6) == .member(isAdmin: false))
+        #expect(m.check(version: 1, hash: create.commitHash, sender: b, seq: 3) == .member(isAdmin: false))
+    }
+
     /// State test "a commit race (two admins, one 409, resealed send)" (protocol §15).
     @Test func commitRaceThenResealThenFork() throws {
         var g = TestGroup()

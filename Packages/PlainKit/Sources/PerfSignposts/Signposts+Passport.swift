@@ -28,6 +28,9 @@ extension Signposts {
     public static let passportProfileSave: StaticString = "passport.profileSave"
     /// Interval: Sign Out or Delete Account confirmed, until the signed-out screen.
     public static let passportLeave: StaticString = "passport.leave"
+    /// Setting up a phone without the account key (review B3): Keep Waiting (event) and Set Up
+    /// on This iPhone (interval, the fresh sign-in included).
+    public static let passportSetUp: StaticString = "passport.setUp"
     /// Event: a request accepted or deleted from the Passport (message: which).
     public static let passportRequest: StaticString = "passport.request"
     /// Event: a Plain link arrived (message: add or join).

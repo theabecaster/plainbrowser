@@ -167,6 +167,8 @@ public final class PassportFlow {
     /// This flow's sign-in worked and its account has not shown up yet: when it does, as an
     /// existing account, `onSignedIn` is called (once), however late the event.
     @ObservationIgnored private var awaitingSignIn = false
+    /// "Sign in again" for an email account opened the email step already.
+    @ObservationIgnored private var openedForAgain = false
 
     public init(
         service: any PassportService, authorizer: any PassportAuthorizing, environment: PassportEnvironment = .current(),
@@ -217,6 +219,16 @@ public final class PassportFlow {
     }
 
     private func sync() {
+        // "Sign in again" offers the way the person signed in before first (review M10): an
+        // email account opens on the email step, once; Back still reaches Apple.
+        if service.account == .signInAgain {
+            if service.signInMethod == .email, !openedForAgain {
+                openedForAgain = true
+                emailOpen = true
+            }
+        } else {
+            openedForAgain = false
+        }
         let next: Stage
         switch service.account {
         // Continue with Email tapped while the session is still read: the field opens at once.
@@ -306,7 +318,45 @@ public final class PassportFlow {
 
     /// The offer's own line: the session ended, or what Messages is.
     public var offerLine: String {
-        service.account == .signInAgain ? "Sign in again to use Messages." : "Message friends who use Plain."
+        switch (service.account, service.sessionEnd) {
+        case (.signInAgain, .replaced?): "Messages was set up on another device. Sign in again to use it here."
+        case (.signInAgain, .removed?): "This device was removed from your account. Sign in again to use Messages here."
+        case (.signInAgain, _): "Sign in again to use Messages."
+        case (.signedOut, .accountDeleted?): "Your account was deleted from another device."
+        default: "Message friends who use Plain."
+        }
+    }
+
+    /// Only the lines that say why a session ended (shown over the email step too).
+    public var endLine: String? {
+        let line = offerLine
+        return line == "Message friends who use Plain." || line == "Sign in again to use Messages." ? nil : line
+    }
+
+    /// "Sign in again" found no account for that sign-in, and the person wants a new one: this
+    /// device's Messages data for the old account goes first (they confirmed), then the offer
+    /// signs in or up as on a new phone (review M10: never without asking).
+    public func startNewAccount() async {
+        guard failure == .noAccount, busy == nil else { return }
+        failure = nil
+        await service.signOut()
+        sync()
+    }
+
+    /// "Sign in again" reached another account (review M10): the Passport asks before this
+    /// device's messages for the old one are erased.
+    public var asksAccountSwitch: Bool { failure == .differentAccount }
+
+    public func confirmAccountSwitch() async {
+        guard failure == .differentAccount else { return }
+        failure = nil
+        await signIn(.email, "switch") { try await service.confirmAccountSwitch() }
+    }
+
+    public func cancelAccountSwitch() async {
+        guard failure == .differentAccount else { return }
+        failure = nil
+        await service.cancelAccountSwitch()
     }
 
     public var canUseDevelopmentSignIn: Bool { service.allowsDevelopmentSignIn }
@@ -342,6 +392,8 @@ public final class PassportFlow {
             }
         }
         handleCheck?.cancel()
+        // "Your account was deleted" was read: the next Passport is the plain offer.
+        if service.sessionEnd == .accountDeleted { service.clearSessionEnd() }
         if let musicStage, musicStage != .home { music?.fade() }
         musicStage = nil
     }

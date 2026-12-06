@@ -17,6 +17,10 @@ enum MessagesBackendEvent: Sendable {
     case unsentCount(Int)
     /// 22 base64url characters of the account key's fingerprint (protocol §13), once keys exist.
     case codeFingerprint(String?)
+    /// How setting up this device stands (`.settingUp` only).
+    case setupStep(MessagesSetupStep)
+    /// Why the session ended, when the server said; nil once dismissed or signed in again.
+    case sessionEnd(MessagesSessionEnd?)
     /// Something in this conversation's messages changed: its open thread reads its window again.
     case messagesChanged(conversationID: String)
 }
@@ -44,6 +48,19 @@ protocol MessagesBackend: Sendable {
     func setHandle(_ handle: String) async throws
     func signOut() async
     func registerPushToken(_ token: Data, sandbox: Bool) async
+    /// Sets Messages up again on this device with a new account key, after the person chose to
+    /// (`.keyMissing`). Throws `.reauthRequired` when the sign-in is not fresh.
+    func replaceAccountKey() async throws
+    /// Keep Waiting: setup runs again, waiting for the account key once more.
+    func retrySetup() async
+    /// The session-ended line was read.
+    func clearSessionEnd() async
+    /// "Sign in again" reached another account (`.differentAccount`): erase this device's data
+    /// and continue with it, or keep the device as it was.
+    func confirmAccountSwitch() async throws
+    func cancelAccountSwitch() async
+    /// iOS woke Plain in the background: prekeys and a pending sign-out, nothing else.
+    func backgroundRefresh() async
 
     // People.
     func lookUp(handle: String) async throws -> Friend
@@ -104,8 +121,13 @@ protocol MessagesBackend: Sendable {
     /// The newest `limit` messages, oldest first, whether older ones exist, and the highest
     /// conversation `seq` this device has processed (a report's snapshot).
     func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64)
-    /// `id` was made by the service, so the bubble is on screen before this returns.
-    func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async
+    /// `id` was made by the service, so the bubble is on screen before this returns. False: the
+    /// message could not be stored (it is not in the outbox).
+    @discardableResult
+    func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> Bool
+    /// Sends what the outbox holds now, with Plain in the background (an inline reply): true once
+    /// no own message is left on its way, false at the end of `seconds`.
+    func sendDueNow(within seconds: TimeInterval) async -> Bool
     func retry(messageID: String, conversationID: String) async
     func edit(messageID: String, conversationID: String, text: String) async throws
     func unsend(messageID: String, conversationID: String) async throws
@@ -120,4 +142,7 @@ protocol MessagesBackend: Sendable {
     func setVisible(_ visible: Bool, conversationID: String) async
     func setMuted(until: Date?, conversationID: String) async throws
     func deleteConversation(conversationID: String) async throws
+    /// Pins and "marked unread" belong to the account (its settings record): every device follows.
+    func setPinned(_ pinned: Bool, conversationID: String) async
+    func setMarkedUnread(_ unread: Bool, conversationID: String) async
 }

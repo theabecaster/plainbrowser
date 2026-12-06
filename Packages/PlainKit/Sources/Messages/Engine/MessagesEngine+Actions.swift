@@ -103,11 +103,7 @@ extension MessagesEngine {
     }
 
     private func recheckHeldInConversation(_ conversation: ID16) async {
-        guard let store else { return }
-        let senders = (try? await store.read { db in
-            try String.fetchAll(db, sql: "SELECT DISTINCT sender_account FROM held_envelope WHERE conversation_server_id = ?", arguments: [conversation.uuidString])
-        }) ?? []
-        for s in senders.compactMap(ID16.init(uuidString:)) { await recheckHeld(from: s) }
+        await recheckHeldInLine(.conversation(conversation))
     }
 
     func delete(requestID: String) async throws {
@@ -181,19 +177,30 @@ extension MessagesEngine {
 
     // MARK: Sending
 
-    func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async {
-        _ = await store(message, id: id, conversationID: conversationID)
+    @discardableResult
+    func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> Bool {
+        if await store(message, id: id, conversationID: conversationID) { return true }
+        // A reply to a conversation this device has not read from its queue yet (a push showed
+        // its first message while Plain was closed): the queue first, then once more.
+        guard token != nil, let database = self.store, let conversation = ID16(uuidString: conversationID),
+              (try? await database.read({ db in try db.conversationRowID(conversation) == nil })) == true
+        else { return false }
+        _ = await drainQueue()
+        return await store(message, id: id, conversationID: conversationID)
     }
 
     /// Stores a message and its outbox row in one transaction, under the id given. True once
     /// both are durable, or when this device already holds a message with that id.
     @discardableResult
     func store(_ message: OutgoingMessage, id: String, conversationID: String) async -> Bool {
+        // A notification's reply can be the first thing a background launch does.
+        await boot()
         guard let store, let own, let client = ID16(uuidString: id), let conversation = ID16(uuidString: conversationID),
               let senderTs = Identifiers.clientIDTimestamp(client)
         else { return false }
         let now = nowMs
         let limit = MessagesRules.maxTextScalars
+        let message = Self.linkAsTextUnlessHTTPS(message)
         let text = String(String.UnicodeScalarView(BodyEncoder.clean(message.text).unicodeScalars.prefix(limit)))
         guard !text.isEmpty || message.card != nil else { return false }
 
@@ -253,13 +260,13 @@ extension MessagesEngine {
             try db.execute(
                 sql: """
                     INSERT INTO message (conversation_id, author_id, client_id, sort_key, membership_version, sent_at, kind, state, body,
-                      card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id)
-                    VALUES (?, ?, ?, 0, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                      card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id, author_device)
+                    VALUES (?, ?, ?, 0, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     conversationRow, me, client.bytes, Int64(senderTs), (firstCard == nil ? StoredMessageKind.text : .card).rawValue,
                     text.isEmpty ? nil : text, firstCard?.url, firstCard?.title, firstCard?.caption, firstCard?.author,
-                    cardExtras, reply?.row, reply?.authorContact, reply?.client.bytes,
+                    cardExtras, reply?.row, reply?.authorContact, reply?.client.bytes, own.device.uuidString,
                 ]
             )
             let messageID = db.lastInsertedRowID
@@ -306,6 +313,19 @@ extension MessagesEngine {
         return true
     }
 
+    /// A card carries only an https address (protocol §9 `card`): any other link goes as text, so
+    /// it reaches people instead of being refused by every device.
+    nonisolated static func linkAsTextUnlessHTTPS(_ message: OutgoingMessage) -> OutgoingMessage {
+        guard let card = message.card, card.url.scheme?.lowercased() != "https" else { return message }
+        var message = message
+        let link = card.url.absoluteString
+        let note = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        message.text = note.isEmpty || note == link ? link : note.contains(link) ? note : note + "\n" + link
+        message.card = nil
+        message.cardImage = nil
+        return message
+    }
+
     func retry(messageID: String, conversationID: String) async {
         guard let store, let conversation = ID16(uuidString: conversationID) else { return }
         let now = nowMs
@@ -342,6 +362,9 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE message SET body = ?, edit_count = edit_count + 1, edited_at = ? WHERE id = ?", arguments: [cleaned, Int64(now), ref.rowID])
             let content = OutboxContent(body: BodyEncoder.editText(target: ref.clientID, text: cleaned), envelopeClass: EnvelopeClass.control.rawValue, audience: .members)
             try Self.enqueue(content, kind: .edit, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
+            try Self.followCopies(of: ref.rowID, conversationRow: ref.conversationRow, kind: .edit, editedText: cleaned, nowMs: now, in: db) { copy, _ in
+                (BodyEncoder.editText(target: copy, text: cleaned), nil)
+            }
             return nil
         }
         if let outcome { throw outcome }
@@ -378,6 +401,9 @@ extension MessagesEngine {
                 audience: .members, retractSeq: seq
             )
             try Self.enqueue(content, kind: .unsend, clientID: client, conversationRow: ref.conversationRow, messageID: ref.rowID, nowMs: now, in: db)
+            try Self.followCopies(of: ref.rowID, conversationRow: ref.conversationRow, kind: .unsend, nowMs: now, in: db) { copy, copySeq in
+                (BodyEncoder.unsend(target: copy, targetSeq: copySeq), copySeq)
+            }
             return nil
         }
         if let outcome { throw outcome }
@@ -464,21 +490,26 @@ extension MessagesEngine {
     func markRead(conversationID: String) async {
         guard let store, let conversation = ID16(uuidString: conversationID) else { return }
         let now = nowMs
+        let wasMarked = ((try? await store.read { db in
+            try db.int("SELECT marked_unread FROM conversation WHERE server_id = ?", [conversationID])
+        }) ?? nil) == 1
         let changed = try? await store.write { db -> Bool in
             guard let row = try Row.fetchOne(
-                db, sql: "SELECT id, state, read_seq, last_seq, unread_count FROM conversation WHERE server_id = ?", arguments: [conversationID]
+                db, sql: "SELECT id, state, read_seq, last_seq, unread_count, marked_unread FROM conversation WHERE server_id = ?", arguments: [conversationID]
             ) else { return false }
             let id: Int64 = row["id"]
             let readSeq: Int64 = row["read_seq"], lastSeq: Int64 = row["last_seq"]
-            guard lastSeq > readSeq || (row["unread_count"] as Int64) > 0 else { return false }
-            let receipts = (try db.int("SELECT read_receipts FROM account WHERE id = 1") ?? 1) == 1
+            guard lastSeq > readSeq || (row["unread_count"] as Int64) > 0 || (row["marked_unread"] as Int64) == 1 else { return false }
+            // Read receipts go only with the switch On and once this device knows the account's
+            // choice (protocol §9B, M18).
+            let receipts = try Self.readReceiptsOn(db)
             if receipts, (row["state"] as Int64) == StoredConversationState.active.rawValue {
                 // `read` goes to each message's sender, only with the switch on (protocol §9).
                 let unread = try Row.fetchAll(
                     db,
                     sql: """
                         SELECT m.client_id, c.account_id FROM message m JOIN contact c ON c.id = m.author_id
-                        WHERE m.conversation_id = ? AND m.state = 3 AND m.seq > ? ORDER BY m.seq DESC LIMIT 100
+                        WHERE m.conversation_id = ? AND m.state = 3 AND m.kind != 3 AND m.seq > ? ORDER BY m.seq DESC LIMIT 100
                         """,
                     arguments: [id, readSeq]
                 )
@@ -501,6 +532,8 @@ extension MessagesEngine {
             return true
         }
         guard changed == true else { return }
+        // "Marked unread" ends on the account too.
+        if wasMarked { await noteSettings([.mark(conversationID, false)]) }
         await publishAll()
         await sendReadPosition(conversation)
         wakeOutbox()
@@ -515,10 +548,19 @@ extension MessagesEngine {
                 .map { (read: $0["read_seq"] as Int64, sent: $0["read_seq_sent"] as Int64) }
         }
         guard let position = position ?? nil, position.read > position.sent else { return }
-        guard (try? await api.call(
-            "POST", "/v1/conversations/\(conversation.uuidString)/read", token: token, body: Wire.ReadPosition(seq: UInt64(position.read)),
-            as: Wire.ReadPosition.self
-        )) != nil else { return }
+        do {
+            _ = try await api.call(
+                "POST", "/v1/conversations/\(conversation.uuidString)/read", token: token, body: Wire.ReadPosition(seq: UInt64(position.read)),
+                as: Wire.ReadPosition.self
+            )
+        } catch {
+            // No answer: the next connect sends it again (`resendReadPositions`). A refusal is
+            // final (the conversation is gone for this account): it is not asked again.
+            handleSessionError(error)
+            if error.isUnknownOutcome || ["session_invalid", "account_banned", "upgrade_required", "device_required", "rate_limited"].contains(error.code ?? "") {
+                return
+            }
+        }
         _ = try? await store.write { db in
             try db.execute(
                 sql: "UPDATE conversation SET read_seq_sent = max(read_seq_sent, ?) WHERE server_id = ?", arguments: [position.read, conversation.uuidString]
@@ -618,11 +660,12 @@ extension MessagesEngine {
         let conversation = try self.conversationID(conversationID)
         guard let store else { throw MessagesError.notSignedIn }
         let now = nowMs
-        try await store.write { db in
+        let deleted = try await store.write { db -> (through: UInt64, forget: [ForgetTarget])? in
             guard let row = try Row.fetchOne(db, sql: "SELECT id, last_seq, ingest_seq FROM conversation WHERE server_id = ?", arguments: [conversationID])
-            else { return }
+            else { return nil }
             let id: Int64 = row["id"]
             let through = UInt64(max(row["last_seq"] as Int64, row["ingest_seq"] as Int64))
+            let forget = try Self.forgetTargets(id, server: conversation, through: through, in: db)
             try Self.clearConversation(id, in: db)
             try db.execute(sql: "UPDATE conversation SET state = 3 WHERE id = ? AND state IN (0, 1)", arguments: [id])
             // The account's other devices delete the same messages (protocol §9 `sync`).
@@ -631,6 +674,13 @@ extension MessagesEngine {
                 audience: .own
             )
             try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: id, messageID: nil, nowMs: now, in: db)
+            return (through, forget)
+        }
+        if let deleted {
+            // The account keeps the deletion (a new phone does not bring it back) and the words
+            // leave its history log.
+            await forget(deleted.forget)
+            await noteSettings([.clear(conversationID, deleted.through), .pin(conversationID, false), .mark(conversationID, false)])
         }
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
@@ -660,17 +710,12 @@ extension MessagesEngine {
         return ((try? await store.read { db in try db.int("SELECT read_receipts FROM account WHERE id = 1") } ?? 1) ?? 1) == 1
     }
 
+    /// The switch belongs to the account (its settings record, protocol §9B): every device
+    /// follows, a new phone gets it back, and Off drops the `read` receipts still waiting (M18).
     func setReadReceipts(_ on: Bool) async throws {
-        guard let store else { throw MessagesError.notSignedIn }
-        let now = nowMs
-        try await store.write { db in
-            try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [on])
-            // The account's other devices follow (`sync prefs`); a bundle needs a conversation to
-            // travel in, so with none yet the switch is this device's alone.
-            guard let conversation = try db.int("SELECT id FROM conversation WHERE state = 0 ORDER BY last_activity_at DESC LIMIT 1") else { return }
-            let content = OutboxContent(body: BodyEncoder.syncPrefs(readReceipts: on), envelopeClass: EnvelopeClass.selfCopy.rawValue, audience: .own)
-            try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: conversation, messageID: nil, nowMs: now, in: db)
-        }
-        wakeOutbox()
+        guard store != nil else { throw MessagesError.notSignedIn }
+        await noteSettings([.readReceipts(on)])
+        if !on { await dropReadReceipts() }
+        await publishAll()
     }
 }

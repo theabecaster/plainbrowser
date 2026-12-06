@@ -363,7 +363,9 @@ func TestReauthLinkRemove(t *testing.T) {
 	pk := newPasskey()
 
 	// R1: without a grant; with a stale one (5 min 1 s); with a fresh one;
-	// one grant allows one action.
+	// one grant allows one action. The sign-in's own grant (auth §5.5) is
+	// stale after 5 minutes too.
+	e.clock.Advance(5*time.Minute + time.Second)
 	e.want(e.passkeyRegisterBegin("link", tok, ""), 403, "reauth_required")
 	e.appleReauth(subA, tok)
 	e.clock.Advance(5*time.Minute + time.Second)
@@ -530,8 +532,9 @@ func TestDevAuth(t *testing.T) {
 		t.Fatalf("second sign-in reached %v, want %v", got, first)
 	}
 	// A sign-in to an existing account counts as re-authenticated, once; the
-	// session that made the account does not.
+	// session that made the account does not once its sign-in grant is stale.
 	again := e.secret(r.str("session_token"))
+	e.clock.Advance(5*time.Minute + time.Second)
 	e.want(e.call("POST", "/v1/auth/apple/nonce", token, map[string]any{"purpose": "link"}), 403, "reauth_required")
 	if r := e.call("POST", "/v1/account/delete", again, map[string]any{}); r.Status == 403 {
 		t.Fatalf("delete after a dev sign-in: %d %v", r.Status, r.Body)

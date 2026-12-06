@@ -214,7 +214,8 @@ A new device of an existing account (same Apple Account, so the account key arri
 Keychain): sign in (auth spec), make the device key and a prekey batch, sign the list `version + 1`
 with itself added, publish the list, then the prekeys. Friends' devices learn of it from the
 `device_list` row and show "Ana added a device." Envelopes sent before a sender accepted the new
-list never reach it; history before is not moved in v1 (plan §5 tier 2).
+list never reach it by the queue; the account's history log (§9C) brings them, and everything
+before.
 
 A new device without the account key (iCloud Keychain off or wiped) cannot sign a list. Its only
 path is replacing the account key (§6).
@@ -237,7 +238,20 @@ and prekeys (storage S11.1 rebinds the database and keeps the history). Its enro
 2. removes the phone's previous device id, which its database still names, when the server's list
    holds it, so the count does not grow and the cap of 5 cannot block a return;
 3. removes every device id that the phone's own chain removed and the server's list holds again
-   (a server that is behind must not bring a removed device back).
+   (a server that is behind must not bring a removed device back);
+4. removes every entry the server marks `signed_out` (review M12, "Dormant entries" below).
+
+**Dormant entries** (review M12, 2026-12-05) **[app]**. A device that signed out without the
+account key, or whose session ended, stays in the list until a list removes it. So entries do
+not pile up toward the cap of 5:
+- every enrollment list also removes each entry `GET /v1/accounts/{id}/devices` marks
+  `signed_out` (rule 4 above);
+- at the cap, the enrollment removes the oldest **dormant** entry (no current prekey, §7 rule 5).
+  A device in use is never pushed out: with none dormant, setup stops with "Messages is on too
+  many devices. Sign out on one you don't use, then try again.";
+- Sign Out on a device that holds the account key, when it is not the only device, first
+  publishes a list without itself (`PUT /v1/account/devices`); offline, its entry is removed by
+  the next enrollment instead. The last device cannot remove itself (a list is never empty).
 
 If the server's chain is behind or forked from the phone's own, the phone verifies it under its
 own account key, adopts it, and signs on top of it. If the server's head is signed by a key the
@@ -275,6 +289,34 @@ Replacing is an identity change; revoking a device is not.
 | Friends see | "Ana removed a device." | "Ana's identity changed." in every shared conversation |
 | Friends' devices | Accept automatically | State `changed`: no sends to that account and incoming envelopes held, until the user taps Accept or Verify |
 
+### Asking first [app] (review B3, 2026-12-05)
+
+A phone that signs in to an account whose list it cannot sign (no account key here, or an old
+one) never replaces the key by itself:
+
+1. **Wait.** iCloud Keychain usually brings the key within seconds of signing in. Setup shows
+   "Waiting for iCloud Keychain" and looks for the key every 2 s for up to 60 s
+   (`FixedChoices.messagesAccountKeyWait`). If it comes, the phone enrolls as an ordinary new
+   device. Each later start waits again the same way.
+2. **Ask.** When the wait ends without it, setup stops and the Passport asks, in plain words:
+   "Your Messages key hasn't arrived. It's in iCloud Keychain on your other device. Open Plain
+   there, or check that iCloud Keychain is on in Settings." with **Check Again** and **Set Up on
+   This iPhone**, which confirms first: "Your other device will be signed out of Messages. Friends will see a notice
+   that your Messages key changed."
+3. **Re-authenticate when asked.** The replacement needs a re-authentication under 5 minutes
+   old. A sign-in carries one (auth §5.5), so right after signing in nothing more is asked. Later,
+   the server answers `reauth_required`; the Passport runs the account's reauth (Apple's sheet,
+   or an emailed code) and sends the same replacement again.
+4. **The new key reaches iCloud only after the server takes it.** It is made and kept as a
+   device-only Keychain item (`pending-account-key.<id>`) until the replacement is accepted;
+   only then is it written as the account key, which syncs. Written first, a refused replacement
+   would overwrite the real key on the person's other devices. A replacement whose answer was
+   lost is recognized on the next try (the server's list holds this device) and the key synced
+   then.
+5. **The other devices are told why.** Their sessions end with the reason `device_replaced`
+   (auth §7.7); they show "Messages was set up on another device. Sign in again to use it here."
+   instead of a bare sign-in screen.
+
 Rules **[recipient, sender]**:
 
 1. A list whose `account_key` differs from the pin, verified by its own key, with a higher
@@ -282,7 +324,10 @@ Rules **[recipient, sender]**:
    put it at a lower version), moves the contact to `changed` and stores the candidate list. It
    never replaces the pin by itself.
 2. In `changed`: senders exclude the account from message bundles (the server accepts named
-   exclusions, `messages-api.md` §5) and show "Not delivered to Ana" for it. Incoming envelopes
+   exclusions, `messages-api.md` §5) and show "Not delivered to Ana" for it. In a DM the message
+   instead waits whole until Accept and then goes under its own client id; elsewhere, after Accept
+   the sender sends that account alone a copy (a new client id) of each message it was left out
+   of in the last 7 days, the user's Accept being the decision to trust the new key with them. Incoming envelopes
    that verify against the candidate list are decrypted, stored as `held`, and acknowledged; they
    show only after Accept. Block deletes them.
 3. Accept pins the candidate key and list, sets the state to `tofu` (or `verified` after a code
@@ -322,6 +367,17 @@ u64   not_after              = not_before + 604_800_000 (7 days)
    equals the previous `not_after` (a window holds `not_before` ≤ t < `not_after`); the first starts at registration. Whenever the app runs
    (launch, background refresh), it signs and uploads windows until 5 lie ahead. Pre-made future
    prekeys weaken nothing: a thief who reads them has the device key too. **[app]**
+   - **Pending before upload** (review M13, 2026-12-05). New prekeys are recorded first, with
+     their signed bytes, as pending (storage `own_prekey.state` 3). An upload without an answer
+     is retried with the same bytes, which the server takes as a no-op (rule 2's identical
+     prekey), never with new keys for windows the server may already hold (refused as
+     overlapping until those windows pass, up to 35 days without refresh). A final refusal drops
+     the pending keys. An enrollment keeps its prekeys with the session until its answer is
+     known, so an enrollment accepted while its answer was lost records the prekeys the server
+     holds. Private prekeys in the Keychain that no row records are deleted at each upkeep.
+   - **Background refresh.** iOS wakes Plain about daily (`BGAppRefreshTask`,
+     `FixedChoices.messagesBackgroundRefresh`) to run this rule while Plain is not opened, so a
+     phone left alone for weeks stays reachable.
 2. The server stores signed prekeys, refuses any whose signature, owner or window length is wrong
    or whose window overlaps an existing one of the same device, and returns for each device the
    prekey whose window contains server time and the next one. **[server]**
@@ -667,6 +723,93 @@ before this rule) never does.
 `profile` bodies. A replaced account key (§6) loses the old blob by design: there is no
 forward link from the old key (§6 rule 5), so the person types the name once.
 
+## 9B. The account's settings
+
+What a person chooses belongs to the account (owner, 2026-12-05; docs/messages-account-data.md
+§3). One sealed record per account (`messages-api.md` §4B), read and written by revision like §9A.
+
+**Keys [app].** Every account-data key is HKDF-SHA256 over the account key's private seed, salt =
+`account_id`, info = its own label, 32 bytes: `settings_key` (`plain.settingskey.v1`),
+`history_key` (`plain.historykey.v1`), `history_id_key` (`plain.historyidkey.v1`). `key_id` =
+`SHA-256(label("plain.accountdatakeyid.v1") || account_key)[0:16]`.
+
+**Blob [app, server].** `u8 1 || key_id || nonce(12) || ChaChaPoly(plaintext) || tag`, aad =
+`label("plain.settings.v1") || account_id || key_id || u8 1`. Plaintext: `u8 1`, `u32 n`, `n` bytes
+of JSON, zero padding to a multiple of 1,024. At most 65,536 bytes. A blob under another `key_id`
+or that fails to open is no record (written anew); a newer version is left alone.
+
+**JSON [app].** `read_receipts` (bool, default true), `pins` (conversation ids, at most
+`FixedChoices.messagesMaxPinned`), `unread_marks` (conversation ids), `cleared` (conversation id →
+`through_seq`), `trust` (account id → `{"key": base64url account key, "verified": bool}`), `gen` (the record's
+own count of writes, sealed with it). Unknown members are kept and written back.
+
+**Writing [app].** A device keeps its changes as operations (Read Receipts, pin, unpin, mark,
+unmark, clear, trust) until a write takes them: read, apply the pending operations on top, write
+with `base` = the revision read; `revision_conflict` reads again. `cleared` takes the larger
+`through_seq`. Each write raises `gen` above every `gen` the device has applied. A device that held
+Read Receipts Off before this rule writes Off when the record has no value.
+
+**Reading [app].** Once per start, after every write, and on the stream's `settings` event. A
+record with a lower `gen` than one the device applied (a server serving an old copy) is ignored;
+a change of the device's is written on top of the newer record it knows. A record that fails to
+open is not taken as "nothing chosen": the device keeps its state (one under another `key_id`, a
+replaced key, is no record). The
+record (with pending operations on top) is applied whole: pins and marks become exactly its own;
+each `cleared` entry deletes up to its `seq` and marks the conversation deleted unless a newer
+message exists; a `trust` entry marks a `tofu` contact whose pinned key matches as `verified`, and
+accepts a pending key change (§6) whose candidate key matches. A fork on the same key (§5) is
+never accepted this way.
+
+**Read Receipts [app].** `read` receipts go out, and others' Read shows, only while the switch is On
+**and** the device has read the record once. Off deletes the `read` receipts still in the outbox.
+
+## 9C. The history log
+
+Every envelope the account accepted, sealed under `history_key`, kept once per record id by the
+server (`messages-api.md` §4C; docs/messages-account-data.md §4).
+
+**Record ids [app].** An envelope: `HMAC-SHA256(history_id_key, label("plain.historyid.v1") ||
+conversation_id || u64 seq || sender_account || sender_device || client_id)[0:16]`, so every own
+device that accepted the same row makes the same id. A snapshot:
+`HMAC-SHA256(history_id_key, label("plain.historysnap.v1") || conversation_id || author ||
+client_id)[0:16]`.
+
+**Plaintext [app].** `u8 1` (format), `u8 kind`, `id conversation_id`, `u64 seq`, `u64 at`, then
+for kind 1 (envelope) `u32 n || H`, `u32 m || body`, `sig`; for kind 2 (snapshot) `id author`,
+`id client_id`, `u32 n || JSON` (the stored message: kind, times, text, card fields, reply target,
+edit count and last edit `seq`, delivered, read, reactions). Zero padding to the smallest of
+256, 512, …, 16,384, 32,768 that fits.
+
+**Blob [app, server].** `u8 1 || key_id || nonce(12) || ChaChaPoly(plaintext) || tag`, aad =
+`label("plain.history.v1") || account_id || record_id || key_id || u8 1`. 45 to 32,829 bytes.
+
+**Writing [app].** In the transaction that applies an accepted envelope of a recorded kind (`text`,
+`card`, `media`, unknown message kinds, `reaction`, `edit`, `unsend`, `receipt`, `profile`,
+`group_meta`, `sync`; not `met`, `typing`, `resend_request`, `resend`), from the queue or released
+from held, the device stores the record for upload. Messages stored before this rule go up once as
+snapshots. An unsend or a deleted conversation (by tap, `sync`, `conversation_state` or the
+settings record) sends the erased messages' record ids (envelope, snapshot and their edits) to
+`forget`, before any upload; an edit of a message already unsent is never uploaded.
+
+**Reading [app].** After every queue catch-up and on the stream's `history` event, from the
+device's cursor to the head, page by page; the cursor is saved after each page. Per record: skip an
+id seen before; open it (version, `key_id`, AEAD); check the id equals the one computed from the
+opened fields, `recipient_account` is this account, the header's conversation is the record's,
+`SHA-256(body)` = `body_hash`, `sender_ts` is the client id's time, and `sig` verifies under
+the sender device's key from any list of the sender's chain (fetched if needed); else skip it. A record
+whose conversation this device does not hold yet waits and is applied when it arrives. An envelope
+whose replay key exists is a duplicate. Otherwise it is applied as an envelope from the queue,
+without the queue cursor, receipts, read position or notification; a message older than the
+device's enrollment is never unread. The replay record is written, so the queue's copy later is a
+duplicate. A receipt or card edit whose message is not here yet waits for it. A snapshot only creates a
+message that is missing, with its reactions; an edit at or
+below its last edit `seq` is not applied again. A placeholder this device could not open is filled
+from another device's record.
+
+**Accepted limits.** The server can withhold records or serve an old prefix, never forge, alter or
+move one (the aad binds each blob to its id). A replaced account key (§6) loses the log, as it
+loses the profile.
+
 ## 10. Membership
 
 ### Commit layout
@@ -755,7 +898,10 @@ Rules:
    state is that commit.
 2. A later `commit` row is applied when `pred_version` and `pred_hash` equal the receive state (or
    after rule 4 fills a gap), its actor device passes §5's queue-relative check at the row's queue
-   number, and it is valid by the table. A row whose `pred_hash` differs, or a second commit at a version already applied with a
+   number, and it is valid by the table. An actor device that fails that check after a list fetch
+   (unknown, removed, or of an identity change not yet accepted) is never taken from another list:
+   the row waits at its place, acknowledged, with every later row of its conversation behind it,
+   and is applied when the actor's list arrives or the user accepts. A row whose `pred_hash` differs, or a second commit at a version already applied with a
    different hash, is `membership_fork`: refused and logged; the conversation shows "Can't verify
    this group." and accepts nothing more. Recovery in v1 is leaving and making a new group. A
    `commit` row whose hash equals a commit already in the receive chain is skipped; one that
@@ -884,7 +1030,8 @@ No rule looks at what the device still holds as pending.
    in that audience; the requester's account is not now in `changed`; the requesting device is in
    its account's current accepted list; the message is not unsent or deleted by its sender; and it
    has answered that id for that device fewer than 3 times. So a device added later, or an account
-   excluded at send time, never gets earlier content.
+   excluded at send time, never gets earlier content through a resend request; only the sender's
+   own Accept sends an excluded account its copies (§6 rule 2).
 3. The answer is a `resend` envelope (class `control`, `notify` `none`, new client id, the
    **current** membership version) to the requesting device only, carrying the original's client
    id, time, version, class, `notify`, reply target and body. The recipient accepts it only for a

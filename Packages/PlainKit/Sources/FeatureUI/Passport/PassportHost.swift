@@ -272,9 +272,21 @@ public final class PassportHost {
         let parts = scenario.split(separator: ":", maxSplits: 1).map(String.init)
         let name = parts[0]
         let argument = parts.count > 1 ? parts[1] : "ben"
-        let signedOut = ["offer", "offer-closed", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken", "print"].contains(name)
+        let signedOut = ["offer", "offer-closed", "email", "email-typo", "email-code", "email-wrong", "handle", "handle-taken", "print",
+                         "again-replaced", "again-email", "deleted", "switch"].contains(name)
         let service = name == "banned" ? PassportFixtureService.banned()
             : signedOut ? PassportFixtureService() : PassportFixtureService.signedIn()
+        // Setting up a phone without the account key, and why a session ended (review B3, M10,
+        // M14): the engine's states, shown as they land.
+        if let account = service.account.account, name.hasPrefix("setup-") {
+            service.show(.settingUp(account), setup: name == "setup-waiting" ? .waitingForKey : name == "setup-many" ? .tooManyDevices : .keyMissing)
+        }
+        switch name {
+        case "again-replaced": service.show(.signInAgain, end: .replaced, method: .apple)
+        case "again-email", "switch": service.show(.signInAgain, method: .email)
+        case "deleted": service.show(.signedOut, end: .accountDeleted)
+        default: break
+        }
         // As a Release build shows it: no test sign-in.
         service.allowsDevelopmentSignIn = false
         install(service: service, authorizer: PassportFixtureAuthorizer(), presenter: presenter)
@@ -334,8 +346,14 @@ public final class PassportHost {
             service.script.existingHandle = "abe"
             service.script.restoredProfile = MessagesProfile(needsName: true)
             await flow.continueWithApple()
-        case "offer":
+        case "offer", "again-replaced", "again-email", "deleted":
             return true
+        case "switch":
+            // "Sign in again" with a code that belongs to another account.
+            flow.setEmailText("ana@example.com")
+            await flow.sendCode()
+            service.script.nextFailure = .differentAccount
+            flow.setCodeText("123456")
         default:
             return false
         }

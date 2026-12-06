@@ -54,6 +54,8 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     /// Nothing can be sent here (removed from the group, or it cannot be verified): the history
     /// stays and the composer says so.
     public var isReadOnly = false
+    /// Why, for the composer's line.
+    public var readOnlyReason: ChatReadOnlyReason?
 
     public init(
         id: UUID, title: String, isGroup: Bool, people: [ChatPerson], memberCount: Int? = nil, preview: String, date: Date,
@@ -82,6 +84,21 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     public func isMuted(at now: Date = Date()) -> Bool {
         mutedUntil.map { $0 > now } ?? false
     }
+}
+
+/// What one message's text holds, in Unicode scalars (protocol §9; `MessagesRules.maxTextScalars`).
+nonisolated enum MessagesTextLimit {
+    static let scalars = 4000
+}
+
+/// Why nothing can be sent in a conversation.
+nonisolated public enum ChatReadOnlyReason: Hashable, Sendable {
+    /// The user left the group (from another of their devices).
+    case left
+    /// An admin removed the user.
+    case removed
+    /// The group's membership could not be verified.
+    case unverifiable
 }
 
 /// Where the user's own message stands.
@@ -164,6 +181,8 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var date: Date
     /// The user's own messages only.
     public var delivery: ChatDelivery?
+    /// The user's own messages only: who it has not reached yet, by name ("Not delivered to Ana").
+    public var notDeliveredTo: [String] = []
     public var quote: ChatQuote?
     public var reactions: [ChatReaction]
     public var isEdited: Bool
@@ -270,7 +289,8 @@ public protocol MessagesUIModel: AnyObject {
     func discard(_ message: UUID, in conversation: UUID)
     /// Adds the user's reaction, or takes it back when it is already theirs.
     func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID)
-    func edit(_ message: UUID, text: String, in conversation: UUID)
+    /// False when the edit was refused (`failure` says why): the caller keeps the new text.
+    func edit(_ message: UUID, text: String, in conversation: UUID) async -> Bool
     func unsend(_ message: UUID, in conversation: UUID)
 
     func markRead(_ conversation: UUID)

@@ -211,6 +211,39 @@ func TestClientAddr(t *testing.T) {
 	}
 }
 
+// The client behind Cloudflare (the apex Worker): CF-Connecting-IP counts
+// only with the flag on and only from a Cloudflare peer.
+func TestClientAddrCloudflare(t *testing.T) {
+	get := func(trustCF bool, realIP, cf string) string {
+		var got string
+		mw := &Middleware{Log: slog.New(slog.NewJSONHandler(io.Discard, nil)), Now: time.Now, TrustProxy: true, TrustCloudflare: trustCF}
+		h := mw.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = ClientAddr(r).String() }))
+		req := httptest.NewRequest("GET", "/", nil)
+		req.RemoteAddr = "10.0.0.1:555"
+		req.Header.Set("X-Real-IP", realIP)
+		if cf != "" {
+			req.Header.Set("CF-Connecting-IP", cf)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return got
+	}
+	if got := get(true, "172.70.1.2", "203.0.113.7"); got != "203.0.113.7" {
+		t.Errorf("Cloudflare peer: %s", got)
+	}
+	if got := get(true, "2a06:98c0:3600::103", "2001:db8::1"); got != "2001:db8::1" {
+		t.Errorf("Cloudflare IPv6 peer: %s", got)
+	}
+	if got := get(true, "198.51.100.4", "203.0.113.7"); got != "198.51.100.4" {
+		t.Errorf("a peer outside Cloudflare forged its address: %s", got)
+	}
+	if got := get(false, "172.70.1.2", "203.0.113.7"); got != "172.70.1.2" {
+		t.Errorf("flag off read the header: %s", got)
+	}
+	if got := get(true, "172.70.1.2", "nonsense"); got != "172.70.1.2" {
+		t.Errorf("bad header: %s", got)
+	}
+}
+
 func TestStatsWindow(t *testing.T) {
 	s := &Stats{}
 	t0 := time.Unix(1_800_000_000, 0)

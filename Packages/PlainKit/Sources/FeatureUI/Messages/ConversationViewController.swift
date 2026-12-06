@@ -62,6 +62,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var hiddenPicture: UUID?
     /// Messages sent from this screen that have not left yet.
     private var sendsInFlight: Set<UUID> = []
+    /// A quoted message being loaded from further back: the view goes to it once its row is in.
+    private var pendingJump: UUID?
 
     // The swipe in progress.
     private enum Swipe { case reply(IndexPath), times }
@@ -167,6 +169,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         super.viewWillAppear(animated)
         isInNavigation = true
         updateVisibility()
+        reloadDraft()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -182,8 +185,17 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         didSet {
             guard isSurfaceShown != oldValue else { return }
             updateVisibility()
-            if !isSurfaceShown { saveDraftNow() }
+            if isSurfaceShown { reloadDraft() } else { saveDraftNow() }
         }
+    }
+
+    /// The conversation comes on screen: its field shows the saved draft. The same conversation
+    /// may have been written in elsewhere meanwhile (the Duo's other screen after a fold, the
+    /// side pane), and this screen's older text must not come back over it.
+    private func reloadDraft() {
+        guard isViewLoaded, editingMessage == nil, draftTask == nil else { return }
+        let saved = model.draft(in: conversationID)
+        if composer.text != saved { composer.text = saved }
     }
 
     private var isInNavigation = false
@@ -228,7 +240,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             return
         }
         titleButton.show(summary)
-        composer.setReadOnly(summary.isReadOnly)
+        composer.setReadOnly(summary.isReadOnly, reason: summary.readOnlyReason)
         let messages = model.messages(in: conversationID)
         if !sendsInFlight.isEmpty {
             let left = messages.filter { sendsInFlight.contains($0.id) && [.sent, .delivered, .read].contains($0.delivery) }
@@ -370,6 +382,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         if let hiddenPicture { setPostPictureHidden(hiddenPicture) }
         updateEdges()
+        if let pendingJump, indexByMessage[pendingJump] != nil {
+            self.pendingJump = nil
+            scroll(to: pendingJump, flash: true)
+        }
     }
 
     private func reconfigureVisible() {
@@ -471,15 +487,48 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
+    /// A quote of a message older than what is loaded: earlier pages come in until it is there
+    /// (a bounded number), then the view goes to it as for any quote.
+    private func findEarlier(_ message: UUID) {
+        guard !loadingEarlier else { return }
+        loadingEarlier = true
+        Task { [weak self] in
+            guard let self else { return }
+            var found = false
+            for _ in 0..<FixedChoices.messagesQuoteSearchPages {
+                guard self.model.hasEarlier(in: self.conversationID) else { break }
+                await self.model.loadEarlier(in: self.conversationID)
+                if self.model.messages(in: self.conversationID).contains(where: { $0.id == message }) {
+                    found = true
+                    break
+                }
+            }
+            self.loadingEarlier = false
+            guard found else { return self.host?.conversation(self, say: MessagesWording.originalGone) ?? () }
+            // The rows are measured off the main thread: the jump lands once they are in.
+            if self.indexByMessage[message] != nil { self.scroll(to: message, flash: true) } else { self.pendingJump = message }
+        }
+    }
+
     // MARK: Sending
 
     private func send(_ text: String, card: PostCard?) {
         if let editingMessage {
             Signposts.signposter.emitEvent(Signposts.messagesEdit)
-            if text != editingMessage.text { model.edit(editingMessage.id, text: text, in: conversationID) }
             // The field empties, then the draft that waited behind the edit comes back.
             composer.reset()
             cancelContext()
+            guard text != editingMessage.text else { return }
+            let draft = composer.text
+            Task { [weak self] in
+                guard let self, await !self.model.edit(editingMessage.id, text: text, in: self.conversationID) else { return }
+                // Refused (too late, too long): the new text is not lost. The edit comes back
+                // with it, unless the field has moved on meanwhile; the failure line says why.
+                guard self.editingMessage == nil, self.replyingTo == nil, self.composer.text == draft else { return }
+                self.editingMessage = editingMessage
+                self.composer.showEditing(editingMessage.text)
+                self.composer.text = text
+            }
             return
         }
         // A draft save still waiting would write the sent text back.
@@ -505,11 +554,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             try? await Task.sleep(for: FixedChoices.messagesDraftSaveDelay)
             guard !Task.isCancelled, let self else { return }
             self.model.setDraft(text, in: self.conversationID)
+            self.draftTask = nil
         }
     }
 
     private func saveDraftNow() {
         draftTask?.cancel()
+        draftTask = nil
         guard editingMessage == nil, isViewLoaded else { return }
         model.setDraft(composer.text, in: conversationID)
     }
@@ -519,8 +570,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func startReply(to message: ChatMessage, by how: String) {
         Signposts.signposter.emitEvent(Signposts.messagesReply, "\(how)")
         if editingMessage != nil {
+            // The reply takes the field back from the edit: the draft behind it returns.
             editingMessage = nil
-            composer.text = ""
+            composer.clearContext()
+            composer.text = model.draft(in: conversationID)
         }
         replyingTo = message
         let quote = ChatQuote(of: message)
@@ -728,6 +781,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             Signposts.signposter.emitEvent(Signposts.messagesJumpToQuote)
             if indexByMessage[quote.messageID] != nil {
                 scroll(to: quote.messageID, flash: true)
+            } else if quote.text != nil, model.hasEarlier(in: conversationID) {
+                findEarlier(quote.messageID)
             } else {
                 host?.conversation(self, say: MessagesWording.originalGone)
             }

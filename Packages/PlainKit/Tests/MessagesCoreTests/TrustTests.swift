@@ -221,6 +221,77 @@ struct TestAccount {
         #expect({ reuse.offer([bad], source: .queueRow(q: 2)) == .refused(.badReplacement) }())
     }
 
+    /// Review B4: the stored pin reads back exactly as it was. An accepted replacement stays
+    /// accepted, its removals keep their places, and the old key stays retired; replaying the
+    /// stored chain through `offer` would have made it a candidate again.
+    @Test func theStoredPinReadsBackAsItWas() throws {
+        var ana = TestAccount(1)
+        let old = ana
+        let d1 = ana.firstDevice
+        var trust = try ContactTrust(firstContact: ana.head)
+        let replaced = ana.replaceKey(newDevice: id(0x77))
+        #expect({ trust.offer([replaced], source: .queueRow(q: 20)) == .changed(.identityChanged) }())
+        // While it waits, the candidate is stored with its place.
+        let waiting = try ContactTrust(record: trust.record())
+        #expect(waiting == trust && waiting.state == .changed && waiting.candidate?.positions[2] == .queueRow(q: 20))
+        trust.accept(verified: false)
+        let back = try ContactTrust(record: trust.record())
+        #expect(back == trust)
+        #expect(back.state == .tofu && back.pinnedKey == ana.key.publicKey && back.removed[d1] == .atQueue(20))
+        #expect(back.sendDevices?.map(\.deviceID) == [id(0x77)])
+        #expect(back.retiredKeys.contains(old.key.publicKey))
+        // The bug: the chain alone, replayed from its first list, is a candidate again.
+        var replayed = try ContactTrust(firstContact: old.head)
+        #expect({ replayed.offer([replaced], source: .outOfBand(nowMs: 0)) == .changed(.identityChanged) }())
+        // A pin stored before the record existed takes its stored chain as accepted.
+        let legacy = try ContactTrust(storedChain: [old.head, replaced], state: .tofu, removed: [])
+        #expect(legacy.state == .tofu && legacy.pinnedKey == ana.key.publicKey && legacy.retiredKeys == [old.key.publicKey])
+        #expect(legacy.senderDevice(id(0x77), queue: 30, nowMs: now) != .unknown)
+        #expect(legacy.senderDevice(d1, queue: 30, nowMs: now) == .unknown)
+        // A record that does not agree with itself is refused.
+        var tampered = try #require(try JSONSerialization.jsonObject(with: back.record()) as? [String: Any])
+        tampered["pinnedKey"] = old.key.publicKey.raw.base64EncodedString()
+        #expect(throws: TrustRecordError.malformed) {
+            _ = try ContactTrust(record: try JSONSerialization.data(withJSONObject: tampered))
+        }
+        // So is one whose device key or retired keys disagree with the signed lists.
+        var swapped = try #require(try JSONSerialization.jsonObject(with: back.record()) as? [String: Any])
+        swapped["known"] = [id(0x77).uuidString: DeviceKey().publicKey.raw.base64EncodedString()]
+        #expect(throws: TrustRecordError.malformed) { _ = try ContactTrust(record: try JSONSerialization.data(withJSONObject: swapped)) }
+        var unretired = try #require(try JSONSerialization.jsonObject(with: back.record()) as? [String: Any])
+        unretired["retired"] = [String]()
+        #expect(throws: TrustRecordError.malformed) { _ = try ContactTrust(record: try JSONSerialization.data(withJSONObject: unretired)) }
+    }
+
+    /// A fork the server shows may give a device id another key; the stored candidate keeps it
+    /// until Accept (Codex round 2).
+    @Test func aForkCandidateWithAReusedDeviceIdIsStored() throws {
+        let ana = TestAccount(1)
+        var trust = try ContactTrust(firstContact: ana.head)
+        let other = try SignedDeviceList(
+            signing: try DeviceListBuilder.first(account: ana.id, accountKey: ana.key.publicKey, device: (ana.firstDevice, DeviceKey().publicKey), nowMs: 9),
+            with: ana.key
+        )
+        #expect({ trust.offerServerChain([other], source: .outOfBand(nowMs: now)) == .changed(.devicesChanged) }())
+        #expect(try ContactTrust(record: trust.record()) == trust)
+    }
+
+    /// Minor: a removal first learned out of band, then from its `device_list` row, takes the
+    /// row's place, and the stored pin keeps it.
+    @Test func aRemovalLearnedTwiceSettlesAtItsRow() throws {
+        var ana = TestAccount(1)
+        let d1 = ana.firstDevice
+        ana.publish(adding: [id(0x21)])
+        var trust = try ContactTrust(firstContact: ana.head)
+        let removing = ana.publish(removing: [d1])
+        #expect({ trust.offer([removing], source: .outOfBand(nowMs: now)) == .accepted(added: [], removed: [d1]) }())
+        #expect(trust.removed[d1] == .pending(learnedAtMs: now))
+        let before = trust
+        #expect({ trust.offer([removing], source: .queueRow(q: 40)) == .unchanged }())
+        #expect(trust != before && trust.removed[d1] == .atQueue(40))
+        #expect(try ContactTrust(record: trust.record()).removed[d1] == .atQueue(40))
+    }
+
     /// A candidate's removals take effect where their rows sit in the queue, also while it waits
     /// for Accept, and also when the candidate was first learned out of band.
     @Test func candidateRemovalsKeepTheirQueuePositions() throws {

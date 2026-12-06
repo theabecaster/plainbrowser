@@ -93,7 +93,7 @@ func (s *Service) authenticateHash(ctx context.Context, hash []byte, need Need) 
 		&sess.Device, &sess.AuthMethod, &lastSeen, &sess.ExpiresAt, &sess.State, &sess.Banned,
 		&sess.BanRule, &sess.AuthVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, errSessionInvalid
+		return nil, s.endedSession(ctx, hash)
 	}
 	if err != nil {
 		return nil, err
@@ -160,8 +160,14 @@ func (s *Service) newSession(ctx context.Context, tx pgx.Tx, account ids.ID, met
 	}
 	raw := randomBytes(32)
 	expires = now.Add(unboundLife)
-	if _, err = tx.Exec(ctx, `INSERT INTO sessions (id, token_hash, account_id, auth_method, created_at, last_seen_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $5, $6)`, ids.NewV4(), sha(raw), account, method, now, expires); err != nil {
+	// A sign-in is itself a fresh proof of the account (auth §5.5): the new
+	// session holds a re-authentication grant for its first 5 minutes, so a
+	// new phone that must set Messages up again (protocol §6), or a Delete
+	// Account right after signing in, does not ask for a second sign-in.
+	if _, err = tx.Exec(ctx, `INSERT INTO sessions (id, token_hash, account_id, auth_method, created_at, last_seen_at, expires_at,
+			reauth_at, reauth_version)
+		VALUES ($1, $2, $3, $4, $5, $5, $6, $5, (SELECT auth_version FROM accounts WHERE id = $3))`,
+		ids.NewV4(), sha(raw), account, method, now, expires); err != nil {
 		return "", time.Time{}, err
 	}
 	return b64.EncodeToString(raw), expires, nil
@@ -303,20 +309,74 @@ func MoveSession(ctx context.Context, tx pgx.Tx, session, device ids.ID, now tim
 	return nil
 }
 
+// Why a session ended, for the phone that still holds it (auth §7.6).
+const (
+	EndReplaced = "device_replaced"
+	EndRemoved  = "device_removed"
+	EndDeleted  = "account_deleted"
+)
+
+// endedSession is the answer for a token no session holds: session_invalid,
+// with the reason when another phone or a deletion ended it (auth §7.6).
+func (s *Service) endedSession(ctx context.Context, hash []byte) error {
+	var reason string
+	err := s.Pool.QueryRow(ctx, `SELECT reason FROM ended_sessions WHERE token_hash = $1`, hash).Scan(&reason)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			s.Log.Error("ended session lookup", "err", err)
+		}
+		return errSessionInvalid
+	}
+	return errSessionInvalid.With("reason", reason)
+}
+
+// recordEnded keeps the reason for each ended session's token (auth §7.6).
+func recordEnded(ctx context.Context, tx pgx.Tx, hashes [][]byte, reason string, now time.Time) error {
+	if len(hashes) == 0 || reason == "" {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO ended_sessions (token_hash, reason, ended_at)
+		SELECT h, $2, $3 FROM unnest($1::bytea[]) AS h
+		ON CONFLICT (token_hash) DO UPDATE SET reason = excluded.reason, ended_at = excluded.ended_at`, hashes, reason, now)
+	return err
+}
+
+// SweepEnded removes reasons older than the longest session life.
+func (s *Service) SweepEnded(ctx context.Context) error {
+	_, err := s.Pool.Exec(ctx, `DELETE FROM ended_sessions WHERE ended_at < $1`, s.now().Add(-boundLife))
+	return err
+}
+
 // EndDeviceSessions deletes the sessions bound to devices that a list
 // removed (auth §7.5), except keep. The list removal already ended those
 // devices, so no device hook runs. Each ended session is announced with
-// NOTIFY session_revoked.
-func EndDeviceSessions(ctx context.Context, tx pgx.Tx, devices []ids.ID, keep ids.ID) error {
+// NOTIFY session_revoked, and its reason is kept for its phone (§7.6).
+func EndDeviceSessions(ctx context.Context, tx pgx.Tx, devices []ids.ID, keep ids.ID, reason string, now time.Time) error {
 	if len(devices) == 0 {
 		return nil
 	}
-	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE device_id = ANY($1) AND id <> $2 RETURNING id`, devices, keep)
+	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE device_id = ANY($1) AND id <> $2 RETURNING id, token_hash`, devices, keep)
 	if err != nil {
 		return err
 	}
-	gone, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
+	type ended struct {
+		id   ids.ID
+		hash []byte
+	}
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ended, error) {
+		var e ended
+		return e, r.Scan(&e.id, &e.hash)
+	})
 	if err != nil {
+		return err
+	}
+	gone := make([]ids.ID, 0, len(list))
+	hashes := make([][]byte, 0, len(list))
+	for _, e := range list {
+		gone = append(gone, e.id)
+		hashes = append(hashes, e.hash)
+	}
+	if err := recordEnded(ctx, tx, hashes, reason, now); err != nil {
 		return err
 	}
 	for _, id := range gone {

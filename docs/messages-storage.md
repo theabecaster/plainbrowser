@@ -554,13 +554,13 @@ END;
 |---|---|
 | `contact.state` | 0 known (seen in a request or group), 1 accepted, 2 blocked, 3 deleted account (messages kept, protocol §10) |
 | `contact.key_state` | 0 `tofu`, 1 `verified`, 2 `changed` (protocol §5, §6) |
-| `own_prekey.state` | 0 active, 1 retired by the server (its `watermark` set), 2 private key deleted |
-| `held_envelope.reason` | 0 `unverified` (pending, 7 days), 1 `held` (contact `changed`) |
+| `own_prekey.state` | 0 active, 1 retired by the server (its `watermark` set), 2 private key deleted, 3 pending: signed and stored, not yet taken by the server (engine migration `m4.pending_prekeys` adds `signed_pk` and `signed_sig`, the bytes it is sent with; protocol §7 rule 1, review M13) |
+| `held_envelope.reason` | 0 `unverified` (pending, 7 days), 1 `held` (contact `changed`), 2 behind a `held_commit` of its conversation (`m4.trust`) |
 | `receive_failure.result` | 0 `undecryptable`, 1 `malformed`, 2 `forged`, 3 `stale`, 4 `not_member`, 5 `membership_fork` |
 | `conversation.kind` | 0 direct, 1 group |
 | `conversation.state` | 0 active, 1 request, 2 left, 3 deleted (a tombstone: `cleared_seq` and replay keys keep old messages from returning, R4), 4 unverifiable ("Can't verify this group.", protocol §10: nothing more is accepted or sent) |
 | `member.role` | 0 member, 1 admin |
-| `message.kind` | 0 text, 1 media, 2 card, 3 system (membership and identity changes), 4 undecryptable (a placeholder for a queue row that could not be opened; the sender is the row's unverified claim) |
+| `message.kind` | 0 text, 1 media, 2 card, 3 system (a group's new name, written when its `group_meta` applies, the name in `card_data` as `{"renamed": …}`; joins and leaves are read from `membership_change` and not stored as rows; system rows are never counted, never the list's preview, never given receipts), 4 undecryptable (a placeholder for a queue row that could not be opened; the sender is the row's unverified claim) |
 | `message.state` | 0 queued, 1 sent, 2 failed, 3 received, 4 unsent |
 | `attachment.kind` | 0 photo, 1 video, 2 card image, 3 avatar |
 | `attachment.direction` | 0 incoming, 1 outgoing |
@@ -624,7 +624,8 @@ END;
     its `sig`; `seq` is the commit's. A DM may hold several create commits (protocol §10 rule 9),
     hence `seq` in the key.
   - `held_envelope`: decrypted envelopes that wait for a device list (`unverified`) or for the
-    user's Accept (`held`), with their queue number and `seq` for the re-check.
+    user's Accept (`held`), with their queue number and `seq` for the re-check. The re-check runs
+    at that place: the queue number for the sender's device, the `seq` for the membership version.
   - `receive_failure`: protocol §11's failure records, and the resend-request counters for
     `undecryptable`.
   - `sent_record`, `sent_audience`: `target_client_id` is the target of an edit, reaction or
@@ -828,9 +829,10 @@ Accepted limits:
     VALUES (...) ON CONFLICT DO NOTHING` changed no row (`changesCount == 0`): no other effect,
     whoever sent it (R1);
   - **`unverified` or `held`**: a `held_envelope` row with the decrypted bytes, its queue number
-    and `seq`; no replay record yet. It is re-checked from step 5 when the list arrives or the
-    user accepts, and then ends as one of the other outcomes; an `unverified` row older than 7
-    days is dropped ("This message couldn't be opened.");
+    and `seq`; no replay record yet. It is re-checked from step 5, at its own queue number and
+    `seq`, when the list arrives or the user accepts, and then ends as one of the other outcomes;
+    a row is deleted only when that check fails; an `unverified` row older than 7 days is dropped
+    ("This message couldn't be opened.");
   - **applied**: the replay record, then the message, edit, reaction, unsend, receipt, `sync` or
     other effect (S6.6). A message kind whose `seq` is at or below `cleared_seq` writes the
     replay record only (R4's gate);
@@ -937,6 +939,12 @@ Accepted limits:
   older summary never restores counts the user already read. `read_seq` only grows: a local
   read or a summary's `read_seq` sets `read_seq = max(read_seq, value)` and recounts in the same
   transaction.
+  - **Built (2026-12-05, fix-delivery):** the summary is fetched on each stream connect (which
+    includes each foreground), after the device resends read positions the server has not
+    confirmed. Since positions only grow, no request counter is kept. Both the listed
+    conversations' `read_seq` and the summary's `reads` (api §7) move `read_seq` up. The caption's
+    `summary_unread` (S6.11) is not built: the list's own counts are shown (docs/decisions.md,
+    "Messages delivery").
 
 ### Sending (the outbox)
 
@@ -1112,6 +1120,13 @@ Accepted limits:
   at the next. Browsing is never blocked.
 - **S7.6** `m1.initial` also runs `INSERT INTO message_search(message_search, rank)
   VALUES('secure-delete', 1)` (FTS5 keeps it as a persistent setting).
+- **S7.7** The engine's own migrations, beside the spec's (docs/decisions.md): `m2.engine`,
+  `m3.groups`, and `m4.trust` (2026-12-05): `contact.trust_record` (the whole pin as the engine
+  stores it, read back without replaying the list rules); `held_commit` (a `commit` row whose
+  actor device is not trusted at its queue place waits there, acknowledged, until the actor's list
+  or an Accept; later rows of its conversation wait behind it); `message_exclusion` (the accounts
+  a sent message left out, with what was sent, for "Not delivered to Ana" and the copy after
+  Accept). All three only add, so the write floor stays.
 
 ## 8. Reads
 

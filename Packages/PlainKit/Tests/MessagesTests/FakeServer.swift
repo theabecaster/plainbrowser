@@ -656,7 +656,34 @@ actor FakeServer: MessagesTransport {
                 guard let c = (body["commit"] as? String).flatMap(Base64URL.decode), let sig = (body["sig"] as? String).flatMap(Base64URL.decode),
                       let commit = try? SignedCommit(c: c, sig: sig)
                 else { return error(400, "malformed") }
-                if let existing = conversations[id] {
+                if var existing = conversations[id] {
+                    // A later change to a group (protocol §10): taken when it follows the head, at
+                    // the next `seq`, and queued to every member's devices, those it removed too
+                    // (review round 2 §8: the fake answered "exists" to every later change).
+                    let head = extraCommits[id]?.last?.version ?? 1
+                    if commit.commit.op != .create, commit.commit.kind == .group {
+                        guard commit.commit.predVersion == head else {
+                            let after = (extraCommits[id] ?? []).filter { $0.version > commit.commit.predVersion }.map(\.commit)
+                            return (409, ["error": "membership_stale", "message": "", "membership_version": head, "commits": after])
+                        }
+                        let before = existing.members
+                        existing.seq += 1
+                        existing.members = commit.commit.members.map(\.account)
+                        conversations[id] = existing
+                        let row: [String: Any] = ["seq": existing.seq, "commit": body["commit"]!, "sig": body["sig"]!]
+                        extraCommits[id, default: []].append((existing.seq, commit.commit.newVersion, row))
+                        var told = Set<ID16>()
+                        for member in before + existing.members where told.insert(member).inserted {
+                            guard let name = byID[member], let a = accounts[name] else { continue }
+                            for device in a.devices.keys.sorted() {
+                                enqueue([
+                                    "kind": "commit", "seq": existing.seq, "at": nowMs(), "conversation_id": id.uuidString,
+                                    "commit": body["commit"]!, "sig": body["sig"]!,
+                                ], to: device)
+                            }
+                        }
+                        return (200, ["seq": existing.seq, "membership_version": commit.commit.newVersion, "bundle_seq": NSNull(), "duplicate": false])
+                    }
                     return (409, ["error": "exists", "message": "", "commit": existing.commit["commit"]!, "sig": existing.commit["sig"]!])
                 }
                 let members = commit.commit.members.map(\.account)
@@ -680,7 +707,8 @@ actor FakeServer: MessagesTransport {
             }
             if method == "GET", tail.isEmpty {
                 return (200, [
-                    "id": id.uuidString, "kind": "dm", "membership_version": 1, "last_seq": conversation.seq, "muted_until": NSNull(),
+                    "id": id.uuidString, "kind": "dm", "membership_version": extraCommits[id]?.last?.version ?? 1, "last_seq": conversation.seq,
+                    "muted_until": NSNull(),
                     "generation": NSNull(),
                     "members": conversation.members.map { ["account_id": $0.uuidString, "role": "admin", "state": "accepted"] },
                 ])

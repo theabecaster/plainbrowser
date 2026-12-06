@@ -118,7 +118,10 @@ extension MessagesEngine {
                         """,
                     arguments: [Int64(now)]
                 )
-                let next = try db.int("SELECT min(next_attempt_at) FROM outbox WHERE state IN (1, 2)")
+                // The next wait to wake for: an item due now but behind an earlier one of its
+                // conversation goes when that one is settled, so it is no wake time (else an
+                // earlier item's retry would never be woken for).
+                let next = try db.int("SELECT min(next_attempt_at) FROM outbox WHERE state IN (1, 2) AND next_attempt_at > ?", [Int64(now)])
                 guard let row, let client = ID16(blob: row["client_id"] as Data), let conversation = ID16(uuidString: row["server_id"]),
                       let content = try? JSONDecoder().decode(OutboxContent.self, from: row["content"] as Data)
                 else { return (nil, next) }

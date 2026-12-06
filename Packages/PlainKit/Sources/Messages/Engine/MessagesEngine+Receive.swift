@@ -51,6 +51,9 @@ extension MessagesEngine {
             streamTask = nil
         }
         var failures = 0
+        // The first connect of a run follows `resume`, which already started the account data's
+        // sync; later ones (a reconnect) start it again (`didConnect`).
+        var connects = 0
         while !Task.isCancelled, active, session?.enrolled == true, let token {
             setConnection(.connecting)
             // What the stream missed while it was down comes from the queue first.
@@ -78,7 +81,9 @@ extension MessagesEngine {
                 if response.statusCode == 200 {
                     setConnection(.connected)
                     wakeOutbox()
-                    Task { await self.didConnect() }
+                    connects += 1
+                    let reconnect = connects > 1
+                    Task { await self.didConnect(reconnect: reconnect) }
                     end = await readStream(chunks)
                 } else {
                     var body = Data()

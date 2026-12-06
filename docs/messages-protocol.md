@@ -660,8 +660,8 @@ so two clients never read one signed body two ways:
 | `edit` (its bundle, and a `reaction`'s, MUST include a `self` envelope to the sending device: every device applies these from its queue, in `seq` order) | `target`; `mode` (`text` or `card_data`); for `text`: the new `text`; for `card_data`: the card's optional members above, and `url` | Only the target's sender account and the target's conversation. `text`: within 15 min of the target's `sender_ts` (by the edit's own `sender_ts`), at most 5, applied in conversation `seq` order (a `text` edit with a lower `seq` than a `text` edit already applied changes no text, and still counts toward the 5; storage S6.6). `card_data`: once per target, within 24 h, only when the target is a `card` with only `url`; `url` MUST equal the target's; it fills the card and changes no text. Edits of an unsent target are dropped |
 | `unsend` | `target`; `target_seq` (the target's conversation `seq`, which the bundle also states in the clear so the server can recount, `messages-api.md` §7); optional `previous` (`seq`, `sender` account id, `text` ≤ 500 bytes) | Only the target's sender account; within 24 h of the target's `sender_ts`. `previous` is the conversation's message before the target, as the sender saw it, for rebuilding a notification row (NSE rule 9) |
 | `receipt` | `state` (`delivered` or `read`), `targets` (1 to 100 client ids) | To the targets' senders only. `read` only when the sender's read-receipt switch is on. A message read as it lands in the conversation on screen gets `read` with the batch's receipts, one per sender, in place of `delivered` |
-| `group_meta` | `commit` (`commit_hash` of the commit it describes, base64url), `name` ≤ 64, `photo` (attachment ref, optional) | `commit` MUST equal the envelope's own `membership_hash`, and the sender MUST be an admin at that version (a demoted admin cannot name an older commit). Else `malformed` |
-| `profile` | `name` ≤ 64, `avatar` (attachment ref, optional) | Names and avatars are never sent to the server in the clear |
+| `group_meta` | `commit` (`commit_hash` of the commit it describes, base64url), `name` ≤ 64, `photo` (attachment ref, optional) | `commit` MUST equal the envelope's own `membership_hash`, and the sender MUST be an admin at that version (a demoted admin cannot name an older commit). Else `malformed`. **[app]** The newest name wins by `seq`. A "named the group" line shows only where the name differs from the line before it in `seq` order, so the same name sent again (to someone added, to a member's new device) adds none, and every device of the account ends with the same lines whatever order they came in |
+| `profile` | `name` ≤ 64, `avatar` (attachment ref, optional) | Names and avatars are never sent to the server in the clear. **[app]** A sender's newest name wins by the envelope's server time `at` (it comes in every shared conversation, so `seq` does not compare), whatever order the queue and the history log bring them in |
 | `resend_request` | `targets` (1 to 20 client ids) | §11 |
 | `resend` | `original` (`client_id`, `sender_ts`, `membership_version`, `class` and `notify` as the wire's names, e.g. `"message"`, `"normal"`; `reply` optional: `client_id`, `sender_account`; `body_b64` = the original body bytes, base64url) | §11. The only kind allowed above 15,000 bytes: up to 21,000, in bucket 32,768 (below) |
 | `sync` | `op`: `delete_conversation` (`conversation_id`, `through_seq`: the receiving device deletes messages up to that `seq` and keeps newer ones), `mark_unread` (`conversation_id`, `unread` bool), `prefs` (`read_receipts` bool) | Class `self` only. Keeps the account's own devices in step for actions with no server state |
@@ -757,6 +757,11 @@ before this rule) never does.
 - A save is kept on the device until the server has it, and written again at each start.
 - A name restored that differs from what conversations last heard is sent to them again (§9
   `profile`).
+- **Every device stays current** (review round 2, N9): each connect reads the profile again
+  (at most every 30 s), the server's `profile` stream event reads it at once (api §4A), and so
+  does a `profile` body from another device of the account that names another name (a server
+  without the event). A rename on one phone therefore reaches the others, which then send the
+  new name, never the old one.
 
 **Accepted limits.** The server can withhold the blob or serve an older one of the same account
 (rollback): the name is not a secret from the person's own devices, and friends get theirs from

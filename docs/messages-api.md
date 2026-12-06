@@ -192,7 +192,13 @@ The sealed blob of protocol §9A: the account's name and photo, opaque to the se
   the transaction.
 - **Writes:** in one transaction, with the account row `FOR UPDATE` and the caller's session
   checked live under it (§3 "Recheck under the locks"): compare `base`, then store the blob,
-  `revision + 1` and `updated_at`.
+  `revision + 1` and `updated_at`. A stored write sends `profile` `{"revision"}` to the account's
+  other devices' streams (every device when the caller is unbound), in the same transaction; a
+  repeat or a conflict sends nothing (review round 2, N9).
+- **[app]** Every connect reads the profile again (an activation, a reconnect), at most every
+  `FixedChoices.messagesProfileRecheck` (30 s); the `profile` event, and a `profile` body
+  (protocol §9) from another device of the account that names another name, read it at once.
+  An older server without the event: the body still carries the rename.
 - **Deletion:** the row goes in auth §8 step 3. The restore step (operations 7.4) leaves it: a
   restored, older revision answers the next write with `revision_conflict`, and the app reads
   again.
@@ -453,6 +459,7 @@ Rules:
 | `read` | — | `{"conversation_id", "seq"}` | This account's read position moved |
 | `settings` | — | `{"revision"}` | Another device of the account wrote the settings record (§4B) |
 | `history` | — | `{"head"}` | Another device of the account added history records (§4C) |
+| `profile` | — | `{"revision"}` | Another device of the account wrote the account's profile (§4A) |
 | comment `: hb` | — | — | Heartbeat, 25 s after the last bytes written |
 | `rollover` | — | `{}` | Written at 14 minutes; the server then closes |
 | `resync` | — | `{"head"}` | The stream fell 256 rows behind; the server closes |
@@ -560,7 +567,7 @@ Client rules **[app]**:
 |---|---|
 | `PUT /v1/blocks/{account_id}` | 204 |
 | `DELETE /v1/blocks/{account_id}` | 204 |
-| `GET /v1/blocks` | `{"accounts": [...]}` |
+| `GET /v1/blocks` | `{"accounts": [...], "restores": k}` |
 
 A block takes both accounts' `account_guard` and `account_identity` rows `FOR UPDATE` (orders 1
 and 3); every bundle holds the members' `account_identity` `FOR SHARE` and reads blocks under it,
@@ -573,9 +580,15 @@ The blocked side is not told; its sends succeed. A block is mirrored to the acco
 devices as a `block` row.
 
 **[app]** After every sign-in and enrollment (blocks need a bound session), before it registers a
-push token, opens a stream or reads its queue, the app calls `GET /v1/blocks` and `PUT`s every account its own database holds as blocked
-that the answer lacks. The device's database is the second copy of its blocks, so a block survives
-a server restore (operations 7.5).
+push token, opens a stream or reads its queue, and again when its queue lost rows to the 30-day
+expiry, the app calls `GET /v1/blocks`. The answer is the account's list, and the device's own
+copy becomes it: an unblock made on another phone while this one was away holds here too, and a
+returning phone never blocks someone again (review round 2, account minors). `restores` is the
+number of restores the database had (operations 7.4, `max(k)` of `restores`, 0 for none). When it
+is above the value this device saved at its last read (or above 0 on a device that never saved
+one), the device instead `PUT`s every account it holds as blocked that the answer lacks: the
+restore lost them, and the device's database is the second copy of its blocks (operations 7.5).
+An answer without `restores` (an older server) is also taken as a restore: the union, as before.
 
 ## 8A. People Nearby
 

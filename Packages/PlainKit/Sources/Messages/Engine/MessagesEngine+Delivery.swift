@@ -7,16 +7,10 @@ import PlainSQLite
 // gave up for want of an answer, the push token, the read positions this device could not send,
 // and the account's read state from the unread summary.
 extension MessagesEngine {
-    /// The stream is up: everything that waited for the network goes now.
-    func didConnect() async {
-        // The account's data, read again and written where a write failed: the profile (a rename
-        // on another phone, N9), the settings record (a change made offline or a write that
-        // failed, and any `settings` event missed while away), and the history log's uploads.
-        Task {
-            await self.syncProfile()
-            await self.syncSettings()
-            await self.flushHistory()
-        }
+    /// The stream is up: everything that waited for the network goes now. `reconnect`: not the
+    /// run's first connect, whose account data `resume` already started.
+    func didConnect(reconnect: Bool = true) async {
+        if reconnect { syncAccountData() }
         // The last batch's acknowledgement, if its answer was lost: no new row would repeat it.
         await ackCommitted()
         await requeueUnanswered()
@@ -29,6 +23,17 @@ extension MessagesEngine {
         await flushReports()
         // Notification replies that waited for their conversation become its draft (review N3).
         await adoptWaitingReplies()
+    }
+
+    /// The account's data, read again and written where a write failed: the settings record (a
+    /// change made offline, a write that failed, a `settings` event missed while away), the
+    /// profile (a rename on another phone, N9), and the history log's uploads.
+    func syncAccountData() {
+        Task {
+            await self.syncSettings()
+            await self.syncProfile()
+            await self.flushHistory()
+        }
     }
 
     /// What `pushSentKey` holds for a token: the device, the token and its environment.

@@ -400,9 +400,11 @@ actor MessagesEngine: MessagesBackend {
             }
         }
         // The account's profile and settings, and history this device holds that the log does not
-        // have yet (docs/messages-account-data.md), go with every connect (`didConnect`): each
-        // activation and each reconnect, so what another phone changed while this one was away,
-        // and a write that failed, are settled (review N9, sync minors).
+        // have yet (docs/messages-account-data.md): at every activation, beside the loops, and
+        // again at every reconnect (`didConnect`), so what another phone changed while this one
+        // was away, and a write that failed, are settled (review N9, sync minors). The settings
+        // go first: a new phone knows the account's trust before its queue meets a contact.
+        syncAccountData()
         startLoops()
     }
 

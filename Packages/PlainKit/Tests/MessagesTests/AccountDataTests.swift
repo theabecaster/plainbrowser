@@ -802,6 +802,9 @@ import Testing
         try await ben.engine.setProfile(MessagesProfile(name: "Ben 1"))
         let chat = try await dm(ana1, with: "ben")
         _ = await ana1.send("hi", in: chat)
+        // Ben answers: the request is accepted, and his name goes with it.
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hi"] }
+        _ = await ben.send("hi Ana", in: chat)
         try await eventually("ana1 knows Ben 1") { await name(ana1, of: benID) == "Ben 1" }
         try await ben.engine.setProfile(MessagesProfile(name: "Ben 2"))
         try await eventually("ana1 knows Ben 2") { await name(ana1, of: benID) == "Ben 2" }
@@ -874,7 +877,17 @@ import Testing
                     return a == b && b == c && (r == one || r == two) && a.contains { $0.contains("|e\(2 * round + 2)|") }
                 }
             } catch {
-                Issue.record("ana1: \(await transcript(ana1, chat))\nana2: \(await transcript(ana2, chat))\nben: \(await transcript(ben, chat))")
+                @Sendable func outbox(_ d: TestDevice) async -> String {
+                    let store = await d.engine.store
+                    return ((try? await store?.read { db in
+                        try Row.fetchAll(db, sql: "SELECT kind, state, attempts, next_attempt_at, last_error FROM outbox").map { "\($0)" }
+                    }) ?? []).joined(separator: "; ")
+                }
+                Issue.record("""
+                    ana1: \(await transcript(ana1, chat)) outbox \(await outbox(ana1))
+                    ana2: \(await transcript(ana2, chat)) outbox \(await outbox(ana2))
+                    ben: \(await transcript(ben, chat)) bundles \(await server.count("POST /v1/bundles")) now \(await ana1.engine.nowMs)
+                    """)
                 throw error
             }
         }

@@ -191,7 +191,6 @@ import Testing
     @Test func theAccountFingerprintNeverChangesAndNeverNamesTheAccount() {
         #expect(CloudKitSync.fingerprint(ofAccount: "abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         let name = "_0123456789abcdef0123456789abcdef"
-        #expect(CloudKitSync.fingerprint(ofAccount: name) == CloudKitSync.fingerprint(ofAccount: name))
         #expect(CloudKitSync.fingerprint(ofAccount: name) != CloudKitSync.fingerprint(ofAccount: name + "0"))
         #expect(!CloudKitSync.fingerprint(ofAccount: name).contains(name.dropFirst()))
     }

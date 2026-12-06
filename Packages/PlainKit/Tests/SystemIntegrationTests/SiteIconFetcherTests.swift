@@ -239,16 +239,26 @@ private func centerColor(of data: Data) throws -> Ink {
 
 // MARK: - The stub site
 
-/// One site's answers, under a host no other test uses, served by `StubProtocol`.
+/// One site's answers, under a host no other test uses, served by `StubProtocol`. Its answers,
+/// its request log and its session go with it.
 private final class StubSite: Sendable {
     let host = "icons-\(UUID().uuidString.lowercased()).example"
     var page: URL { URL(string: "https://\(host)/a/page")! }
     let fetcher: LiveSiteIconFetcher
+    private let session: URLSession
 
     init() {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubProtocol.self]
-        fetcher = LiveSiteIconFetcher(session: URLSession(configuration: configuration))
+        session = URLSession(configuration: configuration)
+        fetcher = LiveSiteIconFetcher(session: session)
+    }
+
+    deinit {
+        session.invalidateAndCancel()
+        let host = host
+        StubProtocol.routes.withLock { $0 = $0.filter { !$0.key.hasPrefix(host) } }
+        StubProtocol.requests.withLock { $0[host] = nil }
     }
 
     enum Length {

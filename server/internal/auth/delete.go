@@ -120,11 +120,11 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 	if err != nil {
 		return err
 	}
-	handle := ""
+	var handleTag []byte
 	if a.Handle != nil {
-		handle = *a.Handle
+		handleTag = s.HandleTag(*a.Handle)
 	}
-	if err := s.Hooks.PreserveForReports(ctx, tx, a.ID, tags, handle, now); err != nil {
+	if err := s.Hooks.PreserveForReports(ctx, tx, a.ID, tags, handleTag, now); err != nil {
 		return err
 	}
 	// 2. Apple identities: queue the refresh token, delete the identity.
@@ -185,7 +185,12 @@ func (s *Service) deleteAccountTx(ctx context.Context, tx pgx.Tx, a *account, to
 			return err
 		}
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM invites WHERE inviter = $1 AND used_at IS NULL`, a.ID); err != nil {
+	// Its invites go, used ones too, and an invite it used forgets it: no
+	// row links it to the people it invited or who invited it.
+	if _, err := tx.Exec(ctx, `DELETE FROM invites WHERE inviter = $1`, a.ID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE invites SET used_by = NULL WHERE used_by = $1`, a.ID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE accounts SET invited_by = NULL WHERE invited_by = $1`, a.ID); err != nil {

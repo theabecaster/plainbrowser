@@ -311,17 +311,18 @@ func TestUpgradeFromProduction(t *testing.T) {
 	if len(ms) <= prodVersion {
 		t.Skipf("no migrations past production's %04d to dry-run", prodVersion)
 	}
-	open := func() *pgxpool.Pool {
+	openAt := func(version int) *pgxpool.Pool {
 		pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(pool.Close)
-		if err := db.Migrate(ctx, pool, ms[:prodVersion]); err != nil {
-			t.Fatalf("production's state: %v", err)
+		if err := db.Migrate(ctx, pool, ms[:version]); err != nil {
+			t.Fatalf("schema at %04d: %v", version, err)
 		}
 		return pool
 	}
+	open := func() *pgxpool.Pool { return openAt(prodVersion) }
 	// An account with account data, as the new build writes it once it serves.
 	account := [16]byte{0xAC, 1}
 	withData := func(pool *pgxpool.Pool) {
@@ -350,11 +351,9 @@ func TestUpgradeFromProduction(t *testing.T) {
 		return err
 	}
 
-	// The fix is needed: at 0017 alone, the old build's delete fails on the new foreign keys.
-	before := open()
-	if err := db.Migrate(ctx, before, ms[:17]); err != nil {
-		t.Fatal(err)
-	}
+	// 0018's fix is needed: at 0017 alone, a pre-0017 build's delete fails on the new foreign
+	// keys. (Production passed 0018 on 2026-12-06; this keeps the reason checked.)
+	before := openAt(17)
 	withData(before)
 	if err := oldDelete(before); err == nil || !strings.Contains(err.Error(), "23503") {
 		t.Fatalf("at 0017 the old delete: %v", err)
@@ -381,6 +380,22 @@ func TestUpgradeFromProduction(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE account_id = $1`, account).Scan(&n); err != nil || n != 0 {
 			t.Errorf("%s kept %d rows: %v", table, n, err)
 		}
+	}
+	// 0019 during the overlap: the old build's pending case (handle as text, no handle_tag)
+	// still writes, and its delete is not held by group_declines (no foreign keys).
+	other := [16]byte{0xAC, 2}
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`,
+		other, make([]byte, 16)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO group_declines (account_id, requester, n) VALUES ($1, $1, 1)`, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO pending_cases (account_id, tags, handle, created_at) VALUES ($1, '{}', 'ana', now())`, other); err != nil {
+		t.Fatalf("the old build's pending case: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, other); err != nil {
+		t.Fatalf("the old build's delete with group_declines rows: %v", err)
 	}
 }
 

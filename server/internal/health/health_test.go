@@ -215,3 +215,49 @@ func TestArchiveCheck(t *testing.T) {
 		t.Fatalf("recovered: %v", got)
 	}
 }
+
+// Review round 2: a database that stalls without an error must not leave
+// /readyz green. Each check gets its own deadline, so one that waits on its
+// context ends; one that ignores it leaves the evaluation unfinished, and
+// /readyz reports checks_stalled once the last finished one is too old.
+func TestReadyzDuringAStall(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	h := New()
+	h.Now = func() time.Time { return now }
+	h.Timeout = 20 * time.Millisecond
+	h.done.Store(now.UnixNano())
+	h.APIOpen()
+	// A check that waits on its context: bounded by the deadline.
+	h.Register(func(ctx context.Context) []string {
+		<-ctx.Done()
+		return []string{"db"}
+	})
+	start := time.Now()
+	h.Evaluate(context.Background())
+	if time.Since(start) > 2*time.Second {
+		t.Fatal("a check ran past its deadline")
+	}
+	if code, body := ready(h); code != 503 || !reflect.DeepEqual(body["codes"], []any{"db"}) {
+		t.Fatalf("%d %v", code, body)
+	}
+	// A check that never returns: the last answer goes stale.
+	h2 := New()
+	h2.Now = func() time.Time { return now }
+	h2.APIOpen()
+	h2.Evaluate(context.Background())
+	if code, _ := ready(h2); code != 200 {
+		t.Fatal("not ready after a clean evaluation")
+	}
+	block := make(chan struct{})
+	defer close(block)
+	h2.Register(func(context.Context) []string { <-block; return nil })
+	go h2.Evaluate(context.Background())
+	now = now.Add(StaleAfter)
+	if code, _ := ready(h2); code != 200 {
+		t.Fatal("stale before StaleAfter")
+	}
+	now = now.Add(time.Second)
+	if code, body := ready(h2); code != 503 || !reflect.DeepEqual(body["codes"], []any{"checks_stalled"}) {
+		t.Fatalf("a stuck evaluation left /readyz at %d %v", code, body)
+	}
+}

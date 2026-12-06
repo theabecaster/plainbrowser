@@ -339,9 +339,38 @@ func (s *Service) ExpireReports(ctx context.Context) error {
 	if _, err := s.Pool.Exec(ctx, `DELETE FROM ops_log WHERE at < $1`, year); err != nil {
 		return err
 	}
+	// Declined group requests whose account went in a build that did not
+	// know the table (the deploy overlap).
+	if _, err := s.Pool.Exec(ctx, `DELETE FROM group_declines g WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = g.account_id)
+		OR NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = g.requester)`); err != nil {
+		return err
+	}
+	// A case's handle is kept only as its keyed hash: a row an older build
+	// wrote with the text is hashed here.
+	rows, err := s.Pool.Query(ctx, `SELECT account_id, handle FROM pending_cases WHERE handle IS NOT NULL`)
+	if err != nil {
+		return err
+	}
+	type plain struct {
+		id     ids.ID
+		handle string
+	}
+	plains, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (plain, error) {
+		var p plain
+		return p, r.Scan(&p.id, &p.handle)
+	})
+	if err != nil {
+		return err
+	}
+	for _, p := range plains {
+		if _, err := s.Pool.Exec(ctx, `UPDATE pending_cases SET handle_tag = coalesce(handle_tag, $3), handle = NULL
+			WHERE account_id = $1 AND handle = $2`, p.id, p.handle, s.Auth.HandleTag(p.handle)); err != nil {
+			return err
+		}
+	}
 	// A pending case goes only when no open report names its account,
 	// counted under its lock: a new report locks the row FOR SHARE first.
-	rows, err := s.Pool.Query(ctx, `SELECT account_id FROM pending_cases`)
+	rows, err = s.Pool.Query(ctx, `SELECT account_id FROM pending_cases`)
 	if err != nil {
 		return err
 	}

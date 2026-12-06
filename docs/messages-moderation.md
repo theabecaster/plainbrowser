@@ -94,7 +94,10 @@ Limits the wire spec owns stay there: one pending message per DM request, 5 pend
 requests per account, pings, typing, attachment quota, 32 members, 5 devices. A DM request its
 recipient deleted 3 times is not started again: the sender's later messages reach none of the
 recipient's devices, as a block's do, and the sender is not told (wire §8, review M17,
-2026-12-05).
+2026-12-05). The same holds for group requests (review round 2): once an account deleted 3 group
+requests from one account (each a leave while still a request, counted in `group_declines`), that
+account's group create or add naming it answers `403 not_allowed`, as a block does ("Couldn't add
+@ana."). Accepting that account (writing to it first, or Accept) ends it.
 
 Site Comments' limits ("new" is under 7 days; `research/site-comments.md` §10):
 

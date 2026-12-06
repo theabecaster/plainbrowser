@@ -109,9 +109,9 @@ Auth §4A owns the rules. The wire:
 
 | Method and path | Session | Body | Answer |
 |---|---|---|---|
-| `POST /v1/auth/email/start` | none | `{"email"}` | 204. 400 `email_invalid`, 429 `rate_limited` (`retry_after_s`), 502 `email_send_failed`, 503 `email_unavailable` |
+| `POST /v1/auth/email/start` | none | `{"email"}` | 204. 400 `email_invalid`, 429 `rate_limited` (`retry_after_s`; also a source's 5 an hour and 10 a day, review N18), 502 `email_send_failed`, 503 `email_unavailable` |
 | `POST /v1/auth/email/start` | any (ban OK) | `{"purpose": "reauth"}` | 204; the code goes to the account's address. 403 `email_no_method` |
-| `POST /v1/auth/email/finish` | none | `{"email", "code", "allow_create"?}` | 201 or 200 SignedIn (auth §9). 401 `email_code_wrong` or `email_code_expired`. `allow_create: false` ("Sign in again"): 404 `no_account` instead of a new account |
+| `POST /v1/auth/email/finish` | none | `{"email", "code", "allow_create"?}` | 201 or 200 SignedIn (auth §9). 401 `email_code_wrong` or `email_code_expired`. `allow_create: false` ("Sign in again"): 404 `no_account` instead of a new account. 429 `signups_paused` when a new account would pass the day's limit (auth §11) |
 | `POST /v1/auth/email/finish` | any (ban OK) | `{"purpose": "reauth", "code"}` | 204 |
 | `POST /v1/dev/email-code` | none, dev only | `{"secret", "email"}` | 200 `{"code"}`; 404 otherwise |
 
@@ -420,7 +420,8 @@ Rules:
 1. **[app]** A row is processed when it is committed to `messages.sqlite` as a message, a pending
    or held record, a failure record (protocol §11), a state change, or an ignored `void` or unknown
    kind. Acknowledge through `q` only when every row ≤ `q` is processed. Extensions never
-   acknowledge.
+   acknowledge. An acknowledgement whose answer was lost goes again with the next batch and on
+   the next connect, so the last batch's is not left out (review round 2, 2026-12-06).
 2. **[app]** Photos and card images up to 2 MB are fetched before their row is acknowledged (plan
    §8). A fetch that fails for good (410 `gone`, 403, a wrong hash) records the attachment as
    unavailable and does not hold the queue. A transient failure (network, 5xx) commits the
@@ -501,7 +502,7 @@ Client rules **[app]**:
 | `GET /v1/unread` | — | `{"badge", "conversations": [{"id", "unread", "pings", "read_seq", "last_seq"}], "reads": [{"id", "seq"}]}`; `last_seq` is the highest `seq` the count covered (storage S6.11); `reads` is the account's read position (`account_read`) in each conversation it is a member of, unread or not, so a device that was away learns what was read elsewhere (added 2026-12-05) |
 | `PUT /v1/conversations/{id}/mute` | `{"until": ms}` or `{"until": null}` (always) | 204 |
 | `DELETE /v1/conversations/{id}/mute` | — | 204 |
-| `POST /v1/conversations/{id}/visible` | — | 204. A 15 s signal; the app repeats it every 10 s while the conversation is on screen |
+| `POST /v1/conversations/{id}/visible` | — | 204. A 15 s signal; the app repeats it every 10 s while the conversation is on screen, and starts it again when Plain returns from the background with the conversation still there (1 s retries until the stream is up) |
 
 - **Read positions.** Per (device, conversation) the server keeps the maximum `seq` read, and per
   (account, conversation) a separate monotonic `account_read` = the maximum ever reported by any

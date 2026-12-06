@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 import PlainSQLite
@@ -58,6 +59,8 @@ extension MessagesEngine {
                       d.body AS draft,
                       (SELECT count(*) FROM member m WHERE m.conversation_id = c.id AND m.left_version IS NULL) AS members,
                       (SELECT count(*) FROM outbox o WHERE o.conversation_id = c.id AND o.kind = 0 AND o.state = 0) AS waiting,
+                      CASE WHEN c.kind = 1 AND c.muted_until IS NOT NULL THEN (SELECT count(*) FROM message u
+                        WHERE u.conversation_id = c.id AND u.mentions_me = 1 AND u.counted = 1 AND u.state = 3 AND u.seq > c.read_seq) ELSE 0 END AS unread_mentions,
                       CASE WHEN c.state = 2 THEN (SELECT mc.actor_id = (SELECT self_contact_id FROM account WHERE id = 1) FROM membership_change mc
                         WHERE mc.conversation_id = c.id ORDER BY mc.version DESC, mc.seq DESC LIMIT 1) END AS self_acted_last,
                       m.kind AS m_kind, m.state AS m_state, m.body AS m_body, m.card_title, m.card_caption, m.card_url, m.delivered, m.read,
@@ -167,6 +170,7 @@ extension MessagesEngine {
                 summary.isAdmin = isGroup && (r["my_role"] as Int64?) == 1
                 summary.isPinned = (r["pin_order"] as Int64?) != nil
                 summary.isMarkedUnread = (r["marked_unread"] as Int64) == 1
+                summary.unreadMentions = Int(r["unread_mentions"] as Int64)
                 summary.keyChanged = keyChanged[r["id"]] ?? []
                 out.conversations.append(summary)
                 if waiting, let peer, !isGroup {
@@ -499,5 +503,105 @@ extension MessagesEngine {
             )
             return (c.seq, item)
         }
+    }
+}
+
+// Notification rows the extension could not open (review N3).
+extension MessagesEngine {
+    /// The conversation whose push ref is `thread` (wire §13), found in the store: computed here,
+    /// off the main thread, once the engine has booted (a cold launch's tap or reply can come
+    /// before anything else). A conversation whose first message came by push is not stored yet:
+    /// the queue is read once, then the store again.
+    func conversationID(forPushThread thread: String) async -> String? {
+        await boot()
+        guard !thread.isEmpty, let secret = (try? config.secrets.read(.pushSecret)) ?? nil else { return nil }
+        func find() async -> String? {
+            guard let store else { return nil }
+            let ids = (try? await store.read { db in
+                try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE state != ?", arguments: [StoredConversationState.deleted.rawValue])
+            }) ?? []
+            return ids.first { ID16(uuidString: $0).map { PushRef.ref(pushSecret: secret, conversation: $0) } == thread }
+        }
+        if let found = await find() { return found }
+        guard token != nil, session?.enrolled == true else { return nil }
+        _ = await drainQueue()
+        return await find()
+    }
+
+    /// A notification reply waiting for its conversation (kept in the store, like everything
+    /// this device holds, and erased with it).
+    struct WaitingReply: Codable, Sendable {
+        var thread: String
+        var text: String
+        var at: UInt64
+    }
+
+    static let waitingRepliesKey = "notification.replies"
+
+    /// Keeps an inline reply that could not be stored as a message, so it is never lost: the
+    /// conversation's draft, after any draft there, in one transaction. A reply whose conversation
+    /// is not known yet (offline at a cold launch) waits in the store and becomes the draft once
+    /// a connection finds it (`adoptWaitingReplies`). False when there is no store to keep it in.
+    func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool {
+        await boot()
+        guard let store else { return false }
+        let now = nowMs
+        let kept = try? await store.write { db -> Bool in
+            if let conversation = conversationID.flatMap(ID16.init(uuidString:)), let id = try db.conversationRowID(conversation) {
+                try Self.appendDraft(text, conversationRow: id, nowMs: now, in: db)
+                return true
+            }
+            guard !pushThread.isEmpty else { return false }
+            var waiting = try db.engineValue(Self.waitingRepliesKey).flatMap { try? JSONDecoder().decode([WaitingReply].self, from: $0) } ?? []
+            waiting.append(WaitingReply(thread: pushThread, text: text, at: now))
+            try db.setEngineValue(Self.waitingRepliesKey, try JSONEncoder().encode(waiting))
+            return true
+        }
+        if kept == true { await publishAll() }
+        return kept == true
+    }
+
+    /// Replies kept for a conversation not known yet become its draft once it is here (after a
+    /// connection has read the queue). One whose conversation never comes goes after
+    /// `FixedChoices.messagesWaitingReplyKeep`, as the queue row that named it does.
+    func adoptWaitingReplies() async {
+        guard let store, let secret = (try? config.secrets.read(.pushSecret)) ?? nil else { return }
+        let now = nowMs
+        let changed = try? await store.write { db -> Bool in
+            guard let data = try db.engineValue(Self.waitingRepliesKey),
+                  let waiting = try? JSONDecoder().decode([WaitingReply].self, from: data), !waiting.isEmpty
+            else { return false }
+            let rows = try Row.fetchAll(db, sql: "SELECT id, server_id FROM conversation WHERE state != ?", arguments: [StoredConversationState.deleted.rawValue])
+            var byThread = [String: Int64]()
+            for r in rows {
+                if let id = ID16(uuidString: r["server_id"]) { byThread[PushRef.ref(pushSecret: secret, conversation: id)] = r["id"] }
+            }
+            var left = [WaitingReply]()
+            var adopted = false
+            for reply in waiting {
+                if let row = byThread[reply.thread] {
+                    try Self.appendDraft(reply.text, conversationRow: row, nowMs: now, in: db)
+                    adopted = true
+                } else if Double(now - min(now, reply.at)) / 1000 < FixedChoices.messagesWaitingReplyKeep {
+                    left.append(reply)
+                }
+            }
+            try db.setEngineValue(Self.waitingRepliesKey, left.isEmpty ? nil : try JSONEncoder().encode(left))
+            return adopted
+        }
+        if changed == true { await publishAll() }
+    }
+
+    /// Adds `text` after the conversation's draft (a line apart), or makes it the draft.
+    nonisolated static func appendDraft(_ text: String, conversationRow: Int64, nowMs: UInt64, in db: Database) throws {
+        try db.execute(
+            sql: """
+                INSERT INTO draft (conversation_id, body, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(conversation_id) DO UPDATE SET
+                  body = CASE WHEN draft.body = '' THEN excluded.body ELSE draft.body || char(10) || excluded.body END,
+                  updated_at = excluded.updated_at
+                """,
+            arguments: [conversationRow, text, Int64(nowMs)]
+        )
     }
 }

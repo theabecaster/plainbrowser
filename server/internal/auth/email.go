@@ -41,8 +41,16 @@ const (
 // sign-ins someone else starts for an address never use up, replace or
 // lock out its Delete Account code. A send is counted only when a code is
 // really sent: a start refused by the 30-second wait counts nothing.
+//
+// Every send's allowances are reserved atomically before the code goes out
+// and given back when it does not (review N18): a source has 5 sends an
+// hour and 10 a day, so no one source can use up the service's budget, and
+// the last emailRecheckReserve sends of the day are kept for re-checks
+// (reauth for Delete Account, and a sign-in to an address that already has
+// an account: "Sign in again", a new phone).
 var (
-	limEmailStartAddr = ratelimit.Rule{Bucket: "email_start_addr", Limit: 20, Window: time.Hour}
+	limEmailStartAddr = ratelimit.Rule{Bucket: "email_start_addr", Limit: 5, Window: time.Hour}
+	limEmailDayAddr   = ratelimit.Rule{Bucket: "email_day_addr", Limit: 10, Window: 24 * time.Hour}
 	limEmailStartTo   = ratelimit.Rule{Bucket: "email_start_to", Limit: 5, Window: time.Hour}
 	limEmailDayTo     = ratelimit.Rule{Bucket: "email_day_to", Limit: 10, Window: 24 * time.Hour}
 	// Wrong codes, per address, purpose and source: a stranger's guesses
@@ -122,20 +130,30 @@ func (s *Service) emailLimitKey(purpose, email string) []byte {
 	return s.emailKey(purpose + "\x00" + email)
 }
 
-// emailSendBudget is the whole service's daily send limit (M21).
-func (s *Service) emailSendBudget() ratelimit.Rule {
+// emailRecheckReserve is how many of the day's sends only re-checks may
+// use (review N18), at most half the budget.
+const emailRecheckReserve = 20
+
+// emailSendBudget is the whole service's daily send limit (M21). recheck
+// false is the part a new address may use: the budget less the re-check
+// reserve. Both are one counter.
+func (s *Service) emailSendBudget(recheck bool) ratelimit.Rule {
 	n := s.Cfg.MailDailyBudget
 	if n <= 0 {
 		n = 90
+	}
+	if !recheck {
+		n -= min(emailRecheckReserve, n/2)
 	}
 	return ratelimit.Rule{Bucket: "email_send_all", Limit: n, Window: 24 * time.Hour}
 }
 
 // EmailBudgetCheck reports "email_budget" once today's sign-in emails pass
-// 80 % of the daily budget, so the owner hears before email sign-in stops.
+// 80 % of the part new addresses may use, so the owner hears before email
+// sign-up stops (the re-check reserve still serves).
 func (s *Service) EmailBudgetCheck() func(ctx context.Context) []string {
 	return func(ctx context.Context) []string {
-		rule := s.emailSendBudget()
+		rule := s.emailSendBudget(false)
 		n, err := ratelimit.Current(ctx, s.Pool, s.now(), rule, serviceKey)
 		if err == nil && n*5 >= rule.Limit*4 {
 			return []string{"email_budget"}
@@ -242,16 +260,12 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	if !s.EmailEnabled() {
 		return errEmailUnavailable
 	}
-	// Every limit is looked at first and counted only once a code is
-	// sent (M21): taps inside the 30-second wait use nothing up.
 	addr := s.addrKey(r)
-	if err := s.check(ctx, limEmailStartAddr, addr); err != nil {
-		return err
-	}
 	now := s.now()
 	var email string
 	var session *ids.ID
 	var reauthKey []byte
+	recheck := false
 	purpose := req.Purpose
 	switch purpose {
 	case "", "sign_in":
@@ -260,15 +274,17 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 		if email, ok = NormalizeEmail(req.Email); !ok {
 			return errEmailInvalid
 		}
+		// A sign-in to an address with an account is a re-check: "Sign in
+		// again", or the account on a new phone.
+		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM email_identities WHERE email = $1)`, email).Scan(&recheck); err != nil {
+			return err
+		}
 	case "reauth":
 		sess, err := s.Authenticate(ctx, r, NeedBanOK)
 		if err != nil {
 			return err
 		}
 		reauthKey = accountKey(sess.Account)
-		if err := s.check(ctx, limReauth, reauthKey); err != nil {
-			return err
-		}
 		err = s.Pool.QueryRow(ctx, `SELECT email FROM email_identities WHERE account_id = $1`, sess.Account).Scan(&email)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errEmailNoMethod
@@ -276,21 +292,42 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 			return err
 		}
 		session = &sess.ID
+		recheck = true
 	default:
 		return errBadRequest
 	}
-	// The address's hour and day, and the service's day, are looked at
-	// first and counted only once a code is really sent.
-	toKey, budget := s.emailLimitKey(purpose, email), s.emailSendBudget()
-	if err := s.check(ctx, limEmailStartTo, toKey); err != nil {
-		return err
+	// Every allowance is reserved in one statement each, in order: the
+	// source's hour and day, the account's re-checks, the address's hour
+	// and day, then the service's day. A refusal gives back what was taken.
+	toKey := s.emailLimitKey(purpose, email)
+	type held struct {
+		rule ratelimit.Rule
+		key  []byte
 	}
-	if err := s.check(ctx, limEmailDayTo, toKey); err != nil {
-		return err
+	var taken []held
+	release := func() {
+		for _, h := range taken {
+			if err := ratelimit.Release(context.WithoutCancel(ctx), s.Pool, now, h.rule, h.key); err != nil {
+				s.Log.Error("rate limit write failed", "bucket", h.rule.Bucket)
+			}
+		}
+		taken = nil
 	}
-	if err := s.check(ctx, budget, serviceKey); err != nil {
-		s.Log.Error("email budget used", slog.String("kind", "email_budget"))
-		return errEmailUnavailable
+	steps := []held{{limEmailStartAddr, addr}, {limEmailDayAddr, addr}}
+	if reauthKey != nil {
+		steps = append(steps, held{limReauth, reauthKey})
+	}
+	steps = append(steps, held{limEmailStartTo, toKey}, held{limEmailDayTo, toKey}, held{s.emailSendBudget(recheck), serviceKey})
+	for i, h := range steps {
+		if err := ratelimit.Reserve(ctx, s.Pool, now, h.rule, h.key); err != nil {
+			release()
+			if i == len(steps)-1 && errors.As(err, new(*httpx.Error)) {
+				s.Log.Error("email budget used", slog.String("kind", "email_budget"), slog.Bool("recheck", recheck))
+				return errEmailUnavailable
+			}
+			return err
+		}
+		taken = append(taken, h)
 	}
 	// One code a resend interval, held in one statement: two starts at once cannot both
 	// replace the code. A used code's row keeps its send time until the sweep. Each
@@ -304,29 +341,16 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 		RETURNING true`,
 		email, s.emailCodeHash(email, code), purpose, session, now, now.Add(emailCodeLife), fmt.Sprintf("%d seconds", int(emailResendAfter.Seconds()))).Scan(&replaced)
 	if errors.Is(err, pgx.ErrNoRows) {
+		// Inside the 30-second wait: nothing is sent, nothing is used up.
+		release()
 		var last time.Time
 		if err := s.Pool.QueryRow(ctx, `SELECT created_at FROM email_purpose_codes WHERE email = $1 AND purpose = $2`, email, purpose).Scan(&last); err != nil {
 			return err
 		}
 		return httpx.RateLimited(max(1, int((emailResendAfter-now.Sub(last)).Seconds())+1))
 	} else if err != nil {
+		release()
 		return err
-	}
-	// Counted now. The service's budget is taken atomically: past it, the
-	// code goes again and nothing is sent.
-	if err := ratelimit.Hit(ctx, s.Pool, now, budget, serviceKey); err != nil {
-		_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `DELETE FROM email_purpose_codes WHERE email = $1 AND purpose = $2 AND created_at = $3`, email, purpose, now)
-		if errors.As(err, new(*httpx.Error)) {
-			s.Log.Error("email budget used", slog.String("kind", "email_budget"))
-			return errEmailUnavailable
-		}
-		return err
-	}
-	s.count(ctx, limEmailStartAddr, addr)
-	s.count(ctx, limEmailStartTo, toKey)
-	s.count(ctx, limEmailDayTo, toKey)
-	if reauthKey != nil {
-		s.count(ctx, limReauth, reauthKey)
 	}
 	if s.DevAuthEnabled() {
 		s.devCodes.put(email, code)
@@ -335,7 +359,9 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	defer cancel()
 	if err := s.mailer().Send(sendCtx, EmailCodeMessage(email, code, s.Cfg.MailDomain)); err != nil {
 		s.Log.Error("email code not sent", "err", err)
-		// The code cannot arrive: it goes, so a resend is not held back.
+		// The code cannot arrive: it goes, so a resend is not held back. Every
+		// allowance stays counted: the provider may have counted the send, and
+		// a source retrying through an outage must still stop at its limits.
 		_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `DELETE FROM email_purpose_codes WHERE email = $1 AND purpose = $2 AND created_at = $3`, email, purpose, now)
 		if errors.Is(err, mail.ErrUnavailable) {
 			return errEmailUnavailable

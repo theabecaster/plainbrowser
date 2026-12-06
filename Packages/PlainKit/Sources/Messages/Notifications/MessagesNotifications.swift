@@ -252,7 +252,6 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     }
 
     private func handle(action: String, text: String?, conversation direct: String?, thread: String) async {
-        guard let conversation = direct ?? conversationID(forThread: thread) else { return }
         switch action {
         case NotificationChoices.replyAction:
             let text = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -262,24 +261,45 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             // The same send as the composer's (the store and the outbox), and the outbox runs now,
             // under a background task: Plain may be in the background or not running at all,
             // where the loop that runs while Plain is active does not. A slow network leaves it
-            // in the outbox for the next run.
+            // in the outbox for the next run. A generic row's conversation is found once the
+            // engine is up (review N3).
             let end = keepAlive()
             defer { end() }
-            _ = await service.sendAndWait(OutgoingMessage(text: text), in: conversation, within: TimeInterval(NotificationChoices.replyWait))
+            let outcome = await service.replyFromNotification(
+                text, conversationID: direct, pushThread: thread, within: TimeInterval(NotificationChoices.replyWait)
+            )
+            await tellNotSent(outcome, text: text)
         case UNNotificationDefaultActionIdentifier:
             Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
-            open(conversation)
+            // A generic row carries no conversation id: its ref names it, found once the engine
+            // is up. None found: Plain opens where it was.
+            let found: String? = if let direct { direct } else { await service.conversationID(forPushThread: thread) }
+            if let found { open(found) }
         default:
             break
         }
     }
 
-    /// A row the extension could not open carries no conversation id: find it by its ref.
-    private func conversationID(forThread thread: String) -> String? {
-        guard let secrets, let secret = try? secrets.read(.pushSecret) else { return nil }
-        return service.conversations.first {
-            ID16(uuidString: $0.id).map { PushRef.ref(pushSecret: secret, conversation: $0) } == thread
-        }?.id
+    /// A reply that did not reach the outbox says so, in one row (never silent): kept as the
+    /// chat's draft (a tap opens the chat, when it is known), or, with nowhere to keep it, the
+    /// words themselves.
+    private func tellNotSent(_ outcome: MessagesService.NotificationReply, text: String) async {
+        let content = UNMutableNotificationContent()
+        content.title = NotificationChoices.replyNotSentTitle
+        switch outcome {
+        case .sent, .queued:
+            return
+        case .keptAsDraft(let conversation):
+            content.body = NotificationChoices.replyKeptAsDraft
+            if let conversation {
+                content.categoryIdentifier = NotificationChoices.category
+                content.userInfo = [NotificationChoices.conversationKey: conversation]
+            }
+        case .notKept:
+            content.body = text
+        }
+        content.interruptionLevel = .active
+        try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 }
 

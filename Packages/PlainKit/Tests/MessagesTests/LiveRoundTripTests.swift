@@ -194,8 +194,9 @@ struct LiveRoundTripTests {
         let run = String(UInt64(Date().timeIntervalSince1970 * 1000) % 100_000_000, radix: 36)
         let email = "mk\(run)@example.com"
         let first = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret, keyWait: 1)
-        try await first.engine.emailSignInStart(email: email)
-        try await first.engine.emailSignInFinish(email: email, code: try await first.engine.developmentEmailCode(email: email))
+        try await Self.pacing { try await first.engine.emailSignInStart(email: email) }
+        let firstCode = try await Self.pacing { try await first.engine.developmentEmailCode(email: email) }
+        try await Self.pacing { try await first.engine.emailSignInFinish(email: email, code: firstCode) }
         try await eventually("the handle step", seconds: 20) { if case .needsHandle = await first.probe.account { true } else { false } }
         try await first.engine.setHandle("mk\(run)")
         try await eventually("first ready", seconds: 20) { await first.probe.account.isReady }
@@ -204,12 +205,9 @@ struct LiveRoundTripTests {
         // One code per address every 30 seconds.
         try await Task.sleep(for: .seconds(31))
         let second = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret, keyWait: 1)
-        // The server says when the next code may go: waited out once.
-        do { try await second.engine.emailSignInStart(email: email) } catch MessagesError.rateLimited(let after) {
-            try await Task.sleep(for: .seconds(after + 1))
-            try await second.engine.emailSignInStart(email: email)
-        }
-        try await second.engine.emailSignInFinish(email: email, code: try await second.engine.developmentEmailCode(email: email))
+        try await Self.pacing { try await second.engine.emailSignInStart(email: email) }
+        let code = try await Self.pacing { try await second.engine.developmentEmailCode(email: email) }
+        try await Self.pacing { try await second.engine.emailSignInFinish(email: email, code: code) }
         try await eventually("asked", seconds: 20) { await second.probe.setupStep == .keyMissing }
         #expect(await second.accountID == (await first.accountID))
         try await second.engine.replaceAccountKey()
@@ -221,5 +219,16 @@ struct LiveRoundTripTests {
         #expect(await first.probe.account == .signInAgain)
         await first.engine.setActive(false)
         await second.engine.signOut()
+    }
+
+    /// The server's per-address limits (the whole suite signs in from one address): a refused
+    /// call is sent again after the time the server names, at most twice.
+    static func pacing<T>(_ call: () async throws -> T) async throws -> T {
+        for _ in 0..<2 {
+            do { return try await call() } catch MessagesError.rateLimited(let after) {
+                try await Task.sleep(for: .seconds(min(after, 65) + 1))
+            }
+        }
+        return try await call()
     }
 }

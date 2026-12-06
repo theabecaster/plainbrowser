@@ -303,6 +303,9 @@ final class ProfilesTests: XCTestCase {
         app.submit(server.address("/cookie?set"))
         app.waitForPage("Signed In", timeout: 25)
         XCUIApplication.leaveForAnotherApp()
+        app.waitForBackground()
+        // The app saves its tabs and the profile's cookie on leaving; nothing shows that from outside.
+        pause(1)
         app.terminate()
 
         app = try launch(["-PlainTestStore"])

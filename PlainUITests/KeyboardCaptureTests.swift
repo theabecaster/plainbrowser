@@ -253,14 +253,15 @@ final class KeyboardCaptureTests: XCTestCase {
         XCTAssertTrue(people.firstMatch.waitForExistence(timeout: 8))
         pause(1)
         if wanted("kb-new-message") {
-            let search = app.textFields["messages.people.search"].firstMatch
+            // A search field (its trait), not a text field.
+            let search = app.descendants(matching: .any)["messages.people.search"].firstMatch
             if search.waitForExistence(timeout: 5) {
                 search.tap()
                 search.typeText("a")
                 pause(1.5)
             }
             shot("kb-new-message", app)
-            let clear = app.buttons["Clear text"].firstMatch
+            let clear = app.buttons["Clear"].firstMatch
             if clear.exists, clear.isHittable { clear.tap() } else if search.exists { search.typeText(XCUIKeyboardKey.delete.rawValue) }
             pause(0.6)
         }

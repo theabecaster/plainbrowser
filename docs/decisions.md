@@ -10144,14 +10144,20 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
   sits at the list's middle on the Duo's inner screen), so the row stayed swiped, its frame read
   150 pt to the leading side, and XCUITest's `swipeRight` from that frame began 5 pt inside the
   pane: on the divider's 44 pt strip, whose drag toward the edge closes the pane. The tests now
-  put actions away with a tap on the row's own content and place a row's swipe from the list
-  (`putRowActionsAway`, `swipeRow`). Decision on the Codex minor (the pane's own swipe does
+  put actions away with a tap on the row's own content and wait for the row to be back in place
+  before the next swipe (`putRowActionsAway`; capture 1 asserts it). Decision on the Codex minor (the pane's own swipe does
   nothing on a row): kept. On iPadOS a list row's sideways swipe is the row's (Mail, Messages),
   and a column closes from its divider, grabbed anywhere along it. Plain's seam strip runs the
   pane's whole height, rows included, so a drag from the row's leading edge toward the edge still
   closes the pane, as in Mail; the close button and More's Hide Side Pane remain. Tests:
-  `SidePaneTests.testARowsSwipeTowardTheEdgeKeepsThePane` (the capture's order restored),
-  `testADragFromTheSeamOverARowClosesThePane`.
+  `SidePaneTests.testARowsSwipeTowardTheEdgeKeepsThePane` (the capture's order restored); the
+  divider's drag to close is `SidePaneDividerTests`', and the diagnostic run showed the strip
+  taking a drag over a row.
+- **The composer is never wider than the conversation.** Past the menu in capture 1, Send sat at
+  x 979 on the 950 pt inner screen: the composer's width matched the conversation only at
+  priority 750, which a reply's quote or a card's caption on one long line (compression
+  resistance 750) could beat, so the whole composer grew past the side pane's edge. A required
+  cap at the conversation's width keeps it inside; the long line truncates.
 - **Continue with Apple is never half under the header.** A scroll trace (Duo inner, SE at AX3)
   showed two causes: the room made under the form for the field-at-top scroll came from the
   field's measured top, which lags a part still arriving (the code), so the scroll stopped short

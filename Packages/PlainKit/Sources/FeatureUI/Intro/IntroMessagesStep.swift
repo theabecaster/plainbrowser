@@ -85,8 +85,18 @@ struct MessagesPage: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
                 .visibleRoom($room)
+                #if DEBUG
+                .onScrollGeometryChange(for: [CGFloat].self) { g in
+                    [g.contentOffset.y, g.contentSize.height, g.containerSize.height, g.contentInsets.top, g.contentInsets.bottom].map { $0.rounded() }
+                } action: { _, v in
+                    PassportScrollTrace.shared.log("igeo off=\(v[0]) content=\(v[1]) box=\(v[2]) inT=\(v[3]) inB=\(v[4]) head=\(showsHeading) form=\(formHeight.rounded())")
+                }
+                #endif
             }
         }
+        #if DEBUG
+        .overlay(alignment: .topLeading) { PassportScrollTraceView() }
+        #endif
     }
 
     /// The headline steps aside while a field is open and it would not fit over the keyboard with

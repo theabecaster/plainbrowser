@@ -218,11 +218,15 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
             },
             moreActions: { [weak self] in self?.conversationMenuItems?(id) ?? [] }
         )
-        presentSheet(info, detents: [.medium(), .large()])
+        // A short window opens it tall: its half held only the avatar (the Duo's inner screen).
+        let height = view.window?.bounds.height ?? view.bounds.height
+        presentSheet(info, detents: [.medium(), .large()], opensTall: InfoSheetHeight.opensTall(inWindowOfHeight: height))
     }
 
     @discardableResult
-    private func presentSheet(_ content: some View, detents: [UISheetPresentationController.Detent]) -> UIViewController {
+    private func presentSheet(
+        _ content: some View, detents: [UISheetPresentationController.Detent], opensTall: Bool = false
+    ) -> UIViewController {
         let host = KeyboardExpandingSheet(rootView: NavigationStack { content })
         host.view.backgroundColor = .clear
         host.modalPresentationStyle = .pageSheet
@@ -230,6 +234,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
             sheet.detents = detents
             sheet.prefersGrabberVisible = detents.count > 1
             sheet.prefersScrollingExpandsWhenScrolledToEdge = true
+            if opensTall { sheet.selectedDetentIdentifier = .large }
         }
         (presentedViewController ?? self).present(host, animated: true)
         return host
@@ -361,6 +366,12 @@ private final class NoticeLabel: UILabel {
     override var intrinsicContentSize: CGSize {
         let size = super.intrinsicContentSize
         return CGSize(width: size.width + 28, height: size.height + 14)
+    }
+}
+/// How tall Info opens: at full height in a short window, where its half held only the avatar.
+nonisolated enum InfoSheetHeight {
+    static func opensTall(inWindowOfHeight height: CGFloat) -> Bool {
+        height < FixedChoices.messagesInfoTallBelowHeight
     }
 }
 #endif

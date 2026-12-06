@@ -25,6 +25,31 @@ import UIKit
         #expect(!picking.canConfirm, "no confirm button stands between the tap and the conversation")
     }
 
+    /// Return on the group's name creates the group once two people are picked; before that, and
+    /// in Add People, it only closes the keyboard (owner: Return performs the form's action).
+    @Test func returnOnTheGroupNameCreatesWithTwoPeople() {
+        var picking = PeoplePicking(mode: .new, allowsGroups: true)
+        picking.startGroup()
+        #expect(!picking.returnCreates, "nobody picked: Return closes the keyboard")
+        _ = picking.tap(ana)
+        #expect(!picking.returnCreates, "one person: Return closes the keyboard")
+        _ = picking.tap(leo)
+        #expect(picking.returnCreates, "two people: Return is Create")
+        var adding = PeoplePicking(mode: .add(excluding: [], room: 5), allowsGroups: true)
+        _ = adding.tap(mia)
+        #expect(!adding.returnCreates, "Add People has no name field")
+    }
+
+    /// Info opens tall in a short window (the iPhone SE, the Duo's screens) and at half height in
+    /// a tall one (final batch, 2026-12-06: the Duo's inner screen showed only the avatar).
+    @Test func infoOpensTallInAShortWindow() {
+        #expect(InfoSheetHeight.opensTall(inWindowOfHeight: 667), "iPhone SE")
+        #expect(InfoSheetHeight.opensTall(inWindowOfHeight: 668), "the Duo's inner screen")
+        #expect(InfoSheetHeight.opensTall(inWindowOfHeight: 678), "the Duo's outer screen")
+        #expect(!InfoSheetHeight.opensTall(inWindowOfHeight: 874), "iPhone 17")
+        #expect(!InfoSheetHeight.opensTall(inWindowOfHeight: 956), "the largest iPhone")
+    }
+
     /// A group is its own step: New Group, then two or more people, then Create.
     @Test func aGroupStartsWithNewGroupAndTwoPeople() {
         var picking = PeoplePicking(mode: .new, allowsGroups: true)

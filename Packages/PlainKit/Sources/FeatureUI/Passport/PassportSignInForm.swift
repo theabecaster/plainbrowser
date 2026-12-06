@@ -304,13 +304,14 @@ struct PassportSignInForm: View {
             Style.hairline
         }
         return ZStack {
-            if open {
+            if phase == .code {
+                sentTo
+                    .padding(.leading, Spacing.l)
+                    .padding(.trailing, Spacing.s)
+                    .transition(.opacity)
+            } else if open {
                 HStack(spacing: Spacing.s) {
-                    // With the code out, the address it went to.
-                    TextField("Email", text: Binding(
-                        get: { phase == .code ? flow.sentTo ?? flow.emailText : flow.emailText },
-                        set: { flow.setEmailText($0) }
-                    ))
+                    TextField("Email", text: Binding(get: { flow.emailText }, set: { flow.setEmailText($0) }))
                         .textContentType(.emailAddress)
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
@@ -318,7 +319,7 @@ struct PassportSignInForm: View {
                         // Return sends the code; an address that can't be one says so in the line.
                         .submitLabel(.continue)
                         .font(.body)
-                        .foregroundStyle(phase == .code ? Style.inkSecondary : Style.ink)
+                        .foregroundStyle(Style.ink)
                         .focused($focus, equals: .email)
                         .onSubmit {
                             // The keyboard stays: the code takes it next, or the address is fixed here.
@@ -356,17 +357,46 @@ struct PassportSignInForm: View {
         .disabled(flow.busy != nil && flow.busy != .email)
     }
 
-    /// At the field's end: the arrow that sends the code (a spinner while it goes), or with the
-    /// code out, Change.
+    /// With the code out, the address it went to, whole: it wraps rather than cut off (it read
+    /// "ana@exa…" at the accessibility sizes, final batch 2026-12-06), with Change beside it, or
+    /// under it where the two don't fit on one line. A tap on the address changes it too.
+    private var sentTo: some View {
+        let address = Button { changeEmail() } label: {
+            Text(flow.sentTo ?? flow.emailText)
+                .font(.body)
+                .foregroundStyle(Style.inkSecondary)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: Metrics.tapTarget, alignment: .leading)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Email")
+        .accessibilityValue(flow.sentTo ?? flow.emailText)
+        .accessibilityHint("Changes the address")
+        .accessibilityIdentifier("passportSentTo")
+        let change = Button("Change") { changeEmail() }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Style.accent)
+            .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+            .accessibilityIdentifier("passportChangeEmail")
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.s) {
+                address.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                change
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                address
+                change
+            }
+            .padding(.vertical, Spacing.xs)
+        }
+    }
+
+    /// At the field's end: the arrow that sends the code, or a spinner while it goes.
     @ViewBuilder private var emailTrailing: some View {
-        if phase == .code {
-            Button("Change") { changeEmail() }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Style.accent)
-                .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
-                .accessibilityIdentifier("passportChangeEmail")
-                .transition(.opacity)
-        } else if flow.busy == .email {
+        if flow.busy == .email {
             ProgressView()
                 .controlSize(.regular)
                 .frame(width: Metrics.tapTarget, height: Metrics.tapTarget)
@@ -554,13 +584,11 @@ struct PassportSignInForm: View {
         }
     }
 
-    /// A tap on the address while the code is out changes it; any field that takes the keyboard
-    /// is scrolled clear of it, with what follows it.
+    /// Any field that takes the keyboard is scrolled clear of it, with what follows it.
     private func fieldFocused(_ field: PassportFormField?) {
         #if DEBUG
         PassportScrollTrace.shared.log("focus \(String(describing: field))")
         #endif
-        if field == .email, flow.emailStep == .code, flow.stage == .email { changeEmail() }
         // After the keyboard's own rise, so the room it leaves is known.
         keepInView(field, after: FixedChoices.passportKeyboardSettle)
     }

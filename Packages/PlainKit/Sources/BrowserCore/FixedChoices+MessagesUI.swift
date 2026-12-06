@@ -71,4 +71,9 @@ extension FixedChoices {
     /// A key change row's card ("Ana's identity changed." with Accept) on a wide screen: about a
     /// phone's width, so its two lines and buttons stay together in the middle of the column.
     public static let messagesKeyChangeMaxWidth = 360.0
+    /// Info opens at full height in a window shorter than this, in points: half of a short window
+    /// (the iPhone SE, the Duo's two screens) held only the avatar, with the group's name and its
+    /// members under the fold (final batch, 2026-12-06). Taller windows open it at half height,
+    /// where the name and the first rows show, and it can be pulled up.
+    public static let messagesInfoTallBelowHeight = 800.0
 }

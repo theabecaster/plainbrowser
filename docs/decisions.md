@@ -9309,6 +9309,13 @@ it doesn't break apart and make conversations incoherent."
   hands a typed hardware key to the window and to no text view while the on-screen keyboard is up,
   so `KeyboardReturnTests` skips its hardware half there; the device pass checks it on the Duo or
   an iPad with a keyboard.
+- **The report sheet ends at the keyboard** (`KeyboardFittingSheet`: the hosting view's bottom on
+  `keyboardLayoutGuide`): presented as a plain `UIHostingController` form sheet, its list kept no
+  room for the keyboard and the note stayed under it on every phone.
+- **Codex rounds:** code (four findings, all fixed: composed text and a hardware Return in Site
+  Comments, stale delayed scrolls, the spam line's growth, the heading check's padding); design on
+  the contact sheets (no blocking issues; Not Now is a scroll away, peeking over the keyboard, where
+  the form doesn't fit; Site Comments' "−12" over-limit count is left to that screen's lane).
 ## Messages: the Accept row (2026-12-06, fix-accept-row lane)
 
 A friend's key change (a new phone without the account key, a reset, a reinstall) held their

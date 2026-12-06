@@ -607,6 +607,16 @@ import Testing
         try await eventually("ana2 settled before going") {
             await ana2.texts(in: chat).contains("a2: edited on the first")
         }
+        // Ana has checked Ben's code, so his key change holds for her Accept on every phone (the
+        // owner's policy, 2026-12-06: only verified friends hold); the hold is what parks records.
+        let benAccount0 = try #require(ID16(uuidString: await ben.accountID))
+        let benKey = try #require(try ben.secrets.accountKey(benAccount0)).publicKey
+        let scan = try await ana1.engine.check(handle: "ben", k: SafetyNumber.codeFingerprint(accountKey: benKey), scanned: true)
+        #expect(scan.verified)
+        _ = try await ana1.engine.add(scan, n: nil)
+        for d in [ana1, ana2] {
+            try await eventually("Ben verified on every phone") { await d.engine.accountTrust(benAccount0)?.verified == true }
+        }
 
         // ana2 goes away for longer than the queue keeps rows. Meanwhile Ben writes, then moves
         // to a new phone with a new key; Ana adds a third phone; everyone keeps writing.
@@ -650,12 +660,20 @@ import Testing
         // waits for Ana's Accept on this phone too.
         await server.expireQueue(of: ana2Device)
         try await online(ana2)
-        try await eventually("ana2 parked Ben's new phone's records", seconds: 20) { await parked(ana2) > 0 }
-        #expect(await ana2.texts(in: chat).contains("a3: the third phone"))
-        #expect(await ana2.texts(in: chat).contains("b2: before my new phone"))
-        #expect(!(await ana2.texts(in: chat).contains("b3: from my new phone")))
-        await ana2.engine.acceptKeyChange(accountID: benID, devicesOnly: false)
-        try await eventually("ana2 caught up after Accept", seconds: 20) { await ana2.texts(in: chat).contains("b4: unread after your read") }
+        // Ana accepted Ben's new key on her other phones, and that choice is the account's
+        // (settings `trust`): ana2 follows it once it reads the settings. If it meets Ben's new
+        // phone's records before that, it parks them (review N7) and its own Accept releases them.
+        // Either way it ends with everything.
+        try await eventually("ana2 has the old and third phones' records", seconds: 20) {
+            let t = await ana2.texts(in: chat)
+            return t.contains("a3: the third phone") && t.contains("b2: before my new phone")
+        }
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !(await ana2.texts(in: chat).contains("b4: unread after your read")), ContinuousClock.now < deadline {
+            if await parked(ana2) > 0 { await ana2.engine.acceptKeyChange(accountID: benID, devicesOnly: false) }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        #expect(await ana2.texts(in: chat).contains("b4: unread after your read"), "ana2 caught up")
 
         let phones = [("ana1", ana1), ("ana2", ana2), ("ana3", ana3)]
         try await agree(phones, chat, count: 9, "before the restore")

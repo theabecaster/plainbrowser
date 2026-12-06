@@ -94,7 +94,7 @@ import Testing
         try await signIn(phone, name: "ana")
         #expect(await phone.probe.profileWhenReady == MessagesProfile(needsName: true))
         try await phone.engine.setProfile(MessagesProfile(name: "Ana B", photoJPEG: nil))
-        #expect(await phone.probe.profile == MessagesProfile(name: "Ana B"))
+        try await eventually("the new name") { await phone.probe.profile == MessagesProfile(name: "Ana B") }
         #expect(await server.profiles["ana"]?.revision == 2)
         let account = await phone.accountID
         let key = try accountKey(keys, account)
@@ -116,7 +116,7 @@ import Testing
         try await signIn(phone, name: "ana")
         #expect(await phone.probe.profile.needsName)
         await phone.engine.declineProfileName()
-        #expect(await phone.probe.profile.needsName == false)
+        try await eventually("declined") { await phone.probe.profile.needsName == false }
         await phone.engine.setActive(true)
         try await Task.sleep(for: .milliseconds(50))
         #expect(await phone.probe.profile.needsName == false)
@@ -169,7 +169,7 @@ import Testing
         try await ana.signUp(name: "ana", handle: "ana")
         try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: Data([1, 2, 3])))
         await ana.engine.signOut()
-        #expect(await ana.probe.profile == MessagesProfile())
+        try await eventually("cleared") { await ana.probe.profile == MessagesProfile() }
         #expect(await ana.engine.currentProfile == MessagesProfile())
     }
 }

@@ -112,20 +112,15 @@ final class KeyboardFittingSheet<Content: View>: UIViewController {
 /// keyboard: at an accessibility text size the group's name sat under the keyboard in the half
 /// sheet (Info, the Duo's outer screen, 2026-12-05).
 final class KeyboardExpandingSheet<Content: View>: UIHostingController<Content> {
-    private var observer: NSObjectProtocol?
-
     override func viewDidLoad() {
         super.viewDidLoad()
-        observer = NotificationCenter.default.addObserver(
-            forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.expand() }
-        }
+        // A selector observer: the center drops it with the sheet, nothing to remove by hand.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(keyboardWillShow), name: UIResponder.keyboardWillShowNotification, object: nil
+        )
     }
 
-    deinit {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-    }
+    @objc private func keyboardWillShow() { expand() }
 
     private func expand() {
         // Only for this sheet's own field, and only while it is the top sheet.

@@ -62,12 +62,12 @@ struct SiteCommentsComposer: View {
                 // Return on a hardware keyboard posts, and Shift-Return makes the new line. Key
                 // presses reach here from hardware keyboards only; composed text keeps its Return.
                 .onKeyPress(.return, phases: .down) { press in
-                    guard !KeyboardComposition.isComposing else { return .ignored }
+                    // Command and Control belong to the system and the app's shortcuts.
+                    guard !KeyboardComposition.isComposing, press.modifiers.isDisjoint(with: [.command, .control]) else { return .ignored }
                     if !press.modifiers.isDisjoint(with: [.shift, .option]) {
                         KeyboardComposition.insertNewLine()
                         return .handled
                     }
-                    guard press.modifiers.isDisjoint(with: [.command, .control]) else { return .ignored }
                     if model.canPost { model.post() }
                     return .handled
                 }

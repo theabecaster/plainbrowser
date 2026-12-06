@@ -72,6 +72,42 @@ private struct KeyboardReveal<ID: Hashable, Growth: Equatable>: ViewModifier {
     }
 }
 
+/// A SwiftUI sheet presented from UIKit whose content ends at the keyboard's top
+/// (`keyboardLayoutGuide`), so a list in it scrolls its focused field clear of the keyboard. A
+/// plain `UIHostingController` sheet gave the report's list no room for the keyboard.
+final class KeyboardFittingSheet<Content: View>: UIViewController {
+    private let hosting: UIHostingController<Content>
+
+    init(rootView: Content) {
+        hosting = UIHostingController(rootView: rootView)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        // The sheet's paper behind the keyboard while it moves.
+        Paper.apply(to: view)
+        addChild(hosting)
+        hosting.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(hosting.view)
+        // With no keyboard the content runs to the sheet's foot (SwiftUI keeps the home
+        // indicator's room); with one, to the keyboard's top.
+        view.keyboardLayoutGuide.usesBottomSafeArea = false
+        NSLayoutConstraint.activate([
+            hosting.view.topAnchor.constraint(equalTo: view.topAnchor),
+            hosting.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            hosting.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            hosting.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+        ])
+        hosting.didMove(toParent: self)
+        // The view already ends at the keyboard: SwiftUI makes no second room for it.
+        hosting.safeAreaRegions = .container
+    }
+}
+
 /// Whether the field with the keyboard holds text still being composed (marked text, as in
 /// Japanese or Chinese input): its Return confirms the text, so a hardware Return that would
 /// post or send leaves it to the text system. SwiftUI's fields don't say; the first responder does.

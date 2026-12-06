@@ -10154,14 +10154,18 @@ replaces "The word filter ships empty." above.
 - **Whole words, not substrings.** The old matcher looked for an entry anywhere in the body with
   spaces and punctuation removed, so a seeded list would have refused "Scunthorpe", "classic",
   "assistant" and the Spanish "computadora". Now body and entries are folded the same way
-  (NFKD, lowercase, accents dropped; marks and invisible format characters such as a zero-width
-  space removed without splitting a word) and split at every other non-letter, non-digit. A
+  (NFKD, lowercase, accents dropped; marks, invisible format characters such as a zero-width
+  space, and the other default-ignorable characters such as the Hangul fillers, which count as
+  letters, removed without splitting a word) and split at every other non-letter, non-digit. A
   one-word entry matches an equal word or its plural (+s; +es only after n, r, l, d, z, s, x, ch,
   sh, so "spices" passes); a phrase matches its words in a row or run together as one word. A run
   of 2 or more one-character words is joined, so dotted or spaced letters read as the word they
-  spell. A refusal is still `422 blocked_text` ("This comment can't be posted.").
+  spell, and any stretch inside such a run counts too, so a stray "a" before them cannot hide them
+  (stretches capped at the longest entry, so the work stays linear). A refusal is still `422 blocked_text` ("This comment can't be posted.").
 - **Not matched, on purpose:** digits or symbols for letters ("sh1t") and repeated letters
   ("fuuuck"). Both refuse ordinary text when folded (numbers, "book", "llama"); reports, holds and
   bans cover them. The filter is a floor, not a judge.
+- **Review:** one Codex round on the matcher found two evasions, both fixed with tests: a
+  one-letter word next to dotted letters, and a Hangul filler appended to a word.
 - **Changing the list:** edit `blocked-words.txt` and deploy; `TestBlockedWordsFileLoads` pins
   the count, so update it with the list.

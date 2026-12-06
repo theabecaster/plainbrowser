@@ -91,8 +91,13 @@ func TestWordFilterRules(t *testing.T) {
 		{"badwords", true},            // plural +s
 		{"b.a.d.w.o.r.d", true},       // dotted letters
 		{"b a d w o r d", true},       // spaced letters
-		{"bad​word", true},            // zero-width space dropped
-		{"bad­word", true},            // soft hyphen dropped
+		{"bad\u200bword", true},       // zero-width space dropped
+		{"bad\u00adword", true},       // soft hyphen dropped
+		{"badword\u3164", true},       // Hangul filler (a letter) dropped
+		{"bad\u3164word\ufe0f", true}, // filler inside, variation selector
+		{"a b.a.d.w.o.r.d", true},     // a one-letter word before dotted letters
+		{"b.a.d.w.o.r.d s", true},     // and after them
+		{"a b.a.d.w.o.r.d.s z", true}, // plural inside a longer run
 		{"ｂａｄｗｏｒｄ", true},             // full-width
 		{"badwordy", false},           // longer word
 		{"notbadword", false},         // shorter word inside a longer one

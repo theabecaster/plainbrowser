@@ -16,10 +16,13 @@ import (
 // one-word entry matches a body word equal to it or to its plural; a phrase
 // matches the same words in a row, the last one maybe plural. A phrase also
 // matches its words run together as one body word ("hand job" refuses
-// "handjob").
+// "handjob"). Inside a run of one-character words, any stretch of them
+// also counts as a word, so a stray "a" before dotted letters cannot hide
+// them.
 type wordFilter struct {
 	single  map[string]struct{}   // one-word forms, plurals included
 	phrases map[string][][]string // phrases of 2+ words, by first word
+	longest int                   // runes in the longest one-word form
 }
 
 func newWordFilter(entries []string) *wordFilter {
@@ -32,6 +35,7 @@ func newWordFilter(entries []string) *wordFilter {
 		last := len(words) - 1
 		for _, form := range pluralForms(strings.Join(words, "")) {
 			f.single[form] = struct{}{}
+			f.longest = max(f.longest, utf8.RuneCountInString(form))
 		}
 		if len(words) == 1 {
 			continue
@@ -52,7 +56,11 @@ func (f *wordFilter) match(text string) bool {
 	if f.empty() {
 		return false
 	}
-	words := filterWords(text)
+	tokens := splitWords(text)
+	if f.matchLetterRuns(tokens) {
+		return true
+	}
+	words := joinLetterRuns(tokens)
 	for i, w := range words {
 		if _, hit := f.single[w]; hit {
 			return true
@@ -60,6 +68,25 @@ func (f *wordFilter) match(text string) bool {
 		for _, p := range f.phrases[w] {
 			if i+len(p) <= len(words) && equalWords(words[i:i+len(p)], p) {
 				return true
+			}
+		}
+	}
+	return false
+}
+
+// matchLetterRuns reports whether any stretch of 2 or more one-character
+// words in a row, run together, is a one-word form. Stretches are capped at
+// the longest form, so the work stays linear in the text.
+func (f *wordFilter) matchLetterRuns(tokens []string) bool {
+	var b strings.Builder
+	for i := range tokens {
+		b.Reset()
+		for j := i; j < len(tokens) && j-i < f.longest && utf8.RuneCountInString(tokens[j]) == 1; j++ {
+			b.WriteString(tokens[j])
+			if j > i {
+				if _, hit := f.single[b.String()]; hit {
+					return true
+				}
 			}
 		}
 	}
@@ -88,15 +115,18 @@ func equalWords(a, b []string) bool {
 	return true
 }
 
-// filterWords splits text into the filter's words: compatibility
+// filterWords splits text into the filter's words (splitWords), then joins
+// each run of one-character words.
+func filterWords(text string) []string { return joinLetterRuns(splitWords(text)) }
+
+// splitWords splits text into words: compatibility
 // decomposition (NFKD: full-width and styled letters become plain ones),
 // lowercase, and accents dropped (é is e, ñ is n). A word is a run of
-// letters and digits; every other character ends it, except marks and
-// invisible format characters (a zero-width space, a soft hyphen), which
-// are dropped so they cannot split a word. A run of 2 or more one-character
-// words is joined into one word, so spaced or dotted letters ("f u c k",
-// "f.u.c.k") read as the word they spell.
-func filterWords(text string) []string {
+// letters and digits; every other character ends it, except marks,
+// invisible format characters (a zero-width space, a soft hyphen) and the
+// other default-ignorable characters (the Hangul fillers, which count as
+// letters), which are dropped so they cannot split or pad a word.
+func splitWords(text string) []string {
 	var words []string
 	var cur strings.Builder
 	flush := func() {
@@ -107,7 +137,9 @@ func filterWords(text string) []string {
 	}
 	for _, r := range norm.NFKD.String(text) {
 		switch {
-		case unicode.Is(unicode.M, r), unicode.Is(unicode.Cf, r):
+		case unicode.Is(unicode.M, r), unicode.Is(unicode.Cf, r),
+			unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r),
+			unicode.Is(unicode.Variation_Selector, r):
 		case unicode.IsLetter(r), unicode.IsDigit(r):
 			cur.WriteRune(unicode.ToLower(r))
 		default:
@@ -115,10 +147,11 @@ func filterWords(text string) []string {
 		}
 	}
 	flush()
-	return joinLetterRuns(words)
+	return words
 }
 
-// joinLetterRuns joins each run of 2 or more one-character words.
+// joinLetterRuns joins each run of 2 or more one-character words, so spaced
+// or dotted letters ("f u c k", "f.u.c.k") read as the word they spell.
 func joinLetterRuns(words []string) []string {
 	out := make([]string, 0, len(words))
 	for i := 0; i < len(words); {

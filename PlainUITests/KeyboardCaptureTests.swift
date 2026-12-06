@@ -100,7 +100,9 @@ final class KeyboardCaptureTests: XCTestCase {
                     pause(1)
                 }
                 let button = app.descendants(matching: .any)[action].firstMatch
-                if app.openOwnMessageMenu(showing: action) {
+                // Edit is only on a recent message, which the keyboard can keep off screen: its
+                // shot is taken when the menu offers it.
+                if app.openOwnMessageMenu(showing: action, required: action == "chat.menu.reply") {
                     button.tap()
                     pause(1.5)
                     if !app.keyboards.firstMatch.exists { field.tap(); pause(1) }

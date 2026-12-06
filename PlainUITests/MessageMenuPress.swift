@@ -7,7 +7,8 @@ extension XCUIApplication {
     /// row's trailing end landed on it on the iPhone SE (final batch, 2026-12-06). The press lands
     /// on the message's text near the bubble's trailing end: its first line, or on a reply, under
     /// the quote, which is a target of its own. A press that brings no menu tries the next one up.
-    func openOwnMessageMenu(showing item: String, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+    /// `required`: false where the item may rightly be missing (Edit, on recent messages only).
+    func openOwnMessageMenu(showing item: String, required: Bool = true, file: StaticString = #filePath, line: UInt = #line) -> Bool {
         let history = descendants(matching: .any).matching(identifier: "chat.messages").allElementsBoundByIndex
             .first { $0.isHittable } ?? descendants(matching: .any)["chat.messages"].firstMatch
         var tried: [CGRect] = []
@@ -51,7 +52,7 @@ extension XCUIApplication {
                 RunLoop.current.run(until: Date().addingTimeInterval(1))
             }
         }
-        XCTFail("no own message's menu showed \(item)", file: file, line: line)
+        if required { XCTFail("no own message's menu showed \(item)", file: file, line: line) }
         return false
     }
 }

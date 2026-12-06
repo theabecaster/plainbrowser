@@ -11,7 +11,7 @@ final class KeyboardLayoutTests: XCTestCase {
         continueAfterFailure = true
     }
 
-    /// The sheet counted the keyboard twice and scrolled Continue with Apple under its header
+    /// The sheet counted the keyboard twice and scrolled Continue with Apple half under its header
     /// (final batch, 2026-12-06, the iPhone 17).
     func testSignInSheetKeepsItsTopAndTheFieldInView() throws {
         for scene in ["email", "email-typo", "email-code", "email-wrong"] {
@@ -25,7 +25,11 @@ final class KeyboardLayoutTests: XCTestCase {
             let apple = app.descendants(matching: .any)["passportContinueWithApple"].firstMatch
             let done = app.buttons["Done"].firstMatch
             XCTAssertTrue(keyboard.exists, "\(scene): the keyboard is up")
-            XCTAssertGreaterThanOrEqual(apple.frame.minY, done.frame.maxY, "\(scene): Continue with Apple under the header: \(apple.frame), Done \(done.frame)")
+            // Whole under the header, or (where the form scrolls the open field to the top) wholly
+            // behind it: never cut by its edge.
+            let whole = apple.frame.minY >= done.frame.maxY
+            let behind = apple.frame.maxY <= done.frame.maxY
+            XCTAssertTrue(whole || behind, "\(scene): Continue with Apple cut by the header: \(apple.frame), Done \(done.frame)")
             XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1, "\(scene): the field over the keys: \(field.frame), keys \(keyboard.frame)")
             app.terminate()
         }

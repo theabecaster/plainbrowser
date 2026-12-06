@@ -9492,7 +9492,8 @@ user." Research: `docs/research/messages-key-change.md`.
 - **N13 (new phone, reinstall):** a first contact compares the key with the record. A verified
   earlier key: the pin goes back to that key's last list and the new one waits (`changed`); an
   unverified one: it goes on with the quiet notice (once a shared conversation is on the phone).
-  The server's chain from version 1 decides which key is earlier (`GET .../devices/history`).
+  The server's chain from version 1 decides which key is earlier (`GET .../devices/history`),
+  only when it verifies link by link; without it, a verified friend's pin waits for the person.
 - **N14 (hostile server, 409 and gap):** commits fetched outside the queue that move a chain this
   device holds are checked against the actor's current list only, never while the actor is
   `changed`. Historic keys stay for bootstrap. A 409 whose commits fail that waits for the queue,
@@ -9502,6 +9503,18 @@ user." Research: `docs/research/messages-key-change.md`.
   since shows "Can't verify this group.".
 - **N12:** a held group change never ages out while any held change of its conversation waits on
   a `changed` actor; the Accept restarts its 30 days.
+- **Codex code round (hostile server), taken:** a first contact whose account verified another
+  key is decided before the pin is saved (the new key is never usable, not even while the chain
+  is fetched); the server's chain is read only when it verifies link by link from version 1, and
+  a verified friend's pin is held for review when there is none (refused, broken, reordered);
+  each comparison is cached with its verified mark; a held change remembers the friend was
+  verified (`Candidate.wasVerified`, in the stored pin), so a relaunch without the record keeps it
+  held; a pin held for review signs nothing for a conversation's bootstrap; N12 keeps every held
+  change of a conversation whose current member waits on an Accept, and the Accept restarts the
+  clock of all of them. **Refuted:** findings 7 to 13 (unsend after no answer, notification
+  replies, Read for live messages, the stream handle, the last ack, the visible signal, muted
+  mentions) were package 2's code, read as reverted because `origin/messages` moved during the
+  review; r2-not-lost owns and landed them.
 - **Security minors:** the notification extension removes rows by the unsend's signed
   `target_seq`, not the push's plain `s`. A card picture is read no further than the sealed size
   its card states (`MessagesTransport.data(for:limit:)`: the length header, then the byte past it).

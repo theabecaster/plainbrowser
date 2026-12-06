@@ -165,7 +165,9 @@ device id ever removed from that contact's lists its `removed_at_q` (below).
   mark is applied). Another key that the contact's chain (fetched from version 1) shows **before**
   the pinned one: when someone on the account verified it, the pin goes back to the last list that
   key signed and the rest waits as the candidate, `changed`, exactly as if it had just arrived
-  (§6); when nobody verified it, the new key goes on, the conversations get the quiet notice, and
+  (§6), decided before the pin is first saved; a chain that does not verify link by link from
+  version 1, or none, holds the pin itself for review (`changed`, its own key the question; it
+  signs nothing for a bootstrap); when nobody verified it, the new key goes on, the conversations get the quiet notice, and
   the record takes the new key (`auto`). A key **after** the pinned one: the list is fetched and
   §6's record rule takes it. A verified key no list holds: the whole pin waits as `changed`. The
   same comparison runs whenever the record is applied, so a device that took a key before the

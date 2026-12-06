@@ -20,7 +20,8 @@ final class MessagesUXCaptureTests: XCTestCase {
             let app = XCUIApplication.introSeen()
             app.launchArguments += ["-PlainDesign", "safety:\(screen)", "-PlainDesignDelay", "1.5"]
             app.launch()
-            XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 20))
+            // The screen's sheet can cover the address bar (a phone): wait for the store instead.
+            XCTAssertTrue(app.waitForStoreReady(timeout: 20))
             pause(5)
             shot("safety-\(screen)")
             app.terminate()

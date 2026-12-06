@@ -131,10 +131,11 @@ final class KeyboardFittingSheet<Content: View>: UIViewController {
         var ancestor = field.superview
         while let view = ancestor, !(view is UIScrollView) || view === field { ancestor = view.superview }
         guard let scroll = ancestor as? UIScrollView else { return }
-        let rect = field.convert(field.bounds, to: scroll).insetBy(dx: 0, dy: -Spacing.m)
+        let rect = field.convert(field.bounds, to: scroll)
         let visible = scroll.bounds.inset(by: scroll.adjustedContentInset)
         guard !visible.contains(rect) else { return }
-        scroll.scrollRectToVisible(rect, animated: !UIAccessibility.isReduceMotionEnabled)
+        // Hidden: it comes up with a little room around it.
+        scroll.scrollRectToVisible(rect.insetBy(dx: 0, dy: -Spacing.m), animated: !UIAccessibility.isReduceMotionEnabled)
     }
 
     override func viewWillAppear(_ animated: Bool) {

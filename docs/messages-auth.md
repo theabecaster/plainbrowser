@@ -260,7 +260,7 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
   a ban writes both (`auth.CanonicalEmail`).
 - **`POST /v1/auth/email/start`** `{"email"}`, no session: makes a new code and sends it; 204. A
   new code replaces the address's last one of the same purpose (`email_codes`, one row per
-  address and purpose, migration `0014_prod.sql`), so only the newest works, and a sign-in code
+  address and purpose, migration `0015_prod.sql`), so only the newest works, and a sign-in code
   never replaces a re-check code. The code is six uniform decimal digits, stored as HMAC-SHA256
   under the rate key (`plain-email-code-v1\0 email \0 code`), live 10 minutes, at most 5 tries.
   A second start within 30 seconds of the last is 429 `rate_limited` with `retry_after_s`, and

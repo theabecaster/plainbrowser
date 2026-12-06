@@ -102,8 +102,10 @@ public enum SecretItem: Hashable, Sendable {
     /// other devices (review B3).
     case pendingAccountKey(ID16)
     /// The session token of a Sign Out the server has not confirmed yet (offline): retried until
-    /// it is, so the server stops pushing to this phone (review M15).
-    case signOutToken
+    /// it is, so the server stops pushing to this phone (review M15). One item per token (its
+    /// id is the token's hash), in the app's own group, so a later Sign Out, which deletes the
+    /// device items, never drops an earlier one.
+    case signOutToken(ID16)
 
     public enum Group: Sendable { case appOnly, shared }
     public enum Accessibility: Sendable { case whenUnlocked, afterFirstUnlockThisDeviceOnly }
@@ -118,15 +120,17 @@ public enum SecretItem: Hashable, Sendable {
         case .pushSecret: "push-secret"
         case .snapshotKey: "snapshot-key"
         case .pendingAccountKey(let id): "pending-account-key.\(id.hex)"
-        case .signOutToken: "sign-out-token"
+        case .signOutToken(let id): "sign-out-token.\(id.hex)"
         }
     }
 
     /// The account key is in the app's own group, so no extension can reach it (rule 2); so is a
     /// pending one.
     public var group: Group {
-        if case .pendingAccountKey = self { return .appOnly }
-        return isAccountKey ? .appOnly : .shared
+        switch self {
+        case .pendingAccountKey, .signOutToken: .appOnly
+        default: isAccountKey ? .appOnly : .shared
+        }
     }
 
     /// The account key is `WhenUnlocked`: only foreground user actions use it. Everything else is
@@ -250,6 +254,8 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
     }
 
     public func deleteDeviceItems() throws {
-        withItems { items in items = items.filter { $0.key.synchronizable } }
+        // As the Keychain store: the shared group's items only (the app's own group keeps the
+        // account key, a pending one and pending sign-outs).
+        withItems { items in items = items.filter { $0.key.synchronizable || $0.key.group == .appOnly } }
     }
 }

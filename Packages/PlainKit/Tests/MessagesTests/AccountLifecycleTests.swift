@@ -165,13 +165,22 @@ import Testing
         await server.fail("/v1/devices/me/push", times: 1)
         await phone.engine.signOut()
         #expect(await phone.probe.account == .signedOut)
-        #expect(try phone.secrets.read(.signOutToken) != nil)
+        let ids = await phone.engine.pendingSignOutIDs()
+        #expect(ids.count == 1)
+        let id = try #require(ids.first)
+        #expect(try phone.secrets.read(.signOutToken(id)) != nil)
         #expect(await server.count("/v1/auth/sign-out") == 0)
 
+        // A second account signs in and out on this phone meanwhile: the first sign-out is kept.
+        try await phone.signUp(name: "zoe", handle: "zoe")
+        await phone.engine.signOut()
+        #expect(try phone.secrets.read(.signOutToken(id)) != nil)
+
         await phone.engine.setActive(true)
-        try await eventually("confirmed") { (try? phone.secrets.read(.signOutToken)) == .some(nil) }
-        #expect(await server.count("DELETE /v1/devices/me/push") == 2)
-        #expect(await server.count("POST /v1/auth/sign-out") == 1)
+        try await eventually("confirmed") { await phone.engine.pendingSignOutIDs().isEmpty }
+        #expect(try phone.secrets.read(.signOutToken(id)) == nil)
+        #expect(await server.count("DELETE /v1/devices/me/push") == 3)
+        #expect(await server.count("POST /v1/auth/sign-out") == 2)
         await phone.engine.setActive(false)
     }
 

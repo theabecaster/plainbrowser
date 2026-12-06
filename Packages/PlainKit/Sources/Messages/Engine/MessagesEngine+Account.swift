@@ -694,15 +694,21 @@ extension MessagesEngine {
                 guard let id = ID16(row.id), let pub = Bytes32(row.pub) else { continue }
                 let notBefore = UInt64(row.notBefore), notAfter = UInt64(row.notAfter)
                 if row.state == Self.prekeyPending {
-                    // Still within its window: sent again as it was. Past it: nobody can use it.
+                    // Still within its window: sent again as it was.
                     if notAfter > now, let pk = row.pk, let sig = row.sig, let signed = try? SignedPrekey(pk: pk, sig: sig) {
                         pending.append(signed)
                         existing.append(signed.prekey)
-                    } else {
-                        try? config.secrets.delete(.prekey(id))
-                        try await store.write { db in try db.execute(sql: "DELETE FROM own_prekey WHERE prekey_id = ?", arguments: [row.id]) }
+                        continue
                     }
-                    continue
+                    // Past it, unconfirmed: the server may have taken it (a lost answer) and
+                    // friends may have sealed to it, so it is held like any other and goes by
+                    // rule 6 (its watermark, or the hard limit), never early.
+                    try await store.write { db in
+                        try db.execute(
+                            sql: "UPDATE own_prekey SET state = 0, signed_pk = NULL, signed_sig = NULL WHERE prekey_id = ? AND state = ?",
+                            arguments: [row.id, Self.prekeyPending]
+                        )
+                    }
                 }
                 if row.state != 2 { held.append((id, notAfter)) }
                 if let w = row.watermark { retired.append((id, UInt64(w))) }
@@ -746,11 +752,14 @@ extension MessagesEngine {
                     "POST", "/v1/devices/me/prekeys", token: token, body: Wire.PrekeysRequest(prekeys: upload.map(Wire.SignedPK.init))
                 )
             } catch let error as APIError where !error.isUnknownOutcome && error.status != 401 && error.status != 403 && error.status != 429 {
-                // Refused for good (a window that overlaps one the server holds): these keys are
-                // dropped; the next upkeep makes keys for whatever windows are still free.
-                for p in upload { try? config.secrets.delete(.prekey(p.prekey.prekeyID)) }
+                // Refused for good (a window that overlaps one the server holds): this upkeep's
+                // new keys are dropped; the next makes keys for whatever windows are still free.
+                // Keys sent before stay pending: an earlier answer may have been lost after the
+                // server took them.
+                let dropped = fresh.filter { p in upload.contains { $0.prekey.prekeyID == p.prekey.prekeyID } }
+                for p in dropped { try? config.secrets.delete(.prekey(p.prekey.prekeyID)) }
                 try await store.write { db in
-                    for p in upload { try db.execute(sql: "DELETE FROM own_prekey WHERE prekey_id = ? AND state = ?", arguments: [p.prekey.prekeyID.bytes, Self.prekeyPending]) }
+                    for p in dropped { try db.execute(sql: "DELETE FROM own_prekey WHERE prekey_id = ? AND state = ?", arguments: [p.prekey.prekeyID.bytes, Self.prekeyPending]) }
                 }
                 throw error
             }
@@ -796,10 +805,11 @@ extension MessagesEngine {
         guard let session, token != nil, !session.invalid, !session.banned, session.handle != nil else { throw MessagesError.notSignedIn }
         // Only while setting up: a ready device never replaces (it would enroll a second device).
         guard !session.enrolled || store == nil else { return }
+        let used = token
         do { try await runEnrollment(replaceKey: true) } catch {
             // The choice stays on screen after a failure (offline, a fresh sign-in needed).
             if setupStep == .publishing || setupStep == .waitingForKey { setSetupStep(.keyMissing) }
-            throw surfaced(error)
+            throw surfaced(error, token: used)
         }
         startLoops()
     }
@@ -847,9 +857,44 @@ extension MessagesEngine {
             confirmed = await finishSignOut(token: held)
         }
         await eraseLocal(deleteAccountKey: false)
-        if !confirmed, let held, let raw = Base64URL.decode(held), raw.count == 32 {
-            try? config.secrets.write(.signOutToken, raw)
+        if !confirmed, let held, let raw = Base64URL.decode(held), raw.count == 32, let id = ID16(Crypto.sha256(raw).raw.prefix(16)) {
+            do {
+                try config.secrets.write(.signOutToken(id), raw)
+                var ids = pendingSignOutIDs()
+                if !ids.contains(id) { ids.append(id) }
+                savePendingSignOutIDs(ids)
+            } catch {
+                Self.log.error("pending sign-out not kept: \(String(describing: error), privacy: .public)")
+            }
         }
+    }
+
+    /// Where the pending sign-outs' ids are listed: beside the session file, which a sign-out
+    /// removes; this one stays until each is confirmed. Ids only, never the tokens.
+    private var signOutsURL: URL? { config.directory?.appending(path: "signouts.json") }
+
+    func pendingSignOutIDs() -> [ID16] {
+        let names: [String]
+        if let url = signOutsURL {
+            names = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+        } else {
+            names = memorySignOuts
+        }
+        return names.compactMap { Hex.decode($0).flatMap(ID16.init) }
+    }
+
+    private func savePendingSignOutIDs(_ ids: [ID16]) {
+        let names = ids.map(\.hex)
+        guard let url = signOutsURL, let directory = config.directory else {
+            memorySignOuts = names
+            return
+        }
+        if names.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(names).write(to: url, options: [.atomic])
     }
 
     /// The push token off, then the session ended. True when the server confirmed, or answered
@@ -870,10 +915,19 @@ extension MessagesEngine {
         }
     }
 
-    /// A sign-out the server has not confirmed: tried again.
+    /// Sign-outs the server has not confirmed: each tried again; only a confirmed one is dropped.
     func retryPendingSignOut() async {
-        guard let raw = (try? config.secrets.read(.signOutToken)).flatMap({ $0 }) else { return }
-        if await finishSignOut(token: Base64URL.encode(raw)) { try? config.secrets.delete(.signOutToken) }
+        guard !signOutRetrying else { return }
+        signOutRetrying = true
+        defer { signOutRetrying = false }
+        for id in pendingSignOutIDs() {
+            let raw = (try? config.secrets.read(.signOutToken(id))).flatMap { $0 }
+            let done: Bool
+            if let raw { done = await finishSignOut(token: Base64URL.encode(raw)) } else { done = true }
+            guard done else { continue }
+            try? config.secrets.delete(.signOutToken(id))
+            savePendingSignOutIDs(pendingSignOutIDs().filter { $0 != id })
+        }
     }
 
     /// Removes this device from the account's list before signing out, when it can: it holds the
@@ -920,6 +974,12 @@ extension MessagesEngine {
     /// (protocol §4 rule 4: deleting a synchronizable item deletes it on every device).
     /// `notice` is the line the signed-out Passport shows (an account deleted elsewhere).
     func eraseLocal(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) async {
+        eraseLocalNow(deleteAccountKey: deleteAccountKey, notice: notice)
+    }
+
+    /// `eraseLocal` without a suspension point, for callers that must erase exactly the account
+    /// they just checked (an `account_deleted` answer).
+    func eraseLocalNow(deleteAccountKey: Bool, notice: MessagesSessionEnd? = nil) {
         stopLoops()
         // Work begun under the session (an enrollment waiting for a key) stops before it writes.
         sessionEpoch += 1
@@ -972,8 +1032,7 @@ extension MessagesEngine {
             }
             return banned ? status.rule : nil
         } catch {
-            handleSessionError(error, token: token)
-            throw surfaced(error)
+            throw surfaced(error, token: token)
         }
     }
 

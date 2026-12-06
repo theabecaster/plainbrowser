@@ -148,6 +148,10 @@ actor MessagesEngine: MessagesBackend {
     var updateRequired = false
     /// Delete Account is running on this phone.
     var deletingAccount = false
+    /// The ids of sign-outs the server has not confirmed (their tokens are Keychain items), when
+    /// there is no folder to keep them in (tests).
+    var memorySignOuts: [String] = []
+    var signOutRetrying = false
     /// The prekey upkeep is running: one at a time (a second would take the first's new keys
     /// for orphans).
     var prekeyUpkeep = false
@@ -360,11 +364,8 @@ actor MessagesEngine: MessagesBackend {
             if reason == .accountDeleted {
                 // Deleted from another device (or this one's answer was lost): everything this
                 // device holds for the account goes, the account key too (review M14).
-                stopLoops()
-                token = nil
-                let notice: MessagesSessionEnd? = deletingAccount ? nil : .accountDeleted
-                endNotice = notice
-                Task { await self.eraseLocal(deleteAccountKey: true, notice: notice) }
+                // At once, with no suspension: exactly the account this answer was about.
+                eraseLocalNow(deleteAccountKey: true, notice: deletingAccount ? nil : .accountDeleted)
                 return
             }
             session?.invalid = true
@@ -424,9 +425,10 @@ actor MessagesEngine: MessagesBackend {
         setConnection(.offline)
     }
 
-    /// The error a seam method throws, after the session-wide effects.
-    func surfaced(_ error: any Error) -> MessagesError {
-        handleSessionError(error)
+    /// The error a seam method throws, after the session-wide effects. `used`: the token the
+    /// failed call carried, when the caller did not go through `authed` (which checks it).
+    func surfaced(_ error: any Error, token used: String? = nil) -> MessagesError {
+        handleSessionError(error, token: used)
         if let e = error as? MessagesError { return e }
         if let e = error as? APIError { return e.public_ }
         return .server(code: "internal")

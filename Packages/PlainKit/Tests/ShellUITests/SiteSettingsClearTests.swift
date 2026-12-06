@@ -10,7 +10,7 @@ import WebEngine
 /// with it (docs/privacy.md): the rows in Storage and what the in-memory stores answer from.
 @MainActor @Suite(.serialized) struct SiteSettingsClearTests {
     /// One launch's stores over `database`.
-    private struct Stores {
+    @MainActor private struct Stores {
         let contentModes: StorageSiteContentModeStore
         let zooms: StorageSitePageZoomStore
         let cookies: StorageSiteCookieBannersStore
@@ -44,7 +44,7 @@ import WebEngine
     }
 
     /// A defaults suite of the test's own (the stores' launch copies), removed after.
-    private func withDefaults(_ body: (UserDefaults) async throws -> Void) async throws {
+    private func withDefaults(_ body: @MainActor (UserDefaults) async throws -> Void) async throws {
         let suite = "plain-site-clear-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }

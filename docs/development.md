@@ -97,7 +97,8 @@ ssh m6desk 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
 - Options for scripts, in the environment: `PLAIN_REMOTE_SLOTS=2` takes both slots of the host at
   once or neither (never one while waiting for the other), `PLAIN_REMOTE_SYNC=0` skips the sync,
   `PLAIN_REMOTE_WAIT=<s>` gives up waiting after `<s>` seconds and `PLAIN_REMOTE_TRY=1` after one
-  round (exit 75, nothing ran). `PLAIN_PRIORITY=1` marks the job as priority.
+  round (exit 75, nothing ran; a command's own exit 75 is passed on once, never retried).
+  `PLAIN_PRIORITY=1` marks the job as priority.
 - `scripts/matrix.sh` pulls `build/matrix-out` back into `--out`: shots, sheets, logs and
   `summary.txt`, without the result bundles. A host without ImageMagick makes no sheets; the Mac
   that pulls the results makes them.

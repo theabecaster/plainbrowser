@@ -40,22 +40,6 @@ public nonisolated struct PassportNotificationsRules: Equatable, Sendable {
     }
 }
 
-/// The step's side of the asking, for `PassportFlow`. The app's is `PassportNotificationsAsk`;
-/// tests script one.
-@MainActor
-public protocol PassportNotificationsAsking: AnyObject {
-    /// The Turn On card should follow the sign-up or sign-in that just finished.
-    var offersStep: Bool { get }
-    /// iOS's answer has been read at least once (else the flow reads it before deciding).
-    var hasStatus: Bool { get }
-    /// Reads iOS's answer again (the flow calls it as it opens, so the card's decision is fresh).
-    func refresh() async
-    /// Turn On on the card: iOS's question, then its answer is read. The card counts as answered.
-    func turnOn() async
-    /// Not Now on the card: counted as an answer, never asked again on a timer.
-    func notNow()
-}
-
 /// The app's asking: iOS's answer, read at launch and each time Plain becomes active, and this
 /// device's counts. The counts are per device, not the account's: the permission and iOS's
 /// one-time question belong to this install, so a no on the iPhone says nothing about the iPad.
@@ -144,16 +128,6 @@ public final class PassportNotificationsAsk: PassportNotificationsAsking {
     private func count(_ key: String) {
         defaults.set(defaults.integer(forKey: key) + 1, forKey: key)
     }
-}
-
-/// A step that never offers: tests that are not about notifications, and builds with no asking.
-@MainActor
-final class PassportNotificationsNever: PassportNotificationsAsking {
-    var offersStep: Bool { false }
-    var hasStatus: Bool { true }
-    func refresh() async {}
-    func turnOn() async {}
-    func notNow() {}
 }
 
 extension PassportNotifications {

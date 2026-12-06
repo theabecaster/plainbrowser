@@ -191,7 +191,11 @@ public final class PassportFlow {
         self.environment = environment
         self.music = music
         self.isOnline = isOnline ?? { PassportReachability.shared.isOnline }
+        #if os(iOS)
         self.notifications = notifications ?? PassportNotificationsAsk.shared
+        #else
+        self.notifications = notifications ?? PassportNotificationsNever()
+        #endif
         defaults = TestIsolation.defaults
         sessionWait = .seconds(FixedChoices.passportSessionWait)
         sync()

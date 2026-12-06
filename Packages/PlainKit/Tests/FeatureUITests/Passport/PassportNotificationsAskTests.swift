@@ -1,3 +1,4 @@
+#if os(iOS)
 import BrowserCore
 import Foundation
 import Messages
@@ -228,3 +229,4 @@ final class ScriptedIOS {
         #expect(PassportNotifications.rowValue(.notAsked) == "Not set up")
     }
 }
+#endif

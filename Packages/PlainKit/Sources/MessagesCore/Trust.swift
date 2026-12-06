@@ -385,6 +385,32 @@ public struct ContactTrust: Equatable, Sendable {
         self.candidate = nil
     }
 
+    /// The account verified `key` for this contact (its settings record, protocol §9B), and this
+    /// pin holds a later key nobody on the account accepted: a new phone's first contact, or a
+    /// list taken before the verified mark reached this device (review N13). The pin goes back to
+    /// the last list `key` signed, with the lists before it as history, and what follows waits as
+    /// the candidate, exactly as if it had just arrived (§6 rule 1). `full` is a contiguous run
+    /// of the contact's lists, each linked to the one before. Nil when `key` signed none of them
+    /// but the last.
+    public static func held(at key: Bytes32, chain full: [SignedDeviceList], source: ListSource) -> ContactTrust? {
+        guard let i = full.lastIndex(where: { $0.list.accountKey == key }), i < full.count - 1,
+              zip(full, full.dropFirst()).allSatisfy({ $1.list.version == $0.list.version + 1 && $1.list.prevHash == $0.listHash }),
+              var t = try? ContactTrust(firstContact: full[i])
+        else { return nil }
+        if i > 0 { _ = t.addHistory(Array(full[..<i])) }
+        guard case .changed = t.offer(Array(full[(i + 1)...]), source: source) else { return nil }
+        return t
+    }
+
+    /// The account verified a key that none of this contact's lists holds: the whole accepted
+    /// chain waits as the candidate, for the user to accept or check (review N13). Nothing from
+    /// the account is trusted meanwhile.
+    public mutating func holdForReview(source: ListSource) {
+        guard candidate == nil else { return }
+        candidate = Candidate(chain: chain, source: source, prompt: .identityChanged, positions: [:], baseVersion: head.list.version)
+        state = .changed
+    }
+
     /// Own account only: at enrollment, a server chain that verifies under this account's own key
     /// but is behind or forked from this device's chain is adopted without a prompt (§5).
     public mutating func adoptOwnChain(_ full: [SignedDeviceList]) -> Bool {
@@ -460,9 +486,25 @@ public struct ContactTrust: Equatable, Sendable {
         return key
     }
 
-    /// The key of a device in any list of this account's chain, for commits fetched outside the
-    /// queue (bootstrap, a 409, a gap).
+    /// The key of a device in any list of this account's chain, for a conversation's bootstrap
+    /// only: its commits are the conversation's past, signed when their devices were current
+    /// (protocol §10 rule 1).
     public func historicalDeviceKey(_ device: ID16) -> Bytes32? { knownDevices[device] ?? historyDevices[device] }
+
+    /// The key of a device in the current accepted list, for commits fetched outside the queue
+    /// that move a chain this device already holds (a 409 `membership_stale`, a gap, review N14).
+    /// Such a commit has no place in the queue to judge a removal at, so a device that left the
+    /// list (revoked, maybe stolen) never signs one, and nothing is taken from an identity change
+    /// the user has not accepted: nil while `changed`.
+    public func currentDeviceKey(_ device: ID16) -> Bytes32? {
+        state == .changed ? nil : head.list.device(device)?.deviceKey
+    }
+
+    /// Whether a device was ever in one of this account's lists this device holds (accepted,
+    /// earlier, or the waiting candidate): a commit it signed is not a stranger's.
+    public func knowsDevice(_ device: ID16) -> Bool {
+        knownDevices[device] != nil || historyDevices[device] != nil || candidate?.chain.contains { $0.list.device(device) != nil } == true
+    }
 
     /// The devices to seal to: the current accepted list. Nil when nothing may be sent (`changed`,
     /// or a deleted account).

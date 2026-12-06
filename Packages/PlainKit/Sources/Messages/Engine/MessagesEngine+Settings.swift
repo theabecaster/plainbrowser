@@ -17,6 +17,10 @@ extension MessagesEngine {
         case clear(String, UInt64)
         /// An account's key as accepted here, and whether it was verified by its code.
         case trust(String, key: String, verified: Bool)
+        /// An unverified friend's new key, taken by itself ("hold only verified friends"). It
+        /// never replaces a key someone on the account verified: that stays the record, and the
+        /// device that took the new key holds it again when it reads the record.
+        case trustAuto(String, key: String)
     }
 
     enum SettingsWire {
@@ -70,6 +74,11 @@ extension MessagesEngine {
             var trust = (record["trust"] as? [String: Any]) ?? [:]
             trust[account] = ["key": key, "verified": verified]
             record["trust"] = trust
+        case .trustAuto(let account, let key):
+            var trust = (record["trust"] as? [String: Any]) ?? [:]
+            if let entry = trust[account] as? [String: Any], entry["verified"] as? Bool == true { break }
+            trust[account] = ["key": key, "verified": false, "auto": true]
+            record["trust"] = trust
         }
     }
 
@@ -118,7 +127,7 @@ extension MessagesEngine {
                     }
                 case .mark(let conversation, let on):
                     try db.execute(sql: "UPDATE conversation SET marked_unread = ? WHERE server_id = ?", arguments: [on, conversation])
-                case .clear, .trust:
+                case .clear, .trust, .trustAuto:
                     break
                 }
             }
@@ -141,14 +150,25 @@ extension MessagesEngine {
     }
 
     /// The account's choice about a contact's key, after the person verified it or accepted a
-    /// change: the account's other devices follow.
-    func noteTrustChoice(_ account: ID16) async {
+    /// change: the account's other devices follow. `automatic`: an unverified friend's new key
+    /// taken by itself, which never overwrites a verified mark (`trustAuto`).
+    func noteTrustChoice(_ account: ID16, automatic: Bool = false) async {
         guard let t = await pin(of: account), t.state != .changed else { return }
         let key = Base64URL.encode(t.pinnedKey.raw)
         let verified = t.state == .verified
-        if let stored = (lastSettings?["trust"] as? [String: Any])?[account.uuidString] as? [String: Any],
-           stored["key"] as? String == key, stored["verified"] as? Bool == verified { return }
-        await noteSettings([.trust(account.uuidString, key: key, verified: verified)])
+        if let stored = await accountTrust(account), stored.key == key, stored.verified == verified, automatic || !stored.auto { return }
+        await noteSettings([automatic && !verified ? .trustAuto(account.uuidString, key: key) : .trust(account.uuidString, key: key, verified: verified)])
+    }
+
+    /// What the account's settings record says about a contact's key, with this device's changes
+    /// that have not reached the server yet on top: the key the account accepted, whether someone
+    /// on the account verified it, and whether it was taken by itself.
+    func accountTrust(_ account: ID16) async -> (key: String, verified: Bool, auto: Bool)? {
+        var record = await knownSettings() ?? [:]
+        for op in await pendingSettings() { Self.apply(op, to: &record) }
+        guard let entry = (record["trust"] as? [String: Any])?[account.uuidString] as? [String: Any], let key = entry["key"] as? String
+        else { return nil }
+        return (key, entry["verified"] as? Bool ?? false, entry["auto"] as? Bool ?? false)
     }
 
     // MARK: With the server
@@ -318,21 +338,12 @@ extension MessagesEngine {
         }) ?? []
         await self.forget(forget)
         if wasOn, !receipts { await dropReadReceipts() }
-        // Keys the person verified or accepted on another device.
+        // Keys the person verified or accepted on another device, and keys this device holds that
+        // the account never accepted (review N13; "hold only verified friends").
         for (account, value) in (record["trust"] as? [String: Any]) ?? [:] {
-            guard let a = ID16(uuidString: account), let entry = value as? [String: Any], let key = entry["key"] as? String,
-                  var t = await pin(of: a)
+            guard let a = ID16(uuidString: account), a != own?.account, let entry = value as? [String: Any], let key = entry["key"] as? String
             else { continue }
-            let verified = entry["verified"] as? Bool ?? false
-            // Only a new key the person accepted elsewhere is accepted here; a device change on the
-            // same key (a fork, protocol §5) stays this device's own question.
-            if t.state == .changed, let candidate = t.candidate, candidate.head.list.accountKey != t.pinnedKey,
-               Base64URL.encode(candidate.head.list.accountKey.raw) == key {
-                await acceptCandidate(a, verified: verified)
-            } else if verified, t.state == .tofu, Base64URL.encode(t.pinnedKey.raw) == key {
-                t.markVerified()
-                await saveTrust(t)
-            }
+            await reconcileTrust(a, key: key, verified: entry["verified"] as? Bool ?? false, auto: entry["auto"] as? Bool ?? false)
         }
         await publishAll()
     }

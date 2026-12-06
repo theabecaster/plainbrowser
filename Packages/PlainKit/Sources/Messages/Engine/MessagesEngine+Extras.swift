@@ -520,7 +520,10 @@ extension MessagesEngine {
         do {
             let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(ref.id.uuidString)", token: token)
             guard let url = URL(string: answer.url) else { throw APIError.transport }
-            let (object, response) = try await config.transport.data(for: URLRequest(url: url))
+            // Read no further than the sealed size the card states: a bigger object is refused as
+            // it arrives, never downloaded whole first (round 2 security minor).
+            let sealed = AttachmentCipher.sealedLength(plaintextLength: Int(ref.size))
+            let (object, response) = try await config.transport.data(for: URLRequest(url: url), limit: sealed)
             guard response.statusCode == 200 else { throw APIError.http(status: response.statusCode, code: "gone", body: Data(), retryAfter: nil) }
             let plain = try AttachmentCipher.open(object, key: ref.key, expectedSize: Int(ref.size), expectedSHA256: ref.sha256)
             // Never trusted as an image until ImageIO reads its size.

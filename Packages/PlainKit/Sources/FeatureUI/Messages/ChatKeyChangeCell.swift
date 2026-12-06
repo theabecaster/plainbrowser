@@ -22,8 +22,14 @@ nonisolated struct ChatKeyChangeLayout: @unchecked Sendable {
     var accept: CGRect = .zero
     /// Check Code; nil for a device change, which no code can settle.
     var check: CGRect?
-    /// The settled line.
+    /// The settled line, or the quiet notice's first line.
     var line: CGRect = .zero
+    /// Taken by itself (an unverified friend): the quiet notice, two lines and Check Code.
+    var isQuiet: Bool
+    /// The quiet notice's second line and its Check Code (nil for a device change: no code
+    /// settles it). Check Code's frame is the 44 pt touch target; its words sit in the middle.
+    var quietReason: CGRect = .zero
+    var quietCheck: CGRect?
 
     static let padding: CGFloat = ChatMetrics.l
     static let buttonGap: CGFloat = ChatMetrics.s
@@ -31,6 +37,12 @@ nonisolated struct ChatKeyChangeLayout: @unchecked Sendable {
     var titleText: String { MessagesWording.keyChanged(name, devicesOnly: isDevicesOnly) }
     var reasonText: String { MessagesWording.keyChangeReason(devicesOnly: isDevicesOnly) }
     var settledText: String { MessagesWording.keyAccepted(name, devicesOnly: isDevicesOnly) }
+    var quietText: String { MessagesWording.keyChangedQuiet(name, devicesOnly: isDevicesOnly) }
+    var quietReasonText: String { MessagesWording.keyChangeQuietReason(devicesOnly: isDevicesOnly) }
+    /// What the row says, as one line anywhere it is read whole (VoiceOver, the settled state).
+    var spokenText: String { isQuiet ? "\(quietText) \(quietReasonText)" : settledText }
+
+    static let quietSymbol = "person.badge.key"
 
     /// The symbol's side: the title's line, a step larger.
     static func symbolSide(_ fonts: ChatFonts) -> CGFloat { ceil(fonts.cardAuthor.lineHeight * 1.25) }
@@ -41,11 +53,12 @@ nonisolated struct ChatKeyChangeLayout: @unchecked Sendable {
         return CGSize(width: ceil(text.width) + horizontalInset * 2, height: max(44, ceil(fonts.cardAuthor.lineHeight) + 18))
     }
 
-    /// The settled line as drawn: a check, then the sentence.
-    static func settledString(_ text: String, fonts: ChatFonts, color: UIColor) -> NSAttributedString {
+    /// The settled line as drawn: a check, then the sentence. The quiet notice's first line has
+    /// a key in place of the check: nothing was accepted, it only happened.
+    static func settledString(_ text: String, fonts: ChatFonts, color: UIColor, symbol: String = "checkmark.circle") -> NSAttributedString {
         let out = NSMutableAttributedString()
         let configuration = UIImage.SymbolConfiguration(font: fonts.footer, scale: .small)
-        if let image = UIImage(systemName: "checkmark.circle", withConfiguration: configuration)?
+        if let image = UIImage(systemName: symbol, withConfiguration: configuration)?
             .withTintColor(color, renderingMode: .alwaysOriginal)
         {
             out.append(NSAttributedString(attachment: NSTextAttachment(image: image)))
@@ -62,8 +75,35 @@ nonisolated struct ChatKeyChangeLayout: @unchecked Sendable {
         let change = message.keyChange ?? ChatKeyChange(isPending: false)
         isPending = change.isPending
         isDevicesOnly = change.isDevicesOnly
+        isQuiet = !change.isPending && change.isQuiet
         name = message.sender.name
         let margin = ChatMetrics.margin
+        if isQuiet {
+            // Centered as the other notices, a little narrower on a wide screen: what happened,
+            // the usual reason, and Check Code as a plain link under them.
+            let textWidth = min(width - margin * 4, CGFloat(FixedChoices.messagesKeyChangeMaxWidth))
+            let x = ((width - textWidth) / 2).rounded()
+            let top: CGFloat = isFirst ? ChatMetrics.m : ChatMetrics.s
+            let first = ChatMeasurer.size(of: Self.settledString(quietText, fonts: fonts, color: .gray, symbol: Self.quietSymbol), width: textWidth)
+            line = CGRect(x: x, y: top, width: textWidth, height: first.height)
+            let reasonHeight = ChatMeasurer.height(of: quietReasonText, font: fonts.footer, width: textWidth)
+            quietReason = CGRect(x: x, y: line.maxY + 1, width: textWidth, height: reasonHeight)
+            var bottom = quietReason.maxY
+            if !isDevicesOnly {
+                let words = (MessagesWording.checkCode as NSString).size(withAttributes: [.font: fonts.footerStrong])
+                let side = CGSize(width: min(ceil(words.width) + 24, textWidth), height: max(44, ceil(fonts.footerStrong.lineHeight) + 8))
+                // The words sit a short step under the reason; the touch target grows around them.
+                let wordsTop = quietReason.maxY + ChatMetrics.xs
+                let check = CGRect(
+                    x: ((width - side.width) / 2).rounded(), y: (wordsTop - (side.height - ceil(fonts.footerStrong.lineHeight)) / 2).rounded(),
+                    width: side.width, height: side.height
+                )
+                quietCheck = check
+                bottom = check.maxY
+            }
+            height = bottom + ChatMetrics.xs
+            return
+        }
         guard isPending else {
             // One centered line, as the other notices.
             let textWidth = width - margin * 4
@@ -133,6 +173,9 @@ final class ChatKeyChangeCell: UICollectionViewCell {
     private let acceptButton = UIButton(type: .system)
     private let checkButton = UIButton(type: .system)
     private let lineLabel = UILabel()
+    /// The quiet notice's second line and its Check Code.
+    private let quietReasonLabel = UILabel()
+    private let quietCheckButton = UIButton(type: .system)
 
     private(set) var layout: ChatKeyChangeLayout?
     private var message: ChatMessage?
@@ -148,7 +191,7 @@ final class ChatKeyChangeCell: UICollectionViewCell {
         symbol.contentMode = .center
         symbol.tintColor = Palette.accentOnPaper
         symbol.isAccessibilityElement = false
-        for label in [titleLabel, reasonLabel, lineLabel] {
+        for label in [titleLabel, reasonLabel, lineLabel, quietReasonLabel] {
             label.numberOfLines = 0
             label.textAlignment = .center
         }
@@ -176,12 +219,24 @@ final class ChatKeyChangeCell: UICollectionViewCell {
         checkButton.addAction(UIAction { [weak self] _ in self?.checkCode() }, for: .primaryActionTriggered)
 
         lineLabel.accessibilityIdentifier = "chat.keyChange.settled"
+        quietReasonLabel.isAccessibilityElement = false
+        var quietCheck = UIButton.Configuration.plain()
+        quietCheck.baseForegroundColor = Palette.accentOnPaper
+        quietCheck.contentInsets = .zero
+        quietCheckButton.configuration = quietCheck
+        quietCheckButton.accessibilityIdentifier = "chat.keyChange.quietCheck"
+        quietCheckButton.accessibilityHint = MessagesWording.checkCodeHint
+        quietCheckButton.addAction(UIAction { [weak self] _ in self?.checkCode() }, for: .primaryActionTriggered)
         contentView.addSubview(card)
         contentView.addSubview(lineLabel)
+        contentView.addSubview(quietReasonLabel)
+        contentView.addSubview(quietCheckButton)
         for view in [symbol, titleLabel, reasonLabel, words, acceptButton, checkButton] { card.addSubview(view) }
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (cell: ChatKeyChangeCell, _) in
             cell.card.layer.borderColor = Palette.paperHairline.resolvedColor(with: cell.traitCollection).cgColor
-            if let layout = cell.layout, let fonts = cell.fonts, !layout.isPending { cell.showSettled(layout, fonts: fonts) }
+            if let layout = cell.layout, let fonts = cell.fonts, !layout.isPending {
+                if layout.isQuiet { cell.showQuiet(layout, fonts: fonts) } else { cell.showSettled(layout, fonts: fonts) }
+            }
         }
     }
 
@@ -204,17 +259,25 @@ final class ChatKeyChangeCell: UICollectionViewCell {
         self.message = message
         self.fonts = fonts
         let apply = { [self] in
-            if layout.isPending { showPending(layout, fonts: fonts) } else { showSettled(layout, fonts: fonts) }
+            if layout.isPending {
+                showPending(layout, fonts: fonts)
+            } else if layout.isQuiet {
+                showQuiet(layout, fonts: fonts)
+            } else {
+                showSettled(layout, fonts: fonts)
+            }
         }
         if settles {
             // The line in place under the card, then the card fades and shrinks a little away.
-            showSettled(layout, fonts: fonts)
+            // (A held change taken by itself after all, at a start, settles into the quiet notice.)
+            apply()
             card.isHidden = false
-            lineLabel.alpha = 0
+            let lines = [lineLabel, quietReasonLabel, quietCheckButton]
+            for view in lines { view.alpha = 0 }
             Motion.animate(.spring(duration: 0.32, bounce: 0), crossfading: contentView) {
                 self.card.alpha = 0
                 self.card.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
-                self.lineLabel.alpha = 1
+                for view in lines { view.alpha = 1 }
             } completion: {
                 guard self.layout?.isPending == false else { return }
                 self.card.isHidden = true
@@ -228,6 +291,7 @@ final class ChatKeyChangeCell: UICollectionViewCell {
 
     private func showPending(_ layout: ChatKeyChangeLayout, fonts: ChatFonts) {
         lineLabel.isHidden = true
+        hideQuiet()
         card.isHidden = false
         card.alpha = 1
         card.transform = .identity
@@ -263,7 +327,54 @@ final class ChatKeyChangeCell: UICollectionViewCell {
         accessibilityIdentifier = "chat.keyChange"
     }
 
+    private func hideQuiet() {
+        quietReasonLabel.isHidden = true
+        quietCheckButton.isHidden = true
+    }
+
+    /// The quiet notice: nothing waits, so no card and no Accept; one centered line with a key,
+    /// the usual reason under it, and Check Code for whoever wants to be sure.
+    private func showQuiet(_ layout: ChatKeyChangeLayout, fonts: ChatFonts) {
+        card.isHidden = true
+        let secondary = Palette.inkSecondary.resolvedColor(with: traitCollection)
+        lineLabel.isHidden = false
+        lineLabel.alpha = 1
+        lineLabel.frame = layout.line
+        lineLabel.attributedText = ChatKeyChangeLayout.settledString(
+            layout.quietText, fonts: fonts, color: secondary, symbol: ChatKeyChangeLayout.quietSymbol
+        )
+        lineLabel.accessibilityIdentifier = "chat.keyChange.quiet"
+        quietReasonLabel.isHidden = false
+        quietReasonLabel.frame = layout.quietReason
+        quietReasonLabel.font = fonts.footer
+        quietReasonLabel.textColor = secondary
+        quietReasonLabel.text = layout.quietReasonText
+        quietCheckButton.isHidden = layout.quietCheck == nil
+        if let check = layout.quietCheck {
+            quietCheckButton.frame = check
+            quietCheckButton.configuration?.attributedTitle = AttributedString(MessagesWording.checkCode, attributes: .init([.font: fonts.footerStrong]))
+            quietCheckButton.accessibilityLabel = MessagesWording.checkCode
+        }
+        // Read as one: what happened and why; Check Code is its action, and its own element too.
+        lineLabel.isAccessibilityElement = true
+        lineLabel.accessibilityLabel = layout.spokenText
+        lineLabel.accessibilityTraits = .staticText
+        lineLabel.accessibilityCustomActions = layout.quietCheck == nil ? nil : [
+            UIAccessibilityCustomAction(name: MessagesWording.checkCode) { [weak self] _ in
+                self?.checkCode()
+                return true
+            },
+        ]
+        isAccessibilityElement = false
+        accessibilityElements = layout.quietCheck == nil ? [lineLabel] : [lineLabel, quietCheckButton]
+        accessibilityIdentifier = "chat.keyChange"
+    }
+
     private func showSettled(_ layout: ChatKeyChangeLayout, fonts: ChatFonts) {
+        hideQuiet()
+        lineLabel.accessibilityIdentifier = "chat.keyChange.settled"
+        lineLabel.accessibilityLabel = nil
+        lineLabel.accessibilityCustomActions = nil
         card.isHidden = true
         lineLabel.isHidden = false
         lineLabel.alpha = 1
@@ -301,7 +412,7 @@ final class ChatKeyChangeCell: UICollectionViewCell {
     }
 
     private func checkCode() {
-        guard let message, layout?.isPending == true else { return }
+        guard let message, let layout, layout.isPending || layout.isQuiet else { return }
         onCheckCode?(message.sender)
     }
 }

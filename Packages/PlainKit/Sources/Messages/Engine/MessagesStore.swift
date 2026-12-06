@@ -126,6 +126,12 @@ final class MessagesStore: Sendable {
                 CREATE INDEX key_notice_on_contact ON key_notice(contact_id) WHERE accepted_at IS NULL;
                 """)
         }
+        m.registerMigration("m5.key-notice-quiet") { db in
+            // "Hold only verified friends" (docs/decisions.md "Messages: key changes"): an
+            // unverified friend's new key is taken by itself, and its row is the quiet notice
+            // ("Leo's key changed." with Check Code), never the Accept card.
+            try db.execute(sql: "ALTER TABLE key_notice ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0")
+        }
         return m
     }
 

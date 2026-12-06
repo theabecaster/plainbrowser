@@ -393,7 +393,7 @@ final class MessagesServiceModel: MessagesUIModel {
         case .notice(.keyChanged(let change)):
             message.kind = .keyChange
             message.delivery = nil
-            message.keyChange = ChatKeyChange(isPending: change.isPending, isDevicesOnly: change.isDevicesOnly)
+            message.keyChange = ChatKeyChange(isPending: change.isPending, isDevicesOnly: change.isDevicesOnly, isQuiet: change.isQuiet)
         case .notice(let notice):
             message.kind = .notice
             message.delivery = nil
@@ -424,6 +424,9 @@ final class MessagesServiceModel: MessagesUIModel {
             return actor.isMe ? String(localized: "You removed the group's name.") : String(localized: "\(who) removed the group's name.")
         case .keyChanged(let change):
             // Shown as its own row (`ChatKeyChangeCell`); this is its words anywhere else.
+            if change.isQuiet {
+                return change.isDevicesOnly ? String(localized: "\(who)'s devices changed.") : String(localized: "\(who)'s key changed.")
+            }
             return change.isPending
                 ? (change.isDevicesOnly ? String(localized: "\(who)'s devices changed.") : String(localized: "\(who)'s identity changed."))
                 : (change.isDevicesOnly ? String(localized: "You accepted \(who)'s devices.") : String(localized: "You accepted \(who)'s new key."))

@@ -89,9 +89,11 @@ public struct NotificationProcessor: Sendable {
         switch outcome {
         case .nothing:
             return .nothing
-        case .unsend(let conversation, _, let rebuild):
+        case .unsend(let conversation, _, let targetSeq, let rebuild):
+            // The rows to remove are found by the decrypted target's place, not the push's plain
+            // `s`: a server that names another seq never takes a different message's row away.
             return .unsend(
-                thread: info.r, seq: info.s,
+                thread: info.r, seq: targetSeq,
                 rebuild: rebuild.flatMap { NotificationComposer.rebuilt(previous: $0, conversation: conversation, snapshot: snapshot) }
             )
         case .show, .generic:

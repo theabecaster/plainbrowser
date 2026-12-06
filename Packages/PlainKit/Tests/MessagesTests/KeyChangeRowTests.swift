@@ -23,6 +23,16 @@ import Testing
         await d.probe.conversations.first { $0.id == conversation }
     }
 
+    /// `d` scans Ana's code and adds her: verified, so her next key waits ("hold only verified
+    /// friends"; an unverified friend's goes on quietly, TrustPolicyTests).
+    private func verifyAna(_ d: TestDevice, _ ana: TestDevice) async throws {
+        let account = try #require(ID16(uuidString: await ana.accountID))
+        let key = try #require(try ana.secrets.accountKey(account)).publicKey
+        let scan = try await d.engine.check(handle: "ana", k: SafetyNumber.codeFingerprint(accountKey: key), scanned: true)
+        _ = try await d.engine.add(scan, n: nil)
+        try await eventually("verified on the account") { await d.engine.accountTrust(account)?.verified == true }
+    }
+
     /// Another phone of `first`'s account (the account key came through iCloud Keychain), online.
     private func phone(of first: TestDevice, name: String, server: FakeServer) async throws -> TestDevice {
         let secrets = InMemorySecretStore()
@@ -50,6 +60,7 @@ import Testing
         _ = await ben.send("hello", in: conversation)
         try await eventually("Ana has it") { await ana.texts(in: conversation) == ["hello"] }
         #expect(await rows(ben, conversation).isEmpty)
+        try await verifyAna(ben, ana)
 
         // Ana's new phone has no account key: Set Up Again, a new key.
         await ana.engine.setActive(false)
@@ -115,8 +126,11 @@ import Testing
         let conversation = try await ben1.engine.openConversation(withAccount: anaID)
         _ = await ben1.send("hello", in: conversation)
         try await eventually("Ana has it") { await ana.texts(in: conversation) == ["hello"] }
+        try await verifyAna(ben1, ana)
         let ben2 = try await phone(of: ben1, name: "ben", server: server)
         try await eventually("ben2 has the chat") { await ben2.texts(in: conversation) == ["hello"] }
+        let anaAccount = try #require(ID16(uuidString: anaID))
+        try await eventually("ben2 knows the mark") { await ben2.engine.accountTrust(anaAccount)?.verified == true }
 
         await ana.engine.setActive(false)
         await ana.probe.stop()
@@ -160,6 +174,7 @@ import Testing
         let conversation = try await ben.engine.openConversation(withAccount: anaID)
         _ = await ben.send("hello", in: conversation)
         try await eventually("Ana has it") { await ana.texts(in: conversation) == ["hello"] }
+        try await verifyAna(ben, ana)
         await ana.engine.setActive(false)
         await ana.probe.stop()
         let ana2 = try await Pair.replaceKey(of: "ana", on: server)

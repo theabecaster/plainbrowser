@@ -36,10 +36,13 @@ import Testing
         _ = await ben.send("hello", in: conversation)
         try await eventually("Ana has it") { await ana.texts(in: conversation) == ["hello"] }
         await server.rememberList(of: "ana")
-        // Ben scans Ana's code while her first key is current; he adds her later.
+        // Ben scans Ana's code while her first key is current: verified, so her next key waits
+        // for him ("hold only verified friends").
         let firstKey = try #require(try ana.secrets.accountKey(anaAccount))
         let scan = try await ben.engine.check(handle: "ana", k: SafetyNumber.codeFingerprint(accountKey: firstKey.publicKey), scanned: true)
         #expect(scan.state == .contact && scan.verified)
+        _ = try await ben.engine.add(scan, n: nil)
+        #expect(await ben.engine.pin(of: anaAccount)?.state == .verified)
 
         // Ana's new phone has no account key: she picks Set Up Again and the server takes the
         // new key (protocol §6 "Asking first", review B3).
@@ -63,9 +66,10 @@ import Testing
         try await eventually("the waiting message reaches Ana") { await ana2.texts(in: conversation).contains("while changed") }
         try await eventually("delivered to everyone") { await ben.item("while changed", in: conversation)?.notDeliveredTo == [] }
 
-        // The scan was of Ana's first key: it never verifies the key accepted since.
-        await #expect(throws: MessagesError.self) { _ = try await ben.engine.add(scan, n: nil) }
+        // Accepted without a code: no longer verified, and a code of her first key no longer matches.
         #expect(await ben.engine.pin(of: anaAccount)?.state == .tofu)
+        let stale = try await ben.engine.check(handle: "ana", k: SafetyNumber.codeFingerprint(accountKey: firstKey.publicKey), scanned: true)
+        #expect(stale.state == .mismatch)
 
         // Relaunch Ben: the change stays accepted (B4), both ways.
         await ben.engine.setActive(false)

@@ -421,7 +421,7 @@ extension MessagesEngine {
         let rows = try Row.fetchAll(
             db,
             sql: """
-                SELECT k.id, k.sort_key, k.at, k.devices, k.accepted_at, c.account_id, c.handle, c.display_name, c.key_state,
+                SELECT k.id, k.sort_key, k.at, k.devices, k.quiet, k.accepted_at, c.account_id, c.handle, c.display_name, c.key_state,
                   (SELECT max(n.id) FROM key_notice n WHERE n.conversation_id = k.conversation_id AND n.contact_id = k.contact_id) AS newest
                 FROM key_notice k JOIN contact c ON c.id = k.contact_id
                 WHERE k.conversation_id = ? AND k.sort_key >= ? ORDER BY k.sort_key, k.id
@@ -434,7 +434,9 @@ extension MessagesEngine {
             let item = MessageItem(
                 id: keyNoticeID(id), conversationID: conversationID,
                 sender: .init(accountID: r["account_id"], handle: r["handle"], name: r["display_name"], isMe: false),
-                sentAt: date(r["at"]), content: .notice(.keyChanged(.init(isPending: pending, isDevicesOnly: (r["devices"] as Int64) == 1)))
+                sentAt: date(r["at"]), content: .notice(.keyChanged(.init(
+                    isPending: pending, isDevicesOnly: (r["devices"] as Int64) == 1, isQuiet: !pending && (r["quiet"] as Int64) == 1
+                )))
             )
             return (r["sort_key"], item)
         }

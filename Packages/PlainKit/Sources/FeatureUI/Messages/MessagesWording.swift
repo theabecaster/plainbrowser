@@ -116,6 +116,18 @@ nonisolated enum MessagesWording {
             : String(localized: "Usually a new phone or a reinstall. Accept, and waiting messages go through.")
     }
 
+    /// The quiet notice: an unverified friend's new key, taken by itself ("hold only verified
+    /// friends"). Nothing waits, so it says only what happened and how to be sure.
+    static func keyChangedQuiet(_ name: String, devicesOnly: Bool) -> String {
+        devicesOnly ? String(localized: "\(name)'s devices changed.") : String(localized: "\(name)'s key changed.")
+    }
+
+    static func keyChangeQuietReason(devicesOnly: Bool) -> String {
+        devicesOnly
+            ? String(localized: "Usually a restored phone.")
+            : String(localized: "Usually a new phone. Check their code if you want to be sure.")
+    }
+
     static func keyAccepted(_ name: String, devicesOnly: Bool) -> String {
         devicesOnly ? String(localized: "You accepted \(name)'s devices.") : String(localized: "You accepted \(name)'s new key.")
     }

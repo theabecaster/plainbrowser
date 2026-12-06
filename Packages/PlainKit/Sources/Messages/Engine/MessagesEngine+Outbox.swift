@@ -201,9 +201,22 @@ extension MessagesEngine {
                 case "membership_stale":
                     guard var chain = await chain(of: item.conversation), let wire else { return .failed("membership_stale") }
                     let commits = (wire.commits ?? []).compactMap { try? $0.parsed() }
-                    await loadPins(commits.map(\.commit.actorAccount))
+                    // Commits outside the queue move the send state only when each actor device
+                    // is in its account's current list (review N14). Any other is left to the
+                    // queue, which judges each at its own place: a device removed after it
+                    // signed passes there, a revoked key the server shows only here never does,
+                    // and a pending identity change waits for its Accept. The send waits for it.
+                    let head = wire.membershipVersion ?? 0
+                    let newer = commits.filter { $0.commit.newVersion > chain.sendState.version }
+                    let ready = await prepareOutOfBandActors(newer)
+                    if !ready || newer.contains(where: { currentActorKey($0.commit.actorAccount, $0.commit.actorDevice) == nil }) {
+                        _ = await drainQueue()
+                        guard let caughtUp = await self.chain(of: item.conversation), caughtUp.sendState.version >= head else { return .retry(after: nil) }
+                        bundle = nil
+                        break
+                    }
                     let decision = chain.handleStale(
-                        headVersion: wire.membershipVersion ?? 0, commits: commits, actorKey: { [trust] a, d in trust[a]?.historicalDeviceKey(d) }
+                        headVersion: head, commits: commits, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }
                     )
                     chains[item.conversation] = chain
                     guard decision == .reseal else { return .failed("cannot_verify") }

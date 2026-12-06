@@ -105,6 +105,22 @@ import Testing
         var devices = change
         devices.keyChange = ChatKeyChange(isPending: true, isDevicesOnly: true)
         #expect(ChatKeyChangeLayout(message: devices, width: 402, isFirst: false, fonts: fonts).check == nil)
+        // The quiet notice (an unverified friend's key, taken by itself): no card and no Accept,
+        // two lines and Check Code with a full touch target, inside the row.
+        var quiet = change
+        quiet.keyChange = ChatKeyChange(isPending: false, isQuiet: true)
+        let notice = ChatKeyChangeLayout(message: quiet, width: 402, isFirst: false, fonts: fonts)
+        let check = try? #require(notice.quietCheck)
+        #expect(notice.isQuiet && notice.card == .zero && notice.accept == .zero)
+        #expect(notice.height < pending.height && notice.quietReason.minY >= notice.line.maxY)
+        #expect((check?.height ?? 0) >= 44 && (check?.maxY ?? .infinity) <= notice.height && (check?.maxX ?? .infinity) <= 402)
+        // A pending row is never quiet, and a device change's notice has no code to check.
+        var pendingQuiet = change
+        pendingQuiet.keyChange = ChatKeyChange(isPending: true, isQuiet: true)
+        #expect(!ChatKeyChangeLayout(message: pendingQuiet, width: 402, isFirst: false, fonts: fonts).isQuiet)
+        var quietDevices = change
+        quietDevices.keyChange = ChatKeyChange(isPending: false, isDevicesOnly: true, isQuiet: true)
+        #expect(ChatKeyChangeLayout(message: quietDevices, width: 402, isFirst: false, fonts: fonts).quietCheck == nil)
         #endif
     }
 

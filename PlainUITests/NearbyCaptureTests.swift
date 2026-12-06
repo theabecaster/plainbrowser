@@ -13,23 +13,47 @@ final class NearbyCaptureTests: XCTestCase {
 
     func testCaptureNearby() throws {
         for scene in ["nearby-ask", "nearby-looking", "nearby-found", "nearby-denied", "nearby-off", "nearby-offline"] {
-            let app = XCUIApplication.introSeen()
-            app.launchArguments += ["-PlainPassport", scene]
-            app.launch()
-            // The drop-down opens by itself in these scenes and brings its rows on screen.
-            let row = app.buttons["passportNearby"].firstMatch
-            _ = row.waitForExistence(timeout: 10)
-            // At the accessibility sizes the scene opens it below the screen: scrolled to by hand.
-            var swipes = 0
-            while !row.isHittable, swipes < 10 {
-                app.swipeUp()
-                swipes += 1
-            }
-            if swipes > 0 { app.swipeUp() }
-            pause(scene == "nearby-found" ? 4 : 2.5)
-            shot(scene)
-            app.terminate()
+            capture(scene)
         }
+    }
+
+    /// The largest text size (AX5, above the matrix's AX3 rows): the found people with Add under
+    /// the name, and the row collapsed again.
+    func testCaptureNearbyLargestText() throws {
+        capture("nearby-found", as: "nearby-found-ax5", textSize: "UICTContentSizeCategoryAccessibilityXXXL")
+    }
+
+    /// One scene: opened by the scene itself, then, for the found people, collapsed again by a
+    /// tap on the row.
+    private func capture(_ scene: String, as name: String? = nil, textSize: String? = nil) {
+        let name = name ?? scene
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPassport", scene]
+        if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
+        app.launch()
+        // The drop-down opens by itself in these scenes and brings its rows on screen.
+        let row = app.buttons["passportNearby"].firstMatch
+        _ = row.waitForExistence(timeout: 10)
+        // At the accessibility sizes the scene opens it below the screen: scrolled to by hand.
+        var swipes = 0
+        while !row.isHittable, swipes < 10 {
+            app.swipeUp()
+            swipes += 1
+        }
+        if swipes > 0 { app.swipeUp() }
+        pause(scene == "nearby-found" ? 4 : 2.5)
+        shot(name)
+        if scene == "nearby-found" {
+            // Collapsed: the row alone, the people it found behind it.
+            for _ in 0..<3 where !row.isHittable {
+                app.swipeDown()
+                pause(0.5)
+            }
+            if row.isHittable { row.tap() }
+            pause(1.5)
+            shot("\(name)-collapsed")
+        }
+        app.terminate()
     }
 
     private func shot(_ name: String) {

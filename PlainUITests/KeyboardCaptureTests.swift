@@ -229,6 +229,63 @@ final class KeyboardCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// New Message's search with a name typed, and New Group's name with two people picked.
+    func testKeyboard9NewMessage() throws {
+        guard wanted("kb-new-message") || wanted("kb-new-group") else { return }
+        let app = launchMessages("standard", open: "list")
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
+        pause(1)
+        if app.keyboards.firstMatch.exists {
+            app.closeSearchSheet()
+            pause(1)
+        }
+        // On the Duo's inner screen Messages is the side pane's: the button that is on screen.
+        let new = app.buttons.matching(identifier: "messages.new")
+        _ = new.firstMatch.waitForExistence(timeout: 10)
+        var button: XCUIElement?
+        for _ in 0..<20 {
+            button = new.allElementsBoundByIndex.first { $0.isHittable }
+            if button != nil { break }
+            pause(0.5)
+        }
+        (button ?? new.firstMatch).tap()
+        let people = app.descendants(matching: .any).matching(identifier: "messages.people.row")
+        XCTAssertTrue(people.firstMatch.waitForExistence(timeout: 8))
+        pause(1)
+        if wanted("kb-new-message") {
+            let search = app.textFields["messages.people.search"].firstMatch
+            if search.waitForExistence(timeout: 5) {
+                search.tap()
+                search.typeText("a")
+                pause(1.5)
+            }
+            shot("kb-new-message", app)
+            let clear = app.buttons["Clear text"].firstMatch
+            if clear.exists, clear.isHittable { clear.tap() } else if search.exists { search.typeText(XCUIKeyboardKey.delete.rawValue) }
+            pause(0.6)
+        }
+        if wanted("kb-new-group") {
+            if app.keyboards.firstMatch.exists {
+                app.descendants(matching: .any)["messages.people.row"].firstMatch.swipeDown()
+                pause(0.8)
+            }
+            let newGroup = app.buttons["messages.people.newGroup"].firstMatch
+            if newGroup.waitForExistence(timeout: 5) { newGroup.tap() }
+            pause(0.8)
+            people.element(boundBy: 0).tap()
+            people.element(boundBy: 1).tap()
+            pause(0.6)
+            let name = app.textFields["messages.people.groupName"].firstMatch
+            if name.waitForExistence(timeout: 5) {
+                name.tap()
+                name.typeText("Run club")
+                pause(1.5)
+            }
+            shot("kb-new-group", app)
+        }
+        app.terminate()
+    }
+
     // MARK: Pieces
 
     private func launchMessages(_ scenario: String, open: String) -> XCUIApplication {

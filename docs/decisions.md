@@ -9499,3 +9499,43 @@ user." Research: `docs/research/messages-key-change.md`.
   it); tighter spacing (the buttons stay low in one hand's reach, as on every sign-in part); a
   "Change in Settings" line under the Off row (the brief fixes the row as "Off", and its sheet
   says Open Settings).
+
+## Messages: nothing lost without notice (2026-12-06, r2-not-lost lane)
+
+Review round 2 (`docs/research/messages-review-2026-12-06.md`), package 2: N2, N3, N5 and four
+minors.
+
+- **N2, Read for what lands on screen.** A message that arrives in the conversation on screen
+  moves the read position and now also queues a `read` receipt. Receipts wait for the end of the
+  queue batch, like `delivered`: one `read` per sender, and a message read as it landed gets no
+  separate `delivered` (`read` sets both on the sender's side). Only while Plain is active: a
+  message a background reply's queue read takes is not read by anyone yet. The switch and the
+  request rule are the same as `markRead`'s.
+- **N3, generic notification rows.** A row the extension could not open carries no conversation
+  id, only its push ref (thread). The app used to look it up in the loaded list, which is empty at
+  a cold launch, and computed the refs on the main thread. Now the engine finds it: it waits for
+  its boot, computes the refs off the main thread, and reads the queue once when the conversation
+  is not stored yet (a group whose first message came by push). A tap opens it; no match leaves
+  Plain where it opens. An inline reply is stored and sent as before. If it cannot be stored, it
+  becomes the chat's draft (after any draft there) and one row says "Reply not sent" / "It's saved
+  as a draft in the chat." (a tap opens the chat). With nowhere to keep it, the row's body is the
+  reply itself. No optimistic bubble for a notification reply: the store's change reloads an open
+  thread, and nothing can sit on "Sending" with nothing behind it.
+- **N5, unsend after no answer.** A sealed bundle that got no answer may be on the server. It is
+  never dropped: an unsend before the message has its `seq` keeps the bundle, including one that
+  gave up ("Not Delivered" for `no_answer`), which goes again at once. A send that gives up after
+  it was unsent keeps its bundle too, and goes again on the next connect
+  (`requeueUnanswered`). The resend gets the `seq` (or the self copy brings it), and the unsend
+  follows. Only a refusal, which the server answered, still removes it.
+- **Stream handle.** Each stream run has a number; a cancelled run that ends after the next one
+  started leaves its handle and the connection state alone.
+- **Last acknowledgement.** `didConnect` acknowledges the committed cursor when the last ack's
+  answer was lost. The stored mark only grows (the connect's and a batch's can cross).
+- **"Visible" after the background.** `setActive(true)` reads what came meanwhile in the
+  conversation still on screen and starts its signal again; before the stream is up it retries
+  every second (`FixedChoices.messagesVisibleRetry`), so the first push back is held.
+- **Muted mention.** A muted group still alerts for a mention of you or a reply to you
+  (notifications §5), so those unread messages count in the badge (`unreadMentions`, read only for
+  a muted group). A muted DM still counts nothing. This replaces "mentions in a muted group are not
+  counted either" in the delivery entry above.
+

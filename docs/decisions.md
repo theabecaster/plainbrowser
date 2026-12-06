@@ -10065,8 +10065,16 @@ The owner chose to rebuild the transport without Bluetooth rather than leave Peo
   even across a big office. Mutual presence, sign-in, blocks and rate limits still hold. The
   device test plan checks range.
 - **Privacy on the air:** the instance name is the token; no TXT record and no Multipeer display
-  name. The phone's Bonjour host record comes with any Bonjour service; iOS already publishes it.
-  The device plan records what it shows.
+  name. Each token gets a fresh listener, so a fresh port. The phone's Bonjour host record and
+  addresses still tie successive tokens together for someone listening while the view is open.
+  Rotation limits what the server will name, not on-air linking; the Bluetooth build had the same
+  limit. The device plan records what the host record shows.
+- **Bounded against a flood** (Codex privacy round): the browser's list is read at most once a
+  second, at most 128 new names per read. Phones that answered lately are checked first, then
+  newcomers; one that missed 3 checks in a row is checked every 60 s and gives up its place first
+  when 64 are followed. The listener takes 16 connections a second (`newConnectionLimit`, topped
+  up each second). Values in `FixedChoices+Nearby.swift`.
 - **Own names are never heard:** the browser also finds this phone's service, and a rotated name
-  can linger, so the transport skips its last 8 names. Without that, a phone could resolve its
-  own old token and list itself.
+  can linger, so the transport skips its last 8 names, kept across sessions. Without that, a
+  phone could resolve its own old token (the server excludes the caller, so it would not list
+  itself, but it would spend a request).

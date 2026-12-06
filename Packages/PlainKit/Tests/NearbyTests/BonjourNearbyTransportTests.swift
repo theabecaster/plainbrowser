@@ -48,6 +48,36 @@ import Testing
         #expect(BonjourNearbyTransport(defaults: defaults).authorization == .allowed)
     }
 
+    /// A flood of phones that never answer can't take the checks from someone on the list: who
+    /// answered lately goes first, then newcomers, and the ones that keep missing wait longer.
+    @Test func answeringPeopleAreCheckedFirstAndMissingOnesBackOff() {
+        typealias S = BonjourNearbyTransport.Standing
+        var standings: [String: S] = [:]
+        for i in 0..<60 { standings["fake\(i)"] = S(lastProbe: 0, misses: FixedChoices.nearbyProbeMisses) }
+        standings["recent-fake"] = S(lastProbe: 50, misses: FixedChoices.nearbyProbeMisses)
+        standings["ana"] = S(lastProbe: 90, lastAnswer: 90)
+        standings["new"] = S()
+        standings["busy"] = S(lastProbe: 0, lastAnswer: 95, probing: true)
+        let due = BonjourNearbyTransport.due(standings, now: 100)
+        #expect(Array(due.prefix(2)) == ["ana", "new"])
+        #expect(!due.contains("recent-fake"))
+        #expect(!due.contains("busy"))
+        #expect(due.count == 62)
+        // Ana checked just now: not due again until the interval passes.
+        standings["ana"] = S(lastProbe: 100, lastAnswer: 100)
+        #expect(!BonjourNearbyTransport.due(standings, now: 105).contains("ana"))
+        #expect(BonjourNearbyTransport.due(standings, now: 110).first == "ana")
+    }
+
+    @Test func aNewcomerTakesThePlaceOfThePhoneThatMissesMost() {
+        typealias S = BonjourNearbyTransport.Standing
+        var standings: [String: S] = ["ana": S(lastAnswer: 90), "ben": S(misses: FixedChoices.nearbyProbeMisses - 1)]
+        #expect(BonjourNearbyTransport.evictee(standings) == nil)
+        standings["fake1"] = S(misses: FixedChoices.nearbyProbeMisses)
+        standings["fake2"] = S(misses: FixedChoices.nearbyProbeMisses + 4)
+        #expect(BonjourNearbyTransport.evictee(standings) == "fake2")
+    }
+
     /// Two transports in one process find each other over Bonjour, never themselves, and a
     /// stopped one is no longer heard. It needs a network with multicast: opt in with
     /// `PLAIN_NEARBY_LIVE=1` (a test Mac over SSH has Local Network access, TN3179).

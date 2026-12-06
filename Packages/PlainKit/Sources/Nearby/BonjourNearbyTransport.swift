@@ -11,9 +11,12 @@ import Network
 /// in iOS 27, and its peer name and discovery info would add nothing the token doesn't carry).
 ///
 /// What anyone around can see is the service's instance name: a random 22-character token,
-/// never a handle or an account id. No TXT record. Bonjour keeps a phone that walked off in its
-/// list for minutes, so a found phone counts as here only while it answers a bare connection
-/// (a handshake, no data) every `nearbyProbeInterval`; those checks are bounded in count and time.
+/// never a handle or an account id. No TXT record. Each token gets a fresh listener, so a fresh
+/// port. Bonjour keeps a phone that walked off in its list for minutes, so a found phone counts
+/// as here only while it answers a bare connection (a handshake, no data) every
+/// `nearbyProbeInterval`. Everything a crowd or a flood of fake services could grow is bounded:
+/// phones followed, checks at once and their time, connections taken per second, and how often
+/// the browser's list is read.
 public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable {
     /// Plain's People Nearby service. Info.plist must list it under NSBonjourServices: iOS
     /// refuses to advertise or browse a type it doesn't list.
@@ -30,12 +33,43 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
             && (bundle.object(forInfoDictionaryKey: "NSBonjourServices") as? [String])?.contains(serviceType) == true
     }
 
+    /// How a followed phone has answered its checks.
+    struct Standing: Equatable, Sendable {
+        var lastProbe: TimeInterval = -.infinity
+        var lastAnswer: TimeInterval = -.infinity
+        /// Checks missed in a row.
+        var misses = 0
+        var probing = false
+    }
+
     private struct Peer {
         /// Where the browser found it: one per interface (Wi-Fi, peer-to-peer Wi-Fi).
         var endpoints: [NWEndpoint]
-        var lastProbe: TimeInterval = -.infinity
+        var standing = Standing()
         var probe: NWConnection?
         var attempt = 0
+    }
+
+    /// The phones to check now, in order: first those that answered lately (so people on the
+    /// list never go for want of a slot), then new ones, then those that keep missing, which are
+    /// checked only every `nearbyProbeBackoff`; the oldest check first within each.
+    static func due(_ standings: [String: Standing], now t: TimeInterval) -> [String] {
+        func rank(_ s: Standing) -> Int {
+            if t - s.lastAnswer <= FixedChoices.nearbyForget { 0 } else if s.misses < FixedChoices.nearbyProbeMisses { 1 } else { 2 }
+        }
+        return standings.filter { _, s in
+            let every = s.misses >= FixedChoices.nearbyProbeMisses ? FixedChoices.nearbyProbeBackoff : FixedChoices.nearbyProbeInterval
+            return !s.probing && t - s.lastProbe >= every
+        }
+        .sorted { (rank($0.value), $0.value.lastProbe, $0.key) < (rank($1.value), $1.value.lastProbe, $1.key) }
+        .map(\.key)
+    }
+
+    /// Who gives up their place to a newcomer when `nearbyPeersAtMost` is full: the phone that
+    /// missed the most checks in a row, never one that missed fewer than `nearbyProbeMisses`.
+    static func evictee(_ standings: [String: Standing]) -> String? {
+        standings.filter { $0.value.misses >= FixedChoices.nearbyProbeMisses }
+            .max { ($0.value.misses, $1.key) < ($1.value.misses, $0.key) }?.key
     }
 
     private let defaults: UserDefaults
@@ -45,10 +79,14 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
     private var browser: NWBrowser?
     private var listener: NWListener?
     private var broadcast: String?
-    /// This phone's own names this session: the browser finds them too, and a rotated one can
-    /// linger, so they are never checked or heard.
+    /// This phone's own last names, kept across sessions: the browser finds them too, and
+    /// Bonjour can keep a rotated one, so they are never checked or heard.
     private var ownNames: [String] = []
     private var peers: [String: Peer] = [:]
+    /// The browser's latest list, read at most once a second.
+    private var results: Set<NWBrowser.Result>?
+    private var lastIngest: TimeInterval = -.infinity
+    private var ingestScheduled = false
     private var attempts = 0
     private var timer: DispatchSourceTimer?
     private var lastRadio: NearbyRadio?
@@ -74,7 +112,7 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
             applyAdvertising()
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(200))
-            timer.setEventHandler { [weak self] in self?.probeDue() }
+            timer.setEventHandler { [weak self] in self?.tick() }
             timer.resume()
             self.timer = timer
         }
@@ -85,7 +123,7 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
             self.broadcast = broadcast
             if let broadcast, !ownNames.contains(broadcast) {
                 ownNames.append(broadcast)
-                if ownNames.count > 8 { ownNames.removeFirst() }
+                if ownNames.count > FixedChoices.nearbyOwnNamesKept { ownNames.removeFirst() }
             }
             applyAdvertising()
         }
@@ -101,7 +139,8 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
             listener = nil
             for peer in peers.values { peer.probe?.cancel() }
             peers.removeAll()
-            ownNames.removeAll()
+            results = nil
+            ingestScheduled = false
             events = nil
             broadcast = nil
             lastRadio = nil
@@ -145,7 +184,8 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         }
         browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
             guard let self, let browser, browser === self.browser else { return }
-            found(results)
+            self.results = results
+            ingestSoon()
         }
         self.browser = browser
         browser.start(queue: queue)
@@ -164,7 +204,7 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
             browser?.cancel()
             browser = nil
             dropPeers()
-            queue.asyncAfter(deadline: .now() + 3) { [weak self] in
+            queue.asyncAfter(deadline: .now() + FixedChoices.nearbyRestartDelay) { [weak self] in
                 guard let self, isStarted, browser == nil else { return }
                 startBrowser()
             }
@@ -184,12 +224,16 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         }
         let service = NWListener.Service(name: broadcast, type: Self.serviceType)
         if let listener {
-            // A rotated token: the old name is withdrawn and the new one registered.
-            if listener.service != service { listener.service = service }
-            return
+            guard listener.service != service else { return }
+            // A rotated token gets a fresh listener, so a fresh port: the old name is withdrawn
+            // with the old listener, and the two are not tied by a port.
+            listener.cancel()
+            self.listener = nil
         }
         guard let listener = try? NWListener(using: Self.parameters) else { return report(.unsupported) }
         listener.service = service
+        // Topped up once a second (`tick`): a flood of connections can't keep this queue busy.
+        listener.newConnectionLimit = FixedChoices.nearbyConnectionsPerSecond
         // A check only needs the handshake: every connection is closed at once, unread.
         listener.newConnectionHandler = { connection in connection.cancel() }
         listener.stateUpdateHandler = { [weak self, weak listener] state in
@@ -201,7 +245,7 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
                 // Advertised again a moment later, under the current token.
                 listener.cancel()
                 self.listener = nil
-                queue.asyncAfter(deadline: .now() + 3) { [weak self] in self?.applyAdvertising() }
+                queue.asyncAfter(deadline: .now() + FixedChoices.nearbyRestartDelay) { [weak self] in self?.applyAdvertising() }
             default:
                 break
             }
@@ -210,26 +254,53 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         listener.start(queue: queue)
     }
 
-    /// The browser's whole list changed: phones advertising Plain's service, each by its name.
-    private func found(_ results: Set<NWBrowser.Result>) {
-        var byName: [String: [NWEndpoint]] = [:]
+    /// Reads the browser's list now, or a second after the last read: a list that changes all the
+    /// time (fake services coming and going) is read at most once a second.
+    private func ingestSoon() {
+        guard !ingestScheduled else { return }
+        ingestScheduled = true
+        let wait = max(0, 1 - (now - lastIngest))
+        queue.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self, ingestScheduled else { return }
+            ingestScheduled = false
+            ingest()
+        }
+    }
+
+    /// Follows the phones advertising Plain's service, each by its name: at most
+    /// `nearbyPeersAtMost`, and a newcomer takes the place of one that keeps missing its checks.
+    private func ingest() {
+        guard isStarted, let results else { return }
+        lastIngest = now
+        var listed: [String: [NWEndpoint]] = [:]
         for result in results {
             // Only a whole token counts: anything else on the service type is someone else's.
-            guard case .service(let name, _, _, _) = result.endpoint, !ownNames.contains(name),
+            guard case .service(let name, _, _, _) = result.endpoint else { continue }
+            if listed[name] != nil {
+                if listed[name]!.count < 4 { listed[name]!.append(result.endpoint) }
+                continue
+            }
+            // Followed phones always; beyond them, a bounded number of new names per read.
+            guard peers[name] != nil || listed.count < FixedChoices.nearbyPeersAtMost * 2, !ownNames.contains(name),
                   NearbyCard.token(fromBroadcast: name) != nil
             else { continue }
-            byName[name, default: []].append(result.endpoint)
+            listed[name] = [result.endpoint]
         }
-        for (name, peer) in peers where byName[name] == nil {
+        for (name, peer) in peers where listed[name] == nil {
             peer.probe?.cancel()
             peers[name] = nil
         }
-        for (name, endpoints) in byName.sorted(by: { $0.key < $1.key }) {
+        for (name, endpoints) in listed {
             if peers[name] != nil {
                 peers[name]?.endpoints = endpoints
-            } else if peers.count < FixedChoices.nearbyPeersAtMost {
-                peers[name] = Peer(endpoints: endpoints)
+                continue
             }
+            if peers.count >= FixedChoices.nearbyPeersAtMost {
+                guard let gone = Self.evictee(peers.mapValues(\.standing)) else { continue }
+                peers[gone]?.probe?.cancel()
+                peers[gone] = nil
+            }
+            peers[name] = Peer(endpoints: endpoints)
         }
         probeDue()
     }
@@ -239,17 +310,19 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         peers.removeAll()
     }
 
-    /// Checks the phones whose last check is old enough, the oldest first, a few at a time.
+    /// Once a second: tops up the listener's connection budget and runs the checks that are due.
+    private func tick() {
+        listener?.newConnectionLimit = FixedChoices.nearbyConnectionsPerSecond
+        probeDue()
+    }
+
+    /// Starts the checks that are due, a few at a time (`due`).
     private func probeDue() {
         guard isStarted, lastRadio == .ready else { return }
-        let t = now
-        var running = peers.values.count { $0.probe != nil }
-        let due = peers.filter { $0.value.probe == nil && t - $0.value.lastProbe >= FixedChoices.nearbyProbeInterval }
-            .sorted { $0.value.lastProbe < $1.value.lastProbe }
-        for (name, _) in due {
-            guard running < FixedChoices.nearbyProbesAtOnce else { break }
+        let running = peers.values.count { $0.probe != nil }
+        guard running < FixedChoices.nearbyProbesAtOnce else { return }
+        for name in Self.due(peers.mapValues(\.standing), now: now).prefix(FixedChoices.nearbyProbesAtOnce - running) {
             probe(name)
-            running += 1
         }
     }
 
@@ -259,7 +332,8 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         let attempt = attempts
         let connection = NWConnection(to: endpoint, using: Self.parameters)
         peer.probe = connection
-        peer.lastProbe = now
+        peer.standing.probing = true
+        peer.standing.lastProbe = now
         peer.attempt = attempt
         peers[name] = peer
         connection.stateUpdateHandler = { [weak self] state in
@@ -283,9 +357,14 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
     private func finishProbe(_ name: String, attempt: Int, answered: Bool) {
         guard var peer = peers[name], peer.attempt == attempt, let connection = peer.probe else { return }
         peer.probe = nil
-        if !answered, peer.endpoints.count > 1 {
+        peer.standing.probing = false
+        if answered {
+            peer.standing.lastAnswer = now
+            peer.standing.misses = 0
+        } else {
+            peer.standing.misses += 1
             // The next check goes another way (the other interface).
-            peer.endpoints.append(peer.endpoints.removeFirst())
+            if peer.endpoints.count > 1 { peer.endpoints.append(peer.endpoints.removeFirst()) }
         }
         peers[name] = peer
         connection.stateUpdateHandler = nil

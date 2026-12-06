@@ -55,15 +55,26 @@ Bonjour. The token, the sealed card, the server and the UI stayed.
 
 - **Broadcast:** a random 16-byte token as 22 base64url characters. It's the Bonjour instance
   name of Plain's service `_plain-nearby._tcp`, with no TXT record. Never a handle, an account id
-  or a name. A new token every 4 minutes while open; the listener's service is replaced in place,
-  and Bonjour withdraws the old name. A token that could not be replaced (offline) leaves the
+  or a name. A new token every 4 minutes while open, each on a fresh listener (a fresh port);
+  Bonjour withdraws the old name with the old listener. A token that could not be replaced (offline) leaves the
   network at 9 minutes, inside the server's 10.
-- **Listening and checking.** The phone browses for the service and keeps up to 64 phones whose
-  instance name is a whole token, never its own (its last 8 names). Each is checked with a TCP
-  handshake every 10 s, at most 4 at once, with a 5 s timeout. A check that answers counts as
-  "heard". The other phone closes every connection at once and reads nothing.
-- **What others can see.** The service name (the token) and the phone's Bonjour host record,
-  which iOS already publishes for its own services. Plain adds no name, handle or account id.
+- **Listening and checking.** The phone browses for the service and follows up to 64 phones whose
+  instance name is a whole token, never its own (its last 8 names, kept across sessions). Each is
+  checked with a TCP handshake every 10 s, at most 4 at once, with a 5 s timeout. A check that
+  answers counts as "heard". The other phone closes every connection at once and reads nothing.
+- **Bounded against a flood.** The browser's list is read at most once a second, and at most 128
+  new names per read. Phones that answered in the last 30 s are checked first, then newcomers;
+  one that missed 3 checks in a row is checked only every 60 s and is the first to give up its
+  place when 64 are followed. The listener takes at most 16 connections a second.
+- **What others can see.** The service name (the token), the phone's Bonjour host record and its
+  addresses. Plain adds no name, handle or account id.
+- **What rotation does and doesn't hide.** A new token stops naming anyone at the server within
+  minutes. It doesn't make the phone unlinkable on the air: while the view is open, someone
+  listening on the same network or in peer-to-peer range can tie successive tokens together by
+  the host record and the addresses, which stay the same. The port changes with each token, so it
+  doesn't add a link. The Bluetooth build had the same limit (the radio address rotates on its own
+  clock). It matters only while the view is open, and the host record names a phone only if iOS
+  puts the device name in it (device plan step 9).
 - **Replay:** what the server said a token names is trusted 5 minutes, then asked again, so a
   recorded token replayed later can't keep someone listed past the server's own answer.
 - **Server (wire §8A):** before advertising, the phone publishes `id = SHA-256("plain.nearby.id.v1\0"

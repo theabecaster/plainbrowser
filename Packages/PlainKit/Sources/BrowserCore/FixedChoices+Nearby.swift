@@ -38,4 +38,16 @@ extension FixedChoices {
     /// Phones followed at once: anything beyond is left out, so a flood of fake services can't
     /// turn into a flood of connections or server requests.
     public static let nearbyPeersAtMost = 64
+    /// A phone that missed this many checks in a row is checked only every `nearbyProbeBackoff`,
+    /// and is the first to give up its place to a newcomer when `nearbyPeersAtMost` is full.
+    public static let nearbyProbeMisses = 3
+    public static let nearbyProbeBackoff: TimeInterval = 60
+    /// Connections this phone's own listener takes per second; more wait or are refused by the
+    /// system. Each is closed unread, and 64 phones checking every 10 s make about 6.
+    public static let nearbyConnectionsPerSecond = 16
+    /// This phone's last names it never checks or hears: the browser finds its own service too,
+    /// and Bonjour can keep a rotated name for a while (8 names: over half an hour of rotations).
+    public static let nearbyOwnNamesKept = 8
+    /// A browser or listener that failed (the network changed under it) is made again after this.
+    public static let nearbyRestartDelay: TimeInterval = 3
 }

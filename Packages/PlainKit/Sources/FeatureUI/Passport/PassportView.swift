@@ -697,7 +697,14 @@ private struct RequestRow: View {
                     .accessibilityIdentifier("requestReport")
             }
             if let block = coordinator.onBlockRequest {
-                Button(role: .destructive) { block(request) } label: { Label("Block @\(request.from.handle)", systemImage: "hand.raised") }
+                Button(role: .destructive) { block(request) } label: {
+                    // The glyph in the label's red: the menu's tint would make it blue.
+                    Label {
+                        Text("Block @\(request.from.handle)")
+                    } icon: {
+                        Image(uiImage: UIImage(systemName: "hand.raised")?.withTintColor(UIColor(Style.destructive), renderingMode: .alwaysOriginal) ?? UIImage())
+                    }
+                }
                     .accessibilityIdentifier("requestBlock")
             }
         } label: {

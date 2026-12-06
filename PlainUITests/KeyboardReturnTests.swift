@@ -67,6 +67,11 @@ final class KeyboardReturnTests: XCTestCase {
         app.launch()
         let pinned = app.descendants(matching: .any).matching(identifier: "messages.pinned").firstMatch
         XCTAssertTrue(pinned.waitForExistence(timeout: 30))
+        // On a wide window the start page's search can hold the keyboard over the pane.
+        if app.keyboards.firstMatch.exists {
+            app.closeSearchSheet()
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+        }
         pinned.tap()
         let field = app.textViews["chat.composer.field"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))

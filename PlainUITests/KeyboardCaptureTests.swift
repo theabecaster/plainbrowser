@@ -237,6 +237,11 @@ final class KeyboardCaptureTests: XCTestCase {
         let list = app.descendants(matching: .any)["messages.list"].firstMatch
         guard list.waitForExistence(timeout: 30) else { return false }
         pause(1)
+        // On a wide window the start page's search can hold the keyboard over the pane.
+        if app.keyboards.firstMatch.exists {
+            app.closeSearchSheet()
+            pause(1)
+        }
         let match = NSPredicate(format: "label BEGINSWITH %@", title)
         let pinned = app.descendants(matching: .any).matching(identifier: "messages.pinned").matching(match).firstMatch
         let row = app.descendants(matching: .any).matching(identifier: "messages.row").matching(match).firstMatch

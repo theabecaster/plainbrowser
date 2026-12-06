@@ -29,20 +29,23 @@ type BannedObject struct {
 	At        int64  `json:"at"`
 	Rule      int    `json:"rule"`
 	Handle    string `json:"handle"`
-	Tags      []B64  `json:"tags"`
+	// HandleTag replaces Handle for an account banned after it deleted
+	// itself: its pending case kept only the handle's keyed hash.
+	HandleTag B64   `json:"handle_tag,omitempty"`
+	Tags      []B64 `json:"tags"`
 }
 
 // lockForSanction takes 7.1's locks: the accounts rows of the account and
 // of its inviter in ascending id order, then the account's pending case,
 // then its account_guard, all FOR UPDATE.
-func lockForSanction(ctx context.Context, tx pgx.Tx, id ids.ID) (a *account, inviter *ids.ID, caseTags [][]byte, caseHandle *string, hasCase bool, err error) {
+func lockForSanction(ctx context.Context, tx pgx.Tx, id ids.ID) (a *account, inviter *ids.ID, caseTags [][]byte, caseHandle *string, caseHandleTag []byte, hasCase bool, err error) {
 	// The inviter is read first without a lock, then both rows are locked
 	// in id order and the inviter is checked again.
 	for {
 		var by *ids.ID
 		err = tx.QueryRow(ctx, `SELECT invited_by FROM accounts WHERE id = $1`, id).Scan(&by)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil, nil, nil, false, err
+			return nil, nil, nil, nil, nil, false, err
 		}
 		rows := []ids.ID{id}
 		if by != nil {
@@ -50,12 +53,12 @@ func lockForSanction(ctx context.Context, tx pgx.Tx, id ids.ID) (a *account, inv
 		}
 		sort.Slice(rows, func(i, j int) bool { return string(rows[i][:]) < string(rows[j][:]) })
 		if _, err = tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = ANY($1) ORDER BY id FOR UPDATE`, rows); err != nil {
-			return nil, nil, nil, nil, false, err
+			return nil, nil, nil, nil, nil, false, err
 		}
 		var again *ids.ID
 		err = tx.QueryRow(ctx, `SELECT invited_by FROM accounts WHERE id = $1`, id).Scan(&again)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil, nil, nil, false, err
+			return nil, nil, nil, nil, nil, false, err
 		}
 		if (again == nil) == (by == nil) && (by == nil || *again == *by) {
 			inviter = by
@@ -63,19 +66,19 @@ func lockForSanction(ctx context.Context, tx pgx.Tx, id ids.ID) (a *account, inv
 		}
 	}
 	if a, err = lockAccount(ctx, tx, id); err != nil {
-		return nil, nil, nil, nil, false, err
+		return nil, nil, nil, nil, nil, false, err
 	}
-	err = tx.QueryRow(ctx, `SELECT tags, handle FROM pending_cases WHERE account_id = $1 FOR UPDATE`, id).Scan(&caseTags, &caseHandle)
+	err = tx.QueryRow(ctx, `SELECT tags, handle, handle_tag FROM pending_cases WHERE account_id = $1 FOR UPDATE`, id).Scan(&caseTags, &caseHandle, &caseHandleTag)
 	switch {
 	case err == nil:
 		hasCase = true
 	case !errors.Is(err, pgx.ErrNoRows):
-		return nil, nil, nil, nil, false, err
+		return nil, nil, nil, nil, nil, false, err
 	}
 	if _, err = tx.Exec(ctx, `SELECT 1 FROM account_guard WHERE account_id = $1 FOR UPDATE`, id); err != nil {
-		return nil, nil, nil, nil, false, err
+		return nil, nil, nil, nil, nil, false, err
 	}
-	return a, inviter, caseTags, caseHandle, hasCase, nil
+	return a, inviter, caseTags, caseHandle, caseHandleTag, hasCase, nil
 }
 
 // Ban bans an account (moderation 7.1) in one transaction. It is
@@ -89,12 +92,13 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID) 
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
 		result = "banned"
-		a, inviter, caseTags, caseHandle, hasCase, err := lockForSanction(ctx, tx, id)
+		a, inviter, caseTags, caseHandle, caseHandleTag, hasCase, err := lockForSanction(ctx, tx, id)
 		if err != nil {
 			return err
 		}
 		// 2. The tombstone tags, under those locks.
 		var tags [][]byte
+		var handleTag []byte
 		handle := ""
 		switch {
 		case a != nil:
@@ -109,8 +113,10 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID) 
 			}
 		case hasCase:
 			tags = caseTags
-			if caseHandle != nil {
-				handle = *caseHandle
+			handleTag = caseHandleTag
+			if caseHandle != nil && handleTag == nil {
+				// A case the previous build wrote during a deploy: hashed now.
+				handleTag = s.HandleTag(*caseHandle)
 			}
 		default:
 			// Deleted, no pending case: banned before, or nothing to ban.
@@ -133,7 +139,7 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID) 
 			return nil
 		}
 		// 3. The deletion-list object, before the database changes.
-		obj := BannedObject{V: 1, AccountID: id, At: now.UnixMilli(), Rule: rule, Handle: handle, Tags: []B64{}}
+		obj := BannedObject{V: 1, AccountID: id, At: now.UnixMilli(), Rule: rule, Handle: handle, HandleTag: handleTag, Tags: []B64{}}
 		for _, t := range tags {
 			obj.Tags = append(obj.Tags, t)
 		}
@@ -184,7 +190,7 @@ func (s *Service) Ban(ctx context.Context, id ids.ID, rule int, report *ids.ID) 
 func (s *Service) Unban(ctx context.Context, id ids.ID) error {
 	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
-		a, _, _, _, _, err := lockForSanction(ctx, tx, id)
+		a, _, _, _, _, _, err := lockForSanction(ctx, tx, id)
 		if err != nil {
 			return err
 		}

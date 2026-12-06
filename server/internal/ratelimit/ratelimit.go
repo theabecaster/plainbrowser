@@ -140,6 +140,34 @@ func Sweep(ctx context.Context, q db.Querier, now time.Time) error {
 	return err
 }
 
+// Reserve counts one use of rule for key only while the window holds fewer
+// than rule.Limit: the look and the count are one statement, so concurrent
+// callers never pass more than the limit, and a refusal counts nothing
+// (review N18). Release gives the use back.
+func Reserve(ctx context.Context, q db.Querier, now time.Time, rule Rule, key []byte) error {
+	start, end := windowOf(now, rule.Window)
+	tag, err := q.Exec(ctx, `INSERT INTO rate_limits AS r (bucket, key, window_start, window_end, n)
+		SELECT $1, $2, $3, $4, 1 WHERE $5::int > 0
+		ON CONFLICT (bucket, key, window_start) DO UPDATE SET n = r.n + 1 WHERE r.n < $5::int`,
+		rule.Bucket, key, start, end, rule.Limit)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return httpx.RateLimited(retryAfter(now, end))
+	}
+	return nil
+}
+
+// Release gives back one use that Reserve counted at the time at (the same
+// window), for an action that then did not happen.
+func Release(ctx context.Context, q db.Querier, at time.Time, rule Rule, key []byte) error {
+	start, _ := windowOf(at, rule.Window)
+	_, err := q.Exec(ctx, `UPDATE rate_limits SET n = n - 1 WHERE bucket = $1 AND key = $2 AND window_start = $3 AND n > 0`,
+		rule.Bucket, key, start)
+	return err
+}
+
 // Window is a moderation window: the clock minute, the clock hour or the
 // UTC day.
 type Window time.Duration

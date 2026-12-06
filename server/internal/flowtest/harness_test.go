@@ -92,7 +92,7 @@ func (h *hooks) DeleteAccountData(_ context.Context, _ pgx.Tx, account ids.ID, _
 	return nil
 }
 
-func (h *hooks) PreserveForReports(context.Context, pgx.Tx, ids.ID, [][]byte, string, time.Time) error {
+func (h *hooks) PreserveForReports(context.Context, pgx.Tx, ids.ID, [][]byte, []byte, time.Time) error {
 	return nil
 }
 

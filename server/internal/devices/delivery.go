@@ -244,6 +244,16 @@ func checkAdds(ctx context.Context, tx pgx.Tx, actor ids.ID, create bool, added 
 		if acc {
 			continue
 		}
+		// An account that deleted dmRequestMax of the actor's group requests
+		// is not asked again: "Couldn't add @ana.", as for a block.
+		var declined int
+		if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT n FROM group_declines WHERE account_id = $1 AND requester = $2), 0)`,
+			a, actor).Scan(&declined); err != nil {
+			return nil, err
+		}
+		if declined >= dmRequestMax {
+			return nil, errNotAllowed
+		}
 		// At most 5 group requests from accounts it has not accepted.
 		var n int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM conversation_members m JOIN conversations c ON c.id = m.conversation_id

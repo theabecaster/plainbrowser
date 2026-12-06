@@ -266,10 +266,13 @@ func (s *Service) HandleHandleSet(w http.ResponseWriter, r *http.Request) error 
 		if tag.RowsAffected() != 1 {
 			return e409("handle_taken")
 		}
-		// The first handle activates the account; a later one is a change.
+		// The first handle activates the account and counts it against the
+		// service's daily limit (review N19); a later one is a change.
 		var changed *time.Time
 		if a.State == "active" {
 			changed = &now
+		} else if err := s.countCreated(ctx, tx, a.ID, now); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE accounts SET handle = $2, state = 'active', handle_changed_at = coalesce($3, handle_changed_at)
 			WHERE id = $1`, a.ID, h, changed); err != nil {

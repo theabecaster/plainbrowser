@@ -250,3 +250,53 @@ func TestCountUnderGuardLockIsExact(t *testing.T) {
 		t.Fatalf("passed %d, want exactly 10", passed.Load())
 	}
 }
+
+// Review N18: Reserve never passes more than the limit, even at once, a
+// refusal counts nothing, and Release gives a use back.
+func TestReserveIsExactAndReleases(t *testing.T) {
+	ctx := context.Background()
+	pool := testpg.Pool(t)
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	rule := ratelimit.Rule{Bucket: "r", Limit: 10, Window: 24 * time.Hour}
+	var passed atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 40; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if ratelimit.Reserve(ctx, pool, now, rule, []byte("k")) == nil {
+				passed.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if passed.Load() != 10 {
+		t.Fatalf("passed %d, want exactly 10", passed.Load())
+	}
+	if n, _ := ratelimit.Current(ctx, pool, now, rule, []byte("k")); n != 10 {
+		t.Fatalf("refusals counted: n = %d", n)
+	}
+	if got := retry(t, ratelimit.Reserve(ctx, pool, now, rule, []byte("k"))); got != 12*3600 {
+		t.Errorf("retry_after_s = %d", got)
+	}
+	// A lower limit on the same bucket stops earlier: a pool inside a budget.
+	if err := ratelimit.Reserve(ctx, pool, now, ratelimit.Rule{Bucket: "r", Limit: 8, Window: 24 * time.Hour}, []byte("k")); err == nil {
+		t.Fatal("a lower limit passed")
+	}
+	if err := ratelimit.Release(ctx, pool, now, rule, []byte("k")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ratelimit.Reserve(ctx, pool, now, rule, []byte("k")); err != nil {
+		t.Fatalf("a released use did not come back: %v", err)
+	}
+	// Release never goes below zero; a zero limit passes nothing.
+	for i := 0; i < 20; i++ {
+		_ = ratelimit.Release(ctx, pool, now, rule, []byte("k"))
+	}
+	if n, _ := ratelimit.Current(ctx, pool, now, rule, []byte("k")); n != 0 {
+		t.Fatalf("n = %d after releases", n)
+	}
+	if ratelimit.Reserve(ctx, pool, now, ratelimit.Rule{Bucket: "z", Limit: 0, Window: time.Hour}, []byte("k")) == nil {
+		t.Fatal("a zero limit passed")
+	}
+}

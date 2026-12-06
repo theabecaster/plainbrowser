@@ -18,6 +18,16 @@ import (
 // Interval is how often the checks are evaluated.
 const Interval = 60 * time.Second
 
+// CheckTimeout bounds each check of an evaluation, and StaleAfter is how
+// old the last finished evaluation may be before /readyz reports
+// "checks_stalled" (review round 2): a database that stops answering
+// without closing the connection must not leave the last green answer
+// standing.
+const (
+	CheckTimeout = 10 * time.Second
+	StaleAfter   = 3 * Interval
+)
+
 // Check returns the readiness codes whose condition holds now. Codes carry
 // no user data.
 type Check func(ctx context.Context) []string
@@ -27,13 +37,31 @@ type Check func(ctx context.Context) []string
 type Health struct {
 	apiOpen atomic.Bool
 	last    atomic.Pointer[[]string]
+	// done is when the last evaluation finished (unix nanoseconds); before
+	// the first, when the Health was made.
+	done atomic.Int64
+
+	// Now and Timeout replace time.Now and CheckTimeout in tests.
+	Now     func() time.Time
+	Timeout time.Duration
 
 	mu     sync.Mutex
 	checks []Check
 }
 
 // New returns a Health that reports "starting" until APIOpen is called.
-func New() *Health { return &Health{} }
+func New() *Health {
+	h := &Health{}
+	h.done.Store(h.now().UnixNano())
+	return h
+}
+
+func (h *Health) now() time.Time {
+	if h.Now != nil {
+		return h.Now()
+	}
+	return time.Now()
+}
 
 // Register adds a check. Call before Run.
 func (h *Health) Register(c Check) {
@@ -53,11 +81,17 @@ func (h *Health) Evaluate(ctx context.Context) {
 	h.mu.Lock()
 	checks := append([]Check(nil), h.checks...)
 	h.mu.Unlock()
+	timeout := h.Timeout
+	if timeout <= 0 {
+		timeout = CheckTimeout
+	}
 	set := map[string]struct{}{}
 	for _, c := range checks {
-		for _, code := range c(ctx) {
+		cctx, cancel := context.WithTimeout(ctx, timeout)
+		for _, code := range c(cctx) {
 			set[code] = struct{}{}
 		}
+		cancel()
 	}
 	codes := make([]string, 0, len(set))
 	for c := range set {
@@ -65,6 +99,7 @@ func (h *Health) Evaluate(ctx context.Context) {
 	}
 	sort.Strings(codes)
 	h.last.Store(&codes)
+	h.done.Store(h.now().UnixNano())
 }
 
 // Run evaluates at once and then every Interval until ctx ends.
@@ -82,11 +117,15 @@ func (h *Health) Run(ctx context.Context) {
 }
 
 // Codes returns the failing codes: "starting" while the API is not open,
-// plus the last evaluation's.
+// "checks_stalled" while no evaluation finished in StaleAfter (one is stuck
+// on a dependency that never answers), plus the last evaluation's.
 func (h *Health) Codes() []string {
 	var codes []string
 	if !h.apiOpen.Load() {
 		codes = append(codes, "starting")
+	}
+	if h.now().Sub(time.Unix(0, h.done.Load())) > StaleAfter {
+		codes = append(codes, "checks_stalled")
 	}
 	if last := h.last.Load(); last != nil {
 		codes = append(codes, *last...)

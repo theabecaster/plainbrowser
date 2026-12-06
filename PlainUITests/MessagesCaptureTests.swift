@@ -87,11 +87,18 @@ final class MessagesCaptureTests: XCTestCase {
         XCTAssertTrue(conversation.waitForExistence(timeout: 10))
         pause(1.5)
         shot("group")
-        app.descendants(matching: .any)["chat.title"].firstMatch.tap()
+        onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
         pause(1)
         shot("group-info-medium")
-        // On a short screen the members are under the medium sheet's fold.
-        for _ in 0..<3 where !app.buttons["chat.info.add"].firstMatch.exists {
+        // On a short screen the members are under the medium sheet's fold: the sheet goes up by
+        // its title (a swipe on the app can land on the page beside it).
+        let infoTitle = app.staticTexts["Info"].firstMatch
+        if !app.buttons["chat.info.add"].firstMatch.isHittable, infoTitle.waitForExistence(timeout: 5) {
+            infoTitle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: app.windowPoint(CGVector(dx: 0.5, dy: 0.08)))
+            pause(1)
+        }
+        for _ in 0..<3 where !app.buttons["chat.info.add"].firstMatch.isHittable {
             app.swipeUp()
             pause(0.6)
         }
@@ -132,7 +139,7 @@ final class MessagesCaptureTests: XCTestCase {
             shot("conversation-\(name)")
             if name == "long" {
                 // Further up: the jump button shows; a pull shows the times.
-                let messages = app.descendants(matching: .any)["chat.messages"].firstMatch
+                let messages = onScreen(app.descendants(matching: .any).matching(identifier: "chat.messages"))
                 messages.swipeDown(velocity: .fast)
                 pause(1.5)
                 XCTAssertTrue(app.descendants(matching: .any)["chat.jump"].firstMatch.waitForExistence(timeout: 5), "Jump to latest shows")
@@ -199,7 +206,7 @@ final class MessagesCaptureTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
         pause(2)
         shot("service-list")
-        let row = app.descendants(matching: .any).matching(identifier: "messages.row").element(boundBy: 0)
+        let row = onScreen(app.descendants(matching: .any).matching(identifier: "messages.row"))
         XCTAssertTrue(row.waitForExistence(timeout: 10), "the engine's conversations show")
         row.tap()
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
@@ -221,12 +228,12 @@ final class MessagesCaptureTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list"]
         app.launch()
-        let row = app.descendants(matching: .any).matching(identifier: "messages.row").element(boundBy: 0)
+        let row = onScreen(app.descendants(matching: .any).matching(identifier: "messages.row"), timeout: 30)
         XCTAssertTrue(row.waitForExistence(timeout: 30), "the engine's conversations show")
         row.tap()
         XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 10))
         pause(1.5)
-        app.descendants(matching: .any)["chat.title"].firstMatch.tap()
+        onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
         pause(1.2)
         // The sheet opens at its medium height: drag it up by its title to see every row.
         let title = app.staticTexts["Info"].firstMatch
@@ -392,6 +399,17 @@ final class MessagesCaptureTests: XCTestCase {
     }
 
     // MARK: Pieces
+
+    /// The copy of an element that is on screen: beside the page (the side pane) the full-screen
+    /// Messages keeps a hidden copy of the same rows and controls.
+    private func onScreen(_ query: XCUIElementQuery, timeout: TimeInterval = 10) -> XCUIElement {
+        _ = query.firstMatch.waitForExistence(timeout: timeout)
+        for _ in 0..<10 {
+            if let element = query.allElementsBoundByIndex.first(where: { $0.isHittable }) { return element }
+            pause(0.5)
+        }
+        return query.firstMatch
+    }
 
     private func launch(scenario: String, open: String?) -> XCUIApplication {
         let app = XCUIApplication.introSeen()

@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import PlainSQLite
+import PlainTestSupport
 import Synchronization
 @testable import Storage
 import Testing
@@ -186,7 +187,9 @@ import Testing
         return clock.now - start
     }
 
-    @Test func trackingAddsLittleToHistoryWrites() async throws {
+    /// A wall-clock ratio of two async runs: a burst of host load during one side fails it, so it
+    /// runs only with PLAIN_SLOW_TESTS=1.
+    @Test(.enabled(if: SlowTests.enabled, SlowTests.reason)) func trackingAddsLittleToHistoryWrites() async throws {
         let off = try AppDatabase.inMemory()
         let on = try AppDatabase.inMemory()
         try await on.startSyncTracking()
@@ -202,48 +205,7 @@ import Testing
 /// Every wait is bounded, and each write waits for the value before it, so coalescing never hides
 /// a value.
 @Suite struct ChangeStreamTests {
-    /// Collects a stream on its own task.
-    private final class Collected<Element: Sendable>: Sendable {
-        private final class State: Sendable {
-            let values = Mutex<[Element]>([])
-            let finished = Mutex(false)
-        }
-
-        private let state = State()
-        private let task: Task<Void, Never>
-
-        init(_ stream: AsyncStream<Element>) {
-            let state = state
-            task = Task {
-                for await value in stream { state.values.withLock { $0.append(value) } }
-                state.finished.withLock { $0 = true }
-            }
-        }
-
-        deinit { task.cancel() }
-
-        var all: [Element] { state.values.withLock { $0 } }
-        func cancel() { task.cancel() }
-
-        /// True once `count` values arrived, false after `timeout`.
-        func has(_ count: Int, timeout: Duration = .seconds(5)) async -> Bool {
-            await poll(timeout) { self.all.count >= count }
-        }
-
-        /// True once the stream ended, false after `timeout`.
-        func ended(timeout: Duration = .seconds(5)) async -> Bool {
-            await poll(timeout) { self.state.finished.withLock { $0 } }
-        }
-
-        private func poll(_ timeout: Duration, _ done: () -> Bool) async -> Bool {
-            let deadline = ContinuousClock.now + timeout
-            while !done() {
-                if ContinuousClock.now >= deadline { return false }
-                try? await Task.sleep(for: .milliseconds(5))
-            }
-            return true
-        }
-    }
+    private typealias Collected = StreamCollector
 
     private let a = URL(string: "https://a.example/")!
     private let b = URL(string: "https://b.example/")!

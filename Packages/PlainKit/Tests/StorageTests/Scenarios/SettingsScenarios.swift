@@ -4,8 +4,8 @@ import Foundation
 import Testing
 
 /// Settings: defaults, saves, updates and the custom search engine.
-@Suite struct SettingsScenarios {
-    @Test func settings() async throws {
+struct SettingsScenarios {
+    func settings() async throws {
         let run = try ScenarioRun("Settings")
         let db = run.database, i = run.inputs
         try await run.step("settings() defaults") { try await db.settings() }

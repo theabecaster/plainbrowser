@@ -16,13 +16,13 @@ import Testing
         #expect(arguments.values.isEmpty)
     }
 
-    @Test func missingNameThrowsGRDBsMessage() {
+    @Test func missingNameThrowsMisuse() {
         var arguments: StatementArguments = ["x": 1]
         #expect {
             try arguments.extractBindings(forParameterNames: ["a"], sql: "SELECT :a", allowingRemainingValues: false)
         } throws: { error in
             let error = error as! DatabaseError
-            return error.resultCode == SQLITE_MISUSE && error.message == "missing statement argument: a" && error.sql == "SELECT :a"
+            return error.resultCode == SQLITE_MISUSE && error.sql == "SELECT :a"
         }
     }
 

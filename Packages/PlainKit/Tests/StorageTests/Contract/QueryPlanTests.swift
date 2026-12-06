@@ -2,20 +2,12 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// The query-plan gate (`QueryPlanCheck`) on a fresh capture: every scenario runs again in this
-/// test, on whatever backend the build has, and its SELECTs with their own bindings are explained
-/// on a copy of `current.sqlite` and compared with the plans S0 froze for the statements they
-/// line up with in the golden transcripts. On GRDB the fresh capture equals the goldens; later
-/// steps run this same test on theirs. Regenerating freezes `Goldens/plans/plans.json` from the
-/// fresh capture.
+/// The query-plan gate (`QueryPlanCheck`): every scenario runs in this test, and each SELECT it
+/// ran, with its own bindings, is explained on a copy of `current.sqlite` and must plan as
+/// `Goldens/plans/plans.json` froze it (S0, on GRDB). A SELECT the app no longer runs, or a new one,
+/// fails too: freeze its plan on purpose with `PLAIN_REGENERATE_GOLDENS=1`. Statements the reviewed
+/// SQL allowlist rewrote (a record's `*` expanded to its columns) are looked up under S0's text.
 @Suite struct QueryPlanTests {
-    static func transcripts() throws -> [Transcript] {
-        let folder = Goldens.bundled("Goldens", "transcripts")
-        return try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted().filter { $0.hasSuffix(".json") }.map {
-            try JSONDecoder().decode(Transcript.self, from: Data(contentsOf: folder.appending(path: $0)))
-        }
-    }
-
     /// Every transcript scenario, run now.
     static func captureEveryScenario() async throws -> [String: Transcript] {
         try await DownloadsFaviconsScenarios().downloadsAndFavicons()
@@ -36,27 +28,34 @@ import Testing
         return FreshCaptures.all()
     }
 
-    @Test(.disabled(if: Goldens.regeneratingFixtures)) func freshCapturePlansAsS0Froze() async throws {
+    @Test func everySelectPlansAsFrozen() async throws {
         let fresh = try await Self.captureEveryScenario()
-        let goldens = try Self.transcripts()
-        #expect(Set(fresh.keys) == Set(goldens.map(\.scenario)), "a scenario has no golden, or a golden no scenario")
-        var candidates: [QueryPlanCheck.Candidate] = []
-        for golden in goldens {
-            guard let capture = fresh[golden.scenario] else { continue }
-            let (pairs, problems) = QueryPlanCheck.candidates(golden: golden, candidate: capture)
-            #expect(problems.isEmpty, "\(problems)")
-            candidates += pairs
+        #expect(fresh.count == 16, "a scenario stopped capturing: \(fresh.keys.sorted())")
+        let s0Text = Dictionary(try TranscriptGate.allowlist().map { ($0.candidate, $0.s0) }, uniquingKeysWith: { a, _ in a })
+        // The first time each SELECT ran, in a fixed order, with that run's bindings.
+        var first: [String: QueryPlanCheck.Candidate] = [:]
+        for scenario in fresh.keys.sorted() {
+            for step in fresh[scenario]!.steps {
+                for statement in step.statements where statement.kind == .application && QueryPlanCheck.isSelect(statement.sql) {
+                    let key = s0Text[statement.sql] ?? statement.sql
+                    guard first[key] == nil else { continue }
+                    first[key] = QueryPlanCheck.Candidate(
+                        s0SQL: key, sql: statement.sql, arguments: statement.decodedArguments.map(QueryPlanCheck.Binding.init))
+                }
+            }
         }
-        var first: [String: [QueryPlanCheck.Binding]] = [:]
-        for pair in candidates where first[pair.s0SQL] == nil { first[pair.s0SQL] = pair.arguments }
         #expect(first.count > 50)
         if Goldens.regenerating {
-            let plans = try QueryPlanCheck.explain(first.keys.sorted().map { ($0, first[$0]!) })
+            let keys = first.keys.sorted()
+            var plans = try QueryPlanCheck.explain(keys.map { (first[$0]!.sql, first[$0]!.arguments) })
+            for (index, key) in keys.enumerated() { plans[index].sql = key }
             try Goldens.check(plans, "plans/plans.json")
             return
         }
-        #expect(Set(try QueryPlanCheck.frozen().keys) == Set(first.keys), "plans.json and the transcripts disagree")
-        let problems = try QueryPlanCheck.compare(candidates)
+        let frozen = Set(try QueryPlanCheck.frozen().keys)
+        #expect(Set(first.keys).subtracting(frozen).isEmpty, "SELECTs with no frozen plan: \(Set(first.keys).subtracting(frozen).sorted().prefix(5))")
+        #expect(frozen.subtracting(first.keys).isEmpty, "frozen plans no scenario runs: \(frozen.subtracting(first.keys).sorted().prefix(5))")
+        let problems = try QueryPlanCheck.compare(Array(first.values).filter { frozen.contains($0.s0SQL) })
         #expect(problems.isEmpty, "\(problems.prefix(5))")
     }
 

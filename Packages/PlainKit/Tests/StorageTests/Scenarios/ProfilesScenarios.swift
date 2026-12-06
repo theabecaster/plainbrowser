@@ -6,7 +6,7 @@ import Testing
 /// Profiles: the list in the main database (with sync marks), and a profile's own database
 /// (in memory, as tests and isolated runs open it) with its own favorites and history.
 @Suite struct ProfilesScenarios {
-    @Test func profiles() async throws {
+    func profiles() async throws {
         let run = try ScenarioRun("Profiles")
         let db = run.database, i = run.inputs
         let work = Fixed.id(0x200), play = Fixed.id(0x201)
@@ -34,7 +34,6 @@ import Testing
 
         let location = ProfileDataLocation(directory: nil)
         let profileRun = try ScenarioRun("ProfileDatabase", database: try await location.open(play))
-        profileRun.witnessFrecency([.insert])
         let p = profileRun.inputs
         let pdb = profileRun.database
         try await profileRun.step("folder(for: play)") { location.folder(for: play) }

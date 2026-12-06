@@ -5,8 +5,8 @@ import Testing
 
 /// Daily maintenance (expiry, the cap, adaptive history decay, stale icons, index optimize) with
 /// a fixed clock, and compaction.
-@Suite struct MaintenanceScenarios {
-    @Test func maintenance() async throws {
+struct MaintenanceScenarios {
+    func maintenance() async throws {
         let run = try ScenarioRun("Maintenance")
         let db = run.database, i = run.inputs
         let year: TimeInterval = 365 * 86_400

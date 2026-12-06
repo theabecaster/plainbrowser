@@ -1,6 +1,10 @@
 -- The history caps count what a record costs on disk, and the whole server's total is a running
 -- sum (review round 2, server minors; docs/messages-account-data.md §5).
 --
+-- The deploy overlap: the previous build may be writing history_logs. The trigger below takes a
+-- lock that holds its writes back, so the wait is capped as in 0018 and db.Migrate retries.
+SET LOCAL lock_timeout = '3s';
+
 -- 1. A record is charged its blob plus a fixed 256 bytes for its row: the heap tuple and its
 --    header, the account id, pos and record id, and its entries in the two indexes
 --    (devices.historyRowOverhead says the same). history_logs.bytes holds the charged sum.

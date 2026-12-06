@@ -32,11 +32,17 @@ const (
 	historyPageDefault = 200
 	historyAccountCap  = 64 << 20
 	historyTotalCap    = 8 << 30
+	historyForgetCap   = 200_000
 	// historyRowOverhead is what a record costs on disk beside its blob: the heap tuple and its
 	// header, the account id, pos and record id, and its entries in the two indexes. The caps
-	// count it, so they hold real space (migration 0018 charges stored rows the same).
-	historyRowOverhead  = 256
-	historyForgetCap    = 200_000
+	// count it, so they hold real space (migration 0019 charges stored rows the same).
+	historyRowOverhead = 256
+	// The daily read budgets' defaults (N17); config.Load sets the real ones, with reasons.
+	historyReadAccount = 256 << 20
+	historyReadTotal   = 4 << 30
+	// historyReadKind counts history bytes read in a UTC day, in KiB (rate_counters.n is 32-bit),
+	// per account and, under the nil account id, for the whole service.
+	historyReadKind     = "history_read_kib"
 	settingsBlobMin     = historyBlobMin
 	settingsBlobMax     = 65536
 	settingsBodyLimit   = 128 << 10
@@ -54,10 +60,112 @@ var (
 	errForgetFull  = httpx.E(http.StatusInsufficientStorage, "history_full", "too many forgotten records")
 )
 
-// HistoryCaps are the size caps of the log; zero values take the defaults (tests lower them).
+// HistoryCaps are the size caps of the log and the daily read budgets; zero values take the
+// defaults (tests lower them).
 type HistoryCaps struct {
 	Account int64
 	Total   int64
+	// ReadAccount and ReadTotal are the history bytes one account, and the whole service, may
+	// download in a UTC day (N17): config's PLAIN_HISTORY_READ_ACCOUNT_BYTES and
+	// PLAIN_HISTORY_READ_TOTAL_BYTES.
+	ReadAccount int64
+	ReadTotal   int64
+}
+
+func (s *Service) historyReadBudgets() (account, total int64) {
+	account, total = s.History.ReadAccount, s.History.ReadTotal
+	if account <= 0 {
+		account = historyReadAccount
+	}
+	if total <= 0 {
+		total = historyReadTotal
+	}
+	return account, total
+}
+
+// historyDay is the UTC day holding now, the read budgets' window.
+func historyDay(now time.Time) time.Time { return now.UTC().Truncate(24 * time.Hour) }
+
+// historyReadUsed returns the KiB of history the account, and the whole service, read today.
+func (s *Service) historyReadUsed(ctx context.Context, q db.Querier, account ids.ID, now time.Time) (mine, all int64, err error) {
+	err = q.QueryRow(ctx, `SELECT
+			coalesce((SELECT n FROM rate_counters WHERE account_id = $1 AND kind = $3 AND scope = '' AND window_start = $4), 0),
+			coalesce((SELECT n FROM rate_counters WHERE account_id = $2 AND kind = $3 AND scope = '' AND window_start = $4), 0)`,
+		account, ids.ID{}, historyReadKind, historyDay(now)).Scan(&mine, &all)
+	return mine, all, err
+}
+
+// chargeHistoryRead takes kib from the account's and the service's day, in that order, in one
+// transaction. Each upsert passes only while its counter is under its budget, and the row lock
+// orders concurrent readers; a refusal rolls both back and answers 429 quota.
+func (s *Service) chargeHistoryRead(ctx context.Context, account ids.ID, now time.Time, kib int) error {
+	mine, all := s.historyReadBudgets()
+	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		for _, c := range []struct {
+			id     ids.ID
+			budget int64
+			msg    string
+		}{
+			{account, mine, "this account's history downloads for today are used up"},
+			{ids.ID{}, all, "the service's history downloads for today are used up"},
+		} {
+			tag, err := tx.Exec(ctx, `INSERT INTO rate_counters AS c (account_id, kind, scope, window_start, n)
+				VALUES ($1, $2, '', $3, $4)
+				ON CONFLICT (account_id, kind, scope, window_start) DO UPDATE SET n = c.n + $4 WHERE c.n < $5`,
+				c.id, historyReadKind, historyDay(now), kib, c.budget/1024)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return historyQuota(now, c.msg)
+			}
+		}
+		return nil
+	})
+}
+
+// refundHistoryRead gives back kib a charged read did not use.
+func (s *Service) refundHistoryRead(ctx context.Context, account ids.ID, now time.Time, kib int) error {
+	if kib <= 0 {
+		return nil
+	}
+	_, err := s.Pool.Exec(ctx, `UPDATE rate_counters SET n = greatest(n - $4, 0)
+		WHERE account_id IN ($1, $5) AND kind = $2 AND scope = '' AND window_start = $3`,
+		account, historyReadKind, historyDay(now), kib, ids.ID{})
+	return err
+}
+
+// historyQuota is 429 quota until the UTC day ends. The app keeps its history cursor and reads
+// on at a later catch-up (api §4C).
+func historyQuota(now time.Time, message string) *httpx.Error {
+	end := historyDay(now).Add(24 * time.Hour)
+	wait := int(end.Sub(now)/time.Second) + 1
+	return &httpx.Error{Status: http.StatusTooManyRequests, Code: "quota", Message: message, RetryAfter: wait}
+}
+
+// historyWireBytes is about what a page costs on the wire: each blob and id in base64, with
+// the JSON around them.
+func historyWireBytes(blobs int64, records int) int64 {
+	return 64 + (blobs+2)/3*4 + int64(records)*80
+}
+
+// HistoryCheck reports "history_reads" once the service's history downloads today reach 80 %
+// of their daily budget, and "history_space" once the stored history reaches 90 % of the
+// server-wide cap, so the owner hears before either stops working for everyone.
+func (s *Service) HistoryCheck() func(ctx context.Context) []string {
+	return func(ctx context.Context) []string {
+		var codes []string
+		_, total := s.historyReadBudgets()
+		if _, all, err := s.historyReadUsed(ctx, s.Pool, ids.ID{}, s.now()); err == nil && all*1024*5 >= total*4 {
+			codes = append(codes, "history_reads")
+		}
+		_, space := s.historyCaps()
+		var stored int64
+		if err := s.Pool.QueryRow(ctx, `SELECT coalesce(sum(bytes), 0)::bigint FROM history_space`).Scan(&stored); err == nil && stored*10 >= space*9 {
+			codes = append(codes, "history_space")
+		}
+		return codes
+	}
 }
 
 func (s *Service) historyCaps() (account, total int64) {
@@ -172,7 +280,7 @@ func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) erro
 		}
 		// The whole server's cap counts what this write adds after duplicates and trimming, so a
 		// retry of records already stored costs nothing and never meets it. The total is the
-		// running sum the history_logs trigger keeps (migration 0018), read without a lock:
+		// running sum the history_logs trigger keeps (migration 0019), read without a lock:
 		// uploads of other accounts committing at the same moment can pass it together, by at
 		// most their own batches, which an 8 GiB cap absorbs.
 		if grow := bytes - before; grow > 0 {
@@ -230,6 +338,14 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 	if err := ratelimit.HitAll(ctx, s.Pool, s.now(), sess.Account[:], limHistoryRead); err != nil {
 		return err
 	}
+	// The daily byte budgets (N17): the page's largest possible size is charged to both, atomically,
+	// before the read, and what it did not use is given back after. Concurrent reads cannot pass a
+	// budget by more than one page, and a read the count cannot record is never sent.
+	now := s.now()
+	reserved := int((historyWireBytes(int64(limit)*historyBlobMax, int(limit)) + 1023) / 1024)
+	if err := s.chargeHistoryRead(ctx, sess.Account, now, reserved); err != nil {
+		return err
+	}
 	type out struct {
 		Pos  int64 `json:"pos"`
 		ID   B64   `json:"id"`
@@ -256,7 +372,19 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 		return err
 	})
 	if err != nil {
+		if rerr := s.refundHistoryRead(context.WithoutCancel(ctx), sess.Account, now, reserved); rerr != nil {
+			s.Log.Error("history read refund failed", "error", rerr.Error())
+		}
 		return err
+	}
+	var blobs int64
+	for _, o := range records {
+		blobs += int64(len(o.Blob))
+	}
+	used := int((historyWireBytes(blobs, len(records)) + 1023) / 1024)
+	if err := s.refundHistoryRead(ctx, sess.Account, now, reserved-used); err != nil {
+		// Charged in full: the reader loses a little budget, never gains any.
+		s.Log.Error("history read refund failed", "error", err.Error())
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"records": records, "head": head, "floor": floor})
 	return nil

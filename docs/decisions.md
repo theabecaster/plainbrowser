@@ -9500,6 +9500,46 @@ user." Research: `docs/research/messages-key-change.md`.
   "Change in Settings" line under the Off row (the brief fixes the row as "Off", and its sheet
   says Open Settings).
 
+## Messages: promoting the server to production (2026-12-06, r2-prod-promote lane)
+
+Round 2's package 1 (`docs/research/messages-review-2026-12-06.md`: B1, N1, N17, two deploy
+minors). B1 closes when the lead promotes `server-prod` (`docs/messages-prod-deploy.md` §9).
+
+- **Keys parsed in `config.Load` (N1).** Both `.p8` keys and the Apple team and key ids are
+  checked before the database is opened, so a bad variable stops the start with nothing
+  migrated and the old build untouched. Before, the key failed in `app.Start` after the
+  migrations, and the old build could not restart on the newer schema. `app.Start` also refuses
+  unparsed keys and a prod start with no bucket before touching the database.
+  `cmd/plain-server`'s test reproduces production's 12-06 log line and checks the database
+  stays empty. `plain-server check-config` runs the check alone, with no database.
+- **Forms a key variable may take:** the PEM as downloaded, with literal `\n` for line breaks,
+  base64 of the whole file, or the bare base64 body. Railway's single-line variables lose line
+  breaks; accepting the common forms costs nothing and an error names the variable, never the
+  value. Not accepted: a PEM whose breaks became spaces (rare, and ambiguous to repair).
+- **History read budgets (N17).** Per UTC day, counted in KiB in `rate_counters` (per account,
+  and under the nil account id for the service): 256 MiB per account (four full restores of the
+  64 MiB log), 4 GiB for the service (about $6 a month of egress at $0.05/GB, inside the $20
+  cap). A read charges its page's largest size to both counters atomically before it runs (an
+  upsert that passes only while under the budget) and gets the unused part back after (Codex
+  round: checking first and counting after let concurrent reads all pass). Concurrent reads pass
+  a budget by at most one page, and a read whose charge fails is never sent. Past either budget,
+  429 `quota` until the UTC day ends. The app needs no change: a failed read keeps its cursor
+  and reads on at the next catch-up or `history` event, signed in (engine test
+  `historyWaitsOutTheDailyBudget`). Alerts: `history_reads` at 80 % of the service's budget, and
+  `history_space` at 90 % of the 8 GiB stored-history cap (round 2's minor "no alert when the
+  8 GiB history total fills"). A failed refund is logged; the reader keeps the full charge.
+- **0018 cascades account data (deploy minor).** A new migration, not an edit of 0017: dev has
+  applied 0017, and an edited migration fails its checksum. `ON DELETE CASCADE` on the four
+  0017 tables lets the old build's Delete Account work during the deploy overlap; the current
+  build still deletes them itself first. Adding a foreign key locks `accounts` against writes,
+  so 0018 sets `lock_timeout = 3s` and `db.Migrate` retries a migration that hits it (8 tries,
+  under a minute), instead of stalling the old build's sign-ups or failing the deploy half-way.
+  The dry run's 0001-0015 are pinned to production's checksums (`productionSums`).
+- **`server-prod` moves only by fast-forward from `origin/messages`** after the checklist
+  (`docs/messages-prod-deploy.md` §9): server first, then the client; fix forward, never restart
+  or roll back to a build older than the schema. The dry run is `TestUpgradeFromProduction`:
+  migrations 1-15 (production's state, same files, checksums enforced), then the rest, the old
+  build refused, its Delete Account checked. `prodVersion` moves with each promotion.
 ## Messages history: complete, whatever happens to a phone or the server (2026-12-06, r2-history lane)
 
 Review round 2, package 3 (`docs/research/messages-review-2026-12-06.md` N7, N8 and the history
@@ -9533,7 +9573,7 @@ apart. Design detail in `docs/messages-account-data.md` §4.4, wire in protocol 
   `pending_effect.parked_at` (store migration `m6.history-wait`).
 - **Upload debounce:** 3 s (`FixedChoices.messagesHistoryUploadDelay`), so a burst of stream rows
   is one request. Start and forget still flush at once.
-- **Server caps (migration 0018):** each record is charged blob + 256 bytes for its row; caps count
+- **Server caps (migration 0019):** each record is charged blob + 256 bytes for its row; caps count
   only what a write adds after duplicates (a retry at the cap is never 507); the forget cap counts
   only new ids. The whole-server total is a running sum in 16 shards (`history_space`, kept by a
   trigger on `history_logs`), so uploads take no global lock and scan nothing. Concurrent uploads

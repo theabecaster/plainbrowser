@@ -76,6 +76,16 @@ final class ComposerNotificationsLine: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The line wraps at its own width: a width measured while the row was hidden (zero) wrapped
+    /// it after two words with room to spare.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let width = label.bounds.width
+        guard width > 0, label.preferredMaxLayoutWidth != width else { return }
+        label.preferredMaxLayoutWidth = width
+        super.layoutSubviews()
+    }
+
     /// - Parameter name: the other person in a one-to-one conversation; nil for a group.
     func show(name: String?) {
         label.text = Self.line(name: name)

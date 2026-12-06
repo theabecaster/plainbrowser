@@ -125,8 +125,8 @@ start=$SECONDS
 rc=0
 joblog=$(mktemp -t plain-check)
 trap 'rm -f $joblog' EXIT
-$queue $host $lane "$cmd" 2>&1 | tee $joblog || true
-rc=${pipestatus[1]}
+# The queue's status, not tee's (and not that of a `|| true`, which would reset pipestatus).
+$queue $host $lane "$cmd" 2>&1 | tee $joblog && rc=0 || rc=${pipestatus[1]}
 lane_tree=$(sed -n 's/^plain-check tree //p' $joblog | head -1)
 took=$(( SECONDS - start ))
 

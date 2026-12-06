@@ -134,6 +134,17 @@ actor MessagesEngine: MessagesBackend {
     /// Counts the person's saves, so a write or read that was out during one never settles it.
     var profileEdits = 0
 
+    // Account data (docs/messages-account-data.md): the keys, the settings record as last
+    // applied, and the loops that keep the settings and the history log in step.
+    var dataKeys: AccountData.Keys?
+    var lastSettings: [String: Any]?
+    var settingsSyncing = false
+    var settingsAgain = false
+    var historyFlushing = false
+    var historyFlushAgain = false
+    var historyReading = false
+    var historyReadAgain = false
+
     // Sign-in and enrollment in progress.
     /// Moves on with every sign-in and every erase: work begun under an older value stops
     /// before it writes (a Sign Out during setup stays signed out).
@@ -346,6 +357,12 @@ actor MessagesEngine: MessagesBackend {
         // (signed in before §9A): one try per start, beside the loops.
         if self.session?.profilePending != nil || self.session?.profileRevision == nil {
             Task { await self.syncProfile() }
+        }
+        // The account's settings, and history this device holds that the log does not have yet
+        // (docs/messages-account-data.md): once per start, beside the loops.
+        Task {
+            await self.syncSettings()
+            await self.flushHistory()
         }
         startLoops()
     }

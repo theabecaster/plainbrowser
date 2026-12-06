@@ -249,13 +249,13 @@ extension MessagesEngine {
             try db.execute(
                 sql: """
                     INSERT INTO message (conversation_id, author_id, client_id, sort_key, membership_version, sent_at, kind, state, body,
-                      card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id)
-                    VALUES (?, ?, ?, 0, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                      card_url, card_title, card_caption, card_author, card_data, reply_to_id, reply_to_author_id, reply_to_client_id, author_device)
+                    VALUES (?, ?, ?, 0, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     conversationRow, me, client.bytes, Int64(senderTs), (firstCard == nil ? StoredMessageKind.text : .card).rawValue,
                     text.isEmpty ? nil : text, firstCard?.url, firstCard?.title, firstCard?.caption, firstCard?.author,
-                    cardExtras, reply?.row, reply?.authorContact, reply?.client.bytes,
+                    cardExtras, reply?.row, reply?.authorContact, reply?.client.bytes, own.device.uuidString,
                 ]
             )
             let messageID = db.lastInsertedRowID
@@ -466,14 +466,19 @@ extension MessagesEngine {
     func markRead(conversationID: String) async {
         guard let store, let conversation = ID16(uuidString: conversationID) else { return }
         let now = nowMs
+        let wasMarked = ((try? await store.read { db in
+            try db.int("SELECT marked_unread FROM conversation WHERE server_id = ?", [conversationID])
+        }) ?? nil) == 1
         let changed = try? await store.write { db -> Bool in
             guard let row = try Row.fetchOne(
-                db, sql: "SELECT id, state, read_seq, last_seq, unread_count FROM conversation WHERE server_id = ?", arguments: [conversationID]
+                db, sql: "SELECT id, state, read_seq, last_seq, unread_count, marked_unread FROM conversation WHERE server_id = ?", arguments: [conversationID]
             ) else { return false }
             let id: Int64 = row["id"]
             let readSeq: Int64 = row["read_seq"], lastSeq: Int64 = row["last_seq"]
-            guard lastSeq > readSeq || (row["unread_count"] as Int64) > 0 else { return false }
-            let receipts = (try db.int("SELECT read_receipts FROM account WHERE id = 1") ?? 1) == 1
+            guard lastSeq > readSeq || (row["unread_count"] as Int64) > 0 || (row["marked_unread"] as Int64) == 1 else { return false }
+            // Read receipts go only with the switch On and once this device knows the account's
+            // choice (protocol §9B, M18).
+            let receipts = try Self.readReceiptsOn(db)
             if receipts, (row["state"] as Int64) == StoredConversationState.active.rawValue {
                 // `read` goes to each message's sender, only with the switch on (protocol §9).
                 let unread = try Row.fetchAll(
@@ -503,6 +508,8 @@ extension MessagesEngine {
             return true
         }
         guard changed == true else { return }
+        // "Marked unread" ends on the account too.
+        if wasMarked { await noteSettings([.mark(conversationID, false)]) }
         await publishAll()
         await sendReadPosition(conversation)
         wakeOutbox()
@@ -620,11 +627,12 @@ extension MessagesEngine {
         let conversation = try self.conversationID(conversationID)
         guard let store else { throw MessagesError.notSignedIn }
         let now = nowMs
-        try await store.write { db in
+        let deleted = try await store.write { db -> (through: UInt64, forget: [ForgetTarget])? in
             guard let row = try Row.fetchOne(db, sql: "SELECT id, last_seq, ingest_seq FROM conversation WHERE server_id = ?", arguments: [conversationID])
-            else { return }
+            else { return nil }
             let id: Int64 = row["id"]
             let through = UInt64(max(row["last_seq"] as Int64, row["ingest_seq"] as Int64))
+            let forget = try Self.forgetTargets(id, server: conversation, through: through, in: db)
             try Self.clearConversation(id, in: db)
             try db.execute(sql: "UPDATE conversation SET state = 3 WHERE id = ? AND state IN (0, 1)", arguments: [id])
             // The account's other devices delete the same messages (protocol §9 `sync`).
@@ -633,6 +641,13 @@ extension MessagesEngine {
                 audience: .own
             )
             try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: id, messageID: nil, nowMs: now, in: db)
+            return (through, forget)
+        }
+        if let deleted {
+            // The account keeps the deletion (a new phone does not bring it back) and the words
+            // leave its history log.
+            await forget(deleted.forget)
+            await noteSettings([.clear(conversationID, deleted.through), .pin(conversationID, false), .mark(conversationID, false)])
         }
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
@@ -662,17 +677,12 @@ extension MessagesEngine {
         return ((try? await store.read { db in try db.int("SELECT read_receipts FROM account WHERE id = 1") } ?? 1) ?? 1) == 1
     }
 
+    /// The switch belongs to the account (its settings record, protocol §9B): every device
+    /// follows, a new phone gets it back, and Off drops the `read` receipts still waiting (M18).
     func setReadReceipts(_ on: Bool) async throws {
-        guard let store else { throw MessagesError.notSignedIn }
-        let now = nowMs
-        try await store.write { db in
-            try db.execute(sql: "UPDATE account SET read_receipts = ? WHERE id = 1", arguments: [on])
-            // The account's other devices follow (`sync prefs`); a bundle needs a conversation to
-            // travel in, so with none yet the switch is this device's alone.
-            guard let conversation = try db.int("SELECT id FROM conversation WHERE state = 0 ORDER BY last_activity_at DESC LIMIT 1") else { return }
-            let content = OutboxContent(body: BodyEncoder.syncPrefs(readReceipts: on), envelopeClass: EnvelopeClass.selfCopy.rawValue, audience: .own)
-            try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: conversation, messageID: nil, nowMs: now, in: db)
-        }
-        wakeOutbox()
+        guard store != nil else { throw MessagesError.notSignedIn }
+        await noteSettings([.readReceipts(on)])
+        if !on { await dropReadReceipts() }
+        await publishAll()
     }
 }

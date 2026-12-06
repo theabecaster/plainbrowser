@@ -56,6 +56,8 @@ type Service struct {
 	Hub           *Hub
 	Shutdown      context.Context
 	Stream        StreamConfig
+	// History caps the history log's size (zero: the defaults, history_log.go).
+	History HistoryCaps
 }
 
 var b64 = base64.RawURLEncoding.Strict()
@@ -818,6 +820,11 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		`DELETE FROM idempotency_keys WHERE account_id = $1`,
 		`DELETE FROM sent_bundles WHERE account_id = $1`,
 		`DELETE FROM account_guard WHERE account_id = $1`,
+		// Its history log and settings record (wire §4B, §4C).
+		`DELETE FROM history_records WHERE account_id = $1`,
+		`DELETE FROM history_forgotten WHERE account_id = $1`,
+		`DELETE FROM history_logs WHERE account_id = $1`,
+		`DELETE FROM account_settings WHERE account_id = $1`,
 	} {
 		if _, err := tx.Exec(ctx, q, account); err != nil {
 			return err

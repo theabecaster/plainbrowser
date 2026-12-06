@@ -221,6 +221,10 @@ extension MessagesEngine {
         offered[account] = nil
         await resumeHeld(from: account)
         await resendExcluded(to: account)
+        // The account's other devices accept the same key; the friend hears this account's name
+        // and group names again (docs/messages-account-data.md §3, §6).
+        await noteTrustChoice(account)
+        await resendAccountData(to: account)
         await publishAll()
         wakeOutbox()
     }

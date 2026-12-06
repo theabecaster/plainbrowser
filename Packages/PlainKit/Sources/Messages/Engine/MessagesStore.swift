@@ -69,6 +69,44 @@ final class MessagesStore: Sendable {
                 ) WITHOUT ROWID;
                 """)
         }
+        m.registerMigration("m4.account-data") { db in
+            // Account data follows the account (docs/messages-account-data.md): the history log's
+            // records waiting to go up, the ids this device has written or read, records whose
+            // conversation is not here yet, ids to forget on the server, and the messages stored
+            // before the log existed (each becomes one snapshot record).
+            try db.execute(sql: """
+                CREATE TABLE history_out (
+                  record_id BLOB PRIMARY KEY NOT NULL,
+                  record BLOB NOT NULL,
+                  created_at INTEGER NOT NULL
+                ) WITHOUT ROWID;
+                CREATE TABLE history_seen (
+                  record_id BLOB PRIMARY KEY NOT NULL
+                ) WITHOUT ROWID;
+                CREATE TABLE history_inbox (
+                  record_id BLOB PRIMARY KEY NOT NULL,
+                  conversation_server_id TEXT NOT NULL,
+                  seq INTEGER NOT NULL,
+                  record BLOB NOT NULL,
+                  received_at INTEGER NOT NULL
+                ) WITHOUT ROWID;
+                CREATE INDEX history_inbox_on_conversation ON history_inbox(conversation_server_id, seq);
+                CREATE TABLE history_forget (
+                  record_id BLOB PRIMARY KEY NOT NULL
+                ) WITHOUT ROWID;
+                CREATE TABLE history_seed (
+                  message_id INTEGER PRIMARY KEY NOT NULL
+                );
+                CREATE TABLE history_ref (
+                  target BLOB NOT NULL,
+                  record_id BLOB NOT NULL,
+                  PRIMARY KEY (target, record_id)
+                ) WITHOUT ROWID;
+                INSERT INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL AND state != 4 AND kind IN (0, 2, 5);
+                ALTER TABLE message ADD COLUMN author_device TEXT;
+                ALTER TABLE message ADD COLUMN snapshot_seq INTEGER NOT NULL DEFAULT 0;
+                """)
+        }
         return m
     }
 

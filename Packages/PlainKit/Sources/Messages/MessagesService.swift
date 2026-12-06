@@ -321,6 +321,16 @@ public final class MessagesService {
         try await backend.setMuted(until: until, conversationID: conversationID)
     }
 
+    /// Pins or unpins the conversation on every device of the account.
+    public func setPinned(_ pinned: Bool, conversationID: String) {
+        Task { await backend.setPinned(pinned, conversationID: conversationID) }
+    }
+
+    /// Marks the conversation unread (or not) on every device of the account.
+    public func setMarkedUnread(_ unread: Bool, conversationID: String) {
+        Task { await backend.setMarkedUnread(unread, conversationID: conversationID) }
+    }
+
     /// Removes the conversation from this account's devices. Others keep theirs.
     public func deleteConversation(_ conversationID: String) async throws {
         try await backend.deleteConversation(conversationID: conversationID)

@@ -53,6 +53,9 @@ extension MessagesEngine {
             }
             // Work that waited on a fetch that failed is tried again with the connection.
             if await hasAnyHeldCommits() { await resumeHeld(from: nil) }
+            // Behind the queue, what the account's other devices accepted and this one missed
+            // (the history log, docs/messages-account-data.md §4.4).
+            Task { await self.readHistory() }
             let cursor = await committedQueue()
             var request = api.request("GET", "/v1/events?after=\(cursor)", token: token)
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -121,6 +124,10 @@ extension MessagesEngine {
                         if await committedQueue() < meta.expiredThrough { await skipExpired(through: meta.expiredThrough) }
                     case .read(let read):
                         await noteAccountRead(read.conversationID, seq: read.seq)
+                    case .settings:
+                        Task { await self.syncSettings() }
+                    case .history:
+                        Task { await self.readHistory() }
                     case .rollover: return .rollover
                     case .resync: return .resync
                     case .replaced: return .replaced
@@ -230,6 +237,8 @@ extension MessagesEngine {
             }
         }
         await flushDeliveredReceipts()
+        // What this batch accepted goes to the account's history log.
+        Task { await self.flushHistory() }
         if !touched.isEmpty {
             await publishAll()
             for conversation in touched { emit(.messagesChanged(conversationID: conversation.uuidString)) }
@@ -263,12 +272,16 @@ extension MessagesEngine {
         case .commit(let c):
             return try await handleCommit(c)
         case .deviceList(let r):
+            let before = Set(trust[r.accountID]?.head.list.devices.map(\.deviceID) ?? [])
             if let list = try? r.list.parsed(), list.list.accountID == r.accountID {
                 await offerList(list, of: r.accountID, source: .queueRow(q: r.q))
                 offered[r.accountID] = nil
             }
             try await store.write { db in try self.commitQueue(r.q, in: db) }
             await resumeHeldNow(from: r.accountID)
+            // A friend's new device learns this account's name and its groups' names (M25).
+            let after = Set(trust[r.accountID]?.head.list.devices.map(\.deviceID) ?? [])
+            if r.accountID != own.account, !before.isEmpty, !after.subtracting(before).isEmpty { await resendAccountData(to: r.accountID) }
             return nil
         case .accountDeleted(let r):
             if var t = await pin(of: r.accountID) {
@@ -283,7 +296,8 @@ extension MessagesEngine {
         case .conversationState(let r):
             let state: StoredConversationState = switch r.state { case .accepted: .active; case .request: .request; case .deleted: .deleted }
             let muted = r.mutedUntil, generation = r.generation
-            try await store.write { db in
+            let forget = try await store.write { db -> [ForgetTarget] in
+                var forget = [ForgetTarget]()
                 if let id = try db.conversationRowID(r.conversationID) {
                     // The row is the server's and unsigned. `deleted` is only ever a request this
                     // account deleted on another device (api §8: an accepted conversation is never
@@ -306,10 +320,15 @@ extension MessagesEngine {
                         sql: "UPDATE conversation SET muted_until = ?, request_generation = coalesce(?, request_generation) WHERE id = ?",
                         arguments: [muted.map { Int64($0) }, generation.map { Int64($0) }, id]
                     )
-                    if clears { try Self.clearConversation(id, in: db) }
+                    if clears {
+                        forget = try Self.forgetTargets(id, server: r.conversationID, through: nil, in: db)
+                        try Self.clearConversation(id, in: db)
+                    }
                 }
                 try self.commitQueue(r.q, in: db)
+                return forget
             }
+            await self.forget(forget)
             return r.conversationID
         case .requestAccepted(let r):
             // The other side accepted: held items go (api §14 `request_pending`).
@@ -547,6 +566,10 @@ extension MessagesEngine {
         }
         let mine = info.members.first { $0.accountID == own.account }?.state ?? .accepted
         let state: StoredConversationState = switch mine { case .accepted: .active; case .request: .request; case .deleted: .deleted }
+        // A DM whose other member has not accepted yet is a request this account sent (on a new
+        // phone too), not a friend.
+        let outgoing = commit.commit.kind == .dm && mine == .accepted
+            && info.members.contains { $0.accountID != own.account && $0.state == .request }
         chains[conversation] = chain
         let account = own.account
         // Every member's handle and keys, so a group shows who is in it and can be answered.
@@ -567,8 +590,14 @@ extension MessagesEngine {
                         sql: "UPDATE conversation SET added_by_contact_id = ? WHERE id = ?", arguments: [try db.contactID(adder, nowMs: now), id]
                     )
                 }
+                if outgoing { try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE id = ?", arguments: [id]) }
             }
             try self.commitQueue(row.q, in: db)
+        }
+        // The account's pins, marks and deletions for it, and history records that waited for it.
+        Task {
+            await self.reapplySettings()
+            await self.readHistory()
         }
         return conversation
     }

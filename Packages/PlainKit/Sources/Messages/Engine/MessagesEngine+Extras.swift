@@ -168,6 +168,8 @@ extension MessagesEngine {
                     arguments: [Int64(now), account.uuidString]
                 )
             }
+            // Verified on this device is verified on the account (protocol §9B).
+            await noteTrustChoice(account)
         }
         staged[check.token] = nil
         let isNew = (try? await store.read { db in

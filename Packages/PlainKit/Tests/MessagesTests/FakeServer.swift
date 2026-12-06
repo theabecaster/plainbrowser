@@ -35,6 +35,18 @@ actor FakeServer: MessagesTransport {
     private(set) var signedOut: Set<ID16> = []
     /// Banned accounts, by name, with their rule.
     var banned: [String: Int] = [:]
+    /// Each account's settings record (api §4B) and history log (api §4C), by account name.
+    private(set) var settings: [String: (revision: UInt64, blob: Data)] = [:]
+    private(set) var history: [String: [(pos: UInt64, id: Data, blob: Data)]] = [:]
+    private var historyHeads: [String: UInt64] = [:]
+    private var forgotten: [String: Set<Data>] = [:]
+    private var settingsHistory: [String: [Data]] = [:]
+
+    /// Serves the account's previous settings blob again under a newer revision (a rollback).
+    func rollBackSettings(_ name: String) {
+        guard let old = settingsHistory[name]?.last, let current = settings[name] else { return }
+        settings[name] = (current.revision + 1, old)
+    }
 
     // Scripting.
     /// Requests whose path contains the key fail in transport, this many times.
@@ -115,6 +127,39 @@ actor FakeServer: MessagesTransport {
     func restoreList(of name: String) {
         guard let id = accounts[name]?.id else { return }
         behind[id] = remembered[name]
+    }
+
+    /// A never-stored event to the open streams of these devices (api §6 "Event stream").
+    private func publish(_ name: String, _ data: [String: Any], to devices: some Sequence<ID16>) {
+        for d in devices { for c in streams[d, default: [:]].values { c.yield(event(name, data, id: nil)) } }
+    }
+
+    /// The account's devices other than the caller's.
+    private func otherDevices(of name: String, except device: ID16?) -> [ID16] {
+        (accounts[name]?.devices.keys).map { Array($0) }?.filter { $0 != device } ?? []
+    }
+
+    /// A new list of an account: its `device_list` row to its own other devices and to every
+    /// device that shares a conversation with it (protocol §5 "Publishing").
+    private func announceList(of name: String, except device: ID16) {
+        guard let a = accounts[name], let list = a.list else { return }
+        var audience = Set(a.devices.keys)
+        for c in conversations.values where c.members.contains(a.id) {
+            for m in c.members { if let n = byID[m], let other = accounts[n] { audience.formUnion(other.devices.keys) } }
+        }
+        audience.remove(device)
+        for d in audience.sorted() {
+            enqueue(["kind": "device_list", "at": nowMs(), "account_id": a.id.uuidString, "list": list], to: d)
+        }
+    }
+
+    /// The history log's size, for tests.
+    func historyCount(_ name: String) -> Int { history[name]?.count ?? 0 }
+
+    /// Empties an account's log (as if its messages came before the log existed).
+    func dropHistory(_ name: String) {
+        history[name] = []
+        forgotten[name] = []
     }
 
     // MARK: Transport
@@ -244,15 +289,28 @@ actor FakeServer: MessagesTransport {
         case ("POST", "devices") where path == "/v1/devices", ("POST", "account") where path == "/v1/account/identity/replace":
             // A new device under the account (or a replaced key): the list as sent, bound.
             guard let device = (body["device_id"] as? String).flatMap(ID16.init(uuidString:)) else { return error(400, "malformed") }
+            // A repeat from the device the session is bound to (a lost answer retried) changes nothing.
+            if session.device == device { return (200, ["version": Self.listVersion(me.list)]) }
             let before = Self.listDevices(me.list)
             me.list = body["list"] as? [String: Any]
             let removed = before.subtracting(Self.listDevices(me.list))
             if path.hasSuffix("replace") { me.devices = [:] }
             for d in removed { me.devices[d] = nil }
+            // Devices the new list leaves out are gone (a returning phone drops its old entry).
+            if let l = me.list, let dl = (l["dl"] as? String).flatMap(Base64URL.decode), let parsed = try? DeviceList(parsing: dl) {
+                let kept = Set(parsed.devices.map(\.deviceID))
+                for d in me.devices.keys where !kept.contains(d) { me.devices[d] = nil }
+            }
             me.devices[device] = body["prekeys"] as? [[String: Any]] ?? []
             accounts[session.name] = me
             sessions[auth] = (session.name, device)
             endSessions(of: removed, except: auth, reason: path.hasSuffix("replace") ? "device_replaced" : "device_removed")
+            // Every conversation of the account starts on the new device with its head commit
+            // (api §4 "Enrollment side effects"); everyone who shares one hears of the device.
+            for (id, c) in conversations.sorted(by: { $0.key < $1.key }) where c.members.contains(me.id) {
+                enqueue(["kind": "commit", "seq": 1, "at": nowMs(), "conversation_id": id.uuidString, "commit": c.commit["commit"]!, "sig": c.commit["sig"]!], to: device)
+            }
+            announceList(of: session.name, except: device)
             return (200, ["version": Self.listVersion(me.list)])
         case ("PUT", "account") where path == "/v1/account/devices":
             let before = Self.listDevices(me.list)
@@ -261,6 +319,8 @@ actor FakeServer: MessagesTransport {
             for d in removed { me.devices[d] = nil }
             accounts[session.name] = me
             endSessions(of: removed, except: nil, reason: "device_removed")
+            // The account's other phones and its friends hear of the new list (protocol §5).
+            if let d = session.device { announceList(of: session.name, except: d) }
             return (200, ["version": Self.listVersion(me.list)])
         case ("POST", "account") where path == "/v1/account/delete":
             for (token, s) in sessions where s.name == session.name {
@@ -269,12 +329,69 @@ actor FakeServer: MessagesTransport {
             }
             accounts[session.name] = nil
             byID[me.id] = nil
+            // The account's data goes with it (api §4B, §4C).
+            settings[session.name] = nil
+            settingsHistory[session.name] = nil
+            history[session.name] = nil
+            historyHeads[session.name] = nil
+            forgotten[session.name] = nil
             return (200, [:])
         case ("POST", "auth") where path == "/v1/auth/sign-out":
             if let device = session.device { signedOut.insert(device) }
             sessions[auth] = nil
             return (204, nil)
         case ("DELETE", "devices") where path == "/v1/devices/me/push":
+            return (204, nil)
+        case ("GET", "account") where path == "/v1/account/settings":
+            guard session.device != nil else { return error(403, "device_required") }
+            guard let p = settings[session.name] else { return (200, ["revision": 0, "blob": NSNull()]) }
+            return (200, ["revision": p.revision, "blob": Base64URL.encode(p.blob)])
+        case ("PUT", "account") where path == "/v1/account/settings":
+            guard session.device != nil, let base = (body["base"] as? NSNumber)?.uint64Value,
+                  let blob = (body["blob"] as? String).flatMap(Base64URL.decode), blob.count >= 45, blob.count <= 65_536, blob.first == 1
+            else { return error(400, "malformed") }
+            let current = settings[session.name]?.revision ?? 0
+            guard base == current else {
+                if base + 1 == current, settings[session.name]?.blob == blob { return (200, ["revision": current]) }
+                return (409, ["error": "revision_conflict", "message": "", "revision": current])
+            }
+            if let old = settings[session.name] { settingsHistory[session.name, default: []].append(old.blob) }
+            settings[session.name] = (current + 1, blob)
+            publish("settings", ["revision": current + 1], to: otherDevices(of: session.name, except: session.device))
+            return (200, ["revision": current + 1])
+        case ("POST", "history") where path == "/v1/history/records":
+            guard session.device != nil, let list = body["records"] as? [[String: Any]], !list.isEmpty, list.count <= 100 else {
+                return error(400, "malformed")
+            }
+            var head = historyHeads[session.name] ?? 0
+            var stored = 0
+            for r in list {
+                guard let id = (r["id"] as? String).flatMap(Base64URL.decode), id.count == 16,
+                      let blob = (r["blob"] as? String).flatMap(Base64URL.decode), blob.count >= 45, blob.first == 1
+                else { return error(400, "malformed") }
+                guard forgotten[session.name]?.contains(id) != true, history[session.name]?.contains(where: { $0.id == id }) != true else { continue }
+                head += 1
+                history[session.name, default: []].append((head, id, blob))
+                stored += 1
+            }
+            historyHeads[session.name] = head
+            if stored > 0 { publish("history", ["head": head], to: otherDevices(of: session.name, except: session.device)) }
+            return (200, ["head": head, "floor": 0, "stored": stored])
+        case ("GET", "history") where path == "/v1/history/records":
+            guard session.device != nil else { return error(403, "device_required") }
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let after = UInt64(query.first { $0.name == "after" }?.value ?? "0") ?? 0
+            let limit = Int(query.first { $0.name == "limit" }?.value ?? "200") ?? 200
+            let page = (history[session.name] ?? []).filter { $0.pos > after }.prefix(limit).map {
+                ["pos": $0.pos, "id": Base64URL.encode($0.id), "blob": Base64URL.encode($0.blob)] as [String: Any]
+            }
+            return (200, ["records": Array(page), "head": historyHeads[session.name] ?? 0, "floor": 0])
+        case ("POST", "history") where path == "/v1/history/forget":
+            guard session.device != nil, let ids = (body["ids"] as? [String])?.compactMap(Base64URL.decode), !ids.isEmpty else {
+                return error(400, "malformed")
+            }
+            forgotten[session.name, default: []].formUnion(ids)
+            history[session.name]?.removeAll { ids.contains($0.id) }
             return (204, nil)
         case ("GET", "account") where path == "/v1/account/profile":
             guard let p = profiles[session.name] else { return (200, ["revision": 0, "blob": NSNull(), "updated_at": NSNull()]) }

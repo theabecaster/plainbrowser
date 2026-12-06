@@ -221,7 +221,10 @@ public final class PassportFlow {
         switch service.account {
         // Continue with Email tapped while the session is still read: the field opens at once.
         case .loading: next = emailOpen ? .email : .loading
-        case .signedOut, .signInAgain: next = emailOpen ? .email : .offer
+        case .signedOut: next = emailOpen ? .email : .offer
+        // "Sign in again" offers the way the person signed in before first (review M10): an
+        // email account opens on the email step.
+        case .signInAgain: next = emailOpen || service.signInMethod == .email ? .email : .offer
         case .needsHandle: next = .handle
         case .settingUp(let account), .ready(let account):
             if printingAccount == account.id {
@@ -306,7 +309,29 @@ public final class PassportFlow {
 
     /// The offer's own line: the session ended, or what Messages is.
     public var offerLine: String {
-        service.account == .signInAgain ? "Sign in again to use Messages." : "Message friends who use Plain."
+        switch (service.account, service.sessionEnd) {
+        case (.signInAgain, .replaced?): "Messages was set up on another device. Sign in again to use it here."
+        case (.signInAgain, .removed?): "This device was removed from your account. Sign in again to use Messages here."
+        case (.signInAgain, _): "Sign in again to use Messages."
+        case (.signedOut, .accountDeleted?): "Your account was deleted from another device."
+        default: "Message friends who use Plain."
+        }
+    }
+
+    /// "Sign in again" reached another account (review M10): the Passport asks before this
+    /// device's messages for the old one are erased.
+    public var asksAccountSwitch: Bool { failure == .differentAccount }
+
+    public func confirmAccountSwitch() async {
+        guard failure == .differentAccount else { return }
+        failure = nil
+        await signIn(.email, "switch") { try await service.confirmAccountSwitch() }
+    }
+
+    public func cancelAccountSwitch() async {
+        guard failure == .differentAccount else { return }
+        failure = nil
+        await service.cancelAccountSwitch()
     }
 
     public var canUseDevelopmentSignIn: Bool { service.allowsDevelopmentSignIn }
@@ -342,6 +367,8 @@ public final class PassportFlow {
             }
         }
         handleCheck?.cancel()
+        // "Your account was deleted" was read: the next Passport is the plain offer.
+        if service.sessionEnd == .accountDeleted { service.clearSessionEnd() }
         if let musicStage, musicStage != .home { music?.fade() }
         musicStage = nil
     }

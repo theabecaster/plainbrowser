@@ -10,6 +10,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         SceneState.destroyTestSessions()
         // A notification that launched Plain reaches Messages, which is made after the first frame.
         MessagesLaunchReceiver.install { AppServices.shared.startMessages() }
+        MessagesBackgroundRefresh.register()
         #if DEBUG
         IdleProbe.startIfRequested()
         TestKeyboard.keepSoftwareKeyboardIfTesting()

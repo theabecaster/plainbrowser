@@ -8879,3 +8879,62 @@ design is this, user data isn't per device." The name lived only in the device's
 - **The photo is kept now**, in the blob and in a file beside the session, at most 160 KiB
   sealed (a 320-pixel JPEG is far under). It is not yet sent to friends: `profile.avatar` needs
   an attachment upload per conversation, left for the avatar lane.
+
+## Messages accounts and the device lifecycle: review fixes (2026-12-05, fix-accounts lane)
+
+Closes B3, M9, M10, M12, M13, M14, M15 and the account and sign-in minors of
+`research/messages-review-2026-12-05.md` (the "+tag" email ban is the server lane's).
+
+- **A phone without the account key waits, then asks; it never replaces the key by itself**
+  (B3; protocol §6 "Asking first"). Setup waits up to 60 s for iCloud Keychain ("Waiting for
+  iCloud Keychain"), then the Passport offers Keep Waiting or Set Up on This iPhone, which
+  confirms in one plain sentence first. This replaces the account-profile entry's "no account key
+  on this device already means a replaced key": the replacement now happens only on that choice,
+  and the profile's ask-once rule still follows it. Why a minute: iCloud usually syncs within
+  seconds; longer leaves a first-time user on a spinner, and each start waits again.
+- **A sign-in carries its own 5-minute re-authentication** (auth §5.5). Asking a person who just
+  signed in to sign in again before Set Up on This iPhone (an email code twice inside the 30 s
+  resend wait) is a dead end for a first-time user; the sign-in is the same proof a reauth is.
+  Later, `reauth_required` runs the account's reauth and retries. Delete Account right after a
+  sign-in also needs no second step.
+- **The new key reaches iCloud only after the server takes it.** It waits as a device-only
+  Keychain item (`pending-account-key.<id>`), so a refused replacement can't overwrite the real
+  key on the person's other devices.
+- **Sessions ended by another device or a deletion say why** (auth §7.7): `ended_sessions` keeps
+  the token hash and reason for 90 days. A phone whose account was deleted elsewhere erases
+  everything, the account key included (M14); a replaced or removed phone keeps its data and
+  says why on "Sign in again". The 401 keeps `session_invalid` and adds `reason`, so older apps
+  behave as before.
+- **"Sign in again" never makes an account and never erases without asking** (M10). With a
+  session still on the phone, Apple and email sign-ins send `allow_create: false` (email gained
+  the flag; no account answers 404 `no_account`, "No account uses that. Sign in the way you did
+  before."). An email account's "Sign in again" opens on the email step. A sign-in that reaches
+  another account is held: "This is a different account. Messages on this device from your other
+  account will be deleted." Use This Account erases; Cancel ends the new session.
+- **One enrollment at a time, and nothing written after a Sign Out** (minors). A second resume
+  waits for the running enrollment; a session epoch moves on every sign-in and erase, and an
+  enrollment that sees it move stops before it writes (and removes a store it made).
+- **Dead list entries are removed, and only dormant ones are evicted** (M12, protocol §5
+  "Dormant entries"). The server marks signed-out entries (`signed_out`); every enrollment drops
+  them; at the cap the oldest dormant entry goes, and with none dormant setup says "Messages is
+  on too many devices". Sign Out with the account key, not on the last device, removes itself
+  from the list first.
+- **Prekeys are pending before upload and retried byte for byte** (M13, protocol §7 rule 1),
+  with the enrollment's prekeys kept beside the session until its answer is known; orphaned
+  private prekeys are deleted. Engine migration `m4.pending_prekeys`.
+- **Sign Out works offline** (M15). The data goes at once; the token is kept alone
+  (`sign-out-token`) and each start or background wake removes the push token, then ends the
+  session, until the server confirms.
+- **An update is not a fresh install** (M9). Messages' own files in Application Support (the
+  session file or the store) mean this install signed in before: the fresh-install mark is set
+  and nothing is deleted.
+- **Background refresh** (minor). A daily `BGAppRefreshTask` (`<bundle id>.messages-refresh`,
+  the `fetch` background mode) keeps prekeys ahead and finishes a pending sign-out, so a phone
+  not opened for weeks stays reachable. iOS decides when it runs; an app never opened gets few
+  wakes, which is the accepted limit.
+- **Account-state minors.** A ban that reaches the open stream is checked with
+  `GET /v1/account/status` instead of being shown as "Sign in again"; a banned phone asks again
+  at each activation, so an unban is noticed. "Update required" is kept for the process's life,
+  so later events can't flip the screen back. An error for a token the phone no longer holds
+  never ends the current session. A Delete Account whose answer was lost counts as done once the
+  phone learns `account_deleted`.

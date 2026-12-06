@@ -19,7 +19,7 @@ import Testing
     @Test func migrationsApplyInOrderAndOnce() async throws {
         let store = try MessagesStore.inMemory()
         let applied = try await store.read { db in try MessagesStore.migrator.appliedMigrations(db) }
-        #expect(applied == ["m1.initial", "m2.engine", "m3.groups"])
+        #expect(applied == ["m1.initial", "m2.engine", "m3.groups", "m4.pending_prekeys"])
         // Every table of the spec exists, and the engine's own.
         let tables = try await store.read { db in try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'") }
         for name in ["account", "contact", "contact_list", "contact_device", "own_prekey", "conversation", "member", "membership_change",
@@ -248,10 +248,12 @@ import Testing
         await pair.stop()
     }
 
-    /// `revoked` ends the session: no reconnect, and the account asks to sign in again.
+    /// `revoked` for a session that ended: no reconnect, and the account asks to sign in again
+    /// (the status call confirms the session is gone).
     @Test func revokedStreamSignsOut() async throws {
         let pair = try await Pair.make()
         let connects = await pair.server.streamConnects
+        await pair.server.expireSessions(of: "ana")
         await pair.server.endStreams(with: "revoked")
         try await eventually("sign in again") { await pair.ana.probe.account == .signInAgain }
         try await Task.sleep(for: .milliseconds(100))

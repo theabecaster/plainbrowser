@@ -225,6 +225,20 @@ public protocol PassportService: AnyObject, Observable {
     func signOut() async
     /// Throws `.reauthRequired` when the sign-in is not fresh: reauthenticate, then call again.
     func deleteAccount() async throws
+
+    /// Setting up this device (review B3): where it stands, and the person's choice when the
+    /// account key did not arrive.
+    var setupStep: MessagesSetupStep { get }
+    /// Set Up on This iPhone: a new account key. Throws `.reauthRequired` like Delete Account.
+    func replaceAccountKey() async throws
+    /// Keep Waiting.
+    func retrySetup()
+    /// Why the session ended, when the server said (auth §7.6).
+    var sessionEnd: MessagesSessionEnd? { get }
+    func clearSessionEnd()
+    /// "Sign in again" reached another account (`.differentAccount`): use it, or keep the device.
+    func confirmAccountSwitch() async throws
+    func cancelAccountSwitch() async
 }
 
 // MARK: - The fixture
@@ -260,8 +274,38 @@ public final class PassportFixtureService: PassportService {
         /// The profile an existing account's sign-in restores; `needsName` when it has none
         /// this device can read.
         public var restoredProfile = MessagesProfile()
+        /// Set Up on This iPhone asks for a fresh sign-in first.
+        public var setUpNeedsReauth = false
         public init() {}
     }
+
+    public var setupStep: MessagesSetupStep = .publishing
+    public var sessionEnd: MessagesSessionEnd?
+
+    public func replaceAccountKey() async throws {
+        try await step("replaceAccountKey")
+        if script.setUpNeedsReauth { throw MessagesError.reauthRequired }
+        guard let account = account.account else { throw MessagesError.notSignedIn }
+        setupStep = .publishing
+        publish([.ready(account)])
+    }
+
+    public func retrySetup() {
+        calls.append("retrySetup")
+        setupStep = .waitingForKey
+    }
+
+    public func clearSessionEnd() {
+        calls.append("clearSessionEnd")
+        sessionEnd = nil
+    }
+
+    public func confirmAccountSwitch() async throws {
+        try await step("confirmAccountSwitch")
+        try signIn(.email)
+    }
+
+    public func cancelAccountSwitch() async { calls.append("cancelAccountSwitch") }
 
     public var script = Script()
     public private(set) var account: MessagesAccountState
@@ -369,6 +413,7 @@ public final class PassportFixtureService: PassportService {
     public func reauthenticateWithApple(_ credential: AppleCredential) async throws {
         try await step("reauthApple")
         script.needsReauth = false
+        script.setUpNeedsReauth = false
     }
 
     public func signInForDevelopment(name: String) async throws {
@@ -392,6 +437,7 @@ public final class PassportFixtureService: PassportService {
         try await step("emailReauthFinish:\(code)")
         guard code == script.emailCode else { throw MessagesError.server(code: "email_code_wrong") }
         script.needsReauth = false
+        script.setUpNeedsReauth = false
     }
 
     public func developmentEmailCode(email: String) async throws -> String { script.emailCode }

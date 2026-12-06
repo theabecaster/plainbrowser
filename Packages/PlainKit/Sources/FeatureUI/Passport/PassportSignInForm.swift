@@ -114,6 +114,16 @@ struct PassportSignInForm: View {
             // Every failure is spoken: a VoiceOver user hears what happened and what to do.
             if let line = failure?.line { UIAccessibility.post(notification: .announcement, argument: line) }
         }
+        // "Sign in again" reached another account (review M10): nothing is erased unless asked.
+        .confirmationDialog(
+            "This is a different account",
+            isPresented: Binding(get: { flow.asksAccountSwitch }, set: { if !$0 { Task { await flow.cancelAccountSwitch() } } }),
+            titleVisibility: .visible
+        ) {
+            Button("Use This Account", role: .destructive) { Task { await flow.confirmAccountSwitch() } }
+        } message: {
+            Text("Messages on this device from your other account will be deleted.")
+        }
         .onChange(of: flow.busy) { _, busy in
             if busy == .code { UIAccessibility.post(notification: .announcement, argument: "Checking code") }
             if busy == .email { UIAccessibility.post(notification: .announcement, argument: "Sending code") }

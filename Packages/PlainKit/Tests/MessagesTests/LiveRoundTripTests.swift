@@ -176,8 +176,46 @@ struct LiveRoundTripTests {
         let account = await first.accountID
         let second = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
         try await second.engine.signInForDevelopment(name: "mr_ana_\(run)")
+        try await eventually("the choice", seconds: 20) { await second.probe.setupStep == .keyMissing }
+        try await second.engine.replaceAccountKey()
         try await eventually("enrolled again", seconds: 20) { await second.probe.account.isReady }
         #expect(await second.accountID == account)
+        await second.engine.signOut()
+    }
+
+    /// B3 on the live path, without the dev sign-in route (which grants a re-authentication by
+    /// itself and hid the bug): a second phone without the account key signs in by email, waits
+    /// for iCloud Keychain, is asked, and sets Messages up again under its sign-in's own fresh
+    /// grant. The first phone learns why its session ended. Only the code is read from the dev
+    /// server, in place of a mailbox.
+    @Test(.enabled(if: url != nil && secret != nil))
+    func newPhoneWithoutTheKeyOnTheLivePath() async throws {
+        let url = try #require(Self.url), secret = try #require(Self.secret)
+        let run = String(UInt64(Date().timeIntervalSince1970 * 1000) % 100_000_000, radix: 36)
+        let email = "mk\(run)@example.com"
+        let first = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret, keyWait: 1)
+        try await first.engine.emailSignInStart(email: email)
+        try await first.engine.emailSignInFinish(email: email, code: try await first.engine.developmentEmailCode(email: email))
+        try await eventually("the handle step", seconds: 20) { if case .needsHandle = await first.probe.account { true } else { false } }
+        try await first.engine.setHandle("mk\(run)")
+        try await eventually("first ready", seconds: 20) { await first.probe.account.isReady }
+        await first.engine.setActive(true)
+
+        // One code per address every 30 seconds.
+        try await Task.sleep(for: .seconds(31))
+        let second = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret, keyWait: 1)
+        try await second.engine.emailSignInStart(email: email)
+        try await second.engine.emailSignInFinish(email: email, code: try await second.engine.developmentEmailCode(email: email))
+        try await eventually("asked", seconds: 20) { await second.probe.setupStep == .keyMissing }
+        #expect(await second.accountID == (await first.accountID))
+        try await second.engine.replaceAccountKey()
+        try await eventually("second ready", seconds: 20) { await second.probe.account.isReady }
+
+        await first.engine.setActive(false)
+        await first.engine.setActive(true)
+        try await eventually("the first phone is told", seconds: 20) { await first.probe.sessionEnd == .replaced }
+        #expect(await first.probe.account == .signInAgain)
+        await first.engine.setActive(false)
         await second.engine.signOut()
     }
 }

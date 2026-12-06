@@ -161,13 +161,14 @@ final class KeyboardCaptureTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainDesign", "safety:report", "-PlainDesignDelay", "1"]
         app.launch()
+        let sheet = app.descendants(matching: .any)["reportSheet"].firstMatch
         let note = app.descendants(matching: .any)["report.note"].firstMatch
-        if note.waitForExistence(timeout: 20) {
+        if sheet.waitForExistence(timeout: 20) {
             pause(1)
-            // The harness opens the report over the start page with its search keyboard up: the
-            // note is a scroll away, as a person would reach it.
-            for _ in 0..<5 where !note.isHittable {
-                app.descendants(matching: .any)["reportSheet"].firstMatch.swipeUp()
+            // The note is a scroll away, as a person would reach it; at the accessibility sizes
+            // the list makes its row only once it scrolls near.
+            for _ in 0..<8 where !(note.exists && note.isHittable) {
+                sheet.swipeUp()
                 pause(0.6)
             }
             note.tap()
@@ -226,6 +227,63 @@ final class KeyboardCaptureTests: XCTestCase {
         }
         pause(1.5)
         shot("kb-address-messages", app)
+        app.terminate()
+    }
+
+    /// New Message's search with a name typed, and New Group's name with two people picked.
+    func testKeyboard9NewMessage() throws {
+        guard wanted("kb-new-message") || wanted("kb-new-group") else { return }
+        let app = launchMessages("standard", open: "list")
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30))
+        pause(1)
+        // Beside the page the launch's search takes the first tap: Cancel first (a hardware
+        // keyboard leaves no on-screen keyboard to find).
+        let cancel = app.buttons["search.cancel"].firstMatch
+        if app.keyboards.firstMatch.exists || (cancel.exists && cancel.isHittable) {
+            app.closeSearchSheet()
+            pause(1)
+        }
+        // On the Duo's inner screen Messages is the side pane's: the button that is on screen.
+        let new = app.buttons.matching(identifier: "messages.new")
+        _ = new.firstMatch.waitForExistence(timeout: 10)
+        var button: XCUIElement?
+        for _ in 0..<20 {
+            button = new.allElementsBoundByIndex.first { $0.isHittable }
+            if button != nil { break }
+            pause(0.5)
+        }
+        (button ?? new.firstMatch).tap()
+        let people = app.descendants(matching: .any).matching(identifier: "messages.people.row")
+        XCTAssertTrue(people.firstMatch.waitForExistence(timeout: 8))
+        pause(1)
+        if wanted("kb-new-message") {
+            // A search field (its trait), not a text field.
+            let search = app.descendants(matching: .any)["messages.people.search"].firstMatch
+            if search.waitForExistence(timeout: 5) {
+                search.tap()
+                search.typeText("a")
+                pause(1.5)
+            }
+            shot("kb-new-message", app)
+            // The search empty again: New Group shows only over the whole list.
+            if search.exists, search.hasKeyboardFocus { search.typeText(XCUIKeyboardKey.delete.rawValue) }
+            pause(0.6)
+        }
+        if wanted("kb-new-group") {
+            let newGroup = app.buttons["messages.people.newGroup"].firstMatch
+            if newGroup.waitForExistence(timeout: 5) { newGroup.tap() }
+            pause(0.8)
+            people.element(boundBy: 0).tap()
+            people.element(boundBy: 1).tap()
+            pause(0.6)
+            let name = app.textFields["messages.people.groupName"].firstMatch
+            if name.waitForExistence(timeout: 5) {
+                name.tap()
+                name.typeText("Run club")
+                pause(1.5)
+            }
+            shot("kb-new-group", app)
+        }
         app.terminate()
     }
 

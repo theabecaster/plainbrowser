@@ -3,6 +3,7 @@ import Foundation
 import Testing
 @testable import FeatureUI
 #if canImport(Vision)
+import CoreImage
 import Vision
 #endif
 
@@ -191,12 +192,24 @@ import Vision
                 let code = PassportCode(handle: String(repeating: "h", count: length), k: k, n: withN ? n : nil)
                 let string = code.webString(dev)
                 let rendered = try #require(PassportQR.render(string, sidePixels: 513))
-                let request = VNDetectBarcodesRequest()
-                request.symbologies = [.qr]
-                try VNImageRequestHandler(cgImage: rendered.image).perform([request])
-                #expect(request.results?.first?.payloadStringValue == string)
+                #expect(try Self.decodeQR(rendered.image) == string)
             }
         }
+    }
+
+    /// Reads a QR back. The iOS simulator gives Vision no inference context ("Could not create
+    /// inference context" on every test Mac, 2026-12-06; on the CPU it finds nothing), so there
+    /// Core Image's detector reads it. The app itself scans with AVFoundation, not Vision.
+    private static func decodeQR(_ image: CGImage) throws -> String? {
+        #if targetEnvironment(simulator)
+        let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh])
+        return (detector?.features(in: CIImage(cgImage: image)).first as? CIQRCodeFeature)?.messageString
+        #else
+        let request = VNDetectBarcodesRequest()
+        request.symbologies = [.qr]
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return request.results?.first?.payloadStringValue
+        #endif
     }
     #endif
     #endif

@@ -325,6 +325,8 @@ extension MessagesEngine {
                     switch kind {
                     case .system:
                         let notice = (r["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredNotice.self, from: $0) }
+                        // The same name again: no line.
+                        if notice?.repeated == true { continue }
                         if let renamed = notice?.renamed {
                             content = .notice(.renamed(renamed.isEmpty ? nil : renamed))
                         } else {

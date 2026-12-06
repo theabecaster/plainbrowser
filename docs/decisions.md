@@ -9912,3 +9912,67 @@ apart. Design detail in `docs/messages-account-data.md` §4.4, wire in protocol 
     new phone. The real server refuses a message that leaves out a current device (api §5 rule 7)
     and the sender reseals; the scripted server does not check. The tests wait until Ana's phone
     knows Ben's new device.
+
+## Messages: account data the same on every device (2026-12-06, r2-account-data lane)
+
+Round-2 package 5 (review N9, N10, the sync and late-error minors). The owner's rule: user data
+belongs to the account, and every device stays coherent.
+
+- **The profile (N9).** Every activation and reconnect reads it again, at most every 30 s
+  (`FixedChoices.messagesProfileRecheck`, inside the server's 120 reads an hour). The server sends
+  `profile` `{"revision"}` to the account's other streams on a stored write (auth `ProfileStep`,
+  wired to `devices.ProfileChanged`; no event for a repeat or a conflict). A `profile` body from
+  another phone of the account that names another name is also a cue, for a server without the
+  event. The phone that learns the name re-announces it, so it never sends the old one.
+- **Deletion (N10).** `fix-trust-flake` gave both paths one hide rule (`hideCleared`). Here both
+  paths call one step, `applyClear`. The reinstall half needed no other change; a test proves it
+  with the history log refilling the chat before the record is read.
+- **Names and group names.** A friend's name keeps the newest by the envelope's server time `at`
+  (`contact.name_at`); `seq` does not compare across conversations. A group name keeps the newest
+  by `seq` (`conversation.title_seq`). Store migration `m7.name-versions`. Every group name is
+  kept as a line; a line shows only where its name differs from the one before it in `seq` order
+  (`StoredNotice.repeated`). So a name sent again to someone added, or to a member's new device,
+  adds no line, and the lines end the same whatever order the names came in.
+- **Own reactions and edits from two phones at once.** The server's order decides, on every
+  phone. A self copy whose reaction another phone of the account replaced takes the newest-wins
+  rule. An own edit with a higher `seq` than one another phone applied meanwhile sets its words
+  again. Neither applies while a later edit or reaction of this phone is still being sent. Settle
+  gives an own reaction its `seq`, and never restores the words of a message already unsent.
+- **Outbox wake (found by the test).** The next wake time ignored any item that was due but
+  queued behind an earlier item of its conversation. So when the earlier item failed, its retry
+  was never woken until something else woke the outbox. Now only future waits count.
+- **Blocks.** The server's list is the account's. It is read after every enrollment and when the
+  queue lost rows to its expiry, and the phone takes it, unblocks included. `GET /v1/blocks` now
+  answers `restores` (the restore count `k`). A phone puts back the blocks it holds only when
+  `restores` went up since its last read (operations 7.5), or when the server is older and sends
+  no `restores`. If the blocks change while the list is being fetched, the phone fetches it again.
+- **Retries.** Activation starts the settings, profile and history sync as before (settings
+  first, so a new phone knows the account's trust before its queue meets a contact). Every
+  reconnect starts them again, so a failed write or a missed event is settled. Settings sync is
+  now one reusable round, `settingsRound`.
+- **Offline sign-out.** Sign Out first sends what the account lacks. Whatever cannot go is kept
+  beside the pending sign-out token in `signout-<id>.json`: settings operations, sealed history
+  records, forget ids, and a sealed saved profile. No plaintext is kept besides conversation ids.
+  The retry sends these with that session before it ends it. While anything is left, the server
+  sign-out and the removal from the device list wait, so the session stays usable. A missing
+  answer, or three conflicts in a row, keeps them for the next try.
+- **Restored unread.** The conversations the history log touched wait in `history.recount` until
+  `GET /v1/unread` answers, now or at a later connect. A failed read never counts old history as
+  unread.
+- **Read Receipts row.** It shows the value in force: Off on a new phone until the record is read,
+  or until the person chooses on that phone (`settings.receipts-chosen`).
+- **Late errors.** Every listed call passes the token it used. `handleSessionError` drops an
+  answer for another session, except `upgrade_required`, which covers the whole build.
+- **Fake server.** It now has blocks with `block` rows and a restore count, the `profile` event
+  (with a switch to turn it off), per-account transport failures, and later group commits (until
+  now it answered "exists"; round 2 §8).
+- **Tests:** `aRenameReachesTheAccountsOtherPhones`, `namesAndGroupNamesKeepTheNewest`,
+  `twoPhonesReactingAndEditingAtOnceAgree`, `blocksFollowTheServersList`,
+  `failedWritesGoAgainOnReconnect`, `anOfflineSignOutKeepsWhatWasNotSent`,
+  `restoredUnreadWaitsForTheReadPosition`, `theReadReceiptsRowShowsWhatIsInForce`,
+  `aLateErrorFromAnOldSessionLeavesTheNewOne`, `aDeletedChatStaysGoneAfterAReinstall`. Each
+  failed with its fix taken out. Go: `TestAccountProfileEvent`, and `restores` in the blocks
+  flow.
+- **Deploy overlap:** no migration. An older client ignores the `profile` event and the
+  `restores` member. A newer client against an older server takes the union of blocks and reads
+  the profile at each connect.

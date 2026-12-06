@@ -145,6 +145,8 @@ extension MessagesEngine {
 
     func setBlocked(_ blocked: Bool, accountID: String) async throws {
         guard let account = ID16(uuidString: accountID), let store else { throw MessagesError.notFound }
+        blockChanges += 1
+        defer { blockChanges += 1 }
         do {
             try await authed { token throws(APIError) in
                 try await self.api.run(blocked ? "PUT" : "DELETE", "/v1/blocks/\(account.uuidString)", token: token)

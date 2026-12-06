@@ -380,6 +380,7 @@ extension MessagesEngine {
             }
             return r.conversationID
         case .block(let r):
+            blockChanges += 1
             try await store.write { db in
                 if r.blocked {
                     try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [r.accountID.uuidString, Int64(now)])

@@ -195,6 +195,9 @@ actor MessagesEngine: MessagesBackend {
     var memorySignOuts: [String] = []
     /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
     var memoryLeftovers: [String: Data] = [:]
+    /// Counts block changes (Block, Unblock, a `block` row): a block list read meanwhile is read
+    /// again (`syncBlocks`).
+    var blockChanges = 0
     var signOutRetrying = false
     /// The prekey upkeep is running: one at a time (a second would take the first's new keys
     /// for orphans).

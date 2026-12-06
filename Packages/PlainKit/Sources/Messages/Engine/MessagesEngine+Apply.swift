@@ -455,13 +455,18 @@ extension MessagesEngine {
                 )
                 // A new name is also a line in the conversation, where it happened (a `system`
                 // row: never unread, never the list's preview). The same name sent again (to
-                // someone just added, to a member's new phone) is not a new name: a line shows
-                // only where the name differs from the one before it, so every phone of the
-                // account ends with the same lines in whatever order the names came (sync minors).
-                let around = try Self.renameLines(conversationID, around: fields.seq, in: db)
-                if try target(fields.clientID, author: fields.senderAccount) == nil, (around.before?.name ?? "") != name {
-                    if let after = around.after, after.name == name {
-                        try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [after.id])
+                // someone just added, to a member's new phone) is not a new name: every name is
+                // kept, and a line shows only where it differs from the name before it, so every
+                // phone of the account ends with the same lines in whatever order the names came
+                // (sync minors). The name after this one is judged again against it.
+                if try target(fields.clientID, author: fields.senderAccount) == nil {
+                    let around = try Self.renameLines(conversationID, around: fields.seq, in: db)
+                    let repeated = (around.before?.name ?? "") == name
+                    if let after = around.after {
+                        try db.execute(
+                            sql: "UPDATE message SET card_data = ? WHERE id = ?",
+                            arguments: [try JSONEncoder().encode(StoredNotice(renamed: after.name, repeated: after.name == name ? true : nil)), after.id]
+                        )
                     }
                     try db.execute(
                         sql: """
@@ -473,7 +478,7 @@ extension MessagesEngine {
                             conversationID, author, fields.clientID.bytes, Int64(fields.seq), Int64(fields.seq), Int64(header.membershipVersion),
                             Int64(header.senderTs), Int64(fields.at), StoredMessageKind.system.rawValue,
                             (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
-                            try JSONEncoder().encode(StoredNotice(renamed: name)),
+                            try JSONEncoder().encode(StoredNotice(renamed: name, repeated: repeated ? true : nil)),
                         ]
                     )
                 }
@@ -672,7 +677,7 @@ extension MessagesEngine {
         return forget
     }
 
-    /// The group's name lines next to `seq`: the last one before it and the first one after it.
+    /// The group's names next to `seq`, shown or not: the last one before it and the first after.
     nonisolated static func renameLines(_ conversation: Int64, around seq: UInt64, in db: Database) throws -> (
         before: (id: Int64, name: String)?, after: (id: Int64, name: String)?
     ) {

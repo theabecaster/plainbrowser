@@ -661,13 +661,24 @@ extension MessagesEngine {
     /// it holds and the server lacks was lost in the restore, and goes back up. Against an older
     /// server (no `restores`) the union stays, as before.
     func syncBlocks(token: String) async {
-        guard let store else { return }
+        // A block or unblock made here, or a `block` row, while the list was on its way would
+        // be undone by that older list: the list is read again (at most three times).
+        for _ in 0..<3 {
+            let changes = blockChanges
+            guard await syncBlocksOnce(token: token, unless: changes) else { return }
+        }
+    }
+
+    /// False when it is done; true when the blocks changed while the list was read.
+    private func syncBlocksOnce(token: String, unless changes: Int) async -> Bool {
+        guard let store else { return false }
         let answer: Wire.BlocksResponse
         do { answer = try await api.call("GET", "/v1/blocks", token: token) } catch {
             handleSessionError(error, token: token)
-            return
+            return false
         }
-        guard self.token == token else { return }
+        guard self.token == token else { return false }
+        guard blockChanges == changes else { return true }
         let server = Set(answer.accounts.map(\.uuidString))
         let local = Set((try? await store.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }) ?? [])
         let seen = ((try? await store.read { db in try db.engineValue("blocks.restores") }) ?? nil)
@@ -682,13 +693,14 @@ extension MessagesEngine {
                 } catch {
                     handleSessionError(error, token: token)
                     // Kept here: the next read of the list tries again.
-                    if error.isUnknownOutcome { return }
+                    if error.isUnknownOutcome { return false }
                 }
             }
         }
         let now = nowMs
         let gone = restored ? [] : local.subtracting(server)
         let missing = server.subtracting(local)
+        guard blockChanges == changes else { return true }
         _ = try? await store.write { db in
             for account in missing {
                 try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [account, Int64(now)])
@@ -697,6 +709,7 @@ extension MessagesEngine {
             if let restores = answer.restores { try db.setEngineValue("blocks.restores", Data(String(restores).utf8)) }
         }
         if !missing.isEmpty || !gone.isEmpty || !pushed.isEmpty { await publishAll() }
+        return false
     }
 
     /// Keeps 5 prekey windows ahead (protocol §7 rule 1) and deletes private prekeys that are
@@ -1044,32 +1057,42 @@ extension MessagesEngine {
                 left.records = []
             }
         }
+        // Settings and the profile: three conflicts in a row (other phones writing) keep them for
+        // the next try; only a write, or a refusal that will not change, lets them go.
         if !left.settings.isEmpty {
             let known = left.settingsKnown.map { Self.settingsJSON($0) }
+            var settled = false
             rounds: for _ in 0..<3 {
                 switch await settingsRound(pending: left.settings, known: known, keys: keys, token: token, receiptsOff: false) {
                 case .conflict: continue
                 case .failed(let error) where later(error): return false
-                default: break rounds
+                default:
+                    settled = true
+                    break rounds
                 }
             }
+            guard settled else { return false }
             left.settings = []
             left.settingsKnown = nil
         }
         if let blob = left.profile {
+            var settled = false
             rounds: for _ in 0..<3 {
                 do {
                     let read: ProfileWire.Read = try await api.call("GET", "/v1/account/profile", token: token)
                     let _: ProfileWire.Written = try await api.call(
                         "PUT", "/v1/account/profile", token: token, body: ProfileWire.Write(base: read.revision, blob: Wire.B64(blob))
                     )
+                    settled = true
                     break rounds
                 } catch {
                     if error.code == "revision_conflict" { continue }
                     if later(error) { return false }
+                    settled = true
                     break rounds
                 }
             }
+            guard settled else { return false }
             left.profile = nil
         }
         return true

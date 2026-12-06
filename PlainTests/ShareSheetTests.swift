@@ -126,6 +126,24 @@ final class ShareSheetTests: XCTestCase {
         capture("share-done")
     }
 
+    /// A long note never cuts the shared text's link (review M7): the note gives way, and the
+    /// line under it says so.
+    func testALongNoteIsShortenedAndTheLinkStaysWhole() async throws {
+        let shared = "Read this: https://www.example.com/articles/the-long-way-home"
+        let (sheet, source) = try await sheet(.ready(Self.targets), input: HandoffRecord.Content(url: nil, text: shared))
+        XCTAssertTrue(sheet.noteLine.isHidden)
+        sheet.note.text = String(repeating: "word ", count: 1000)
+        sheet.fitNote()
+        XCTAssertFalse(sheet.noteLine.isHidden, "the cut is said")
+        XCTAssertLessThanOrEqual((sheet.note.text ?? "").unicodeScalars.count, sheet.noteRoom)
+        sheet.tableView(sheet.table, didSelectRowAt: IndexPath(row: 0, section: ShareViewController.targetsSection))
+        sheet.send()
+        await sheet.sendTask?.value
+        let text = try XCTUnwrap(source.sent.first?.0.text)
+        XCTAssertTrue(text.hasSuffix(shared), "the shared text and its link are whole")
+        XCTAssertLessThanOrEqual(text.unicodeScalars.count, MessagesRules.maxTextScalars)
+    }
+
     func testSignedOutOffersSaveForLaterOnly() async throws {
         let (sheet, _) = try await sheet(.signedOut)
         XCTAssertTrue(sheet.table.isHidden && sheet.sendButton.isHidden)

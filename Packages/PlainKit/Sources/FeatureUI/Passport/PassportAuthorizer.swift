@@ -50,10 +50,12 @@ public final class PassportAuthorizer: NSObject, PassportAuthorizing {
               let token = credential.identityToken.flatMap({ String(data: $0, encoding: .utf8) }),
               let code = credential.authorizationCode.flatMap({ String(data: $0, encoding: .utf8) })
         else { throw PassportFailure.signIn }
-        return AppleCredential(
+        var made = AppleCredential(
             identityToken: token, authorizationCode: code, nonce: nonce,
             givenName: credential.fullName?.givenName, familyName: credential.fullName?.familyName
         )
+        made.user = credential.user
+        return made
     }
 
 }

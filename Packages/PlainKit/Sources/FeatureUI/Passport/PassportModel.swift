@@ -18,6 +18,9 @@ public nonisolated struct AppleCredential: Sendable, Equatable {
     public var nonce: String
     public var givenName: String?
     public var familyName: String?
+    /// Apple's stable id for this person in this app (`ASAuthorizationAppleIDCredential.user`):
+    /// the key for the name Apple sends only once (`AppleNameMemory`).
+    public var user: String = ""
 
     public init(identityToken: String, authorizationCode: String, nonce: String, givenName: String? = nil, familyName: String? = nil) {
         self.identityToken = identityToken

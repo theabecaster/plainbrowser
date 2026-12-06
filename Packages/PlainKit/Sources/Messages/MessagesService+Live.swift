@@ -59,6 +59,6 @@ extension MessagesService {
         let keychain = shared?.keychain ?? KeychainConfiguration(
             bundlePrefix: bundleID, appGroup: MessagesSharedEnvironment.appKeychainGroup(shared: group, bundlePrefix: bundleID), sharedGroup: group
         )
-        return KeychainSecretStore.make(configuration: keychain, process: .app)
+        return FreshInstallSecrets(KeychainSecretStore.make(configuration: keychain, process: .app))
     }
 }

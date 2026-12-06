@@ -147,6 +147,8 @@ public final class PassportFlow {
     @ObservationIgnored private var handleCheckInterval: OSSignpostIntervalState?
     @ObservationIgnored private var suggestedHandle: String?
     @ObservationIgnored private var suggestedName: String?
+    /// Whose remembered Apple name to forget once the profile has it.
+    @ObservationIgnored private var appleUser: String?
     /// The person typed in the username field: the name no longer fills it.
     @ObservationIgnored private var handleEdited = false
     /// Continue with Email is open: signed out shows the email step, not the offer.
@@ -314,9 +316,12 @@ public final class PassportFlow {
         await signIn(.apple, "apple") {
             let nonce = try await service.appleNonce(.signIn)
             try stillOpen()
-            let credential = try await authorizer.apple(nonce: nonce)
+            // Apple sends the name only on this app's first sign-in with that Apple Account: kept
+            // until the profile has it, so a later try (a failure, Not Now, a restart) still fills it.
+            let credential = AppleNameMemory.fill(try await authorizer.apple(nonce: nonce))
             suggestedHandle = HandleRules.suggestion(givenName: credential.givenName, familyName: credential.familyName)
             suggestedName = [credential.givenName, credential.familyName].compactMap { $0 }.joined(separator: " ")
+            appleUser = credential.user
             try await service.signInWithApple(credential)
         }
     }
@@ -559,6 +564,7 @@ public final class PassportFlow {
     /// The name goes once the account is ready (its keys are made after the username): best
     /// effort, since it can be set later in the profile.
     private func saveName() {
+        let appleUser = appleUser
         let name = nameText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         let service = service
@@ -568,7 +574,10 @@ public final class PassportFlow {
                 try? await Task.sleep(for: .milliseconds(250))
             }
             guard service.account.isReady else { return }
-            try? await service.setProfile(MessagesProfile(name: name, photoJPEG: service.profile.photoJPEG))
+            do {
+                try await service.setProfile(MessagesProfile(name: name, photoJPEG: service.profile.photoJPEG))
+                if let appleUser { AppleNameMemory.forget(user: appleUser) }
+            } catch {}
         }
     }
 

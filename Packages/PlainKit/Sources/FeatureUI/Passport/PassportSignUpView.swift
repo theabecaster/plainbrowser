@@ -350,8 +350,8 @@ struct PassportSignUpView: View {
 
     private var profile: some View {
         VStack(spacing: Spacing.m) {
-            TextField("Name (optional)", text: Binding(get: { flow.nameText }, set: { flow.setNameText($0) }))
-                .textContentType(.name)
+            // The keyboard opens here when Apple sent no name; else on the username.
+            NameField(text: Binding(get: { flow.nameText }, set: { flow.setNameText($0) }), focusFirst: flow.nameText.isEmpty)
                 .textInputAutocapitalization(.words)
                 .submitLabel(.next)
                 .font(.body)
@@ -616,6 +616,20 @@ private struct HandleField: View {
             .onAppear { if focusFirst { isFocused = true } }
             .accessibilityLabel("Username")
             .accessibilityIdentifier("passportHandleField")
+    }
+}
+
+/// The profile's name: focused as it appears when it is empty (Apple sent no name).
+private struct NameField: View {
+    @Binding var text: String
+    var focusFirst: Bool
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        TextField("Name (optional)", text: $text)
+            .textContentType(.name)
+            .focused($isFocused)
+            .onAppear { if focusFirst { isFocused = true } }
     }
 }
 

@@ -77,6 +77,14 @@ nonisolated final class SplashFuture<Value: Sendable>: @unchecked Sendable {
         lock.withLock { value }
     }
 
+    /// Waits at most `seconds` for it: the first-run launch only, while the system's launch
+    /// screen still shows, so nothing on screen waits (`FixedChoices.splashFirstRunWait`).
+    func wait(upTo seconds: Double) -> Value? {
+        guard ready.wait(timeout: .now() + seconds) == .success else { return nil }
+        ready.signal()
+        return lock.withLock { value }
+    }
+
     /// Blocks until it is made. Never on the main thread.
     func wait() -> Value? {
         ready.wait()
@@ -284,7 +292,12 @@ public final class LaunchSplash {
         // few milliseconds; the browser's build since then takes many times that). The first
         // frame never waits for them: a launch that outran them goes on with no splash.
         self.content = content
-        guard let art = art.take() else {
+        // The first-run launch: the intro under it is up in a moment, often before the pictures
+        // are drawn (owner's Duo, 2026-12-05: no fold and no haptics on a fresh install). That
+        // launch only, the first frame waits a little for them, behind the system's launch screen.
+        let wait = foldsFirst ? FixedChoices.splashFirstRunWait : 0
+        let deadline = CACurrentMediaTime() + wait
+        guard let art = wait > 0 ? art.wait(upTo: wait) : art.take() else {
             Self.log.error("splash pictures not ready for the first frame: no splash")
             Signposts.signposter.emitEvent(Signposts.launchSplash, "missed")
             return finish(.missed)
@@ -293,7 +306,7 @@ public final class LaunchSplash {
         // first frame never waits for them either).
         var fold: SplashFoldArt?
         if foldsFirst {
-            fold = foldArt.take()
+            fold = foldArt.wait(upTo: max(0, deadline - CACurrentMediaTime()))
             if fold == nil {
                 Self.log.error("fold pictures not ready for the first frame: no fold")
                 Signposts.signposter.emitEvent(Signposts.launchSplashFold, "missed")

@@ -124,6 +124,12 @@ public enum FixedChoices {
     /// paper on the first frame and turns over to the icon's fold before the dive (the owner's
     /// ask, 2026-12-05). Every other launch is unchanged: no fold, no extra pictures, no delay.
     public static let splashFoldsOnFirstRun = true
+    /// On that launch only, the most the first frame waits for the splash's and the fold's
+    /// pictures (drawn off the main thread as the scene connects). The intro is up far sooner
+    /// than the browser, so without it the fresh install outran them and had no fold and no
+    /// haptics (owner's Duo, 2026-12-05). The system's launch screen covers the wait; past it
+    /// the launch goes on without them, as before.
+    public static let splashFirstRunWait: Double = 0.35
     /// The corner's roll over the crease (`SplashFold.curve`): a little quicker than the intro
     /// mark's 0.46 s fold (the splash is the way in, and the intro's mark folds again
     /// soon after). Long enough to read the paper turning over, coral side up.

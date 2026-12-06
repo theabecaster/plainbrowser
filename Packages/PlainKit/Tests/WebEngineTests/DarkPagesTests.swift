@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import Foundation
+import PlainTestSupport
 import Testing
 import UIKit
 import WebKit
@@ -1774,8 +1775,9 @@ struct DarkPagesTests {
     /// page at store size) darkened, with dark pages off for the site, and in a light app; the
     /// script's own time on each page, when the first darkened frame came relative to
     /// DOMContentLoaded, and the engine's work from scratch. Medians of several loads; the
-    /// machine's load is printed with them.
-    @Test(arguments: ["/big", "/apple-big", "/big-dark"])
+    /// machine's load is printed with them. A measurement (several loads of each page), so it runs
+    /// only with PLAIN_SLOW_TESTS=1.
+    @Test(.enabled(if: SlowTests.enabled, SlowTests.reason), arguments: ["/big", "/apple-big", "/big-dark"])
     func largePageCost(path: String) async throws {
         // `/big-dark` is the mirror: a dark-only page lightened under Light in a light app.
         let theme: PageAppearance = path == "/big-dark" ? .light : .dark
@@ -1855,9 +1857,10 @@ struct DarkPagesTests {
 
     /// Real sites, on request (`TEST_RUNNER_PLAIN_DARK_REAL=1`, needs the network): the engine's
     /// time, when the first darkened frame came, and the contrast of every visible text.
-    @Test(arguments: ["https://www.apple.com/", "https://www.wikipedia.org/", "https://apnews.com/", "https://news.ycombinator.com/"])
+    /// Skipped (not passed) without the variable.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["PLAIN_DARK_REAL"] == "1", "needs the network; set PLAIN_DARK_REAL=1"),
+          arguments: ["https://www.apple.com/", "https://www.wikipedia.org/", "https://apnews.com/", "https://news.ycombinator.com/"])
     func realSites(address: String) async throws {
-        guard ProcessInfo.processInfo.environment["PLAIN_DARK_REAL"] == "1" else { return }
         let harness = try await makeHarness(style: .dark)
         defer { harness.cleanUp() }
         let tab = harness.pool.makeTab()

@@ -2,7 +2,7 @@
 // Adblock: the lists' top-frame rule (tools/blocklists, "The page the user opened";
 // docs/decisions.md, "Content blocking lists", 2026-12-05). WebKit runs these, so they run on an
 // iOS simulator only, like ContentBlockerTests.
-#if os(iOS)
+#if os(iOS) || PLAIN_TRIAL_MAC
 import BrowserCore
 @testable import ContentBlocking
 import CryptoKit

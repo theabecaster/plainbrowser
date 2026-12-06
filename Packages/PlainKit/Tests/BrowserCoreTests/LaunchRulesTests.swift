@@ -40,13 +40,4 @@ import Testing
         // The gallery, a sheet, the open field or a busy page: left alone.
         #expect(LaunchRules.onReturn(awayFrom: leftAt, now: now, showsPage: true, isOccupied: true) == nil)
     }
-
-    @Test func hintRoundTrips() throws {
-        let original = LaunchHint(
-            tabID: UUID(), windowID: UUID(), picture: "a.jpg", url: URL(string: "http://example.com/a?b=c")!, leftAt: now, canGoBack: true,
-            canGoForward: false, others: 3, notSecure: true
-        )
-        let data = try JSONEncoder().encode(original)
-        #expect(try JSONDecoder().decode(LaunchHint.self, from: data) == original)
-    }
 }

@@ -88,10 +88,15 @@ import Testing
         #expect(model.phase == .idle)
     }
 
+    /// From a private window the summary says more than from a regular one: where the import
+    /// goes (not private browsing). The fact, not the wording.
     @Test func privateWindowsSayWhereTheImportGoes() {
-        let model = model(fromPrivate: true)
-        model.receive(Self.contents)
-        #expect(model.summaryFooter.hasPrefix("They go into your regular favorites, history and reading list, not private browsing."))
+        let regular = model(fromPrivate: false)
+        regular.receive(Self.contents)
+        let inPrivate = model(fromPrivate: true)
+        inPrivate.receive(Self.contents)
+        #expect(inPrivate.summaryFooter != regular.summaryFooter)
+        #expect(inPrivate.summaryFooter.localizedCaseInsensitiveContains("private"))
     }
 
     @Test func resultWords() {

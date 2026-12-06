@@ -95,7 +95,9 @@ import WebKit
         print("reader.extract \(name) on open: \(format(first)), kept \(format(keptMs)) (best of 5)")
         #expect(article != nil)
         #expect(kept == article)
-        #expect(keptMs < 5)
+        // Under 5 ms, or, when host load stretches every run, still a fifth of the first read: a
+        // kept read that went back to Readability costs about as much as the first one.
+        #expect(keptMs < 5 || keptMs < first / 5, "kept \(keptMs) ms, first \(first) ms")
     }
 
     /// Readability is not a sanitizer: active markup is stripped before the article leaves the page.

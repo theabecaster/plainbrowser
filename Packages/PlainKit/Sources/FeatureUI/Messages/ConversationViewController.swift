@@ -867,6 +867,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         menuLeftConversation = false
+        #if DEBUG
+        let diagBefore = composer.textView.isFirstResponder
+        defer { view.window?.accessibilityIdentifier = "MENU fr=\(diagBefore) press=\(keyboardBeforeMenu) after=\(composer.textView.isFirstResponder)" }
+        #endif
         guard focusedAtPress || composer.textView.isFirstResponder else { return }
         focusedAtPress = false
         keyboardBeforeMenu = true

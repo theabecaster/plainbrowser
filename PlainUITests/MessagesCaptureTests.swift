@@ -224,9 +224,11 @@ final class MessagesCaptureTests: XCTestCase {
         pause(1.5)
         app.descendants(matching: .any)["chat.title"].firstMatch.tap()
         pause(1.2)
-        for _ in 0..<3 where !app.buttons["chat.info.menu.block"].firstMatch.exists {
-            app.swipeUp()
-            pause(0.6)
+        // The sheet opens at its medium height: drag it up by its title to see every row.
+        let title = app.staticTexts["Info"].firstMatch
+        if title.waitForExistence(timeout: 5) {
+            title.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
+            pause(1)
         }
         XCTAssertTrue(app.buttons["chat.info.menu.block"].firstMatch.waitForExistence(timeout: 8), "Info has Block")
         XCTAssertTrue(app.buttons["chat.info.menu.report"].firstMatch.exists, "Info has Report")

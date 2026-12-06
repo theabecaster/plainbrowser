@@ -51,13 +51,23 @@ final class NearbyCaptureTests: XCTestCase {
         pause(scene == "nearby-found" ? 4 : 2.5)
         shot(name)
         if scene == "nearby-found" {
-            // Collapsed: the row alone, the people it found behind it.
-            for _ in 0..<3 where !onScreen() {
-                surface.swipeDown()
+            // Collapsed: the row alone, the people it found behind it. The row is brought back by
+            // short drags, under the header and over the sheet's foot: a whole swipe down went
+            // past it to the Passport's top on the Duo's inner sheet, and the tap never came.
+            let top = { max(passport.exists ? passport.frame.minY : 0, app.buttons["Done"].firstMatch.frame.maxY) + 8 }
+            let bottom = { (passport.exists ? passport.frame : app.windows.firstMatch.frame).maxY - 8 }
+            for _ in 0..<8 where !(row.isHittable && row.frame.minY >= top() && row.frame.maxY <= bottom()) {
+                let start = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                let down = row.frame.minY < top()
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: down ? 120 : -120)),
+                            withVelocity: .slow, thenHoldForDuration: 0.3)
                 pause(0.5)
             }
-            if onScreen() { row.tap() }
+            XCTAssertTrue(row.isHittable && row.frame.minY >= top() && row.frame.maxY <= bottom(),
+                          "\(name): People Nearby back in view to close it: \(row.frame)")
+            row.tap()
             pause(1.5)
+            XCTAssertEqual(row.value as? String, "Collapsed", "\(name): a tap on the row closes it")
             shot("\(name)-collapsed")
         }
         app.terminate()

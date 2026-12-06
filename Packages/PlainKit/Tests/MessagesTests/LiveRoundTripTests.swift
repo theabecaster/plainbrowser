@@ -204,7 +204,11 @@ struct LiveRoundTripTests {
         // One code per address every 30 seconds.
         try await Task.sleep(for: .seconds(31))
         let second = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret, keyWait: 1)
-        try await second.engine.emailSignInStart(email: email)
+        // The server says when the next code may go: waited out once.
+        do { try await second.engine.emailSignInStart(email: email) } catch MessagesError.rateLimited(let after) {
+            try await Task.sleep(for: .seconds(after + 1))
+            try await second.engine.emailSignInStart(email: email)
+        }
         try await second.engine.emailSignInFinish(email: email, code: try await second.engine.developmentEmailCode(email: email))
         try await eventually("asked", seconds: 20) { await second.probe.setupStep == .keyMissing }
         #expect(await second.accountID == (await first.accountID))

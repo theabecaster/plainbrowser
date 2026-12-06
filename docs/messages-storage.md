@@ -939,10 +939,10 @@ Accepted limits:
   transaction.
   - **Built (2026-12-05, fix-delivery):** the summary is fetched on each stream connect (which
     includes each foreground), after the device resends read positions the server has not
-    confirmed. Since positions only grow, no request counter is kept. A conversation the summary
-    leaves out, unmuted, is read through the `last_seq` this device held before it asked. The
-    caption's `summary_unread` (S6.11) is not built: the list's own counts are shown
-    (docs/decisions.md, "Messages delivery").
+    confirmed. Since positions only grow, no request counter is kept. Both the listed
+    conversations' `read_seq` and the summary's `reads` (api §7) move `read_seq` up. The caption's
+    `summary_unread` (S6.11) is not built: the list's own counts are shown (docs/decisions.md,
+    "Messages delivery").
 
 ### Sending (the outbox)
 

@@ -8892,8 +8892,10 @@ M29 and the sending and interface minors).
 - **An inline reply sends from the background.** The send loop runs only while Plain is active, so
   a reply from a notification runs the outbox itself (`sendDueNow`) under a background task
   (`UIApplication.beginBackgroundTask`) for up to `NotificationChoices.replyWait`. One drain runs
-  at a time; a second asks the first to look again. A store is opened (boot) before the reply's
-  write, so a background launch's first call is never dropped.
+  at a time; a second asks the first to look again; the wait's deadline cancels the drain. Boot is
+  one shared task, so a background launch's first call waits for the store instead of being
+  dropped, and a reply to a conversation the queue has not brought yet (the push showed its first
+  message) reads the queue first.
 - **"Not Delivered" needs real tries, and comes back by itself.** An item gives up for want of an
   answer only after a full run of the backoff ladder past `messagesOutboxGiveUpAfter`, so a
   message written before Plain was closed gets its tries. When the stream connects, unanswered
@@ -8905,12 +8907,14 @@ M29 and the sending and interface minors).
 - **What a connect repairs** (`didConnect`): the unanswered sends above, the push token when the
   server has not confirmed it (`pushSentKey`, cleared on failure), read positions the server has
   not confirmed (a refusal is final, no answer is tried again), and the unread summary.
-- **The unread summary moves read positions up, never down** (storage S6.12, a subset). A listed
-  conversation's `read_seq` becomes the account's; an unmuted conversation the summary leaves out
-  is read through what this device held before it asked (the server counts nothing unread
-  there). Muted ones are left alone: the server does not count them. The list keeps its own counts
-  (S6.11's server-count caption is not built: one number is less confusing, and with the summary
-  applied they agree). A message at or below the read position never counts as unread.
+- **The unread summary moves read positions up, never down** (storage S6.12, a subset). The
+  summary now also carries `reads`, the account's read position in each of its conversations
+  (api §7), because a conversation with nothing unread is left out of the counts and a device
+  that was away would never learn it was read. Rejected: reading "left out" as "read" (a message
+  that came while muted, or whose count expired after 30 days, is not counted and would be marked
+  read without anyone reading it; Codex round 1). An older server without `reads` still moves the
+  listed conversations. The list keeps its own counts (S6.11's server-count caption is not built:
+  one number is less confusing). A message at or below the read position never counts as unread.
 - **A muted conversation raises no badge.** Its row keeps its count (notifications §5); the
   service's `unreadCount`, the chip and the app badge leave it out. Mentions in a muted group are
   not counted either (simpler; noted for the notifications lane).

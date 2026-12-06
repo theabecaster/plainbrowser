@@ -345,6 +345,8 @@ nonisolated enum ChatMeasurer {
             footerParts.append(MessagesWording.delivery(delivery))
         case .notDelivered(let names):
             footerParts.append(MessagesWording.notDelivered(to: names))
+            // The way to the row whose Accept lets it through, wherever it is (review N6).
+            footerParts.append(MessagesWording.review)
             layout.footerWarns = true
         case nil:
             break

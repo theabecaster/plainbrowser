@@ -198,6 +198,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// side pane), and this screen's older text must not come back over it.
     private func reloadDraft() {
         guard isViewLoaded, editingMessage == nil, draftTask == nil else { return }
+        if summary?.isReadOnly == true { return dropDraft() }
         let saved = model.draft(in: conversationID)
         if composer.text != saved { composer.text = saved }
     }
@@ -245,6 +246,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         titleButton.show(summary)
         composer.setReadOnly(summary.isReadOnly, reason: summary.readOnlyReason)
+        if summary.isReadOnly { dropDraft() }
         // A DM whose other side's key change waits: what is sent waits too, and the field says
         // for what. A group sends to everyone else meanwhile (its row and the bubbles say so).
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
@@ -546,29 +548,66 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// A quote of a message older than what is loaded: earlier pages come in until it is there
     /// (a bounded number), then the view goes to it as for any quote.
     private func findEarlier(_ message: UUID) {
+        findEarlier(pages: FixedChoices.messagesQuoteSearchPages, flash: true, where: { $0.id == message }) { [weak self] in
+            guard let self else { return }
+            self.host?.conversation(self, say: MessagesWording.originalGone)
+        }
+    }
+
+    /// Earlier pages come in until a message `matches` (at most `pages` of them), then the view
+    /// goes to it; `notFound` when the history ends first.
+    private func findEarlier(pages: Int, flash: Bool, where matches: @escaping (ChatMessage) -> Bool, notFound: @escaping () -> Void) {
         guard !loadingEarlier else { return }
         loadingEarlier = true
         Task { [weak self] in
             guard let self else { return }
-            var found = false
-            for _ in 0..<FixedChoices.messagesQuoteSearchPages {
+            var found: UUID?
+            for _ in 0..<pages {
                 guard self.model.hasEarlier(in: self.conversationID) else { break }
                 await self.model.loadEarlier(in: self.conversationID)
-                if self.model.messages(in: self.conversationID).contains(where: { $0.id == message }) {
-                    found = true
-                    break
-                }
+                found = self.model.messages(in: self.conversationID).last(where: matches)?.id
+                if found != nil { break }
             }
             self.loadingEarlier = false
-            guard found else { return self.host?.conversation(self, say: MessagesWording.originalGone) ?? () }
+            guard let found else { return notFound() }
             // The rows are measured off the main thread: the jump lands once they are in.
-            if self.indexByMessage[message] != nil { self.scroll(to: message, flash: true) } else { self.pendingJump = message }
+            if self.indexByMessage[found] != nil { self.scroll(to: found, flash: flash) } else { self.pendingJump = found }
+        }
+    }
+
+    /// "Not delivered to Leo · Review" (review N6): the key change row whose Accept lets the
+    /// message through, however far back it is. Earlier pages come in until it is loaded.
+    private func showPendingKeyChange() {
+        Signposts.signposter.emitEvent(Signposts.messagesJumpToKeyChange)
+        let isPending: (ChatMessage) -> Bool = { $0.kind == .keyChange && $0.keyChange?.isPending == true }
+        if let id = model.messages(in: conversationID).last(where: isPending)?.id, indexByMessage[id] != nil {
+            return scroll(to: id, flash: false)
+        }
+        findEarlier(pages: FixedChoices.messagesKeyChangeSearchPages, flash: false, where: isPending) { [weak self] in
+            // Still more history: the row is further back. None: it was accepted meanwhile (on
+            // another device), and the footer follows shortly.
+            guard let self else { return }
+            let more = self.model.hasEarlier(in: self.conversationID)
+            self.host?.conversation(self, say: more ? MessagesWording.keyChangeFarBack : MessagesWording.keyChangeSettled)
         }
     }
 
     // MARK: Sending
 
+    /// A chat that became read-only (left, removed, can't verify) keeps no draft (review N11): the
+    /// reason shows in the field, and nothing typed earlier comes back over it on any device.
+    private func dropDraft() {
+        draftTask?.cancel()
+        draftTask = nil
+        replyingTo = nil
+        editingMessage = nil
+        composer.clearContext()
+        if !model.draft(in: conversationID).isEmpty { model.setDraft("", in: conversationID) }
+    }
+
     private func send(_ text: String, card: PostCard?) {
+        // The chat turned read-only between the tap and here: nothing goes (review N11).
+        guard summary?.isReadOnly != true else { return dropDraft() }
         if let editingMessage {
             Signposts.signposter.emitEvent(Signposts.messagesEdit)
             // The field empties, then the draft that waited behind the edit comes back.
@@ -604,7 +643,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     private func draftChanged(_ text: String) {
-        guard editingMessage == nil else { return }
+        guard editingMessage == nil, summary?.isReadOnly != true else { return }
         draftTask?.cancel()
         draftTask = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.messagesDraftSaveDelay)
@@ -617,7 +656,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func saveDraftNow() {
         draftTask?.cancel()
         draftTask = nil
-        guard editingMessage == nil, isViewLoaded else { return }
+        guard editingMessage == nil, isViewLoaded, summary?.isReadOnly != true else { return }
         model.setDraft(composer.text, in: conversationID)
     }
 
@@ -685,6 +724,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 self.host?.conversation(self, openLink: url)
                 return true
             }
+        }
+        if !message.notDeliveredTo.isEmpty {
+            out.append(UIAccessibilityCustomAction(name: MessagesWording.review, image: UIImage(systemName: "person.badge.key")) { [weak self] _ in
+                self?.showPendingKeyChange()
+                return true
+            })
         }
         for action in ChatInfoView.leaves([menu(for: message)]) {
             var name = action.title
@@ -843,7 +888,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 host?.conversation(self, say: MessagesWording.originalGone)
             }
         case .footer:
-            if message.delivery == .failed { retry(message) }
+            if message.delivery == .failed {
+                retry(message)
+            } else if !message.notDeliveredTo.isEmpty {
+                showPendingKeyChange()
+            }
         case .link(let url):
             host?.conversation(self, openLink: url)
         case .bubble, .none:

@@ -285,8 +285,9 @@ final class ChatMessageCell: UICollectionViewCell {
         let attributed = NSMutableAttributedString(string: text, attributes: [
             .font: fonts.footer, .foregroundColor: retries || warns ? MessagesDesign.failed : Palette.inkSecondary,
         ])
-        if retries {
-            let range = (text as NSString).range(of: MessagesWording.retry, options: .backwards)
+        if retries || warns {
+            // The footer's action: Retry on a failed send, Review on one held for a key change.
+            let range = (text as NSString).range(of: retries ? MessagesWording.retry : MessagesWording.review, options: .backwards)
             if range.location != NSNotFound {
                 attributed.addAttributes([.font: fonts.footerStrong, .foregroundColor: Palette.accentOnPaper], range: range)
             }

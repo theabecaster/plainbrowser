@@ -102,7 +102,7 @@ final class KeyboardCaptureTests: XCTestCase {
                 let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own").allElementsBoundByIndex.last { $0.isHittable }
                 guard let own else { continue }
                 own.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).press(forDuration: 1.0)
-                let button = app.buttons[action].firstMatch
+                let button = app.descendants(matching: .any)[action].firstMatch
                 if button.waitForExistence(timeout: 5) {
                     button.tap()
                     pause(1.5)
@@ -255,9 +255,11 @@ final class KeyboardCaptureTests: XCTestCase {
 
     private func shot(_ name: String, _ app: XCUIApplication) {
         // A new simulator's first keyboard shows its slide-to-type introduction over the keys.
-        let slide = app.keyboards.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Speed up your typing")).firstMatch
-        if slide.exists {
-            app.keyboards.buttons["Continue"].firstMatch.tap()
+        let slide = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Speed up your typing")).firstMatch
+        // Its Continue has no identifier (the profile's own Continue has one).
+        let close = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier == %@", "Continue", "")).firstMatch
+        if slide.exists, close.exists {
+            close.tap()
             pause(1)
         }
         for screen in XCUIScreen.screens {

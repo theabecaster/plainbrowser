@@ -9931,7 +9931,8 @@ belongs to the account, and every device stays coherent.
   (`contact.name_at`); `seq` does not compare across conversations. A group name keeps the newest
   by `seq` (`conversation.title_seq`). Store migration `m7.name-versions`. Every group name is
   kept as a line; a line shows only where its name differs from the one before it in `seq` order
-  (`StoredNotice.repeated`). So a name sent again to someone added, or to a member's new device,
+  (`StoredNotice.repeated`; the message window's query leaves repeats out, so they never take its
+  place). So a name sent again to someone added, or to a member's new device,
   adds no line, and the lines end the same whatever order the names came in.
 - **Own reactions and edits from two phones at once.** The server's order decides, on every
   phone. A self copy whose reaction another phone of the account replaced takes the newest-wins
@@ -9945,7 +9946,8 @@ belongs to the account, and every device stays coherent.
   queue lost rows to its expiry, and the phone takes it, unblocks included. `GET /v1/blocks` now
   answers `restores` (the restore count `k`). A phone puts back the blocks it holds only when
   `restores` went up since its last read (operations 7.5), or when the server is older and sends
-  no `restores`. If the blocks change while the list is being fetched, the phone fetches it again.
+  no `restores`. If a Block or Unblock runs, or the blocks change, while the list is being
+  fetched, the phone fetches it again and never puts a block back from the older copy.
 - **Retries.** Activation starts the settings, profile and history sync as before (settings
   first, so a new phone knows the account's trust before its queue meets a contact). Every
   reconnect starts them again, so a failed write or a missed event is settled. Settings sync is

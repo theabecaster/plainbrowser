@@ -93,6 +93,7 @@ actor MessagesEngine: MessagesBackend {
 
     // Loops.
     var booted = false
+    private var bootTask: Task<Void, Never>?
     var active = false
     var streamTask: Task<Void, Never>?
     var outboxTask: Task<Void, Never>?
@@ -223,6 +224,13 @@ actor MessagesEngine: MessagesBackend {
     /// enrolled. Runs once, on the first subscriber (never at launch: the service is made after
     /// the first frame).
     func boot() async {
+        // A second caller waits for the boot in progress (its store opening), never returns
+        // before it: a background launch's first call may be a notification's reply.
+        if bootTask == nil { bootTask = Task { await self.bootOnce() } }
+        await bootTask?.value
+    }
+
+    private func bootOnce() async {
         guard !booted else { return }
         booted = true
         let data = sessionURL.flatMap { try? Data(contentsOf: $0) } ?? memorySession

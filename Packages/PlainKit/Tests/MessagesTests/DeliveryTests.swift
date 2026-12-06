@@ -100,7 +100,7 @@ import Testing
     }
 
     /// M24: the unread summary moves this device's read state to the account's (read on another
-    /// device while this one was away), for listed and for left-out conversations.
+    /// device while this one was away), from its counts and from the account's read positions.
     @Test func unreadSummaryMovesReadState() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("one", in: pair.conversation)
@@ -114,8 +114,13 @@ import Testing
         ])
         await pair.ben.engine.refreshUnread()
         try await eventually("one left") { await pair.ben.probe.conversations.first?.unreadCount == 1 }
-        // Left out: nothing is unread on the server any more.
+        // Left out with no position (a muted conversation, a count that expired): nothing changes.
         await pair.server.setUnread("ben", ["badge": 0, "conversations": []])
+        await pair.ben.engine.refreshUnread()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await pair.ben.probe.conversations.first?.unreadCount == 1)
+        // Left out, with the account's position: read through it.
+        await pair.server.setUnread("ben", ["badge": 0, "conversations": [], "reads": [["id": pair.conversation, "seq": latest]]])
         await pair.ben.engine.refreshUnread()
         try await eventually("read") { await pair.ben.probe.conversations.first?.unreadCount == 0 }
         await pair.stop()

@@ -237,11 +237,6 @@ nonisolated enum MessagesGroupLimit {
     static let members = 32
 }
 
-/// What one message's text holds, in Unicode scalars (protocol §9; `MessagesRules.maxTextScalars`).
-nonisolated enum MessagesTextLimit {
-    static let scalars = 4000
-}
-
 // MARK: - People picker
 
 /// Picks people: for a new conversation (one person opens the conversation with them, several

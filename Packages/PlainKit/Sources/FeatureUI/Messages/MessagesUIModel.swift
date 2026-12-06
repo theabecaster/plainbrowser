@@ -86,6 +86,11 @@ nonisolated public struct ChatSummary: Identifiable, Hashable, Sendable {
     }
 }
 
+/// What one message's text holds, in Unicode scalars (protocol §9; `MessagesRules.maxTextScalars`).
+nonisolated enum MessagesTextLimit {
+    static let scalars = 4000
+}
+
 /// Why nothing can be sent in a conversation.
 nonisolated public enum ChatReadOnlyReason: Hashable, Sendable {
     /// The user left the group (from another of their devices).

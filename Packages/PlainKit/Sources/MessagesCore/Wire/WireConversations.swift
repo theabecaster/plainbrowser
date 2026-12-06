@@ -224,8 +224,17 @@ extension Wire {
             enum CodingKeys: String, CodingKey { case id, unread, pings, readSeq = "read_seq", lastSeq = "last_seq" }
         }
 
+        /// The account's read position in a conversation it is a member of.
+        public struct Read: Wire.Model {
+            public let id: ID16
+            public let seq: UInt64
+        }
+
         public let badge: UInt64
         public let conversations: [Entry]
+        /// Every read position of the account's conversations, unread or not (absent from a
+        /// server before 2026-12-05).
+        public let reads: [Read]?
     }
 
     /// `PUT /v1/conversations/{id}/mute`: `until` is always sent, null for "until unmuted" (wire §7).

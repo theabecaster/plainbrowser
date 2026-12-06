@@ -35,46 +35,28 @@ extension MessagesEngine {
     }
 
     /// Reads `GET /v1/unread` and moves this device's read positions up to the account's
-    /// (storage S6.12). Positions only grow, so an older summary never brings back what was read.
-    /// A conversation the summary leaves out has nothing unread on the server: what this device
-    /// held before asking is read, unless the conversation is muted (the server does not count
-    /// a muted conversation's messages, notifications §5).
+    /// (storage S6.12): the listed conversations' `read_seq`, and the account's read position in
+    /// every conversation (`reads`), so what another device read while this one was away is read
+    /// here too. Positions only grow, so an older summary never brings back what was read.
     func refreshUnread() async {
         guard let store, let token else { return }
-        let now = nowMs
-        let before = (try? await store.read { db in
-            try Row.fetchAll(
-                db,
-                sql: """
-                    SELECT id, server_id, last_seq FROM conversation
-                    WHERE state = 0 AND unread_count > 0 AND (muted_until IS NULL OR muted_until <= ?)
-                    """,
-                arguments: [Int64(now)]
-            ).map { (id: $0["id"] as Int64, server: $0["server_id"] as String, last: $0["last_seq"] as Int64) }
-        }) ?? []
         let summary: Wire.UnreadSummary
         do { summary = try await api.call("GET", "/v1/unread", token: token) } catch {
             handleSessionError(error)
             return
         }
-        let listed = Dictionary(summary.conversations.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { a, _ in a })
+        let positions = summary.conversations.map { ($0.id, $0.readSeq) } + (summary.reads ?? []).map { ($0.id, $0.seq) }
+        guard !positions.isEmpty else { return }
         let changed = (try? await store.write { db -> Bool in
             var changed = false
-            for entry in summary.conversations {
-                guard let id = try db.conversationRowID(entry.id) else { continue }
-                let read = Int64(min(entry.readSeq, UInt64(Int64.max)))
+            for (conversation, seq) in positions {
+                guard seq > 0, let id = try db.conversationRowID(conversation) else { continue }
+                let read = Int64(min(seq, UInt64(Int64.max)))
                 try db.execute(
                     sql: "UPDATE conversation SET read_seq = max(read_seq, ?), read_seq_sent = max(read_seq_sent, ?) WHERE id = ?",
                     arguments: [read, read, id]
                 )
                 changed = try Self.recountIfMoved(id, in: db) || changed
-            }
-            for row in before where listed[row.server] == nil {
-                try db.execute(
-                    sql: "UPDATE conversation SET read_seq = max(read_seq, ?), read_seq_sent = max(read_seq_sent, ?) WHERE id = ?",
-                    arguments: [row.last, row.last, row.id]
-                )
-                changed = try Self.recountIfMoved(row.id, in: db) || changed
             }
             return changed
         }) ?? false

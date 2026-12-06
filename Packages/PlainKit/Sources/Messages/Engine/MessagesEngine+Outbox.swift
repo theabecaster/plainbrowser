@@ -44,12 +44,20 @@ extension MessagesEngine {
         await boot()
         guard store != nil, token != nil, session?.enrolled == true else { return false }
         let deadline = ContinuousClock.now + .seconds(seconds)
-        while ContinuousClock.now < deadline, !Task.isCancelled {
-            // A drain already running (the active loop's) is asked to look again instead.
-            await drainOutbox()
-            if await dueMessages() == 0 { break }
-            try? await Task.sleep(for: .milliseconds(200))
+        // The drain runs beside the wait, so the deadline bounds the wait even when a send is
+        // slow; at the deadline it is cancelled (an item cut off mid-send stays in the outbox).
+        let drain = Task { [weak self] in
+            while !Task.isCancelled {
+                // A drain already running (the active loop's) is asked to look again instead.
+                await self?.drainOutbox()
+                guard let self, await self.dueMessages() > 0 else { return }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
         }
+        while ContinuousClock.now < deadline, !Task.isCancelled, await dueMessages() > 0 {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        drain.cancel()
         return await dueMessages() == 0
     }
 
@@ -72,6 +80,8 @@ extension MessagesEngine {
             drainAgain = false
             await drainDue()
         } while drainAgain && !Task.isCancelled
+        // Cut off with a request waiting: the loop takes it.
+        if drainAgain { wakeOutbox() }
     }
 
     private func drainDue() async {

@@ -556,6 +556,23 @@ func TestUnreadReadAndMute(t *testing.T) {
 	if badge, by := e.unread(btok); badge != 0 || len(by) != 0 {
 		t.Fatalf("all read: %v %v", badge, by)
 	}
+	// With nothing unread the account's read position still comes, in reads,
+	// for a device that was away while another read.
+	reads := e.want(e.call("GET", "/v1/unread", btok, nil), 200, "").Body["reads"].([]any)
+	found := false
+	for _, raw := range reads {
+		r := raw.(map[string]any)
+		if r["id"] == dm {
+			found = r["seq"] == float64(seqs[11])
+		}
+	}
+	if !found {
+		t.Fatalf("reads lack the DM's position: %v", reads)
+	}
+	// Someone with no read here has no entry.
+	if reads := e.want(e.call("GET", "/v1/unread", ctok, nil), 200, "").Body["reads"].([]any); len(reads) != 0 {
+		t.Fatalf("an outsider's reads: %v", reads)
+	}
 
 	// Notify values (wire §13): ping counts as a ping; quiet and none do
 	// not count; control never counts.

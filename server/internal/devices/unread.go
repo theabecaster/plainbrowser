@@ -116,6 +116,32 @@ func unreadOf(ctx context.Context, q db.Querier, account ids.ID) (badge int64, l
 	return badge, list, err
 }
 
+// accountRead is one entry of GET /v1/unread's reads: the account's read
+// position in one conversation it is a member of.
+type accountRead struct {
+	ID  ids.ID `json:"id"`
+	Seq int64  `json:"seq"`
+}
+
+// readsOf is every account_read of the account's current conversations, so a
+// device that was away learns what its other devices read even where nothing
+// is unread any more (a conversation the summary leaves out).
+func readsOf(ctx context.Context, q db.Querier, account ids.ID) ([]accountRead, error) {
+	rows, err := q.Query(ctx, `SELECT r.conversation_id, r.seq FROM account_reads r
+		JOIN conversation_members m ON m.conversation_id = r.conversation_id AND m.account_id = r.account_id
+		WHERE r.account_id = $1 ORDER BY r.conversation_id`, account)
+	if err != nil {
+		return nil, err
+	}
+	list := []accountRead{}
+	var a accountRead
+	_, err = pgx.ForEachRow(rows, []any{&a.ID, &a.Seq}, func() error {
+		list = append(list, a)
+		return nil
+	})
+	return list, err
+}
+
 // HandleUnread is GET /v1/unread.
 func (s *Service) HandleUnread(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
@@ -125,14 +151,18 @@ func (s *Service) HandleUnread(w http.ResponseWriter, r *http.Request) error {
 	}
 	var badge int64
 	var list []unreadConversation
+	var reads []accountRead
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		badge, list, err = unreadOf(ctx, tx, sess.Account)
+		if badge, list, err = unreadOf(ctx, tx, sess.Account); err != nil {
+			return err
+		}
+		reads, err = readsOf(ctx, tx, sess.Account)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"badge": badge, "conversations": list})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"badge": badge, "conversations": list, "reads": reads})
 	return nil
 }
 

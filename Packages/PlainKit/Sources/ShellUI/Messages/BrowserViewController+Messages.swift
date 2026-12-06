@@ -767,6 +767,10 @@ extension BrowserViewController {
             if let failed = zip(sent, states).first(where: { $0.1 == .failed })?.0 {
                 line = String(localized: "Not sent to \(failed.name)")
                 haptic = .failed
+            } else if let held = zip(sent, states).first(where: { $0.1 == .waitingForAccept })?.0 {
+                // Held until the other side accepts: it has not reached them.
+                line = String(localized: "Waiting for \(held.name) to accept")
+                haptic = nil
             } else if states.contains(where: { $0 == nil || $0 == .sending }) {
                 line = sent.count == 1 ? String(localized: "Waiting to send to \(first.name)") : String(localized: "Waiting to send")
                 haptic = nil

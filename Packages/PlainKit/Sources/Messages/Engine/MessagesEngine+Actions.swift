@@ -183,7 +183,14 @@ extension MessagesEngine {
 
     @discardableResult
     func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> Bool {
-        await store(message, id: id, conversationID: conversationID)
+        if await store(message, id: id, conversationID: conversationID) { return true }
+        // A reply to a conversation this device has not read from its queue yet (a push showed
+        // its first message while Plain was closed): the queue first, then once more.
+        guard token != nil, let database = self.store, let conversation = ID16(uuidString: conversationID),
+              (try? await database.read({ db in try db.conversationRowID(conversation) })) == .some(nil)
+        else { return false }
+        _ = await drainQueue()
+        return await store(message, id: id, conversationID: conversationID)
     }
 
     /// Stores a message and its outbox row in one transaction, under the id given. True once

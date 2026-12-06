@@ -86,8 +86,16 @@ final class PassportCaptureTests: XCTestCase {
             let app = XCUIApplication.introSeen()
             app.launchArguments += ["-PlainPassport", scene]
             app.launch()
-            pause(scene == "print" ? 2.2 : 4)
-            shot("signin-sheet-\(scene)")
+            if scene == "print" {
+                // The print lasts under two seconds: caught rising, stamped, and on the card.
+                for (index, wait) in [0.6, 0.6, 0.8].enumerated() {
+                    pause(wait)
+                    shot("signin-sheet-print-\(index + 1)")
+                }
+            } else {
+                pause(4)
+                shot("signin-sheet-\(scene)")
+            }
             app.terminate()
         }
         for scene in steps {
@@ -95,8 +103,15 @@ final class PassportCaptureTests: XCTestCase {
             app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages", "-PlainIntroPassport", scene]
             app.launch()
             _ = app.buttons["introNotNow"].waitForExistence(timeout: 20)
-            pause(scene == "print" ? 2.6 : scene == "offer" ? 2.5 : 3.5)
-            shot("signin-intro-\(scene)")
+            if scene == "print" {
+                for (index, wait) in [1.0, 0.6, 0.6].enumerated() {
+                    pause(wait)
+                    shot("signin-intro-print-\(index + 1)")
+                }
+            } else {
+                pause(scene == "offer" ? 2.5 : 3.5)
+                shot("signin-intro-\(scene)")
+            }
             app.terminate()
         }
     }

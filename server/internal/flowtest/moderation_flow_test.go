@@ -3,6 +3,7 @@ package flowtest_test
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -498,6 +499,43 @@ func TestReportEditedMessage(t *testing.T) {
 	}
 }
 
+// Review round 2: a used invite keeps no link to a deleted account. The
+// invitee's deletion clears used_by; the inviter's takes its invites.
+func TestDeletionClearsInviteLinks(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, apk, atok := e.signUp("ana")
+	ana.first(atok)
+	e.clock.Advance(7 * 24 * time.Hour)
+	e.bindAlive(atok)
+	mint := func() string {
+		r := e.want(e.idem("POST", "/v1/invites", atok, ids.NewV7(e.clock.Now()), map[string]any{}), 200, "")
+		return e.secret(r.Body["code"].(string))
+	}
+	e.gateOn()
+	first, second := mint(), mint()
+	ben, _ := e.appleSignUp(subA, first)
+	e.setHandle(ben, "ben")
+	cat, _ := e.appleSignUp(subB, second)
+	e.setHandle(cat, "cat")
+	benID := e.accountID(ben)
+	if e.count(`SELECT count(*) FROM invites WHERE inviter = $1 AND used_by = $2`, ana.account, benID) != 1 {
+		t.Fatal("the redemption was not recorded")
+	}
+	// Ben deletes his account: the invite he used forgets him.
+	e.appleReauth(subA, ben)
+	e.want(e.call("POST", "/v1/account/delete", ben, map[string]any{}), 200, "")
+	if e.count(`SELECT count(*) FROM invites WHERE used_by = $1`, benID) != 0 {
+		t.Fatal("a used invite still names its deleted invitee")
+	}
+	// Ana deletes hers: every invite she minted goes, used or not.
+	e.passkeyReauth(apk, atok)
+	e.want(e.call("POST", "/v1/account/delete", atok, map[string]any{}), 200, "")
+	if e.count(`SELECT count(*) FROM invites WHERE inviter = $1`, ana.account) != 0 {
+		t.Fatal("a deleted inviter's used invites stayed")
+	}
+}
+
 // Moderation 7.5: an account that deletes itself while an open report
 // names it leaves a pending case; a ban turns it into tombstones.
 func TestPendingCase(t *testing.T) {
@@ -517,8 +555,12 @@ func TestPendingCase(t *testing.T) {
 	id := body["report_id"].(ids.ID)
 	e.passkeyReauth(anaPK, atok)
 	e.want(e.call("POST", "/v1/account/delete", atok, map[string]any{}), 200, "")
-	if n := e.count(`SELECT count(*) FROM pending_cases WHERE account_id = $1 AND handle = 'ana' AND cardinality(tags) = 1`, ana.account); n != 1 {
-		t.Fatal("no pending case")
+	// The handle only as its keyed hash (review round 2), never the text.
+	m := hmac.New(sha256.New, e.cfg.TombstoneKey)
+	m.Write([]byte("plain-case-handle-v1\x00ana"))
+	handleTag := m.Sum(nil)
+	if n := e.count(`SELECT count(*) FROM pending_cases WHERE account_id = $1 AND handle IS NULL AND handle_tag = $2 AND cardinality(tags) = 1`, ana.account, handleTag); n != 1 {
+		t.Fatal("no pending case, or its handle is kept as text")
 	}
 	// The daily job keeps it while an open report names the account.
 	e.run("expire_reports")
@@ -538,6 +580,12 @@ func TestPendingCase(t *testing.T) {
 	if e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, ana.account) != 1 || e.count(`SELECT count(*) FROM pending_cases`) != 0 ||
 		!e.bucket.Has("banned/"+ana.account.String()+".json") {
 		t.Fatal("the ban of a deleted account is incomplete")
+	}
+	raw, _ := e.bucket.Get(context.Background(), "banned/"+ana.account.String()+".json")
+	var obj map[string]any
+	_ = json.Unmarshal(raw, &obj)
+	if obj["handle"] != "" || obj["handle_tag"] != b(handleTag) {
+		t.Fatalf("the ban object of a deleted account: %s", raw)
 	}
 	if out = e.mustOps("ban", ana.account.String(), "--rule", "3", "--report", id.String()); !strings.Contains(out, "already banned") {
 		t.Fatal(out)

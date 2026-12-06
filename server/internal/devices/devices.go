@@ -731,7 +731,7 @@ func (s *Service) DevicesSignedOut(ctx context.Context, tx pgx.Tx, account ids.I
 // PreserveForReports implements auth.Hooks (moderation 7.5): when an
 // account that an open report names deletes itself, its tombstone tags are
 // kept as a pending case, so a ban can still stand on that report.
-func (s *Service) PreserveForReports(ctx context.Context, tx pgx.Tx, account ids.ID, tags [][]byte, handle string, now time.Time) error {
+func (s *Service) PreserveForReports(ctx context.Context, tx pgx.Tx, account ids.ID, tags [][]byte, handleTag []byte, now time.Time) error {
 	var open bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM reports WHERE state = 'open' AND reported @> ARRAY[$1]::uuid[])`, account).Scan(&open); err != nil {
 		return err
@@ -746,12 +746,9 @@ func (s *Service) PreserveForReports(ctx context.Context, tx pgx.Tx, account ids
 	if tags == nil {
 		tags = [][]byte{} // an account without a sign-in method: an empty list, not NULL
 	}
-	var h *string
-	if handle != "" {
-		h = &handle
-	}
-	_, err := tx.Exec(ctx, `INSERT INTO pending_cases (account_id, tags, handle, created_at) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (account_id) DO UPDATE SET tags = $2, handle = $3`, account, tags, h, now)
+	// The handle only as its keyed hash (review round 2): never the text.
+	_, err := tx.Exec(ctx, `INSERT INTO pending_cases (account_id, tags, handle, handle_tag, created_at) VALUES ($1, $2, NULL, $3, $4)
+		ON CONFLICT (account_id) DO UPDATE SET tags = $2, handle = NULL, handle_tag = $3`, account, tags, handleTag, now)
 	return err
 }
 

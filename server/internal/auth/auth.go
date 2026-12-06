@@ -62,8 +62,9 @@ type Hooks interface {
 	// rows, attachments. Auth inserts the deletion_list row itself.
 	DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) error
 	// PreserveForReports is moderation's preservation (auth §8 step 1),
-	// called before any identity row goes, with the account's tags.
-	PreserveForReports(ctx context.Context, tx pgx.Tx, account ids.ID, tags [][]byte, handle string, now time.Time) error
+	// called before any identity row goes, with the account's tags and its
+	// handle's keyed hash (HandleTag; nil without a handle).
+	PreserveForReports(ctx context.Context, tx pgx.Tx, account ids.ID, tags [][]byte, handleTag []byte, now time.Time) error
 }
 
 // NoHooks is the Hooks that does nothing.
@@ -73,7 +74,7 @@ func (NoHooks) DevicesSignedOut(context.Context, pgx.Tx, ids.ID, []ids.ID, time.
 	return nil
 }
 func (NoHooks) DeleteAccountData(context.Context, pgx.Tx, ids.ID, time.Time) error { return nil }
-func (NoHooks) PreserveForReports(context.Context, pgx.Tx, ids.ID, [][]byte, string, time.Time) error {
+func (NoHooks) PreserveForReports(context.Context, pgx.Tx, ids.ID, [][]byte, []byte, time.Time) error {
 	return nil
 }
 
@@ -164,6 +165,17 @@ func (s *Service) appleTag(sub string) []byte {
 	m := hmac.New(sha256.New, s.Cfg.TombstoneKey)
 	m.Write([]byte("plain-tombstone-v1\x00apple\x00"))
 	m.Write([]byte(sub))
+	return m.Sum(nil)
+}
+
+// HandleTag is the keyed hash a pending case keeps of a deleted account's
+// handle (moderation 7.5, review round 2): the handle itself is not kept.
+// The owner can still test a handle against it; nobody without
+// TOMBSTONE_KEY can.
+func (s *Service) HandleTag(handle string) []byte {
+	m := hmac.New(sha256.New, s.Cfg.TombstoneKey)
+	m.Write([]byte("plain-case-handle-v1\x00"))
+	m.Write([]byte(handle))
 	return m.Sum(nil)
 }
 

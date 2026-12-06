@@ -117,6 +117,25 @@ func setAccepted(ctx context.Context, q db.Querier, a, b ids.ID, now time.Time) 
 	return err
 }
 
+// countDecline records that account left conv while its membership was
+// still a request: one more group request it deleted from the account that
+// asked. The caller holds the conversation and the account's locks.
+func countDecline(ctx context.Context, tx pgx.Tx, conv, account ids.ID) error {
+	var state string
+	var by *ids.ID
+	err := tx.QueryRow(ctx, `SELECT state, requested_by FROM conversation_members WHERE conversation_id = $1 AND account_id = $2`,
+		conv, account).Scan(&state, &by)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (state != "request" || by == nil)) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO group_declines (account_id, requester, n) VALUES ($1, $2, 1)
+		ON CONFLICT (account_id, requester) DO UPDATE SET n = group_declines.n + 1`, account, *by)
+	return err
+}
+
 // countNewRequest counts one new request of the actor against moderation
 // 4.1: 20 a day for an account under 7 days old, 50 for an older one. The
 // caller holds the actor's account_guard.

@@ -149,6 +149,7 @@ import Testing
         try await ben.signUp(name: "ben", handle: "ben")
         await ana.engine.setActive(true)
         // Ben is closed while Ana starts the chat; his first fetch of her keys then fails.
+        await ben.engine.setActive(false)
         let conversation = try await ana.engine.openConversation(withAccount: await ben.accountID)
         _ = await ana.send("hi ben", in: conversation)
         try await eventually("sent") { await ana.item("hi ben", in: conversation)?.delivery ?? .sending >= .sent }

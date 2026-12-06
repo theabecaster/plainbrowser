@@ -92,6 +92,10 @@ func (s *Service) planDelivery(ctx context.Context, tx pgx.Tx, c *conversation, 
 						return nil, err
 					}
 					st.State = "accepted"
+				case !acc && st.State == "deleted" && st.Generation != nil && *st.Generation >= dmRequestMax:
+					// Deleted dmRequestMax times: no new request. Dropped for the
+					// recipient as a block drops it; the sender sees no difference.
+					d.blocked[other] = true
 				case !acc && st.State != "request":
 					// A new request starts, with a new generation and a
 					// fresh allowance of one message.

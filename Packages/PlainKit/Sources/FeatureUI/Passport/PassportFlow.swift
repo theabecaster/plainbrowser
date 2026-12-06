@@ -318,6 +318,22 @@ public final class PassportFlow {
         }
     }
 
+    /// Only the lines that say why a session ended (shown over the email step too).
+    public var endLine: String? {
+        let line = offerLine
+        return line == "Message friends who use Plain." || line == "Sign in again to use Messages." ? nil : line
+    }
+
+    /// "Sign in again" found no account for that sign-in, and the person wants a new one: this
+    /// device's Messages data for the old account goes first (they confirmed), then the offer
+    /// signs in or up as on a new phone (review M10: never without asking).
+    public func startNewAccount() async {
+        guard failure == .noAccount, busy == nil else { return }
+        failure = nil
+        await service.signOut()
+        sync()
+    }
+
     /// "Sign in again" reached another account (review M10): the Passport asks before this
     /// device's messages for the old one are erased.
     public var asksAccountSwitch: Bool { failure == .differentAccount }

@@ -50,6 +50,7 @@ struct PassportSignInForm: View {
     @FocusState private var focus: PassportFormField?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = 0
+    @State private var confirmsNewAccount = false
 
     private var phase: PassportFlow.FormPhase { flow.formPhase }
     private var reveal: Animation { reduceMotion ? IntroMotion.crossfade : Motion.reveal }
@@ -163,6 +164,21 @@ struct PassportSignInForm: View {
                 PassportLine(text: line, isProblem: flow.failure != nil)
                     .accessibilityIdentifier(lineID)
                     .id(PassportFormAnchor.email)
+                if flow.failure == .noAccount {
+                    // "Sign in again" with a method no account uses: the way to a new account,
+                    // after one confirmation (review M10).
+                    Button("Use a New Account") { confirmsNewAccount = true }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Style.accent)
+                        .frame(minHeight: Metrics.tapTarget)
+                        .accessibilityIdentifier("passportNewAccount")
+                        .transition(.opacity)
+                        .confirmationDialog("Start a new account?", isPresented: $confirmsNewAccount, titleVisibility: .visible) {
+                            Button("Use a New Account", role: .destructive) { Task { await flow.startNewAccount() } }
+                        } message: {
+                            Text("Messages on this device from your old account will be deleted.")
+                        }
+                }
                 if phase == .code, flow.canSubmitCode, let failure = flow.failure, failure != .codeWrong, failure != .codeExpired {
                     // The code was not checked (offline, the server): the same digits again.
                     Button("Try Again") { Task { await flow.submitCode() } }
@@ -193,7 +209,7 @@ struct PassportSignInForm: View {
     private var line: String? {
         if let line = flow.failure?.line { return line }
         switch phase {
-        case .email: return "We'll email you a 6-digit code."
+        case .email: return flow.endLine ?? "We'll email you a 6-digit code."
         case .code: return flow.codeResent ? "New code sent. Use the newest email." : "Enter the code we emailed you."
         default:
             // The heading over the form says what Messages is, on the sheet and the intro alike:

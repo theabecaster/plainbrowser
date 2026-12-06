@@ -659,7 +659,10 @@ extension MessagesEngine {
     /// windows pass). Private prekeys the store does not know (an attempt that never finished)
     /// are deleted (review M13).
     func maintainPrekeys() async {
-        guard let store, let own, let deviceKey, let token else { return }
+        guard !prekeyUpkeep, session?.enrolled == true, let store, let own, let deviceKey, let token else { return }
+        prekeyUpkeep = true
+        defer { prekeyUpkeep = false }
+        let epoch = sessionEpoch
         do {
             let now = nowMs
             struct Stored: Sendable {
@@ -673,10 +676,14 @@ extension MessagesEngine {
                     )
                 }
             }
-            // Orphans: private prekeys in the Keychain that no row records.
+            // Orphans: private prekeys in the Keychain that no row records. Only while nothing
+            // else can be making prekeys (an enrollment keeps its own beside the session until
+            // they are recorded); no suspension between this check and the deletes.
             let known = Set(rows.compactMap { ID16($0.id) })
-            for id in (try? config.secrets.prekeyIDs()) ?? [] where !known.contains(id) {
-                try? config.secrets.delete(.prekey(id))
+            if enrollTask == nil, sessionEpoch == epoch, session?.enrolled == true, self.store === store {
+                for id in (try? config.secrets.prekeyIDs()) ?? [] where !known.contains(id) {
+                    try? config.secrets.delete(.prekey(id))
+                }
             }
             let committed = try await store.read { db in try db.int("SELECT queue_committed FROM account WHERE id = 1") ?? 0 }
             let version = trust[own.account]?.head.list.version ?? 1
@@ -713,6 +720,11 @@ extension MessagesEngine {
             let fresh = try makePrekeys(account: own.account, device: own.device, listVersion: version, key: deviceKey, existing: existing)
             let upload = Array((pending + fresh).prefix(MessagesRules.maxPrekeyUpload))
             guard !upload.isEmpty else { return }
+            // A sign-in or erase meanwhile: these keys belong to a device that is gone.
+            do { try stillCurrent(epoch, token) } catch {
+                for p in fresh { try? config.secrets.delete(.prekey(p.prekey.prekeyID)) }
+                return
+            }
             if !fresh.isEmpty {
                 try await store.write { db in
                     for p in fresh {
@@ -782,6 +794,8 @@ extension MessagesEngine {
     func replaceAccountKey() async throws {
         await boot()
         guard let session, token != nil, !session.invalid, !session.banned, session.handle != nil else { throw MessagesError.notSignedIn }
+        // Only while setting up: a ready device never replaces (it would enroll a second device).
+        guard !session.enrolled || store == nil else { return }
         do { try await runEnrollment(replaceKey: true) } catch {
             // The choice stays on screen after a failure (offline, a fresh sign-in needed).
             if setupStep == .publishing || setupStep == .waitingForKey { setSetupStep(.keyMissing) }
@@ -881,6 +895,10 @@ extension MessagesEngine {
     }
 
     func deleteAccount() async throws {
+        // This phone's own deletion: the stream's revocation that races the answer must not say
+        // "deleted from another device".
+        deletingAccount = true
+        defer { deletingAccount = false }
         do {
             try await authed { token throws(APIError) in
                 try await self.api.run("POST", "/v1/account/delete", token: token, body: MessagesAPI.Empty())
@@ -893,6 +911,8 @@ extension MessagesEngine {
             throw surfaced(error)
         }
         await eraseLocal(deleteAccountKey: true)
+        endNotice = nil
+        emit(.sessionEnd(nil))
     }
 
     /// Removes Messages from this device: the loops, the store and its files, the session and

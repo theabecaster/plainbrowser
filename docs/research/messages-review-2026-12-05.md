@@ -19,7 +19,7 @@ Paths that start with a module name (`Messages/`, `MessagesCore/`, `FeatureUI/`,
 |---|---|---|---|
 | B1 | The release build cannot reach Messages at all. The production Railway project is empty, and `api.plainbrowser.com` does not answer. Only Plain Dev works. | Railway `plainbrowser-prod` (0 services); `BrowserCore/FixedChoices+MessagesEngine.swift:18` | Create the production service, Postgres with backups (PITR) and a storage bucket. Set the domains and every production variable with fresh keys. Set Apple's notification URL. |
 | B2 | Every page on `plainbrowser.com` except `/` is a 404. That covers invite links, `/get`, `/support`, the passkey file, the logo in sign-in emails and `/@handle`. A friend who taps an invite sees an error page. | live apex; `internal/web/web.go:243-300`; `internal/app/routes.go:117-137` | The Cloudflare Worker keeps only `/` and `/a/*` and passes every other path to Railway, keeping the Host. Add the domain to the production service. |
-| B3 | A new or reset phone without the account key never finishes setup. It stays on "setting up" with no error. In the sync-delay case it can also overwrite the real key on the old phone. When the key replacement does succeed, the first phone is signed out without asking and every friend gets "identity changed". | `Messages/Engine/MessagesEngine+Account.swift:338-358`; `internal/devices/devices.go:337-350`; `internal/auth/apple.go:406`, `email.go:455`; `MessagesEngine.swift:266-273` | When the server asks for a fresh sign-in, run it and retry. Write the new key to iCloud only after the server accepts it. First wait for the iCloud key, then ask the user before replacing. Add a live test that does not use the dev route. |
+| B3 | A new or reset phone without the account key never finishes setup. It stays on "setting up" with no error. In the sync-delay case it can also overwrite the real key on the old phone. When the key replacement does succeed, the first phone is signed out without asking and every friend gets "identity changed". | `Messages/Engine/MessagesEngine+Account.swift:338-358`; `internal/devices/devices.go:337-350`; `internal/auth/apple.go:406`, `email.go:455`; `MessagesEngine.swift:266-273` | When the server asks for a fresh sign-in, run it and retry. Write the new key to iCloud only after the server accepts it. First wait for the iCloud key, then ask the user before replacing. Add a live test that does not use the dev route. **Closed (fix-accounts, 2026-12-05).** |
 | B4 | After a friend taps Accept on someone's key change, the change reverts on the friend's next relaunch. Messages in both directions are dropped without a notice, and no banner shows. | `Messages/Engine/MessagesEngine+Trust.swift:56-82`; `MessagesCore/Trust.swift:263-274` | Rebuild the trust pin (friend's remembered key) from the saved accepted state, not by replaying history. Add an engine test: replace the key, accept, relaunch, then send and receive. |
 
 B3 feeds B4: every forced key replacement sets up B4 for every friend.
@@ -41,14 +41,13 @@ B3 feeds B4: every forced key replacement sets up B4 for every friend.
 
 | # | What breaks | Where | Fix |
 |---|---|---|---|
-| M9 | Updating from an older Messages build wipes device keys. Testers are signed out, and undelivered messages are lost. | `Messages/FreshInstallSecrets.swift:28-37` | An existing session file or store means this is an update, not a fresh install. Mark it without wiping. |
-| M10 | On "Sign in again", choosing the other sign-in method creates a new account and erases the old history without asking. | `FeatureUI/Passport/PassportFlow.swift:221`; `MessagesEngine+Account.swift:33-38,197`; `internal/auth/email.go:440-473` | Offer the original method first and do not create accounts there. Ask before erasing. |
+| M9 | Updating from an older Messages build wipes device keys. Testers are signed out, and undelivered messages are lost. | `Messages/FreshInstallSecrets.swift:28-37` | An existing session file or store means this is an update, not a fresh install. Mark it without wiping. **Closed (fix-accounts, 2026-12-05).** |
+| M10 | On "Sign in again", choosing the other sign-in method creates a new account and erases the old history without asking. | `FeatureUI/Passport/PassportFlow.swift:221`; `MessagesEngine+Account.swift:33-38,197`; `internal/auth/email.go:440-473` | Offer the original method first and do not create accounts there. Ask before erasing. **Closed (fix-accounts, 2026-12-05).** |
 | M11 | Message history belongs to the phone, not the account. Sign out, reinstall or a new phone loses it for good. This is the documented v1 limit. | `MessagesEngine+Account.swift:561-571`; `internal/devices/devices.go:553-583`; `docs/messages-protocol.md:213-217` | Owner decision: build an end-to-end encrypted history backup, or at least warn plainly at Sign Out. |
-| M12 | Dead device entries pile up. At the cap, a real second phone can be signed out. | `MessagesEngine+Account.swift:287,321-328,572`; `MessagesCore/Trust.swift:519-527` | Remove dormant entries when a device signs up. Build the "remove this device" step for sign-out. Evict only dormant devices. |
-| M13 | A lost response during prekey upload (keys friends encrypt with) breaks key refresh for up to 35 days. It also leaves private keys that are never deleted. | `MessagesEngine+Account.swift:309-313,382-383,498-513`; `internal/devices/devices.go:616-634` | Record the keys as pending before upload, retry the same keys, and remove orphaned keys. |
-| M14 | Delete Account leaves decrypted history on the user's other signed-in phone. | `internal/devices/devices.go:779-786`; `MessagesEngine.swift:279-292` | Give a deleted account a distinct server answer, and erase all local data on it. |
-| M15 | Signing out while offline leaves the server pushing notifications to that phone for up to 90 days. | `MessagesEngine+Account.swift:537-544` | Keep a "signing out" marker and retry until the server confirms. Remove the push token first. |
-
+| M12 | Dead device entries pile up. At the cap, a real second phone can be signed out. | `MessagesEngine+Account.swift:287,321-328,572`; `MessagesCore/Trust.swift:519-527` | Remove dormant entries when a device signs up. Build the "remove this device" step for sign-out. Evict only dormant devices. **Closed (fix-accounts, 2026-12-05).** |
+| M13 | A lost response during prekey upload (keys friends encrypt with) breaks key refresh for up to 35 days. It also leaves private keys that are never deleted. | `MessagesEngine+Account.swift:309-313,382-383,498-513`; `internal/devices/devices.go:616-634` | Record the keys as pending before upload, retry the same keys, and remove orphaned keys. **Closed (fix-accounts, 2026-12-05).** |
+| M14 | Delete Account leaves decrypted history on the user's other signed-in phone. | `internal/devices/devices.go:779-786`; `MessagesEngine.swift:279-292` | Give a deleted account a distinct server answer, and erase all local data on it. **Closed (fix-accounts, 2026-12-05).** |
+| M15 | Signing out while offline leaves the server pushing notifications to that phone for up to 90 days. | `MessagesEngine+Account.swift:537-544` | Keep a "signing out" marker and retry until the server confirms. Remove the push token first. **Closed (fix-accounts, 2026-12-05).** |
 ### Majors: privacy and safety
 
 | # | What breaks | Where | Fix |
@@ -86,12 +85,12 @@ B3 feeds B4: every forced key replacement sets up B4 for every friend.
 ## 3. Minors
 
 **Account and sign-in**
-- A ban that reaches an open connection shows "Sign in again", and an unban is never noticed (`internal/devices/stream.go:141-142,262-266`; `MessagesEngine+Receive.swift:87-90`).
-- Sign Out, Delete or a second resume during setup can undo the sign-out or wipe history on the next launch (`MessagesEngine+Account.swift:282-303,380-436`).
-- "Update required" is overwritten by later events, so the screen flips back and forth (`MessagesEngine.swift:135-145,300-302`).
-- A late error for an old sign-in can delete the token of a new sign-in (`MessagesEngine.swift:338-350`).
-- The Delete Account retry loses its token if the connection closes first (`MessagesEngine+Account.swift:546-556`).
-- Prekeys refresh only while Plain is open. After 35 days unopened, the phone stops receiving (`MessagesEngine+Receive.swift:23-27`).
+- A ban that reaches an open connection shows "Sign in again", and an unban is never noticed (`internal/devices/stream.go:141-142,262-266`; `MessagesEngine+Receive.swift:87-90`). **Closed (fix-accounts).**
+- Sign Out, Delete or a second resume during setup can undo the sign-out or wipe history on the next launch (`MessagesEngine+Account.swift:282-303,380-436`). **Closed (fix-accounts).**
+- "Update required" is overwritten by later events, so the screen flips back and forth (`MessagesEngine.swift:135-145,300-302`). **Closed (fix-accounts).**
+- A late error for an old sign-in can delete the token of a new sign-in (`MessagesEngine.swift:338-350`). **Closed (fix-accounts).**
+- The Delete Account retry loses its token if the connection closes first (`MessagesEngine+Account.swift:546-556`). **Closed (fix-accounts).**
+- Prekeys refresh only while Plain is open. After 35 days unopened, the phone stops receiving (`MessagesEngine+Receive.swift:23-27`). **Closed (fix-accounts).**
 - A "+tag" email address gets around an email ban (`internal/auth/email.go:72-75,116-121`).
 
 **Trust and groups**

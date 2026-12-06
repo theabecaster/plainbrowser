@@ -146,6 +146,11 @@ actor MessagesEngine: MessagesBackend {
     var endNotice: MessagesSessionEnd?
     /// The server refused this build (426): it stays so until Plain is updated (a new process).
     var updateRequired = false
+    /// Delete Account is running on this phone.
+    var deletingAccount = false
+    /// The prekey upkeep is running: one at a time (a second would take the first's new keys
+    /// for orphans).
+    var prekeyUpkeep = false
     /// "Sign in again" that reached another account: held until the person confirms (M10).
     var pendingSwitch: (signedIn: AuthWire.SignedIn, method: SignInMethod)?
     var signupTicket: String?
@@ -357,8 +362,9 @@ actor MessagesEngine: MessagesBackend {
                 // device holds for the account goes, the account key too (review M14).
                 stopLoops()
                 token = nil
-                endNotice = .accountDeleted
-                Task { await self.eraseLocal(deleteAccountKey: true, notice: .accountDeleted) }
+                let notice: MessagesSessionEnd? = deletingAccount ? nil : .accountDeleted
+                endNotice = notice
+                Task { await self.eraseLocal(deleteAccountKey: true, notice: notice) }
                 return
             }
             session?.invalid = true

@@ -45,6 +45,9 @@ type Config struct {
 	// MailDomain is the web host the sign-in email binds its code to (the
 	// "@plainbrowser.com #123456" line). Empty: no such line.
 	MailDomain string
+	// MailDailyBudget is the service's daily sign-in email budget (M21).
+	// 0: 90.
+	MailDailyBudget int
 }
 
 // Hooks are the parts of other specs that auth's transactions call. The
@@ -96,6 +99,9 @@ type Service struct {
 	// and the finish_deletes job after a commit.
 	WakeRevocations func()
 	WakeDeletes     func()
+	// NotifyDeletes, when set, is finish_deletes' fan-out (operations 5.1):
+	// the account_deleted rows, after the reconcile.
+	NotifyDeletes func(ctx context.Context) error
 	// BanStep, when set, runs inside the ban's transaction after its locks
 	// (moderation 7.1): Site Comments deletes the account's likes there
 	// and stops counting its replies. already: the account was banned

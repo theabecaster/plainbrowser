@@ -59,7 +59,7 @@ func (s *Service) methodTags(ctx context.Context, tx pgx.Tx, account ids.ID) (ta
 		return nil, nil, err
 	}
 	for _, e := range emails {
-		tags = append(tags, s.emailTag(e))
+		tags = append(tags, s.emailTags(e)...)
 	}
 	return tags, subs, nil
 }

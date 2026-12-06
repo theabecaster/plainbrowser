@@ -71,6 +71,12 @@ public final class ContentBlocker {
         public internal(set) var duration: Duration = .zero
     }
 
+    /// Awaited before each compile after the first (`prepare()`), so the main-thread part of a
+    /// compile (WebKit parses the JSON there, 6 to 40 ms a list on the simulator) runs when the
+    /// app is quiet: the shell waits for no launch animation and no recent touch
+    /// (`MainThreadQuiet`). Nil compiles them back to back (tests).
+    public var compileGate: (@MainActor () async -> Void)?
+
     /// The compiled lists, in manifest order. Empty until `prepare()` has found or compiled them.
     public private(set) var ruleLists: [WKContentRuleList] = []
     /// True once `prepare()` has finished.
@@ -224,7 +230,10 @@ public final class ContentBlocker {
         // 3. Compile what is missing, most valuable first, attaching each as it lands. The first
         //    compile, the priority list's unless it was found, lets a waiting restored page load.
         var compileFailed = false
-        for list in missing {
+        for (index, list) in missing.enumerated() {
+            // The first compile goes at once (a restored page may be waiting for it); the rest
+            // wait for a quiet main thread (`compileGate`).
+            if index > 0, let compileGate { await compileGate() }
             let listStart = clock.now
             do {
                 ready[list.identifier] = try await compile(list, in: directory)
@@ -304,6 +313,11 @@ public final class ContentBlocker {
 
     // A lookup miss throws (WKError.contentRuleListStoreLookUpFailed), as does a list compiled by
     // an older WebKit (contentRuleListStoreVersionMismatch). Both mean: compile it.
+    //
+    // WebKit parses the JSON on the calling (main) thread inside the compile call, then compiles
+    // on its own queue (Time Profiler, iOS 27.2 simulator: `parseRuleList` under
+    // `-[WKContentRuleListStore compileContentRuleListForIdentifier:...]` on the main thread).
+    // Moving the call to another Swift task would not change that; `compileGate` picks when.
     private func compile(_ list: RuleListManifest.List, in directory: URL) async throws -> WKContentRuleList {
         let signpost = Signposts.signposter.beginInterval(Signposts.contentBlockingCompile)
         defer { Signposts.signposter.endInterval(Signposts.contentBlockingCompile, signpost) }

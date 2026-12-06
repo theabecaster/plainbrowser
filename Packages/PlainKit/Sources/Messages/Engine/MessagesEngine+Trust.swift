@@ -462,7 +462,8 @@ extension MessagesEngine {
         if t.state == .changed {
             // Only a new key the account accepted elsewhere is accepted here; a device change on
             // the same key (a fork, protocol §5) stays this device's own question.
-            guard let candidate = t.candidate, candidate.head.list.accountKey != t.pinnedKey,
+            // (A pin held for review, `holdForReview`, asks about its own key as an identity.)
+            guard let candidate = t.candidate, candidate.prompt == .identityChanged,
                   Base64URL.encode(candidate.head.list.accountKey.raw) == key
             else { return }
             t.accept(verified: verified)

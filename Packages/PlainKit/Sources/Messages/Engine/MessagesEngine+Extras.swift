@@ -307,7 +307,7 @@ extension MessagesEngine {
             return true
         } catch {
             if error.isUnknownOutcome { return false }
-            handleSessionError(error)
+            handleSessionError(error, token: token)
             switch error.code ?? "" {
             case "rate_limited", "quota":
                 // It waits in the outbox for the server's time (moderation 12).

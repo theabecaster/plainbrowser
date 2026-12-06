@@ -280,6 +280,8 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
   bounded by 5 tries per code and the sends above) and the source address (§11's finish limits). Missing, expired, used up, or issued for another purpose:
   401 `email_code_expired`. New accounts go through §6.2 (cap, limits, tombstones; the tag is
   `plain-tombstone-v1\0email\0<address>`). Sessions carry `auth_method = 'email'`.
+  `"allow_create": false` (the app's "Sign in again", review M10) finds an existing account or
+  answers 404 `no_account`; the code stays usable. Absent means true.
 - **Reauthentication** (Delete Account, §5.5's rules): `start` with `{"purpose": "reauth"}` and
   the session's bearer sends a code to the account's own address; `finish` with
   `{"purpose": "reauth", "code"}` and the bearer marks the session re-authenticated (204). A
@@ -440,6 +442,12 @@ re-authentication with a method the account already has.
   sets `sessions.reauth_at = now()` and `sessions.reauth_version` = the account's current
   `auth_version` on the session that asked, under the account lock, after rechecking there that
   the method used still belongs to the account.
+- **A sign-in is itself a fresh proof** (review B3, 2026-12-05): every new session is created
+  with `reauth_at = now()` and the account's `auth_version`, so for its first 5 minutes it holds
+  one grant like a reauth's. A new phone that must set Messages up again (protocol §6 "Asking
+  first"), or a Delete Account right after signing in, needs no second sign-in. After 5 minutes,
+  or once spent, the guarded action answers `reauth_required` and the app runs the method's
+  reauth, then retries. Test R1 advances the clock past the sign-in's grant.
 - A guarded action consumes it in its transaction: `UPDATE sessions SET reauth_at = NULL WHERE
   id = $1 AND reauth_at > now() - interval '5 minutes' AND reauth_version = (SELECT auth_version
   FROM accounts WHERE id = $2) RETURNING id`. No row: `reauth_required`. So a grant earned with a
@@ -846,6 +854,25 @@ The app, the Share extension and the Notification Service Extension share one Ke
 - Only the app and the Share extension ever write it. The extension signs in only when no token
   exists (§12), under the same lock, and gives up if a token appeared meanwhile.
 - Test K1 (Swift, two processes simulated by two clients over one lock file).
+
+### 7.7 Why a session ended (review B3, M12, M14; 2026-12-05)
+
+A phone whose session ended because of another device or a deletion learns why on its next call,
+instead of a bare "Sign in again".
+
+- When a device-list change removes devices (protocol §5, §6) or Delete Account deletes the
+  account (§8), the token hash of each session it ends is kept in `ended_sessions` with a
+  reason: `device_replaced` (the account key was replaced, `POST /v1/account/identity/replace`),
+  `device_removed` (any other list change that drops the device), `account_deleted`.
+- A request whose token no session holds answers 401 `session_invalid` as always, plus
+  `"reason"` when the token is in `ended_sessions`. Older apps ignore the member.
+- The app: `account_deleted` erases everything Messages holds for the account on that phone,
+  the account key included, and the signed-out Passport says "Your account was deleted from
+  another device." `device_replaced` and `device_removed` keep the phone's data and show the
+  reason on "Sign in again".
+- Rows hold only the token hash and live as long as a session can (90 days); the daily
+  `expire_ended_sessions` job deletes older ones. Plain session expiry and Sign Out record no
+  reason. Test `TestReplaceAfterSignInAndTheReason`, `TestRemovedAndDeletedReasons`.
 
 ## 8. Account deletion at the auth layer
 

@@ -29,6 +29,12 @@ actor FakeServer: MessagesTransport {
     private var dedup: [String: [String: Any]] = [:]
     /// Each account's own profile blob and its revision (api §4A), by account name.
     private(set) var profiles: [String: (revision: UInt64, blob: Data)] = [:]
+    /// Tokens of ended sessions and why (auth §7.6).
+    private(set) var ended: [String: String] = [:]
+    /// Devices whose session signed out: listed as dormant and signed out.
+    private(set) var signedOut: Set<ID16> = []
+    /// Banned accounts, by name, with their rule.
+    var banned: [String: Int] = [:]
 
     // Scripting.
     /// Requests whose path contains the key fail in transport, this many times.
@@ -49,6 +55,8 @@ actor FakeServer: MessagesTransport {
     func loseAnswer(_ path: String, times: Int) { lostAnswers[path] = times }
     func refuse(_ path: String, times: Int, status: Int, code: String) { refusals[path] = (times, status, code) }
     func count(_ path: String) -> Int { requests.filter { $0.contains(path) }.count }
+    /// Requests that are exactly "METHOD /path".
+    func exact(_ request: String) -> Int { requests.filter { $0 == request }.count }
 
     /// Closes every open stream as a dropped connection.
     func dropStreams() {
@@ -177,9 +185,17 @@ actor FakeServer: MessagesTransport {
                 "session_token": token, "session_expires_at": 1_896_464_800_000, "created": created, "account": accountJSON(accounts[name]!),
             ])
         }
+        if let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), let reason = ended[auth] {
+            return (401, ["error": "session_invalid", "message": "", "reason": reason])
+        }
         guard let auth = request.value(forHTTPHeaderField: "Authorization").map({ String($0.dropFirst(7)) }), let session = sessions[auth],
               var me = accounts[session.name]
         else { return error(401, "session_invalid") }
+        if method == "GET", path == "/v1/account/status" {
+            if let rule = banned[session.name] { return (200, ["state": "banned", "rule": rule]) }
+            return (200, ["state": "active"])
+        }
+        if banned[session.name] != nil { return error(403, "account_banned") }
 
         switch (method, parts.count >= 2 ? parts[1] : "") {
         case ("PUT", "account") where path == "/v1/account/handle":
@@ -196,12 +212,38 @@ actor FakeServer: MessagesTransport {
         case ("POST", "devices") where path == "/v1/devices", ("POST", "account") where path == "/v1/account/identity/replace":
             // A new device under the account (or a replaced key): the list as sent, bound.
             guard let device = (body["device_id"] as? String).flatMap(ID16.init(uuidString:)) else { return error(400, "malformed") }
+            let before = Self.listDevices(me.list)
             me.list = body["list"] as? [String: Any]
+            let removed = before.subtracting(Self.listDevices(me.list))
             if path.hasSuffix("replace") { me.devices = [:] }
+            for d in removed { me.devices[d] = nil }
             me.devices[device] = body["prekeys"] as? [[String: Any]] ?? []
             accounts[session.name] = me
             sessions[auth] = (session.name, device)
-            return (200, ["version": 2])
+            endSessions(of: removed, except: auth, reason: path.hasSuffix("replace") ? "device_replaced" : "device_removed")
+            return (200, ["version": Self.listVersion(me.list)])
+        case ("PUT", "account") where path == "/v1/account/devices":
+            let before = Self.listDevices(me.list)
+            me.list = body["list"] as? [String: Any]
+            let removed = before.subtracting(Self.listDevices(me.list))
+            for d in removed { me.devices[d] = nil }
+            accounts[session.name] = me
+            endSessions(of: removed, except: nil, reason: "device_removed")
+            return (200, ["version": Self.listVersion(me.list)])
+        case ("POST", "account") where path == "/v1/account/delete":
+            for (token, s) in sessions where s.name == session.name {
+                ended[token] = "account_deleted"
+                sessions[token] = nil
+            }
+            accounts[session.name] = nil
+            byID[me.id] = nil
+            return (200, [:])
+        case ("POST", "auth") where path == "/v1/auth/sign-out":
+            if let device = session.device { signedOut.insert(device) }
+            sessions[auth] = nil
+            return (204, nil)
+        case ("DELETE", "devices") where path == "/v1/devices/me/push":
+            return (204, nil)
         case ("GET", "account") where path == "/v1/account/profile":
             guard let p = profiles[session.name] else { return (200, ["revision": 0, "blob": NSNull(), "updated_at": NSNull()]) }
             return (200, ["revision": p.revision, "blob": Base64URL.encode(p.blob), "updated_at": nowMs()])
@@ -217,7 +259,21 @@ actor FakeServer: MessagesTransport {
             profiles[session.name] = (current + 1, blob)
             return (200, ["revision": current + 1])
         case ("POST", "devices") where path == "/v1/devices/me/prekeys":
-            if let device = session.device { me.devices[device, default: []] += body["prekeys"] as? [[String: Any]] ?? [] }
+            // Protocol §7 rule 2: an identical prekey is a no-op; another one over a held window
+            // is refused.
+            guard let device = session.device else { return error(403, "device_required") }
+            var held = me.devices[device] ?? []
+            for raw in body["prekeys"] as? [[String: Any]] ?? [] {
+                guard let new = Self.prekey(raw) else { return error(400, "malformed") }
+                if held.contains(where: { Self.prekey($0)?.pk == new.pk }) { continue }
+                let overlaps = held.contains { old in
+                    guard let o = Self.prekey(old) else { return false }
+                    return o.prekey.notBefore < new.prekey.notAfter && new.prekey.notBefore < o.prekey.notAfter
+                }
+                if overlaps { return error(400, "bad_window") }
+                held.append(raw)
+            }
+            me.devices[device] = held
             accounts[session.name] = me
             return (200, ["windows_ahead": 5])
         case ("PUT", "devices"), ("POST", "auth"): return (204, nil)
@@ -229,7 +285,8 @@ actor FakeServer: MessagesTransport {
                 "devices": a.devices.map { device, prekeys -> [String: Any] in
                     // The current window's prekey and the next (api §4); the fake sends the first two.
                     _ = now
-                    return ["device_id": device.uuidString, "dormant": false, "prekeys": Array(prekeys.prefix(2))]
+                    let out = signedOut.contains(device)
+                    return ["device_id": device.uuidString, "dormant": out, "signed_out": out, "prekeys": out ? [] : Array(prekeys.prefix(2))]
                 },
             ])
         case ("GET", "handles") where parts.count == 3:
@@ -307,6 +364,53 @@ actor FakeServer: MessagesTransport {
             return error(404, "not_found")
         }
     }
+}
+
+extension FakeServer {
+    /// The device ids of a list as the wire carries it.
+    static func listDevices(_ list: [String: Any]?) -> Set<ID16> {
+        guard let signed = parsedList(list) else { return [] }
+        return Set(signed.list.devices.map(\.deviceID))
+    }
+
+    static func listVersion(_ list: [String: Any]?) -> UInt64 { parsedList(list)?.list.version ?? 1 }
+
+    static func parsedList(_ list: [String: Any]?) -> SignedDeviceList? {
+        guard let dl = (list?["dl"] as? String).flatMap(Base64URL.decode), let sig = (list?["sig"] as? String).flatMap(Base64URL.decode) else { return nil }
+        return try? SignedDeviceList(dl: dl, sig: sig)
+    }
+
+    static func prekey(_ raw: [String: Any]) -> SignedPrekey? {
+        guard let pk = (raw["pk"] as? String).flatMap(Base64URL.decode), let sig = (raw["sig"] as? String).flatMap(Base64URL.decode) else { return nil }
+        return try? SignedPrekey(pk: pk, sig: sig)
+    }
+
+    /// Ends the sessions bound to `devices`, keeping `except`, with a reason (auth §7.6).
+    func endSessions(of devices: Set<ID16>, except: String?, reason: String) {
+        for (token, s) in sessions where token != except {
+            if let d = s.device, devices.contains(d) {
+                ended[token] = reason
+                sessions[token] = nil
+                // Its open stream ends with `revoked`, as the server's does (api §6).
+                for c in streams[d]?.values ?? [:].values {
+                    c.yield(Data("event: revoked\ndata: {}\n\n".utf8))
+                    c.finish()
+                }
+                streams[d] = nil
+            }
+        }
+    }
+
+    /// The device ids of an account's current list.
+    func devicesOf(_ name: String) -> Set<ID16> { Self.listDevices(accounts[name]?.list) }
+
+    /// Ends an account's sessions as the server would when they expire: no reason.
+    func expireSessions(of name: String) {
+        for (token, s) in sessions where s.name == name { sessions[token] = nil }
+    }
+
+    func ban(_ name: String, rule: Int) { banned[name] = rule }
+    func unban(_ name: String) { banned[name] = nil }
 }
 
 /// A clock a test moves.

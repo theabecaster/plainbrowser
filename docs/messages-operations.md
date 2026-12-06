@@ -162,6 +162,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `expire_push` | 1 h | `push_jobs` done more than 24 hours ago; `visible` past `expires_at` |
 | `expire_auth` | 1 h | Auth's expired sessions, challenges, nonces, signup tickets, held handles, 30-day `pending_handle` accounts (auth) |
 | `expire_keys` | 1 day | Dedup keys after 37 days; idempotency keys after 24 hours; `unread_items` after 30 days (wire §7); `rate_counters` after 2 days; upload counters after 7 days; `deletion_list` rows after 35 days |
+| `expire_ended_sessions` | 1 day | `ended_sessions` rows (why a session ended, auth §7.7) after 90 days, the longest a session lives |
 | `expire_reports` | 1 day | Moderation 9, comment reports too |
 | `expire_comments` | 1 day | Site Comments threads past `expires_at`, in batches of 1,000; replies and likes go with their root. A thread stops being readable at `expires_at`, before the job |
 | `report_reminder` | 1 h | Nothing. Moderation 6.1's one "Report waiting" push per report |

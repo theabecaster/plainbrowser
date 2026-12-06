@@ -396,7 +396,13 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 		// included: its Sign Out call then finds the session gone.
 		keep = p.sess.ID
 	}
-	if err := auth.EndDeviceSessions(ctx, tx, removed, keep); err != nil {
+	// The phones that lose their place learn why (auth §7.6): replaced by a
+	// new account key, or removed by a list change.
+	reason := auth.EndRemoved
+	if p.kind == publishReplace {
+		reason = auth.EndReplaced
+	}
+	if err := auth.EndDeviceSessions(ctx, tx, removed, keep, reason, now); err != nil {
 		return 0, err
 	}
 	hash := protocol.ListHash(p.list.DL, p.list.Sig)

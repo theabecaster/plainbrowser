@@ -118,6 +118,7 @@ struct PassportHomeView: View {
     @State private var shareAnchor = PassportShareAnchor()
     @State private var confirmsSignOut = false
     @State private var confirmsDelete = false
+    @State private var confirmsSetUp = false
     @State private var cardWidth: CGFloat = 354
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -147,6 +148,18 @@ struct PassportHomeView: View {
                 .listRowSeparator(.hidden)
             }
 
+            // A phone without the account key (review B3): the wait, then the choice, in words a
+            // first-time user follows. Never a silent "setting up".
+            if let step = home.setupStep {
+                Section {
+                    setupRows(step)
+                } footer: {
+                    if let line = home.setUpLine { Text(line).foregroundStyle(Style.inkSecondary) }
+                }
+                .paperRows()
+                .animation(reduceMotion ? IntroMotion.crossfade : Motion.reflow, value: step)
+            }
+
             // The card's text is a fixed object's; at the accessibility sizes these rows say it
             // in type that grows and wraps.
             if typeSize.isAccessibilitySize, let account = home.account {
@@ -172,7 +185,8 @@ struct PassportHomeView: View {
             }
             .paperRows()
 
-            Section {
+            // Sharing and adding friends need this phone's keys: hidden while setup waits.
+            if home.setupStep == nil { Section {
                 if PassportCamera.exists {
                     Button { coordinator.scanTapped() } label: { row("Scan a Code", "qrcode.viewfinder") }
                         .accessibilityIdentifier("passportScan")
@@ -192,7 +206,7 @@ struct PassportHomeView: View {
                     .accessibilityIdentifier("passportRequests")
                 }
             }
-            .paperRows()
+            .paperRows() }
 
             if !coordinator.entries.isEmpty || notificationsValue != nil {
                 Section {
@@ -246,10 +260,14 @@ struct PassportHomeView: View {
                     TextField("6-digit code", text: Binding(get: { home.emailCodeText }, set: { home.emailCodeText = $0 }))
                         .textContentType(.oneTimeCode)
                         .keyboardType(.numberPad)
-                    Button("Delete Account", role: .destructive) { home.answerEmailCode(home.emailCodeText) }
+                    if home.emailCodePurpose == .delete {
+                        Button("Delete Account", role: .destructive) { home.answerEmailCode(home.emailCodeText) }
+                    } else {
+                        Button("Continue") { home.answerEmailCode(home.emailCodeText) }
+                    }
                     Button("Cancel", role: .cancel) { home.answerEmailCode(nil) }
                 } message: {
-                    Text("To delete your account, confirm it's you.")
+                    Text(home.emailCodePurpose == .delete ? "To delete your account, confirm it's you." : "To set up Messages on this \(deviceName), confirm it's you.")
                 }
             } footer: {
                 if let line = home.leaveLine { Text(line).foregroundStyle(Style.inkSecondary) }
@@ -300,6 +318,54 @@ struct PassportHomeView: View {
 
     private var deviceName: String {
         UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+    }
+
+    /// The setup rows: waiting for the key, the choice when it did not come, or too many devices.
+    @ViewBuilder private func setupRows(_ step: MessagesSetupStep) -> some View {
+        switch step {
+        case .publishing:
+            EmptyView()
+        case .waitingForKey:
+            HStack(spacing: Spacing.m) {
+                ProgressView()
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    Text("Waiting for iCloud Keychain").foregroundStyle(Style.ink)
+                    Text("Waiting for iCloud to bring your Messages key from your other device.").font(.footnote).foregroundStyle(Style.inkSecondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("passportSetupWaiting")
+        case .keyMissing:
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text("Your Messages key hasn't arrived").foregroundStyle(Style.ink)
+                Text("It's in iCloud Keychain on your other device. Open Plain there, or check that iCloud Keychain is on in Settings.")
+                    .font(.footnote).foregroundStyle(Style.inkSecondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("passportSetupMissing")
+            Button { home.keepWaiting() } label: { row("Check Again", "arrow.clockwise") }
+                .accessibilityIdentifier("passportSetupWait")
+                .disabled(home.isSettingUpAgain)
+            Button { confirmsSetUp = true } label: {
+                HStack {
+                    row("Set Up on This \(deviceName)", "key")
+                    Spacer()
+                    if home.isSettingUpAgain { ProgressView() }
+                }
+            }
+            .accessibilityIdentifier("passportSetupAgain")
+            .disabled(home.isSettingUpAgain)
+            .confirmationDialog("Set up Messages on this \(deviceName)?", isPresented: $confirmsSetUp, titleVisibility: .visible) {
+                Button("Set Up on This \(deviceName)", role: .destructive) { Task { await home.setUpAgain() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your other device will be signed out of Messages. Friends will see a notice that your Messages key changed.")
+            }
+        case .tooManyDevices:
+            Text(PassportFailure.tooManyDevices.line ?? "").foregroundStyle(Style.ink)
+                .accessibilityIdentifier("passportSetupTooMany")
+            Button { home.keepWaiting() } label: { row("Try Again", "arrow.clockwise") }
+        }
     }
 
     private func row(_ title: String, _ systemImage: String) -> some View {

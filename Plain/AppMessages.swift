@@ -1,3 +1,4 @@
+import BackgroundTasks
 import BrowserCore
 import FeatureUI
 import Messages
@@ -46,7 +47,12 @@ extension AppServices {
             MainActor.assumeIsolated { service.setActive(true) }
         }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { service.setActive(false) }
+            MainActor.assumeIsolated {
+                service.setActive(false)
+                // A signed-in phone asks iOS for a wake-up now and then (prekeys, a pending
+                // sign-out); a signed-out one has nothing to keep fresh.
+                if service.account.account != nil { MessagesBackgroundRefresh.schedule() }
+            }
         }
         if UIApplication.shared.applicationState != .background { service.setActive(true) }
         for browser in browsers.allObjects { connectMessages(to: browser) }
@@ -87,6 +93,36 @@ extension AppServices {
         return all.first { $0.view.window?.isKeyWindow == true }
             ?? all.first { $0.view.window?.windowScene?.activationState == .foregroundActive }
             ?? all.first
+    }
+}
+
+/// iOS wakes Plain in the background now and then, so Messages stays reachable when Plain is not
+/// opened for weeks (review, account minors: prekeys were refreshed only while Plain was open,
+/// and after 35 days friends could no longer write). The wake keeps prekeys ahead and finishes
+/// an offline sign-out; no stream, no queue, no UI.
+enum MessagesBackgroundRefresh {
+    static var identifier: String { (Bundle.main.bundleIdentifier ?? "dev.abrahamgonzalez.plainbrowser") + ".messages-refresh" }
+
+    /// Before launch finishes (`BGTaskScheduler`'s rule).
+    static func register() {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
+            MainActor.assumeIsolated {
+                schedule()
+                let service = AppServices.shared.startMessages()
+                let work = Task { await service.backgroundRefresh() }
+                task.expirationHandler = { work.cancel() }
+                Task {
+                    await work.value
+                    task.setTaskCompleted(success: !work.isCancelled)
+                }
+            }
+        }
+    }
+
+    static func schedule() {
+        let request = BGAppRefreshTaskRequest(identifier: identifier)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: FixedChoices.messagesBackgroundRefresh)
+        try? BGTaskScheduler.shared.submit(request)
     }
 }
 

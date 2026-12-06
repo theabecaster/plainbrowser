@@ -554,7 +554,7 @@ END;
 |---|---|
 | `contact.state` | 0 known (seen in a request or group), 1 accepted, 2 blocked, 3 deleted account (messages kept, protocol §10) |
 | `contact.key_state` | 0 `tofu`, 1 `verified`, 2 `changed` (protocol §5, §6) |
-| `own_prekey.state` | 0 active, 1 retired by the server (its `watermark` set), 2 private key deleted |
+| `own_prekey.state` | 0 active, 1 retired by the server (its `watermark` set), 2 private key deleted, 3 pending: signed and stored, not yet taken by the server (engine migration `m4.pending_prekeys` adds `signed_pk` and `signed_sig`, the bytes it is sent with; protocol §7 rule 1, review M13) |
 | `held_envelope.reason` | 0 `unverified` (pending, 7 days), 1 `held` (contact `changed`) |
 | `receive_failure.result` | 0 `undecryptable`, 1 `malformed`, 2 `forged`, 3 `stale`, 4 `not_member`, 5 `membership_fork` |
 | `conversation.kind` | 0 direct, 1 group |

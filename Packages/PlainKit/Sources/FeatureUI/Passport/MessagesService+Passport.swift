@@ -99,4 +99,12 @@ public final class MessagesPassportService: PassportService {
     public func unblock(accountID: String) async throws { try await messages.unblock(accountID: accountID) }
     public func signOut() async { await messages.signOut() }
     public func deleteAccount() async throws { try await messages.deleteAccount() }
+
+    public var setupStep: MessagesSetupStep { messages.setupStep }
+    public func replaceAccountKey() async throws { try await messages.replaceAccountKey() }
+    public func retrySetup() { messages.retrySetup() }
+    public var sessionEnd: MessagesSessionEnd? { messages.sessionEnd }
+    public func clearSessionEnd() { messages.clearSessionEnd() }
+    public func confirmAccountSwitch() async throws { try await messages.confirmAccountSwitch() }
+    public func cancelAccountSwitch() async { await messages.cancelAccountSwitch() }
 }

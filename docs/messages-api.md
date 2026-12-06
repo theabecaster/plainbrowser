@@ -111,7 +111,7 @@ Auth §4A owns the rules. The wire:
 |---|---|---|---|
 | `POST /v1/auth/email/start` | none | `{"email"}` | 204. 400 `email_invalid`, 429 `rate_limited` (`retry_after_s`), 502 `email_send_failed`, 503 `email_unavailable` |
 | `POST /v1/auth/email/start` | any (ban OK) | `{"purpose": "reauth"}` | 204; the code goes to the account's address. 403 `email_no_method` |
-| `POST /v1/auth/email/finish` | none | `{"email", "code"}` | 201 or 200 SignedIn (auth §9). 401 `email_code_wrong` or `email_code_expired` |
+| `POST /v1/auth/email/finish` | none | `{"email", "code", "allow_create"?}` | 201 or 200 SignedIn (auth §9). 401 `email_code_wrong` or `email_code_expired`. `allow_create: false` ("Sign in again"): 404 `no_account` instead of a new account |
 | `POST /v1/auth/email/finish` | any (ban OK) | `{"purpose": "reauth", "code"}` | 204 |
 | `POST /v1/dev/email-code` | none, dev only | `{"secret", "email"}` | 200 `{"code"}`; 404 otherwise |
 
@@ -137,7 +137,7 @@ Auth §4A owns the rules. The wire:
 ```json
 {"account_id": "…", "handle": "ben", "deleted": false,
  "list": {"dl": "<base64url DL>", "sig": "<base64url>"},
- "devices": [{"device_id": "…", "dormant": false,
+ "devices": [{"device_id": "…", "dormant": false, "signed_out": false,
               "prekeys": [{"pk": "<base64url PK>", "sig": "…"}]}]}
 ```
 
@@ -169,7 +169,8 @@ are deleted, and no prekey or session is accepted for it again. The server runs 
 operation, in the same transaction, whenever a bound session ends any other way: revocation or
 expiry (auth §7.5) and the restore step (operations 7.4). The device id stays in the list until a
 list removes it; the phone returns as a new device and drops its old entry in its enrollment list
-(protocol §5 "Returning"). `GET …/devices` reports such a device with `dormant: true`.
+(protocol §5 "Returning"). `GET …/devices` reports such a device with `dormant: true` and
+`signed_out: true`; the account's next enrollment removes it (protocol §5 "Dormant entries").
 A device whose own list removes it loses its session in that transaction (auth §7.5), so its
 `POST /v1/auth/sign-out` afterwards answers 401 `session_invalid`, which the app takes as signed out.
 
@@ -654,7 +655,7 @@ alerts; 0 otherwise), `apns-topic` (the environment's bundle id).
 | 400 | `malformed`, `bad_length`, `bad_class_notify`, `hash_mismatch`, `bad_signature`, `bad_version`, `bad_window`, `bad_retract`, `bad_seq`, `device_id_reused`, `ack_ahead` | any | A bug: log, mark the item "Not Delivered", never retry unchanged |
 | 400 | `too_many_devices` | §4 | Show the account's devices; the user picks one to replace, and the app signs the enrollment list again without it (protocol §5) |
 | 400 | `clock_ahead` | §4, §5 | The outbox waits until the device clock is within 10 minutes, then retries |
-| 401 | `session_invalid` | any | Stop; "Sign in again to get messages." |
+| 401 | `session_invalid` | any | Stop; "Sign in again to get messages." With `reason` (auth §7.7): `account_deleted` erases the account's data on the phone; `device_replaced` and `device_removed` say why on "Sign in again" |
 | 403 | `device_required` | any | Enroll the device (§4) |
 | 403 | `forbidden`, `not_allowed` | any | Show the action failed ("Couldn't add @ana.") |
 | 403 | `not_member` | §5, §9 | Process the queue; if removed, "You were removed." |

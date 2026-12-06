@@ -34,6 +34,14 @@ final class MessagesStore: Sendable {
             // Who added this account to a group: the person a group request is from.
             try db.execute(sql: "ALTER TABLE conversation ADD COLUMN added_by_contact_id INTEGER")
         }
+        m.registerMigration("m4.pending_prekeys") { db in
+            // A prekey signed and stored before its upload (state 3) keeps the bytes it was sent
+            // with, so a lost answer retries the very same keys (review M13).
+            try db.execute(sql: """
+                ALTER TABLE own_prekey ADD COLUMN signed_pk BLOB;
+                ALTER TABLE own_prekey ADD COLUMN signed_sig BLOB;
+                """)
+        }
         return m
     }
 

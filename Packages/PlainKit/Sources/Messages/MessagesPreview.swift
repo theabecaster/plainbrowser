@@ -375,6 +375,12 @@ actor PreviewBackend: MessagesBackend {
     }
 
     func deleteAccount() { signOut() }
+    func replaceAccountKey() {}
+    func retrySetup() {}
+    func clearSessionEnd() {}
+    func confirmAccountSwitch() {}
+    func cancelAccountSwitch() {}
+    func backgroundRefresh() {}
     func reauthenticateWithApple(identityToken: String, authorizationCode: String, nonce: String) {}
 
     func setProfile(_ value: MessagesProfile) {

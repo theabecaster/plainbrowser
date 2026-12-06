@@ -28,6 +28,17 @@ struct MessagesEngineConfiguration: Sendable {
     var sleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     /// A value in 0..<1 for jitter; tests fix it.
     var random: @Sendable () -> Double = { Double.random(in: 0..<1) }
+    /// How long setup waits for the account key from iCloud Keychain, and how often it looks
+    /// (`FixedChoices`); tests shorten them.
+    var accountKeyWait: TimeInterval = FixedChoices.messagesAccountKeyWait
+    var accountKeyPoll: TimeInterval = FixedChoices.messagesAccountKeyPoll
+}
+
+/// A signed prekey an enrollment sent, kept until the answer is known: when the answer was lost
+/// and the server took it, these are the device's prekeys (review M13).
+struct SavedPrekey: Codable, Sendable, Equatable {
+    var pk: Data
+    var sig: Data
 }
 
 /// What the device remembers about its session, beside the token (which is in the Keychain).
@@ -57,6 +68,10 @@ struct StoredSession: Codable, Sendable, Equatable {
     var profilePending: ProfilePending?
     /// Nothing readable on the server and nothing here: ask for the name once.
     var profileAsk: Bool?
+    /// Why the server ended the session, when it said (auth §7.6): the Sign In Again line.
+    var ended: MessagesSessionEnd?
+    /// The prekeys of the enrollment request in flight (`enrollmentKey`).
+    var enrollmentPrekeys: [SavedPrekey]?
 }
 
 /// Why a profile waits for the server (protocol §9A "Writing").
@@ -120,9 +135,30 @@ actor MessagesEngine: MessagesBackend {
     var profileEdits = 0
 
     // Sign-in and enrollment in progress.
+    /// Moves on with every sign-in and every erase: work begun under an older value stops
+    /// before it writes (a Sign Out during setup stays signed out).
+    var sessionEpoch = 0
+    /// The one enrollment running; a second resume waits for it instead of starting another.
+    var enrollTask: Task<Void, any Error>?
+    var setupStep: MessagesSetupStep = .publishing
+    /// Why the session ended (`MessagesSessionEnd`), until read or signed in again. Kept here
+    /// too because an account deleted elsewhere leaves no session to keep it in.
+    var endNotice: MessagesSessionEnd?
+    /// The server refused this build (426): it stays so until Plain is updated (a new process).
+    var updateRequired = false
+    /// Delete Account is running on this phone.
+    var deletingAccount = false
+    /// The ids of sign-outs the server has not confirmed (their tokens are Keychain items), when
+    /// there is no folder to keep them in (tests).
+    var memorySignOuts: [String] = []
+    var signOutRetrying = false
+    /// The prekey upkeep is running: one at a time (a second would take the first's new keys
+    /// for orphans).
+    var prekeyUpkeep = false
+    /// "Sign in again" that reached another account: held until the person confirms (M10).
+    var pendingSwitch: (signedIn: AuthWire.SignedIn, method: SignInMethod)?
     var signupTicket: String?
     var passkeyPurposes: [String: AuthPurpose] = [:]
-    var pendingPrekeys: [SignedPrekey] = []
     /// The last share-profile check, held until its `add` (share-profile §3 "Staging").
     var staged: [String: StagedCheck] = [:]
 
@@ -155,6 +191,8 @@ actor MessagesEngine: MessagesBackend {
         continuation.yield(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
         continuation.yield(.profile(currentProfile))
         continuation.yield(.bannedRule(session?.bannedRule))
+        continuation.yield(.setupStep(setupStep))
+        continuation.yield(.sessionEnd(endNotice))
         await publishAll()
     }
 
@@ -166,6 +204,7 @@ actor MessagesEngine: MessagesBackend {
 
     var accountState: MessagesAccountState {
         guard booted else { return .loading }
+        if updateRequired { return .updateRequired }
         guard let session else { return .signedOut }
         if session.banned { return .banned }
         if session.invalid || token == nil { return .signInAgain }
@@ -178,6 +217,7 @@ actor MessagesEngine: MessagesBackend {
     }
 
     func emitAccount() {
+        emit(.sessionEnd(endNotice))
         emit(.account(accountState))
         emit(.signInMethod(session.flatMap { SignInMethod(rawValue: $0.method) }))
         emit(.bannedRule(session?.bannedRule))
@@ -221,6 +261,7 @@ actor MessagesEngine: MessagesBackend {
         booted = true
         let data = sessionURL.flatMap { try? Data(contentsOf: $0) } ?? memorySession
         session = data.flatMap { try? JSONDecoder().decode(StoredSession.self, from: $0) }
+        endNotice = session?.ended
         guard session != nil else { return }
         token = (try? config.secrets.read(.session)).flatMap { $0 }.map { Base64URL.encode($0) }
         if token == nil { session?.invalid = true }
@@ -277,6 +318,10 @@ actor MessagesEngine: MessagesBackend {
         await boot()
         active = value
         if value {
+            // A sign-out the server never heard of, and a ban that may have been lifted: both
+            // asked once per activation, beside everything else (review M15, account minors).
+            Task { await self.retryPendingSignOut() }
+            if session?.banned == true, token != nil { Task { _ = try? await self.banRule() } }
             await resume()
         } else {
             streamTask?.cancel()
@@ -289,11 +334,11 @@ actor MessagesEngine: MessagesBackend {
 
     /// Continues whatever the account's state needs: enrollment, then the loops.
     func resume() async {
-        guard active, let session, !session.invalid, !session.banned, token != nil, session.handle != nil else { return }
+        guard active, !updateRequired, let session, !session.invalid, !session.banned, let token, session.handle != nil else { return }
         if !session.enrolled || store == nil {
-            do { try await enroll() } catch {
+            do { try await runEnrollment(replaceKey: false) } catch {
                 Self.log.error("enroll failed: \(String(describing: error), privacy: .public)")
-                handleSessionError(error)
+                handleSessionError(error, token: token)
                 return
             }
         }
@@ -306,15 +351,28 @@ actor MessagesEngine: MessagesBackend {
     }
 
     /// 401 `session_invalid`, 426 and a ban change the account state, whichever call met them
-    /// (api §14).
-    func handleSessionError(_ error: any Error) {
+    /// (api §14). `used` is the token the failed call carried, when the caller knows it: an
+    /// answer for a session this device no longer holds says nothing about the current one (a
+    /// late error for an old sign-in never ends a new one).
+    func handleSessionError(_ error: any Error, token used: String? = nil) {
         guard let error = error as? APIError, let code = error.code else { return }
+        if let used, used != token { return }
         switch code {
         case "session_invalid":
             guard session != nil, session?.invalid != true else { return }
+            let reason = Self.endReason(error)
+            if reason == .accountDeleted {
+                // Deleted from another device (or this one's answer was lost): everything this
+                // device holds for the account goes, the account key too (review M14).
+                // At once, with no suspension: exactly the account this answer was about.
+                eraseLocalNow(deleteAccountKey: true, notice: deletingAccount ? nil : .accountDeleted)
+                return
+            }
             session?.invalid = true
-            // The token is deleted only if it is still the one that failed (auth §7.3); a single
-            // process holds one token, so it is.
+            session?.ended = reason
+            endNotice = reason
+            // The token is deleted only if it is still the one that failed (auth §7.3): `used`
+            // above, or a call that did not say, in which case the one token this process holds.
             try? config.secrets.delete(.session)
             token = nil
             saveSession()
@@ -328,10 +386,31 @@ actor MessagesEngine: MessagesBackend {
             emitAccount()
             Task { _ = try? await self.banRule() }
         case "upgrade_required":
+            // Kept: later events must not flip the screen back (account minors).
+            guard !updateRequired else { return }
+            updateRequired = true
             stopLoops()
-            emit(.account(.updateRequired))
+            emitAccount()
         default: break
         }
+    }
+
+    /// The reason a 401 `session_invalid` carries (auth §7.6), when there is one.
+    static func endReason(_ error: APIError) -> MessagesSessionEnd? {
+        guard case .http(_, _, let body, _) = error else { return nil }
+        struct Body: Decodable { let reason: String? }
+        return (try? JSONDecoder().decode(Body.self, from: body))?.reason.flatMap(MessagesSessionEnd.init(rawValue:))
+    }
+
+    /// Throws when the session this work began under is gone or another took its place.
+    func stillCurrent(_ epoch: Int, _ token: String) throws {
+        guard sessionEpoch == epoch, self.token == token, session != nil else { throw MessagesError.notSignedIn }
+    }
+
+    func setSetupStep(_ step: MessagesSetupStep) {
+        guard setupStep != step else { return }
+        setupStep = step
+        emit(.setupStep(step))
     }
 
     func stopLoops() {
@@ -346,9 +425,10 @@ actor MessagesEngine: MessagesBackend {
         setConnection(.offline)
     }
 
-    /// The error a seam method throws, after the session-wide effects.
-    func surfaced(_ error: any Error) -> MessagesError {
-        handleSessionError(error)
+    /// The error a seam method throws, after the session-wide effects. `used`: the token the
+    /// failed call carried, when the caller did not go through `authed` (which checks it).
+    func surfaced(_ error: any Error, token used: String? = nil) -> MessagesError {
+        handleSessionError(error, token: used)
         if let e = error as? MessagesError { return e }
         if let e = error as? APIError { return e.public_ }
         return .server(code: "internal")
@@ -361,7 +441,7 @@ actor MessagesEngine: MessagesBackend {
             // An answer for a session this device no longer holds says nothing about the
             // current one: it is reported as no answer.
             guard self.token == token else { throw .transport }
-            handleSessionError(error)
+            handleSessionError(error, token: token)
             throw error
         }
     }
@@ -374,7 +454,7 @@ actor MessagesEngine: MessagesBackend {
         let data: Data, response: HTTPURLResponse
         do { (data, response) = try await config.transport.data(for: request) } catch { throw MessagesError.offline }
         if response.statusCode == 401 || response.statusCode == 403 || response.statusCode == 426 {
-            await handleSessionError(MessagesAPI.error(status: response.statusCode, data: data, response: response))
+            await handleSessionError(MessagesAPI.error(status: response.statusCode, data: data, response: response), token: token)
         }
         return (data, response)
     }

@@ -118,8 +118,9 @@ func TestEmailReauthAndDelete(t *testing.T) {
 	e := newEnv(t)
 	tok := e.emailSignIn("leo@example.com", 201)
 	e.setHandle(tok, "leo")
+	// The sign-in's own grant lasts 5 minutes (auth §5.5).
+	e.clock.Advance(5*time.Minute + time.Second)
 	e.want(e.call("POST", "/v1/account/delete", tok, map[string]any{}), 403, "reauth_required")
-	e.clock.Advance(31 * time.Second)
 	e.want(e.call("POST", "/v1/auth/email/start", tok, map[string]any{"purpose": "reauth"}), 204, "")
 	code := e.lastCode("leo@example.com")
 	// A reauth code does not sign in.

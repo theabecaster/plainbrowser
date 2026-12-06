@@ -237,7 +237,20 @@ and prekeys (storage S11.1 rebinds the database and keeps the history). Its enro
 2. removes the phone's previous device id, which its database still names, when the server's list
    holds it, so the count does not grow and the cap of 5 cannot block a return;
 3. removes every device id that the phone's own chain removed and the server's list holds again
-   (a server that is behind must not bring a removed device back).
+   (a server that is behind must not bring a removed device back);
+4. removes every entry the server marks `signed_out` (review M12, "Dormant entries" below).
+
+**Dormant entries** (review M12, 2026-12-05) **[app]**. A device that signed out without the
+account key, or whose session ended, stays in the list until a list removes it. So entries do
+not pile up toward the cap of 5:
+- every enrollment list also removes each entry `GET /v1/accounts/{id}/devices` marks
+  `signed_out` (rule 4 above);
+- at the cap, the enrollment removes the oldest **dormant** entry (no current prekey, §7 rule 5).
+  A device in use is never pushed out: with none dormant, setup stops with "Messages is on too
+  many devices. Sign out on one you don't use, then try again.";
+- Sign Out on a device that holds the account key, when it is not the only device, first
+  publishes a list without itself (`PUT /v1/account/devices`); offline, its entry is removed by
+  the next enrollment instead. The last device cannot remove itself (a list is never empty).
 
 If the server's chain is behind or forked from the phone's own, the phone verifies it under its
 own account key, adopts it, and signs on top of it. If the server's head is signed by a key the
@@ -274,6 +287,34 @@ Replacing is an identity change; revoking a device is not.
 | Server | Revokes that device | Needs a re-auth under 5 minutes old (auth spec); revokes every device of the old list, the replacing phone's old id included, and moves the calling session to the new device id in the same transaction; marks the old key retired; refuses every later list signed by a retired key |
 | Friends see | "Ana removed a device." | "Ana's identity changed." in every shared conversation |
 | Friends' devices | Accept automatically | State `changed`: no sends to that account and incoming envelopes held, until the user taps Accept or Verify |
+
+### Asking first [app] (review B3, 2026-12-05)
+
+A phone that signs in to an account whose list it cannot sign (no account key here, or an old
+one) never replaces the key by itself:
+
+1. **Wait.** iCloud Keychain usually brings the key within seconds of signing in. Setup shows
+   "Waiting for iCloud Keychain" and looks for the key every 2 s for up to 60 s
+   (`FixedChoices.messagesAccountKeyWait`). If it comes, the phone enrolls as an ordinary new
+   device. Each later start waits again the same way.
+2. **Ask.** When the wait ends without it, setup stops and the Passport asks, in plain words:
+   "Your Messages key hasn't arrived. It's in iCloud Keychain on your other device. Open Plain
+   there, or check that iCloud Keychain is on in Settings." with **Check Again** and **Set Up on
+   This iPhone**, which confirms first: "Your other device will be signed out of Messages. Friends will see a notice
+   that your Messages key changed."
+3. **Re-authenticate when asked.** The replacement needs a re-authentication under 5 minutes
+   old. A sign-in carries one (auth §5.5), so right after signing in nothing more is asked. Later,
+   the server answers `reauth_required`; the Passport runs the account's reauth (Apple's sheet,
+   or an emailed code) and sends the same replacement again.
+4. **The new key reaches iCloud only after the server takes it.** It is made and kept as a
+   device-only Keychain item (`pending-account-key.<id>`) until the replacement is accepted;
+   only then is it written as the account key, which syncs. Written first, a refused replacement
+   would overwrite the real key on the person's other devices. A replacement whose answer was
+   lost is recognized on the next try (the server's list holds this device) and the key synced
+   then.
+5. **The other devices are told why.** Their sessions end with the reason `device_replaced`
+   (auth §7.7); they show "Messages was set up on another device. Sign in again to use it here."
+   instead of a bare sign-in screen.
 
 Rules **[recipient, sender]**:
 
@@ -322,6 +363,17 @@ u64   not_after              = not_before + 604_800_000 (7 days)
    equals the previous `not_after` (a window holds `not_before` ≤ t < `not_after`); the first starts at registration. Whenever the app runs
    (launch, background refresh), it signs and uploads windows until 5 lie ahead. Pre-made future
    prekeys weaken nothing: a thief who reads them has the device key too. **[app]**
+   - **Pending before upload** (review M13, 2026-12-05). New prekeys are recorded first, with
+     their signed bytes, as pending (storage `own_prekey.state` 3). An upload without an answer
+     is retried with the same bytes, which the server takes as a no-op (rule 2's identical
+     prekey), never with new keys for windows the server may already hold (refused as
+     overlapping until those windows pass, up to 35 days without refresh). A final refusal drops
+     the pending keys. An enrollment keeps its prekeys with the session until its answer is
+     known, so an enrollment accepted while its answer was lost records the prekeys the server
+     holds. Private prekeys in the Keychain that no row records are deleted at each upkeep.
+   - **Background refresh.** iOS wakes Plain about daily (`BGAppRefreshTask`,
+     `FixedChoices.messagesBackgroundRefresh`) to run this rule while Plain is not opened, so a
+     phone left alone for weeks stays reachable.
 2. The server stores signed prekeys, refuses any whose signature, owner or window length is wrong
    or whose window overlaps an existing one of the same device, and returns for each device the
    prekey whose window contains server time and the next one. **[server]**

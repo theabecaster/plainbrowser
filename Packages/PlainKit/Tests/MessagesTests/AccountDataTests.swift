@@ -176,6 +176,10 @@ import Testing
         let first = await ana1.send("first from ana", in: chat)
         try await eventually("ben has it") { await ben.texts(in: chat).count == 1 }
         _ = await ben.send("hi ana", in: chat)
+        // Ben's reply comes between Ana's two messages: `send` only queues it, and two sends in
+        // flight at once take whichever `seq` the server gives them first (both phones then show
+        // that order). Ana answers once she has it, so the server's order is the one below.
+        try await eventually("ana1 has ben's reply") { await ana1.texts(in: chat) == ["first from ana", "hi ana"] }
         let gone = await ana1.send("say nothing", in: chat)
         try await eventually("all on ana1") { await ana1.texts(in: chat).count == 3 }
         try await ana1.engine.edit(messageID: first, conversationID: chat, text: "first from ana, edited")
@@ -235,6 +239,34 @@ import Testing
         }
         #expect(!texts.contains("say nothing"))
         #expect(texts.contains("first from ana"))
+        await stop(ana1, ana2, ben)
+    }
+
+    /// Two messages in flight at once take the order the server gives them, whoever pressed Send
+    /// first: both sides, and a new phone reading the history log, show that one order.
+    @Test func messagesInFlightTogetherTakeTheServersOrder() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("first from ana", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["first from ana"] }
+        // Ben's receipt is out: his next bundle is his message.
+        try await eventually("delivered") { await ana1.item("first from ana", in: chat)?.delivery == .delivered }
+        // Ben presses Send first, but his tries do not reach the server until Ana's message has
+        // its seq.
+        let tries = await server.count("POST /v1/bundles")
+        await server.holdBundles(of: "ben", true)
+        _ = await ben.send("hi ana", in: chat)
+        try await eventually("ben's first try failed") { await server.count("POST /v1/bundles") > tries }
+        _ = await ana1.send("say nothing", in: chat)
+        try await eventually("ana's is on the server") { await ana1.item("say nothing", in: chat)?.delivery ?? .sending >= .sent }
+        await server.holdBundles(of: "ben", false)
+        let order = ["first from ana", "say nothing", "hi ana"]
+        try await eventually("ana1 in the server's order") { await ana1.texts(in: chat) == order }
+        try await eventually("ben in the server's order") { await ben.texts(in: chat) == order }
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 backfilled") { await same(ana2, ana1, chat) }
+        #expect(await ana2.texts(in: chat) == order)
         await stop(ana1, ana2, ben)
     }
 

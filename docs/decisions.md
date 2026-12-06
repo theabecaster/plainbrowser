@@ -7714,7 +7714,8 @@ Phase 1 of the Plain Passport (`docs/research/messages.md` §7, `docs/messages-a
 - **Hosts** follow `PlainLinkScheme` (`plainbrowser.dev` is the dev service's web host and
   scheme; everything else is prod), so Passport adds no Info.plist host key.
 - **No radio methods.** QR and link only, as the research decided (no Bluetooth, local network
-  or Nearby Interaction). The lead confirmed.
+  or Nearby Interaction). The lead confirmed. **Reversed by the owner 2026-12-06:** People
+  Nearby adds Bluetooth LE (section "People Nearby", below).
 - **Links.** `https://<web host>/@handle#k=…`, `/join#code` and the own-scheme forms are taken
   where links arrive (`PassportLinkCenter`): an open command from another app, the pages' Open
   in Plain button, and a cold launch (the link waits for the browser). The AASA has no
@@ -9716,6 +9717,49 @@ minors). B1 closes when the lead promotes `server-prod` (`docs/messages-prod-dep
   or roll back to a build older than the schema. The dry run is `TestUpgradeFromProduction`:
   migrations 1-15 (production's state, same files, checksums enforced), then the rest, the old
   build refused, its Delete Account checked. `prodVersion` moves with each promotion.
+
+## People Nearby: add people around you over Bluetooth (2026-12-06, nearby-add lane)
+
+The owner asked for Bluetooth adding at close range, seamless and on the Passport, never pushy.
+This reverses "No radio methods" (2026-12-02, Passport). Research and design:
+`docs/research/nearby.md`; wire §8A.
+
+- **CoreBluetooth, not MultipeerConnectivity or Nearby Interaction.** LE advertising and scanning
+  answer "who is here" on every supported device with one prompt and speak to Android later;
+  Multipeer adds a Local Network prompt and plaintext discovery info; Nearby Interaction needs a
+  token exchanged first and UWB on both ends.
+- **One quiet row, "People Nearby", that opens in place** under Share My Link and Add a Friend.
+  No banner, badge or prompt: it waits to be tapped. iOS is asked for Bluetooth only after the
+  row's one-line explanation and Continue; a no shows one line and Open Settings.
+- **Runs only while open, on screen and in front.** No background mode. The drop-down, the
+  Passport's home being visible (a pushed screen stops it) and Plain being active must all hold;
+  closing ends the token at the server. Scan continuous 20 s, then 4 s on and 4 s off; advertising
+  stays on. Values in `FixedChoices+Nearby.swift`.
+- **A random token on the radio, a sealed card at the server.** The phone publishes the token's
+  hash and a card sealed under a key only the token gives (name, handle, key fingerprint), then
+  advertises the token as the local name. The server resolves a hash only for a caller that is on
+  the view itself, never across a block, 600 ids and 60 publishes an hour, and only for 10
+  minutes; the token rotates every 4. Chosen over GATT-only cards (anyone with a BLE tool reads
+  every card; no sign-in, block or limit can apply) and over server-only tokens (the server would
+  hold the name). The server sees who resolved whom and stores none of it. An id stays reserved
+  for an hour after it ends, so nobody who heard a token can publish it as theirs.
+- **Add is the existing flow:** the same check as a typed handle, with the fingerprint from the
+  person's own card, so a key the server swapped shows as a mismatch on the found card. A new
+  person or a friend opens the conversation; any other state opens the found card, which says
+  why. Never "verified": a radio can be relayed, a QR on a screen in front of you can't.
+  Not built: a `met` notice to the other phone (the scan's "@ana scanned your code" row); the
+  first message makes the request as it does for a typed handle.
+- **Breaker's ideas, not its code** (the owner's own app; its licence is the owner's). No code was
+  copied, so no licence entry is needed: one serial queue for CoreBluetooth, no system power
+  alert, an advertisement that names nobody, a GATT read when the name did not arrive, a scan
+  duty cycle, an RSSI floor, no background mode.
+- **A new `Nearby` module** (engine layer, no UIKit): the transport protocol and its Bluetooth
+  implementation, the server directory over Messages' session, and the session's rules, tested on
+  macOS against a scripted radio and server. FeatureUI's `PassportNearby` and `NearbySection` are
+  the Passport's part. The crypto (`NearbyCard`) is in MessagesCore.
+- **Migration 0021** adds `nearby_presence` without foreign keys (as `group_declines`): Delete
+  Account ends and anonymizes the account's rows, and `expire_nearby` sweeps every 10 minutes.
+
 ## Messages history: complete, whatever happens to a phone or the server (2026-12-06, r2-history lane)
 
 Review round 2, package 3 (`docs/research/messages-review-2026-12-06.md` N7, N8 and the history

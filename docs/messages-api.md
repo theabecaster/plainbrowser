@@ -91,6 +91,7 @@ The server checks, on every request, after the session (auth spec):
 | Attachment finalize | The reserving account and device |
 | Attachment download | An account that was a member at any time from the attachment's finalize until now (a removed member keeps what was shared before its removal) |
 | Blocks, invites, reports | A bound session, for its own account |
+| People Nearby (§8A) | A bound session, for its own account; resolve only while the caller has a live token |
 | Site Comments reads (`read`, `replies`, `get`, `one`; §16a) | Anyone: no session, and `Authorization` is never read |
 | Site Comments writes (§16a) | A bound session; delete for the comment's author only |
 
@@ -576,6 +577,23 @@ push token, opens a stream or reads its queue, the app calls `GET /v1/blocks` an
 that the answer lacks. The device's database is the second copy of its blocks, so a block survives
 a server restore (operations 7.5).
 
+## 8A. People Nearby
+
+A phone with the Passport's People Nearby open advertises a random 16-byte token over Bluetooth
+(docs/research/nearby.md) and publishes `id` = SHA-256(`"plain.nearby.id.v1\0"` ‖ token) with
+`card`: ChaCha20-Poly1305 under SHA-256(`"plain.nearby.card.v1\0"` ‖ token), the id as associated
+data, over `{"name", "handle", "k"}`. The server never sees the token or the card's contents.
+
+| Method and path | Session | Body | Answer |
+|---|---|---|---|
+| `PUT /v1/nearby` | bound | `{"id", "card"}`: 32 bytes, 1 to 512 bytes, base64url | 200 `{"expires_at"}` (10 minutes on). The caller's other tokens stop at once. An id another account holds, or any ended or expired id until it is swept (1 hour after it expired), is 409 `exists`. 60 an hour per account |
+| `POST /v1/nearby/resolve` | bound | `{"ids": [...]}`: 1 to 16 ids | 200 `{"people": [{"id", "account_id", "handle", "card"}]}` for each live id of an active, unbanned account with an active handle, not the caller, and with no block between them either way; other ids are left out. A caller with no live token of its own is 403 `not_allowed` (the app publishes again). 600 ids an hour per account |
+| `DELETE /v1/nearby/{id}` | bound | — | 204: that id ends if it is the caller's (kept, ended, until swept); anyone else's is left alone, with the same 204. Only the one id, so a late end from an earlier session never ends a newer one |
+
+The app checks that the card opens under the heard token and that its handle is the answer's.
+No resolution is stored or logged. Delete Account ends the account's rows and clears their
+account and card.
+
 ## 9. Attachments
 
 | Method and path | Body | Answer |
@@ -769,6 +787,7 @@ bundle (protocol §14), so the dedup key answers.
 | Pings | 3 a minute per sender per conversation; the rest become `normal` |
 | Typing | 1 request per 3 s per device per conversation |
 | Handle lookups | 60 an hour per account |
+| People Nearby (§8A) | 60 publishes and 600 resolved ids an hour per account; 16 ids a request; a token lives 10 minutes |
 | Own profile (§4A) | blob ≤ 163,840 bytes; `GET` 120 and `PUT` 30 an hour per account |
 | Settings (§4B) | blob ≤ 65,536 bytes; `GET` 240 and `PUT` 120 an hour per account |
 | History log (§4C) | 100 records a request, blob ≤ 32,829 bytes; 64 MiB per account, 8 GiB per server; writes 1,200 and reads 600 an hour per account |

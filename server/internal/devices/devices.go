@@ -823,6 +823,9 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		`DELETE FROM history_forgotten WHERE account_id = $1`,
 		`DELETE FROM history_logs WHERE account_id = $1`,
 		`DELETE FROM account_settings WHERE account_id = $1`,
+		// People Nearby: its tokens stop now and lose the account and the card;
+		// the ids stay reserved until the sweep (nearby.Keep).
+		`UPDATE nearby_presence SET ended = true, card = '\x00'::bytea, account_id = '00000000-0000-0000-0000-000000000000' WHERE account_id = $1`,
 	} {
 		if _, err := tx.Exec(ctx, q, account); err != nil {
 			return err

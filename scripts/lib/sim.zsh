@@ -18,9 +18,11 @@
 # its launchd (`launchctl disable`, kept across boots and copied into every clone). A booted
 # simulator otherwise runs Apple Intelligence, Siri, Fitness and photo analysis work at 40-75%
 # CPU each, which loads a shared test Mac and every other lane's job on it. Plain and its tests use
-# none of them: Apple Intelligence is fixed by -PlainAIAvailability in isolated runs and the
-# summaries are scripted, Spotlight, App Intents (siriactionsd), translation, the keyboard and
-# the model catalog are left on. Where a v2 template can't be made (under 25 GB free), an
+# none of them. It also turns off the wallpaper (poster) extensions, which the 27.2 runtime keeps
+# relaunching (about 3 cores per booted simulator, measured 2026-12-06: 178 CPU-seconds per
+# minute of an idle booted simulator before, 8 after). Apple Intelligence is fixed by
+# -PlainAIAvailability in isolated runs and the summaries are scripted; Spotlight, App Intents
+# (siriactionsd), translation, the keyboard, the model catalog and PosterBoard itself stay on. Where a v2 template can't be made (under 25 GB free), an
 # existing v1 template is still cloned. docs/development.md, "Simulators".
 SIM_TEMPLATE_VERSION=v2
 SIM_QUIET_LABELS=(
@@ -91,6 +93,13 @@ sim_template_of() {
     sleep 60
     # Background daemons no job needs (SIM_QUIET_LABELS): off in the template and so in every clone.
     for l in $quiet; do xcrun simctl spawn $udid launchctl disable system/$l >/dev/null 2>&1; done
+    # The wallpaper ("poster") extensions: in the 27.2 runtime PosterBoard keeps relaunching them
+    # (MercuryPoster, GradientPoster, CollectionsPoster, AegirPoster...), about 3 cores in all on
+    # a booted simulator. pluginkit -e ignore turns them off; the choice survives reboots and
+    # clones. PosterBoard itself, SpringBoard and the Home Screen stay.
+    for id in ${(f)"$(xcrun simctl spawn $udid pluginkit -m -A 2>/dev/null | grep -i poster | sed -E "s/^[^A-Za-z]*//; s/\(.*//")"}; do
+      xcrun simctl spawn $udid pluginkit -e ignore -i $id >/dev/null 2>&1
+    done
     # What took, kept beside the template for a reader (a label a later runtime renamed is skipped).
     xcrun simctl spawn $udid launchctl print-disabled system 2>/dev/null | grep -F "=> disabled" \
       >$devices/$udid/plain-template-disabled.txt

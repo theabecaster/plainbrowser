@@ -76,7 +76,9 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
     case offline
     /// The server did not answer.
     case unreachable
-    case rateLimited
+    /// A limit, with the server's real wait (`retry_after_s`): "Try again in 3 hours", never a
+    /// vague "a few minutes" for a limit that lasts the day (review N16).
+    case rateLimited(retryAfter: TimeInterval)
     /// A refused token, credential or challenge: "Couldn't sign in."
     case signIn
     /// The server is not taking new accounts (the account cap, or a gate the owner turned back
@@ -110,7 +112,7 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
         switch self {
         case .offline: "You're offline. Check your connection, then try again."
         case .unreachable: "Messages can't be reached right now."
-        case .rateLimited: "Too many tries. Try again in a few minutes."
+        case .rateLimited(let seconds): String(localized: "Too many tries. Try again \(MessagesLimit.when(seconds)).")
         case .signIn, .reauthRequired, .notAllowed, .notFound: "Couldn't sign in. Try again."
         case .signUpsClosed: "New accounts are paused for now."
         case .signUpsPausedToday: "New accounts are paused for now. Try again tomorrow."
@@ -145,7 +147,7 @@ public nonisolated enum PassportFailure: Error, Sendable, Equatable {
         case .inviteRequired, .inviteInvalid: self = .signUpsClosed
         case .notFound: self = .notFound
         case .notAllowed: self = .notAllowed
-        case .rateLimited: self = .rateLimited
+        case .rateLimited(let seconds): self = .rateLimited(retryAfter: seconds)
         case .updateRequired: self = .updateRequired
         case .banned: self = .banned
         case .reauthRequired: self = .reauthRequired

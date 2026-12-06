@@ -1358,7 +1358,8 @@ and the session token are this-device-only Keychain items.
      this call only, retried at each launch and foreground while offline. Sign Out: publish the
      marker's device list, if it holds one (wire §4; any 4xx counts as done: the list moved on,
      and the server signs the device out anyway), then `POST /v1/auth/sign-out`; idempotent, and
-     a rejected token counts as done (the session and its device are gone either way). Delete
+     a rejected token (401) counts as done (the session and its device are gone either way).
+     Nothing else does: no answer, 426, 429 and 5xx keep the token pending (review round 2). Delete
      Account: done only on the server's `200` (auth §8), which a repeat with the same token also
      gets once the account is deleted. `reauth_required` (the grant aged while offline) shows the
      system sheet and retries. `session_invalid` means the deletion is not confirmed and the token is

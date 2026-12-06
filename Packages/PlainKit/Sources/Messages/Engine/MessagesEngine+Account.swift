@@ -211,6 +211,8 @@ extension MessagesEngine {
         }
         pendingSwitch = nil
         do { try config.secrets.write(.session, raw) } catch { throw MessagesError.server(code: "keychain") }
+        // Signed in again: the old session's check credential (review N15) has done its work.
+        try? config.secrets.delete(.endedSession)
         // Whatever ran under the session before (an enrollment, a late answer) stops here.
         sessionEpoch += 1
         endNotice = nil
@@ -324,6 +326,9 @@ extension MessagesEngine {
     /// way instead of starting another beside it, which would make two device keys and leave the
     /// store matching neither (account minors).
     func runEnrollment(replaceKey: Bool) async throws {
+        // A reinstall's old session signs out first, so its entry reads as signed out and this
+        // enrollment removes it instead of counting it (review, account minors).
+        if !pendingSignOutIDs().isEmpty { await retryPendingSignOut() }
         while let running = enrollTask {
             _ = try? await running.value
             if enrollTask == running { enrollTask = nil }
@@ -867,108 +872,156 @@ extension MessagesEngine {
 
     // MARK: Leaving
 
-    /// Sign Out. This device's Messages data goes at once, online or not. The server is told in
-    /// order: the push token first (no more notifications here), then this device out of the
-    /// account's list when this device holds the account key and is not the last one (so no
-    /// dead entry stays, review M12), then the session. Without an answer, the session token is
-    /// kept alone and the same steps run again at each start until the server confirms (M15).
+    /// Sign Out. Nothing waits on the network: the session token is kept as a pending sign-out
+    /// first, then this device's Messages data goes at once, online or not. The server is told
+    /// after, in the background and in order: this device out of the account's list when it holds
+    /// the account key and is not the last one (so no dead entry stays, review M12), then the push
+    /// token off (no more notifications here), then the session ended. Until the server confirms,
+    /// the token stays alone and the same steps run again at each start (M15). A crash at any
+    /// point loses nothing: a token kept as pending with its session still on the phone finishes
+    /// the erase at the next start (review, account minors).
     func signOut() async {
         await boot()
         let held = token
-        var confirmed = true
-        if let held {
-            await removeOwnDevice(token: held)
-            confirmed = await finishSignOut(token: held)
-        }
+        let removal = deviceRemoval()
+        let kept = held.map(keepPendingSignOut) ?? true
         await eraseLocal(deleteAccountKey: false)
-        if !confirmed, let held, let raw = Base64URL.decode(held), raw.count == 32, let id = ID16(Crypto.sha256(raw).raw.prefix(16)) {
-            do {
-                try config.secrets.write(.signOutToken(id), raw)
-                var ids = pendingSignOutIDs()
-                if !ids.contains(id) { ids.append(id) }
-                savePendingSignOutIDs(ids)
-            } catch {
-                Self.log.error("pending sign-out not kept: \(String(describing: error), privacy: .public)")
-            }
+        let unkept = kept ? nil : held
+        leavingTask = Task { await self.retryPendingSignOut(removing: removal, alsoSigningOut: unkept) }
+    }
+
+    /// What removing this device from the list at Sign Out needs, read before the erase: the
+    /// session, the account and this device. Nil when this device is not enrolled.
+    func deviceRemoval() -> DeviceRemoval? {
+        guard let token, session?.enrolled == true, let own else { return nil }
+        return DeviceRemoval(token: token, account: own.account, device: own.device)
+    }
+
+    struct DeviceRemoval: Sendable {
+        let token: String
+        let account: ID16
+        let device: ID16
+    }
+
+    /// Keeps a session token as a pending sign-out (its Keychain item and its id in the list).
+    /// False when it could not be kept.
+    private func keepPendingSignOut(_ token: String) -> Bool {
+        guard let raw = Base64URL.decode(token), let id = PendingSignOuts.id(of: raw) else { return false }
+        do {
+            try config.secrets.write(.signOutToken(id), raw)
+            var ids = pendingSignOutIDs()
+            if !ids.contains(id) { ids.append(id) }
+            try savePendingSignOutIDs(ids)
+            return true
+        } catch {
+            Self.log.error("pending sign-out not kept: \(String(describing: error), privacy: .public)")
+            return false
         }
     }
 
-    /// Where the pending sign-outs' ids are listed: beside the session file, which a sign-out
-    /// removes; this one stays until each is confirmed. Ids only, never the tokens.
-    private var signOutsURL: URL? { config.directory?.appending(path: "signouts.json") }
-
+    /// The sign-outs not confirmed yet; their tokens are Keychain items (`PendingSignOuts`).
     func pendingSignOutIDs() -> [ID16] {
-        let names: [String]
-        if let url = signOutsURL {
-            names = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
-        } else {
-            names = memorySignOuts
-        }
-        return names.compactMap { Hex.decode($0).flatMap(ID16.init) }
+        guard let directory = config.directory else { return memorySignOuts.compactMap { Hex.decode($0).flatMap(ID16.init) } }
+        return PendingSignOuts.read(in: directory)
     }
 
-    private func savePendingSignOutIDs(_ ids: [ID16]) {
-        let names = ids.map(\.hex)
-        guard let url = signOutsURL, let directory = config.directory else {
-            memorySignOuts = names
+    private func savePendingSignOutIDs(_ ids: [ID16]) throws {
+        guard let directory = config.directory else {
+            memorySignOuts = ids.map(\.hex)
             return
         }
-        if names.isEmpty {
-            try? FileManager.default.removeItem(at: url)
-            return
-        }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(names).write(to: url, options: [.atomic])
+        try PendingSignOuts.write(ids, in: directory)
     }
 
-    /// The push token off, then the session ended. True when the server confirmed, or answered
-    /// that the session is already gone.
+    /// The push token off, then the session ended. True only when the server confirmed (2xx) or
+    /// answered that the session is already gone (401). Anything else waits for the next try: no
+    /// answer, a limit, a server error, and a 426 too, which a later build of Plain retries (an
+    /// unconfirmed token kept means the phone stops getting notifications once it can).
     private func finishSignOut(token: String) async -> Bool {
         do {
             try await api.run("DELETE", "/v1/devices/me/push", token: token)
         } catch {
             if error.status == 401 { return true }
             // An unbound session has no device to unregister (403): on to the sign-out.
-            if error.isUnknownOutcome || error.status == 429 { return false }
+            guard error.status == 403 || error.status == 404 else { return false }
         }
         do {
             try await api.run("POST", "/v1/auth/sign-out", token: token, body: MessagesAPI.Empty())
             return true
         } catch {
-            return !(error.isUnknownOutcome || error.status == 429)
+            return error.status == 401
         }
     }
 
     /// Sign-outs the server has not confirmed: each tried again; only a confirmed one is dropped.
-    func retryPendingSignOut() async {
-        guard !signOutRetrying else { return }
-        signOutRetrying = true
-        defer { signOutRetrying = false }
+    /// Passes run one after another. `removal` (a Sign Out just now) takes this device out of the
+    /// list before its session ends; `unkept` is a token the Keychain could not keep, tried once.
+    func retryPendingSignOut(removing removal: DeviceRemoval? = nil, alsoSigningOut unkept: String? = nil) async {
+        while let running = signOutTask {
+            await running.value
+            if signOutTask == running { signOutTask = nil }
+        }
+        let task = Task {
+            if let removal { await self.removeOwnDevice(removal) }
+            if let unkept { _ = await self.finishSignOut(token: unkept) }
+            await self.signOutPendingTokens()
+        }
+        signOutTask = task
+        await task.value
+        if signOutTask == task { signOutTask = nil }
+    }
+
+    private func signOutPendingTokens() async {
         for id in pendingSignOutIDs() {
             let raw = (try? config.secrets.read(.signOutToken(id))).flatMap { $0 }
             let done: Bool
             if let raw { done = await finishSignOut(token: Base64URL.encode(raw)) } else { done = true }
             guard done else { continue }
             try? config.secrets.delete(.signOutToken(id))
-            savePendingSignOutIDs(pendingSignOutIDs().filter { $0 != id })
+            try? savePendingSignOutIDs(pendingSignOutIDs().filter { $0 != id })
         }
     }
 
     /// Removes this device from the account's list before signing out, when it can: it holds the
     /// account key and is not the only device (a list is never empty). Best effort: offline,
     /// the entry stays and the account's next enrollment drops it as signed out.
-    private func removeOwnDevice(token: String) async {
-        guard session?.enrolled == true, let own, let key = try? config.secrets.accountKey(own.account) else { return }
+    private func removeOwnDevice(_ removal: DeviceRemoval) async {
+        guard let key = try? config.secrets.accountKey(removal.account) else { return }
         do {
-            let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(own.account.uuidString)/devices", token: token)
+            let answer: Wire.DevicesResponse = try await api.call(
+                "GET", "/v1/accounts/\(removal.account.uuidString)/devices", token: removal.token
+            )
             guard let head = try answer.list?.parsed(), head.list.accountKey == key.publicKey, head.isSignedByOwnKey,
-                  head.list.device(own.device) != nil, head.list.devices.count > 1
+                  head.list.device(removal.device) != nil, head.list.devices.count > 1
             else { return }
-            let list = try DeviceListBuilder.next(after: head, removing: [own.device], nowMs: nowMs)
+            let list = try DeviceListBuilder.next(after: head, removing: [removal.device], nowMs: nowMs)
             let signed = try SignedDeviceList(signing: list, with: key)
-            try await api.run("PUT", "/v1/account/devices", token: token, body: Wire.ListRequest(list: Wire.SignedList(signed)))
+            try await api.run("PUT", "/v1/account/devices", token: removal.token, body: Wire.ListRequest(list: Wire.SignedList(signed)))
         } catch {
             Self.log.error("device removal at sign-out failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    // MARK: "Sign in again" after a deletion (review N15)
+
+    /// A phone another phone signed out ("Sign in again") asks with its old token whether the
+    /// account was deleted since. `account_deleted` erases everything Messages holds for the
+    /// account here, as on a phone still signed in. A token the server no longer knows (its
+    /// reason expired after 90 days) has nothing more to tell and is dropped. No answer: the
+    /// next start asks again.
+    func checkEndedAccount() async {
+        guard let session, session.invalid, let raw = (try? config.secrets.read(.endedSession)).flatMap({ $0 }) else { return }
+        let account = session.accountID
+        do {
+            let _: AuthWire.Status = try await api.call("GET", "/v1/account/status", token: Base64URL.encode(raw))
+        } catch {
+            // Signed in again (or out) meanwhile: this answer is about a session that is gone.
+            guard self.session?.accountID == account, self.session?.invalid == true, error.code == "session_invalid" else { return }
+            switch Self.endReason(error) {
+            case .accountDeleted?: eraseLocalNow(deleteAccountKey: true, notice: .accountDeleted)
+            case nil: try? config.secrets.delete(.endedSession)
+            default: break
+            }
         }
     }
 
@@ -1017,6 +1070,7 @@ extension MessagesEngine {
             try? config.secrets.deleteDeviceItems()
             if let account { try? config.secrets.delete(.pendingAccountKey(account)) }
         }
+        try? config.secrets.delete(.endedSession)
         session = nil
         storePhoto(nil)
         token = nil

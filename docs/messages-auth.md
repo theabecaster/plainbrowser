@@ -814,7 +814,8 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
 `POST /v1/auth/sign-out` with the session. In one transaction: delete the session; if it was
 bound, mark its device signed out (wire §4). Answers 204,
 also when the session was already gone (the app is signing out either way). The app's order is
-storage S11.6: local data first, then this call, then the token.
+storage S11.6: local data first, then this call, then the token. Only a 2xx or a 401 confirms
+it; a 426 (this build is too old) keeps the token pending until an updated build signs out.
 
 ### 7.5 Revocation summary
 
@@ -873,6 +874,17 @@ instead of a bare "Sign in again".
 - Rows hold only the token hash and live as long as a session can (90 days); the daily
   `expire_ended_sessions` job deletes older ones. Plain session expiry and Sign Out record no
   reason. Test `TestReplaceAfterSignInAndTheReason`, `TestRemovedAndDeletedReasons`.
+- **A deletion reaches a phone at "Sign in again" (review N15, 2026-12-06).** A row that a
+  device-list change wrote (`device_replaced`, `device_removed`) also keeps the account's id
+  (migration 0022). Delete Account turns every such row of the account into `account_deleted`,
+  restarts its 90 days at the deletion, and clears the id, so no row links a token to a deleted
+  account. The phone keeps that ended token in the Keychain (`ended-session`, app group only) as
+  its check credential: it authorizes nothing, because no session holds it. At each start of
+  Plain it calls `GET /v1/account/status` with it. `account_deleted` erases everything, as on a
+  phone still signed in. A plain `session_invalid` (the row expired) drops the credential.
+  Signing in again or erasing drops it too. Limit: a phone that was signed out by another phone
+  more than 90 days before the deletion is not reached (its row is gone). Test
+  `TestDeletionReachesAnEndedPhone`; Swift `deletionReachesAPhoneThatShowsSignInAgain`.
 
 ## 8. Account deletion at the auth layer
 
@@ -1049,12 +1061,17 @@ with `PLAIN_TRUST_CLOUDFLARE=1`, and only when that address is in Cloudflare's p
 | Re-authentication attempts | account | 10 | 1 hour |
 | Link, remove a method | account | 5 | 1 day |
 | `POST /invites` | moderation's numbers | | |
-| `POST /account/delete` | account | 3 | 1 day |
+| `POST /account/delete` | account | 3 | 1 day (only attempts past the re-check that then failed; review N16) |
 | `GET /account/profile` | account | 120 | 1 hour |
 | `PUT /account/profile` | account | 30 | 1 hour |
 | `POST /auth/apple/notifications` | address | 60 | 1 minute |
 
 - Limits are checked before any expensive work (signature checks, Apple calls).
+- Delete Account is checked first and counted only when an attempt got past the re-check and
+  still failed (the bucket, the database), in its own statement after the rollback (review N16).
+  A refused or cancelled re-check, the usual first try, never counts, so two cancelled sheets
+  no longer lock Delete until 00:00 UTC. A deletion that commits leaves no account to limit. The
+  app shows the real wait from `retry_after_s` ("Try again in 11 hours").
 - An email send reserves each of its allowances in one statement (`ON CONFLICT ... DO UPDATE ...
   WHERE n < limit`), so concurrent starts never pass a limit, and gives them back when no code
   goes out (the 30-second wait, a later limit). A failed send gives nothing back: the provider may

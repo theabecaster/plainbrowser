@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/testpg"
@@ -289,5 +290,96 @@ func TestRetriesExhaustedIsUnavailable(t *testing.T) {
 	var u interface{ Unavailable() bool }
 	if !errors.As(db.ErrRetriesExhausted, &u) || !u.Unavailable() {
 		t.Fatal("not marked unavailable")
+	}
+}
+
+// prodVersion is the migration production stands at before the round-2 promotion
+// (docs/messages-prod-deploy.md §9): server-prod = e7990a79.
+const prodVersion = 15
+
+// The promotion's dry run (docs/messages-prod-deploy.md §9): from production's schema state
+// (migrations 1 to 15, the same files, checksums enforced), every later migration applies; the
+// old build then refuses to start rather than serve a schema it does not know; and while it
+// still serves during the deploy overlap, its Delete Account (which knows nothing of 0017's
+// tables) still deletes an account that has history and settings.
+func TestUpgradeFromProduction(t *testing.T) {
+	ctx := context.Background()
+	ms, err := db.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) <= prodVersion {
+		t.Fatalf("only %d migrations", len(ms))
+	}
+	open := func() *pgxpool.Pool {
+		pool, err := db.Open(ctx, testpg.EmptyURL(t), 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		if err := db.Migrate(ctx, pool, ms[:prodVersion]); err != nil {
+			t.Fatalf("production's state: %v", err)
+		}
+		return pool
+	}
+	// An account with account data, as the new build writes it once it serves.
+	account := [16]byte{0xAC, 1}
+	withData := func(pool *pgxpool.Pool) {
+		t.Helper()
+		blob := make([]byte, 45)
+		blob[0] = 1
+		id, forgotten := make([]byte, 16), append(make([]byte, 15), 1)
+		for _, st := range []struct {
+			sql  string
+			args []any
+		}{
+			{`INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`, []any{account, id}},
+			{`INSERT INTO account_settings (account_id, revision, blob, updated_at) VALUES ($1, 1, $2, now())`, []any{account, blob}},
+			{`INSERT INTO history_logs (account_id, head, bytes) VALUES ($1, 1, 45)`, []any{account}},
+			{`INSERT INTO history_records (account_id, pos, record_id, blob) VALUES ($1, 1, $2, $3)`, []any{account, id, blob}},
+			{`INSERT INTO history_forgotten (account_id, record_id) VALUES ($1, $2)`, []any{account, forgotten}},
+		} {
+			if _, err := pool.Exec(ctx, st.sql, st.args...); err != nil {
+				t.Fatalf("%s: %v", st.sql, err)
+			}
+		}
+	}
+	// The old build's last step of Delete Account (auth/delete.go at e7990a79).
+	oldDelete := func(pool *pgxpool.Pool) error {
+		_, err := pool.Exec(ctx, `DELETE FROM accounts WHERE id = $1`, account)
+		return err
+	}
+
+	// The fix is needed: at 0017 alone, the old build's delete fails on the new foreign keys.
+	before := open()
+	if err := db.Migrate(ctx, before, ms[:17]); err != nil {
+		t.Fatal(err)
+	}
+	withData(before)
+	if err := oldDelete(before); err == nil || !strings.Contains(err.Error(), "23503") {
+		t.Fatalf("at 0017 the old delete: %v", err)
+	}
+
+	pool := open()
+	if err := db.Migrate(ctx, pool, ms); err != nil {
+		t.Fatalf("upgrade from %04d: %v", prodVersion, err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != len(ms) {
+		t.Fatalf("applied %d of %d: %v", n, len(ms), err)
+	}
+	// The old build cannot start again on this schema: fix forward, never restart it.
+	if err := db.Migrate(ctx, pool, ms[:prodVersion]); !errors.Is(err, db.ErrSchemaAhead) {
+		t.Fatalf("old build on the new schema: %v", err)
+	}
+	// During the overlap the old build's Delete Account still works, and takes the data along.
+	withData(pool)
+	if err := oldDelete(pool); err != nil {
+		t.Fatalf("old delete after the upgrade: %v", err)
+	}
+	for _, table := range []string{"account_settings", "history_logs", "history_records", "history_forgotten"} {
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE account_id = $1`, account).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%s kept %d rows: %v", table, n, err)
+		}
 	}
 }

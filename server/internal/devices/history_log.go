@@ -22,17 +22,23 @@ import (
 // version byte, numbers the log, keeps one copy of each record id, and orders the settings by
 // revision.
 const (
-	historyBlobMin      = 1 + 16 + 12 + 16 // version, key_id, nonce, tag
-	historyBlobMax      = 32829            // the largest bucket (32,768) + 45
-	historyIDLen        = 16
-	historyUploadBatch  = 100
-	historyForgetBatch  = 200
-	historyBodyLimit    = 4 << 20
-	historyPageMax      = 500
-	historyPageDefault  = 200
-	historyAccountCap   = 64 << 20
-	historyTotalCap     = 8 << 30
-	historyForgetCap    = 200_000
+	historyBlobMin     = 1 + 16 + 12 + 16 // version, key_id, nonce, tag
+	historyBlobMax     = 32829            // the largest bucket (32,768) + 45
+	historyIDLen       = 16
+	historyUploadBatch = 100
+	historyForgetBatch = 200
+	historyBodyLimit   = 4 << 20
+	historyPageMax     = 500
+	historyPageDefault = 200
+	historyAccountCap  = 64 << 20
+	historyTotalCap    = 8 << 30
+	historyForgetCap   = 200_000
+	// The daily read budgets' defaults (N17); config.Load sets the real ones, with reasons.
+	historyReadAccount = 256 << 20
+	historyReadTotal   = 4 << 30
+	// historyReadKind counts history bytes read in a UTC day, in KiB (rate_counters.n is 32-bit),
+	// per account and, under the nil account id, for the whole service.
+	historyReadKind     = "history_read_kib"
 	settingsBlobMin     = historyBlobMin
 	settingsBlobMax     = 65536
 	settingsBodyLimit   = 128 << 10
@@ -50,10 +56,72 @@ var (
 	errForgetFull  = httpx.E(http.StatusInsufficientStorage, "history_full", "too many forgotten records")
 )
 
-// HistoryCaps are the size caps of the log; zero values take the defaults (tests lower them).
+// HistoryCaps are the size caps of the log and the daily read budgets; zero values take the
+// defaults (tests lower them).
 type HistoryCaps struct {
 	Account int64
 	Total   int64
+	// ReadAccount and ReadTotal are the history bytes one account, and the whole service, may
+	// download in a UTC day (N17): config's PLAIN_HISTORY_READ_ACCOUNT_BYTES and
+	// PLAIN_HISTORY_READ_TOTAL_BYTES.
+	ReadAccount int64
+	ReadTotal   int64
+}
+
+func (s *Service) historyReadBudgets() (account, total int64) {
+	account, total = s.History.ReadAccount, s.History.ReadTotal
+	if account <= 0 {
+		account = historyReadAccount
+	}
+	if total <= 0 {
+		total = historyReadTotal
+	}
+	return account, total
+}
+
+// historyDay is the UTC day holding now, the read budgets' window.
+func historyDay(now time.Time) time.Time { return now.UTC().Truncate(24 * time.Hour) }
+
+// historyReadUsed returns the KiB of history the account, and the whole service, read today.
+func (s *Service) historyReadUsed(ctx context.Context, q db.Querier, account ids.ID, now time.Time) (mine, all int64, err error) {
+	err = q.QueryRow(ctx, `SELECT
+			coalesce((SELECT n FROM rate_counters WHERE account_id = $1 AND kind = $3 AND scope = '' AND window_start = $4), 0),
+			coalesce((SELECT n FROM rate_counters WHERE account_id = $2 AND kind = $3 AND scope = '' AND window_start = $4), 0)`,
+		account, ids.ID{}, historyReadKind, historyDay(now)).Scan(&mine, &all)
+	return mine, all, err
+}
+
+// historyQuota is 429 quota until the UTC day ends. The app keeps its history cursor and reads
+// on at a later catch-up (api §4C).
+func historyQuota(now time.Time, message string) *httpx.Error {
+	end := historyDay(now).Add(24 * time.Hour)
+	wait := int(end.Sub(now)/time.Second) + 1
+	return &httpx.Error{Status: http.StatusTooManyRequests, Code: "quota", Message: message, RetryAfter: wait}
+}
+
+// historyWireBytes is about what a page costs on the wire: each blob and id in base64, with
+// the JSON around them.
+func historyWireBytes(blobs int64, records int) int64 {
+	return 64 + (blobs+2)/3*4 + int64(records)*80
+}
+
+// HistoryCheck reports "history_reads" once the service's history downloads today reach 80 %
+// of their daily budget, and "history_space" once the stored history reaches 90 % of the
+// server-wide cap, so the owner hears before either stops working for everyone.
+func (s *Service) HistoryCheck() func(ctx context.Context) []string {
+	return func(ctx context.Context) []string {
+		var codes []string
+		_, total := s.historyReadBudgets()
+		if _, all, err := s.historyReadUsed(ctx, s.Pool, ids.ID{}, s.now()); err == nil && all*1024*5 >= total*4 {
+			codes = append(codes, "history_reads")
+		}
+		_, space := s.historyCaps()
+		var stored int64
+		if err := s.Pool.QueryRow(ctx, `SELECT coalesce(sum(bytes), 0)::bigint FROM history_logs`).Scan(&stored); err == nil && stored*10 >= space*9 {
+			codes = append(codes, "history_space")
+		}
+		return codes
+	}
 }
 
 func (s *Service) historyCaps() (account, total int64) {
@@ -224,6 +292,20 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 	if err := ratelimit.HitAll(ctx, s.Pool, s.now(), sess.Account[:], limHistoryRead); err != nil {
 		return err
 	}
+	// The daily byte budgets (N17): checked before the read, counted after it, so a page can
+	// pass the budget by at most its own size (16 MiB at the largest page).
+	now := s.now()
+	budgetMine, budgetAll := s.historyReadBudgets()
+	usedMine, usedAll, err := s.historyReadUsed(ctx, s.Pool, sess.Account, now)
+	if err != nil {
+		return err
+	}
+	if usedAll*1024 >= budgetAll {
+		return historyQuota(now, "the service's history downloads for today are used up")
+	}
+	if usedMine*1024 >= budgetMine {
+		return historyQuota(now, "this account's history downloads for today are used up")
+	}
 	type out struct {
 		Pos  int64 `json:"pos"`
 		ID   B64   `json:"id"`
@@ -251,6 +333,21 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 	})
 	if err != nil {
 		return err
+	}
+	var blobs int64
+	for _, o := range records {
+		blobs += int64(len(o.Blob))
+	}
+	kib := int((historyWireBytes(blobs, len(records)) + 1023) / 1024)
+	// Counted outside the read's transaction, account then service. A failed count is logged
+	// and the page still goes out: the reader did nothing wrong.
+	if err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if err := ratelimit.AddScoped(ctx, tx, now, sess.Account, historyReadKind, "", kib, ratelimit.Day); err != nil {
+			return err
+		}
+		return ratelimit.AddScoped(ctx, tx, now, ids.ID{}, historyReadKind, "", kib, ratelimit.Day)
+	}); err != nil {
+		s.Log.Error("history read not counted", "error", err.Error())
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"records": records, "head": head, "floor": floor})
 	return nil

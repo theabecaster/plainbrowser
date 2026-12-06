@@ -297,9 +297,13 @@ func (s *Service) HandlePutDevices(w http.ResponseWriter, r *http.Request) error
 // DeviceEntry is one device of the §4 answer and of the devices_changed
 // and prekey_stale bodies.
 type DeviceEntry struct {
-	DeviceID ids.ID         `json:"device_id"`
-	Dormant  bool           `json:"dormant"`
-	Prekeys  []SignedPrekey `json:"prekeys"`
+	DeviceID ids.ID `json:"device_id"`
+	Dormant  bool   `json:"dormant"`
+	// SignedOut: the device's session ended for good (Sign Out, a lost
+	// session); the account's next enrollment removes it from the list
+	// (protocol §5 "Dormant entries", review M12).
+	SignedOut bool           `json:"signed_out"`
+	Prekeys   []SignedPrekey `json:"prekeys"`
 }
 
 // DevicesOf returns the account's listed devices with dormancy and, for
@@ -347,6 +351,7 @@ func DevicesOf(ctx context.Context, q db.Querier, account ids.ID, now time.Time)
 		// Dormant: signed out, or no active prekey whose window contains
 		// server time.
 		e.Dormant = d.signedOut || !current
+		e.SignedOut = d.signedOut
 		if e.Dormant && d.signedOut {
 			e.Prekeys = []SignedPrekey{}
 		}

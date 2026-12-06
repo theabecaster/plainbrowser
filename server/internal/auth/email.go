@@ -294,6 +294,10 @@ type emailFinishRequest struct {
 	Email   string `json:"email"`
 	Code    string `json:"code"`
 	Purpose string `json:"purpose"`
+	// AllowCreate false: a sign-in that must find an existing account
+	// ("Sign in again", review M10) answers no_account instead of making
+	// one. Absent means true.
+	AllowCreate *bool `json:"allow_create"`
 }
 
 // HandleEmailFinish is POST /v1/auth/email/finish {"email", "code"}:
@@ -416,7 +420,7 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 				}
 				return grantReauth(ctx, tx, sess.ID, a, now)
 			}
-			out, err = s.emailAdoptTx(ctx, tx, email, s.addrKey(r), now)
+			out, err = s.emailAdoptTx(ctx, tx, email, s.addrKey(r), req.AllowCreate == nil || *req.AllowCreate, now)
 			return err
 		})
 		// Two first sign-ins racing past the code row cannot happen (the
@@ -437,7 +441,7 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 	return out, nil
 }
 
-func (s *Service) emailAdoptTx(ctx context.Context, tx pgx.Tx, email string, addrKey []byte, now time.Time) (*signedIn, error) {
+func (s *Service) emailAdoptTx(ctx context.Context, tx pgx.Tx, email string, addrKey []byte, allowCreate bool, now time.Time) (*signedIn, error) {
 	var accountID ids.ID
 	err := tx.QueryRow(ctx, `SELECT account_id FROM email_identities WHERE email = $1`, email).Scan(&accountID)
 	switch {
@@ -460,6 +464,9 @@ func (s *Service) emailAdoptTx(ctx context.Context, tx pgx.Tx, email string, add
 	case errors.Is(err, pgx.ErrNoRows):
 	default:
 		return nil, err
+	}
+	if !allowCreate {
+		return nil, errNoAccount
 	}
 	return s.createAccount(ctx, tx, creation{
 		addrKey: addrKey,

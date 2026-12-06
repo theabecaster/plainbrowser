@@ -62,7 +62,8 @@ import Testing
     /// can't ship without it. With block rules: exactly one top-frame rule, every block rule that
     /// could block a page without being `document`-only above it, `document`-only blocks below
     /// it, exceptions below it or above every block rule. No block rule for pages only (type
-    /// `document`, top frame) outside the pages list, which holds only those, then exceptions.
+    /// `document`, top frame) outside the pages list, which holds only those, narrowed to the top
+    /// frame (their iframe copies stay in the blocking lists), then exceptions.
     @Test func everyListKeepsThePageTheUserOpened() async throws {
         let manifest = try await RuleListManifest.load(from: directory)
         for list in manifest.lists {
@@ -89,6 +90,9 @@ import Testing
                     firstBlock = firstBlock ?? index
                     if types == ["document"] {
                         checks.append((index, topFrameCapable ? "page block" : "below"))
+                        if list.kind == .pages {
+                            #expect(contexts == ["top-frame"], "\(list.name) rule \(index): a page block that reaches iframes too")
+                        }
                     } else if (types?.contains("document") ?? true) && topFrameCapable {
                         checks.append((index, "above"))
                     }

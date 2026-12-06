@@ -21,10 +21,14 @@ import WebKit
 ///    (first launch, or after an app update that changed a list), then removes old versions.
 ///    Disk reads and hashing run off the main thread; WebKit compiles on its own queue.
 ///    - **No gap on update:** while new lists compile, the previously compiled `blocklist-*`
-///      lists stay attached as stand-ins. When every new list is in, the stand-ins are detached
-///      in one step and deleted from the store. Swapping all at once, not list by list, matters
-///      because an update can move rules between lists. If a compile fails, the stand-ins stay
-///      (attached and stored) and the next launch tries again.
+///      lists stay attached as stand-ins, each as the kind its name says
+///      (`RuleListManifest.Kind(inferredFrom:)`), so an old pages list leaves an Open Anyway site
+///      too. When the compiles end, the stand-ins are detached in one step. Swapping all at once,
+///      not list by list, matters because an update can move rules between lists. After every
+///      compile succeeded they are deleted from the store; if one failed, that list stays off
+///      until the next launch tries again (the stand-ins wait in the store for it), rather than
+///      an old copy staying on: an old list can carry rules a fix took out (2026-12-05, the
+///      page the user opened).
 ///    - **Most valuable first:** `FixedChoices.priorityBlocklist` compiles first, then
 ///      `FixedChoices.cosmeticBlocklist`, then the rest in manifest order. Each list is attached
 ///      as soon as it is ready.
@@ -80,7 +84,7 @@ public final class ContentBlocker {
     private var privateEdits: [(site: String, enabled: Bool)] = []
     /// `allowedSites` with `privateEdits` applied; read only while `privateEdits` has any.
     private var privateAllowedSites: Set<String> = []
-    /// Each bundled list's kind, by identifier. A stand-in from an older version counts as blocking.
+    /// Each list's kind, by identifier: the manifest's, or a stand-in's from its name.
     private var listKinds: [String: RuleListManifest.Kind] = [:]
     private var allowListLoaded = false
     /// Sites where the user chose Open Anyway (`openPageAnyway`), as `SiteKey` entries; saved.
@@ -108,6 +112,8 @@ public final class ContentBlocker {
         var generation = 0
     }
 
+    /// The identifiers of every list the manifest names, once it is read.
+    private var manifestIdentifiers: Set<String> = []
     /// The identifiers of the bundled blocking lists, once the manifest is read.
     private var blockingIdentifiers: Set<String> = []
 
@@ -162,6 +168,7 @@ public final class ContentBlocker {
 
         let ordered = Self.compileOrder(manifest.lists)
         for list in manifest.lists { listKinds[list.identifier] = list.kind }
+        manifestIdentifiers = Set(manifest.lists.map(\.identifier))
         blockingIdentifiers = Set(manifest.lists.filter { $0.kind == .blocking }.map(\.identifier))
         let currentIdentifiers = Set(manifest.lists.map(\.identifier))
 
@@ -185,7 +192,10 @@ public final class ContentBlocker {
         var standIns: [WKContentRuleList] = []
         if !missing.isEmpty {
             for identifier in await staleIdentifiers(keeping: currentIdentifiers) {
-                if let old = try? await store.contentRuleList(forIdentifier: identifier) { standIns.append(old) }
+                if let old = try? await store.contentRuleList(forIdentifier: identifier) {
+                    standIns.append(old)
+                    listKinds[identifier] = RuleListManifest.Kind(inferredFrom: identifier)
+                }
             }
             report.standIns = standIns.compactMap(\.identifier)
         }
@@ -208,10 +218,9 @@ public final class ContentBlocker {
             }
         }
 
-        // 4. Swap: every new list is in, so the stand-ins go. After a failure they stay.
-        if !compileFailed {
-            publish(ordered.compactMap { ready[$0.identifier] })
-        }
+        // 4. Swap: the compiles are over, so the stand-ins go, after a failure too (that list is
+        //    off until the next launch retries; the stand-ins stay in the store for it).
+        publish(ordered.compactMap { ready[$0.identifier] })
         report = finish(report, start: start)
         if !compileFailed {
             report.removedStale = await removeStaleLists(keeping: currentIdentifiers)
@@ -339,6 +348,11 @@ public final class ContentBlocker {
         apply(to: controller, forMainFrameURL: mainFrameURL, isPrivate: isPrivate, cookieBannersOff: false)
     }
 
+    /// What is attached to `controller` now, by identifier. For tests.
+    func attachedIdentifiers(for controller: WKUserContentController) -> [String] {
+        controllers.object(forKey: controller)?.attached.compactMap(\.identifier) ?? []
+    }
+
     /// Detaches the lists from `controller` and stops managing it.
     public func release(_ controller: WKUserContentController) {
         guard let state = controllers.object(forKey: controller) else { return }
@@ -378,7 +392,7 @@ public final class ContentBlocker {
         })
         guard attachedBlocking == blockingIdentifiers else { return nil }
         // A stand-in from an older version has an identifier the manifest doesn't name.
-        guard state.attached.allSatisfy({ $0.identifier.map { listKinds[$0] != nil } ?? false }) else { return nil }
+        guard state.attached.allSatisfy({ $0.identifier.map(manifestIdentifiers.contains) ?? false }) else { return nil }
         return state.generation
     }
 

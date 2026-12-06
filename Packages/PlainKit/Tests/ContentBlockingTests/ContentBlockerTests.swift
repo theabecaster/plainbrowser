@@ -208,8 +208,10 @@ import WebKit
         #expect(try await probe.load(pageURL, in: webView).adLoaded == false)
     }
 
-    /// A new list that fails to compile leaves the old lists attached and stored.
-    @Test func standInsStayWhenACompileFails() async throws {
+    /// A new list that fails to compile is off until the next launch retries: the old lists stand
+    /// in only while the compiles run (an old list can carry rules a fix took out, such as the
+    /// pre-2026-12-05 lists that blocked the page the user opened), and wait in the store.
+    @Test func standInsGoWhenACompileFails() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }
         let old = "blocklist-01-0000000000000000"
@@ -227,8 +229,51 @@ import WebKit
         let report = await blocker.prepare()
         #expect(report.failures.count == 1)
         #expect(report.removedStale.isEmpty)
-        #expect(blocker.ruleLists.map(\.identifier) == [old])
+        #expect(blocker.ruleLists.isEmpty)
         #expect(await store.availableIdentifiers()?.contains(old) == true)
+    }
+
+    /// Stand-ins keep their kind, from their names: an old pages list leaves an Open Anyway site
+    /// while the new lists compile, as the new one does.
+    @Test func standInsKeepTheirKind() async throws {
+        #expect(RuleListManifest.Kind(inferredFrom: "blocklist-pages-0123456789abcdef") == .pages)
+        #expect(RuleListManifest.Kind(inferredFrom: "blocklist-cookies-01-0123456789abcdef") == .cookieBanners)
+        #expect(RuleListManifest.Kind(inferredFrom: "blocklist-03-0123456789abcdef") == .blocking)
+
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let old = "blocklist-pages-0000000000000000"
+        _ = try await store.compileContentRuleList(
+            forIdentifier: old,
+            encodedContentRuleList: #"[{"trigger":{"url-filter":"blocked-page","resource-type":["document"]},"action":{"type":"block"}}]"#)
+        let resources = url.appendingPathComponent("resources", isDirectory: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: resources.appendingPathComponent("blocklist-pages.json"))
+        let hash = SHA256.hash(data: Data("not json".utf8)).map { String(format: "%02x", $0) }.joined()
+        let manifest = RuleListManifest(lists: [
+            .init(name: "blocklist-pages", file: "blocklist-pages.json", sha256: hash, ruleCount: 1, kind: .pages),
+        ])
+        try JSONEncoder().encode(manifest).write(to: resources.appendingPathComponent("manifest.json"))
+
+        let blocker = ContentBlocker(allowListStore: MemoryAllowListStore(), store: store, resourceDirectory: resources)
+        let opened = URL(string: "https://www.opened.example/blocked-page")!
+        blocker.openPageAnyway(host: "opened.example")
+        let openedController = WKUserContentController()
+        let otherController = WKUserContentController()
+        blocker.apply(to: openedController, forMainFrameURL: opened)
+        blocker.apply(to: otherController, forMainFrameURL: URL(string: "https://other.example/")!)
+        let preparing = Task { await blocker.prepare() }
+        while !blocker.ruleLists.contains(where: { $0.identifier == old }) && !blocker.isReady { await Task.yield() }
+        #expect(!blocker.isReady, "the compile ended before the stand-in could be seen")
+        // Mid-update: the old pages list stands in on other sites only.
+        #expect(blocker.attachedIdentifiers(for: openedController).isEmpty)
+        #expect(blocker.attachedIdentifiers(for: otherController) == [old])
+
+        let report = await preparing.value
+        #expect(report.failures.count == 1)
+        // The compile failed: the old list is off everywhere, not kept.
+        #expect(blocker.ruleLists.isEmpty)
+        #expect(blocker.attachedIdentifiers(for: otherController).isEmpty)
     }
 
     /// A private tab's choice holds for the private session only: it never reaches the store, it

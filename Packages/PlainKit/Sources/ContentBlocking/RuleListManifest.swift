@@ -17,6 +17,20 @@ public struct RuleListManifest: Codable, Sendable {
         /// a site where the user chose Open Anyway on a page it blocked
         /// (`ContentBlocker.openPageAnyway`), while the blocking lists stay on there.
         case pages
+
+        /// The kind of a compiled list from its identifier alone, for an older version the
+        /// manifest no longer names (a stand-in during an update): the pages list and the cookie
+        /// lists have names of their own (`blocklist-pages`, `blocklist-cookies-01`, ...).
+        /// Before 2026-12-05 the cookie list was numbered like the others and counts as blocking.
+        public init(inferredFrom identifier: String) {
+            if identifier.hasPrefix(RuleListManifest.namePrefix + "pages-") {
+                self = .pages
+            } else if identifier.hasPrefix(RuleListManifest.namePrefix + "cookies-") {
+                self = .cookieBanners
+            } else {
+                self = .blocking
+            }
+        }
     }
 
     public struct List: Codable, Sendable, Equatable {

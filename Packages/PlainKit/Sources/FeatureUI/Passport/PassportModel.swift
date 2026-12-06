@@ -203,6 +203,8 @@ public protocol PassportService: AnyObject, Observable {
     func unblock(accountID: String) async throws
 
     func signOut() async
+    /// Asks the server for the ban's rule again (moderation §7.4), for the notice.
+    func refreshBan() async
     /// Throws `.reauthRequired` when the sign-in is not fresh: reauthenticate, then call again.
     func deleteAccount() async throws
 }
@@ -470,6 +472,8 @@ public final class PassportFixtureService: PassportService {
         signInMethod = nil
         unsentCount = 0
     }
+
+    public func refreshBan() async { calls.append("refreshBan") }
 
     public func signOut() async {
         calls.append("signOut")

@@ -24,6 +24,8 @@ struct PassportBannedView: View {
             onDeleteAccount: { confirmsDelete = true }
         )
         .sheetTitle("Passport", onDone: onDone)
+        // The rule by name: a ban met on a call may not have said which yet.
+        .task { await coordinator.service.refreshBan() }
         .confirmationDialog(home.signOutMessage(device: deviceName), isPresented: $confirmsSignOut, titleVisibility: .visible) {
             Button("Sign Out", role: .destructive) { Task { await home.signOut() } }
         }

@@ -101,10 +101,7 @@ final class KeyboardCaptureTests: XCTestCase {
                 }
                 let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own").allElementsBoundByIndex.last { $0.isHittable }
                 guard let own else { continue }
-                // On the message's own text: a press at a point of the row missed the bubble on the
-                // iPhone SE (final batch, 2026-12-06).
-                let words = app.staticTexts.allElementsBoundByIndex.last { $0.isHittable && own.frame.contains($0.frame) }
-                if let words { words.press(forDuration: 1.0) } else { own.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).press(forDuration: 1.0) }
+                own.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).press(forDuration: 1.0)
                 let button = app.descendants(matching: .any)[action].firstMatch
                 if button.waitForExistence(timeout: 5) {
                     button.tap()

@@ -63,10 +63,7 @@ final class MessagesCaptureTests: XCTestCase {
         let own = ownOnScreen()
         if let own, own.exists {
             // On the bubble itself, at the row's trailing end: the rest of the row is paper.
-            // On the message's own text: a press at a point of the row missed the bubble on the
-            // iPhone SE (final batch, 2026-12-06).
-            let words = app.staticTexts.allElementsBoundByIndex.last { $0.isHittable && own.frame.contains($0.frame) }
-            if let words { words.press(forDuration: 1.0) } else { own.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).press(forDuration: 1.0) }
+            own.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).press(forDuration: 1.0)
             pause(1.2)
             shot("conversation-menu")
             let reply = app.buttons["chat.menu.reply"].firstMatch

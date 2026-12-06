@@ -23,7 +23,7 @@ final class MessageMenuKeyboardTests: XCTestCase {
         pause(1)
 
         XCTAssertTrue(app.openOwnMessageMenu(showing: "chat.menu.reply"), "an own message's menu opens with the keyboard up")
-        XCTAssertTrue(gone(keyboard), "the keyboard goes down for the menu (\(app.windows.firstMatch.identifier))")
+        XCTAssertTrue(gone(keyboard), "the keyboard goes down for the menu")
         pause(0.8)
         shot("kb-chat-menu")
 

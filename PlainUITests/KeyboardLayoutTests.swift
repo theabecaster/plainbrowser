@@ -1,0 +1,60 @@
+#if DEBUG
+import XCTest
+
+/// The sign-in with the keyboard up (docs/ui-reference.md, "Forms with the keyboard up"): the
+/// open field stays above the keys, the Passport sheet's top stays under its header, and the
+/// intro's Not Now is whole or wholly under the keys, never cut by their edge. Debug builds (the
+/// scripted Passport scenes).
+@MainActor
+final class KeyboardLayoutTests: XCTestCase {
+    override func setUp() async throws {
+        continueAfterFailure = true
+    }
+
+    /// The sheet counted the keyboard twice and scrolled Continue with Apple under its header
+    /// (final batch, 2026-12-06, the iPhone 17).
+    func testSignInSheetKeepsItsTopAndTheFieldInView() throws {
+        for scene in ["email", "email-typo", "email-code", "email-wrong"] {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainPassport", scene]
+            app.launch()
+            let field = app.textFields[scene == "email" || scene == "email-typo" ? "passportEmailField" : "passportCodeField"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 15), scene)
+            pause(4)
+            let keyboard = app.keyboards.firstMatch
+            let apple = app.descendants(matching: .any)["passportContinueWithApple"].firstMatch
+            let done = app.buttons["Done"].firstMatch
+            XCTAssertTrue(keyboard.exists, "\(scene): the keyboard is up")
+            XCTAssertGreaterThanOrEqual(apple.frame.minY, done.frame.maxY, "\(scene): Continue with Apple under the header: \(apple.frame), Done \(done.frame)")
+            XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1, "\(scene): the field over the keys: \(field.frame), keys \(keyboard.frame)")
+            app.terminate()
+        }
+    }
+
+    /// Not Now peeked half over the number pad on the iPhone SE and the Duo's outer screen (final
+    /// batch, 2026-12-06).
+    func testIntroNotNowIsWholeOrUnderTheKeys() throws {
+        for scene in ["email-code", "email-wrong", "email-late"] {
+            let app = XCUIApplication.isolated()
+            app.launchArguments += ["-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages", "-PlainIntroPassport", scene]
+            app.launch()
+            let notNow = app.buttons["introNotNow"].firstMatch
+            XCTAssertTrue(notNow.waitForExistence(timeout: 20), scene)
+            pause(4)
+            let keyboard = app.keyboards.firstMatch
+            let field = app.textFields["passportCodeField"].firstMatch
+            XCTAssertTrue(keyboard.exists, "\(scene): the keyboard is up")
+            let keys = keyboard.frame
+            XCTAssertLessThanOrEqual(field.frame.maxY, keys.minY + 1, "\(scene): the code over the keys: \(field.frame), keys \(keys)")
+            let whole = notNow.frame.maxY <= keys.minY + 1
+            let under = notNow.frame.minY >= keys.minY - 1
+            XCTAssertTrue(whole || under, "\(scene): Not Now cut by the keys: \(notNow.frame), keys \(keys)")
+            app.terminate()
+        }
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+}
+#endif

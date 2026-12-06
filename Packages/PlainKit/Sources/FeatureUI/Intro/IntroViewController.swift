@@ -108,9 +108,21 @@ public final class IntroViewController: UIViewController {
 
         addChild(steps)
         steps.view.backgroundColor = .clear
-        steps.view.frame = view.bounds
-        steps.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        steps.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(steps.view)
+        // The steps end at the keyboard's top, and SwiftUI makes no second room for it: left to
+        // SwiftUI, the Messages step's scroll view was both shortened for the keyboard and inset
+        // by its whole height, so the sign-in thought 104 pt were left over the number pad on the
+        // iPhone SE and left Not Now half under the keys (final batch, 2026-12-06). No other step
+        // has a field. A floating keyboard (iPad's number pad) moves nothing.
+        view.keyboardLayoutGuide.usesBottomSafeArea = false
+        NSLayoutConstraint.activate([
+            steps.view.topAnchor.constraint(equalTo: view.topAnchor),
+            steps.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            steps.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            steps.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+        ])
+        steps.safeAreaRegions = .container
         steps.didMove(toParent: self)
 
         mark.accessibilityIdentifier = "introMark"

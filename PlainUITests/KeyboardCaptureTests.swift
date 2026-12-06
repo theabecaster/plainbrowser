@@ -26,10 +26,6 @@ final class KeyboardCaptureTests: XCTestCase {
             _ = app.buttons["introNotNow"].waitForExistence(timeout: 20)
             pause(4)
             shot("kb-intro-\(scene)", app)
-            let notNow = app.buttons["introNotNow"].firstMatch
-            let keys = app.keyboards.firstMatch
-            let trace = app.descendants(matching: .any)["passportScrollTrace"].firstMatch
-            print("TRACE kb-intro-\(scene) notNow=\(notNow.frame) keys=\(keys.exists ? keys.frame : .zero) trace=\(trace.exists ? trace.label : "none")")
             app.terminate()
         }
     }
@@ -55,9 +51,6 @@ final class KeyboardCaptureTests: XCTestCase {
             app.launch()
             pause(4.5)
             shot("kb-sheet-\(scene)", app)
-            let apple = app.descendants(matching: .any)["passportContinueWithApple"].firstMatch
-            let trace = app.descendants(matching: .any)["passportScrollTrace"].firstMatch
-            print("TRACE kb-sheet-\(scene) apple=\(apple.exists ? apple.frame : .zero) trace=\(trace.exists ? trace.label : "none")")
             app.terminate()
         }
     }

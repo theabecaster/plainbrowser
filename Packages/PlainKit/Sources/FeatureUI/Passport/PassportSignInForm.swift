@@ -54,6 +54,23 @@ private enum PassportFormAnchor: Hashable {
     /// The scroll waiting for the keyboard: a newer one (another field, the form growing)
     /// replaces it, and the keyboard going down cancels it.
     var pending: Task<Void, Never>?
+    /// Each field's top in the form: where the whole form doesn't fit, the part from the open
+    /// field to the form's end may (the intro's code, with Not Now under it).
+    var tops: [PassportFormField: CGFloat] = [:]
+    /// The part from `field` to the form's end fits over the keyboard.
+    func tailFits(from field: PassportFormField) -> Bool {
+        guard room > 0, height > 0, let top = tops[field] else { return false }
+        return height - top <= room
+    }
+}
+
+private let passportFormSpace = "passportForm"
+
+private extension View {
+    /// Records this field's top in the form (`PassportFormFit.tops`).
+    func formTop(of field: PassportFormField, in fit: PassportFormFit) -> some View {
+        onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(passportFormSpace)).minY } action: { fit.tops[field] = $0 }
+    }
 }
 
 struct PassportSignInForm: View {
@@ -152,6 +169,7 @@ struct PassportSignInForm: View {
             }
             Color.clear.frame(height: 0).id(PassportFormAnchor.end)
         }
+        .coordinateSpace(.named(passportFormSpace))
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
             width = size.width
             let grew = abs(size.height - fit.height) > 1
@@ -162,9 +180,6 @@ struct PassportSignInForm: View {
         }
         .onChange(of: room, initial: true) { _, room in
             fit.room = room
-            #if DEBUG
-            PassportScrollTrace.shared.log("room \(room.rounded()) focus=\(String(describing: focus))")
-            #endif
             // The keyboard rising or settling changes the room: scroll again for the room it leaves.
             if focus != nil { keepInView(focus, after: 0.05) }
         }
@@ -352,6 +367,7 @@ struct PassportSignInForm: View {
         // and must not stretch it into the room the page leaves (it did, to 250 pt, on the sheet
         // and the intro: captures 2026-12-05).
         .frame(minHeight: open ? 56 : MessagesButtons.height, maxHeight: open ? nil : MessagesButtons.height)
+        .formTop(of: .email, in: fit)
         .background { if open { shape.fill(Style.card) } }
         .overlay { shape.strokeBorder(ring, lineWidth: open && flow.failure == .emailInvalid ? 1.5 : 1) }
         .disabled(flow.busy != nil && flow.busy != .email)
@@ -438,6 +454,7 @@ struct PassportSignInForm: View {
             if flow.busy == .code { ProgressView().controlSize(.small).accessibilityLabel("Checking code") }
         }
         .passportField(ring: flow.failure == .codeWrong || flow.failure == .codeExpired ? .problem : .rest)
+        .formTop(of: .code, in: fit)
     }
 
     @ViewBuilder private var developmentButtons: some View {
@@ -477,6 +494,7 @@ struct PassportSignInForm: View {
                 .accessibilityLabel("Name, optional")
                 .accessibilityIdentifier("passportNameField")
                 .passportField(ring: .rest)
+                .formTop(of: .name, in: fit)
             HStack(spacing: 2) {
                 Text("@").foregroundStyle(Style.inkSecondary).accessibilityHidden(true)
                 TextField("username", text: Binding(get: { flow.handleText }, set: { flow.setHandleText($0) }))
@@ -499,6 +517,7 @@ struct PassportSignInForm: View {
             }
             .font(.system(.title3, design: .serif).weight(.semibold))
             .passportField(ring: handleRing)
+            .formTop(of: .handle, in: fit)
             .id(PassportFormAnchor.handle)
             PassportLine(
                 text: flow.handleStatus.line ?? flow.failure?.line
@@ -541,6 +560,7 @@ struct PassportSignInForm: View {
                 .accessibilityLabel("Name, optional")
                 .accessibilityIdentifier("passportNameField")
                 .passportField(ring: .rest)
+                .formTop(of: .name, in: fit)
                 .id(PassportFormAnchor.handle)
             PassportLine(text: flow.failure?.line ?? "People you message see your name.", isProblem: flow.failure != nil)
                 .accessibilityIdentifier("passportNameLine")
@@ -586,9 +606,6 @@ struct PassportSignInForm: View {
 
     /// Any field that takes the keyboard is scrolled clear of it, with what follows it.
     private func fieldFocused(_ field: PassportFormField?) {
-        #if DEBUG
-        PassportScrollTrace.shared.log("focus \(String(describing: field))")
-        #endif
         // After the keyboard's own rise, so the room it leaves is known.
         keepInView(field, after: FixedChoices.passportKeyboardSettle)
     }
@@ -610,10 +627,10 @@ struct PassportSignInForm: View {
         fit.pending = Task { @MainActor in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
-            let anchor = fit.fits ? PassportFormAnchor.end : own
-            #if DEBUG
-            PassportScrollTrace.shared.log("scrollTo \(anchor) fits=\(fit.fits) form=\(fit.height.rounded()) room=\(fit.room.rounded()) field=\(field)")
-            #endif
+            // The whole form, or where it doesn't fit, the open field and all under it (the
+            // intro's Not Now whole, never cut by the keyboard's edge), else the field, its line
+            // and the controls under it.
+            let anchor = fit.fits || fit.tailFits(from: field) ? PassportFormAnchor.end : own
             withAnimation(reveal) { scroll.scrollTo(anchor, anchor: .bottom) }
         }
     }

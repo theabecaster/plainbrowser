@@ -40,6 +40,8 @@ layout.
 | `duo-inner-portrait` | iPhone Duo, open, rotated | 668x950 inner, portrait | default | full | The inner screen held upright: horizontal system bars. |
 | `17-xxxl` | iPhone 17 | portrait | text `extra-extra-extra-large` | full | The largest standard Dynamic Type size (above XL), which many people use. |
 | `se-ax3` | iPhone SE (3rd generation) | portrait | text `accessibility-extra-large` | full | An accessibility size on the smallest screen: the worst case for text that wraps or clips. |
+| `17-ax3` | iPhone 17 | portrait | text `accessibility-extra-large` | full | An accessibility size on the standard phone: forms with the keyboard up (the keyboard pass, 2026-12-05). |
+| `duo-outer-ax3` | iPhone Duo, closed | 466x678 outer | text `accessibility-extra-large` | full | An accessibility size on the outer screen, where the keyboard takes most of the height. |
 | `17-dark` | iPhone 17 | portrait | Dark appearance | full | The dark theme on the standard phone. |
 | `duo-outer-dark` | iPhone Duo, closed | 466x678 outer | Dark appearance | full | The dark theme on Plain's primary phone layout. |
 | `duo-inner-dark` | iPhone Duo, open | inner, landscape | Dark appearance | full | The dark theme on the Duo's inner screen, where most chrome differs. |

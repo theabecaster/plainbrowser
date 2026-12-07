@@ -11515,3 +11515,32 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   list. P3 left: in right-to-left, a segment added by `messagesDidArrive` while the track also
   changes width moves with the track during its fade. The app never takes that path (the segment
   is there from the first frame wherever Messages is offered).
+
+## Swipe back everywhere Back is (2026-12-07, swipe-back)
+
+- **Problem:** owner, 2026-12-07: "ensure gestures like swiping right going back work in the whole
+  app ... look at how iMessage does this and fix it". Measured on `messages` (36c325aa,
+  `SwipeBackTests`, iPhone 17): no swipe back on any pushed screen of Plain's sheets (Settings'
+  pages, the Passport's Add Friends and Name and Photo), none from a conversation to Messages'
+  list, none in Reader. Plain's sheets hide the navigation bar for their pinned header
+  (`sheetTitle`), and UIKit turns a stack's swipe back off with its bar. Messages set its own
+  delegate on the pop gesture, but before the navigation controller had made it, so it never
+  took. Reader is a web view over the page with no swipe of its own, and the opener swipe stood
+  down there. Audit: docs/research/gestures-audit.md.
+- **Chosen:** iMessage's rules. Every stack keeps both pops, the edge swipe and iOS 26's
+  full-width swipe (`interactiveContentPopGestureRecognizer`), through one delegate (`SwipeBack`):
+  they begin wherever there is a screen to go back to and no transition runs, both follow the
+  finger and a short release stays. In a conversation the swipe right is a reply only when it
+  starts on the message itself; elsewhere, and always from the edge, it is Back. In Reader the
+  leading edge closes Reader first, as the Back button does, with the opener swipe's motion
+  (`Motion.backToOpener` on commit, `Motion.tabSwitch` on a short release, its commit line and
+  flick speed). Under the full-screen Messages the browser's own edge swipes stand down. In the
+  Duo's side pane Back comes before the pane's swipe toward its edge (history first, as on the
+  page's edges); from the list that swipe still closes the pane.
+- **Unchanged on purpose:** sheets with no Back close with the system's swipe down; the media
+  viewer's own swipe down; full-screen steps that must finish or be cancelled (the scanner, the
+  photo crop, onboarding) have no back gesture; Info is a sheet (no member screen to push).
+- **Rejected:** a SwiftUI navigation bar kept visible for the swipe (the pinned header exists
+  because a compact sheet hides its bar while scrolling, 2026-11-27); a custom pan per screen
+  (the system's pop already tracks, cancels, mirrors in right-to-left and works with VoiceOver's
+  escape).

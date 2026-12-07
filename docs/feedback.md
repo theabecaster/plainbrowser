@@ -4,6 +4,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Swipe back everywhere Back is (2026-12-07):** fixed on branch `swipe-back`. Owner: "we should
+  audit and ensure gestures like swiping right going back work in the whole app and all of its
+  features when back is allowed of course. look at how iMessage does this and fix it". Swiping back
+  did nothing on Settings' pages, the Passport's Add Friends and Name and Photo, a conversation
+  (where a swipe from the edge over a message started a reply instead), and Reader. Now every
+  screen with a Back goes back with a swipe from the edge or, as in iMessage, a swipe across from
+  anywhere; it follows the finger and a short swipe let go stays. In a conversation a swipe right
+  on a message is still a reply. Reader slides away to the page under it. In the Duo's side pane
+  a conversation goes back to the list before the swipe closes the pane. Sheets close with a swipe
+  down, as before. The audit, surface by surface: docs/research/gestures-audit.md.
 - **Friends showed by username after a request was accepted (2026-12-07):** fixed on `messages`
   (branch `friend-names`). Owner: "when I add some one by user name I should get their name once
   they accept or we both accept and in the profile show the persons name always". The person who

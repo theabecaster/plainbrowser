@@ -12,6 +12,17 @@ public enum ImportFailure: Error, Sendable, Equatable {
     case nothingToImport
 }
 
+extension ImportFailure {
+    /// `ZipReader` (BrowserCore, shared with Wallet bundles) throws its own failures.
+    nonisolated static func mapping<T>(_ body: () throws -> T) throws -> T {
+        do {
+            return try body()
+        } catch let failure as ZipReader.Failure {
+            throw failure == .tooLarge ? ImportFailure.tooLarge : ImportFailure.unreadable
+        }
+    }
+}
+
 /// One browser profile's history in the files picked: Safari exports one file per profile.
 public struct HistorySource: Sendable, Equatable, Identifiable {
     public var id: Int

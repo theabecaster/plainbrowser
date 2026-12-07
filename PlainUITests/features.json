@@ -345,10 +345,14 @@
       "paths": [
         "Packages/PlainKit/Sources/WebEngine/Downloads.swift",
         "Packages/PlainKit/Sources/FeatureUI/Downloads.swift",
-        "Packages/PlainKit/Sources/ShellUI/DownloadStore.swift"
+        "Packages/PlainKit/Sources/ShellUI/DownloadStore.swift",
+        "Packages/PlainKit/Sources/WebEngine/WalletPasses.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Wallet.swift",
+        "PlainUITests/Support/WalletTestPasses.swift"
       ],
       "classes": [
         "DownloadsTests",
+        "WalletPassTests",
         "HapticsTests/testSmallDownloadSucceedsOnceWithItsToast"
       ]
     },

@@ -92,6 +92,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var hiddenPicture: UUID?
     /// Messages sent from this screen that have not left yet.
     private var sendsInFlight: Set<UUID> = []
+    /// Retry, answered at once (owner 2026-12-07: "the ui for retry needs to feel more
+    /// responsive"): messages whose Retry was tapped show "Sending…" until the send settles
+    /// (`sawSending`: the engine took it up), and those that failed again say so.
+    private var retrying: [UUID: Date] = [:]
+    private var retrySawSending: Set<UUID> = []
+    private var failedAgain: Set<UUID> = []
     /// A quoted message being loaded from further back: the view goes to it once its row is in.
     private var pendingJump: UUID?
 
@@ -324,6 +330,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // for what. A group sends to everyone else meanwhile (its row and the bubbles say so).
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
         let messages = model.messages(in: conversationID)
+        let retriesMoved = settleRetries(messages)
         if !sendsInFlight.isEmpty {
             let left = messages.filter { sendsInFlight.contains($0.id) && [.sent, .delivered, .read].contains($0.delivery) }
             if !left.isEmpty {
@@ -331,8 +338,46 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 if isVisible { host?.conversationDidDeliverSend(self) }
             }
         }
-        guard isViewLoaded, collectionView.bounds.width > 0, messages != measuredMessages else { return }
+        guard isViewLoaded, collectionView.bounds.width > 0, messages != measuredMessages || retriesMoved else { return }
         measure(messages, width: columnWidth)
+    }
+
+    /// Where each Retry stands now: sent (done), on its way (seen), or failed again after it was
+    /// on its way. True when a footer changes.
+    private func settleRetries(_ messages: [ChatMessage]) -> Bool {
+        guard !retrying.isEmpty || !failedAgain.isEmpty else { return false }
+        var moved = false
+        for id in Array(retrying.keys) {
+            switch messages.first(where: { $0.id == id })?.delivery {
+            case .sending?, .waitingForAccept?:
+                retrySawSending.insert(id)
+            case .failed?:
+                // "Sending…" stays readable: a failure that comes back at once shows when the
+                // settle wait ends (`retry`), never as a flicker.
+                guard retrySawSending.contains(id), let since = retrying[id],
+                      Date().timeIntervalSince(since) >= FixedChoices.messagesRetrySettle else { continue }
+                endRetry(id, failed: true)
+                moved = true
+            default:
+                endRetry(id, failed: false)
+                moved = true
+            }
+        }
+        // A message that left "Not sent" by any way loses its "Couldn't send".
+        for id in failedAgain where messages.first(where: { $0.id == id })?.delivery != .failed {
+            failedAgain.remove(id)
+            moved = true
+        }
+        return moved
+    }
+
+    private func endRetry(_ id: UUID, failed: Bool) {
+        retrying[id] = nil
+        retrySawSending.remove(id)
+        if failed {
+            failedAgain.insert(id)
+            Haptic.failed.play(in: view)
+        }
     }
 
     /// The notifications' second chance (`PassportNotificationsAsk.takeLine`): one line over the
@@ -361,11 +406,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let group = isGroup
         let fonts = fonts
         let now = Date()
+        let retrying = Set(retrying.keys), failedAgain = failedAgain
         let window = FixedChoices.messagesMeasureWindow
         let expanded = expandedStacks, editsShown = editsShown
         if !hasShownFirstRows || messages.count <= window {
             let recent = Array(messages.suffix(window))
-            let timeline = ChatTimeline(messages: recent, isGroup: group, now: now)
+            let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain)
             apply(ChatMeasurer.measure(timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown))
             if messages.count <= window { return }
         }
@@ -373,7 +419,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let measured = await Task.detached(priority: .userInitiated) {
                 let interval = Signposts.signposter.beginInterval(Signposts.messagesMeasure, "\(messages.count)")
                 defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
-                let timeline = ChatTimeline(messages: messages, isGroup: group, now: now)
+                let timeline = ChatTimeline(messages: messages, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain)
                 return ChatMeasurer.measure(timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown)
             }.value
             guard let self, generation == self.measureGeneration else { return }
@@ -867,8 +913,26 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     private func retry(_ message: ChatMessage) {
+        let id = message.id
+        // A second tap while it goes again does nothing more.
+        guard retrying[id] == nil else { return }
         Signposts.signposter.emitEvent(Signposts.messagesRetry)
-        model.retry(message.id, in: conversationID)
+        // Answered at once: a light tap and "Sending…", before the engine says anything.
+        Haptic.tap.play(in: view)
+        retrying[id] = Date()
+        failedAgain.remove(id)
+        measure(model.messages(in: conversationID), width: columnWidth)
+        model.retry(id, in: conversationID)
+        // "Sending…" shows at least this long; a message still "Not sent" then failed again and
+        // says so (a send refused on the phone itself may never publish "Sending" at all).
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(FixedChoices.messagesRetrySettle))
+            guard let self, self.retrying[id] != nil else { return }
+            let messages = self.model.messages(in: self.conversationID)
+            guard messages.first(where: { $0.id == id })?.delivery == .failed else { return }
+            self.endRetry(id, failed: true)
+            self.measure(messages, width: self.columnWidth)
+        }
     }
 
     /// VoiceOver's actions on a message (review M31): every link in its text, then each item of

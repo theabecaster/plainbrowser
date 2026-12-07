@@ -271,7 +271,8 @@ extension BrowserViewController {
     public func downloadDidStart(_ download: Download) {
         Task { [weak download] in
             try? await Task.sleep(for: FixedChoices.hapticDownloadStartDelay)
-            if download?.state == .inProgress { Haptic.tap.play() }
+            // A Wallet pass answers with its sheet instead.
+            if download?.state == .inProgress, download?.isWalletPass == false { Haptic.tap.play() }
         }
     }
 
@@ -279,6 +280,14 @@ extension BrowserViewController {
     /// gallery or a sheet is up the newest one waits, since Show could not open Downloads there.
     public func downloadDidEnd(_ download: Download) {
         switch download.state {
+        case .finished where download.isUnreadablePass:
+            // A pass Wallet couldn't read: the file is all the person has, so the toast says where.
+            let name = download.filename
+            showToastWhenFree { [weak self] in
+                self?.tabsUI.toast.show(
+                    name: name, outcome: "is in Downloads. Wallet couldn't read it.", button: "Show", haptic: .failed
+                ) { [weak self] in self?.showDownloads() }
+            }
         case .finished:
             let name = download.filename
             // The outcome plays with its toast, not when the file lands: behind a sheet or the
@@ -291,7 +300,7 @@ extension BrowserViewController {
             showToastWhenFree { [weak self] in
                 self?.tabsUI.toast.show(name: name, outcome: "didn't download", button: "Show", haptic: .failed) { [weak self] in self?.showDownloads() }
             }
-        case .inProgress, .cancelled:
+        case .inProgress, .cancelled, .inWallet:
             break
         }
     }

@@ -50,6 +50,10 @@
 		<!-- Import from another browser (BrowserKit): the system launches Plain with another
 		     browser's data. Import only: Plain doesn't export (docs/research/import.md). -->
 		<string>BEBrowserDataExchangeImportActivity</string>
+		<!-- Communication notifications (the sender's name and avatar on a message's notification):
+		     the intent the Notification Service Extension donates
+		     (docs/research/messages-notifications.md §7). -->
+		<string>INSendMessageIntent</string>
 	</array>
 	<!-- The App Group and the link scheme, from project.yml (they follow the bundle suffix):
 	     PlainShared.AppGroup and PlainLink read them. -->
@@ -57,6 +61,10 @@
 	<string>$(PLAIN_APP_GROUP)</string>
 	<key>PlainLinkScheme</key>
 	<string>plainbrowser$(PLAIN_BUNDLE_SUFFIX)</string>
+	<!-- Messages' shared Keychain group, with the team prefix (project.yml, PLAIN_KEYCHAIN_GROUP):
+	     the engine reads it. -->
+	<key>PlainKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)$(PLAIN_KEYCHAIN_GROUP)</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
@@ -75,6 +83,13 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>PlainDevAuthSecret</key>
+	<string>$(PLAIN_DEV_AUTH_SECRET_DEBUG)</string>
+	<!-- Export compliance (docs/app-store-readiness.md, "Encryption"): Messages' end-to-end
+	     encryption and iCloud sync's use only the encryption in Apple's operating system
+	     (CryptoKit, Security, URLSession). Apple's table for that case: "No documentation required
+	     in App Store Connect". A crypto library of Plain's own, or a standard algorithm implemented
+	     here, would make this YES and need the French declaration. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
@@ -86,15 +101,23 @@
 	<true/>
 	<!-- Asked only when a site needs them; Plain then remembers each site's answer. -->
 	<key>NSCameraUsageDescription</key>
-	<string>Websites you allow can use the camera, for video calls and photos.</string>
+	<string>Websites you allow can use the camera for calls and photos. Plain also uses it to scan a friend's code in Messages.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Websites you allow can use the microphone, for calls and voice. The microphone in the search field turns what you say into text on your phone.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>The microphone in the search field turns what you say into text. It happens on your phone; nothing you say is sent anywhere.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Websites you allow can see your location, for maps and places nearby.</string>
+	<!-- Never NSBluetoothAlwaysUsageDescription: WebKit treats it as a prohibited usage string for
+	     a browser and turns off Plain's page scripts (Dark Pages, Reader, post frames). People
+	     Nearby finds phones over Wi-Fi with Bonjour instead (docs/research/nearby.md). -->
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Pages on your network, such as a router or a printer, open when you go to them.</string>
+	<string>Pages on your network, such as a router or a printer, open when you go to them. People Nearby uses it to find people next to you.</string>
+	<!-- People Nearby's Bonjour service, advertised and browsed only while its drop-down is open. -->
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_plain-nearby._tcp</string>
+	</array>
 	<!-- Private tabs lock when you leave; Face ID opens them again (docs/decisions.md). -->
 	<key>NSFaceIDUsageDescription</key>
 	<string>Face ID unlocks your private tabs after you leave Plain, so nobody else can see them.</string>
@@ -134,6 +157,13 @@
 		<string>audio</string>
 		<!-- iCloud sync: CKSyncEngine's silent pushes. -->
 		<string>remote-notification</string>
+		<!-- Messages' background refresh (MessagesBackgroundRefresh): prekeys stay ahead while
+		     Plain is not opened for weeks. -->
+		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).messages-refresh</string>
 	</array>
 	<!-- iCloud sync's container (PLAIN_CLOUD_CONTAINER in project.yml), read by CloudKitSync. -->
 	<key>PlainCloudContainer</key>
@@ -158,6 +188,16 @@
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>message</string>
+		<string>googlegmail</string>
+		<string>ms-outlook</string>
+		<string>readdle-spark</string>
+		<string>ymail</string>
+		<string>protonmail</string>
+		<string>fastmail</string>
 	</array>
 </dict>
 </plist>

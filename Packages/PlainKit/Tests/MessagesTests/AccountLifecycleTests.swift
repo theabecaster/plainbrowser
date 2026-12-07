@@ -1,0 +1,466 @@
+import Foundation
+@testable import Messages
+import MessagesCore
+import PlainSQLite
+import Testing
+
+/// The account and device lifecycle of the Messages review (docs/research/messages-review-2026-12-05.md):
+/// a phone without the account key (B3), session-end reasons (M14), offline sign-out (M15),
+/// pending prekeys (M13), list clean-up (M12), "Sign in again" (M10) and the account minors.
+@Suite(.serialized) struct AccountLifecycleTests {
+    let server = FakeServer()
+    static let base = URL(string: "https://fake.invalid")!
+
+    private func device(cloud: InMemorySecretStore, secrets: InMemorySecretStore = InMemorySecretStore(), keyWait: TimeInterval = 0.4) async -> TestDevice {
+        await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, cloud: cloud, keyWait: keyWait)
+    }
+
+    /// Sign Out, and the server side that follows the erase in the background.
+    private func signOut(_ device: TestDevice) async {
+        await device.engine.signOut()
+        await device.engine.leavingTask?.value
+    }
+
+    private func accountKey(_ cloud: InMemorySecretStore, _ device: TestDevice) async throws -> Bytes32? {
+        let id = try #require(ID16(uuidString: await device.accountID))
+        return try cloud.accountKey(id)?.publicKey
+    }
+
+    // MARK: B3
+
+    /// A new phone without the key waits, then asks. A refused replacement (no fresh sign-in)
+    /// leaves the real key in iCloud untouched; the accepted one writes it, and the first phone
+    /// is told why it was signed out.
+    @Test func aPhoneWithoutTheKeyWaitsAsksAndReplacesOnlyWhenTaken() async throws {
+        let annaCloud = InMemorySecretStore()
+        let first = await device(cloud: annaCloud)
+        try await first.signUp(name: "ana", handle: "ana")
+        await first.engine.setActive(true)
+        let original = try await accountKey(annaCloud, first)
+
+        // The new phone's iCloud Keychain has not synced yet: its own, empty, cloud.
+        let newCloud = InMemorySecretStore()
+        let phone = await device(cloud: newCloud)
+        try await phone.engine.signInForDevelopment(name: "ana")
+        try await eventually("the choice") { await phone.probe.setupStep == .keyMissing }
+        #expect(await phone.probe.setupSteps.contains(.waitingForKey))
+        let state = await phone.probe.account
+        if case .settingUp = state {} else { Issue.record("not setting up: \(state)") }
+        #expect(await server.count("/v1/account/identity/replace") == 0)
+
+        // Set Up Again, refused for a stale sign-in: nothing reaches iCloud.
+        await server.refuse("POST /v1/account/identity/replace", times: 1, status: 403, code: "reauth_required")
+        await #expect(throws: MessagesError.reauthRequired) { try await phone.engine.replaceAccountKey() }
+        let account = try #require(ID16(uuidString: await phone.accountID))
+        #expect(try newCloud.accountKey(account) == nil)
+        try await eventually("the choice again") { await phone.probe.setupStep == .keyMissing }
+
+        // After the fresh sign-in, the same call goes through; the key syncs only now.
+        try await phone.engine.replaceAccountKey()
+        try await eventually("ready") { await phone.probe.account.isReady }
+        let replaced = try #require(try newCloud.accountKey(account)?.publicKey)
+        #expect(replaced != original)
+        #expect(try phone.secrets.read(.pendingAccountKey(account)) == nil)
+
+        // The first phone: signed out, and told why.
+        await first.engine.setActive(false)
+        await first.engine.setActive(true)
+        try await eventually("the first phone knows") { await first.probe.sessionEnd == .replaced }
+        #expect(await first.probe.account == .signInAgain)
+        await phone.engine.setActive(false)
+    }
+
+    /// The key arrives through iCloud Keychain during the wait: an ordinary enrollment, no
+    /// replacement, no question.
+    @Test func theKeyArrivingDuringTheWaitEnrollsNormally() async throws {
+        let cloud = InMemorySecretStore()
+        let first = await device(cloud: cloud)
+        try await first.signUp(name: "ana", handle: "ana")
+        let account = try #require(ID16(uuidString: await first.accountID))
+        let key = try #require(try cloud.accountKey(account))
+
+        let late = InMemorySecretStore()
+        let phone = await device(cloud: late, keyWait: 30)
+        let signIn = Task { try await phone.engine.signInForDevelopment(name: "ana") }
+        try await eventually("waiting") { await phone.probe.setupStep == .waitingForKey }
+        try late.store(key, account: account)
+        try await signIn.value
+        try await eventually("ready") { await phone.probe.account.isReady }
+        #expect(await server.count("/v1/account/identity/replace") == 0)
+        #expect(await server.exact("POST /v1/devices") == 1)
+        #expect(!(await phone.probe.setupSteps.contains(.keyMissing)))
+    }
+
+    /// Sign Out while setup waits for the key: the device stays signed out; nothing is written
+    /// after it (account minors).
+    @Test func signOutDuringSetupStaysSignedOut() async throws {
+        let cloud = InMemorySecretStore()
+        let first = await device(cloud: cloud)
+        try await first.signUp(name: "ana", handle: "ana")
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let phone = await TestDevice.make(
+            transport: server, baseURL: Self.base, secret: "x", directory: directory, cloud: InMemorySecretStore(), keyWait: 30
+        )
+        let signIn = Task { try? await phone.engine.signInForDevelopment(name: "ana") }
+        try await eventually("waiting") { await phone.probe.setupStep == .waitingForKey }
+        await phone.engine.signOut()
+        await signIn.value
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await phone.probe.account == .signedOut)
+        #expect(await phone.engine.session == nil)
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "session.json").path))
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "messages.sqlite").path))
+    }
+
+    /// Two resumes at once make one enrollment, not two device keys.
+    @Test func oneEnrollmentAtATime() async throws {
+        let phone = await device(cloud: InMemorySecretStore())
+        try await phone.engine.signInForDevelopment(name: "ana")
+        try await eventually("the handle step") { if case .needsHandle = await phone.probe.account { true } else { false } }
+        await phone.engine.setActive(true)
+        try await phone.engine.setHandle("ana")
+        async let a: Void = phone.engine.resume()
+        async let b: Void = phone.engine.resume()
+        _ = await (a, b)
+        try await eventually("ready") { await phone.probe.account.isReady }
+        #expect(await server.exact("POST /v1/account/identity") == 1)
+        await phone.engine.setActive(false)
+    }
+
+    /// The helper package 3 builds on: Ana's key is replaced on a new phone and Ben is told.
+    @Test func replaceKeyHelperReachesTheFriend() async throws {
+        let pair = try await Pair.make()
+        let ana = await pair.ana.accountID
+        let phone = try await pair.replaceKey(of: "ana")
+        #expect(await phone.accountID == ana)
+        try await eventually("Ana's old phone is told") { await pair.ana.probe.sessionEnd == .replaced }
+        await phone.engine.setActive(false)
+        await pair.stop()
+    }
+
+    // MARK: M14
+
+    /// Delete Account on one phone: the other erases everything it held for the account.
+    @Test func deleteReachesTheOtherPhone() async throws {
+        let cloud = InMemorySecretStore()
+        let first = await device(cloud: cloud)
+        try await first.signUp(name: "ana", handle: "ana")
+        let second = await device(cloud: cloud)
+        try await second.engine.signInForDevelopment(name: "ana")
+        try await eventually("second ready") { await second.probe.account.isReady }
+        await first.engine.setActive(true)
+
+        try await second.engine.deleteAccount()
+        await first.engine.setActive(false)
+        await first.engine.setActive(true)
+        try await eventually("erased") { await first.probe.account == .signedOut }
+        #expect(await first.probe.sessionEnd == .accountDeleted)
+        #expect(await first.engine.store == nil)
+        #expect(try first.secrets.read(.deviceKey) == nil)
+        await first.engine.setActive(false)
+    }
+
+    // MARK: M15
+
+    /// Signing out offline: the data goes at once, the token waits alone, and the next start
+    /// removes the push token and ends the session on the server.
+    @Test func offlineSignOutRetriesUntilConfirmed() async throws {
+        let phone = await device(cloud: InMemorySecretStore())
+        try await phone.signUp(name: "ana", handle: "ana")
+        // Three times: the next account's enrollment and its Sign Out each try this one again.
+        await server.fail("/v1/devices/me/push", times: 3)
+        await signOut(phone)
+        try await eventually("signed out") { await phone.probe.account == .signedOut }
+        let ids = await phone.engine.pendingSignOutIDs()
+        #expect(ids.count == 1)
+        let id = try #require(ids.first)
+        #expect(try phone.secrets.read(.signOutToken(id)) != nil)
+        #expect(await server.count("/v1/auth/sign-out") == 0)
+
+        // A second account signs in and out on this phone meanwhile: the first sign-out is kept.
+        try await phone.signUp(name: "zoe", handle: "zoe")
+        await signOut(phone)
+        #expect(try phone.secrets.read(.signOutToken(id)) != nil)
+
+        await phone.engine.setActive(true)
+        try await eventually("confirmed") { await phone.engine.pendingSignOutIDs().isEmpty }
+        #expect(try phone.secrets.read(.signOutToken(id)) == nil)
+        #expect(await server.count("DELETE /v1/devices/me/push") == 5)
+        #expect(await server.count("POST /v1/auth/sign-out") == 2)
+        await phone.engine.setActive(false)
+    }
+
+    // MARK: M12
+
+    /// A device that holds the key and is not the last removes itself at Sign Out; the next
+    /// enrollment drops entries that signed out without it.
+    @Test func deadEntriesDoNotPileUp() async throws {
+        let cloud = InMemorySecretStore()
+        let first = await device(cloud: cloud)
+        try await first.signUp(name: "ana", handle: "ana")
+        let second = await device(cloud: cloud)
+        try await second.engine.signInForDevelopment(name: "ana")
+        try await eventually("second ready") { await second.probe.account.isReady }
+        #expect(await server.devicesOf("ana").count == 2)
+
+        // Second signs out: it removes itself from the list.
+        let secondDevice = try #require(await second.engine.own?.device)
+        await signOut(second)
+        #expect(!(await server.devicesOf("ana").contains(secondDevice)))
+
+        // First, the last device, signs out: a list is never empty, so its entry stays...
+        let firstDevice = try #require(await first.engine.own?.device)
+        await signOut(first)
+        #expect(await server.devicesOf("ana").contains(firstDevice))
+        // ...until the next enrollment, which drops it.
+        let third = await device(cloud: cloud)
+        try await third.engine.signInForDevelopment(name: "ana")
+        try await eventually("third ready") { await third.probe.account.isReady }
+        let devices = await server.devicesOf("ana")
+        #expect(!devices.contains(firstDevice))
+        #expect(devices.count == 1)
+    }
+
+    // MARK: M13
+
+    /// A lost answer to a prekey upload: the next upkeep sends the same keys (a no-op on the
+    /// server), never new ones the server would refuse as overlapping. Orphaned private
+    /// prekeys are deleted.
+    @Test func lostPrekeyAnswerRetriesTheSameKeys() async throws {
+        let pair = try await Pair.make(activate: false)
+        let ana = pair.ana
+        // Sign-up starts both phones' loops anyway (`setHandle`), and each loop's start-up upkeep
+        // runs before its stream opens: both must be done before the clock jumps, or a late one
+        // counts as an upload here.
+        try await eventually("both phones started") {
+            let a = await ana.probe.connection, b = await pair.ben.probe.connection
+            return a == .connected && b == .connected
+        }
+        let orphan = PrekeyPrivate()
+        try ana.secrets.store(orphan)
+        // Eight days on: one window is due.
+        pair.clock.advance(8 * 86_400)
+        await pair.server.loseAnswer("/v1/devices/me/prekeys", times: 1)
+        await ana.engine.maintainPrekeys()
+        let pending = try await pendingPrekeys(ana)
+        #expect(pending >= 1)
+        await ana.engine.maintainPrekeys()
+        #expect(try await pendingPrekeys(ana) == 0)
+        #expect(await pair.server.count("/v1/devices/me/prekeys") == 2)
+        #expect(try ana.secrets.read(.prekey(orphan.prekeyID)) == nil)
+        // Nothing left to make: a third upkeep sends nothing.
+        await ana.engine.maintainPrekeys()
+        #expect(await pair.server.count("/v1/devices/me/prekeys") == 2)
+        await pair.stop()
+    }
+
+    private func pendingPrekeys(_ d: TestDevice) async throws -> Int {
+        let store = try #require(await d.engine.store)
+        let n: Int? = try await store.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM own_prekey WHERE state = 3") }
+        return n ?? 0
+    }
+
+    // MARK: M10
+
+    /// "Sign in again" that reaches another account erases nothing until the person confirms.
+    @Test func signInAgainAsAnotherAccountAsksFirst() async throws {
+        let pair = try await Pair.make(activate: false)
+        let ana = pair.ana
+        _ = await ana.send("kept", in: pair.conversation)
+        try await eventually("sent") { await ana.item("kept", in: pair.conversation)?.delivery ?? .sending >= .sent }
+        // The session ends (it expired on the server).
+        await ana.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: Data(), retryAfter: nil))
+        try await eventually("sign in again") { await ana.probe.account == .signInAgain }
+
+        await #expect(throws: MessagesError.differentAccount) { try await ana.engine.signInForDevelopment(name: "zoe") }
+        #expect(await ana.texts(in: pair.conversation) == ["kept"])
+        await ana.engine.cancelAccountSwitch()
+        #expect(await ana.texts(in: pair.conversation) == ["kept"])
+
+        await #expect(throws: MessagesError.differentAccount) { try await ana.engine.signInForDevelopment(name: "zoe") }
+        try await ana.engine.confirmAccountSwitch()
+        try await eventually("the other account") { if case .needsHandle = await ana.probe.account { true } else { false } }
+        #expect(await ana.engine.store == nil)
+        await pair.stop()
+    }
+
+    // MARK: Account minors
+
+    /// "Update required" stays, whatever comes after.
+    @Test func updateRequiredSticks() async throws {
+        let pair = try await Pair.make(activate: false)
+        let ana = pair.ana
+        await ana.engine.handleSessionError(APIError.http(status: 426, code: "upgrade_required", body: Data(), retryAfter: nil))
+        await ana.engine.emitAccount()
+        await ana.engine.setActive(true)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await ana.probe.account == .updateRequired)
+        await pair.stop()
+    }
+
+    /// A ban that reaches the open stream shows as a ban, not "Sign in again"; an unban is
+    /// noticed at the next activation.
+    @Test func banOnTheStreamAndUnban() async throws {
+        let pair = try await Pair.make()
+        await pair.server.ban("ana", rule: 3)
+        await pair.server.endStreams(with: "revoked")
+        try await eventually("banned") { await pair.ana.probe.account == .banned }
+        await pair.server.unban("ana")
+        await pair.ana.engine.setActive(false)
+        await pair.ana.engine.setActive(true)
+        try await eventually("back") { await pair.ana.probe.account.isReady }
+        await pair.stop()
+    }
+
+    /// A late error for a session this device no longer holds never ends the current one.
+    @Test func aLateErrorForAnOldTokenIsIgnored() async throws {
+        let pair = try await Pair.make(activate: false)
+        let ana = pair.ana
+        await ana.engine.handleSessionError(
+            APIError.http(status: 401, code: "session_invalid", body: Data(), retryAfter: nil), token: "an-old-token"
+        )
+        #expect(await ana.engine.token != nil)
+        #expect(await ana.engine.accountState.isReady)
+        await pair.stop()
+    }
+
+    // MARK: Round 2, package 7 (docs/research/messages-review-2026-12-06.md)
+
+    /// N15: a phone at "Sign in again" (another phone set Messages up again) learns of a later
+    /// deletion at its next start and erases everything it held, the readable history too.
+    @Test func deletionReachesAPhoneThatShowsSignInAgain() async throws {
+        let cloud = InMemorySecretStore()
+        let first = await device(cloud: cloud)
+        try await first.signUp(name: "ana", handle: "ana")
+        let phone = try await Pair.replaceKey(of: "ana", on: server)
+        await first.engine.setActive(true)
+        try await eventually("the first phone knows why") { await first.probe.sessionEnd == .replaced }
+        #expect(await first.probe.account == .signInAgain)
+        #expect(await first.engine.store != nil)
+        #expect(try first.secrets.read(.endedSession) != nil)
+
+        try await phone.engine.deleteAccount()
+        await first.engine.setActive(false)
+        await first.engine.setActive(true)
+        try await eventually("erased") { await first.probe.account == .signedOut }
+        #expect(await first.probe.sessionEnd == .accountDeleted)
+        #expect(await first.engine.store == nil)
+        #expect(try first.secrets.read(.deviceKey) == nil)
+        #expect(try first.secrets.read(.endedSession) == nil)
+        await first.engine.setActive(false)
+        await phone.engine.setActive(false)
+    }
+
+    /// N15: signing in again drops the check credential; a later start asks nothing.
+    @Test func signingInAgainDropsTheCheckCredential() async throws {
+        let first = await device(cloud: InMemorySecretStore())
+        try await first.signUp(name: "ana", handle: "ana")
+        let phone = try await Pair.replaceKey(of: "ana", on: server)
+        await first.engine.setActive(true)
+        try await eventually("Sign in again") { await first.probe.account == .signInAgain }
+        try await first.engine.signInForDevelopment(name: "ana")
+        #expect(try first.secrets.read(.endedSession) == nil)
+        await first.engine.setActive(false)
+        await phone.engine.setActive(false)
+    }
+
+    /// Sign Out erases before any network call: with the server not answering, the phone is
+    /// already signed out, and the sign-out finishes in the background once it answers.
+    @Test func signOutErasesFirst() async throws {
+        let phone = await device(cloud: InMemorySecretStore())
+        try await phone.signUp(name: "ana", handle: "ana")
+        await server.hold("/v1/devices/me/push")
+        let leaving = Task { await phone.engine.signOut() }
+        let erasedFirst = (try? await eventually("erased while the server waits", seconds: 3) { await phone.probe.account == .signedOut }) != nil
+        #expect(erasedFirst)
+        #expect(await phone.engine.store == nil)
+        #expect(await phone.engine.pendingSignOutIDs().count == 1)
+        await server.release("/v1/devices/me/push")
+        await leaving.value
+        await phone.engine.leavingTask?.value
+        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+    }
+
+    /// A crash after Sign Out kept its token but before the erase: the next start finishes the
+    /// erase, and the server hears the sign-out.
+    @Test func aSignOutCutShortFinishesAtTheNextStart() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secrets = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let before = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        try await before.signUp(name: "ana", handle: "ana")
+        // What Sign Out writes first, then the process ends.
+        let raw = try #require(try secrets.read(.session))
+        let id = try #require(PendingSignOuts.id(of: raw))
+        try secrets.write(.signOutToken(id), raw)
+        try PendingSignOuts.write([id], in: directory)
+        await before.engine.setActive(false)
+
+        let after = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
+        await after.engine.setActive(true)
+        try await eventually("signed out") { await after.probe.account == .signedOut }
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "messages.sqlite").path))
+        try await eventually("the server heard") { await after.engine.pendingSignOutIDs().isEmpty }
+        #expect(await server.exact("POST /v1/auth/sign-out") == 1)
+        await after.engine.setActive(false)
+    }
+
+    /// A 426 is no confirmation: the token stays pending, and a build the server takes signs
+    /// out (the phone stops getting notifications).
+    @Test func anUpdateRequiredAnswerKeepsThePendingSignOut() async throws {
+        let phone = await device(cloud: InMemorySecretStore())
+        try await phone.signUp(name: "ana", handle: "ana")
+        await server.refuse("POST /v1/auth/sign-out", times: 1, status: 426, code: "upgrade_required")
+        await signOut(phone)
+        #expect(await phone.engine.pendingSignOutIDs().count == 1)
+        await phone.engine.retryPendingSignOut()
+        #expect(await phone.engine.pendingSignOutIDs().isEmpty)
+        #expect(await server.exact("POST /v1/auth/sign-out") == 2)
+    }
+
+    /// A reinstall: the deleted install's session signs out before the new enrollment, which
+    /// then removes the old entry instead of leaving a ghost device for 35 days.
+    @Test func aReinstallSignsOutTheOldEntry() async throws {
+        let keychain = InMemorySecretStore()
+        let cloud = InMemorySecretStore()
+        let old = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: keychain, cloud: cloud)
+        try await old.signUp(name: "ana", handle: "ana")
+        let other = await device(cloud: cloud)
+        try await other.engine.signInForDevelopment(name: "ana")
+        try await eventually("the other phone is ready") { await other.probe.account.isReady }
+        let oldDevice = try #require(await old.engine.own?.device)
+        await old.engine.setActive(false)
+
+        // Plain deleted and installed again: the app's folder and defaults are new, the
+        // Keychain is not.
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-reinstall-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = "AccountLifecycleTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var config = MessagesEngineConfiguration(
+            server: .dev, directory: directory, clientHeader: "ios/1/1",
+            secrets: FreshInstallSecrets(SyncedSecretStore(local: keychain, cloud: cloud), defaults: defaults, directory: directory),
+            transport: server, devAuthSecret: "x"
+        )
+        config.accountKeyWait = 0.4
+        config.accountKeyPoll = 0.05
+        config.baseURL = Self.base
+        let engine = MessagesEngine(config)
+        let probe = Probe()
+        await probe.attach(engine)
+        try await engine.signInForDevelopment(name: "ana")
+        try await eventually("the reinstall is ready") { await probe.account.isReady }
+        let devices = await server.devicesOf("ana")
+        #expect(!devices.contains(oldDevice))
+        #expect(devices.count == 2)
+        #expect(await engine.pendingSignOutIDs().isEmpty)
+        await engine.setActive(false)
+        await other.engine.setActive(false)
+        await probe.stop()
+    }
+}

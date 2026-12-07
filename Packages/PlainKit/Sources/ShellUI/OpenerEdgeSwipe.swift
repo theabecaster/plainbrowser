@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import PerfSignposts
+import TabGalleryUI
 import UIKit
 import WebEngine
 
@@ -23,6 +24,8 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     /// The page container the swipe moves, kept from its start: the focus may move to another
     /// pane while it settles, and this one must still come back to rest.
     private weak var movedPage: UIView?
+    /// A post tab's zoom back into its card, driven by this swipe (`Messages/`, and the proofs').
+    private var proofBack: TabGalleryTransition?
 
     func install(on view: UIView, browser: BrowserViewController) {
         self.browser = browser
@@ -41,7 +44,8 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         guard let browser, let tab = browser.currentTab, !browser.isEditingAddress, !browser.isShowingGallery,
               browser.presentedViewController == nil, closing == nil else { return false }
         // A source opened from a summary goes back to the summary, as its Back button does.
-        let returns = browser.returnsToOpener(tab) || browser.summaryUI.returnTab === tab
+        var returns = browser.returnsToOpener(tab) || browser.summaryUI.returnTab === tab
+        returns = returns || browser.postReturnsToConversation(tab)
         return returns && !tab.canGoBack && !browser.isShowingReader
     }
 
@@ -51,6 +55,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
 
     @objc private func panned(_ pan: UIScreenEdgePanGestureRecognizer) {
         guard let browser, let view = pan.view else { return }
+        if proofPanned(pan, browser: browser, view: view) { return }
         if pan.state == .began { movedPage = browser.webContainer }
         guard let page = movedPage else { return }
         let width = max(page.bounds.width, 1)
@@ -110,5 +115,54 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         underlay = nil
         movedPage = nil
     }
+
+    /// A post tab opened from a card (`Messages/`; the proofs' too): the swipe drives the switcher's zoom back into
+    /// the card instead of the pop, the page shrinking with the finger's travel. The release
+    /// commits by the pop's own rule (`FixedChoices.openerSwipeCommit`, the flick speed); a page
+    /// that changed meanwhile (navigated, Reader, another tab) goes back to its place instead.
+    /// - Returns: whether the swipe was the proof's.
+    private func proofPanned(_ pan: UIScreenEdgePanGestureRecognizer, browser: BrowserViewController, view: UIView) -> Bool {
+        if pan.state == .began {
+            guard let tab = browser.currentTab, browser.postReturnsToConversation(tab) else {
+                isProofSwipe = false
+                return false
+            }
+            isProofSwipe = true
+            closing = tab
+            proofBack = browser.postBeginBack(tab)
+            // The zoom could not start (another one runs): Back's own path.
+            if proofBack == nil { browser.postBackToConversation(tab) }
+            return true
+        }
+        guard isProofSwipe else { return false }
+        let finished = pan.state == .ended || pan.state == .cancelled || pan.state == .failed
+        guard let transition = proofBack else {
+            if finished { isProofSwipe = false; end() }
+            return true
+        }
+        let width = max(view.bounds.width, 1)
+        let direction: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
+        let travel = max(0, direction * pan.translation(in: view).x)
+        if pan.state == .changed {
+            let progress = min(travel / width, 1)
+            transition.update(progress: progress)
+            browser.setChromeGalleryProgress(progress)
+        } else if finished {
+            let velocity = direction * pan.velocity(in: view).x
+            let commits = pan.state == .ended
+                && (travel > width * CGFloat(FixedChoices.openerSwipeCommit) || velocity > CGFloat(FixedChoices.openerSwipeFlickSpeed))
+            let stillValid = closing.map { browser.messagesMayCloseForBack($0) } ?? false
+            let landing: TabGalleryTransition.End = commits && stillValid ? .gallery : .page
+            transition.finish(at: landing)
+            browser.setChromeHiddenForGallery(landing == .gallery, animated: true, staggered: false)
+            proofBack = nil
+            isProofSwipe = false
+            end()
+        }
+        return true
+    }
+
+    /// The swipe under way is a post tab's.
+    private var isProofSwipe = false
 }
 #endif

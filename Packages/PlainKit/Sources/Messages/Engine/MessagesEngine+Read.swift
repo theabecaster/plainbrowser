@@ -1,0 +1,610 @@
+import BrowserCore
+import Foundation
+import MessagesCore
+import PlainSQLite
+
+// The store read as the UI's value types (docs/messages-storage.md §8, §9): the conversation
+// list, requests, friends, blocks, and one conversation's window of messages.
+extension MessagesEngine {
+    private static func date(_ ms: Int64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
+
+    private nonisolated static func previewText(kind: Int64, state: Int64, body: String?, cardTitle: String?, cardCaption: String?, cardURL: String?) -> String {
+        if state == StoredMessageState.unsent.rawValue { return "Message unsent" }
+        switch StoredMessageKind(rawValue: kind) {
+        case .text: return body ?? ""
+        case .card: return body ?? cardTitle ?? cardCaption ?? cardURL.flatMap { URL(string: $0)?.host() } ?? "Link"
+        case .undecryptable: return "Message could not be decrypted"
+        default: return "Update Plain to see this message."
+        }
+    }
+
+    private nonisolated static func delivery(state: Int64, delivered: Bool, read: Bool, waiting: Bool) -> MessageItem.Delivery {
+        switch StoredMessageState(rawValue: state) {
+        case .queued: waiting ? .waitingForAccept : .sending
+        case .failed: .failed
+        default: read ? .read : delivered ? .delivered : .sent
+        }
+    }
+
+    /// Reads and publishes every list. One read transaction; called after any change.
+    func publishAll() async {
+        guard let store, let own else { return }
+        let me = own.account.uuidString
+        struct Lists: Sendable {
+            var conversations: [ConversationSummary] = []
+            var requests: [FriendRequest] = []
+            var friends: [Friend] = []
+            var blocked: Set<String> = []
+            var unsent = 0
+            /// Changed contacts with an active conversation that has no waiting row yet.
+            var keyRowMissing: Set<String> = []
+        }
+        let lists = try? await store.read { db -> Lists in
+            var out = Lists()
+            // Others' Read shows only while this account sends its own (plan §5, M18).
+            let receiptsOn = try Self.readReceiptsOn(db)
+            out.blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
+            out.unsent = Int(try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (0, 1, 2)") ?? 0)
+            let rows = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT c.id, c.server_id, c.kind, c.state, c.title, c.unread_count, c.muted_until, c.last_activity_at, c.outgoing_request,
+                      c.pin_order, c.marked_unread,
+                      p.account_id AS peer_account, p.handle AS peer_handle, p.display_name AS peer_name, p.key_state AS peer_key_state,
+                      b.account_id AS adder_account, b.handle AS adder_handle, b.display_name AS adder_name,
+                      (SELECT m.role FROM member m JOIN contact s ON s.id = m.contact_id
+                        WHERE m.conversation_id = c.id AND m.left_version IS NULL AND s.account_id = ?) AS my_role,
+                      (SELECT group_concat(\(ShownName.sql(name: "n.display_name", handle: "n.handle")), ', ') FROM member m JOIN contact n ON n.id = m.contact_id
+                        WHERE m.conversation_id = c.id AND m.left_version IS NULL AND n.account_id != ?) AS member_names,
+                      d.body AS draft,
+                      (SELECT count(*) FROM member m WHERE m.conversation_id = c.id AND m.left_version IS NULL) AS members,
+                      (SELECT count(*) FROM outbox o WHERE o.conversation_id = c.id AND o.kind = 0 AND o.state = 0) AS waiting,
+                      CASE WHEN c.kind = 1 AND c.muted_until IS NOT NULL THEN (SELECT count(*) FROM message u
+                        WHERE u.conversation_id = c.id AND u.mentions_me = 1 AND u.counted = 1 AND u.state = 3 AND u.seq > c.read_seq) ELSE 0 END AS unread_mentions,
+                      CASE WHEN c.state = 2 THEN (SELECT mc.actor_id = (SELECT self_contact_id FROM account WHERE id = 1) FROM membership_change mc
+                        WHERE mc.conversation_id = c.id ORDER BY mc.version DESC, mc.seq DESC LIMIT 1) END AS self_acted_last,
+                      m.kind AS m_kind, m.state AS m_state, m.body AS m_body, m.card_title, m.card_caption, m.card_url, m.delivered, m.read,
+                      a.account_id AS m_author
+                    FROM conversation c
+                    LEFT JOIN contact p ON p.id = c.peer_contact_id
+                    LEFT JOIN contact b ON b.id = c.added_by_contact_id
+                    LEFT JOIN draft d ON d.conversation_id = c.id
+                    LEFT JOIN message m ON m.id = (SELECT id FROM message WHERE conversation_id = c.id AND kind != 3 ORDER BY sort_key DESC LIMIT 1)
+                    LEFT JOIN contact a ON a.id = m.author_id
+                    WHERE c.state IN (0, 1, 2, 4)
+                    ORDER BY c.last_activity_at DESC
+                    """,
+                arguments: [me, me]
+            )
+            // Members whose key change waits for Accept, by conversation (few: a scan of the
+            // changed contacts only).
+            var keyChanged = [Int64: [Friend]]()
+            for r in try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT c.id, p.account_id, p.handle, p.display_name FROM contact p
+                    JOIN conversation c ON c.state = 0 AND (c.peer_contact_id = p.id OR EXISTS (
+                      SELECT 1 FROM member m WHERE m.conversation_id = c.id AND m.contact_id = p.id AND m.left_version IS NULL))
+                    WHERE p.key_state = 2 AND p.account_id != ?
+                    ORDER BY p.handle
+                    """,
+                arguments: [me]
+            ) {
+                let account: String = r["account_id"]
+                keyChanged[r["id"], default: []].append(Friend(
+                    id: account, handle: r["handle"] ?? "", name: r["display_name"], isBlocked: out.blocked.contains(account)
+                ))
+            }
+            if !keyChanged.isEmpty {
+                out.keyRowMissing = try String.fetchSet(
+                    db,
+                    sql: """
+                        SELECT DISTINCT p.account_id FROM contact p
+                        JOIN conversation c ON c.state = 0 AND (c.peer_contact_id = p.id OR EXISTS (
+                          SELECT 1 FROM member m WHERE m.conversation_id = c.id AND m.contact_id = p.id AND m.left_version IS NULL))
+                        WHERE p.key_state = 2 AND p.account_id != ? AND NOT EXISTS (
+                          SELECT 1 FROM key_notice k WHERE k.conversation_id = c.id AND k.contact_id = p.id AND k.accepted_at IS NULL)
+                        """,
+                    arguments: [me]
+                )
+            }
+            var seenFriends = Set<String>()
+            for r in rows {
+                let id: String = r["server_id"]
+                let state = StoredConversationState(rawValue: r["state"]) ?? .active
+                let peerAccount: String? = r["peer_account"]
+                var peer: Friend?
+                if let peerAccount {
+                    peer = Friend(
+                        id: peerAccount, handle: r["peer_handle"] ?? "", name: r["peer_name"], conversationID: id,
+                        isBlocked: out.blocked.contains(peerAccount)
+                    )
+                }
+                let hasMessage = (r["m_kind"] as Int64?) != nil
+                let preview = hasMessage
+                    ? Self.previewText(kind: r["m_kind"], state: r["m_state"], body: r["m_body"], cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"])
+                    : nil
+                let own = (r["m_author"] as String?) == me
+                let waiting = (r["waiting"] as Int64) > 0 || (r["outgoing_request"] as Int64) == 1
+                let isGroup = (r["kind"] as Int64) == 1
+                if state == .request {
+                    // A group request is from the person who added this account.
+                    var from = peer
+                    if isGroup, let adder: String = r["adder_account"] {
+                        from = Friend(id: adder, handle: r["adder_handle"] ?? "", name: r["adder_name"], isBlocked: out.blocked.contains(adder))
+                    }
+                    // A request from a blocked account is not shown (the server holds its rows too).
+                    guard let from, !from.isBlocked else { continue }
+                    out.requests.append(FriendRequest(
+                        id: id, direction: .incoming, from: from, preview: preview, receivedAt: Self.date(r["last_activity_at"]), isGroup: isGroup,
+                        groupTitle: isGroup ? (r["title"] as String?) : nil
+                    ))
+                    continue
+                }
+                let title: String
+                if isGroup {
+                    // A group without a name shows its members.
+                    title = (r["title"] as String?) ?? (r["member_names"] as String?) ?? "Group"
+                } else {
+                    title = peer?.shownName ?? ""
+                }
+                let muted: Int64? = r["muted_until"]
+                var summary = ConversationSummary(
+                    id: id, kind: isGroup ? .group : .dm, title: title, peer: peer, memberCount: Int(r["members"] as Int64), preview: preview,
+                    previewIsOwn: own,
+                    previewDelivery: own && hasMessage
+                        ? Self.delivery(state: r["m_state"], delivered: (r["delivered"] as Int64?) == 1, read: receiptsOn && (r["read"] as Int64?) == 1, waiting: waiting)
+                        : nil,
+                    lastActivity: Self.date(r["last_activity_at"]), unreadCount: Int(r["unread_count"] as Int64),
+                    draft: (r["draft"] as String?).flatMap { $0.isEmpty ? nil : $0 },
+                    mutedUntil: muted.map { $0 == Int64.max ? Date.distantFuture : Self.date($0) }, isWaitingForAccept: waiting
+                )
+                summary.isReadOnly = state == .left || state == .unverifiable
+                if state == .unverifiable {
+                    summary.readOnlyReason = .unverifiable
+                } else if state == .left {
+                    // Out of the group by this account's own leave (from another of its devices),
+                    // or by an admin's remove: the last change's actor says which.
+                    summary.readOnlyReason = (r["self_acted_last"] as Int64?) == 1 ? .left : .removed
+                }
+                summary.isAdmin = isGroup && (r["my_role"] as Int64?) == 1
+                summary.isPinned = (r["pin_order"] as Int64?) != nil
+                summary.isMarkedUnread = (r["marked_unread"] as Int64) == 1
+                summary.unreadMentions = Int(r["unread_mentions"] as Int64)
+                summary.keyChanged = keyChanged[r["id"]] ?? []
+                out.conversations.append(summary)
+                if waiting, let peer, !isGroup {
+                    out.requests.append(FriendRequest(
+                        id: id, direction: .outgoing, from: peer, preview: own ? preview : nil, receivedAt: Self.date(r["last_activity_at"])
+                    ))
+                } else if let peer, !isGroup, state == .active, seenFriends.insert(peer.id).inserted {
+                    out.friends.append(peer)
+                }
+            }
+            out.requests.sort { a, b in
+                a.direction != b.direction ? a.direction == .incoming : a.receivedAt > b.receivedAt
+            }
+            out.friends.sort { $0.handle < $1.handle }
+            return out
+        }
+        guard let lists else { return }
+        // A waiting key change has its Accept row wherever it is shown (cheap: only while one waits).
+        await reconcileKeyNotices(lists.keyRowMissing)
+        emit(.conversations(lists.conversations))
+        emit(.requests(lists.requests))
+        emit(.friends(lists.friends))
+        emit(.blocked(lists.blocked))
+        emit(.unsentCount(lists.unsent))
+        if let key = trust[own.account]?.pinnedKey { emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: key))) }
+        await writeTrustSnapshotIfNeeded()
+    }
+
+    func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {
+        guard let store, let own else { return ([], false, 0) }
+        let me = own.account.uuidString
+        let now = nowMs
+        let attachments = store.directory?.appending(path: "Attachments")
+        let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) in
+            guard let conversation = try Row.fetchOne(
+                db, sql: "SELECT id, kind, outgoing_request, max(ingest_seq, last_seq) AS ingest_seq, cleared_seq FROM conversation WHERE server_id = ?", arguments: [conversationID]
+            ) else { return ([], false, 0) }
+            let latest: Int64 = conversation["ingest_seq"]
+            let receiptsOn = try Self.readReceiptsOn(db)
+            let conversationRow: Int64 = conversation["id"]
+            let rows = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT m.id, m.client_id, m.seq, m.sort_key, m.sent_at, m.kind, m.state, m.body, m.card_url, m.card_title, m.card_caption, m.card_author,
+                      m.card_data, m.edit_count, m.delivered, m.read, m.reply_to_id, m.reply_to_client_id,
+                      a.account_id, a.handle, a.display_name,
+                      (SELECT o.state FROM outbox o WHERE o.message_id = m.id AND o.kind = 0) AS outbox_state
+                    FROM message m JOIN contact a ON a.id = m.author_id
+                    WHERE m.conversation_id = ? AND NOT (m.kind = ? AND instr(CAST(m.card_data AS TEXT), '"repeated":true') > 0)
+                    ORDER BY m.sort_key DESC LIMIT ?
+                    """,
+                arguments: [conversationRow, StoredMessageKind.system.rawValue, limit + 1]
+            )
+            let hasEarlier = rows.count > limit
+            let window = rows.prefix(limit).reversed()
+            let ids = window.map { $0["id"] as Int64 }
+            // A group's joins and leaves, from its stored membership changes (their `seq` is the
+            // conversation's): the ones inside the window, after this account came in.
+            var notices: [(sortKey: Int64, item: MessageItem)] = []
+            if (conversation["kind"] as Int64) == 1 {
+                let from = hasEarlier ? (window.first?["seq"] as Int64?) ?? Int64.max : 0
+                notices = try Self.membershipNotices(
+                    conversationRow: conversationRow, conversationID: conversationID, own: own.account, from: max(from, conversation["cleared_seq"] as Int64 + 1),
+                    in: db
+                )
+            }
+            // This device's key change rows inside the window ("Ana's identity changed.").
+            let keyFrom = hasEarlier ? (window.first?["sort_key"] as Int64?) ?? Int64.max : Int64.min
+            let keyNotices = try Self.keyNotices(conversationRow: conversationRow, conversationID: conversationID, from: keyFrom, in: db)
+            if !keyNotices.isEmpty {
+                // After a membership change at the same place: the key change was noticed later.
+                notices = (notices.map { ($0, 0) } + keyNotices.map { ($0, 1) })
+                    .sorted { ($0.0.sortKey, $0.1) < ($1.0.sortKey, $1.1) }.map { $0.0 }
+            }
+            guard !ids.isEmpty || !notices.isEmpty else { return ([], false, latest) }
+            let marks = ids.map { _ in "?" }.joined(separator: ",")
+            let idArguments = StatementArguments(ids)
+
+            var reactions = [Int64: [(emoji: String, account: String)]]()
+            for r in try Row.fetchAll(
+                db, sql: "SELECT r.message_id, r.emoji, c.account_id FROM reaction r JOIN contact c ON c.id = r.reactor_id WHERE r.emoji IS NOT NULL AND r.message_id IN (\(marks)) ORDER BY r.sent_at",
+                arguments: idArguments
+            ) {
+                reactions[r["message_id"], default: []].append((r["emoji"], r["account_id"]))
+            }
+            var edits = [Int64: [String]]()
+            for r in try Row.fetchAll(
+                db, sql: "SELECT message_id, body FROM message_edit WHERE message_id IN (\(marks)) ORDER BY message_id, edit_index", arguments: idArguments
+            ) {
+                if let body: String = r["body"] { edits[r["message_id"], default: []].append(body) }
+            }
+            var leftOut = [Int64: [String]]()
+            for r in try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT x.message_id, \(ShownName.sql(name: "c.display_name", handle: "c.handle")) AS shown FROM message_exclusion x
+                    JOIN contact c ON c.id = x.contact_id WHERE x.delivered = 0 AND x.message_id IN (\(marks)) ORDER BY shown
+                    """,
+                arguments: idArguments
+            ) {
+                if let shown: String = r["shown"] { leftOut[r["message_id"], default: []].append(shown) }
+            }
+            var files = [Int64: (name: String?, state: Int64)]()
+            for r in try Row.fetchAll(
+                db, sql: "SELECT message_id, file_name, state FROM attachment WHERE kind = 2 AND message_id IN (\(marks))", arguments: idArguments
+            ) {
+                files[r["message_id"]] = (r["file_name"], r["state"])
+            }
+            // Quotes: the targets that are still here.
+            let replyIDs = window.compactMap { $0["reply_to_id"] as Int64? }
+            var quotes = [Int64: MessageItem.ReplyQuote]()
+            if !replyIDs.isEmpty {
+                for r in try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT m.id, m.client_id, m.state, m.kind, m.body, m.card_title, m.card_caption, m.card_url, a.account_id, a.handle, a.display_name
+                        FROM message m JOIN contact a ON a.id = m.author_id WHERE m.id IN (\(replyIDs.map { _ in "?" }.joined(separator: ",")))
+                        """,
+                    arguments: StatementArguments(replyIDs)
+                ) {
+                    guard let client = ID16(blob: r["client_id"] as Data) else { continue }
+                    let account: String = r["account_id"]
+                    let unsent = (r["state"] as Int64) == StoredMessageState.unsent.rawValue
+                    quotes[r["id"]] = MessageItem.ReplyQuote(
+                        messageID: client.uuidString,
+                        sender: .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: account == me),
+                        text: unsent ? nil : Self.previewText(
+                            kind: r["kind"], state: r["state"], body: r["body"], cardTitle: r["card_title"], cardCaption: r["card_caption"],
+                            cardURL: r["card_url"]
+                        )
+                    )
+                }
+            }
+
+            let waiting = (conversation["outgoing_request"] as Int64) == 1
+            var items = [MessageItem]()
+            items.reserveCapacity(ids.count)
+            var sortKeys = [Int64]()
+            sortKeys.reserveCapacity(ids.count)
+            for r in window {
+                guard let client = ID16(blob: r["client_id"] as Data) else { continue }
+                let rowID: Int64 = r["id"]
+                let account: String = r["account_id"]
+                let isMe = account == me
+                let state = StoredMessageState(rawValue: r["state"]) ?? .received
+                let kind = StoredMessageKind(rawValue: r["kind"]) ?? .unsupported
+                let sentAt = UInt64(r["sent_at"] as Int64)
+                let body: String? = r["body"]
+                let content: MessageItem.Content
+                if state == .unsent {
+                    content = .unsent
+                } else {
+                    switch kind {
+                    case .system:
+                        let notice = (r["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredNotice.self, from: $0) }
+                        // The same name again: no line.
+                        if notice?.repeated == true { continue }
+                        if let renamed = notice?.renamed {
+                            content = .notice(.renamed(renamed.isEmpty ? nil : renamed))
+                        } else {
+                            content = .unsupported
+                        }
+                    case .text: content = .text(body ?? "")
+                    case .card:
+                        let extras = (r["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredCardData.self, from: $0) }
+                        let file = files[rowID]
+                        guard let url = (r["card_url"] as String?).flatMap(URL.init(string:)) else {
+                            content = .unsupported
+                            break
+                        }
+                        content = .card(
+                            MessageCard(
+                                url: url, title: r["card_title"], caption: r["card_caption"], authorName: r["card_author"], handle: extras?.handle,
+                                isVideo: extras?.video ?? false, durationSeconds: extras?.durationMs.map { Int($0 / 1000) },
+                                imageAspect: extras?.imageAspect, imageThumb: extras?.thumb,
+                                imageFile: file.flatMap { f in f.state == 2 ? f.name.flatMap { attachments?.appending(path: $0) } : nil },
+                                imageUnavailable: file.map { $0.state == 3 || $0.state == 4 } ?? false
+                            ),
+                            text: body
+                        )
+                    case .undecryptable: content = .unreadable
+                    default: content = .unsupported
+                    }
+                }
+                var grouped = [MessageItem.Reaction]()
+                for reaction in reactions[rowID] ?? [] {
+                    if let i = grouped.firstIndex(where: { $0.emoji == reaction.emoji }) {
+                        grouped[i].count += 1
+                        grouped[i].senders.append(reaction.account)
+                        grouped[i].includesMe = grouped[i].includesMe || reaction.account == me
+                    } else {
+                        grouped.append(.init(emoji: reaction.emoji, count: 1, includesMe: reaction.account == me, senders: [reaction.account]))
+                    }
+                }
+                if case .notice = content {
+                    items.append(MessageItem(
+                        id: client.uuidString, conversationID: conversationID,
+                        sender: .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: isMe), sentAt: Self.date(Int64(sentAt)),
+                        content: content
+                    ))
+                    sortKeys.append(r["sort_key"])
+                    continue
+                }
+                let editCount = Int(r["edit_count"] as Int64)
+                let held = (r["outbox_state"] as Int64?) == StoredOutboxState.waiting.rawValue
+                var reply = (r["reply_to_id"] as Int64?).flatMap { quotes[$0] }
+                if reply == nil, let target = ID16(blob: r["reply_to_client_id"] as Data?) {
+                    // "Original message not available".
+                    reply = MessageItem.ReplyQuote(messageID: target.uuidString, sender: nil, text: nil)
+                }
+                items.append(MessageItem(
+                    id: client.uuidString, conversationID: conversationID,
+                    sender: .init(accountID: account, handle: r["handle"], name: r["display_name"], isMe: isMe),
+                    sentAt: Self.date(Int64(sentAt)), content: content, reply: reply, reactions: grouped,
+                    delivery: isMe
+                        ? Self.delivery(
+                            state: state.rawValue, delivered: (r["delivered"] as Int64) == 1, read: receiptsOn && (r["read"] as Int64) == 1,
+                            waiting: held || (waiting && state == .queued)
+                        )
+                        : nil,
+                    notDeliveredTo: isMe ? leftOut[rowID] ?? [] : [],
+                    editCount: editCount, editHistory: edits[rowID] ?? [],
+                    canEdit: isMe && kind == .text && (state == .sent || state == .queued) && editCount < MessagesRules.maxEdits
+                        && now - min(now, sentAt) <= MessagesRules.editWindowMs,
+                    canUnsend: isMe && state != .unsent && now - min(now, sentAt) <= MessagesRules.unsendWindowMs
+                ))
+                sortKeys.append(r["sort_key"])
+            }
+            // The notices take their place among the messages by `seq`.
+            if !notices.isEmpty {
+                var merged = [MessageItem]()
+                merged.reserveCapacity(items.count + notices.count)
+                var n = 0
+                for (i, item) in items.enumerated() {
+                    while n < notices.count, notices[n].sortKey < sortKeys[i] {
+                        merged.append(notices[n].item)
+                        n += 1
+                    }
+                    merged.append(item)
+                }
+                merged += notices[n...].map(\.item)
+                items = merged
+            }
+            return (items, hasEarlier, latest)
+        }
+        return page ?? ([], false, 0)
+    }
+
+    /// The key change rows of a conversation with `sort_key` at or above `from`, oldest first.
+    /// A row waits for Accept while it is the newest of its person's and their contact is still
+    /// `changed`; any other is settled.
+    nonisolated static func keyNotices(
+        conversationRow: Int64, conversationID: String, from: Int64, in db: Database
+    ) throws -> [(sortKey: Int64, item: MessageItem)] {
+        let rows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT k.id, k.sort_key, k.at, k.devices, k.quiet, k.accepted_at, c.account_id, c.handle, c.display_name, c.key_state,
+                  (SELECT max(n.id) FROM key_notice n WHERE n.conversation_id = k.conversation_id AND n.contact_id = k.contact_id) AS newest
+                FROM key_notice k JOIN contact c ON c.id = k.contact_id
+                WHERE k.conversation_id = ? AND k.sort_key >= ? ORDER BY k.sort_key, k.id
+                """,
+            arguments: [conversationRow, from]
+        )
+        return rows.map { r in
+            let id: Int64 = r["id"]
+            let pending = (r["accepted_at"] as Int64?) == nil && (r["key_state"] as Int64) == 2 && (r["newest"] as Int64?) == id
+            let item = MessageItem(
+                id: keyNoticeID(id), conversationID: conversationID,
+                sender: .init(accountID: r["account_id"], handle: r["handle"], name: r["display_name"], isMe: false),
+                sentAt: date(r["at"]), content: .notice(.keyChanged(.init(
+                    isPending: pending, isDevicesOnly: (r["devices"] as Int64) == 1, isQuiet: !pending && (r["quiet"] as Int64) == 1
+                )))
+            )
+            return (r["sort_key"], item)
+        }
+    }
+
+    /// A key change row's id: stable, and never a client id (those carry their time in the first
+    /// 48 bits, which are zero here).
+    nonisolated static func keyNoticeID(_ row: Int64) -> String {
+        String(format: "00000000-0000-4000-8000-%012llx", UInt64(row))
+    }
+
+    /// The notice rows of a group's membership changes with `seq` at or above `from`, oldest
+    /// first: who made it, who joined, who left or was removed. Changes before the last one that
+    /// brought this account in are not shown (they were before its time).
+    nonisolated static func membershipNotices(
+        conversationRow: Int64, conversationID: String, own: ID16, from: Int64, in db: Database
+    ) throws -> [(sortKey: Int64, item: MessageItem)] {
+        let rows = try Row.fetchAll(
+            db,
+            sql: "SELECT seq, commit_hash, change FROM membership_change WHERE conversation_id = ? AND received = 1 AND seq > 0 ORDER BY seq",
+            arguments: [conversationRow]
+        )
+        var commits = [(seq: Int64, id: ID16, commit: Commit)]()
+        for r in rows {
+            guard let (c, sig) = SignedBlob.decode(r["change"] as Data), let signed = try? SignedCommit(c: c, sig: sig),
+                  let id = ID16((r["commit_hash"] as Data).prefix(16))
+            else { continue }
+            commits.append((r["seq"], id, signed.commit))
+        }
+        // This account's arrival: the group's creation with it in, or the last add of it.
+        let joined = commits.last { $0.commit.op == .create || ($0.commit.op == .add && $0.commit.targets.contains(own)) }?.seq ?? 0
+        let shown = commits.filter { $0.seq >= max(from, joined) && [.create, .add, .remove, .leave].contains($0.commit.op) }
+        guard !shown.isEmpty else { return [] }
+        var accounts = Set<String>()
+        for c in shown {
+            accounts.insert(c.commit.actorAccount.uuidString)
+            for t in c.commit.targets { accounts.insert(t.uuidString) }
+        }
+        var people = [String: (handle: String?, name: String?)]()
+        let marks = accounts.map { _ in "?" }.joined(separator: ",")
+        for r in try Row.fetchAll(
+            db, sql: "SELECT account_id, handle, display_name FROM contact WHERE account_id IN (\(marks))", arguments: StatementArguments(Array(accounts))
+        ) {
+            people[r["account_id"]] = (r["handle"], r["display_name"])
+        }
+        func sender(_ account: ID16) -> MessageItem.Sender {
+            let p = people[account.uuidString]
+            return .init(accountID: account.uuidString, handle: p?.handle, name: p?.name, isMe: account == own)
+        }
+        return shown.map { c in
+            let notice: MessageItem.Notice = switch c.commit.op {
+            case .create: .created
+            case .add: .added(c.commit.targets.map(sender))
+            case .remove: .removed(c.commit.targets.map(sender))
+            default: .left
+            }
+            let item = MessageItem(
+                id: c.id.uuidString, conversationID: conversationID, sender: sender(c.commit.actorAccount),
+                sentAt: date(Int64(c.commit.issuedAt)), content: .notice(notice)
+            )
+            return (c.seq, item)
+        }
+    }
+}
+
+// Notification rows the extension could not open (review N3).
+extension MessagesEngine {
+    /// The conversation whose push ref is `thread` (wire §13), found in the store: computed here,
+    /// off the main thread, once the engine has booted (a cold launch's tap or reply can come
+    /// before anything else). A conversation whose first message came by push is not stored yet:
+    /// the queue is read once, then the store again.
+    func conversationID(forPushThread thread: String) async -> String? {
+        await boot()
+        guard !thread.isEmpty, let secret = (try? config.secrets.read(.pushSecret)) ?? nil else { return nil }
+        func find() async -> String? {
+            guard let store else { return nil }
+            let ids = (try? await store.read { db in
+                try String.fetchAll(db, sql: "SELECT server_id FROM conversation WHERE state != ?", arguments: [StoredConversationState.deleted.rawValue])
+            }) ?? []
+            return ids.first { ID16(uuidString: $0).map { PushRef.ref(pushSecret: secret, conversation: $0) } == thread }
+        }
+        if let found = await find() { return found }
+        guard token != nil, session?.enrolled == true else { return nil }
+        _ = await drainQueue()
+        return await find()
+    }
+
+    /// A notification reply waiting for its conversation (kept in the store, like everything
+    /// this device holds, and erased with it).
+    struct WaitingReply: Codable, Sendable {
+        var thread: String
+        var text: String
+        var at: UInt64
+    }
+
+    static let waitingRepliesKey = "notification.replies"
+
+    /// Keeps an inline reply that could not be stored as a message, so it is never lost: the
+    /// conversation's draft, after any draft there, in one transaction. A reply whose conversation
+    /// is not known yet (offline at a cold launch) waits in the store and becomes the draft once
+    /// a connection finds it (`adoptWaitingReplies`). False when there is no store to keep it in.
+    func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool {
+        await boot()
+        guard let store else { return false }
+        let now = nowMs
+        let kept = try? await store.write { db -> Bool in
+            if let conversation = conversationID.flatMap(ID16.init(uuidString:)), let id = try db.conversationRowID(conversation) {
+                try Self.appendDraft(text, conversationRow: id, nowMs: now, in: db)
+                return true
+            }
+            guard !pushThread.isEmpty else { return false }
+            var waiting = try db.engineValue(Self.waitingRepliesKey).flatMap { try? JSONDecoder().decode([WaitingReply].self, from: $0) } ?? []
+            waiting.append(WaitingReply(thread: pushThread, text: text, at: now))
+            try db.setEngineValue(Self.waitingRepliesKey, try JSONEncoder().encode(waiting))
+            return true
+        }
+        if kept == true { await publishAll() }
+        return kept == true
+    }
+
+    /// Replies kept for a conversation not known yet become its draft once it is here (after a
+    /// connection has read the queue). One whose conversation never comes goes after
+    /// `FixedChoices.messagesWaitingReplyKeep`, as the queue row that named it does.
+    func adoptWaitingReplies() async {
+        guard let store, let secret = (try? config.secrets.read(.pushSecret)) ?? nil else { return }
+        let now = nowMs
+        let changed = try? await store.write { db -> Bool in
+            guard let data = try db.engineValue(Self.waitingRepliesKey),
+                  let waiting = try? JSONDecoder().decode([WaitingReply].self, from: data), !waiting.isEmpty
+            else { return false }
+            let rows = try Row.fetchAll(db, sql: "SELECT id, server_id FROM conversation WHERE state != ?", arguments: [StoredConversationState.deleted.rawValue])
+            var byThread = [String: Int64]()
+            for r in rows {
+                if let id = ID16(uuidString: r["server_id"]) { byThread[PushRef.ref(pushSecret: secret, conversation: id)] = r["id"] }
+            }
+            var left = [WaitingReply]()
+            var adopted = false
+            for reply in waiting {
+                if let row = byThread[reply.thread] {
+                    try Self.appendDraft(reply.text, conversationRow: row, nowMs: now, in: db)
+                    adopted = true
+                } else if Double(now - min(now, reply.at)) / 1000 < FixedChoices.messagesWaitingReplyKeep {
+                    left.append(reply)
+                }
+            }
+            try db.setEngineValue(Self.waitingRepliesKey, left.isEmpty ? nil : try JSONEncoder().encode(left))
+            return adopted
+        }
+        if changed == true { await publishAll() }
+    }
+
+    /// Adds `text` after the conversation's draft (a line apart), or makes it the draft.
+    nonisolated static func appendDraft(_ text: String, conversationRow: Int64, nowMs: UInt64, in db: Database) throws {
+        try db.execute(
+            sql: """
+                INSERT INTO draft (conversation_id, body, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(conversation_id) DO UPDATE SET
+                  body = CASE WHEN draft.body = '' THEN excluded.body ELSE draft.body || char(10) || excluded.body END,
+                  updated_at = excluded.updated_at
+                """,
+            arguments: [conversationRow, text, Int64(nowMs)]
+        )
+    }
+}

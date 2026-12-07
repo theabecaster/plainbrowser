@@ -1,4 +1,5 @@
 import CoreGraphics
+import DesignSystem
 import Foundation
 
 /// An sRGB color with alpha, as the icon's generator writes them.
@@ -134,4 +135,11 @@ nonisolated struct SplashTheme: Equatable, Sendable {
         t.highlight = 0.25
         return t
     }()
+}
+
+extension SplashTheme {
+    /// This icon's sun as `SunArt` draws it (the splash's dawn, the intro's mark).
+    nonisolated var sunColors: SunArt.Colors {
+        SunArt.Colors(sun.map(\.cgColor), glow: CGFloat(glow))
+    }
 }

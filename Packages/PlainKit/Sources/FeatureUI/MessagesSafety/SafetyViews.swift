@@ -1,0 +1,278 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import Messages
+import PerfSignposts
+import SwiftUI
+import UserNotifications
+
+/// Passport > Blocked: the people this account blocked, each with Unblock.
+public struct BlockedPeopleView: View {
+    let model: BlockedPeopleModel
+    /// Given when the list is a sheet's first screen: Done in place of Back.
+    let onDone: (() -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(model: BlockedPeopleModel, onDone: (() -> Void)? = nil) {
+        self.model = model
+        self.onDone = onDone
+    }
+
+    public var body: some View {
+        Group {
+            switch model.phase {
+            case .loading:
+                Color.clear
+            case .failed:
+                ReadFailedView(message: String(localized: "Couldn't load blocked people."), systemImage: "hand.raised") {
+                    await model.load()
+                }
+            case .loaded where model.people.isEmpty:
+                PaperEmptyState(message: String(localized: "No one is blocked."), systemImage: "hand.raised")
+            case .loaded:
+                List {
+                    Section {
+                        ForEach(model.people) { person in
+                            BlockedRow(person: person, failed: model.failedUnblock == person.id) {
+                                Task { await model.unblock(person) }
+                            }
+                        }
+                    } footer: {
+                        Text(String(localized: "Blocked people can't message you or add you to groups. They aren't told."))
+                            .foregroundStyle(Style.inkSecondary)
+                    }
+                    .paperRows()
+                }
+                .animation(reduceMotion ? .easeInOut(duration: 0.2) : .snappy(duration: 0.3), value: model.people)
+            }
+        }
+        .paperSheet()
+        .modifier(BlockedTitle(onDone: onDone))
+        .navigationTitle(String(localized: "Blocked"))
+        .task { if model.phase == .loading { await model.load() } }
+        .accessibilityIdentifier("blockedPeople")
+    }
+}
+
+/// Back when pushed, Done when the list is a sheet of its own.
+private struct BlockedTitle: ViewModifier {
+    let onDone: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let onDone {
+            content.sheetTitle(String(localized: "Blocked"), onDone: onDone)
+        } else {
+            content.sheetTitle(String(localized: "Blocked"))
+        }
+    }
+}
+
+private struct BlockedRow: View {
+    let person: Friend
+    let failed: Bool
+    let unblock: () -> Void
+
+    var body: some View {
+        HStack(spacing: Spacing.s) {
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                Text(person.displayName).foregroundStyle(Style.ink)
+                if failed {
+                    Text(String(localized: "Couldn't unblock.")).font(.footnote).foregroundStyle(Style.ink)
+                } else if person.name?.isEmpty == false {
+                    Text(person.atHandle).font(.footnote).foregroundStyle(Style.inkSecondary)
+                }
+            }
+            Spacer(minLength: Spacing.s)
+            Button(String(localized: "Unblock"), action: unblock)
+                .buttonStyle(.borderless)
+                .foregroundStyle(Style.accent)
+                .accessibilityIdentifier("blocked.unblock")
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: String(localized: "Unblock"), unblock)
+        .swipeActions(edge: .trailing) {
+            Button(String(localized: "Unblock"), action: unblock).tint(Style.accent)
+        }
+    }
+}
+
+/// The Passport's privacy rows, as sections to put in its `List`: Notifications (opens Plain's
+/// page in the Settings app), Read Receipts, Blocked.
+public struct MessagesPrivacyRows: View {
+    let model: MessagesPrivacyModel
+    @Environment(\.scenePhase) private var scenePhase
+
+    public init(model: MessagesPrivacyModel) {
+        self.model = model
+    }
+
+    public var body: some View {
+        Group {
+            Section {
+                Button {
+                    // Not asked yet: iOS's question. Asked: Plain's page in the Settings app.
+                    if model.notifications == .notAsked {
+                        Task { await model.turnOnNotifications() }
+                    } else if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                } label: {
+                    ValueLabel(String(localized: "Notifications"), value: model.notificationsValue).foregroundStyle(Style.ink)
+                }
+                .accessibilityIdentifier("passport.notifications")
+            }
+            Section {
+                Toggle(String(localized: "Read Receipts"), isOn: Binding(
+                    get: { model.readReceipts }, set: { on in Task { await model.setReadReceipts(on) } }
+                ))
+                .tint(Style.accent)
+                .disabled(!model.readReceiptsLoaded || model.isSavingReadReceipts)
+                .accessibilityIdentifier("passport.readReceipts")
+            } footer: {
+                SettingsFooter(model.readReceiptsFailed
+                    ? String(localized: "Couldn't change read receipts. Try again.")
+                    : String(localized: "Others see when you've read their messages. Turn it off to hide yours; then you won't see theirs either."))
+            }
+            Section {
+                NavigationLink {
+                    BlockedPeopleView(model: model.blocked)
+                } label: {
+                    ValueLabel(String(localized: "Blocked"), value: blockedValue)
+                }
+                .accessibilityIdentifier("passport.blocked")
+            }
+        }
+        .paperRows()
+        .task { if !model.readReceiptsLoaded { await model.load() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await model.refreshNotifications() } }
+        }
+    }
+
+    private var blockedValue: String {
+        guard model.blocked.phase == .loaded else { return "" }
+        return model.blocked.people.isEmpty ? String(localized: "None") : model.blocked.people.count.formatted()
+    }
+}
+
+extension MessagesPrivacyModel {
+    /// The system's notification answer for Plain, in the row's terms.
+    public static func systemNotifications() async -> Notifications {
+        switch PassportNotifications.debugState {
+        case .notAsked?: return .notAsked
+        case .on?: return .on
+        case .quiet?: return .quiet
+        case .off?: return .off
+        case nil: break
+        }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        switch settings.authorizationStatus {
+        case .notDetermined: return .notAsked
+        case .denied: return .off
+        default: return settings.alertSetting == .enabled ? .on : .quiet
+        }
+    }
+}
+
+/// The ban notice, and nothing else of Messages (moderation §7.4): the rule, its title, where to
+/// ask, Sign Out and Delete Account. Both buttons work while banned (auth §7.3, App Store
+/// 5.1.1(v)); while one runs it shows progress and neither can be tapped again.
+public struct BannedNoticeView: View {
+    /// Which of the two buttons is running.
+    public enum Leaving: Equatable, Sendable { case signOut, delete }
+
+    let rule: Int?
+    let supportURL: URL
+    let leaving: Leaving?
+    /// One line under the buttons after a failure.
+    let line: String?
+    let onSignOut: () -> Void
+    let onDeleteAccount: () -> Void
+
+    /// - Parameter supportURL: the build's own server's support page
+    ///   (`PassportEnvironment.supportURL`): Plain Dev's never points at production.
+    public init(
+        rule: Int?, supportURL: URL, leaving: Leaving? = nil, line: String? = nil,
+        onSignOut: @escaping () -> Void, onDeleteAccount: @escaping () -> Void
+    ) {
+        self.rule = rule
+        self.supportURL = supportURL
+        self.leaving = leaving
+        self.line = line
+        self.onSignOut = onSignOut
+        self.onDeleteAccount = onDeleteAccount
+    }
+
+    public var body: some View {
+        ScrollView {
+            VStack(spacing: Spacing.l) {
+                Image(systemName: "hand.raised")
+                    .font(.system(size: 40))
+                    .foregroundStyle(Style.inkSecondary)
+                    .accessibilityHidden(true)
+                VStack(spacing: Spacing.s) {
+                    Text(String(localized: "Your account was closed"))
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(Style.ink)
+                    Text(reason).font(.body).foregroundStyle(Style.inkSecondary)
+                }
+                .accessibilityElement(children: .combine)
+                Link(destination: supportURL) {
+                    Text(String(localized: "Think it's a mistake? Ask for a Review"))
+                        .font(.subheadline)
+                        .foregroundStyle(Style.accent)
+                        .padding(.vertical, Spacing.s)
+                        .contentShape(Rectangle())
+                }
+                .tint(Style.accent)
+                .accessibilityIdentifier("banned.support")
+                VStack(spacing: Spacing.s) {
+                    Button(action: onSignOut) {
+                        HStack(spacing: Spacing.s) {
+                            if leaving == .signOut { ProgressView().controlSize(.small) }
+                            Text(String(localized: "Sign Out"))
+                        }
+                        .frame(maxWidth: 320)
+                    }
+                        .font(.headline)
+                        .buttonStyle(.bordered)
+                        .tint(Style.ink)
+                        .accessibilityIdentifier("banned.signOut")
+                    Button(role: .destructive, action: onDeleteAccount) {
+                        HStack(spacing: Spacing.s) {
+                            if leaving == .delete { ProgressView().controlSize(.small) }
+                            Text(String(localized: "Delete Account")).foregroundStyle(Style.destructive)
+                        }
+                    }
+                        .font(.headline)
+                        .buttonStyle(.borderless)
+                        .tint(Style.destructive)
+                        .frame(minHeight: Metrics.tapTarget)
+                        .accessibilityIdentifier("banned.deleteAccount")
+                    if let line {
+                        Text(line)
+                            .font(.footnote)
+                            .foregroundStyle(Style.ink)
+                            .accessibilityIdentifier("banned.line")
+                    }
+                }
+                .disabled(leaving != nil)
+                .padding(.top, Spacing.s)
+            }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, Spacing.xl)
+            .padding(.vertical, 48)
+            .frame(maxWidth: .infinity)
+        }
+        .paperSheet()
+        .onAppear { Signposts.signposter.emitEvent(Signposts.messagesBanNotice) }
+        .accessibilityIdentifier("bannedNotice")
+    }
+
+    /// The rule by its name, never its number: a number means nothing to the person reading it.
+    private var reason: String {
+        if let title = rule.flatMap(MessagesRule.title) { String(localized: "Reason: \(title).") }
+        else { String(localized: "Reason: breaking Plain's rules.") }
+    }
+}
+#endif

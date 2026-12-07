@@ -1,19 +1,13 @@
 import BrowserCore
 import Foundation
-import GRDB
 import PerfSignposts
+import PlainSQLite
+import os
 
 /// One tab row: an open tab (`isArchived` false, in a window) or an archived one. The web view's
 /// `interactionState` (back/forward list and scroll) is a file in `TabStateStore`, not in this
 /// row; the thumbnail is a file the engine owns, named here.
-public struct TabRecord: Hashable, Sendable, Codable, FetchableRecord, PersistableRecord, Identifiable {
-    public static let databaseTableName = Schema.tab
-    /// Ids are text (`uuidString`), so SQL can name them. GRDB 7 only reads this function form; a
-    /// `databaseUUIDEncodingStrategy` property is silently ignored and stores 16-byte blobs.
-    public static func databaseUUIDEncodingStrategy(for column: String) -> DatabaseUUIDEncodingStrategy {
-        .uppercaseString
-    }
-
+public struct TabRecord: Hashable, Sendable, Codable, Identifiable {
     public var id: UUID
     public var url: URL?
     public var title: String?
@@ -85,12 +79,7 @@ public struct ArchivedTab: Hashable, Sendable, Identifiable {
 }
 
 /// One profile: its name and place in the switcher's list.
-struct ProfileRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
-    static let databaseTableName = Schema.profile
-    static func databaseUUIDEncodingStrategy(for column: String) -> DatabaseUUIDEncodingStrategy {
-        .uppercaseString
-    }
-
+struct ProfileRecord: Hashable, Codable {
     var id: UUID
     var name: String
     var position: Int
@@ -105,12 +94,7 @@ struct ProfileRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
 }
 
 /// One window's pane selection.
-struct TabWindowRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
-    static let databaseTableName = Schema.tabWindow
-    static func databaseUUIDEncodingStrategy(for column: String) -> DatabaseUUIDEncodingStrategy {
-        .uppercaseString
-    }
-
+struct TabWindowRecord: Hashable, Codable {
     var id: UUID
     var position: Int
     var panes: String
@@ -142,12 +126,7 @@ struct TabWindowRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
 }
 
 /// One tab of a recently closed batch.
-struct ClosedTabRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
-    static let databaseTableName = Schema.closedTab
-    static func databaseUUIDEncodingStrategy(for column: String) -> DatabaseUUIDEncodingStrategy {
-        .uppercaseString
-    }
-
+struct ClosedTabRecord: Hashable, Codable {
     var rowID: Int64?
     var batchID: UUID
     var tabPosition: Int
@@ -211,7 +190,7 @@ struct ClosedTabRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
 extension AppDatabase {
     /// The open session for `TabStore(session:)`: windows, their regular tabs and selection, and
     /// the recently closed stack. The archive is not read; it loads when its screen opens.
-    /// Runs on GRDB's queue, never the caller's.
+    /// Runs on the database's queue, never the caller's.
     public func loadTabSession() async throws -> TabSession {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.tabSessionLoad, id: signposter.makeSignpostID())
@@ -220,8 +199,14 @@ extension AppDatabase {
     }
 
     static func readTabSession(_ db: Database) throws -> TabSession {
-        let windowRecords = try TabWindowRecord.order(Column("position")).fetchAll(db)
-        let records = try TabRecord.filter(Column("isArchived") == false).order(Column("position")).fetchAll(db)
+        // The four reads are the query builder's SQL with each record's own column list in place
+        // of `*`; `isArchived` is a bound 0, as the builder bound it.
+        let windowRecords = try TabWindowRecord.fetchAll(
+            db, sql: "SELECT \(TabWindowRecord.table.projection) FROM \"\(Schema.tabWindow)\" ORDER BY \"position\"")
+        let records = try TabRecord.fetchAll(
+            db,
+            sql: "SELECT \(TabRecord.table.projection) FROM \"\(Schema.tab)\" WHERE \"isArchived\" = ? ORDER BY \"position\"",
+            arguments: [false])
         var idsByWindow: [UUID: [TabID]] = [:]
         for record in records {
             if let window = record.windowID { idsByWindow[window, default: []].append(record.id) }
@@ -232,8 +217,11 @@ extension AppDatabase {
                 focusedPane: record.focusedPane, profileID: record.profileID, splits: record.tabSplits
             )
         }
-        let profiles = try ProfileRecord.order(Column("position")).fetchAll(db).map(\.profile)
-        let closedRecords = try ClosedTabRecord.order(Column("rowID")).fetchAll(db)
+        let profiles = try ProfileRecord.fetchAll(
+            db, sql: "SELECT \(ProfileRecord.table.projection) FROM \"\(Schema.profile)\" ORDER BY \"position\""
+        ).map(\.profile)
+        let closedRecords = try ClosedTabRecord.fetchAll(
+            db, sql: "SELECT \(ClosedTabRecord.table.projection) FROM \"\(Schema.closedTab)\" ORDER BY \"rowID\"")
         var batches: [ClosedTabBatch] = []
         for record in closedRecords {
             if batches.last?.id == record.batchID {
@@ -252,11 +240,14 @@ extension AppDatabase {
     ) async throws -> [ArchivedTab] {
         await tabSession.flush()
         return try await writer.read { db in
-            try Self.archived(of: profile)
-                .order(Column("archivedAt").desc)
-                .limit(limit, offset: offset)
-                .fetchAll(db)
-                .map(Self.archivedTab)
+            // The limit and offset are literals in the text, as the query builder wrote them.
+            let (filter, arguments) = Self.archived(of: profile)
+            let projection = TabRecord.table.projection
+            return try TabRecord.fetchAll(
+                db,
+                sql: "SELECT \(projection) FROM \"\(Schema.tab)\" WHERE \(filter) ORDER BY \"archivedAt\" DESC LIMIT \(limit) OFFSET \(offset)",
+                arguments: arguments
+            ).map(Self.archivedTab)
         }
     }
 
@@ -271,7 +262,7 @@ extension AppDatabase {
             try TabRecord.fetchAll(
                 db,
                 sql: """
-                SELECT \(Schema.tab).* FROM \(Schema.tab)
+                SELECT \(TabRecord.table.projection(alias: Schema.tab)) FROM \(Schema.tab)
                 JOIN \(Schema.tabSearch) ON \(Schema.tabSearch).rowid = \(Schema.tab).rowid
                 WHERE \(Schema.tabSearch) MATCH ? AND \(Schema.tab).isArchived
                   AND (? IS NULL OR \(Schema.tab).profileID = ?)
@@ -287,15 +278,16 @@ extension AppDatabase {
     public func archivedTabCount(profile: ProfileID? = nil) async throws -> Int {
         await tabSession.flush()
         return try await writer.read { db in
-            try Self.archived(of: profile).fetchCount(db)
+            let (filter, arguments) = Self.archived(of: profile)
+            return try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \"\(Schema.tab)\" WHERE \(filter)", arguments: arguments) ?? 0
         }
     }
 
-    /// Archived rows of `profile`, or of every profile.
-    private static func archived(of profile: ProfileID?) -> QueryInterfaceRequest<TabRecord> {
-        let archived = TabRecord.filter(Column("isArchived") == true)
-        guard let profile else { return archived }
-        return archived.filter(Column("profileID") == profile.uuidString)
+    /// The `WHERE` condition for archived rows of `profile`, or of every profile, with its
+    /// arguments (`isArchived` is a bound 1, as the query builder bound it).
+    private static func archived(of profile: ProfileID?) -> (filter: String, arguments: StatementArguments) {
+        guard let profile else { return ("\"isArchived\" = ?", [true]) }
+        return ("(\"isArchived\" = ?) AND (\"profileID\" = ?)", [true, profile.uuidString])
     }
 
     /// Every tab id a row still names (open, archived or recently closed). The engine prunes
@@ -311,7 +303,7 @@ extension AppDatabase {
     /// Safe alongside tab saves, given the callers' contract: save a tab's row before its first
     /// state file. Files written after cleanup started are skipped. A file written before that
     /// belongs to a row saved before that, which the id snapshot (taken after the start) holds.
-    /// File work runs off GRDB's queues, so other writes never wait for it.
+    /// File work runs off the database's queues, so other writes never wait for it.
     ///
     /// - Parameters:
     ///   - extra: ids to keep besides the rows' (the caller's open tabs whose rows may not be

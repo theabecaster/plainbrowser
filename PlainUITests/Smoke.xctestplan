@@ -23,7 +23,8 @@
   "testTargets" : [
     {
       "skippedTests" : [
-        "PerfTests"
+        "PerfTests",
+        "PlainProofUITests"
       ],
       "target" : {
         "containerPath" : "container:Plain.xcodeproj",

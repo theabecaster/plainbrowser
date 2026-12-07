@@ -286,6 +286,13 @@ public enum Signposts {
     public static let contentBlockingCompile: StaticString = "contentBlocking.compile"
     /// Interval: Turn Off / Turn On Blocking on This Site, until every web view's lists follow.
     public static let contentBlockingSiteToggle: StaticString = "contentBlocking.siteToggle"
+    /// Open Anyway on a page Plain blocked, or forgetting it in Site Settings: the pages list
+    /// leaves (or rejoins) every page of the site.
+    public static let openPageAnyway: StaticString = "contentBlocking.openPageAnyway"
+    /// Interval: the tab restored at launch waiting for its rule lists before it loads
+    /// (`ContentBlocker.firstRulesAttached`): about 1 ms on a normal launch; after a format change,
+    /// until the priority list has compiled.
+    public static let contentBlockingFirstRules: StaticString = "contentBlocking.firstRules"
 
     // MARK: Session restore
 
@@ -316,6 +323,13 @@ public enum Signposts {
     public static let launchSplashDive: StaticString = "launch.splashDive"
     /// Event: the dive's frame timing (message: frames, intervals, late frames, CPU and GPU time).
     public static let launchSplashFrames: StaticString = "launch.splashFrames"
+    /// Interval: the first-run launch's fold before the dive, from scheduling it to the corner
+    /// landing (Core Animation's completion; message "landed", or "missed" as an event when its
+    /// pictures were not drawn in time and the splash went on without it).
+    public static let launchSplashFold: StaticString = "launch.splashFold"
+    /// Event: a haptic cue with an animation (the fold's landing, the dive's build-up). Message:
+    /// the cue, its taps and how far ahead it was scheduled (ms).
+    public static let hapticCue: StaticString = "haptics.cue"
 
     // MARK: Tabs (TabStore). The shell emits these around its `TabStore` calls.
 
@@ -411,6 +425,9 @@ public enum Signposts {
     /// Interval: a profile's history database opening, off the main thread, the first time the
     /// window shows one of its tabs in a launch.
     public static let profileDataOpen: StaticString = "profile.dataOpen"
+    /// Interval: the open databases (the main one and every open profile's) freeing SQLite's
+    /// memory and their statement caches, on a memory warning or on entering the background.
+    public static let databaseMemoryRelease: StaticString = "storage.releaseMemory"
     /// Event: a short toast over the chrome (Reopen Tab after a close, a finished download).
     public static let toast: StaticString = "toast.show"
     /// Event: a one-time tip showed (message: which, "tabsMenu" for the tabs button's long press).
@@ -527,6 +544,14 @@ public enum Signposts {
     /// Event: another app opened a web link in Plain (as the default browser); its tab's open is
     /// the `tab.open` interval that follows.
     public static let linkFromOtherApp: StaticString = "link.fromOtherApp"
+    /// Interval: Plain asked iOS to open a link in the app that claims it (universal links only),
+    /// from the call to the answer. Message: `<source> opened|web|late` (source: otherApp,
+    /// redirect, chat, comments, card, frameExit; late: the answer came after the arrival wait).
+    public static let appLinkCheck: StaticString = "appLink.check"
+    /// Event: a link came back from an app within the return window and loaded in Plain.
+    public static let appLinkReturn: StaticString = "appLink.return"
+    /// Event: an app took a redirect hop and the tab Plain made for the link closed.
+    public static let appLinkTabClosed: StaticString = "appLink.tabClosed"
     /// Event: Shortcuts, Siri, a widget, a control or a Spotlight result asked for a command
     /// (search, a tab, the tab switcher); the message names it. Its tab or gallery interval follows.
     public static let systemCommand: StaticString = "system.command"
@@ -556,6 +581,30 @@ public enum Signposts {
     public static let introFinish: StaticString = "intro.finish"
     /// Event: the intro was skipped; the message names the step it was skipped from.
     public static let introSkip: StaticString = "intro.skip"
+    /// Interval (off the main thread): the intro soundtrack starting, from the decision to the
+    /// players started; the message says "audio" or "clock" (no sound: VoiceOver, a failure).
+    public static let soundtrackStart: StaticString = "soundtrack.start"
+    /// Event: the soundtrack moved to a slide's scene; the message names the scene and how long
+    /// after the tap its figure lands, in ms ("none" when tapping fast skipped it).
+    public static let soundtrackScene: StaticString = "soundtrack.scene"
+    /// Interval: the soundtrack ending (the fade, or the ending chord ringing out) until its
+    /// engine is released; the message names the ending.
+    public static let soundtrackEnd: StaticString = "soundtrack.end"
+    /// Interval (off the main thread): the intro's haptic engine starting.
+    public static let introHapticsStart: StaticString = "introHaptics.start"
+    /// Event: a haptic pattern was scheduled; the message names its kind (scene, ending), the
+    /// scene, its touches and its lead in ms.
+    public static let introHapticsSegment: StaticString = "introHaptics.segment"
+    /// Event: a UI haptic quieted the haptic music; the message is how long the message took to
+    /// reach the companion, in ms.
+    public static let introHapticsDuck: StaticString = "introHaptics.duck"
+    /// Event: touches were dropped because their moment had passed; the message is how many.
+    public static let introHapticsDrop: StaticString = "introHaptics.drop"
+    /// Interval: the haptic engine stopping, until it is released.
+    public static let introHapticsStop: StaticString = "introHaptics.stop"
+    /// Event: the music glyph was tapped (the music and the haptic music); the message is the
+    /// new choice ("on" or "off").
+    public static let introMusicToggle: StaticString = "introMusic.toggle"
     /// Interval: an app icon change, from the pick until the system confirms it.
     public static let appIconChange: StaticString = "appIcon.change"
     /// Event: Set as Default Browser was tapped (intro step or the empty-tab card).
@@ -691,4 +740,29 @@ public enum Signposts {
     public static let importDone: StaticString = "import.done"
     /// Event: the import screen asked for files or the system's import sheet (message: which).
     public static let importChoose: StaticString = "import.choose"
+
+    #if DEBUG
+    // MARK: Messages phase 0 proofs (Debug only; docs/research/messages-proofs.md)
+
+    // The post zoom's intervals (`messages.openPost`, `messages.backToConversation`) are Messages'
+    // own now: `Signposts+MessagesUI.swift`.
+    /// Event: a proof screen opened (message: which).
+    public static let proofOpen: StaticString = "proof.open"
+    // The card build's intervals (`proof.card*`) are in `Signposts+MessagesUI.swift`: the
+    // builder is Messages' own now.
+    /// Interval: an embed's host page shown, until the embed's iframe fired `load` (message: platform).
+    public static let proofEmbedLoad: StaticString = "proof.embedLoad"
+    /// Event: the first real tap on an embed.
+    public static let proofEmbedTap: StaticString = "proof.embedTap"
+    /// Interval: the first tap on an embed, until WebKit reports media playing.
+    public static let proofEmbedPlay: StaticString = "proof.embedPlay"
+    /// Event: the lead's verdict on a link (message: the verdict).
+    public static let proofVerdict: StaticString = "proof.verdict"
+    /// Event: an embed's web content process was killed on purpose (memory proof).
+    public static let proofEmbedKill: StaticString = "proof.embedKill"
+    /// Interval: "Tap to reload" tapped on a crashed embed, until its iframe loaded again.
+    public static let proofEmbedRecover: StaticString = "proof.embedRecover"
+    /// Event: a message deleted in the mock conversation.
+    public static let proofDeleteMessage: StaticString = "proof.deleteMessage"
+    #endif
 }

@@ -1,7 +1,10 @@
 #if canImport(UIKit)
+import BrowserCore
 import ContentBlocking
+import DesignSystem
 import Foundation
 import Storage
+import UIKit
 import WebEngine
 
 /// What every window of the app shares (per-window browser state with app-wide stores,
@@ -25,6 +28,8 @@ public final class AppStores {
     public let profileData: ProfileDatabases
     /// The private tabs' lock: one for the app, as the private tabs are (`PrivateLock`).
     public let privateLock = PrivateLock()
+    /// Frees the open databases' memory on a memory warning and on entering the background.
+    private let memoryRelease: DatabaseMemoryRelease
     private var loading: Task<Bool, Never>?
     private var preparingBlocker: Task<Void, Never>?
     private var didPruneFiles = false
@@ -36,7 +41,8 @@ public final class AppStores {
         database: @escaping DatabaseProvider, profileData: ProfileDataLocation, now: @escaping @Sendable () -> Date = { Date() }
     ) {
         tabs = AppTabs(database: database, now: now)
-        self.profileData = ProfileDatabases(main: database, location: profileData)
+        let profileDatabases = ProfileDatabases(main: database, location: profileData)
+        self.profileData = profileDatabases
         contentModes = StorageSiteContentModeStore(database: database)
         pageZooms = StorageSitePageZoomStore(database: database)
         darkPages = StoragePageAppearanceStore(database: database)
@@ -48,6 +54,10 @@ public final class AppStores {
         downloads = DownloadCoordinator(
             directory: folders.directory, stagingDirectory: folders.staging, store: StorageDownloadStore(database: database)
         )
+        // Storage never sees UIKit: the app tells every open database when to free its memory.
+        memoryRelease = DatabaseMemoryRelease(
+            events: [UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification]
+        ) { await profileDatabases.releaseMemory() }
         // A private tab with a page is what the lock hides; empty private tabs have nothing to.
         // A first load on its way or a failed one counts: its address shows.
         privateLock.hasPrivatePages = { [tabs] in
@@ -80,6 +90,12 @@ public final class AppStores {
     /// first launch compiles them for several seconds while pages load without them.
     func prepareBlocker() {
         guard preparingBlocker == nil else { return }
+        // After the priority list, each compile waits for a quiet main thread: WebKit parses the
+        // list there for a few frames.
+        blocker.compileGate = {
+            await MainThreadQuiet.wait(
+                afterTouch: FixedChoices.mainThreadQuietAfterTouch, longest: FixedChoices.mainThreadQuietLongestWait)
+        }
         preparingBlocker = Task { [blocker] in _ = await blocker.prepare() }
     }
 

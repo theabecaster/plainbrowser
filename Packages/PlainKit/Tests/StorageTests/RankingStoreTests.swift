@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -13,7 +13,7 @@ import Testing
             .visit(HistoryVisit(url: URL(string: "https://typed.example/")!, title: nil, visitedAt: t0, kind: .typed)),
         ])
         let places = try await database.writer.read { db in
-            try HistoryPlace.order(Column("url")).fetchAll(db)
+            try HistoryPlace.all(in: db)
         }
         let scores = places.map { Frecency.score(key: $0.frecency, now: t0) }
         #expect(abs(scores[0] - 2) < 1e-9)
@@ -30,21 +30,22 @@ import Testing
             .visit(HistoryVisit(url: url, title: nil, visitedAt: t0.addingTimeInterval(3600))),
         ])
         try await database.clearHistory(since: t0.addingTimeInterval(60))
-        let place = try #require(try await database.writer.read { db in try HistoryPlace.fetchOne(db) })
+        let place = try #require(try await database.writer.read { db in try HistoryPlace.all(in: db).first })
         #expect(abs(Frecency.score(key: place.frecency, now: t0) - FixedChoices.typedVisitWeight) < 1e-9)
     }
 
     @Test func v2VisitsBecomeLinks() async throws {
-        let queue = try DatabaseQueue()
-        try AppDatabase.migrator.migrate(queue, upTo: "v2.settings")
-        try await queue.write { db in
+        let migration = try SteppedMigration(upTo: "v2.settings")
+        try await migration.writer.write { db in
             try db.execute(
                 sql: "INSERT INTO historyVisit (url, title, visitedAt) VALUES (?, ?, ?)",
                 arguments: ["https://a.example/", "A", t0]
             )
         }
-        try AppDatabase.migrator.migrate(queue)
-        let visits = try await queue.read { db in try HistoryVisit.fetchAll(db) }
+        try migration.finish()
+        let visits = try await migration.writer.read { db in
+            try HistoryVisit.fetchAll(db, sql: "SELECT \(HistoryVisit.table.projection) FROM historyVisit")
+        }
         #expect(visits.map(\.kind) == [.link])
     }
 }

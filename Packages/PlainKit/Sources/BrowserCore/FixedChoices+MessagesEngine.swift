@@ -1,0 +1,159 @@
+import Foundation
+
+// Messages' engine: the values Plain decides (AGENTS.md, "Opinionated and simple"). Protocol
+// limits (edit and unsend windows, sizes) are `MessagesRules` in MessagesCore; these are the
+// engine's own.
+extension FixedChoices {
+    /// Which Messages server a build talks to. Decided by the build, never by a runtime switch
+    /// (owner, 2026-12-05: TestFlight is production): Plain Dev (a bundle id with the `.dev`
+    /// suffix, any configuration) and every Debug build use the dev server; the TestFlight and
+    /// App Store app (Release, no suffix) uses prod. The two keep separate Keychain items and
+    /// stores on a device, so a dev account never touches prod.
+    public enum MessagesServer: String, Sendable, CaseIterable {
+        case dev, prod
+
+        public var apiBaseURL: URL {
+            switch self {
+            case .dev: URL(string: "https://api.dev.plainbrowser.com")!
+            case .prod: URL(string: "https://api.plainbrowser.com")!
+            }
+        }
+
+        /// The web host of links and codes (`/@handle`, `/join/<code>`).
+        public var webHost: String {
+            switch self {
+            case .dev: "dev.plainbrowser.com"
+            case .prod: "plainbrowser.com"
+            }
+        }
+
+        /// The folder under Application Support, and the Keychain service suffix: one per
+        /// server, because a Debug build of the release bundle id shares its container.
+        public var storeName: String {
+            switch self {
+            case .dev: "Messages.dev"
+            case .prod: "Messages"
+            }
+        }
+
+        /// The server for a bundle id and build configuration. An extension's id
+        /// (`….plainbrowser.dev.share`) follows its app's.
+        public static func resolve(bundleID: String?, isDebugBuild: Bool) -> MessagesServer {
+            if isDebugBuild { return .dev }
+            let id = bundleID ?? ""
+            return id.hasSuffix(".dev") || id.contains(".plainbrowser.dev.") ? .dev : .prod
+        }
+    }
+
+    /// How long a new phone waits for the account key to arrive through iCloud Keychain before
+    /// it asks the person what to do (review B3). iCloud Keychain usually brings it within
+    /// seconds of signing in; a minute covers a slow first sync without leaving a first-time
+    /// user staring at a spinner, and Keep Waiting waits again.
+    public static let messagesAccountKeyWait: TimeInterval = 60
+    /// How often the wait above looks for the key: a Keychain read is cheap and off the main
+    /// thread, and two seconds is quicker than a person notices.
+    public static let messagesAccountKeyPoll: TimeInterval = 2
+    /// The background refresh asks iOS for a wake-up at most this often (review: prekeys only
+    /// refreshed while Plain is open). A prekey window lasts 7 days and 5 are kept ahead, so a
+    /// daily wake keeps a phone reachable through months unopened; iOS decides the real times.
+    public static let messagesBackgroundRefresh: TimeInterval = 24 * 60 * 60
+
+    /// One request's time limit. Long enough for a slow cellular link to finish a 4 MiB bundle,
+    /// short enough that the outbox's own retry takes over instead of a hung request.
+    public static let messagesRequestTimeout: TimeInterval = 20
+    /// The stream is dead after this long without a byte (docs/messages-api.md §6, client rule
+    /// 6: the server writes a heartbeat every 25 s).
+    public static let messagesStreamSilence: TimeInterval = 60
+    /// The server ends a stream at 14 minutes (`rollover`); this is the client's own stop in case
+    /// the event never comes, inside Railway's 15-minute request limit.
+    public static let messagesStreamMaxAge: TimeInterval = 14 * 60 + 30
+    /// Reconnect waits (api §6 rule 6), each with ±20 % jitter; the last one repeats.
+    public static let messagesReconnectBackoff: [TimeInterval] = [0.5, 1, 2, 5, 15, 30]
+    public static let messagesReconnectJitter = 0.2
+    /// A stream that stayed up this long resets the backoff (api §6 rule 6).
+    public static let messagesStreamStableAfter: TimeInterval = 60
+    /// Outbox waits after a failure with no answer (a timeout, no network, a 5xx): the same
+    /// ladder as the stream, so one recovering server sees one retry rhythm.
+    public static let messagesOutboxBackoff: [TimeInterval] = [0.5, 1, 2, 5, 15, 30]
+    /// An item the outbox could not deliver for this long shows "Not Delivered" with Retry
+    /// instead of "Sending" forever. The server refuses a bundle older than 30 days anyway; a
+    /// person wants to know within minutes.
+    public static let messagesOutboxGiveUpAfter: TimeInterval = 10 * 60
+    /// "Not Delivered" for want of an answer is tried again by itself when the connection comes
+    /// back, for messages sent within this long: a message from this morning still goes once the
+    /// phone is online; one from last week waits for the person's Retry (it may no longer fit).
+    public static let messagesOutboxAutoRetryWithin: TimeInterval = 24 * 60 * 60
+    /// A reply typed on a notification whose conversation this device could not find yet waits
+    /// this long to become that conversation's draft: the queue row that would bring the
+    /// conversation is gone after 30 days too (api §6 rule 4).
+    public static let messagesWaitingReplyKeep: TimeInterval = 30 * 24 * 60 * 60
+    /// Queue rows asked for per page (api §6: at most 500; 200 is the server's default and keeps
+    /// one page's decrypt-and-store transaction short).
+    public static let messagesQueuePage = 200
+    /// The "visible" signal's period while a conversation is on screen (api §7: a 15 s signal,
+    /// repeated every 10 s).
+    public static let messagesVisibleInterval: TimeInterval = 10
+    /// The "visible" signal's next try when the stream is not up yet (a return from the
+    /// background): soon enough that a push in the first seconds back is held.
+    public static let messagesVisibleRetry: TimeInterval = 1
+    /// A card picture's inline stand-in: the protocol allows 2,048 bytes of JPEG; 32 px on the
+    /// long side at low quality fits with room to spare and blurs well.
+    public static let messagesCardThumbPixels = 32
+
+    /// A code's `n` is live this long from issue (share-profile §5.1): long enough to hold a
+    /// phone out and be scanned, short enough that a photo of the code is useless later.
+    public static let messagesCodeLife: TimeInterval = 600
+    /// Live codes kept at once; a fifth drops the oldest (share-profile §5.1).
+    public static let messagesCodesMax = 4
+}
+
+extension FixedChoices {
+    /// How long a card waits for its picture's upload before it goes without it (the app quit
+    /// or lost the network mid-upload): a card picture is a few hundred KB, a minute covers a
+    /// slow link, and a person never waits longer to see their own message leave.
+    public static let messagesCardUploadWait: TimeInterval = 60
+}
+
+extension FixedChoices {
+    /// Commit rows one conversation may hold while they wait for their actor's key (review M2).
+    /// A real group changes a few times between an identity change and its Accept; more than this
+    /// is a server filling the device, and the conversation then says it can't be verified.
+    public static let messagesHeldCommitsPerConversation = 64
+    /// How long a commit row waits for its actor's key: the 30 days a removal learned out of
+    /// band takes to become final (protocol §5). Past it the conversation can't be verified.
+    public static let messagesHeldCommitMaxAge: TimeInterval = 30 * 86_400
+}
+
+extension FixedChoices {
+    /// Envelopes one conversation may hold behind a commit that waits for its actor's key. A busy
+    /// group writes a few hundred messages in the days an Accept may take; past this the server is
+    /// filling the device, and the rest show as messages that couldn't be opened.
+    public static let messagesHeldEnvelopesPerConversation = 1000
+}
+
+extension FixedChoices {
+    /// How long an accepted batch waits before it goes up to the history log, so a burst of
+    /// stream rows (each its own batch) is one upload. The log only matters to the account's
+    /// other devices when their queue missed a row, and to a new phone, so seconds cost nothing;
+    /// what waits is in the store and goes at the next start if the app is closed first.
+    public static let messagesHistoryUploadDelay: TimeInterval = 3
+    /// A parked effect (an edit, reaction or receipt whose message is not here) is dropped this
+    /// long after it was parked: past it its target can no longer arrive from the queue (30 days
+    /// of accepted age, 30 in the queue, 1 of margin; storage S13.3), and a log read would have
+    /// brought it long before.
+    public static let messagesParkedEffectLife: TimeInterval = 61 * 86_400
+    /// A phone that signs in again under a new device id (after a server restore, operations
+    /// 7.4, or a removal) sends its messages from this long back to the history log once more as
+    /// snapshots: a restore goes back at most 34 days (`restore_too_old`), so these cover every
+    /// record the restore can have lost. Older ones are in the restored log already.
+    public static let messagesHistoryReseedWindow: TimeInterval = 35 * 86_400
+    /// The account's profile is read again at every connect (an activation, a reconnect), at
+    /// most this often: a rename on another phone also arrives as a stream event, so this only
+    /// covers an event the phone missed while away, and it keeps quick app switching far inside
+    /// the server's 120 reads an hour (review N9).
+    public static let messagesProfileRecheck: TimeInterval = 30
+    /// Sign Out first sends what the account does not have yet (settings, history, a saved
+    /// name), waiting at most this long: the erase never hangs on a slow network, and what did
+    /// not go is kept with the pending sign-out and sent later. A few round trips fit.
+    public static let messagesSignOutFlushWait: TimeInterval = 3
+}

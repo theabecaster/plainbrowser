@@ -27,6 +27,7 @@ struct StepView: View {
     @Bindable var model: IntroModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The regular layouts' headline, for VoiceOver after a layout change (`IntroWideSteps`).
     @AccessibilityFocusState var headingFocused: Bool
     @Environment(\.introPartsShowAtOnce) var rebuiltByLayoutChange
@@ -50,46 +51,93 @@ struct StepView: View {
                 // On the promise step it waits for the window to open under it (white on paper otherwise).
                 .entrance(step == .promise ? 4 : 0)
             Color.clear
-                .frame(height: max(0, IntroLayout.reserve(step, safeHeight: model.safeHeight)))
+                .frame(height: max(0, IntroLayout.reserve(step, safeHeight: model.safeHeight, typing: model.typingOnPhone)))
             content
                 .frame(maxWidth: IntroStyle.contentWidth, maxHeight: .infinity)
                 .padding(.horizontal, 24)
-            buttons
-                .frame(maxWidth: IntroStyle.contentWidth)
-                .padding(.horizontal, 24)
-                .padding(.top, 14)
-                .padding(.bottom, 12)
+            // The Messages step's sign-in is part of its page, which scrolls with the keyboard.
+            if step != .messages {
+                buttons
+                    .frame(maxWidth: IntroStyle.contentWidth)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 14)
+                    .padding(.bottom, 12)
+            }
         }
         .frame(maxHeight: capsHeight ? IntroLayout.regularMaxHeight : .infinity)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .foregroundStyle(IntroStyle.text)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("intro.\(step.rawValue)")
+        // The window closes to a band while a Messages field is open, and the page moves up with
+        // it, on the keyboard's curve.
+        .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: model.typingOnPhone)
+        .onChange(of: model.typingOnPhone) { model.onTypingChange?() }
     }
 
-    /// The step rings and Skip, in white on the dawn window's sky.
+    /// The step rings, the music's glyph and Skip, in white on the dawn window's sky. An
+    /// update intro has "New in Plain" in the rings' place (the rings after it with two or more
+    /// slides) and Skip only between slides (docs/research/update-intro.md §4.1).
     var topRow: some View {
-        HStack {
-            StepRings(count: model.steps.count, current: model.steps.firstIndex(of: step) ?? 0)
-                .padding(.leading, 30)
+        HStack(spacing: 0) {
+            topRowLeading
+                .padding(.leading, IntroLayout.rowInset + IntroLayout.controlPadding)
             Spacer()
-            // The frame is inside the label, so the whole 44 pt square takes the tap (outside the
-            // button it only spaced a 35 x 20 pt target).
-            Button { model.skip() } label: {
-                Text("Skip")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(.rect)
+            // The music's one glyph (the music and the haptic music together), immediately before
+            // Skip; there only where it can act (docs/state-rules.md, "Intro"). Skip keeps its
+            // place with or without it.
+            MusicToggle(on: .sky)
+            if model.showsSkip {
+                skipButton(on: .sky)
+                    .padding(.trailing, IntroLayout.rowInset)
+            } else {
+                // The glyphs keep Skip's inset from the window's edge.
+                Color.clear.frame(width: IntroLayout.rowInset, height: 1)
             }
-            .padding(.trailing, 20)
-            .accessibilityIdentifier("introSkip")
-            .accessibilityHint("Ends the introduction")
         }
         .frame(height: IntroLayout.topRow)
-        // Inside the window, which stops at its widest on wide screens (the Duo's inner screen):
-        // spread over the whole width, the rings and Skip landed white on the paper.
-        .frame(maxWidth: IntroLayout.windowMaxWidth)
+        // Exactly the window's width (which stops at its widest on wide screens, the Duo's inner
+        // screen): the controls are inset from the window's edges, not the screen's.
+        .frame(maxWidth: IntroLayout.windowWidthLimit(model.mode))
+        .padding(.horizontal, IntroLayout.windowInset)
+        // Below the window's top edge by `rowInset` (centered on a band).
+        .padding(.top, IntroLayout.rowTop(step, safeHeight: model.spreadHeight, wide: model.mode.isWide, typing: model.typingOnPhone))
+    }
+
+    /// Skip: white on the window's sky, ink on paper (the wide layout's words column). The frame
+    /// is inside the label, so the whole target takes the tap (outside the button it only spaced
+    /// a 35 x 20 pt target).
+    func skipButton(on ground: MusicToggle.Ground) -> some View {
+        Button { model.skip() } label: {
+            Text("Skip")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(ground == .sky ? Color.white : IntroStyle.text)
+                .padding(.horizontal, IntroLayout.controlPadding)
+                .frame(minHeight: 44)
+                .contentShape(.rect.inset(by: -IntroLayout.targetOutset))
+        }
+        .accessibilityIdentifier("introSkip")
+        .accessibilityHint("Ends the introduction")
+    }
+
+    /// The rings, or for an update intro the words that say why it is here.
+    @ViewBuilder var topRowLeading: some View {
+        if model.isUpdate {
+            HStack(spacing: 10) {
+                Text("New in Plain")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    // The row is 44 pt, as Skip's: past the largest plain size the row keeps it.
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .accessibilityIdentifier("updateIntroNewInPlain")
+                if model.steps.count > 1 {
+                    StepRings(count: model.steps.count, current: model.steps.firstIndex(of: step) ?? 0)
+                }
+            }
+        } else {
+            StepRings(count: model.steps.count, current: model.steps.firstIndex(of: step) ?? 0)
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -99,12 +147,16 @@ struct StepView: View {
         case .icon: IconStep(model: model)
         case .blocking: BlockingStep(model: model)
         case .browseForMe: BrowseForMeStep(model: model)
+        case .messages: MessagesPage(model: model)
         case .defaultBrowser: DefaultBrowserStep(icon: model.icon)
         }
     }
 
     @ViewBuilder var buttons: some View {
         switch step {
+        case .messages:
+            MessagesForm(model: model, scroll: nil)
+                .entrance(4)
         case .defaultBrowser:
             VStack(spacing: 4) {
                 Button {
@@ -149,10 +201,10 @@ struct StepView: View {
             .entrance(6)
         default:
             Button { model.next() } label: {
-                IntroButtonLabel(title: model.isLastStep ? "Let’s Go" : "Next")
+                IntroButtonLabel(title: model.isLastStep ? (model.isUpdate ? "Done" : "Let’s Go") : "Next")
             }
             .introPrimaryButton()
-            .accessibilityIdentifier(model.isLastStep ? "introLetsGo" : "introNext")
+            .accessibilityIdentifier(model.isLastStep ? (model.isUpdate ? "updateIntroDone" : "introLetsGo") : "introNext")
             .entrance(step == .promise ? 3 : 6)
         }
     }
@@ -160,7 +212,7 @@ struct StepView: View {
 
 /// Where the reader is in the intro: one small ring per step, like the mark's ring; the current
 /// one is filled.
-private struct StepRings: View {
+struct StepRings: View {
     let count: Int
     let current: Int
 

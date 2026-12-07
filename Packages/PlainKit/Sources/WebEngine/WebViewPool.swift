@@ -174,7 +174,7 @@ public final class WebViewPool {
     private var useClock: UInt64 = 0
     private var popupLimiter = RateLimiter(limit: EngineChoices.popupLimit, window: EngineChoices.popupWindow)
     private var dialogLimiter = RateLimiter(limit: EngineChoices.dialogLimit, window: EngineChoices.dialogWindow)
-    private var externalLimiter = RateLimiter(
+    var externalLimiter = RateLimiter(
         limit: EngineChoices.externalAppLimit, window: EngineChoices.externalAppWindow
     )
     private var crashLimiter = RateLimiter(limit: EngineChoices.crashReloadLimit, window: EngineChoices.crashWindow)
@@ -205,6 +205,15 @@ public final class WebViewPool {
     private(set) var isAppActive = true
     /// Presses a page dispatched itself count (tests only, `UserScripts.trustCheck`).
     let allowsSyntheticPresses: Bool
+    /// The official embeds' web views (the post frame and the Debug proofs,
+    /// `WebViewPool+Embeds`): at most `EmbedChoices.maxLive`, oldest first.
+    var embeds: [EmbedEntry] = []
+    /// Makes the view a tab's post frame shows (`WebViewPool+PostFrame`): the shell's, set once.
+    public var makePostFrameSurface: ((PostFrame) -> any PostFrameSurface)?
+    /// A tab's post frame became its page, or stopped being it: the shell keeps it for a relaunch.
+    public var postFrameDidChange: ((Tab) -> Void)?
+    /// Post frames kept from the last launch, for tabs that have no web view yet (`restorePostFrames`).
+    var savedPostFrames: [UUID: SavedPostFrame] = [:]
 
     /// - Parameters:
     ///   - dataStore: one store for every tab, so cookies and logins are shared. A private-tabs
@@ -781,7 +790,11 @@ public final class WebViewPool {
             container.addSubview(webView)
         }
         catchUpDarkPages(slot)
-        if slot.needsReload, isAppActive {
+        if tab.showsPostFrame {
+            // The frame is the page: its own web view loads nothing.
+            slot.needsReload = false
+            placePostFrame(of: tab, in: container)
+        } else if slot.needsReload, isAppActive {
             slot.needsReload = false
             reloadAfterCrash(slot, tab: tab)
         } else if webView.url == nil, !webView.isLoading, !slot.isRestoring, let url = tab.url {
@@ -812,6 +825,7 @@ public final class WebViewPool {
     public func detach(_ tab: Tab) {
         guard let slot = slots[tab.id], slot.container != nil else { return }
         captureThumbnail(of: slot, for: tab)
+        restPostFrame(of: tab)
         WebViewPool.contentModeLogger.notice("web view detach")
         cancelSwitch(slot)
         slot.webView.removeFromSuperview()
@@ -834,6 +848,8 @@ public final class WebViewPool {
     ///   Private tabs keep nothing.
     public func close(_ tab: Tab, keepingSavedState: Bool = false) {
         let keep = keepingSavedState && !tab.isPrivate && tabStates != nil
+        tab.appLinkHold = nil
+        restPostFrame(of: tab)
         if let slot = slots.removeValue(forKey: tab.id) {
             // A saved file still being read holds more than the web view does: leave it as it is.
             if keep, !tab.readsSavedState, let tabStates {
@@ -910,6 +926,8 @@ public final class WebViewPool {
         of tab: Tab, width: CGFloat, timeout: Duration = EngineChoices.webKitReplyTimeout,
         completion: @escaping (UIImage?) -> Void
     ) {
+        // A post frame is the tab's page: its view (Plain's header over the embed) is the picture.
+        if tab.showsPostFrame { return completion(postFrameSnapshot(of: tab, width: width)) }
         // Not a page Screen Time covers: the snapshot would draw it without the cover.
         guard let slot = slots[tab.id], slot.container != nil, slot.webView.url != nil, width > 0,
               !slot.webView.isBlockedByScreenTime else {
@@ -941,7 +959,8 @@ public final class WebViewPool {
     /// A snapshot draws the page under Screen Time's cover, so a page a parent's limit blocks
     /// gets no thumbnail, and loses the one it had: the gallery shows no card image for it.
     private func captureThumbnail(of slot: Slot, for tab: Tab) {
-        if slot.webView.isBlockedByScreenTime {
+        // Under a post frame the tab's own web view is not what the tab shows: no picture of it.
+        if slot.webView.isBlockedByScreenTime || tab.showsPostFrame {
             thumbnails.remove(tab.id)
             // The gallery keeps its own copy of the card's image until the revision moves.
             tab.thumbnailRevision += 1
@@ -987,6 +1006,7 @@ public final class WebViewPool {
         if webView.minimumViewportInset != minimumViewport || webView.maximumViewportInset != maximumViewport {
             webView.setMinimumViewportInset(minimumViewport, maximumViewportInset: maximumViewport)
         }
+        if tab.showsPostFrame { tab.postFrame?.surface?.setObscured(obscured) }
     }
 
     /// Sets only the top of the tab's obscured insets (the top bar's band as drawn, every frame
@@ -994,6 +1014,7 @@ public final class WebViewPool {
     public func setObscuredTop(_ top: CGFloat, for tab: Tab) {
         guard let webView = slots[tab.id]?.webView, webView.obscuredContentInsets.top != top else { return }
         webView.obscuredContentInsets.top = top
+        if tab.showsPostFrame { tab.postFrame?.surface?.setObscured(webView.obscuredContentInsets) }
     }
 
     /// Discards every tab that is not on screen (Firefox's fix for watchdog kills). Called on
@@ -1064,12 +1085,15 @@ public final class WebViewPool {
     // MARK: - Commands from Tab
 
     func load(_ url: URL, in tab: Tab) {
+        userNavigated(in: tab)
         perform(in: tab) { $0.load(URLRequest(url: url)) }
     }
 
     /// Reloads; a discarded tab's restore is its reload.
     func reload(_ tab: Tab) {
         guard tab.pool === self else { return }
+        // Reload reloads the embed.
+        if tab.showsPostFrame { return reloadPostFrame(of: tab) }
         guard slots[tab.id] != nil else {
             ensureSlot(for: tab)
             enforceTiers()
@@ -1095,6 +1119,7 @@ public final class WebViewPool {
     /// page waiting to resend one must resend it: those reload as before. A discarded tab's
     /// restore is its reload.
     func reloadAtTop(_ tab: Tab) {
+        if tab.showsPostFrame { return reload(tab) }
         guard tab.pool === self, slots[tab.id] != nil, !tab.isAwaitingResubmit, !tab.isFormResult else { return reload(tab) }
         perform(in: tab) { webView in
             if let url = webView.url, url.fragment == nil, !url.isFileURL {
@@ -1108,6 +1133,7 @@ public final class WebViewPool {
     /// `Tab.reloadFromOrigin`: after any restore, so the restored page is the one asked for again.
     func reloadFromOrigin(_ tab: Tab) {
         guard tab.pool === self else { return }
+        if tab.showsPostFrame { return reload(tab) }
         tab.set(\.isAwaitingResubmit, false)
         perform(in: tab) { webView in
             if webView.url == nil, let url = tab.url {
@@ -1310,7 +1336,12 @@ public final class WebViewPool {
         slot.lastUse = tick()
         slots[tab.id] = slot
         tab.set(\.tier, .live)
-        if let state = tab.restoration {
+        adoptSavedPostFrame(for: tab)
+        if tab.showsPostFrame {
+            // The frame is the tab's page: nothing of an earlier page comes back under it.
+            tab.restoration = nil
+            tab.readsSavedState = false
+        } else if let state = tab.restoration {
             tab.restoration = nil
             restore(state, into: slot, readingSavedFile: tab.readsSavedState ? tabStates : nil)
         }
@@ -1537,6 +1568,8 @@ public final class WebViewPool {
 
     private func tearDown(_ slot: Slot) {
         let tab = slot.tab
+        // WebKit must get its answer before the web view goes.
+        endAppLinkWindow(slot)
         slot.pendingSave?.cancel()
         cancelSwitch(slot)
         forgetPlace(of: slot)
@@ -1674,6 +1707,11 @@ public final class WebViewPool {
         slots[tab.id]
     }
 
+    /// Every tab that has a web view now.
+    func tabsWithWebViews() -> [Tab] {
+        slots.values.compactMap(\.tab)
+    }
+
     /// The slots whose page is on screen.
     func attachedSlots() -> [Slot] {
         slots.values.filter { $0.container != nil }
@@ -1711,11 +1749,6 @@ public final class WebViewPool {
         isAttached(tab) && dialogLimiter.allow(tab.id)
     }
 
-    func openExternally(_ url: URL, from tab: Tab) {
-        guard isAttached(tab), let host, externalLimiter.allow(tab.id) else { return }
-        Task { _ = await Signposts.prompt("external") { await host.tab(tab, openExternally: url) } }
-    }
-
     /// The content mode for a navigation starting now: the site's remembered choice, otherwise
     /// the pane's size.
     func contentMode(for url: URL, in tab: Tab) -> ContentMode {
@@ -1724,6 +1757,13 @@ public final class WebViewPool {
             return mode
         }
         return NavigationRules.contentMode(forPaneSize: paneSize(of: tab), widePanesGetDesktop: widePanesGetDesktop)
+    }
+
+    /// The page under a failed load shows again (`Tab.leaveFailedLoad`): the rules for it, not
+    /// for the destination that failed. Not a navigation, so `mainFrameDecidedAt` stays.
+    func reapplyContentRules(for tab: Tab, mainFrameURL: URL) {
+        guard let slot = slot(for: tab) else { return }
+        contentRules?.apply(to: slot.controller, forMainFrameURL: mainFrameURL, isPrivate: tab.isPrivate)
     }
 
     func applyContentRules(_ slot: Slot, mainFrameURL: URL, isPrivate: Bool) {
@@ -1754,6 +1794,8 @@ public final class WebViewPool {
     }
 
     private func reloadAfterCrash(_ slot: Slot, tab: Tab) {
+        // Under a post frame there is no page to bring back.
+        guard !tab.showsPostFrame else { return }
         guard crashLimiter.allow(tab.id) else {
             host?.pool(self, tabKeepsCrashing: tab)
             return
@@ -1877,6 +1919,8 @@ extension WebViewPool {
         var pendingNavigationIsPDF = false
         /// Desktop or mobile: the mode in flight and a switch in progress.
         var contentMode = SlotContentMode()
+        /// Real taps, the app prompt's gate and the redirect window (`WebViewPool+AppLinks`).
+        var appLinks = SlotAppLinks()
         /// Translate Page on the current document.
         var translation = SlotTranslation()
         /// What each frame's media script last reported, by the frame's own id.
@@ -1904,6 +1948,7 @@ extension WebViewPool {
             )
             setWatchesAccess(!pool.accessWatch.isEmpty)
             observe()
+            pool.installTapWatch(on: self)
         }
 
         /// Whether the page world's `AccessRequestWatch` handler is on this tab's controller: only
@@ -2163,7 +2208,10 @@ extension WebViewPool {
             // WebKit's answer can't tell muted playback from sound: it counts as heard only when
             // no frame's script reports the playing elements (a player outside the document).
             let scriptsSeePlaying = frameMedia.values.contains { $0.playing }
-            tab.set(\.isPlayingAudibly, frameMedia.values.contains { $0.audible } || (media == .playing && !scriptsSeePlaying))
+            let audible = frameMedia.values.contains { $0.audible } || (media == .playing && !scriptsSeePlaying)
+            // The session is the page's from here: the intro's music, if any is still ringing, goes.
+            if audible, !tab.isPlayingAudibly { NotificationCenter.default.post(name: PageAudio.began, object: nil) }
+            tab.set(\.isPlayingAudibly, audible)
             tab.set(\.isInPictureInPicture, frameMedia.values.contains { $0.pictureInPicture })
         }
 
@@ -2173,7 +2221,9 @@ extension WebViewPool {
             observations = [
                 webView.observe(\.url, options: .new) { [weak self] webView, _ in
                     MainActor.assumeIsolated {
-                        guard let self, let tab = self.tab, let url = webView.url else { return }
+                        // Under a post frame the tab shows the post's address, not what its own
+                        // web view last held.
+                        guard let self, let tab = self.tab, !tab.showsPostFrame, let url = webView.url else { return }
                         let previous = tab.url
                         let sameDocument = previous != nil && previous != url && !webView.isLoading
                         tab.set(\.url, url)
@@ -2195,13 +2245,14 @@ extension WebViewPool {
                 },
                 webView.observe(\.title, options: .new) { [weak self] webView, _ in
                     MainActor.assumeIsolated {
-                        guard webView.url != nil else { return }
+                        guard webView.url != nil, self?.tab?.showsPostFrame != true else { return }
                         self?.tab?.set(\.title, webView.title ?? "")
                         self?.reportVisitTitle()
                     }
                 },
                 webView.observe(\.isLoading, options: .new) { [weak self] webView, _ in
                     MainActor.assumeIsolated {
+                        guard self?.tab?.showsPostFrame != true else { return }
                         self?.tab?.set(\.isLoading, webView.isLoading)
                         if !webView.isLoading {
                             self?.reportVisit()
@@ -2216,7 +2267,10 @@ extension WebViewPool {
                     MainActor.assumeIsolated { self?.tab?.set(\.canGoForward, webView.canGoForward) }
                 },
                 webView.observe(\.estimatedProgress, options: .new) { [weak self] webView, _ in
-                    MainActor.assumeIsolated { self?.tab?.setProgress(webView.estimatedProgress) }
+                    MainActor.assumeIsolated {
+                        guard self?.tab?.showsPostFrame != true else { return }
+                        self?.tab?.setProgress(webView.estimatedProgress)
+                    }
                 },
                 webView.observe(\.hasOnlySecureContent, options: .new) { [weak self] webView, _ in
                     MainActor.assumeIsolated { self?.handler.updateSecurity(of: webView) }
@@ -2274,6 +2328,8 @@ extension WebViewPool {
         func invalidate() {
             observations.forEach { $0.invalidate() }
             observations = []
+            if let recognizer = appLinks.recognizer { webView.removeGestureRecognizer(recognizer) }
+            appLinks.recognizer = nil
             endRestoreInterval()
             // The tab may get a new slot; nothing this one asked for may reach it.
             mediaGeneration += 1
@@ -2310,6 +2366,9 @@ extension WebViewPool {
                 work(webView)
             }
         }
+
+        /// Commands wait on the restore (a load the user asked for meanwhile).
+        var hasCommandsWaiting: Bool { !afterRestore.isEmpty }
 
         func runPendingAfterRestore() {
             let pending = afterRestore

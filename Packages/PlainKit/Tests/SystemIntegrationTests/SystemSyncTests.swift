@@ -86,7 +86,7 @@ private actor FakeIconFetcher: SiteIconFetching {
         SharedFavorite(url: URL(string: "https://\(name).example")!, title: name.uppercased())
     }
 
-    /// Waits until `condition` holds; the observation delivers on GRDB's queue.
+    /// Waits until `condition` holds; the observation delivers on the database's own queue.
     private func eventually(_ condition: @escaping () async -> Bool) async throws {
         for _ in 0 ..< 200 {
             if await condition() { return }

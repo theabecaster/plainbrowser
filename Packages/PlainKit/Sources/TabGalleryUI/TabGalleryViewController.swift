@@ -1223,26 +1223,26 @@ public final class TabGalleryViewController: UIViewController {
     /// zoomed in, so they never cross the status bar.
     private(set) var headerFade: CGFloat = 1
 
-    func setHeaderFade(_ fade: CGFloat) {
+    public func setHeaderFade(_ fade: CGFloat) {
         headerFade = fade
         for card in cards.values { card.setHeaderFade(fade) }
     }
 
     /// How much of the blurred backdrop shows, 0...1: a transition brings it in and out with the
     /// zoom.
-    func setBackdropFade(_ fade: CGFloat) {
+    public func setBackdropFade(_ fade: CGFloat) {
         let alpha = min(max(fade, 0), 1)
         if backdrop.alpha != alpha { backdrop.alpha = alpha }
     }
 
     /// The views a transition zooms and fades: the cards, then the floating controls.
-    var transitionContent: [UIView] { [scrollView, bottomBar, toast, archiveNotice, profileButton, pageDots] }
+    public var transitionContent: [UIView] { [scrollView, bottomBar, toast, archiveNotice, profileButton, pageDots] }
 
     /// The cards' scroll view: the stack a transition zooms.
-    var transitionHost: UIView { scrollView }
+    public var transitionHost: UIView { scrollView }
 
     /// Whether the cards overlap (the cascade), so a transition holds the later ones above its page.
-    var transitionStacksCards: Bool { metrics.style == .cascade }
+    public var transitionStacksCards: Bool { metrics.style == .cascade }
 
     /// Cards a transition holds above its moving page, out of the scroll view for the run.
     private var heldCards: [UUID: TabCardView] = [:]
@@ -1250,7 +1250,7 @@ public final class TabGalleryViewController: UIViewController {
     /// card the page lands on stays where the run measured it.
     private var isTransitionLocked = false
 
-    func setTransitionLock(_ locked: Bool) {
+    public func setTransitionLock(_ locked: Bool) {
         isTransitionLocked = locked
         if scrollView.isScrollEnabled == locked { scrollView.isScrollEnabled = !locked }
         // A tab count that changed mid-run left the grid as the run measured it: now it takes
@@ -1264,7 +1264,7 @@ public final class TabGalleryViewController: UIViewController {
     /// the moving page that shares the scroll view's content coordinates (its bounds origin is
     /// the scroll position), so each card keeps its center and shows at the same place.
     /// - Returns: the cards moved.
-    func holdLaterCards(above id: UUID, in clip: UIView) -> [UIView] {
+    public func holdLaterCards(above id: UUID, in clip: UIView) -> [UIView] {
         guard metrics.style == .cascade, let slot = slots[id] else { return [] }
         // In stacking order, so the clip's ordinary hit testing finds the card on top, as the
         // scroll view's does by z.
@@ -1294,13 +1294,13 @@ public final class TabGalleryViewController: UIViewController {
 
     /// Stops the fades a transition springs (the backdrop, the cards' title rows, close buttons
     /// and shadows) where they show, so the values set after are final.
-    func stopTransitionFades() {
+    public func stopTransitionFades() {
         backdrop.stopSpringsWhereShown()
         for card in cards.values { card.stopTransitionFades() }
     }
 
     /// The held cards go back among the others, where they rest.
-    func returnHeldCards() {
+    public func returnHeldCards() {
         guard !heldCards.isEmpty else { return }
         for card in heldCards.values { scrollView.addSubview(card) }
         heldCards = [:]
@@ -1308,20 +1308,20 @@ public final class TabGalleryViewController: UIViewController {
     }
 
     /// The tab's card shadow, 0...1: the moving page takes it on as it lands.
-    func setTransitionShadowFade(_ fade: CGFloat, for id: UUID) {
+    public func setTransitionShadowFade(_ fade: CGFloat, for id: UUID) {
         cards[id]?.setShadowFade(fade)
         if let partner = pairs[id]?.partner { cards[partner]?.setShadowFade(fade) }
     }
 
     /// The run is over: the tab's card shadow back at rest, with no fade left in flight.
-    func endTransitionShadowFade(for id: UUID) {
+    public func endTransitionShadowFade(for id: UUID) {
         cards[id]?.endShadowFade()
         if let partner = pairs[id]?.partner { cards[partner]?.endShadowFade() }
     }
 
     /// The edge the tab's card preview draws (the selection ring, or the dark appearance's hairline),
     /// so the moving page lands with the same edge.
-    func thumbnailBorder(for id: UUID) -> (width: CGFloat, color: CGColor?) {
+    public func thumbnailBorder(for id: UUID) -> (width: CGFloat, color: CGColor?) {
         guard let layer = cards[id]?.thumbnailContainer.layer else { return (0, nil) }
         return (layer.borderWidth, layer.borderColor)
     }
@@ -1800,5 +1800,12 @@ private final class GalleryShade: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+}
+
+// The switcher's card-to-tab zoom runs from the gallery through `CardZoomSource`; every other
+// requirement is the gallery's own method above.
+extension TabGalleryViewController: CardZoomSource {
+    public var transitionView: UIView { view }
+    public var transitionCardWidth: CGFloat { metrics.cardWidth }
 }
 #endif

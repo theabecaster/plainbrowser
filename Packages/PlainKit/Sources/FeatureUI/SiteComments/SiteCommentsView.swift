@@ -1,0 +1,421 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import SwiftUI
+import UIKit
+
+/// The Site Comments sheet: one host's public thread (docs/research/site-comments.md, section 8).
+/// A page sheet with medium and large detents on phones, a centered form sheet in a regular
+/// window; the shell presents it and sets the detents.
+///
+/// Top to bottom: the pinned header (the title over the host, Done), the thread on the sheet's
+/// paper, the composer pinned at the foot. A thread that can't show (loading, a failed read, off)
+/// is one centered state and nothing else.
+public struct SiteCommentsView: View {
+    @Bindable private var model: SiteCommentsModel
+    /// The field took the caret: the shell moves a phone's sheet to its large detent.
+    private let onFieldFocus: () -> Void
+    @FocusState private var fieldFocused: Bool
+    @State private var sheetHeight: CGFloat = 600
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    public init(model: SiteCommentsModel, onFieldFocus: @escaping () -> Void = {}) {
+        self.model = model
+        self.onFieldFocus = onFieldFocus
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            SiteCommentsHeader(host: model.host, onDone: model.onDone)
+            content
+        }
+        .paperSheet()
+        .tint(Style.accent)
+        // Reduce Motion: what would move changes at once inside one crossfade of the sheet.
+        .background { SiteCommentsCrossfade(structure: structure) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
+        .task { await model.load() }
+        // The sheet is gone: nothing still on its way may touch the thread.
+        .onDisappear { model.close() }
+        .onChange(of: model.focusRequests) { fieldFocused = true }
+        // A failed post or action is heard once, where it is shown, without moving the focus.
+        .onChange(of: model.postFailure) { _, failure in
+            guard let failure else { return }
+            let message = SiteCommentsWording.message(failure)
+            if !message.isEmpty { AccessibilityNotification.Announcement(message).post() }
+        }
+        .onChange(of: fieldFocused) { _, focused in if focused { onFieldFocus() } }
+        .sheet(item: $model.reporting) { comment in
+            SiteCommentReportView(comment: comment, model: model)
+        }
+        .accessibilityIdentifier("siteCommentsSheet")
+    }
+
+    /// Everything whose change moves or swaps something on screen. Under Reduce Motion a change
+    /// of it is one crossfade.
+    private var structure: Int {
+        var hasher = Hasher()
+        for thread in model.threads {
+            hasher.combine(thread.id)
+            hasher.combine(thread.isExpanded)
+            hasher.combine(thread.root.isLiked)
+            hasher.combine(thread.root.isPending)
+            hasher.combine(thread.replies.count)
+            for reply in thread.replies {
+                hasher.combine(reply.id)
+                hasher.combine(reply.isLiked)
+                hasher.combine(reply.isPending)
+            }
+        }
+        hasher.combine(model.replyTarget?.handle)
+        hasher.combine(model.postFailure != nil)
+        hasher.combine(model.hasText)
+        hasher.combine(model.showsCounter)
+        hasher.combine(model.toast)
+        return hasher.finalize()
+    }
+
+    /// One state at a time. From loading the next state fades in; a state that replaces another
+    /// waits for it to leave, so two states' words never show at once.
+    @ViewBuilder private var content: some View {
+        ZStack {
+            switch model.phase {
+            case .loading:
+                Color.clear
+                    .overlay {
+                        if model.showsSpinner {
+                            ProgressView().controlSize(.small).accessibilityIdentifier("siteComments.loading")
+                        }
+                    }
+            case .thread:
+                thread.transition(stateChange)
+            case .failed(let failure):
+                SiteCommentsNotice(
+                    message: SiteCommentsWording.message(failure),
+                    systemImage: failure == .offline ? "wifi.slash" : "exclamationmark.bubble",
+                    retry: { await model.load() }
+                )
+                .transition(stateChange)
+            case .off(let off):
+                SiteCommentsNotice(message: SiteCommentsWording.message(off), systemImage: "text.bubble", retry: nil)
+                    .transition(stateChange)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var stateChange: AnyTransition {
+        .asymmetric(
+            insertion: .opacity.animation(SiteCommentsMotion.stateArrive),
+            removal: .opacity.animation(SiteCommentsMotion.stateLeave)
+        )
+    }
+
+    // MARK: The thread
+
+    private var thread: some View {
+        Group {
+            if model.threads.isEmpty {
+                VStack(spacing: 0) {
+                    listHead
+                    PaperEmptyState(message: SiteCommentsWording.empty, systemImage: "text.bubble")
+                }
+            } else {
+                list
+            }
+        }
+        // Over the list's foot, above the composer.
+        .overlay(alignment: .bottom) { toast }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            SiteCommentsComposer(model: model, isFocused: $fieldFocused, sheetHeight: sheetHeight)
+        }
+    }
+
+    private var list: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    listHead
+                    ForEach(model.threads) { thread in
+                        SiteCommentThreadView(thread: thread, model: model, isLast: thread.id == model.threads.last?.id)
+                            .id(thread.id)
+                            .transition(.siteCommentsReveal)
+                            .onAppear { if thread.id == model.threads.last?.id { model.loadMore() } }
+                    }
+                    if model.moreFailed { moreFailed.transition(.opacity) }
+                }
+                .padding(.bottom, Spacing.s)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            // Also as the list first shows: a thread opened at a shared comment has its target
+            // before it has rows.
+            .task(id: model.scrollTarget?.request) {
+                guard let target = model.scrollTarget else { return }
+                // One turn, so the rows the target names are in the list.
+                await Task.yield()
+                let id = typeSize.isAccessibilitySize ? target.reply ?? target.id : target.id
+                withAnimation(SiteCommentsMotion.reflow) { proxy.scrollTo(id, anchor: target.atTop ? .top : .center) }
+            }
+        }
+    }
+
+    /// The foot of the list when the next page failed: what happened, and Try Again.
+    private var moreFailed: some View {
+        VStack(spacing: Spacing.xs) {
+            Text(SiteCommentsWording.moreFailed)
+                .font(.footnote)
+                .foregroundStyle(Style.inkSecondary)
+            Button(SiteCommentsWording.tryAgain) { model.loadMore() }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Style.accent)
+                .frame(minHeight: Metrics.tapTarget)
+                .accessibilityIdentifier("siteComments.moreAgain")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Spacing.s)
+        .accessibilityIdentifier("siteComments.moreFailed")
+    }
+
+    /// Above the first comment, scrolling with the thread: whose words these are, and, when the
+    /// sheet was opened at a comment that is gone, that it is.
+    private var listHead: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            if model.showsGoneNotice {
+                Text(SiteCommentsWording.gone)
+                    .font(.subheadline)
+                    .foregroundStyle(Style.ink)
+                    .padding(.horizontal, Spacing.m)
+                    .padding(.vertical, Spacing.s)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Style.card, in: RoundedRectangle(cornerRadius: Radius.large, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: Radius.large, style: .continuous).strokeBorder(Style.hairline, lineWidth: 0.5) }
+                    .accessibilityIdentifier("siteComments.gone")
+            }
+            Text(SiteCommentsWording.publicLine(host: model.host))
+                .font(.footnote)
+                .foregroundStyle(Style.inkSecondary)
+                .accessibilityIdentifier("siteComments.publicLine")
+        }
+        .padding(.horizontal, Spacing.l)
+        .padding(.top, Spacing.m)
+        .frame(maxWidth: CGFloat(FixedChoices.commentReadingWidth), alignment: .leading)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// A like or a delete that failed: one line in a capsule over the list's foot, where the
+    /// shell's toasts sit over a page.
+    @ViewBuilder private var toast: some View {
+        if let message = model.toast {
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(Style.ink)
+                .padding(.horizontal, Spacing.l)
+                .frame(minHeight: Metrics.tapTarget)
+                // A lifted paper capsule, not glass: over the sheet's own paper glass has nothing to
+                // show and the line read as part of the comment under it.
+                .background(Style.card, in: Capsule())
+                .overlay { Capsule().strokeBorder(Style.hairline, lineWidth: 0.5) }
+                .shadow(color: Color(uiColor: Palette.floatingShadow).opacity(0.18), radius: 10, y: 3)
+                .padding(.bottom, Spacing.s)
+                .transition(Motion.prefersCrossfade ? .opacity : .opacity.combined(with: .offset(y: Spacing.s)))
+                .accessibilityIdentifier("siteComments.toast")
+                .accessibilityAddTraits(.updatesFrequently)
+        }
+    }
+}
+
+/// A top-level comment and, once opened, its sub-thread: the replies indented under it, oldest
+/// first, then "More Replies" while more exist.
+struct SiteCommentThreadView: View {
+    let thread: SiteCommentThread
+    let model: SiteCommentsModel
+    /// The last thread has no hairline under it.
+    var isLast = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SiteCommentRow(comment: thread.root, model: model, thread: thread)
+            // The sub-thread comes and goes as one piece, once it has something to show (the
+            // first opening's replies are on their way while the button already reads "Hide").
+            if thread.isExpanded, !thread.replies.isEmpty || thread.earlierReplies > 0 {
+                VStack(alignment: .leading, spacing: 0) {
+                    if thread.earlierReplies > 0 {
+                        more(SiteCommentsWording.moreReplies(thread.earlierReplies))
+                    }
+                    ForEach(thread.replies) { reply in
+                        SiteCommentRow(comment: reply, model: model)
+                            .id(reply.id)
+                            .transition(.siteCommentsReveal)
+                    }
+                    if thread.hasMoreReplies {
+                        more(SiteCommentsWording.moreReplies)
+                    }
+                }
+                .transition(.siteCommentsReveal)
+            }
+            if !isLast {
+                Rectangle().fill(Style.hairline).frame(height: 0.5)
+                    .padding(.horizontal, Spacing.l)
+                    .frame(maxWidth: CGFloat(FixedChoices.commentReadingWidth))
+                    .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func more(_ title: String) -> some View {
+        Button(title) { model.moreReplies(of: thread.id) }
+            .buttonStyle(SiteCommentActionStyle(color: Style.accent, alignment: .leading))
+            .padding(.leading, CGFloat(FixedChoices.commentReplyIndent))
+            .padding(.horizontal, Spacing.l)
+            .frame(maxWidth: CGFloat(FixedChoices.commentReadingWidth), alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("siteComment.moreReplies")
+    }
+}
+
+/// How a row comes into the list and leaves it: uncovered from its top edge as the rows under it
+/// move down, covered from its bottom edge as they move up, on the same animation as their move.
+/// So the list visibly makes room and closes it, and a row's words never show through another's
+/// (a fade in place did, for the length of the move).
+private struct SiteCommentsReveal: ViewModifier, Animatable {
+    /// 0: covered; 1: whole.
+    var shown: CGFloat
+
+    var animatableData: CGFloat {
+        get { shown }
+        set { shown = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.mask(alignment: .top) {
+            Rectangle().scaleEffect(x: 1, y: max(0, min(1, shown)), anchor: .top)
+        }
+    }
+}
+
+/// Reduce Motion's form of every move in the sheet (`Motion.crossfade`): when what is on screen
+/// changes structure, the sheet's layer crossfades from how it was to how it is, over
+/// `Motion.crossfadeDuration`, and nothing slides. It adds the fade in the same update that
+/// applies the change, so the old and new pictures are the two ends of one transition.
+private struct SiteCommentsCrossfade: UIViewRepresentable {
+    let structure: Int
+
+    final class Coordinator {
+        var structure: Int?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        defer { context.coordinator.structure = structure }
+        guard let before = context.coordinator.structure, before != structure, Motion.prefersCrossfade else { return }
+        // The sheet's own view: the hosting view this marker sits in.
+        var host: UIView = view
+        while let parent = host.superview, !(parent is UIWindow) {
+            host = parent
+            if String(describing: type(of: host)).contains("HostingView") { break }
+        }
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = Motion.crossfadeDuration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        host.layer.add(fade, forKey: "siteComments.crossfade")
+    }
+}
+
+extension AnyTransition {
+    static var siteCommentsReveal: AnyTransition {
+        let reveal = AnyTransition.modifier(active: SiteCommentsReveal(shown: 0), identity: SiteCommentsReveal(shown: 1))
+        // A row that goes also lets go of its ink at once (`Motion.stepFadeOut`), so the rows
+        // rising over its place never cross its words.
+        return .asymmetric(insertion: reveal, removal: reveal.combined(with: .opacity.animation(.easeOut(duration: Motion.stepFadeOut))))
+    }
+}
+
+/// The sheet's pinned header: "Site Comments" in New York over the host in footnote, Done in the
+/// trailing corner. `SheetHeader`'s layout, paper, margins and hairline, with the host as a
+/// second line (phase 1b folds this into `SheetHeader` as an optional subtitle).
+struct SiteCommentsHeader: View {
+    let host: String
+    let onDone: () -> Void
+    @State private var safeInsets = EdgeInsets()
+
+    var body: some View {
+        SheetHeaderLayout(gap: Spacing.m) {
+            ZStack {}
+            VStack(spacing: 0) {
+                Text(SiteCommentsWording.title)
+                    .font(.system(.headline, design: .serif))
+                    .foregroundStyle(Style.ink)
+                // The key itself, in ASCII: the exact name the tap sent.
+                Text(host)
+                    .font(.footnote)
+                    .foregroundStyle(Style.inkSecondary)
+                    .truncationMode(.middle)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(SheetHeader<EmptyView, EmptyView>.titleScaleFloor)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            ZStack { SheetDone(onDone: onDone) }
+                .lineLimit(1)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .fixedSize()
+        }
+        .frame(minHeight: Metrics.tapTarget)
+        .padding(.leading, max(0, Spacing.l - safeInsets.leading))
+        .padding(.trailing, max(0, Spacing.l - safeInsets.trailing))
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safeInsets = $0 }
+        .padding(.top, 12)
+        .padding(.bottom, 6)
+        .background { PaperBackground().ignoresSafeArea(edges: [.top, .horizontal]) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Style.hairline).frame(height: 0.5) }
+    }
+}
+
+/// A thread that can't show: the symbol and one sentence, as `PaperEmptyState` draws them, and
+/// Try Again under it only where a second try can help.
+struct SiteCommentsNotice: View {
+    let message: String
+    let systemImage: String
+    let retry: (() async -> Void)?
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(spacing: Spacing.l) {
+            VStack(spacing: Spacing.s) {
+                Image(systemName: systemImage)
+                    .font(.title)
+                    .foregroundStyle(Style.inkSecondary)
+                    .accessibilityHidden(true)
+                    .padding(.bottom, Spacing.xs)
+                Text(message)
+                    .font(.body)
+                    .foregroundStyle(Style.inkSecondary)
+                    .accessibilityIdentifier("siteComments.notice")
+            }
+            if let retry {
+                Button(SiteCommentsWording.tryAgain) { Task { await retry() } }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Style.accent)
+                    // The summary's Try Again: a full 44 pt target, white on the accent by day.
+                    // By night the accent on paper is pale, and the label is the paper's deep tone.
+                    .foregroundStyle(colorScheme == .dark ? Color(uiColor: Palette.background) : .white)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("siteComments.tryAgain")
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, Spacing.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+#endif

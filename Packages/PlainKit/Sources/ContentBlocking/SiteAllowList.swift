@@ -8,6 +8,16 @@ import Foundation
 public protocol SiteAllowListStore: Sendable {
     func loadAllowedSites() async throws -> Set<String>
     func saveAllowedSites(_ sites: Set<String>) async throws
+    /// The sites where the user chose Open Anyway on a page the pages list blocked
+    /// (`ContentBlocker.openPageAnyway`): there that list stays off, the others stay on.
+    func loadOpenedPages() async throws -> Set<String>
+    func saveOpenedPages(_ sites: Set<String>) async throws
+}
+
+extension SiteAllowListStore {
+    /// A store that keeps no pages opened anyway (tests, previews).
+    public func loadOpenedPages() async throws -> Set<String> { [] }
+    public func saveOpenedPages(_ sites: Set<String>) async throws {}
 }
 
 /// How a page's host maps to an allow-list entry.
@@ -32,5 +42,74 @@ public enum SiteKey {
             guard let dot = candidate.firstIndex(of: ".") else { return false }
             candidate = String(candidate[candidate.index(after: dot)...])
         }
+    }
+}
+
+extension SiteKey {
+    /// Calls `body` with each entry that covers `site` (`host(_:isIn:)`): `site` itself, then
+    /// each parent domain (`m.example.com`, `example.com`, `com`). One call per label.
+    static func forEachEntry(covering site: String, _ body: (String) -> Void) {
+        var candidate = Substring(site)
+        while true {
+            body(String(candidate))
+            guard let dot = candidate.firstIndex(of: ".") else { return }
+            candidate = candidate[candidate.index(after: dot)...]
+        }
+    }
+
+    /// Takes `site` and every entry that covers it out of `sites`: one lookup per label, whatever
+    /// the set's size.
+    static func removeEntries(covering site: String, from sites: inout Set<String>) {
+        forEachEntry(covering: site) { sites.remove($0) }
+    }
+}
+
+/// A private session's site choices layered over a regular set of `SiteKey` entries: the
+/// session's latest choice decides each entry it touched, the regular set decides the rest. The
+/// result is kept, so a check reads it like the regular set; it is rebuilt only when the regular
+/// set changes (`rebase`). Memory only, as the private session is.
+///
+/// Same result as replaying every choice in order over the regular set: a choice touches only its
+/// own entries (an insert its site, a removal the site and the entries covering it), so each
+/// entry ends as its last choice left it.
+struct SiteOverlay {
+    /// The entries the session decided: true in the set, false out of it.
+    private var choices: [String: Bool] = [:]
+    /// The regular set with `choices` over it. Meaningful only while `isActive`.
+    private(set) var sites: Set<String> = []
+
+    /// True once the session made a choice.
+    var isActive: Bool { !choices.isEmpty }
+
+    /// Puts `site` in the set. `base` is the regular set now.
+    mutating func insert(_ site: String, over base: Set<String>) {
+        if choices.isEmpty { sites = base }
+        choices[site] = true
+        sites.insert(site)
+    }
+
+    /// Takes `site` and the entries covering it out of the set. `base` is the regular set now.
+    mutating func removeEntries(covering site: String, over base: Set<String>) {
+        if choices.isEmpty { sites = base }
+        SiteKey.forEachEntry(covering: site) { entry in
+            choices[entry] = false
+            sites.remove(entry)
+        }
+    }
+
+    /// The regular set changed: the session's choices go over the new one.
+    mutating func rebase(_ base: Set<String>) {
+        guard !choices.isEmpty else { return }
+        var sites = base
+        for (entry, included) in choices {
+            if included { sites.insert(entry) } else { sites.remove(entry) }
+        }
+        self.sites = sites
+    }
+
+    /// The private session ended.
+    mutating func removeAll() {
+        choices = [:]
+        sites = []
     }
 }

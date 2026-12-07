@@ -129,7 +129,7 @@ tap follows the swipe up's predicate (principle 3), so the button and the gestur
   More, a user who never sees the tip loses nothing. Tips are off under UI tests and perf runs
   (`-Plain…` launch arguments).
 - **Teaching gestures to people who never saw the intro (2026-12-02).** The same kind of
-  one-time TipKit tip, at the moment it helps, never a what's-new screen: the pinch to
+  one-time TipKit tip, at the moment it helps, never a what's-new screen except an owner-ordered update intro: the pinch to
   summarize, inside the summary sheet under its title, when Summarize Page was chosen from the
   menu after two earlier times ("Pinch to Summarize", "Pinch in on a page to summarize it.");
   drag to split, over the strip or the sidebar right after a tab drag lands there, after three
@@ -334,6 +334,7 @@ Duo's outer screen. Without a page (the start screen) it holds the rows from the
 | Zoom row (magnifier −, %, magnifier +) | — | shown | shown; − / + dim at the ends; the % always in ink, a tap resets it, no tap at 100 % | — | — | — | Zoom acts on the page, which is hidden under the reader. VoiceOver hears the row as "Zoom". |
 | Desktop Site (checked while on) | — | http(s) | http(s) | http(s) | — | — | A remembered Desktop Site choice can be why a page fails, so the switch back stays (it retries the load). Under the reader it would act out of sight. Site Settings' items are named for the thing they control and checked while it is on; a tap switches it (clarity audit 20). Checked when the page that shows is the desktop site (set when a page commits, corrected for a page from the back-forward cache), so after a fold it reads what the page is, not what the next page will be. A choice is remembered for the site and wins over the fold (§7). |
 | Content Blocking (checked while on) | — | http(s) | http(s) | http(s) (blocking can cause the failure) | — | — | Applies by reloading. Private tabs: shown, kept for the private session only (never saved; a site a private tab has not decided follows the regular choice). Off for a site stops ad and tracker blocking; the cookie list follows Cookie Banner Blocking. |
+| Open Blocked Pages (Site Settings, under Content Blocking) | — | on a site where the user chose Open Anyway, blocking on | on a site where the user chose Open Anyway, blocking on | — | — | — (Site Settings is not under the reader) | Checked while the site is remembered; a tap forgets it and reloads, so a blocked page shows its error page again. Absent everywhere else: nothing to undo. Private tabs: the private session's choice (`ContentBlocker.openPageAnyway`; docs/decisions.md, "Open Anyway on a page Plain blocked"). |
 | Privacy Report (Site Settings, under Content Blocking) | — | when a tracker was blocked on this page | when a tracker was blocked on this page | — | — | — (Site Settings is not under the reader) | Subtitle "3 trackers blocked". Hidden at 0 and where blocking is off for the site: nothing to report (a page with no trackers is the normal case, not news). Opens the page's report (the trackers by domain); in a regular tab its "Last 30 Days" row opens the 30-day report, which a private tab never shows. Private tabs: the page's count shows, kept in memory only, never stored. The count is honest: only loads Plain's rules blocked for certain (docs/decisions.md, "Privacy Report"). |
 | Cookie Banner Blocking (checked while on) | — | http(s) | http(s) | — | — | — | In Site Settings. Applies by reloading. Private tabs: shown, kept for the private session only. Off for a site stops answering its banner and leaves the EasyList Cookie List out (its own compiled list), while ad and tracker blocking stays. |
 | Page Appearance (Site Settings, a submenu) | — | as Loaded | On every web page, in any colors of Plain's: the control's menu (Dark, Light, Off; Use for All Sites) | — | — | — | The way in while the pill shows no control (the page as made). Hidden on error pages and under the reader. Private tabs: shown, kept for the private session only, never the default. |
@@ -380,7 +381,7 @@ Duo's outer screen. Without a page (the start screen) it holds the rows from the
 | Find | Field, count ("12 matches"), list; "Type to find on this page." before typing; "No matches" | Return goes to the next match. Marks come off when the pane closes or the section changes. |
 | History | The History screen without Done | The pane has its own close. |
 | Edge swipe from the trailing edge | Opens it where it can show, it is closed, and the page has nothing forward (`canGoForward` false); with a page forward the edge is WebKit's swipe forward. While a Right sidebar is hidden and the page has nothing forward, the trailing edge shows the sidebar instead ("The sidebar" below) | Each edge is the page's history first, Plain's extra only where history has nothing, as Back's edge and the opener swipe (§8). A Safari user's swipe forward works on the inner screen too (docs/research/gestures.md). More's Show Side Pane is always there. |
-| Swipe toward the edge on the pane | Closes it | Same direction as it came in. Not from the divider's strip, which is the divider's. |
+| Swipe toward the edge on the pane | Closes it | Same direction as it came in. Not from the divider's strip, which is the divider's, and not on a list's row, whose swipe that way shows its leading actions (Messages' rows; final batch, 2026-12-06). Over a row, the pane closes from its seam: the divider's strip runs the pane's whole height, rows included, and a drag from it toward the edge closes the pane, as an iPadOS column's divider does (ui-polish-2, 2026-12-06). |
 | The divider's handle (a short capsule on the seam) | While the pane is open beside the page or over it, and not partly folded (the fold is the divider), not while it opens or closes | The seam is the place to resize; its 44 pt strip takes sideways drags only. |
 | Drag the divider | Same as the handle; not while the search sheet, a sheet, the gallery or a fold or rotation is running | Rests at Narrow, Half, Two Thirds (those that leave the page 375 pt); past the lines it closes the pane or hands it the whole width. |
 | Expand button (Full Width / Show Page) in the pane's header | Same as the handle | The visible way to the whole width and back: a gesture is never the only way. |
@@ -472,7 +473,7 @@ above still says what it shows, and the splash only covers it.
 | Situation | Splash | Why |
 |---|---|---|
 | Cold launch from the Home Screen or the app switcher (the app was not running) | Plays: the icon's world from the first frame, then the dive (0.66 s); on a search-first launch the keyboard rises as the dive lands | The owner: "for the startup." |
-| First run | Plays; the dive opens onto the intro | The intro comes after the splash. |
+| First run | Plays; the P's corner lies flat on the first frame and turns over to the icon's fold (0.36 s, a tap as it lands), then the dive (a build-up of taps to its end) opens onto the intro. Reduce Motion: the folded mark and the crossfade, no taps | The intro comes after the splash; the owner: "have the logo animate the fold before the zoom in." |
 | Cold launch by a link from another app, a widget, a shortcut, a Spotlight result or Handoff | None | A link always wins: the page comes first. |
 | Return from the background (the app still running), however long away | None | Not a startup; the user is where they left off. |
 | A second window (Open in New Window), or a scene the system makes later | None | Once per launch. |
@@ -480,11 +481,70 @@ above still says what it shows, and the splash only covers it.
 | The app leaves the foreground while it plays, or was launched in the background and never came forward | Gone at once, nothing drawn in the background; no splash when it comes forward later | That is a return, not a startup. |
 | Reduce Motion | The icon's world, then a 0.2 s crossfade to the app; no dive | The motion table's rule. |
 | An isolated test run | None, unless `-PlainSplash` is given | Hundreds of UI tests launch the app; the perf launch tests and the splash's own tests pass it. |
+| A startup where an update intro is due | Plays; the dive opens onto the browser with its keyboard held; the update intro comes in as the splash ends | Nothing is built during the dive. |
 
 The splash follows the Home Screen icon as it is (`AppIcons.current`), not the app's own
 Appearance setting. Every icon looks the same on a light and a dark Home Screen, so the splash
 does too: it is the picture in the icon picker. The intro's mark wears the same icon's colors,
 and the icon picked on the intro's icon step from then on.
+
+### Update intros
+
+A short intro to one new feature, ordered by the owner, shown once per device to people who
+finished the intro before it (docs/research/update-intro.md). The intro's own step for that
+feature (rarely a few), with "New in Plain" in the rings' place, and Done. The first is Messages
+(docs/research/messages-update-intro.md), on in every build since the Messages release, 2026-12-06 (`FixedChoices.updateIntroMessagesShips`).
+
+| Situation | Shows | Why |
+|---|---|---|
+| A cold launch to a search whose splash ran to its end | Yes, as the splash ends; the keyboard waits under it | Between tasks |
+| A launch to the last tab within 4 hours | No, next time | Mid-task |
+| A touch or typing during the splash, a fold, the splash missed | No, next time | The user acted first |
+| A link, a widget, a shortcut, Spotlight, Handoff, a new window | No, next time | A link always wins |
+| A return from the background | Never | Not a startup |
+| The intro's own "not now" conditions (e.g. offline) | No, next time | It could only fail |
+| The intro's own "not needed" conditions (e.g. already signed in) | Never | They know the feature |
+| Shown once (any answer, or none), or met in onboarding | Never again | Once |
+| An earlier intro seen | The new one, once | Each is its own |
+| One slide | "New in Plain", the music's glyph; no Skip (the slide's own Not Now or Done is the way out) | Two exits would repeat each other |
+| Two or more slides | The rings after "New in Plain", Skip on every slide but the last | As onboarding |
+| Plain Dev or a Debug build | Settings > About has "Show Update Intro", which shows it now | A fresh install is a new user and would never see it |
+
+While it is up, no tip starts (it takes the launch's tip slot) and the empty-tab default-browser
+card stays away for the launch. A link from another app ends it at once.
+
+### Screens with music: the music glyph (2026-12-05)
+
+The first-run intro, the update intros and Passport's sign-up (reached from an intro) play the
+soundtrack, heard and felt (docs/research/intro-sound.md, intro-haptics.md). One glyph
+(`MusicToggle`; `speaker.wave.2`, `speaker.slash` when off) turns the music and the haptic music
+off and on together. Owner, 2026-12-05: "by default play unless user toggles it, and it shouldn't
+save its state on restart; this simplifies the music thing", and "music and haptics mute should
+be one button, not two separate controls."
+
+| State | The glyph | Why |
+|---|---|---|
+| A screen with music | Shown from the first step after the splash to the end: in the top row immediately before Skip (alone at the trailing edge where there is no Skip; in Passport's header before its close control). White on the dawn's sky, ink on paper. 12 pt to Skip, its target reaching past the symbol | It acts on this screen only, so it lives there |
+| On (every launch starts here) | `speaker.wave.2`; heard whether the ringer is on or off, and felt on a phone with a Taptic Engine. VoiceOver: "Music", "On", a toggle | The owner's default |
+| Off | `speaker.slash`; the sound fades out over 1.2 s and the feel with it. VoiceOver: "Music", "Off" | One tap from the default |
+| Its choice | Held for the app's session: the same on every later step, update intro and Passport in that launch; On again after a relaunch. Nothing is saved (earlier builds' saved choices are deleted) | Owner, 2026-12-05 |
+| No Taptic Engine (every iPad) | Shown; it is the music's alone | The sound is still there to turn off |
+| Low Power Mode, a hot phone, the haptic engine failed | Shown while the sound can change; the feel is off | The glyph still acts on the sound |
+| Another app's audio is playing, or a page is playing sound | Not shown while it plays (another app: back with the music's fade-in when it stops, asked every 2 s) | Silent whatever it says |
+| The sound failed or headphones were pulled, on a phone with the feel | Shown: it acts on the feel | An outside cause took only the sound |
+| Off, typing a handle (Passport), the keyboard up, a sheet of Plain's over the step, Plain not active, a call, VoiceOver | Shown, in its state | Never hidden for a choice the user can undo |
+
+A tap swaps the symbol with the system's replace effect (a crossfade under Reduce Motion) and plays
+no haptic of its own: the music and its feel changing are the answer. On fades both in over 1.6 s;
+a step that began with the music off starts it from bar 1 with the usual fade-in. It never moves
+Skip: the spacer before it takes the room.
+
+### Plain's places: no music (2026-12-05)
+
+Settings, History, Favorites, Reading List, Archived Tabs, Downloads, Import, Passport outside
+sign-up and the Messages list play no music and show no music glyph. The lobby music was
+withdrawn the same day it was built (owner: "can be kept to intros, not in any other screen, that
+can get annoying"; `docs/research/lobby-music.md`).
 
 ### Tab gallery (Gallery mode, reachable with a card to show: `others ≥ 1`, or a page on screen)
 
@@ -529,6 +589,16 @@ and the icon picked on the intro's icon step from then on.
 | Page Appearance suggestion (a card: "Page Appearance", "Show every website dark, even ones made only in light?", No Thanks / Use Dark; in Plain's light colors over a dark-only page the mirror: "Show every website light, even ones made only in dark?", No Thanks / Use Light) | The page on screen could be converted (`available`): made only in light while Plain's colors are dark, or made only in dark while they are light (never a page that is dark for what it shows: a player, a map, a gallery, an editor), no page appearance chosen yet, 2 s after it was checked, if still the same page, the bar whole, the settings read, a regular tab, nothing else up (keyboard, sheet, gallery, reader, Find, another toast). Above the pill at the bottom, under it in the top bar. Gone after 8 s (not while VoiceOver runs), or at once on a navigation, a tab or pane-focus change, a sheet, the keyboard, the bar collapsing, a layout change or another toast. Use Dark (or Use Light) makes it the default page appearance and never touches Plain's own Appearance; No Thanks is final, for both wordings; untouched, it shows again on another site in a later session. Any page appearance chosen anywhere also ends it. `DarkPagesSuggestion`. |
 | Passkeys aren't available in Plain yet. Use your password. | A page on screen asked for a passkey and Plain refused it (no web-browser entitlement yet, so WebKit would too). Once per site per launch; never for silent (conditional) requests or background tabs. Never in the TestFlight app since the entitlement (2026-12-02): only Plain Dev, which signs without it (`WebBrowserEntitlement`), shows it. |
 
+### Links that belong to an app (docs/research/app-links.md)
+
+| Control or event | Shows when | Never |
+|---|---|---|
+| "Open this link in another app?" (Cancel / Open) | A page on screen goes to another app's scheme: any tap; without a tap, the page itself (not an iframe), at most 2 per 10 s per tab. Mail, Messages, phone and FaceTime links only when not really tapped (a tapped one opens at once; with VoiceOver or Switch Control running they ask, since their activation cannot be told from a script's). Shortcuts links always. | Untapped iframes; background tabs; after a Cancel, until a real tap or a navigation the user starts; `intent:` links (a tap loads their web fallback, else nothing). |
+| Toast "Couldn't open this link." | A custom-scheme open failed (after Open, or a tapped mail, message or call link with no app). | More than once per tab per page; for a background tab. |
+| Toast "No app opened this link." | A post card's Open in App found no app. | — |
+| A new tab for a link from another app | iOS said no app claims the link, or `appLinkArrivalWait` (3 s) passed since the link arrived with no answer (the tab then shows the address and the load bar, and loads on a late "no"). In arrival order. | When the app took the link: Plain stays as it was. For a widget, Siri, Shortcuts, Spotlight or Handoff link the app is never tried. |
+| A tab Plain made for an outside link closes by itself | An app took a redirect hop of that link before any page committed. No Reopen toast; the tab that was on screen before shows again. | After a commit, Stop, a finger down on the page, the address field, Back or another load in the tab; in a private tab; for a post frame's own tab. |
+
 ### Closing a tab (one close for every surface, docs/research/tab-model-2026-11-30.md, F3)
 
 Every close of one tab runs one function (`BrowserViewController.closeTab`): × on a card, the
@@ -544,7 +614,7 @@ one toast for the batch, nothing in private.
 | Last of its list | The list's fallback shows: a new empty tab of the same mode and profile (`TabStore.fallbackTabIDs`), with the search field (the switcher leaves for it). Never "no tab" (principle 1 of the tab model). Reopen and content arriving from outside (a link from another app, a widget, a system search, a dropped link, a new window's page) fill the fallback while it is on screen instead of adding a tab; an empty tab the user opened is never filled. New Tab of its mode (⌘T, the switcher's "+", a widget) takes it as the user's tab; New Tab of the other mode replaces it, with no trace. It stops being a fallback once something loads in it or another tab of its list shows. |
 | Next | Only when the closed tab was on screen: its opener (a child still on its first page), else the right neighbour, else the left one. A tab closed off screen (a card, a row, the unfocused half's own ×) changes nothing on screen besides its own pane. |
 | Undo | A close that made a batch (a regular tab with a page) registers ⌘Z and shake for exactly that batch, from every surface, Back and `window.close()` included; Reopen Closed Tab reaches it too. |
-| Toast | The Reopen toast for a close by hand (the switcher shows its own); none for Back or `window.close()`. A toast is bound to its batch: Reopen brings back that close, never a later one. |
+| Toast | The Reopen toast for a close by hand (the switcher shows its own); none for Back, `window.close()` or a tab an app took the link of ("Links that belong to an app"). A toast is bound to its batch: Reopen brings back that close, never a later one. |
 | Private | Tab undo is off while the window is private: no Reopen Closed Tab in the menus or on the start screen, no ⌘Z or shake, and a Reopen toast left from a regular close does nothing. It would leave private to bring back a regular tab. |
 
 ### Sheets (Sheet mode)
@@ -566,6 +636,22 @@ one toast for the batch, nothing in private.
 | Settings → Appearance | Always shown and enabled: it applies on every screen. Its footer is one sentence for the current choice. |
 | Settings → Tab Layout | Shown only where side tabs can show (width and height both regular) and only once side tabs are built. Elsewhere it would be a choice that changes nothing. |
 | Settings → App Icon, and the intro's icon step | Shown only where the icon can change (`AppIconSupport`: `supportsAlternateIcons`, and not an iPhone app on a Mac, whose Dock icon can't change). Elsewhere the row is not in Settings and the intro goes from What's inside straight to the blocking demo, its step rings one fewer. Decided from the capability, never the device model. |
+
+### Messages safety (2026-12-05, msg-safety lane)
+
+Rules: `docs/messages-moderation.md` §4.3, §5, §7.4; placement §5 and §8. Code: `FeatureUI/MessagesSafety/`.
+
+| What | Shows when | Never |
+|---|---|---|
+| Report… (message menu) | A message someone else sent, received on this device with text or a card, under 30 days old (its evidence is kept 30 days) | On own messages, unsent or unreadable ones, or older ones (nothing could be verified) |
+| Report sheet | "What Plain gets" first: the reported ones with a filled check, then "Show Nearby Messages", which lists the context (10 each side, 40 items at most, an edit counting as an item) in place, each with a plus (a tap reports it too); the footer says it in numbers ("Plain gets this message and 10 messages near it, so it can see what happened."). Then "Why are you reporting this?" with the categories, none picked at first. A tap on a context message reports it too; the last reported one can't be unchosen. Note (optional, 280). "Block @ana" switch while exactly one person is reported and not blocked. Send is enabled with a category. Sending: a spinner in Send's place, Cancel stays, swipe-down off | No step two, no second confirmation: the preview is the confirmation |
+| Report sent | "Sent to Plain." with a check that lands (`success`), or "Report will send when you're online." with a clock; the sheet closes after 0.9 s. A block sent with it that failed keeps the sheet up: "Couldn't block @ana." with Done and Block | A count, a status for later (phase 1 has none) |
+| Report over the limit | Send disabled, the footer says "You can send more reports tomorrow. You can still block.", and the switch becomes a Block button | Retry |
+| Report with nothing to send (a person with no reportable message) | "No messages to report." with Block | Send |
+| Block @ana (menus) | Confirmed: "Block @ana?" / "Their messages and invites stop. They aren't told." Then `success` once the server answers. Unblock (when blocked) acts at once | A toast; telling the blocked person |
+| Passport → privacy rows | Notifications ("Not set up" with Turn On while iOS has never asked; "On", "Delivered Quietly" or "Off" after; opens Plain's notification settings), Read Receipts (switch), Blocked ("None" or the count) | A "who can add me" choice (`FixedChoices.messagesRequestsFromAnyone`) |
+| Blocked list | People A to Z with Unblock (button and swipe). The row leaves at once; a refusal brings it back with "Couldn't unblock." Empty: "No one is blocked." | A confirmation for Unblock |
+| Ban notice | In place of all of Messages while `bannedRule` is set: "Your account was ended for breaking rule n.", the rule's title, "Questions and appeals: plainbrowser.com/support", Sign Out, Delete Account | Anything else of Messages |
 
 ### iCloud sync (2026-12-03, sync lane)
 
@@ -594,6 +680,9 @@ apply only to what it leaves open.
    → loaded. Crashed and resend have one button each (Reload); failed has Try Again. Failed for
    want of the network while cellular data (or Wi-Fi) is off for Plain: "Cellular data is off for
    Plain." with Open Settings, and Try Again under it; turning it back on reloads the page.
+   Blocked by Plain's pages list (WebKit 104): "Plain's ad and tracker blocking stopped
+   this page." with Go Back (to the page the load left, or as Back) and Open Anyway under it, or Open
+   Anyway alone; no Try Again. Open Anyway remembers the site and loads the page.
    **Stop** ends a load without an error page. Stopped before the new page committed: the tab
    stays on the page it was showing, with that page's address and controls; a tab that had no
    page goes back to Start. Stopped after commit: the partly loaded page counts as loaded, with
@@ -799,3 +888,154 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
     open (first run, iPhone) the search sheet took the tap from Private Tab, Reopen Closed Tab and
     Archived Tabs, and private tabs could not be reached from the start screen → a touch on a
     control (or the spinnable mark) is the control's; only the start screen's paper opens search.
+
+## Passport (2026-12-05, msg-passport lane)
+
+| Control | Shows when | Otherwise |
+|---|---|---|
+| Continue with Apple | Signed out, or the session ended ("Sign in again to use Messages."), through the email and code parts too (one tap to change one's mind) | Gone once the account is in (the profile, the print) |
+| Continue with Email | Signed out, until tapped: it opens into the email field in place | The email field in its place |
+| Email field's arrow (Send Code) | The email part is open | Change, while the code is out; a spinner while the code is sent |
+| Code field, Open Mail, Resend Code | A code was sent (under the address). Open Mail only with a mail app Plain can open; Resend on 30 s after a send | Not shown |
+| "No email? Check your spam folder." | The code part, once Resend Code is on, with no failure and no resend | Not shown |
+| Name, username, Continue | A new account (needs a username) | Not shown |
+| Test Sign-In | Debug builds of Plain Dev, or the fixtures | Not in the build's UI |
+| Music glyphs in the Passport's header | Never: Passport from the browser has no music (only an intro's own Messages step plays it, in place) | Not shown |
+| Invite field's Continue | The text is a code or this build's invite link | Disabled |
+| Handle's Continue | The server said the handle is available | Disabled |
+| Scan a Code (row, tile) | The device has a back camera | Left out |
+| Requests row | At least one incoming request | Left out |
+| Notifications row | Notifications are off ("Off", opens Plain's notification settings), delivered quietly, or never asked ("Not set up", asks) | Left out |
+| Turn On card (Notifications) | Right after a sign-up's print or a sign-in, on the sheet or the intro's Messages step, while iOS has never asked and the card was never answered on this device (`PassportNotificationsRules.offersStep`) | Not shown; the flow goes straight on |
+| Invite a Friend | The account may mint, or holds an unshared code | Disabled, with the reason and date in the footer |
+| "@ana scanned your code." row | A scan matched a code that is on screen now | Not shown; the request is an ordinary one |
+| Found card's button | The check gave an action (Add, Message, Accept, Unblock) | A line in its place; Try Again for a failure that can pass (at most 3) |
+| Share Plain (Settings > About) | Always | — |
+## Site Comments (2026-12-05, site-comments lane)
+
+Spec: `docs/research/site-comments.md`, section 8. One predicate each, tested.
+
+- **The page sheet's row** ("Site Comments" over the host, after Zoom): a regular tab whose page
+  is loaded, or whose Reader is open, and whose address has a thread (`CommentHost.key`: web
+  schemes, default port, a public host; `www.` folds). Hidden in private tabs, on the start
+  screen, while loading, on failed and crashed pages, on pages without a key, and in a window
+  where Messages is not wired. `ControlRules.siteComments(hostKey:)`. Never on the pill, the
+  bar, the page or the side pane; no count, badge or tip.
+- **Nothing before the tap.** The key is worked out when the page sheet opens; the client is
+  made and the first read sent on the row's tap.
+- **The sheet's states**, each alone: loading (nothing for 0.5 s, then the spinner), the thread
+  (or "No comments yet."), a failed read ("You're offline.", "Site Comments couldn't load.", with
+  Try Again), an off state with no button and no composer ("Comments are off for this site.",
+  "This site's owner turned off Site Comments.", "Site Comments are off right now."). An off
+  state wins over everything, also when a later answer brings it.
+- **The composer's place:** the field (signed in, the thread takes writes); "Sign In to Comment"
+  (signed out, or an account without a handle or session); "Commenting is paused right now."
+  (read-only); the ban's line (banned). It follows the account while the sheet is open.
+- **Actions** (`SiteCommentsModel`): Reply and Like show signed out (they open the Passport
+  screen, then happen once) or signed in while the thread takes writes; Unlike on a comment this
+  phone liked, in every mode; Report signed out and signed in, never on one's own; Delete on
+  one's own; Copy Text always; Send in Messages signed in with a conversation; Block signed in,
+  on others'. A banned account is offered none but Copy Text.
+- **One post at a time:** the field is empty and disabled ("Posting…") until the server answers.
+## Messages: notifications and sharing (2026-12-05, msg-push lane)
+
+Rules: `docs/research/messages-notifications.md` (rows, sound, wording) and
+`docs/research/messages-placement.md` §4 (the share sheet). Decisions: `docs/decisions.md`,
+"Messages: extensions" and "Messages: push environments".
+
+### Notifications
+
+| What | When | Why |
+|---|---|---|
+| The permission prompt | Only on a Turn On: the card after sign-up or sign-in, the conversation's line, or the Passport's row (docs/research/notification-permission.md). A grant made later in the Settings app is picked up the next time Plain becomes active | Asked where it means something; a No is changed in Settings, not nagged. |
+| The conversation's line ("Know when Ana replies.", Turn On, ×) | Once per device, over the composer, after a message the person sent has left, while iOS has never asked (`offersLine`) | The second chance after Not Now, in place; never an alert. |
+| A notification | Only while Plain is not active. Active: no banner, row or sound, for every push | The conversation or the Messages caption shows it. |
+| Rows per conversation | At most two: messages, and mentions and replies to you. Each is replaced in place and grouped under the conversation | One row says the latest; a burst is not a pile. |
+| Title, text, avatar | The sender's name and picture (a group: its name, "Ana: …"), the message; "4 new", "2 mentions", "Ana and 3 more · 9 new" below when more wait | Who and what, as the conversation would show. |
+| "New message" | The push could not be opened or checked (keys or snapshot missing, a sender not trusted, a blocked sender), and under hidden previews | Never a name or text Plain cannot vouch for. |
+| Sound and screen | As the server chose, or quieter: a reaction, an unverified mention and a muted conversation never sound or light the screen. A muted group still alerts for a mention of you or a reply to you | Mute means quiet; a mention is about you. |
+| Reply (the notification's one action) | On every message notification. Text field with Send; sends as the composer does | Answer without opening Plain. Nothing else earns a place there. |
+| Tap | Opens that conversation | — |
+| Rows and the badge | A conversation with nothing unread loses its rows; the badge is the unread count; signed out, both are cleared | They stay true to what is unread. |
+
+Signposts: `messages.notification.reply` (interval), `messages.notification.open` (event).
+
+### The share sheet ("Plain" in another app's share sheet)
+
+| Control | Rule | Why |
+|---|---|---|
+| Cancel | Always, pinned in the header; gone once the outcome shows | The way out never scrolls away. |
+| Send | Only with something to send and a conversation to send it to; dimmed until one is picked. Its title is the outcome: "Send", "Send to Ana", "Send to 2" (VoiceOver: "Send separately to Ana and Leo") | A button that says what it will do. |
+| The link (or text) | Always, first: its title and site | What is being sent. |
+| "Add a message…" | With the picker | A note with a link is optional. |
+| Search | With the picker; filters by name and handle | Past a screenful of conversations. |
+| A conversation row | Accepted conversations, most recent first: avatar, name, "@handle" or "4 people", and a circle that fills when picked. A tap picks or unpicks; several picks are separate sends | Picked state on the row itself. |
+| "No conversations yet. Start one in Plain, then share this again." | Signed in with no conversation; no Send, no picker | One sentence, no dead control. |
+| "Plain can send links and text." | The shared item holds neither | — |
+| "Open Plain and sign in to Messages to send this." + Save for Later | Signed out. Save for Later only with something to save | An extension cannot open Plain; the item is kept 7 days and offered once after sign-in. |
+| The outcome | A filled check and "It sends the next time you open Plain." (or "Saved for later"), alone, for 2.2 s (4.5 s under VoiceOver, so the announcement is heard), then the sheet closes | It never promises a delivery time. |
+| A failed pick's line (above the link) | After a Send that reached only some picks, or none, with the session still on: what failed and why, then who it still goes to. "Couldn't send to Ana: that chat is gone." (the chat left the list); "Couldn't save it for Leo. Free up space on your iPhone, then tap Send again." (Leo stays picked). The sent picks are never sent again. When nothing is left to try again and something was sent, the line is the outcome instead (4 s, an unfilled tint) | Each failure in its own words, with what to do; one chat never holds back the others. |
+| A sign-out during Send | The signed-out state above, nothing written | The real cause, not a guess. |
+| "Couldn't save this. Free up space on your iPhone, then try again." + Save for Later | Save for Later failed; nothing of it is left | A failed save never closes the sheet silently. |
+
+Signposts: `messages.share.open`, `messages.share.send` (intervals).
+
+## Messages: the interface (msg-ui lane, 2026-12-05)
+
+Each row names its signpost (`Signposts+MessagesUI.swift`).
+
+| Control | Shows when | Signpost |
+|---|---|---|
+| Messages chip (page sheet, first of the places) | The app has Messages (`MessagesEntry`), in every mode. Second line "2 new" while something is unread | `messages.open` |
+| Messages section (side pane, fourth segment) | The side pane can show and the app has Messages | `messages.open` |
+| Send in Plain (page sheet row) | A regular page that can be shared, not private, with at least one conversation | `messages.sendPage`, `messages.sendPage.sent` |
+| Done (list) | Full screen only; the pane has its own close | `messages.close` |
+| New Message | Always on the list. A tap on a person opens the conversation with them at once (no Start step; owner, 2026-12-06); the row spins while a new one is made, and a failure keeps the sheet up with its line | `messages.new` |
+| New Group (New Message, first row) | New Message with nothing typed, groups can be made, and two or more friends. Turns the rows into checkmarks under a "Group name (optional)" field, titled New Group, with Back and Create; Create needs two people ("Pick 2 or more people." until then) | `messages.new` ("group") |
+| Add a Friend (New Message, under New Group) | New Message with nothing typed, and the Passport's flow is connected | `messages.new` ("addFriend") |
+| Setup line (list) and the empty list's setup | This phone is still setting up Messages (`MessagesUIModel.setup`, review N4): over the rows, its title (a tap opens the Passport when there is a choice); with no rows, in the empty list's place, the title, what is happening and, for a choice, Open Passport. Add a Friend waits for it | `messages.setupBanner` |
+| Search row | The list has a conversation or a request | `messages.search` |
+| Connection line | Offline, cellular off for Plain, or the server unreachable; names how many wait to send | none (a state) |
+| Requests row | A request waits, and not while searching | none (opens the Passport's screen) |
+| Pinned avatars | A conversation is pinned; rows instead at accessibility sizes and while searching. The avatar's lower corner carries the row's mark that asks something: Not sent, else a key change waiting for Accept | `messages.openConversation` |
+| Row swipes and menu: Pin, Mark Unread | The data can do it (`ChatCapabilities`); Mark Read whenever unread | `messages.listAction` |
+| Row swipes and menu: Mute, Delete | Always. Mute asks how long; Delete asks first | `messages.listAction` |
+| Add a Friend (empty list) | The Passport's flow is connected | none (the Passport's) |
+| Back (conversation) | Full screen and pane | `messages.leaveConversation` |
+| Title (avatar, name) | Always; opens Info | `messages.info` |
+| Send | The field has text, or a link's card is ready | `messages.send` |
+| Reply line, Editing line (above the field) | A reply or an edit is under way; × ends it | `messages.reply`, `messages.edit` |
+| Card preview (above the field) | The text holds a link that has sat 0.35 s; × sends the link as text | `messages.composerCard` |
+| Jump to latest | The newest message is more than 320 pt below; counts what arrived meanwhile | `messages.jumpToLatest` |
+| Message menu: reactions, Reply | A message that left | `messages.react`, `messages.reply` |
+| Message menu: Open, Open in <platform>, Copy Link | The message has a card | `messages.openPost`, `messages.copy` |
+| Message menu: Copy | The message has text | `messages.copy` |
+| Message menu: Edit, Unsend | The engine says the window is open | `messages.edit`, `messages.unsend` |
+| Message menu: Retry, Delete; "Not sent · Retry" line | The message did not leave | `messages.retry` |
+| "Not delivered to Leo · Review" line | A message held for someone's key change. Review (a tap, or VoiceOver's action) goes to the key change row with Accept, reading earlier pages until it is there (review N6) | `messages.jumpToKeyChange` |
+| The composer in a read-only chat | Left, removed or can't verify: the reason in the field ("Can't verify this group. Start a new one."), no text, no Send. A saved draft is dropped (review N11) | none (a state) |
+| Swipe a bubble toward the trailing edge | Reply (arms at 56 pt, `threshold` haptic; `selection` crossing back) | `messages.reply` |
+| Pull the history toward the leading edge | Each message's time | `messages.timestamps` |
+| A quote in a bubble | Tap jumps to the original, or says it is not available | `messages.jumpToQuote` |
+| Info: group name, Add People, Remove, Leave Group | A group, the data can manage groups, and (name, add, remove) the user is its admin | `messages.info` |
+| Info: Mute, Delete Conversation | Always (Delete for a DM) | `messages.info` |
+| Info's height when it opens | Half height in a window at least 800 pt tall; full height in a shorter one (the iPhone SE, the Duo's two screens), where half held only the avatar, and at the accessibility text sizes (`FixedChoices.messagesInfoTallBelowHeight`) | `messages.info` |
+| Back on a post tab's first page | The tab was opened from a card: zooms back into the card, fades when the card is gone, lands on the list when the conversation is gone | `messages.backToConversation` |
+
+### The post frame (msg-post-frame lane, 2026-12-05)
+
+A card of Instagram, TikTok or X opens in Plain's post frame in its tab (`FixedChoices.postFramePlatforms`;
+`docs/research/messages.md` §4 and §6). YouTube and every other address open as pages. Code:
+`WebEngine/PostFrame.swift`, `ShellUI/Messages/PostFrameView.swift`. Signposts: `Signposts+PostFrame.swift`.
+
+| Control or state | Shows when | Not when |
+|---|---|---|
+| The frame: header (platform symbol, author, handle and platform) over the embed | The tab's page is the frame (`Tab.showsPostFrame`). Black under a video, Plain's ground under a post. The address field shows the post's real address | The user went on to the full site |
+| "Open in <platform>" (header) | The frame shows the embed, loads it, or waits for a tap to reload. The platform's app when it is installed and claims the address, else the full site in this tab (`postFrame.openInApp`, `postFrame.leave`) | The fallback is up: it has the button itself |
+| A spinner in the stage, the bar's progress and Stop | The embed is loading (`postFrame.load`). Stop ends the bar's wait only | |
+| The fallback: "<Platform> can't show this post here.", Open in <platform>, Try Again | The platform will not show the post (removed, private, age-gated, embedding off, a wall, no answer in 15 s) | |
+| "Tap to reload" | The embed's web view went: its process ended, or a third embed took its place (`postFrame.reload`) | |
+| Reload | Reloads the embed | |
+| Back | The frame's first page: the conversation, as every post tab. The full site's first page: the frame again (`postFrame.return`), then the conversation | |
+| Share, Copy Link, Send in Plain, Favorite, Read Later | As on a page, with the post's real address | |
+| Reader, Find on Page, Translate, Zoom, Hide Distracting Items, Page Appearance, Desktop Site, Cookie Banners, Print, Summarize Page | Never in the frame (`ChromeState.isPostFrame`): they act on a web page, and the frame is Plain's own. They return on the full site | |

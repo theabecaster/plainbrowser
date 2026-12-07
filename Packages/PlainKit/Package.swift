@@ -30,19 +30,39 @@ let package = Package(
         .library(name: "SystemSync", targets: ["SystemSync"]),
         .library(name: "CloudSync", targets: ["CloudSync"]),
         .library(name: "WidgetUI", targets: ["WidgetUI"]),
-    ],
-    dependencies: [
-        .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.12.0"),
+        // Messages' engine, for the app target (push registration) and the Messages extensions
+        // (PlainNotifications, PlainShare); DesignSystem for the Share extension's views.
+        .library(name: "Messages", targets: ["Messages"]),
+        .library(name: "DesignSystem", targets: ["DesignSystem"]),
     ],
     targets: [
         // Layer 0: pure models and rules. Foundation only, nonisolated.
         .target(name: "BrowserCore"),
 
-        // Layer 1: persistence. GRDB, nonisolated, async API.
+        // Layer 1: persistence. Nonisolated, async API.
+        // PlainSQLite (docs/research/own-sqlite-design.md): Plain's own SQLite layer, below Storage.
+        // Foundation and SQLite only. Frontend/ holds values, rows, fetching, records and the
+        // migrator; Backend/ is the frozen contract over the SQLite C API.
+        // Everything in it is `package` access, so nothing leaks into Storage's API.
+        .target(
+            name: "PlainSQLite",
+            dependencies: ["PlainSQLiteShim"],
+            exclude: ["Backend/Shim"],
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
+        ),
+        // Backend-private C shim: sqlite3_db_config is variadic, so Swift cannot call it.
+        .target(
+            name: "PlainSQLiteShim",
+            path: "Sources/PlainSQLite/Backend/Shim",
+            linkerSettings: [.linkedLibrary("sqlite3")]
+        ),
         .target(
             name: "Storage",
             // PerfSignposts: maintenance and compaction intervals show up in Instruments.
-            dependencies: ["BrowserCore", "PerfSignposts", .product(name: "GRDB", package: "GRDB.swift")]
+            // PlainSQLite: Plain's own SQLite layer, the only way Storage reaches SQLite.
+            // MemberImportVisibility: a file sees only the members of modules it imports itself.
+            dependencies: ["BrowserCore", "PerfSignposts", "PlainSQLite"],
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
 
         // Leaves.
@@ -54,6 +74,15 @@ let package = Package(
         .target(name: "PlainShared", dependencies: ["BrowserCore"]),
         // PerfSignposts: the paper tile's generation shows up in Instruments.
         .target(name: "DesignSystem", dependencies: ["PerfSignposts"], swiftSettings: mainActorByDefault),
+
+        // The intro's music (docs/research/intro-sound.md): AVFAudio only, off the main thread. A
+        // leaf the UI calls. Resources: the rendered clips, their manifest and notes (score.json)
+        // and the soundfont's notice, written by scripts/make-soundtrack.sh.
+        .target(
+            name: "Soundtrack",
+            dependencies: ["BrowserCore", "PerfSignposts"],
+            resources: [.copy("Resources/Soundtrack")]
+        ),
 
         // Layer 2: the web engine and what plugs into it.
         .target(
@@ -93,9 +122,23 @@ let package = Package(
         // The system's copies of the favorites (Spotlight, the App Group file, widget timelines)
         // and the activities the system hands back. Engine layer: it reads Storage, never the UI.
         .target(name: "SystemSync", dependencies: ["Storage", "PlainShared", "BrowserCore"]),
-        // iCloud sync (docs/decisions.md, "iCloud sync"): CKSyncEngine over the GRDB databases.
+        // iCloud sync (docs/decisions.md, "iCloud sync"): CKSyncEngine over the app's databases.
         // Engine layer: it reads and writes Storage, never the UI; the app wires it to the shell.
         .target(name: "CloudSync", dependencies: ["Storage", "BrowserCore", "PerfSignposts"]),
+        // Messages' engine (docs/research/messages.md §8, "The app"). Phase 0 holds only the Debug
+        // card builder of the proofs (docs/research/messages-proofs.md): it compiles to nothing in
+        // Release. Engine layer: Foundation and ImageIO, no UIKit, no WebKit.
+        .target(name: "Messages", dependencies: ["BrowserCore", "PerfSignposts", "MessagesCore", "PlainSQLite"]),
+        // Messages' protocol core (docs/messages-protocol.md, docs/messages-api.md): keys, canonical
+        // bytes, seal and open, device lists, membership and the wire models, as pure code.
+        // Foundation, CryptoKit and BrowserCore (TestIsolation): no UIKit, no WebKit, no Storage. Networking and storage
+        // plug in later through protocols.
+        .target(name: "MessagesCore", dependencies: ["BrowserCore"]),
+        // People Nearby (docs/research/nearby.md): the Passport's drop-down of people around you
+        // with it open too. Bonjour over Wi-Fi behind a transport protocol (tests and captures
+        // script it), the server's token directory over Messages' session, and the session's rules.
+        // Engine layer: no UIKit.
+        .target(name: "Nearby", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PerfSignposts"]),
 
         // Layer 3: UI.
         .target(
@@ -114,6 +157,8 @@ let package = Package(
                 "PlainShared",
                 // Import from another browser: the system's import sheet and its stream.
                 "BrowserImport",
+                // Messages (phase 0: the Debug proofs' card builder only).
+                "Messages",
             ],
             swiftSettings: mainActorByDefault
         ),
@@ -125,7 +170,10 @@ let package = Package(
         .target(
             name: "FeatureUI",
             // BrowserImport: the import screen reads the picked files and runs the import.
-            dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport"],
+            // Soundtrack: the intro's music.
+            // Messages: the engine seam (`MessagesService`) the Messages screens and their safety read.
+            // Nearby: the Passport's People Nearby drop-down.
+            dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport", "Soundtrack", "Messages", "Nearby"],
             // The app icon colorways' previews for the icon picker (Brand/tools/icon_previews.sh).
             // Read only when the intro or Settings > App Icon shows them.
             resources: [.copy("Resources/AppIcons")],
@@ -135,42 +183,81 @@ let package = Package(
         // The widget extension's views (iOS only; empty on macOS). DesignSystem: the brand colors.
         .target(name: "WidgetUI", dependencies: ["PlainShared", "DesignSystem"]),
 
-        .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore"]),
+        // Test-only helpers shared by the test targets (Foundation only, never linked by the app):
+        // `SlowTests`, the PLAIN_SLOW_TESTS switch for long sweeps, stress, benchmarks and budgets.
+        .target(name: "PlainTestSupport", path: "Tests/PlainTestSupport"),
+
+        .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore", "PlainTestSupport"]),
+        .testTarget(name: "MessagesTests", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PlainSQLite"]),
+        // The protocol vectors and wire fixtures of docs/messages-fixtures as golden tests, read
+        // from the repo; state and property tests of the protocol's rules. macOS.
+        .testTarget(name: "MessagesCoreTests", dependencies: ["MessagesCore", "BrowserCore"]),
+        // People Nearby's session against a scripted radio and server, on macOS.
+        .testTarget(name: "NearbyTests", dependencies: ["Nearby", "MessagesCore", "BrowserCore"]),
         // Record mapping and every sync rule against a fake transport (no iCloud), on macOS.
         .testTarget(
             name: "CloudSyncTests",
-            dependencies: ["CloudSync", "Storage", "BrowserCore", .product(name: "GRDB", package: "GRDB.swift")]
+            dependencies: ["CloudSync", "Storage", "BrowserCore", "PlainSQLite"],
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
         // Links, the shared favorites file, the Spotlight sync with a fake index (macOS), and the
         // widget's timeline and rendered faces (iOS simulator, xcodebuild).
-        .testTarget(name: "SystemIntegrationTests", dependencies: ["PlainShared", "SystemSync", "Storage", "WidgetUI"]),
-        // The paper texture's generator: seamless, faint, centered on the Paper colors.
-        .testTarget(name: "DesignSystemTests", dependencies: ["DesignSystem"]),
-        .testTarget(name: "FeatureUITests", dependencies: ["FeatureUI", "Storage", "BrowserCore", "DesignSystem", "BrowserImport"]),
+        .testTarget(name: "SystemIntegrationTests", dependencies: ["PlainShared", "SystemSync", "Storage", "WidgetUI", "PlainTestSupport"]),
+        // The paper texture's generator, haptics, colors and menus (macOS); ink contrast (WCAG) and
+        // the paper layer (iOS simulator, xcodebuild).
+        .testTarget(name: "DesignSystemTests", dependencies: ["DesignSystem", "PlainTestSupport"]),
+        // The rules, the scheduler's math, and the real graph rendered offline from the shipped clips.
+        // Fixtures: the haptic music's golden AHAP files, read from the source tree.
+        .testTarget(name: "SoundtrackTests", dependencies: ["Soundtrack", "BrowserCore"], exclude: ["Fixtures"]),
+        .testTarget(name: "FeatureUITests", dependencies: ["FeatureUI", "Storage", "BrowserCore", "DesignSystem", "BrowserImport", "Messages", "Soundtrack"]),
         // Import: zip, bookmark and history files (synthetic fixtures built in the tests), and the
         // merge into a database.
-        .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore"]),
-        .testTarget(name: "StorageTests", dependencies: ["Storage", .product(name: "GRDB", package: "GRDB.swift")]),
-        // WebKit tests; they run on an iOS simulator (xcodebuild) and are empty on macOS.
-        .testTarget(name: "ContentBlockingTests", dependencies: ["ContentBlocking"]),
+        .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore", "PlainTestSupport"]),
+        // Goldens and Fixtures: what is left of the step-0 oracle of the GRDB removal
+        // (docs/research/own-sqlite-design.md, section 8), recorded on GRDB 7.12 and frozen: the
+        // upgrade guards (schema and migration checkpoints, database files GRDB wrote) and the
+        // query plans. The SQL transcripts and typed bindings retired once parity was proven.
+        .testTarget(
+            name: "StorageTests",
+            dependencies: ["Storage", "PlainSQLite", "PlainTestSupport"],
+            resources: [.copy("Goldens"), .copy("Fixtures")],
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
+        ),
+        // The PlainSQLite contract: the backend, values, rows, records, migrator, observation,
+        // concurrency stress and the fuzz findings' reproducers.
+        .testTarget(
+            name: "PlainSQLiteTests",
+            dependencies: ["PlainSQLite", "PlainTestSupport"],
+            // Values: the value and date-parser goldens GRDB 7.12 recorded in step 0, frozen.
+            resources: [.copy("Values")],
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
+        ),
+        // The bundled lists' invariants and the cookie banner rules run on macOS; the WebKit tests
+        // (compiled lists, pages) run on an iOS simulator (xcodebuild).
+        .testTarget(name: "ContentBlockingTests", dependencies: ["ContentBlocking", "PlainTestSupport"]),
         // The shell's chrome rules (collapse, pull to refresh, geometry) and the address bar's
-        // data seam; plain values, so they run on macOS.
-        .testTarget(name: "ShellUITests", dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI"]),
+        // data seam run on macOS; the UIKit pieces (address pill, toasts, popovers, per-site
+        // settings clear) run on an iOS simulator (xcodebuild).
+        // Messages: the Messages adapter (`MessagesServiceModel`) on the engine's in-memory preview.
+        .testTarget(name: "ShellUITests", dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI", "Messages"]),
         // The gallery's geometry and flick rules run on macOS; its UIKit behavior and the 100-tab
         // scroll perf test run on an iOS simulator (xcodebuild), like the WebKit tests.
-        .testTarget(name: "TabGalleryUITests", dependencies: ["TabGalleryUI", "WebEngine", "DesignSystem", "PerfSignposts"]),
+        .testTarget(name: "TabGalleryUITests", dependencies: ["TabGalleryUI", "WebEngine", "DesignSystem", "PerfSignposts", "PlainTestSupport"]),
         // The summary pipeline with a scripted model and pages (macOS); the hidden views reading
         // saved results pages and articles from a local server (iOS simulator, xcodebuild).
         .testTarget(
             name: "IntelligenceTests", dependencies: ["Intelligence", "Reader", "WebEngine", "BrowserCore"],
             resources: [.copy("Fixtures")]
         ),
-        // Reader extraction and rendering on saved article pages; iOS simulator only, like above.
-        .testTarget(name: "ReaderTests", dependencies: ["Reader"], resources: [.copy("Fixtures")]),
+        // The reader page's template and escaping (macOS); extraction and rendering on saved
+        // article pages (iOS simulator, xcodebuild).
+        .testTarget(name: "ReaderTests", dependencies: ["Reader", "PlainTestSupport"], resources: [.copy("Fixtures")]),
         // WebKit tests against a local HTTP server; they run on an iOS simulator (xcodebuild).
         // On macOS only the pure navigation rules run. Fixtures: the dark pages test sites.
+        // ContentBlocking: the site keys of every per-site choice agree (SiteKeyAgreementTests).
         .testTarget(
-            name: "WebEngineTests", dependencies: ["WebEngine", "Storage", "BrowserCore"], resources: [.copy("Fixtures")]
+            name: "WebEngineTests", dependencies: ["WebEngine", "Storage", "BrowserCore", "ContentBlocking", "PlainTestSupport"],
+            resources: [.copy("Fixtures")]
         ),
     ]
 )

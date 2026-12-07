@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 
 /// The one writer of history. Buffers changes from page loads and writes them in batches, and
 /// runs deletes in order with those batches.

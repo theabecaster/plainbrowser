@@ -26,7 +26,7 @@ set -euo pipefail
 cd "${0:A:h:h:h}"
 
 problems=()
-tests=(PlainUITests/*.swift)
+tests=(PlainUITests/**/*.swift)
 # Swift source with its comments left out and its line numbers kept: `//` lines, and `/* ... */`
 # blocks that start a line (a block opened mid-line, like the "*/*" in a string, is left alone).
 # code_grep PATTERN FILE...  prints file:line:code for each code line matching the (Perl) pattern.
@@ -54,14 +54,14 @@ while IFS= read -r line; do
 done < <(code_matching 'launchArguments *(=[^=]|\.remove|\.insert|\[)' \
   | grep -v 'app.launchArguments = \[IsolatedApplication.inMemoryArgument\]' || true)
 
-grep -q 'override func launch()' PlainUITests/SmokeTests.swift \
+grep -q 'override func launch()' PlainUITests/Support/IsolatedApplication.swift \
   || problems+="IsolatedApplication.launch() (the launch-time isolation check) is missing"
 # A Plain link spelled out in a test reaches the TestFlight app from a Plain Dev run, unisolated:
 # tests take the scheme of the app under test (PlainLinkScheme in PlainUITests/Info.plist).
 while IFS= read -r line; do
   [[ -n $line ]] && problems+="literal plainbrowser: link in a UI test (use the PlainLinkScheme of the app under test): $line"
 done < <(code_matching '"plainbrowser(\.[a-z]+)?:' || true)
-grep -q 'override func open(_ url: URL)' PlainUITests/SmokeTests.swift \
+grep -q 'override func open(_ url: URL)' PlainUITests/Support/IsolatedApplication.swift \
   || problems+="IsolatedApplication.open(_:) (the isolation check for a launch from a link) is missing"
 
 isolation=Packages/PlainKit/Sources/BrowserCore/TestIsolation.swift
@@ -99,30 +99,35 @@ grep -q 'configuration.websiteDataStore = dataStore' Packages/PlainKit/Sources/W
 
 # 4. App code reaches the owner's state only through the isolation-aware places. A new use of one of
 #    these elsewhere must go through TestIsolation (or join this list after a look at isolation).
-sources=(Plain/**/*.swift(N) PlainWidgets/**/*.swift(N) Packages/PlainKit/Sources/**/*.swift(N))
+sources=(Plain/**/*.swift(N) PlainWidgets/**/*.swift(N) PlainNotifications/**/*.swift(N) PlainShare/**/*.swift(N) Packages/PlainKit/Sources/**/*.swift(N))
 typeset -A allowed=(
   'UserDefaults\.standard'        'BrowserCore/TestIsolation.swift'
   'UIPasteboard\.general'         'WebEngine/AppWebsiteData.swift|FeatureUI/Pasteboard.swift'
   'WKWebsiteDataStore\.default'   '^$'
   'setAlternateIconName\('        'FeatureUI/Intro/AppIconChoice.swift'
   'documentDirectory|documentsDirectory' 'WebEngine/WebViewPool.swift'
-  'applicationSupportDirectory'   'Plain/SceneDelegate.swift'
+  'applicationSupportDirectory'   'Plain/SceneDelegate.swift|Messages/MessagesService\+Live.swift'
   'session\.userInfo|sessionRole' 'ShellUI/SceneState.swift|Plain/AppDelegate.swift'
   'shared\.openSessions|requestSceneSessionDestruction' 'ShellUI/SceneState.swift'
   'PHPhotoLibrary'                'WebEngine/LinkMenu.swift'
   'Tips\.configure'               'ShellUI/TabsMenuTip.swift|ShellUI/FeatureTips.swift'
-  'SecItem(Add|Update|Delete|CopyMatching)' '^$'
+  'SecItem(Add|Update|Delete|CopyMatching)' 'MessagesCore/Keychain.swift'
   # The system hooks (docs/development.md, "Test isolation"): an isolated run keeps its own App
   # Group folder and never indexes Spotlight, reloads widgets, offers Handoff or updates Shortcuts.
   'CSSearchableIndex|deleteAllSavedUserActivities' 'SystemSync/SpotlightIndex.swift'
   'WidgetCenter|ControlCenter\.shared' 'SystemSync/SystemSync.swift'
   'CoreSpotlightIndex\(\)|[^A-Za-z]SystemSync\(' 'SystemSync/SystemSync.swift'
-  'containerURL\(forSecurityApplicationGroupIdentifier' 'PlainShared/SharedFavorites.swift'
+  'containerURL\(forSecurityApplicationGroupIdentifier' 'PlainShared/SharedFavorites.swift|Messages/Notifications/MessagesSharedEnvironment.swift'
   'UserDefaults\(suiteName' 'BrowserCore/TestIsolation.swift|WebEngine/AppWebsiteData.swift'
   'becomeCurrent\(' 'ShellUI/BrowserViewController\+System.swift'
   # Windows only hands its activity to a new-window request; it never becomes current (Handoff).
   'NSUserActivity\(' 'ShellUI/BrowserViewController\+System.swift|ShellUI/Windows.swift'
-  'updateAppShortcutParameters|IntentDonationManager|\.donate\(' 'ShellUI/TabsMenuTip.swift|ShellUI/FeatureTips.swift|Plain/SceneDelegate.swift'
+  'updateAppShortcutParameters|IntentDonationManager|\.donate\(' 'ShellUI/TabsMenuTip.swift|ShellUI/FeatureTips.swift|Plain/SceneDelegate.swift|Messages/Notifications/NotificationPresenter.swift'
+  # Messages' notifications: the permission prompt, the badge, delivered rows and the device token
+  # only through MessagesNotifications (which does nothing in an isolated run) and the Notification
+  # Service Extension's presenter (which no test launches, and which donates nothing in one).
+  'UNUserNotificationCenter\.current\(\)' 'Messages/Notifications/MessagesNotifications.swift|Messages/Notifications/NotificationPresenter.swift|FeatureUI/MessagesSafety/SafetyViews.swift|FeatureUI/Passport/PassportCoordinator.swift'
+  'registerForRemoteNotifications\(' 'Plain/MessagesPushWiring.swift|FeatureUI/Passport/PassportCoordinator.swift'
   # Profiles: each profile's website data store, and its history database, through the isolated run.
   'WKWebsiteDataStore\(forIdentifier|WKWebsiteDataStore\.remove\(forIdentifier|DataStoreIdentifiers' 'WebEngine/AppWebsiteData.swift'
   'ProfileDataLocation\(directory:' 'Plain/SceneDelegate.swift|ShellUI/BrowserSession.swift'
@@ -142,7 +147,10 @@ done
 # app makes its sync only through SystemSync.live (isolated stand-ins in a test run).
 for file in Packages/PlainKit/Sources/SystemSync/SpotlightIndex.swift Packages/PlainKit/Sources/SystemSync/SystemSync.swift \
     Packages/PlainKit/Sources/PlainShared/SharedFavorites.swift Packages/PlainKit/Sources/ShellUI/BrowserViewController+System.swift \
-    Packages/PlainKit/Sources/CloudSync/CloudKitSync.swift; do
+    Packages/PlainKit/Sources/CloudSync/CloudKitSync.swift Packages/PlainKit/Sources/MessagesCore/Keychain.swift \
+    Packages/PlainKit/Sources/Messages/Notifications/MessagesSharedEnvironment.swift \
+    Packages/PlainKit/Sources/Messages/Notifications/MessagesNotifications.swift \
+    Packages/PlainKit/Sources/Messages/Notifications/NotificationPresenter.swift; do
   [[ -f $file ]] || continue
   code_grep 'TestIsolation\.isActive' $file | grep -q . \
     || problems+="$file reaches the system without checking TestIsolation.isActive"

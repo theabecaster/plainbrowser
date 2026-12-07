@@ -7,14 +7,23 @@ Xcode 27.2+, XcodeGen (`brew install xcodegen`) and `jq`. Every script runs from
 | Command | What it does |
 |---|---|
 | `scripts/build.sh` | `xcodegen generate`, then a Debug simulator build of the app and UI tests (no simulator needed), for this Mac's architecture only (arm64). Log: `build/build.log`. |
-| `scripts/test.sh` | `swift test` for PlainKit on macOS, then the Smoke test plan on the `plain-duo` (iPhone Duo) and `plain-17` (iPhone 17) simulators. It makes them when missing (clones of the Mac's simulator templates, see "Simulators") and deletes them afterwards; `KEEP_SIMS=1` keeps them. `PLAIN_SIM_PREFIX=plain-x` renames them (`plain-x-duo`, `plain-x-17`) so parallel runs don't share simulators. |
-| `scripts/perf-gate.sh` | The perf tests (Perf test plan, Release). Simulator by default; `--device` for the phone. Appends a row to `docs/perf-log.md`. See below. |
+| `scripts/check.sh [--merge\|--all] [--dry-run] [--wide] [--host <name>]` | The way to test a change: picks the tests it needs and runs them on a test Mac through the job queue. Tier 1 by default, `--merge` before `dev`, `--all` nightly and before TestFlight. See `docs/testing.md`. |
+| `scripts/test.sh` | What `check.sh` runs on the test Mac: `swift test`, PlainKit's tests on an iOS simulator (`--package-ios`), and a test plan (`--plan`, `--only`) on `plain-duo`, `plain-17` or `plain-ipad` (`--devices`). Failed tests run once more; a pass then is reported FLAKY. With no options: all of `swift test`, then the Smoke plan on the Duo and iPhone 17. Simulators are clones of the Mac's templates (see "Simulators"), deleted afterwards; `KEEP_SIMS=1` keeps them; `PLAIN_SIM_PREFIX=plain-x` renames them. |
+| `scripts/perf-ab.sh <base> [<candidate>]` | The perf gate before `dev` while the Duo is away: both builds measured in turns on one simulator of a test Mac. Measures only what the diff can move. See "Perf A/B". |
+| `~/.claude/scripts/plain-remote.zsh <host> <lane> '<cmd>'` | The shared job queue every build and test job goes through (source: `scripts/lib/plain-remote.zsh`; install with `scripts/install-plain-remote.sh`). See "Test Macs". |
+| `scripts/perf-gate.sh` | The perf tests (Perf test plan, Release). `--device` for the phone: the device gate, once in the device pass. The simulator mode (the default) is trend only since 2026-12-04. Appends a row to `docs/perf-log.md`. See below. |
 | `scripts/install-duo.sh [--no-launch] [build]` | Release build for the device as "Plain Dev" (`dev.abrahamgonzalez.plainbrowser.dev`), installed beside the TestFlight app, never over it, then launch. `perf-gate.sh --device` uses the same id. Best effort: an install that fails (phone locked or unreachable) prints a note and exits 0; launch is skipped on a locked phone. `--no-launch` installs only. |
 | `scripts/matrix.sh [--quick\|--full] [--rows <ids>] [--out <dir>] [--host <name>\|--local] [-only-testing:<test>]` | The device matrix (`docs/device-matrix.md`): the capture tests, and the UI tests you name, on one `plain-matrix-<row>` simulator per screen class and setting, one at a time; a contact sheet per screen in `<out>/sheets/`. Runs on the test Mac (`PLAIN_TEST_HOST`) when one is set; see "Test Macs". |
 | `scripts/ci.sh [--tests '<test> ...'] [--matrix quick\|full] [--rows <ids>] [--no-smoke] [--no-unit]` | The same checks on GitHub's free hosted runners instead of a test Mac: `swift test`, the Smoke plan sharded over several runners on the Duo and iPhone 17 simulators, and, when asked, matrix rows (one runner each; sheets made here in `build/ci-matrix`). Pushes HEAD's tree as one parentless commit to `ci/<lane>`, waits, then deletes the branch and the run. See "GitHub Actions". |
 | `scripts/shot.sh <name>` | Screenshots every active display of the device into `build/shots/<name>-<display>.png`. |
 
-Package tests alone: `cd Packages/PlainKit && swift test`.
+Package tests: `scripts/check.sh` picks and runs them. A bare `swift test` runs on macOS only and
+misses the tests behind `#if canImport(UIKit)` (see below).
+
+PlainSQLite's concurrency stress suite scales with `PLAIN_STRESS_SCALE` (default 1), and runs under
+the sanitizers: `PLAIN_STRESS_SCALE=20 swift test --filter FuzzStressTests`,
+`swift test --sanitize=thread --filter FuzzStressTests`. The perf tests in
+`PlainSQLiteTests/Benchmarks.swift` run with the rest.
 
 ## Test isolation
 
@@ -25,12 +34,13 @@ The system hooks are isolated too: an isolated run's App Group is a folder of it
 Handoff or updates the App Shortcuts' parameters (`SystemSync.live` gives it stand-ins, and
 `CoreSpotlightIndex`, `WidgetCenterReloader` and Handoff check `TestIsolation.isActive` again).
 The hosted unit tests (`PlainTests`) get `-PlainInMemoryStore` for their host app from
-`Smoke.xctestplan`, and stop if the host is not isolated. `SystemCaptureTests` runs on simulators
+`Smoke.xctestplan` and `Check.xctestplan`, and stop if the host is not isolated. `SystemCaptureTests` runs on simulators
 only: it adds widgets to the Home Screen.
 `scripts/test.sh` and `scripts/perf-gate.sh` run `scripts/lib/check-isolation.zsh` first and stop when any test could launch Plain another way, or when app code reaches owner state (standard defaults, general pasteboard, default website data, icon, Documents, scene state, Photos, Spotlight, widgets, App Group container and defaults, Handoff, App Shortcuts and donations) outside the files that route it through `TestIsolation`, or when a plan runs `PlainTests` without isolating the host.
 
 WebKit tests (`WebEngineTests`, `ContentBlockingTests`) need an iOS simulator; on macOS only their
-pure parts run. Run them on one of your own `plain-*` simulators:
+pure parts run. `scripts/check.sh` runs them on an iPhone 17 simulator (`scripts/test.sh
+--package-ios`); by hand, on one of your own `plain-*` simulators:
 
 ```sh
 cd Packages/PlainKit
@@ -42,8 +52,10 @@ lines.
 
 ## Test Macs
 
-Simulator builds and tests can run on a test Mac instead of this one, so the owner can keep working
-here. Set `PLAIN_TEST_HOST` to its ssh host name in `scripts/local.env` (gitignored; never commit a
+Every build and test job runs on a test Mac (m6desk or macdesk), never on this one, so the owner
+can keep working here. Every job goes through the shared queue, `~/.claude/scripts/plain-remote.zsh
+<host> <lane> '<command>'`: two job slots per test Mac, one job per lane at a time, build and tests
+batched into one job. `scripts/check.sh` uses it for you. Set `PLAIN_TEST_HOST` to its ssh host name in `scripts/local.env` (gitignored; never commit a
 machine name) or the environment. `scripts/matrix.sh` then runs there and brings the results back:
 
 ```sh
@@ -54,21 +66,44 @@ scripts/matrix.sh --quick --host local              # wait for this Mac's shared
 scripts/matrix.sh --quick --local                   # on this Mac, outside the slot (avoid)
 ```
 
-`scripts/lib/remote.zsh` does the work:
+Every job, from an agent or a script, goes through one queue: `scripts/lib/plain-remote.zsh`,
+installed as `~/.claude/scripts/plain-remote.zsh` (the path sessions call) by
+`scripts/install-plain-remote.sh`, which checks the syntax and replaces the file atomically (jobs
+already running keep their copy). `scripts/lib/remote.zsh` (`matrix.sh --host`) and
+`scripts/perf-ab.sh` call the repo copy, so the slot protocol lives in one file.
+
+```sh
+~/.claude/scripts/plain-remote.zsh m6desk <lane> 'scripts/build.sh && cd Packages/PlainKit && swift test --filter X'
+rsync -az m6desk:plain-lanes/<lane>/build/<path> build/      # bring results back
+ssh m6desk 'rm -rf ~/plain-lanes/<lane>'                     # once, when the lane's work is done
+```
 
 - This Mac (`local`, or `auto:<name>` while it is free) has one job slot shared by every lane:
   `/usr/bin/lockf /tmp/plain-local.lock`, run with `nice -n 10`, in the checkout itself. After the
   job the matrix removes its build output (`build/sim`, `build/build.log`) and its simulators.
   `auto:` falls back to the test Mac at once when the slot is taken.
-
-- It copies the checkout to `<host>:~/plain-lanes/<lane>` with rsync (no `.git`, no build output,
-  no `local.env`), adds the gitignored signing config from the main checkout, and commits a
-  snapshot there, since the scripts call git. The lane is `PLAIN_LANE`, or the checkout's folder
-  name, so parallel worktrees don't share a folder.
+- It copies the checkout's sources to `<host>:~/plain-lanes/<lane>` with rsync (no `.git`, no
+  build output, no `.claude`, no `local.env`), adds the gitignored signing config from the main
+  checkout, and commits a snapshot there, since the scripts call git.
+- **Keep one lane name per worktree** (its folder name; `PLAIN_LANE` for the scripts) and do not
+  delete the lane or its `build/` after a job. The lane keeps `build/` and the package's `.build`
+  between jobs, so only its first job builds clean (31 s); later ones build incrementally (2 to
+  4 s). Before 2026-12-06 every job paid the clean build, because jobs ended with `rm -rf build/...`
+  or used a new lane name each time. Remove the lane once, when the work is done. The queue
+  itself removes lanes no job has used for 2 days (`.plain-lane` in the lane marks its last job).
 - It runs the command in a login shell (for Homebrew's PATH) in one of the host's two job slots
   (`/usr/bin/lockf` on `/tmp/plain-sim-1.lock` and `/tmp/plain-sim-2.lock`): whichever frees
   first, polled every 20 s. While another lane's priority mark (`/tmp/plain-priority.<lane>`,
   under 3 hours old) is on the host, it waits. Expect to queue behind other lanes.
+- Every job appends one line to the host's `~/plain-lanes/.queue.log` (this Mac:
+  `~/Library/Logs/plain-queue.log`), tab-separated: lane, host, slot, queued, started and ended
+  (epoch seconds), wait and run (seconds), exit status. The job ends with
+  `plain-remote: <host> slot <n>: waited Xs, ran Ys, exit N`.
+- Options for scripts, in the environment: `PLAIN_REMOTE_SLOTS=2` takes both slots of the host at
+  once or neither (never one while waiting for the other), `PLAIN_REMOTE_SYNC=0` skips the sync,
+  `PLAIN_REMOTE_WAIT=<s>` gives up waiting after `<s>` seconds and `PLAIN_REMOTE_TRY=1` after one
+  round (exit 75, nothing ran; a command's own exit 75 is passed on once, never retried).
+  `PLAIN_PRIORITY=1` marks the job as priority.
 - `scripts/matrix.sh` pulls `build/matrix-out` back into `--out`: shots, sheets, logs and
   `summary.txt`, without the result bundles. A host without ImageMagick makes no sheets; the Mac
   that pulls the results makes them.
@@ -90,8 +125,10 @@ the iOS 27.2 and iPhone Duo runtimes, 3-core M1, 7 GB). They are free for a publ
 never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and the numbers:
 `docs/research/build-test-speed.md`.
 
-- It runs only on a push to a `ci/**` branch, never on pull requests, so a fork can't start it,
-  and it has no secrets: nothing there signs, uploads or reaches the device.
+- It runs on a push to `dev` (tier 2: `swift test`, the package tests on iOS, the Check plan),
+  nightly on `dev` (tier 3; GitHub starts schedules only from `main`), and on a push to a `ci/**`
+  branch. See `docs/testing.md`, "CI". Never on pull requests, so a fork can't start it, and it
+  has no secrets: nothing there signs, uploads or reaches the device.
 - `scripts/ci.sh` is the way in. It pushes one commit with no parents (HEAD's tree, plus
   `.github/ci-request.json` with the options) by "Plain CI" to `ci/<lane>`, so no history and no
   author email goes up; uncommitted changes are not included. It waits for the run, prints each
@@ -100,9 +137,11 @@ never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and 
   made here), and deletes the branch and the run (`--keep` keeps them).
 - The default run: `swift test`, then the Smoke plan on the Duo and the iPhone 17, three runners
   each (`scripts/lib/smoke-shards.zsh` splits it by test class and checks that every class is in
-  exactly one shard). Same tests and time limits as `scripts/test.sh`. `--tests` runs only the
+  exactly one shard). The same tests as `scripts/test.sh` with no options, with the runners' own
+  time limits (300 s a test, 600 s at most, against 120 s and 300 s on a test Mac: the 3-core
+  runners are about twice as slow). `--tests` runs only the
   tests you name; `--matrix quick|full` (with `--rows`, `--matrix-tests`) adds matrix rows.
-- A hosted pass counts (nothing is retried; the limits are `test.sh`'s). A hosted failure does
+- A hosted pass counts (nothing is retried). A hosted failure does
   not yet: the 3-core runners fail about 20 Smoke tests a run on timeouts and launches that pass
   on a test Mac. Rerun the listed ones there (`-only-testing:`) before calling them failures.
 - Logs and artifacts are public while the run exists. Print and upload only what the repository
@@ -158,10 +197,17 @@ export with the API key, as `scripts/testflight.sh` does. Nothing more to do unl
 deleted. If a new variant ever stops with "doesn't include the App Groups capability", sign in to
 Xcode with the team's Apple ID and build it once for the device with `-allowProvisioningUpdates`.
 Xcode Cloud's managed signing uses the registered IDs.
+On 2026-12-06 the Messages extensions needed the same: `.share` was registered and App Groups
+switched on for `.notifications` and `.share` through the API, then a device build with
+`-allowProvisioningUpdates` on macdesk (Xcode signed in there) attached the group and made their
+development profiles. This Mac's Xcode has no account, so those two profiles were copied from
+macdesk's `~/Library/Developer/Xcode/UserData/Provisioning Profiles`; the archive then signs here.
+Over plain ssh, macdesk's login keychain is locked (`errSecInternalComponent`), so archives stay
+on this Mac.
 
 Simulator builds sign without a team, and the group works there too. Tests:
 
-- `PlainTests` (hosted in the app, in the Smoke plan): performs every App Intent and checks the
+- `PlainTests` (hosted in the app, in the Check and Smoke plans): performs every App Intent and checks the
   command it sends.
 - `PlainUITests/SystemTests` (Smoke): the `plainbrowser:` links end to end, with the scheme of the
   app under test (`PlainLinkScheme` in `PlainUITests/Info.plist`), so a Plain Dev run never sends a
@@ -210,7 +256,7 @@ does not match.
 | `memoryMB` | `testMemoryWithTenTabs`: `XCTMemoryMetric`'s absolute physical footprint of the app process with ten local pages in tabs, after the gallery shows them. WebKit's processes are not counted. |
 | `heavyHitchMsPerS` | `testHeavyPageScrollHitches`: `XCTHitchMetric` while scrolling TestServer `/big` (6,300 elements, 4,000 rules) with Appearance set to Dark, so dark pages darken it. Device only. |
 
-- **Simulator (default):** runs on the `plain-perf-duo` simulator (iPhone Duo; `PLAIN_SIM_PREFIX`
+- **Simulator (default):** trend only since 2026-12-04; the gate is the A/B below. Runs on the `plain-perf-duo` simulator (iPhone Duo; `PLAIN_SIM_PREFIX`
   renames it), shut down afterwards and deleted when the run created it. Fails on a test failure or on a regression of more than 20%
   (`simRegressionTolerance` in `perf/budgets.json`) against the previous `sim` row for the same
   metric. Simulator numbers are not comparable to the device budgets.
@@ -248,6 +294,55 @@ them, with the keyboard-start parts of focus and New Tab, under "report only"
 
 Exit codes: 0 pass, 1 budget breach, regression or test failure, 2 device not ready.
 
+## Perf A/B (the gate while the Duo is away)
+
+Since 2026-12-04 the perf gate before `dev` is `scripts/perf-ab.sh`; `perf-gate.sh --device` runs
+once at the end, in the device pass (`docs/device-matrix.md`). Why and how it decides:
+`docs/research/sim-accuracy.md`.
+
+```sh
+scripts/perf-ab.sh origin/dev                       # HEAD against dev: what the diff can move
+scripts/perf-ab.sh origin/dev --dry-run             # only print what it would measure
+scripts/perf-ab.sh origin/dev HEAD --host macdesk   # pin the test Mac (default auto, picked once)
+scripts/perf-ab.sh origin/dev --tests testLaunch,testKeystrokeToSuggestions --rounds 4
+```
+
+- Run it from this Mac (it only ships trees and waits) or any checkout with both refs; it never
+  measures here or on the device. Commit first: the candidate is a ref, not the working tree.
+- **Scope** (`perf/budgets.json`, `simAb.appCode`, `simAb.launchOnly`, why in `scopeWhy`): it
+  compares the two trees (`git diff base candidate`). No app code changed (only tests, scripts,
+  docs, server or tools): it measures nothing and exits 0. Only launch-path code changed (the
+  extensions, WidgetUI, BrowserImport, Intelligence, the icons): the four metrics marked `launch`
+  (launch, field, last tab, memory). Any other app code: every simulator metric. `--tests` or
+  `--metrics` pick by hand; `--force` measures a diff without app code.
+- **Two queued jobs** (`scripts/lib/plain-remote.zsh`, no sync): the builds in one job slot
+  (Release, `~/plain-lanes/<lane>-ab-<stamp>`), then the rounds holding both of that Mac's slots,
+  taken together or not at all, on one `plain-<lane>-ab-<stamp>` simulator. It never holds one
+  slot while it waits for the other; past `simAb.quietWaitSeconds` (40 min) without both free it
+  refuses (exit 3) and can be run again. `PLAIN_PRIORITY=1` keeps other lanes' new jobs off the
+  host until it starts (it drains the host), for when an A/B must run on a busy host.
+- **Base cache**: the base build is kept per base commit on each test Mac
+  (`~/plain-lanes/.perf-base/<sha>/`, `simAb.baseCacheMB` in all, least recently used out first)
+  and reused only when its key matches: the commit, the build settings, the Xcode and simulator
+  SDK builds. A/Bs against the same `dev` commit then build only the candidate.
+- Time: every simulator test takes about 10 min per build per round, so 3 rounds of all of them
+  take about 60 min plus extra rounds for inconclusive metrics; the four launch tests alone take
+  less than half of that. The builds take 1 to 2 min each, the candidate's only on a cache hit.
+- Rounds alternate the order (base first, then candidate first). Defaults and limits are in
+  `perf/budgets.json` under `simAb`: 3 rounds, up to 8 for inconclusive metrics (their tests
+  only), margin max(slack, 5% of the base), a 95% t interval over the rounds' differences, load
+  under 0.75 per core, at most 10 min waiting for the load. `PLAIN_AB_WAIT` (seconds, default
+  3600) bounds the wait for the build slot. Every step has a time limit, the rounds
+  `simAb.deadlineSeconds` (2.5 h).
+- Output: a table per metric (base median, candidate median, difference, interval, margin,
+  verdict: better, same, worse or inconclusive), `build/perf-ab/<stamp>/` (report, samples, logs),
+  and two `sim-ab` rows in `docs/perf-log.md` (`--no-log` skips them; metrics not measured show
+  `—`). It removes its simulator and its folder on the test Mac when it ends.
+- Exit codes: 0 nothing worse (or nothing to measure), 1 a metric worse or a test the candidate
+  failed and the base passed, 2 build or setup failure, 3 the host stayed busy (refused, try again
+  or the other Mac) or the deadline passed, 4 a metric still inconclusive after the last round or
+  a test the base failed. 1 and 4 block a merge to `dev`.
+
 ## Simulators
 
 Create your own, named `plain-*`, and never touch others: other agents share the machine. The
@@ -257,8 +352,13 @@ get your own set. Delete yours when you finish
 
 Templates: a brand-new simulator spends its first boot setting itself up, minutes of CPU on a
 loaded test Mac. `scripts/test.sh` and `scripts/matrix.sh` therefore make their simulators with
-`sim_new` (`scripts/lib/sim.zsh`): a clone of `plain-template-v1-<device type>-<runtime>`, a
-simulator made once per Mac, booted once until its setup was done, and shut down. Each clone is
+`sim_new` (`scripts/lib/sim.zsh`): a clone of `plain-template-v3-<device type>-<runtime>`, a
+simulator made once per Mac, booted once until its setup was done, and shut down. v3 templates
+disable background daemons no job needs (Apple Intelligence, Siri, speech, Fitness, photo
+analysis: `SIM_QUIET_LABELS`) and the wallpaper (poster) extensions the iOS 27.2 runtime keeps
+relaunching; clones inherit it. An idle booted simulator went from 178 to about 8 CPU-seconds per
+minute (macdesk, 2026-12-06), and Settings, the Home Screen and screenshots still work. Below 25 GB free no v3 is made and an existing v1 template is
+cloned instead. Each clone is
 its own full copy; nothing boots or changes a template after it is made, so no state is shared
 between jobs. Your own scripts can do the same: `source scripts/lib/sim.zsh; udid=$(sim_new
 plain-<you>-17 com.apple.CoreSimulator.SimDeviceType.iPhone-17
@@ -274,9 +374,10 @@ for it. `scripts/duo-fold.sh <simulator name> Open` presses Device Hub's buttons
 (`Closed`, `"Partially Open"`, `Open`, `"Rotate Right"`; it needs Accessibility access for the
 terminal). Screenshots per screen: `xcrun simctl io <udid> enumerate`, then
 `screenshot --display=<id>` (the inner screen is the 2007x2853 one). The Duo layout UI tests
-(`DuoTests`) skip unless the simulator is unfolded, so run them after `duo-fold.sh ... Open`.
-Their iPad counterpart, `IPadSplitTests`, skips on iPhone and rotates the iPad itself: run it on
-an iPad Pro 13" and an iPad mini (a split in landscape and in portrait).
+(`DuoTests`) skip unless the window is wide; they run in the Wide plan on an iPad simulator
+(`docs/testing.md`), and on the Duo after `duo-fold.sh ... Open`. Their iPad counterpart,
+`IPadSplitTests`, skips on iPhone and rotates the iPad itself: the Wide plan runs it on an iPad
+Pro 13"; run it by hand on an iPad mini too (a split in landscape and in portrait).
 The launch splash: an isolated run plays it only with `-PlainSplash` (any build; the perf launch
 tests pass it). Debug builds also take `-PlainSplashIcon Dawn|Night|Coral|Paper` (that icon's
 world, without changing the Home Screen icon), `-PlainSplashSlow <factor>` (the dive that many
@@ -344,7 +445,7 @@ Xcode Cloud builds for TestFlight when this Mac is busy. It uses only the 25 com
 
 - `scripts/testflight.sh <notes> --cloud` builds on Xcode Cloud. `--auto` does so only when this Mac is busy: two or more `xcodebuild` processes, or a 1-minute load above 1.5 × the core count. `--auto` builds locally when the Mac is free, when Xcode Cloud is not set up, when the checkout is not the pushed head of its branch, or when Xcode Cloud can't start (for example, the budget guard says no). Without either flag, nothing changes.
 - Xcode Cloud archives and uploads the build itself, for internal testing only. So a cloud build goes to `TESTFLIGHT_INTERNAL_GROUP_ID` (it must be an internal group), never to an external one. The script waits for the run and stops unless Apple reports that it built this `HEAD`. Then it tags `tf/<build>`, sets the notes, and adds the build to the group: Xcode Cloud builds never join a group by themselves, even one set to all builds.
-- Xcode Cloud builds the branch head on GitHub, so push first. `ci_scripts/ci_post_clone.sh` generates the project there: it installs XcodeGen, writes `DEVELOPMENT_TEAM = $CI_TEAM_ID`, sets `CURRENT_PROJECT_VERSION`, and copies PlainKit's package pins into the project, because Xcode Cloud does not resolve packages itself.
+- Xcode Cloud builds the branch head on GitHub, so push first. `ci_scripts/ci_post_clone.sh` generates the project there: it installs XcodeGen, writes `DEVELOPMENT_TEAM = $CI_TEAM_ID`, and sets `CURRENT_PROJECT_VERSION`. Plain has no remote packages, so there are no package pins to copy.
 - **Build numbers.** Xcode Cloud replaces `CFBundleVersion` with its own counter (1, 2, 3...) on every build it uploads, whatever the project says. Local builds use `yyMMddHHmm`, so cloud builds sort below them in TestFlight. App Store Connect accepts this for iOS (each version and build pair only has to be unique). To keep them in order, set Xcode Cloud > Settings > Build Number > Next Build Number in App Store Connect above the latest local build; the API can't set it.
 - The workflow `TestFlight` starts only by hand: no branch, pull request, tag or schedule trigger. It has one Archive action (any iOS device, scheme Plain, Release, internal-only TestFlight upload), no tests, and a clean build.
 
@@ -367,3 +468,19 @@ Xcode Cloud builds for TestFlight when this Mac is busy. It uses only the 25 com
 4. Stop there. Don't press Start Build, and push nothing until the next step: the default workflow builds on every change to the default branch.
 
 Then right away put the product and workflow ids in `scripts/local.env` and run `node scripts/xcode-cloud.mjs setup`. It disables any other workflow first, then makes this one manual-only. Check with `scripts/testflight.sh <notes> --cloud --dry-run`.
+
+## Site Comments
+
+- **The top-level domain list.** `CommentHost` (the app) and the server's check read the same
+  IANA list. Refresh both with each release: replace
+  `server/internal/handles/tlds-alpha-by-domain.txt` with
+  `https://data.iana.org/TLD/tlds-alpha-by-domain.txt`, then rewrite the names in
+  `Packages/PlainKit/Sources/BrowserCore/SiteComments/CommentHostTLDs.swift` (lowercase,
+  separated by spaces). `SiteCommentsRulesTests` fails while the two differ.
+- **Shared fixtures.** `docs/messages-fixtures/comment-*.json` (host keys, links, the index and
+  the wire answers) are read by the Go tests and by `SiteCommentsRulesTests` and
+  `SiteCommentsClientTests`.
+- **The sheet on a scripted client** (Debug builds): `-PlainTestComments <state>` (the states of
+  `SiteCommentsFixture`), with `-PlainTestCommentsOpen` to open it once a page has loaded and
+  `-PlainTestCommentsHost <host>` to name the host. Captures:
+  `PLAIN_CAPTURE=1 scripts/matrix.sh -only-testing:PlainUITests/SiteCommentsCaptureTests`.

@@ -189,18 +189,20 @@ extension BrowserViewController {
         // its place, and the fallback goes with no trace (as Leave Private drops an empty private
         // tab), so neither adds an empty tab beside it.
         let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
-        if let fallback, fallback.isPrivate == isPrivate {
+        switch NewTabRule.newTab(isPrivate: isPrivate, fallbackOnScreenIsPrivate: fallback?.isPrivate) {
+        case .takeFallback:
+            guard let fallback else { return }
             session.tabs.store.endFallback(fallback.id)
             updateButtons()
             beginAddressEditing()
-            return
+        case .addTab(let dropsFallback):
+            // The new tab stays whatever its field does next: closing the field untouched leaves it
+            // on its start screen (owner, 2026-11-30: "It stays").
+            let tab = session.tabs.newTab(isPrivate: isPrivate)
+            show(tab)
+            beginAddressEditing()
+            if dropsFallback, let fallback { dropEmptyTab(fallback) }
         }
-        // The new tab stays whatever its field does next: closing the field untouched leaves it on
-        // its start screen (owner, 2026-11-30: "It stays").
-        let tab = session.tabs.newTab(isPrivate: isPrivate)
-        show(tab)
-        beginAddressEditing()
-        if let fallback { dropEmptyTab(fallback) }
     }
 
     /// Leave Private (More on every private tab, the private start screen's shortcut): an empty
@@ -379,6 +381,7 @@ extension BrowserViewController {
     /// The window became active (back from the background, Control Center or another window):
     /// a notice held while it was not is offered now.
     public func sceneDidBecomeActive() {
+        noteActiveForAppLinks()
         offerArchiveNotice()
     }
 

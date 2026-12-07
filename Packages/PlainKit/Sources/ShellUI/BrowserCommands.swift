@@ -145,13 +145,17 @@ public final class BrowserWindow: UIWindow {
     /// reaches a browser window, so a UI test can tell a key the simulator never delivered from a
     /// key Plain got and ignored (docs/decisions.md, "⌘-key UI tests on the Duo simulator").
     public static var keyEventReached: (@MainActor () -> Void)?
+    #endif
 
     override public func sendEvent(_ event: UIEvent) {
+        // Background work that holds the main thread waits for touches to stop (`MainThreadQuiet`).
+        if event.type == .touches { MainThreadQuiet.lastTouch = CACurrentMediaTime() }
+        #if DEBUG
         // A hardware key comes as a `UIPressesEvent` whose `type` is not always `.presses`.
         if event is UIPressesEvent, let reached = Self.keyEventReached { reached() }
+        #endif
         super.sendEvent(event)
     }
-    #endif
 
     override public func target(forAction action: Selector, withSender sender: Any?) -> Any? {
         if action == #selector(BrowserViewController.performShortcut(_:)), let browser,

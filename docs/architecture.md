@@ -13,7 +13,9 @@ Plain (app target: main.swift, AppDelegate, SceneDelegate, Intents/)
   WebEngine  ContentBlocking  Reader  SystemSync  BrowserImport   engine layer
        └── Intelligence (Reader + WebEngine: on-device summaries)
        │              │        │             │
-       └──────────── Storage ────────────────┘            persistence (GRDB), nonisolated
+       └──────────── Storage ────────────────┘            persistence, nonisolated
+                         │
+                    PlainSQLite                           Plain's own SQLite layer (package access)
                          │
                     BrowserCore                           pure rules and models, nonisolated
 
@@ -24,13 +26,14 @@ PlainWidgets (widget extension: the bundle and the controls)
   └─ WidgetUI ── PlainShared, DesignSystem
 ```
 
-The widget extension never links Storage, WebEngine or GRDB: it reads the favorites file the app
+The widget extension never links Storage, PlainSQLite or WebEngine: it reads the favorites file the app
 writes to the App Group (`SharedFavoritesFile`).
 
 | Target | Isolation | Imports | Holds today (M0) |
 |---|---|---|---|
 | `BrowserCore` | nonisolated (`TabStore` MainActor) | Foundation | `AddressBarInput` (URL vs search rules), `SearchEngine`, `TabStore` (tabs, windows, panes, recently closed, auto-archive) and its value types (`TabModel.swift`), `TabPersistence` seam, `ControlRules`/`GalleryRules` (docs/state-rules.md as plain values: which control shows, dims or hides in each state) |
-| `Storage` | nonisolated | GRDB | `AppDatabase` (migrations, async reads/writes), `HistoryVisit`, `TabSessionWriter` (the one tab writer), `loadTabSession`, archive reads and search, `TabStateStore` |
+| `PlainSQLite` | nonisolated | Foundation, SQLite3 (`Backend/` over the SQLite C API; `PlainSQLiteShim`, a C shim for `sqlite3_db_config`) | `Database`, `DatabaseWriter` (`DatabasePool` for files, `InMemoryDatabase`), `Row`, `StatementArguments`, value conversions, the `StoredRecord` protocol, `Migrator` (`grdb_migrations` format), observation; all `package` access (docs/research/own-sqlite-design.md) |
+| `Storage` | nonisolated | PlainSQLite | `AppDatabase` (one `DatabaseWriter`, migrations, async reads/writes), `HistoryVisit`, `TabSessionWriter` (the one tab writer), `loadTabSession`, archive reads and search, `TabStateStore` |
 | `WebEngine` | MainActor | WebKit | `WebViewPool` (owns every `WKWebView`: warm-up, tiers, popups, crash recovery), `Tab` (observed page state), `TabWebViewHandler` (navigation/UI delegate), `NavigationRules` (pure policy), `DownloadCoordinator`, `ThumbnailService`, `FaviconService` (site icons: fetched once per site off the main thread, stored per profile, decoded at the size shown; rules in `FaviconRules`), `EngineChoices`, seams in `EngineProtocols`, `PageTranslation` (Translate Page's scripts in their own world, `PageTranslator` seam, `+Translation` on the pool), `PageExport` (print formatter, paginated PDF) |
 | `ContentBlocking` | nonisolated | CryptoKit, WebKit | `ContentBlocker` and `RuleListSource` (content-hash identifiers for compiled lists), `CookieBanners` (DuckDuckGo autoconsent in its own world, per-site off, `SiteCookieBannersStore` seam) |
 | `Reader` | nonisolated; WebKit types MainActor | WebKit, DesignSystem (`PaperTexture` only) | `ReaderExtractor` (Readability in its own content world), `ReaderRenderer` (page template), `ReaderSchemeHandler` (`plain-reader:` scheme), `ReaderArticle` |
@@ -40,9 +43,11 @@ writes to the App Group (`SharedFavoritesFile`).
 | `FeatureUI` | MainActor | SwiftUI | `SettingsView`, `HistoryView`, `ReadingListView`, `FavoritesEditor`, `AboutView`, `ImportView` and their `@Observable` models; store protocols in `Stores.swift`; the first-run intro (`Intro/`) and the launch splash (`Splash/`: `LaunchSplash`, `SplashArt`, `SplashTimeline`, `SplashRenderer`, plain values tested on macOS; Core Animation and Metal, no SwiftUI) |
 | `DesignSystem` | MainActor | UIKit, SwiftUI | `Palette` (brand + semantic colors), `Spacing`/`Radius`/`Metrics`/`TabPlateEdge`, `Motion` (named springs, Reduce Motion crossfade), `SpringDriver` (frame-by-frame spring at 80–120 Hz), `Haptic` (eight kinds on per-window generators, throttled and recorded; `ThresholdLatch` for both-ways thresholds), `Glass` (the one Liquid Glass helper and its container), `ChromeScrim` (the paper glow under floating glass), `Paper` (the textured Paper background: `apply(to:)`, `PaperBackground`) and `PaperTexture` (the tile, CoreGraphics only) |
 | `PerfSignposts` | nonisolated | os | signpost subsystem, category and names |
+| `Soundtrack` | nonisolated; `Soundtrack` and `SoundtrackRun` MainActor, `SoundtrackPlayer` an actor on its own serial queue | AVFAudio, BrowserCore (`FixedChoices`), PerfSignposts | The intro's music (docs/research/intro-sound.md): `Soundtrack` (begin a run, events, audibility), `SoundtrackRun` (move to a cue, accent, end), `SoundtrackRules` (pure: conditions in, commands out), `SoundtrackGraph` (one engine, a player per stem and four one-shot voices on one clock), `SoundtrackTimeline` and `SoundtrackEvent` (the clock a follower reads), `SoundtrackScore` (score.json beside the clips). A leaf the UI calls; nothing below the UI does |
 | `PlainShared` | nonisolated (`CommandInbox` MainActor) | Foundation, BrowserCore (TestIsolation) | `PlainCommand` (what the system asks for), `PlainLink` (`plainbrowser:` links both ways), `CommandInbox` (App Intents to the scene), `AppGroup`, `SharedFavorite`/`SharedFavoritesFile` (the App Group file), `SearchWidgetContent` |
 | `BrowserImport` | nonisolated | Storage, BrowserCore, PerfSignposts, Compression | Import from another browser (docs/research/import.md): `ImportReader` (files recognized by content: Safari's export zip, bookmark HTML, Safari and Takeout history JSON), `ZipReader` (central directory, raw deflate, ZIP64, CRC, caps), `NetscapeBookmarks`, `HistoryFile`, `ImportContents`/`ImportCollector` (also the system's BrowserKit stream), `BrowserImporter` (writes through Storage's `importFavorites`, `importReadingList`, `importHistory`) |
 | `SystemSync` | actor | Storage, PlainShared, BrowserCore, CoreSpotlight, WidgetKit | `SystemSync` (follows `AppDatabase.favoritesChanges()`: Spotlight, the App Group file, widget timelines; Clear History empties Spotlight), `SpotlightIndexing` seam + `CoreSpotlightIndex`, `WidgetReloading` seam, `SystemActivity` (Handoff and Spotlight activities to commands) |
+| `Nearby` | `NearbySession` MainActor; the Bonjour transport on its own serial queue | Messages, MessagesCore, Network, BrowserCore, PerfSignposts | People Nearby (docs/research/nearby.md): `NearbyTransport` seam + `BonjourNearbyTransport` (Network.framework Bonjour on Wi-Fi and peer-to-peer Wi-Fi, foreground only, presence checks), `NearbyDirectory` seam + `NearbyServerDirectory` (wire §8A over Messages' session), `NearbySession` (token rotation, resolving heard tokens, opening cards), Debug `ScriptedNearbyTransport`/`ScriptedNearbyDirectory`. FeatureUI's `PassportNearby` and `NearbySection` show it in the Passport |
 | `WidgetUI` | views MainActor | SwiftUI, WidgetKit, PlainShared, DesignSystem | `SearchWidget` (small, medium, Lock Screen), `SearchProvider` (one entry, `.never`), `SearchWidgetView` and its parts (`DawnWindow`, `SearchField`, `FavoriteDisc`) |
 
 `BrowserCore` and `Storage` never import UIKit or WebKit, so `swift test` runs their tests on macOS.
@@ -201,8 +206,8 @@ docs/research/system-integration.md has the API facts and choices.
    `OpenPlainIntent`, the controls' action, is compiled into the app and the widget extension and
    runs only in the app (`allowedExecutionTargets`). Open Favorite's entity query reads the App
    Group file, never the database.
-3. **Favorites leave the app one way.** `SystemSync` follows the favorites table through a GRDB
-   `ValueObservation` (`AppDatabase.favoritesChanges`), so no writer calls it. Each change writes
+3. **Favorites leave the app one way.** `SystemSync` follows the favorites table through a
+   database observation (`AppDatabase.favoritesChanges`), so no writer calls it. Each change writes
    the App Group file, replaces Plain's Spotlight domain, reloads widget timelines and updates the
    App Shortcuts' parameters. Operations run one at a time, to the end, in order. What Spotlight
    took is remembered apart (`spotlight.json`, written only on success), so a failed index is
@@ -364,7 +369,12 @@ BrowserCore's `SystemAccess.swift`).
    `interactionState`. `pool.detach(tab)` stores a thumbnail and applies the tier limits.
 2. **Navigate:** `tab.load(url)`, `goBack()`, `reload()`. `TabWebViewHandler.decidePolicyFor`
    handles downloads, external schemes, desktop/mobile (pane size or the site's override), content
-   rules (`UserContentRules.apply` on the tab's own controller). Universal links are WebKit's.
+   rules (`UserContentRules.apply` on the tab's own controller). A tapped universal link is
+   WebKit's. Links Plain loads itself from outside (another app, a chat, a comment) are offered
+   to their app first: `AppLinkCenter` (ShellUI) asks iOS before a tab exists, and
+   `Tab.loadFromOutside` offers the load's redirect hops until the page commits
+   (`WebViewPool+AppLinks.swift`; pure rules in `AppLinkRules.swift`). Messages and Site Comments
+   call `BrowserViewController.openLink(_:from:)`.
 3. **State out:** `Tab` properties (`@Observable`), progress through `tab.onProgress`, thumbnails
    through `pool.thumbnail(for:)` when `tab.thumbnailRevision` changes.
 4. **Session restore:** pass Storage's `TabStateStore` to the pool. It writes each tab after
@@ -391,6 +401,50 @@ BrowserCore's `SystemAccess.swift`).
      before an automatic archive or close.
    - *Downloads UI:* FeatureUI's `DownloadsView` and `FilePreviewController` (Quick Look) read
      `DownloadListSource`/`DownloadListItem`, which `DownloadCoordinator`/`Download` match exactly.
+
+## Messages engine (phase 1)
+
+`Messages` is an engine-layer target (Foundation, ImageIO, CryptoKit through `MessagesCore`; no
+UIKit, no WebKit). The UI talks to one class and never sees the store, the network or a key.
+
+- **Seam:** `MessagesService` (`@Observable @MainActor`) publishes `account`, `conversations`,
+  `requests`, `friends`, `unreadCount`, `connection`; `thread(for:)` gives one conversation's
+  paged `MessagesThread`. Values are plain and built off the main thread. Extensions hold
+  accounts and passkeys, invites and groups. `MessagesService.live()` is the real engine;
+  `MessagesService.preview()` the fixtures (`-PlainMessagesFixtures`).
+- **Engine:** `MessagesEngine` (an actor, `Engine/`) behind the `MessagesBackend` protocol.
+  `MessagesStore` is `messages.sqlite` on PlainSQLite with the schema of
+  `docs/messages-storage.md`; `MessagesAPI` the typed wire client over a `MessagesTransport`
+  seam (URLSession, or a scripted server in tests); `SecretStore` (MessagesCore) the Keychain.
+- **Receive:** the event stream while the app is active, the queue on every connect. Each row is
+  opened and checked by MessagesCore (`Envelope.open`, `Opening.check`, `MembershipChain`,
+  `ContactTrust`), then its effect, its replay record and the queue cursor commit in one
+  transaction, and only then is it acknowledged.
+- **Send:** every send is an outbox row first; the outbox seals one envelope per recipient
+  device, posts, and follows the wire spec's action for each answer, with backoff when there is
+  none. The server by build: `FixedChoices.MessagesServer`.
+- Nothing runs at launch: the service is made after the first frame and reads its session file
+  on the first observer; the database opens only when signed in.
+
+## The post frame
+
+A shared post of Instagram, TikTok or X opens in its tab as Plain's post frame, not as a page
+(`docs/research/messages.md` §4, §6).
+
+- **BrowserCore** (`PostFrame/`): `FramedPost` (the post, from Plain's recognizer and the card's
+  text), `EmbedHostPage` (the local page around the official embed, one fixed template per
+  platform), `PostFrameWatch` (what the embed's own signs say: shown, unavailable, stopped; pure).
+- **WebEngine**: `PostFrame` is a tab's frame (`Tab.postFrame`, `Tab.showsPostFrame`). The pool
+  owns the embed's web view (`WebViewPool+Embeds`: its own configuration, a non-persistent store,
+  none of Plain's scripts or rule lists, at most `FixedChoices.postFrameMaxLiveEmbeds`). The embed
+  is asked for when the tab is attached and released when it is detached or closed; the tab's
+  own web view stays empty under the frame until the user goes on to the full site
+  (any navigation in the tab: `leavePostFrame`). `Tab.returnToPostFrame()` is Back from that
+  site's first page.
+- **ShellUI**: `PostFrameView` is the view the pool places over the tab's web view
+  (`WebViewPool.makePostFrameSurface`): the header, the embed's web view, the fallback and "Tap
+  to reload". `PostFrames` keeps each tab's frame in the app's defaults for a relaunch. The card's
+  tap is `BrowserViewController.openPost(_:in:)`.
 
 ## Duo layouts (M3)
 

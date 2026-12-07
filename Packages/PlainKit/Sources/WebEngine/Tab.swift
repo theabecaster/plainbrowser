@@ -131,6 +131,12 @@ public final class Tab: Identifiable {
     /// The trackers Plain blocked on the page on screen (the Privacy Report's page section).
     /// Memory only; empty again when the next page commits.
     public internal(set) var blockedTrackers = PageTrackers()
+    /// The tab's page is its post frame (`PostFrame`): the platform's embed under Plain's
+    /// header, not a page in the tab's own web view. False once the user goes on to the full
+    /// site; true again when Back returns to the frame.
+    public internal(set) var showsPostFrame = false
+    /// The shared post this tab was opened for, while it has one (`WebViewPool.framePost`).
+    @ObservationIgnored public internal(set) var postFrame: PostFrame?
 
     /// Playing, in picture in picture, fullscreen, capturing or downloading. The pool never
     /// discards such a tab, and the shell must not archive or close it automatically.
@@ -164,6 +170,13 @@ public final class Tab: Identifiable {
     @ObservationIgnored var restoration: TabRestorationState?
     /// The current page came from a form submission (POST).
     @ObservationIgnored var isFormResult = false
+    /// The link this tab shows as its address, loading nothing, until a late app check answers
+    /// (`holdForApp`).
+    @ObservationIgnored var appLinkHold: URL?
+    /// Counts the navigations started in this tab: a load from Plain, Back, Forward, and every
+    /// main-frame page navigation (a tapped link, a script's, a redirect). Work that waited on
+    /// something compares it to tell the tab moved on meanwhile.
+    @ObservationIgnored public internal(set) var navigationCount = 0
     /// `restoration` holds only the address: the full state (history, scroll, sessionStorage) is
     /// in the tab's saved file, read off the main thread when the tab first gets a web view.
     @ObservationIgnored var readsSavedState = false
@@ -195,10 +208,12 @@ public final class Tab: Identifiable {
     }
 
     public func goBack() {
+        pool?.userNavigated(in: self)
         pool?.perform(in: self) { $0.goBack() }
     }
 
     public func goForward() {
+        pool?.userNavigated(in: self)
         pool?.perform(in: self) { $0.goForward() }
     }
 
@@ -219,6 +234,7 @@ public final class Tab: Identifiable {
     /// was read (a navigation or `pushState` moved the pages): the row named one page, and a
     /// different one must never open.
     public func go(to step: HistoryStep) {
+        pool?.userNavigated(in: self)
         pool?.perform(in: self) { webView in
             guard let item = webView.backForwardList.item(at: step.offset), ObjectIdentifier(item) == step.entry,
                   item.url == step.url else { return }
@@ -228,6 +244,7 @@ public final class Tab: Identifiable {
 
     /// Reloads, restoring a discarded tab first.
     public func reload() {
+        pool?.endAppLinkWait(of: self)
         pool?.reload(self)
     }
 
@@ -236,6 +253,7 @@ public final class Tab: Identifiable {
     /// part way down is that place, not the top (docs/decisions.md, "A pull to refresh lands at
     /// the top").
     public func reloadAtTop() {
+        pool?.endAppLinkWait(of: self)
         pool?.reloadAtTop(self)
     }
 
@@ -243,10 +261,32 @@ public final class Tab: Identifiable {
     /// origin, which asks the server again for the page and everything on it (`no-cache`) instead
     /// of revalidating what it keeps. A discarded tab is restored first.
     public func reloadFromOrigin() {
+        pool?.endAppLinkWait(of: self)
         pool?.reloadFromOrigin(self)
     }
 
+    /// The page still under a load that failed before it committed (WebKit keeps showing it
+    /// behind the error page), or nil: a fresh tab, or a failure after commit.
+    public var pageUnderFailedLoad: URL? {
+        guard let error = loadError, let url = pool?.existingWebView(for: self)?.url, url != error.url else { return nil }
+        return url
+    }
+
+    /// Leaves a failed load's error page for the page still under it, as Stop before commit does
+    /// (docs/state-rules.md §7): its address and controls come back, nothing loads again. The
+    /// content rules were set for the failed destination when it started, so they are set for
+    /// the page shown again (an Open Anyway site keeps its pages list off, and the other way round).
+    public func leaveFailedLoad() {
+        guard let url = pageUnderFailedLoad else { return }
+        pool?.reapplyContentRules(for: self, mainFrameURL: url)
+        set(\.url, url)
+        set(\.loadError, nil)
+    }
+
     public func stopLoading() {
+        // The frame's embed is not the tab's load to stop: the bar stops waiting on it.
+        if showsPostFrame { return postFrame?.stopWaiting() ?? () }
+        pool?.endAppLinkWait(of: self)
         pool?.existingWebView(for: self)?.stopLoading()
     }
 
@@ -333,7 +373,8 @@ public final class Tab: Identifiable {
     // MARK: Updates from the engine (only assign on change, so observers are not invalidated)
 
     func set<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<Tab, Value>, _ value: Value) {
-        if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
+        guard self[keyPath: keyPath] != value else { return }
+        self[keyPath: keyPath] = value
     }
 
     func resetMediaState() {

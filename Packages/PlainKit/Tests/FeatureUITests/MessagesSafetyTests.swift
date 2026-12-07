@@ -1,0 +1,341 @@
+import BrowserCore
+import Foundation
+import Messages
+import Testing
+@testable import FeatureUI
+
+/// Messages' safety rules (docs/messages-moderation.md §3, §5.1, §7.4) and the report sheet's
+/// model against the preview engine.
+@MainActor
+@Suite struct MessagesSafetyTests {
+    private static func candidates(_ senders: [String]) -> [ReportCandidate] {
+        senders.enumerated().map { i, s in ReportCandidate(id: "m\(i)", senderID: s, sentAt: Date(timeIntervalSince1970: Double(i))) }
+    }
+
+    // MARK: Selection (§5.1)
+
+    @Test func contextIsTenEachSideOfAChosenMessage() {
+        let selection = ReportSelection(candidates: Self.candidates(Array(repeating: "a", count: 60)), chosen: ["m30"])
+        #expect(selection.context == (20...40).filter { $0 != 30 }.map { "m\($0)" })
+        #expect(selection.sent.count == 21)
+        #expect(selection.reportedAccountIDs == ["a"])
+    }
+
+    @Test func contextClipsAtTheEnds() {
+        let selection = ReportSelection(candidates: Self.candidates(Array(repeating: "a", count: 5)), chosen: ["m4"])
+        #expect(selection.context == ["m0", "m1", "m2", "m3"])
+    }
+
+    @Test func contextIsAtMostFortyNearestFirst() {
+        let selection = ReportSelection(
+            candidates: Self.candidates(Array(repeating: "a", count: 200)), chosen: ["m10", "m50", "m90", "m130", "m170"]
+        )
+        #expect(selection.context.count == FixedChoices.messagesReportContextMax)
+        // 40 of 100 qualifying: the 8 nearest of each chosen message (4 each side).
+        #expect(selection.context.contains("m14") && !selection.context.contains("m15"))
+        #expect(selection.sent.count == 45)
+    }
+
+    @Test func chosenIsOneToTen() {
+        var selection = ReportSelection(candidates: Self.candidates(Array(repeating: "a", count: 20)), chosen: ["m0"])
+        #expect(selection.toggle("m0") == .notReportable) // the last one stays
+        for i in 1..<10 { #expect(selection.toggle("m\(i)") == nil) }
+        #expect(selection.toggle("m10") == .tooManyMessages)
+        #expect(selection.chosen.count == 10)
+        #expect(selection.toggle("m3") == nil)
+        #expect(selection.chosen.count == 9)
+        #expect(selection.toggle("missing") == .notReportable)
+    }
+
+    @Test func atMostFivePeopleSortedAndUnique() {
+        var selection = ReportSelection(candidates: Self.candidates(["f", "e", "d", "c", "b", "a", "e"]), chosen: ["m0"])
+        for i in 1..<5 { #expect(selection.toggle("m\(i)") == nil) }
+        #expect(selection.toggle("m5") == .tooManyPeople)
+        #expect(selection.toggle("m6") == nil) // "e" again: still five
+        #expect(selection.reportedAccountIDs == ["b", "c", "d", "e", "f"])
+        #expect(selection.chosen == ["m0", "m1", "m2", "m3", "m4", "m6"]) // the order sent: oldest first
+    }
+
+    @Test func editsCountAsItems() {
+        // An edited message is its envelope plus one item per edit (protocol §12).
+        let edited = (0..<12).map { i in
+            ReportCandidate(id: "m\(i)", senderID: "a", sentAt: Date(timeIntervalSince1970: Double(i)), items: 1 + (i < 6 ? 4 : 0))
+        }
+        var selection = ReportSelection(candidates: edited, chosen: ["m0"]) // 5 items
+        #expect(selection.toggle("m1") == nil) // 10 items
+        #expect(selection.toggle("m6") == .tooManyMessages)
+        let many = (0..<30).map { i in ReportCandidate(id: "c\(i)", senderID: "a", sentAt: Date(timeIntervalSince1970: Double(i)), items: 3) }
+        let wide = ReportSelection(candidates: many, chosen: ["c15"])
+        // 20 qualify at 3 items each; 13 fit in 40 items.
+        #expect(wide.context.count == 13)
+    }
+
+    // MARK: Note (§5.1)
+
+    @Test func noteNormalForm() {
+        #expect(ReportNote.normalize("  spam\n\nlink\u{202E}x\u{0007}\u{FEFF} ") == "spam  linkx")
+        #expect(ReportNote.normalize("\u{3000}hi\u{00A0}") == "hi")
+        #expect(ReportNote.normalize("") == "")
+        let long = String(repeating: "é", count: 400)
+        #expect(ReportNote.normalize(long).unicodeScalars.count == 280)
+        let wide = String(repeating: "😀", count: 300) // 4 bytes each
+        let cut = ReportNote.normalize(wide)
+        #expect(cut.utf8.count <= 1120 && cut.unicodeScalars.count == 280)
+        let cjk = String(repeating: "字", count: 400) // 3 bytes each: 280 scalars fit in the bytes
+        #expect(ReportNote.normalize(cjk).utf8.count == 840)
+        #expect(ReportNote.normalize("a\u{2028}b") == "a\u{2028}b") // not escaped: kept as typed
+        let spaced = String(repeating: "a", count: 279) + " b"
+        #expect(ReportNote.normalize(spaced) == String(repeating: "a", count: 279))
+    }
+
+    @Test func noteEscapesMatchTheServer() {
+        // server/internal/devices/reports.go Escaped: C0, DEL and C1, the bidi controls, U+FEFF.
+        for v: UInt32 in [0, 0x1F, 0x7F, 0x9F, 0x061C, 0x200E, 0x200F, 0x202A, 0x202E, 0x2066, 0x2069, 0xFEFF] {
+            #expect(ReportNote.escaped(Unicode.Scalar(v)!))
+        }
+        for v: UInt32 in [0x20, 0x7E, 0xA0, 0x200D, 0x2070] { #expect(!ReportNote.escaped(Unicode.Scalar(v)!)) }
+    }
+
+    // MARK: Words
+
+    @Test func limitWords() {
+        #expect(MessagesLimit.when(0) == "in a minute")
+        #expect(MessagesLimit.when(61) == "in 2 minutes")
+        #expect(MessagesLimit.when(3600) == "in an hour")
+        #expect(MessagesLimit.when(3601) == "in 2 hours")
+        #expect(MessagesLimit.reports.message(retryAfter: 9) == "You can send more reports tomorrow. You can still block.")
+        #expect(MessagesLimit.lookups.message(retryAfter: 600) == "Too many searches. Try again in 10 minutes.")
+    }
+
+    @Test func ruleTitles() {
+        #expect((1...9).allSatisfy { MessagesRule.title($0) != nil })
+        #expect(MessagesRule.title(0) == nil && MessagesRule.title(10) == nil)
+        #expect(ReportCategory.allCases.map(\.rawValue) == [1, 2, 3, 4, 5])
+    }
+
+    // MARK: The report sheet's model
+
+    private func ana(_ engine: FakeEngine) async throws -> ConversationSummary {
+        for _ in 0..<100 where engine.conversations.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        return try #require(engine.conversations.first { $0.title == "Ana" })
+    }
+
+    @Test func reportsTheLongPressedMessageWithContext() async throws {
+        let engine = FakeEngine()
+        let dm = try await ana(engine)
+        let model = ReportModel(target: .conversation(id: dm.id), engine: engine)
+        await model.load()
+        #expect(model.phase == .ready)
+        let chosen = try #require(model.selection.chosen.first)
+        let message = try #require(model.candidates.first { $0.id == chosen })
+        #expect(!message.sender.isMe && message.id == model.candidates.last?.id)
+        #expect(model.candidates.allSatisfy { !$0.sender.isMe && $0.reportText != nil })
+        #expect(!model.canSend) // no category yet
+        model.category = .spam
+        model.note = "  keeps sending links\n"
+        model.alsoBlock = true
+        await model.send()
+        #expect(model.phase == .done(queued: false))
+        let sent = try #require(engine.reports.first)
+        #expect(sent.category == 4 && sent.note == "keeps sending links")
+        #expect(sent.chosen == [chosen] && sent.context == model.selection.context)
+        #expect(sent.reported == [message.sender.accountID])
+        #expect(engine.blockedIDs == [message.sender.accountID] && model.blocked)
+    }
+
+    @Test func overTheLimitOffersBlock() async throws {
+        let engine = FakeEngine()
+        engine.failure = MessagesError.rateLimited(retryAfter: 3600)
+        let dm = try await ana(engine)
+        let model = ReportModel(target: .conversation(id: dm.id), engine: engine)
+        await model.load()
+        model.category = .harassment
+        await model.send()
+        #expect(model.phase == .limited)
+        #expect(model.person?.handle == "ana")
+        #expect(await model.block())
+        #expect(engine.blockedIDs.count == 1)
+    }
+
+    /// Over the limit with "Also block" on: the report did not go, the block still does.
+    @Test func overTheLimitStillBlocksWhenAsked() async throws {
+        let engine = FakeEngine()
+        engine.failure = MessagesError.rateLimited(retryAfter: 3600)
+        let dm = try await ana(engine)
+        let model = ReportModel(target: .conversation(id: dm.id), engine: engine)
+        await model.load()
+        model.category = .harassment
+        model.alsoBlock = true
+        await model.send()
+        #expect(model.phase == .limited)
+        #expect(engine.reports.isEmpty)
+        #expect(engine.blockedIDs.count == 1 && model.blocked)
+    }
+
+    /// Over the limit, and the block asked with it fails: both are kept, and Block tries again.
+    @Test func overTheLimitWithAFailedBlockKeepsBoth() async throws {
+        let engine = FakeEngine()
+        engine.failure = MessagesError.rateLimited(retryAfter: 3600)
+        engine.blockFailure = MessagesError.offline
+        let dm = try await ana(engine)
+        let model = ReportModel(target: .conversation(id: dm.id), engine: engine)
+        await model.load()
+        model.category = .harassment
+        model.alsoBlock = true
+        await model.send()
+        #expect(model.phase == .limited && model.blockFailed && !model.blocked)
+        engine.blockFailure = nil
+        #expect(await model.block())
+        #expect(model.blocked && !model.blockFailed)
+    }
+
+    #if os(iOS)
+    // MARK: Notifications (review M30)
+
+    /// Before iOS has asked, the row says "Not set up", never "On", and Turn On asks.
+    @Test func notificationsNotAskedSayNotSetUpAndAsk() async throws {
+        var state = MessagesPrivacyModel.Notifications.notAsked
+        var asked = 0
+        let model = MessagesPrivacyModel(engine: FakeEngine(), notifications: { state }, ask: {
+            asked += 1
+            state = .on
+        })
+        await model.load()
+        #expect(model.notificationsValue == "Not set up")
+        await model.turnOnNotifications()
+        #expect(asked == 1 && model.notifications == .on && model.notificationsValue == "On")
+        // Asked once: Turn On does nothing more (the row opens Settings instead).
+        await model.turnOnNotifications()
+        #expect(asked == 1)
+        #expect(PassportNotifications.rowValue(.notAsked) == "Not set up")
+        #expect(PassportNotifications.rowValue(.on) == nil)
+    }
+
+    /// Read Receipts and Notifications show their values while the blocked list is still on its
+    /// way (their rows were blank on the Duo while it was out, 2026-12-06).
+    @Test func privacyValuesNeverWaitForTheBlockedList() async throws {
+        let engine = FakeEngine()
+        engine.holdsBlocked = true
+        let model = MessagesPrivacyModel(engine: engine, notifications: { .notAsked })
+        let loading = Task { await model.load() }
+        for _ in 0..<100 where !(model.readReceiptsLoaded && model.notificationsLoaded) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(model.readReceiptsLoaded && model.notificationsLoaded, "the rows' values are in")
+        #expect(!model.isLoaded, "the blocked list is still on its way")
+        #expect(model.notificationsValue == "Not set up")
+        loading.cancel()
+        await loading.value
+    }
+    #endif
+
+    @Test func aFailedSendCanBeSentAgain() async throws {
+        let engine = FakeEngine()
+        engine.failure = MessagesError.offline
+        let dm = try await ana(engine)
+        let model = ReportModel(target: .conversation(id: dm.id), engine: engine)
+        await model.load()
+        model.category = .spam
+        await model.send()
+        #expect(model.phase == .failed && model.canSend)
+        engine.failure = nil
+        await model.send()
+        #expect(model.phase == .done(queued: false) && engine.reports.count == 1)
+    }
+
+    @Test func aFailedBlockKeepsTheReport() async throws {
+        let engine = FakeEngine()
+        engine.blockFailure = MessagesError.offline
+        let dm = try await ana(engine)
+        let model = ReportModel(target: .conversation(id: dm.id), engine: engine)
+        await model.load()
+        model.category = .threats
+        model.alsoBlock = true
+        await model.send()
+        #expect(model.phase == .done(queued: false) && model.blockFailed && !model.blocked)
+        engine.blockFailure = nil
+        #expect(await model.block())
+        #expect(engine.reports.count == 1 && !model.blockFailed)
+    }
+
+    @Test func aBanCallsTheNotice() async throws {
+        let engine = FakeEngine()
+        engine.failure = MessagesError.banned
+        engine.rule = 6
+        let dm = try await ana(engine)
+        let model = ReportModel(target: .conversation(id: dm.id), engine: engine)
+        var noticed: Int?
+        model.onBanned = { noticed = $0 }
+        await model.load()
+        model.category = .spam
+        await model.send()
+        #expect(noticed == 6)
+    }
+
+    @Test func aPersonWithNothingToReportIsEmpty() async throws {
+        let engine = FakeEngine()
+        _ = try await ana(engine)
+        let model = ReportModel(target: .person(Friend(id: "nobody", handle: "zed")), engine: engine)
+        await model.load()
+        #expect(model.phase == .empty)
+        #expect(model.person?.handle == "zed")
+    }
+
+    @Test func unblockLeavesAtOnceAndComesBackOnFailure() async throws {
+        let engine = FakeEngine()
+        try await engine.block(accountID: "x1")
+        engine.extraBlocked = [Friend(id: "x1", handle: "zoe", isBlocked: true)]
+        let model = BlockedPeopleModel(engine: engine)
+        await model.load()
+        #expect(model.people.map(\.handle) == ["zoe"])
+        engine.failure = MessagesError.offline
+        await model.unblock(model.people[0])
+        #expect(model.people.map(\.handle) == ["zoe"] && model.failedUnblock == "x1")
+        engine.failure = nil
+        await model.unblock(model.people[0])
+        #expect(model.people.isEmpty && model.failedUnblock == nil)
+    }
+}
+
+/// The preview engine, with reports recorded and failures on demand.
+@MainActor
+private final class FakeEngine: MessagesSafetyEngine {
+    struct Sent { let category: Int; let note: String; let reported: [String]; let chosen: [String]; let context: [String] }
+
+    let service = MessagesService.preview()
+    var failure: MessagesError?
+    var blockFailure: MessagesError?
+    var rule: Int?
+    var reports: [Sent] = []
+    var blockedIDs: [String] = []
+    var extraBlocked: [Friend] = []
+
+    var conversations: [ConversationSummary] { service.conversations }
+    func thread(for conversationID: String) -> MessagesThread { service.thread(for: conversationID) }
+    func block(accountID: String) async throws {
+        if let blockFailure { throw blockFailure }
+        blockedIDs.append(accountID)
+    }
+    func unblock(accountID: String) async throws {
+        if let failure { throw failure }
+        blockedIDs.removeAll { $0 == accountID }
+        extraBlocked.removeAll { $0.id == accountID }
+    }
+    /// The blocked list is slow to come (the server): it waits until the caller is cancelled.
+    var holdsBlocked = false
+    func blockedPeople() async throws -> [Friend] {
+        if holdsBlocked { try await Task.sleep(for: .seconds(60)) }
+        return extraBlocked
+    }
+    func report(
+        conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
+        contextMessageIDs: [String], seenThroughSeq: Int64?
+    ) async throws -> Bool {
+        if let failure { throw failure }
+        reports.append(Sent(category: category, note: note, reported: reportedAccountIDs, chosen: chosenMessageIDs, context: contextMessageIDs))
+        return true
+    }
+    func readReceipts() async -> Bool { true }
+    func setReadReceipts(_ on: Bool) async throws {}
+    func banRule() async throws -> Int? { rule }
+}

@@ -1,0 +1,208 @@
+package devices
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/binary"
+	"fmt"
+	"strings"
+
+	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/httpx"
+	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/protocol"
+)
+
+// Header is the envelope header H (protocol §8), as far as a report needs
+// it.
+type Header struct {
+	Class, Notify     uint8
+	Conversation      ids.ID
+	MembershipVersion uint64
+	SenderAccount     ids.ID
+	SenderDevice      ids.ID
+	RecipientAccount  ids.ID
+	RecipientDevice   ids.ID
+	ClientID          ids.ID
+	SenderTS          uint64
+	BodyLen           uint32
+	BodyHash          [32]byte
+}
+
+// ParseHeader parses H: 200 bytes, or 232 with a reply target.
+func ParseHeader(h []byte) (*Header, bool) {
+	if len(h) != 200 && len(h) != 232 {
+		return nil, false
+	}
+	p := 0
+	take := func(n int) []byte { out := h[p : p+n]; p += n; return out }
+	id := func() (v ids.ID) { copy(v[:], take(16)); return v }
+	var out Header
+	if take(1)[0] != 1 {
+		return nil, false
+	}
+	out.Class, out.Notify = take(1)[0], take(1)[0]
+	out.Conversation = id()
+	out.MembershipVersion = binary.BigEndian.Uint64(take(8))
+	take(32) // membership_hash
+	out.SenderAccount, out.SenderDevice = id(), id()
+	out.RecipientAccount, out.RecipientDevice = id(), id()
+	take(16) // prekey_id
+	out.ClientID = id()
+	out.SenderTS = binary.BigEndian.Uint64(take(8))
+	flag := take(1)[0]
+	if flag > 1 || (flag == 1) != (len(h) == 232) {
+		return nil, false
+	}
+	if flag == 1 {
+		take(32)
+	}
+	out.BodyLen = binary.BigEndian.Uint32(take(4))
+	copy(out.BodyHash[:], take(32))
+	if at, ok := out.ClientID.V7Time(); !ok || uint64(at.UnixMilli()) != out.SenderTS || out.Class < 1 || out.Class > 4 || out.Notify > 4 {
+		return nil, false
+	}
+	return &out, true
+}
+
+// ItemView is one report item as the owner sees it (moderation 6.3).
+type ItemView struct {
+	Role     string
+	Verified bool
+	Header   *Header        // nil when H does not parse
+	Body     map[string]any // nil unless Verified
+}
+
+// VerifyItem runs every check of protocol §12 on one item of a report
+// from reporter about conv: H and the body parse, the body matches
+// body_hash, the signature verifies with the sender device's key from the
+// sender account's list history, recipient_account is the reporter, and
+// conversation_id is the report's. Nothing about it is stored.
+func VerifyItem(ctx context.Context, q db.Querier, it ReportItem, reporter, conv ids.ID) ItemView {
+	view := ItemView{Role: it.Role}
+	h, ok := ParseHeader(it.H)
+	if !ok {
+		return view
+	}
+	view.Header = h
+	if int(h.BodyLen) != len(it.Body) || sha256.Sum256(it.Body) != h.BodyHash || h.RecipientAccount != reporter || h.Conversation != conv {
+		return view
+	}
+	var body map[string]any
+	if httpx.DecodeJSON(it.Body, &body) != nil {
+		return view
+	}
+	// The body keeps §9's rules for its kind, and the header's class is
+	// the one §8's matrix gives that kind (an edit is control, review N20):
+	// anything else is never shown as text.
+	if kind, _ := body["t"].(string); h.Class != reportClass(kind) || !validBody(body) {
+		return view
+	}
+	// The device's key: every device that ever appeared in one of the
+	// account's lists, each of which the server verified against the
+	// account's key when it was published.
+	var key []byte
+	if err := q.QueryRow(ctx, `SELECT device_key FROM devices WHERE device_id = $1 AND account_id = $2`, h.SenderDevice, h.SenderAccount).Scan(&key); err != nil {
+		return view
+	}
+	if len(key) != ed25519.PublicKeySize || len(it.Sig) != ed25519.SignatureSize ||
+		!ed25519.Verify(key, append(label("plain.envelope.v1"), it.H...), it.Sig) {
+		return view
+	}
+	view.Verified, view.Body = true, body
+	return view
+}
+
+// reportClass is the class protocol §8's matrix gives a kind a report may
+// show: text, card and media are messages, an edit is control. Any other
+// kind gets 0, which no header carries.
+func reportClass(kind string) uint8 {
+	switch kind {
+	case "text", "card", "media":
+		return protocol.ClassMessage
+	case "edit":
+		return protocol.ClassControl
+	}
+	return 0
+}
+
+// Safe renders text for the terminal: every C0 and C1 control, every bidi
+// control and U+FEFF prints as \u{XXXX} (moderation 6.3).
+func Safe(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToValidUTF8(s, "�") {
+		if Escaped(r) {
+			fmt.Fprintf(&b, `\u{%04X}`, r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// Lines is the text a verified item prints: the text, a card's text
+// fields, and "Attachment (not shown)" for an attachment. Nothing is
+// fetched from the bucket or the web.
+func (v ItemView) Lines() []string {
+	if !v.Verified {
+		return []string{"Could not be verified"}
+	}
+	str := func(k string) string { s, _ := v.Body[k].(string); return s }
+	var out []string
+	add := func(name, value string) {
+		if value != "" {
+			out = append(out, name+Safe(value))
+		}
+	}
+	switch str("t") {
+	case "text":
+		add("", str("text"))
+	case "edit":
+		add("Edit: ", str("text"))
+		for _, k := range []string{"title", "author", "handle", "caption", "url"} {
+			add("Edit "+k+": ", str(k))
+		}
+	case "card":
+		for _, k := range []string{"title", "author", "handle", "caption", "url"} {
+			add(k+": ", str(k))
+		}
+		add("", str("text"))
+		if _, has := v.Body["image"]; has {
+			out = append(out, "Attachment (not shown): card image")
+		}
+	case "media":
+		items, _ := v.Body["items"].([]any)
+		for range items {
+			out = append(out, "Attachment (not shown): media")
+		}
+		add("", str("text"))
+	}
+	if len(out) == 0 {
+		out = []string{"(empty)"}
+	}
+	return out
+}
+
+// SupportsBan reports whether the report holds at least one chosen item
+// that verifies and whose sender_account is account, with account among
+// its reported_account_ids (moderation 7.1).
+func SupportsBan(ctx context.Context, q db.Querier, req *Report, reporter, account ids.ID) bool {
+	named := false
+	for _, a := range req.Reported {
+		named = named || bytes.Equal(a[:], account[:])
+	}
+	if !named {
+		return false
+	}
+	for _, it := range req.Items {
+		if it.Role != "chosen" {
+			continue
+		}
+		if v := VerifyItem(ctx, q, it, reporter, req.ConversationID); v.Verified && v.Header.SenderAccount == account {
+			return true
+		}
+	}
+	return false
+}

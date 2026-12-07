@@ -2,6 +2,7 @@
 import BrowserCore
 import UIKit
 import WebEngine
+import PlainTestSupport
 import XCTest
 @testable import TabGalleryUI
 
@@ -118,6 +119,9 @@ final class SideTabsViewTests: XCTestCase {
     /// its icon. The icons are in memory, as after the first pass on the device; a decode on the
     /// main thread would show as tens of milliseconds.
     func testScrollingFiftyTabsFitsTheFrameBudget() async throws {
+        // Wall-clock and CPU budgets in a Debug build on a shared simulator, with no perf gate
+        // behind them (perf/budgets.json has none): PLAIN_SLOW_TESTS=1 (TEST_RUNNER_ for xcodebuild).
+        try XCTSkipUnless(SlowTests.enabled, SlowTests.reason)
         let data = FakeSideTabs(count: 50, cached: true)
         let sidebar = showSidebar(data, width: SidebarState.rail.width)
         let rail = try await scrollCost(of: sidebar.collectionView, vertical: true)

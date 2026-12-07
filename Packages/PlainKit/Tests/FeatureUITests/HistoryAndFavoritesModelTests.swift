@@ -5,7 +5,7 @@ import Storage
 import Testing
 
 /// History in memory with the calls the model makes recorded.
-actor FakeHistory: HistoryStoring {
+actor FakeHistory {
     var visits: [HistoryVisit]
     private(set) var queries: [String] = []
     private(set) var clearedSince: [Date?] = []
@@ -37,6 +37,10 @@ actor FakeHistory: HistoryStoring {
         visits.removeAll { start == nil || $0.visitedAt >= start! }
     }
 }
+
+// In an extension: declared on the actor, Xcode's iOS build inferred `nonisolated` onto it from
+// the nonisolated protocol and failed ("'nonisolated' on an actor's synchronous initializer").
+extension FakeHistory: HistoryStoring {}
 
 /// History whose next read waits until released, returning what was stored when it started.
 actor GatedHistory: HistoryStoring {

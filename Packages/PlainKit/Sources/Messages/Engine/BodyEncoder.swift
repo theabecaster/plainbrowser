@@ -1,0 +1,101 @@
+import Foundation
+import MessagesCore
+
+/// The bodies this device sends (docs/messages-protocol.md §9), as UTF-8 JSON. `Body.parse` in
+/// MessagesCore is the reader; a test round-trips every kind through both.
+enum BodyEncoder {
+    /// NFC, with the controls the protocol strips (§9 "JSON rules").
+    static func clean(_ s: String) -> String { MessageText.sanitized(s.precomposedStringWithCanonicalMapping) }
+
+    private static func json(_ object: [String: Any]) -> Data {
+        // Keys sorted so the same content gives the same bytes; the signature covers the bytes.
+        (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
+    }
+
+    static func text(_ text: String, mentions: [ID16] = []) -> Data {
+        var o: [String: Any] = ["t": "text", "text": clean(text)]
+        if !mentions.isEmpty { o["mentions"] = mentions.map(\.uuidString) }
+        return json(o)
+    }
+
+    struct Card: Equatable, Sendable {
+        var url: String
+        var title: String?
+        var caption: String?
+        var author: String?
+        var handle: String?
+        var video: Bool?
+        var durationMs: UInt64?
+        /// The picture's attachment ref, as the JSON object of protocol §9 ("Attachment ref").
+        var imageRef: Data?
+    }
+
+    private static func cardMembers(_ card: Card) -> [String: Any] {
+        var o: [String: Any] = ["url": card.url]
+        func put(_ key: String, _ value: String?, _ max: Int) {
+            guard let value else { return }
+            let cleaned = clean(value)
+            o[key] = String(String.UnicodeScalarView(cleaned.unicodeScalars.prefix(max)))
+        }
+        put("title", card.title, 300)
+        put("caption", card.caption, 1000)
+        put("author", card.author, 100)
+        put("handle", card.handle, 100)
+        if let video = card.video { o["video"] = video }
+        if let d = card.durationMs { o["duration_ms"] = NSNumber(value: d) }
+        if let ref = card.imageRef, let image = try? JSONSerialization.jsonObject(with: ref) { o["image"] = image }
+        return o
+    }
+
+    static func card(_ card: Card, text: String?) -> Data {
+        var o = cardMembers(card)
+        o["t"] = "card"
+        if let text, !text.isEmpty { o["text"] = clean(text) }
+        return json(o)
+    }
+
+    static func reaction(target: ID16, targetAuthor: ID16, emoji: String, remove: Bool) -> Data {
+        json(["t": "reaction", "target": target.uuidString, "target_author": targetAuthor.uuidString, "emoji": emoji, "remove": remove])
+    }
+
+    static func editText(target: ID16, text: String) -> Data {
+        json(["t": "edit", "target": target.uuidString, "mode": "text", "text": clean(text)])
+    }
+
+    static func unsend(target: ID16, targetSeq: UInt64) -> Data {
+        json(["t": "unsend", "target": target.uuidString, "target_seq": NSNumber(value: targetSeq)])
+    }
+
+    static func receipt(_ state: Body.ReceiptState, targets: [ID16]) -> Data {
+        json(["t": "receipt", "state": state.rawValue, "targets": targets.map(\.uuidString)])
+    }
+
+    static func profile(name: String) -> Data {
+        json(["t": "profile", "name": String(String.UnicodeScalarView(clean(name).unicodeScalars.prefix(64)))])
+    }
+
+    /// `commit` is the hash of the commit the name describes: the envelope's own membership hash.
+    static func groupMeta(commit: Bytes32, name: String) -> Data {
+        json(["t": "group_meta", "commit": Base64URL.encode(commit.raw), "name": String(String.UnicodeScalarView(clean(name).unicodeScalars.prefix(64)))])
+    }
+
+    static func syncPrefs(readReceipts: Bool) -> Data {
+        json(["t": "sync", "op": "prefs", "read_receipts": readReceipts])
+    }
+
+    static func syncDeleteConversation(_ conversation: ID16, throughSeq: UInt64) -> Data {
+        json(["t": "sync", "op": "delete_conversation", "conversation_id": conversation.uuidString, "through_seq": NSNumber(value: throughSeq)])
+    }
+
+    /// "@ana scanned your code." (docs/research/messages-share-profile.md §5.4). A kind
+    /// MessagesCore does not parse: class `message`, `notify` `none`, shown as nothing.
+    static func met(n: String) -> Data { json(["t": "met", "n": n]) }
+
+    /// The `n` of a `met` body, read from the raw bytes; nil for anything else.
+    static func metNonce(_ body: Data) -> String? {
+        guard let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], o["t"] as? String == "met",
+              let n = o["n"] as? String, n.utf8.count == 22
+        else { return nil }
+        return n
+    }
+}

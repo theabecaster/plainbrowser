@@ -109,7 +109,8 @@ import Testing
         #expect(IntroModel.initialSteps(defaultBrowserStep: false, iconStep: true) == [.promise, .inside, .icon, .blocking])
         #expect(IntroModel.initialSteps(defaultBrowserStep: false, iconStep: false) == [.promise, .inside, .blocking])
         #expect(IntroModel.initialSteps(defaultBrowserStep: true, iconStep: false) == [.promise, .inside, .blocking, .defaultBrowser])
-        let model = IntroModel(defaultBrowserStep: false, iconStep: false, icon: .dawn)
+        // Messages left out here: this test is about the icon step (Messages ships in every build).
+        let model = IntroModel(defaultBrowserStep: false, iconStep: false, icon: .dawn, messagesStep: false)
         model.setAIAvailability(.available)
         #expect(model.steps == [.promise, .inside, .blocking, .browseForMe])
     }

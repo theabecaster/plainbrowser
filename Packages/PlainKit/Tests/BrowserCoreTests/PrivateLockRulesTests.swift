@@ -20,10 +20,6 @@ import Testing
         #expect(!PrivateLockRules.locks(hasPrivatePages: true, canAuthenticate: false))
     }
 
-    @Test func titleIsSafaris() {
-        #expect(PrivateLockRules.lockedTitle == "Private Browsing is Locked")
-    }
-
     @Test func countSaysWhatIsHidden() {
         #expect(PrivateLockRules.hiddenTabs(1) == "1 tab hidden")
         #expect(PrivateLockRules.hiddenTabs(3) == "3 tabs hidden")

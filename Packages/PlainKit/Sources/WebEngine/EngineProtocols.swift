@@ -224,12 +224,34 @@ public protocol AuthenticationPresenter: AnyObject {
     func tab(_ tab: Tab, shouldProceedPast error: CertificateError) async -> Bool
 }
 
-/// Links that leave the browser. Universal links need nothing here: allowing a tapped navigation
-/// lets WebKit hand it to the app that claims it.
+/// How a custom-scheme open ended.
+public enum ExternalOpenResult: Sendable, Equatable {
+    case opened
+    /// The user answered Cancel.
+    case declined
+    /// iOS opened nothing: no app has the scheme.
+    case failed
+}
+
+/// Links that leave the browser (docs/research/app-links.md). A tapped universal link needs
+/// nothing here: allowing the navigation lets WebKit hand it to the app that claims it.
 public protocol ExternalAppPresenter: AnyObject {
-    /// A page wants to open a custom-scheme URL (`mailto:`, `tel:`, another app's scheme). The
-    /// shell confirms with the user and opens it; return whether it was opened.
-    func tab(_ tab: Tab, openExternally url: URL) async -> Bool
+    /// A page wants to open a custom-scheme URL (`mailto:`, `tel:`, another app's scheme). With
+    /// `asking`, the shell confirms with the user first ("Open this link in another app?");
+    /// without, it opens it at once (mail, Messages, phone, FaceTime from a real tap).
+    func tab(_ tab: Tab, openExternally url: URL, asking: Bool) async -> ExternalOpenResult
+    /// A redirect hop of a load Plain started from outside: asks iOS to open `url` in the app
+    /// that claims it (universal links only). True when an app took it; false shows nothing.
+    /// `isWanted` is asked just before iOS is: false (the load was stopped or replaced while
+    /// the check waited) opens nothing and answers false.
+    func tab(_ tab: Tab, appTakes url: URL, isWanted: @escaping () -> Bool) async -> Bool
+    /// An app took a redirect hop of the link `tab` was made for, before anything committed:
+    /// the shell closes the tab (no Reopen offer: it never showed a page).
+    func pool(_ pool: WebViewPool, appTookLinkIn tab: Tab)
+    /// A custom-scheme open failed. Called at most once per tab per page; the shell says so.
+    func tabCouldNotOpenLink(_ tab: Tab)
+    /// A tapped `plainbrowser:` link in a page: the shell does what it says.
+    func tab(_ tab: Tab, openPlainLink url: URL)
 }
 
 /// Camera, microphone, location and motion prompts. Answers are remembered per site through

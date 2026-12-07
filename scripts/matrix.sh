@@ -63,10 +63,13 @@ ROWS=(
   "duo-inner-portrait|iPhone-Duo|Open+Rotate Right|large|light|normal|"
   "17-xxxl|iPhone-17|portrait|extra-extra-extra-large|light|normal|"
   "se-ax3|iPhone-SE-3rd-generation|portrait|accessibility-extra-large|light|normal|"
+  "17-ax3|iPhone-17|portrait|accessibility-extra-large|light|normal|"
+  "duo-outer-ax3|iPhone-Duo|Closed|accessibility-extra-large|light|normal|"
   "17-dark|iPhone-17|portrait|large|dark|normal|"
   "duo-outer-dark|iPhone-Duo|Closed|large|dark|normal|"
   "duo-inner-dark|iPhone-Duo|Open|large|dark|normal|"
   "duo-inner-portrait-dark|iPhone-Duo|Open+Rotate Right|large|dark|normal|"
+  "se-dark|iPhone-SE-3rd-generation|portrait|large|dark|normal|"
   "17-motion|iPhone-17|portrait|large|light|reduce|"
   "17-contrast|iPhone-17|portrait|large|light|contrast|"
   "17-dark-contrast|iPhone-17|portrait|large|dark|contrast|"
@@ -314,6 +317,10 @@ for row in $rows; do
   xcrun simctl ui $udid content_size $size
   # A new simulator's keyboard first shows its slide-to-type introduction over the keys.
   xcrun simctl spawn $udid defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true
+  # iOS 27 still showed it with that key alone (keyboard pass, 2026-12-05): the keyboard's own
+  # domain and the gesture keyboard's key too.
+  xcrun simctl spawn $udid defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+  xcrun simctl spawn $udid defaults write com.apple.Preferences DidShowGestureKeyboardIntroduction -bool true
   if [[ $motion == reduce ]]; then
     xcrun simctl spawn $udid defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
   elif [[ $motion == contrast ]]; then

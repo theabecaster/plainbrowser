@@ -1,0 +1,368 @@
+import Foundation
+
+/// Text rules of protocol §9: NFC, no C0 or C1 controls except U+000A, no bidi controls. Senders
+/// apply them before sealing and recipients before display; length limits count Unicode scalars
+/// after that.
+public enum MessageText {
+    static func isStripped(_ u: Unicode.Scalar) -> Bool {
+        switch u.value {
+        case 0x0A: false
+        case 0x00...0x1F, 0x80...0x9F: true
+        case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: true
+        default: false
+        }
+    }
+
+    public static func sanitized(_ s: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        for u in s.unicodeScalars where !isStripped(u) { scalars.append(u) }
+        return String(scalars).precomposedStringWithCanonicalMapping
+    }
+
+    /// Whether `text` holds `@handle` as protocol §8 "When `ping` stands" defines a mention:
+    /// matched ASCII case-insensitively, preceded by the start or a character outside `[a-z0-9._]`,
+    /// followed by the end or a character outside `[a-z0-9_]` (so a `.` after the handle ends the mention).
+    public static func mentions(handle: String, in text: String) -> Bool {
+        let needle = Array(("@" + handle).utf8).map(lower)
+        guard needle.count > 1 else { return false }
+        let hay = Array(text.utf8)
+        guard hay.count >= needle.count else { return false }
+        func isHandleByte(_ b: UInt8, dot: Bool) -> Bool {
+            let c = lower(b)
+            return (c >= UInt8(ascii: "a") && c <= UInt8(ascii: "z")) || (c >= UInt8(ascii: "0") && c <= UInt8(ascii: "9"))
+                || c == UInt8(ascii: "_") || (dot && c == UInt8(ascii: "."))
+        }
+        for start in 0...(hay.count - needle.count) {
+            guard (0..<needle.count).allSatisfy({ lower(hay[start + $0]) == needle[$0] }) else { continue }
+            if start > 0, isHandleByte(hay[start - 1], dot: true) { continue }
+            let end = start + needle.count
+            if end < hay.count, isHandleByte(hay[end], dot: false) { continue }
+            return true
+        }
+        return false
+    }
+
+    private static func lower(_ b: UInt8) -> UInt8 {
+        b >= UInt8(ascii: "A") && b <= UInt8(ascii: "Z") ? b + 32 : b
+    }
+}
+
+/// An attachment ref (protocol §9).
+public struct AttachmentRef: Equatable, Sendable {
+    public enum MediaType: String, Sendable {
+        case heic = "image/heic", jpeg = "image/jpeg", png = "image/png", mp4 = "video/mp4"
+    }
+
+    public let id: ID16
+    public let key: Data
+    public let sha256: Bytes32
+    public let size: UInt64
+    public let type: MediaType
+    public let w: UInt64
+    public let h: UInt64
+    public let durationMs: UInt64?
+    public let expiresAt: UInt64
+    public let thumb: Data?
+
+    static let maxThumbBytes = 2048
+
+    init(_ o: JSONObjectReader) throws {
+        id = try o.id("id")
+        key = try o.bytes32("key").raw
+        sha256 = try o.bytes32("sha256")
+        size = try o.int("size")
+        guard let type = MediaType(rawValue: try o.string("type")) else { throw BodyError.malformed }
+        self.type = type
+        w = try o.int("w")
+        h = try o.int("h")
+        // `duration_ms` (video): required for a video, absent otherwise is fine.
+        durationMs = type == .mp4 ? try o.int("duration_ms") : try o.optional("duration_ms", o.int)
+        expiresAt = try o.int("expires_at")
+        if let text = try o.optional("thumb", o.string) {
+            // Standard base64 here (the spec says "base64", not base64url).
+            guard let d = Data(base64Encoded: text), d.count <= Self.maxThumbBytes else { throw BodyError.malformed }
+            thumb = d
+        } else {
+            thumb = nil
+        }
+    }
+}
+
+public struct CardData: Equatable, Sendable {
+    public let url: String
+    public let title: String?
+    public let caption: String?
+    public let author: String?
+    public let handle: String?
+    public let image: AttachmentRef?
+    public let video: Bool?
+    public let durationMs: UInt64?
+    public let pages: UInt64?
+
+    /// "A `card` with only `url` (and `text`) is a card still being built."
+    public var isOnlyURL: Bool {
+        title == nil && caption == nil && author == nil && handle == nil && image == nil && video == nil
+            && durationMs == nil && pages == nil
+    }
+
+    init(_ o: JSONObjectReader) throws {
+        url = try o.string("url")
+        guard url.utf8.count <= 2048, url.hasPrefix("https://"), url.utf8.count > 8,
+              let parsed = URLComponents(string: url), parsed.scheme == "https", !(parsed.host ?? "").isEmpty
+        else { throw BodyError.malformed }
+        title = try o.optional("title") { try Body.text(o, $0, max: 300, min: 0) }
+        caption = try o.optional("caption") { try Body.text(o, $0, max: 1000, min: 0) }
+        author = try o.optional("author") { try Body.text(o, $0, max: 100, min: 0) }
+        handle = try o.optional("handle") { try Body.text(o, $0, max: 100, min: 0) }
+        image = try o.optional("image") { try AttachmentRef(try o.object($0)) }
+        video = try o.optional("video", o.bool)
+        durationMs = try o.optional("duration_ms", o.int)
+        pages = try o.optional("pages", o.int)
+    }
+}
+
+public enum BodyError: Error, Equatable, Sendable { case malformed }
+
+/// The kinds of protocol §9, by the member `t`.
+public enum BodyKind: String, Sendable, CaseIterable {
+    case text, card, media, reaction, edit, unsend, receipt
+    case groupMeta = "group_meta"
+    case profile
+    case resendRequest = "resend_request"
+    case resend, sync, typing
+
+    /// A kind that is a message of its own, as opposed to an effect on one or a control.
+    public var isMessage: Bool { self == .text || self == .card || self == .media }
+}
+
+/// A parsed body (protocol §9). Parsing applies the JSON rules and each kind's member table; a
+/// body that breaks either is `malformed`.
+public enum Body: Equatable, Sendable {
+    case text(text: String, mentions: [ID16])
+    case card(CardData, text: String?)
+    case media(items: [AttachmentRef], text: String?)
+    case reaction(target: ID16, targetAuthor: ID16, emoji: String, remove: Bool)
+    case editText(target: ID16, text: String)
+    case editCard(target: ID16, CardData)
+    case unsend(target: ID16, targetSeq: UInt64, previous: UnsendPrevious?)
+    case receipt(state: ReceiptState, targets: [ID16])
+    case groupMeta(commit: Bytes32, name: String, photo: AttachmentRef?)
+    case profile(name: String, avatar: AttachmentRef?)
+    case resendRequest(targets: [ID16])
+    case resend(ResendOriginal)
+    case sync(SyncOp)
+    case typing(on: Bool)
+    /// A `t` this version does not know (the matrix of §8 says what happens to it).
+    case unknown(kind: String)
+
+    public enum ReceiptState: String, Sendable { case delivered, read }
+
+    public struct UnsendPrevious: Equatable, Sendable {
+        public let seq: UInt64
+        public let sender: ID16
+        public let text: String
+    }
+
+    public struct ResendOriginal: Equatable, Sendable {
+        public let clientID: ID16
+        public let senderTs: UInt64
+        public let membershipVersion: UInt64
+        public let envelopeClass: EnvelopeClass
+        public let notify: Notify
+        public let reply: ReplyTarget?
+        /// The original body's exact bytes.
+        public let body: Data
+    }
+
+    public enum SyncOp: Equatable, Sendable {
+        case deleteConversation(conversation: ID16, throughSeq: UInt64)
+        case markUnread(conversation: ID16, unread: Bool)
+        case prefs(readReceipts: Bool)
+    }
+
+    public var kind: BodyKind? {
+        switch self {
+        case .text: .text
+        case .card: .card
+        case .media: .media
+        case .reaction: .reaction
+        case .editText, .editCard: .edit
+        case .unsend: .unsend
+        case .receipt: .receipt
+        case .groupMeta: .groupMeta
+        case .profile: .profile
+        case .resendRequest: .resendRequest
+        case .resend: .resend
+        case .sync: .sync
+        case .typing: .typing
+        case .unknown: nil
+        }
+    }
+
+    /// A string member, sanitized, with its length in Unicode scalars inside `min...max`.
+    static func text(_ o: JSONObjectReader, _ name: String, max: Int, min: Int = 1) throws -> String {
+        let s = MessageText.sanitized(try o.string(name))
+        guard (min...max).contains(s.unicodeScalars.count) else { throw BodyError.malformed }
+        return s
+    }
+
+    private static func uniqueIDs(_ o: JSONObjectReader, _ name: String, _ range: ClosedRange<Int>) throws -> [ID16] {
+        let ids = try o.ids(name)
+        guard range.contains(ids.count), Set(ids).count == ids.count else { throw BodyError.malformed }
+        return ids
+    }
+
+    public static func parse(_ bytes: Data) throws(BodyError) -> Body {
+        do {
+            let json = try StrictJSON.parse(bytes)
+            // "A fraction or exponent is `malformed`": in any member, known or ignored.
+            guard !json.hasOtherNumber else { throw BodyError.malformed }
+            return try parse(try JSONObjectReader(json))
+        } catch {
+            throw .malformed
+        }
+    }
+
+    private static func parse(_ o: JSONObjectReader) throws -> Body {
+        let t = try o.string("t")
+        guard let kind = BodyKind(rawValue: t) else {
+            return .unknown(kind: t)
+        }
+        switch kind {
+        case .text:
+            return .text(
+                text: try text(o, "text", max: MessagesRules.maxTextScalars),
+                mentions: try o.optional("mentions") { try uniqueIDs(o, $0, 0...32) } ?? []
+            )
+        case .card:
+            return .card(try CardData(o), text: try o.optional("text") { try text(o, $0, max: MessagesRules.maxTextScalars, min: 0) })
+        case .media:
+            let items = try o.array("items").map { try AttachmentRef(try JSONObjectReader($0)) }
+            guard (1...10).contains(items.count) else { throw BodyError.malformed }
+            return .media(items: items, text: try o.optional("text") { try text(o, $0, max: MessagesRules.maxTextScalars, min: 0) })
+        case .reaction:
+            let raw = MessageText.sanitized(try o.string("emoji"))
+            // "One grapheme, ≤ 32 bytes"; a recipient that sees more than one shows the first.
+            guard raw.utf8.count <= 32, let first = raw.first else { throw BodyError.malformed }
+            return .reaction(
+                target: try o.id("target"), targetAuthor: try o.id("target_author"), emoji: String(first),
+                remove: try o.bool("remove")
+            )
+        case .edit:
+            let target = try o.id("target")
+            switch try o.string("mode") {
+            case "text": return .editText(target: target, text: try text(o, "text", max: MessagesRules.maxTextScalars))
+            case "card_data": return .editCard(target: target, try CardData(o))
+            default: throw BodyError.malformed
+            }
+        case .unsend:
+            let previous = try o.optional("previous") { name -> UnsendPrevious in
+                let p = try o.object(name)
+                let text = MessageText.sanitized(try p.string("text"))
+                guard text.utf8.count <= 500 else { throw BodyError.malformed }
+                return UnsendPrevious(seq: try p.int("seq"), sender: try p.id("sender"), text: text)
+            }
+            return .unsend(target: try o.id("target"), targetSeq: try o.int("target_seq"), previous: previous)
+        case .receipt:
+            guard let state = ReceiptState(rawValue: try o.string("state")) else { throw BodyError.malformed }
+            return .receipt(state: state, targets: try uniqueIDs(o, "targets", 1...100))
+        case .groupMeta:
+            return .groupMeta(
+                commit: try o.bytes32("commit"), name: try text(o, "name", max: 64, min: 0),
+                photo: try o.optional("photo") { try AttachmentRef(try o.object($0)) }
+            )
+        case .profile:
+            return .profile(
+                name: try text(o, "name", max: 64, min: 0),
+                avatar: try o.optional("avatar") { try AttachmentRef(try o.object($0)) }
+            )
+        case .resendRequest:
+            return .resendRequest(targets: try uniqueIDs(o, "targets", 1...20))
+        case .resend:
+            let r = try o.object("original")
+            guard let c = EnvelopeClass(wireName: try r.string("class")), let n = Notify(wireName: try r.string("notify"))
+            else { throw BodyError.malformed }
+            let reply = try r.optional("reply") { name -> ReplyTarget in
+                let p = try r.object(name)
+                return ReplyTarget(clientID: try p.id("client_id"), senderAccount: try p.id("sender_account"))
+            }
+            let body = try r.data("body_b64")
+            let clientID = try r.id("client_id")
+            let ts = try r.int("sender_ts")
+            // The original was an envelope: its body was 1 to 15,000 bytes and its time its id's.
+            guard (1...MessagesRules.maxBodyBytes).contains(body.count), Identifiers.clientIDTimestamp(clientID) == ts
+            else { throw BodyError.malformed }
+            return .resend(
+                ResendOriginal(
+                    clientID: clientID, senderTs: ts, membershipVersion: try r.int("membership_version"),
+                    envelopeClass: c, notify: n, reply: reply, body: body
+                )
+            )
+        case .sync:
+            switch try o.string("op") {
+            case "delete_conversation":
+                return .sync(.deleteConversation(conversation: try o.id("conversation_id"), throughSeq: try o.int("through_seq")))
+            case "mark_unread":
+                return .sync(.markUnread(conversation: try o.id("conversation_id"), unread: try o.bool("unread")))
+            case "prefs":
+                return .sync(.prefs(readReceipts: try o.bool("read_receipts")))
+            default: throw BodyError.malformed
+            }
+        case .typing:
+            return .typing(on: try o.bool("on"))
+        }
+    }
+}
+
+/// The complete kind, class and `notify` matrix of protocol §8. Any combination outside it is
+/// `malformed`.
+public enum EnvelopeMatrix {
+    public static func allows(kind: BodyKind?, envelopeClass c: EnvelopeClass, notify n: Notify) -> Bool {
+        guard let kind else {
+            // An unknown kind.
+            switch c {
+            case .message: return n == .normal || n == .none
+            case .control, .selfCopy: return n == .none
+            case .ephemeral: return false
+            }
+        }
+        switch (kind, c) {
+        case (.typing, .ephemeral): return n == .none
+        case (.typing, _), (_, .ephemeral): return false
+        case (.sync, .selfCopy): return n == .none
+        case (.sync, _): return false
+        case (.resendRequest, .control), (.resend, .control): return n == .none
+        case (.resendRequest, _), (.resend, _): return false
+        case (_, .selfCopy): return n == .none
+        case (.text, .message), (.card, .message), (.media, .message): return n == .normal || n == .ping
+        case (.reaction, .message): return n == .quiet || n == .none
+        case (.unsend, .control): return n == .retract || n == .none
+        case (.edit, .control), (.receipt, .control), (.groupMeta, .control), (.profile, .control): return n == .none
+        default: return false
+        }
+    }
+
+    /// What the server accepts for a class without seeing the kind (wire §5 check 1).
+    public static func serverAllows(envelopeClass c: EnvelopeClass, notify n: Notify) -> Bool {
+        switch c {
+        case .message: n != .retract
+        case .control: n == .none || n == .retract
+        case .selfCopy, .ephemeral: n == .none
+        }
+    }
+
+    /// "When `ping` stands": a recipient keeps `ping` only for a reply to its own message or a
+    /// mention that names its account and spells its current handle. It never raises a value.
+    public static func effectiveNotify(
+        _ notify: Notify, header: EnvelopeHeader, body: Body, ownAccount: ID16, ownHandle: String?
+    ) -> Notify {
+        guard notify == .ping else { return notify }
+        if header.reply?.senderAccount == ownAccount { return .ping }
+        if case .text(let text, let mentions) = body, mentions.contains(ownAccount), let ownHandle,
+           MessageText.mentions(handle: ownHandle, in: text)
+        {
+            return .ping
+        }
+        return .normal
+    }
+}

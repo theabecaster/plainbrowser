@@ -9,6 +9,8 @@ median of each test's iterations. SHA ends in `-dirty` when the tree had uncommi
 - `device` rows come from the phone and are held to `perf/budgets.json`.
 - `sim-ab` rows are a pair from an interleaved A/B on one simulator (base, then the change),
   with only the tests that were run; the gate does not read them.
+  Since 2026-12-04 `scripts/perf-ab.sh` writes them: the pooled median of every round's
+  iterations, the verdicts in the result cell (docs/research/sim-accuracy.md).
 
 Columns: launch = cold launch until responsive (ms), field = `main` to search field focused (ms),
 hitch = page scroll hitch ratio (ms/s), gallery = tabs button to gallery settled (`gallery.show`, ms),
@@ -50,6 +52,18 @@ Note, perf program row (2026-11-27 14:11): the first with every new column, at l
 `testNewTabToSearchField`, timed out waiting 10 s for its page under that load (the wait is 20 s
 since, and it passes alone). Gallery tab reads ~1.5 s against ~0.6 s for the gallery's open:
 `gallery.openTab` seems to end at Core Animation's completion rather than the visual settle.
+
+Note, top-frame perf follow-up (2026-12-06, perf-top-frame; docs/decisions.md, "The costs of
+that change"): measured outside the gate, on one iPhone Duo simulator (iOS 27.2) of m6desk, by a
+scratch harness. Format-1 to format-2 launch with a restored tab (5 rounds after a warm-up, load
+under 8): every list in at 4285 ms after `main` against 4829 on dev (6 compiles, not 7); the
+restored tab attaches when the priority list has compiled, the same on both (1041 and 1031 ms;
+the wait is the priority compile, about 0.72 s). Warm launch into the restored tab (signposts,
+medians): first frame 312 ms before the top-frame change (45ca907e), 252 on dev, 242 with the
+fixes; restored page committed 952, 894, 822 ms. Six local pages in six tabs (UI test, load
+25–60): `nav.commit` medians 7.9, 10.4, 6.8 ms and `nav.finish` 24.6, 37.4, 30.3 ms (n = 21
+each); app plus WebKit memory 837.4, 830.6, 837.5 MB. Main-thread parse per list
+(`compileTimePerList`): 7.5–37.6 ms on an idle host, 13–52 ms on a loaded one.
 
 | Date | SHA | Target | Launch ms | Field ms | Hitch ms/s | Gallery ms | Swipe ms | Last tab ms | Focus ms | Suggest ms | Link paint ms | Gallery tab ms | New tab ms | Memory MB | Heavy hitch ms/s | OS | Result |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -101,3 +115,22 @@ since, and it passes alone). Gallery tab reads ~1.5 s against ~0.6 s for the gal
 | 2026-12-03 21:57 | d886f75e | device | 213 | 175.7 | 0 | 324.3 | 311.8 | 217.2 | 533.5 | 4.2 | 60 | 307.5 | 552.3 | 65.6 | 0 | iOS 27.3 (24C5049f) | pass |
 | 2026-12-03 23:15 | 9089eb0d | device | 215.6 | 185.5 | 0 | 324.8 | 309.9 | 221.3 | 549.1 | 4.5 | 62 | 308 | 536.8 | 66.5 | 0 | iOS 27.3 (24C5049f) | pass |
 | 2026-12-04 13:55 | 5f524028 | device | 211.7 | 182.5 | 0 | 324 | 310.5 | 221.6 | 550.3 | 4.1 | 59 | 307.5 | 545.8 | 68.6 | 0 | iOS 27.3 (24C5049f) | pass |
+| 2026-12-04 19:15 | 8b89379 | sim | 748.7 | 330.3 | n/a | 299.8 | 292.3 | 561.3 | 487 | 4.7 | 52 | 301.6 | 487 | 52.5 | n/a | iOS 27.2 (24B91016s) | pass |
+| 2026-12-04 20:55 | 6a68f25c | sim-ab | 691.4 | 311.7 | n/a | 299.8 | 298.9 | 493.7 | 468.4 | 5 | 53 | 302.1 | 482.1 | 52.2 | n/a | iOS 27.2 (24B91016s) | A/B base for 6a68f25c (scripts/perf-ab.sh, 6 rounds on one test Mac, load 2.50-7.49) |
+| 2026-12-04 20:55 | 6a68f25c | sim-ab | 696.5 | 312.3 | n/a | 299.8 | 291.5 | 490 | 468.9 | 4.5 | 54 | 302.6 | 479.8 | 52.2 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 6 rounds on one test Mac, load 2.50-7.49) |
+| 2026-12-04 22:32 | e9615190 | device | 240.5 | 189.1 | 0 | 324.4 | 310.3 | 245.3 | 526.2 | 4.2 | 58 | 310 | 521.2 | 69.4 | 0 | iOS 27.3 (24C5049f) | FAIL |
+| 2026-12-04 23:05 | e9615190 | sim-ab | 516.5 | 247.1 | n/a | — | — | 356.1 | — | — | 50 | — | — | — | n/a | iOS 27.2 (24B91016s) | A/B base for aee5f94d (scripts/perf-ab.sh, 5 rounds on one test Mac, load 4.35-8.02) |
+| 2026-12-04 23:05 | aee5f94d | sim-ab | 513 | 242.6 | n/a | — | — | 353.2 | — | — | 50 | — | — | — | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 5 rounds on one test Mac, load 4.35-8.02) |
+| 2026-12-04 23:56 | ef5b3ef7 | device | 230.4 | 188.9 | 0 | 324.5 | 310.4 | 239.2 | 549.5 | 4.5 | 59 | 308.9 | 537 | 70.1 | 0 | iOS 27.3 (24C5049f) | FAIL |
+| 2026-12-05 20:32 | a4ac2303 | sim-ab | 721.4 | 312.6 | n/a | 299.8 | 301.6 | 505.3 | 468.8 | 5.6 | 54 | 302.2 | 478.3 | 52.6 | n/a | iOS 27.2 (24B91016s) | A/B base for c4dfeab3 (scripts/perf-ab.sh, 8 rounds on one test Mac, load 1.82-7.33) |
+| 2026-12-05 20:32 | c4dfeab3 | sim-ab | 717.9 | 315.7 | n/a | 299.8 | 300.2 | 500.4 | 468.5 | 5 | 54 | 301.9 | 484 | 51.9 | n/a | iOS 27.2 (24B91016s) | inconclusive (A/B against the row above, 8 rounds on one test Mac, load 1.82-7.33; inconclusive: launchMs, memoryMB) |
+| 2026-12-05 21:24 | a4ac2303 | sim-ab | 710.8 | — | n/a | — | — | — | — | — | — | — | — | 52.2 | n/a | iOS 27.2 (24B91016s) | A/B base for aead97e2 (scripts/perf-ab.sh, 8 rounds on one test Mac, load 3.54-7.28) |
+| 2026-12-05 21:24 | aead97e2 | sim-ab | 708.3 | — | n/a | — | — | — | — | — | — | — | — | 51.9 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 8 rounds on one test Mac, load 3.54-7.28) |
+| 2026-12-06 04:16 | d1174c64 | sim-ab | 495.4 | 235.3 | n/a | 300.1 | 303.4 | 346.1 | 453.1 | 4.1 | 49 | 304.2 | 455.6 | 64.7 | n/a | iOS 27.2 (24B91016s) | A/B base for 1dbff2e1 (scripts/perf-ab.sh, 8 rounds on one test Mac, load 1.85-8.24) |
+| 2026-12-06 04:16 | 1dbff2e1 | sim-ab | 491.7 | 235.2 | n/a | 300 | 298.9 | 340.1 | 452.8 | 3.8 | 49 | 303.6 | 454.9 | 64.9 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 8 rounds on one test Mac, load 1.85-8.24) |
+| 2026-12-06 15:21 | f891ff3d | sim-ab | 727.4 | 320 | n/a | 299.7 | 300.2 | 506.4 | 468.6 | 5.4 | 56 | 301 | 476.9 | 52.3 | n/a | iOS 27.2 (24B91016s) | A/B base for 5a6f5179 (scripts/perf-ab.sh, 7 rounds on one test Mac, load 2.48-6.97) |
+| 2026-12-06 15:21 | 5a6f5179 | sim-ab | 715.8 | 317.7 | n/a | 299.7 | 301.3 | 505.9 | 468.2 | 5.9 | 56 | 300.5 | 482.3 | 52 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 7 rounds on one test Mac, load 2.48-6.97) |
+| 2026-12-06 19:35 | 7d24ded3 | sim-ab | 495.9 | 236.2 | n/a | 300 | 303.4 | 343 | 452.7 | 4 | 50 | 303.7 | 455.4 | 64.6 | n/a | iOS 27.2 (24B91016s) | A/B base for 175ee343 (scripts/perf-ab.sh, 5 rounds on one test Mac, load 2.97-8.59) |
+| 2026-12-06 19:35 | 175ee343 | sim-ab | 496.3 | 242.9 | n/a | 300.1 | 302.4 | 346.7 | 452.9 | 4.1 | 51 | 303.7 | 456.3 | 65.4 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 5 rounds on one test Mac, load 2.97-8.59) |
+| 2026-12-06 23:15 | 7d24ded3 | sim-ab | 488 | 232.4 | n/a | 300 | 299.4 | 337.8 | 453.1 | 3.6 | 50 | 303.5 | 455.5 | 64.5 | n/a | iOS 27.2 (24B91016s) | A/B base for b5bb0dc2 (scripts/perf-ab.sh, 5 rounds on one test Mac, load 2.71-8.00) |
+| 2026-12-06 23:15 | b5bb0dc2 | sim-ab | 492.6 | 239.3 | n/a | 300.1 | 301.4 | 344.6 | 453.2 | 3.7 | 50 | 303.6 | 455.6 | 65.8 | n/a | iOS 27.2 (24B91016s) | pass (A/B against the row above, 5 rounds on one test Mac, load 2.71-8.00) |

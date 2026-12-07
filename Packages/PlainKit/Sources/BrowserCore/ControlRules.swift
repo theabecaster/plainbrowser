@@ -148,6 +148,9 @@ public struct ChromeState: Sendable, Equatable {
     public var usesTopBar = false
     // Facts about the page, for the page menu.
     public var isWebPage = false
+    /// The tab shows a shared post in Plain's post frame (docs/research/messages.md §4): never a
+    /// web page (`isWebPage` is false), and the page's own tools have nothing to act on.
+    public var isPostFrame = false
     public var isReaderAvailable = false
     public var isPDF = false
     /// What page appearance is doing on the page.
@@ -400,7 +403,7 @@ public struct ControlRules: Sendable, Equatable {
     }
 
     /// Nothing to find on an error; in the reader it finds in the article.
-    public var findOnPage: Bool { isPageShowing || (state.hasPage && state.isReaderOpen) }
+    public var findOnPage: Bool { (isPageShowing && !state.isPostFrame) || (state.hasPage && state.isReaderOpen) }
 
     public var reader: ReaderItem {
         if state.isReaderOpen { return .hide }
@@ -415,7 +418,7 @@ public struct ControlRules: Sendable, Equatable {
     public var shareAndCopy: Bool { state.hasPage }
 
     /// Zoom acts on the page, which is hidden under the reader.
-    public var zoom: Bool { isPageShowing && !state.isReaderOpen }
+    public var zoom: Bool { isPageShowing && !state.isReaderOpen && !state.isPostFrame }
 
     /// Stays on a failed page: a remembered Desktop Site choice can be why it failed.
     public var desktopSite: Bool {
@@ -758,11 +761,13 @@ public enum IntroRules {
         public var picture: ClosedRange<Double>
     }
 
-    /// Two columns where the window is regular both ways and wide enough for two phone-width
-    /// columns (`FixedChoices.splitMinimumPaneWidth` each, DuoLayout's test for a split), at a text
-    /// size below the accessibility sizes: the Duo's inner screen in landscape and iPads in
-    /// landscape. Elsewhere nil: one column (the phone's layout; the inner screen upright, iPads
-    /// upright and the accessibility sizes keep it).
+    /// Two columns where the window is regular both ways, wider than it is tall and wide enough
+    /// for two phone-width columns (`FixedChoices.splitMinimumPaneWidth` each, DuoLayout's test
+    /// for a split), at a text size below the accessibility sizes: the Duo's inner screen in
+    /// landscape and iPads in landscape. Elsewhere nil: one column (the phone's layout; the inner
+    /// screen upright, iPads upright and the accessibility sizes keep it). An upright iPad mini
+    /// (756 pt) or iPad Pro (1032 pt) is wide enough for two columns but taller still: two
+    /// narrow columns on a tall page leave the headline, the picture and the buttons far apart.
     ///
     /// The columns meet at the fold when the window has a vertical one: always while it is folded
     /// partway (book pose: one column per half, never a gutter across the crease), and flat when
@@ -772,14 +777,16 @@ public enum IntroRules {
     /// `FixedChoices.introWideMaxWidth`, so a large iPad shows one composition, not two islands.
     /// - Parameters:
     ///   - safe: the safe area's horizontal span.
+    ///   - safeHeight: the safe area's height (0: not known, the width alone decides).
     ///   - fold: the division's horizontal span when it is a vertical crease, else nil.
     ///   - foldActive: the screen is folded partway (the division is active).
     public static func columns(
         safe: ClosedRange<Double>, widthRegular: Bool, heightRegular: Bool, accessibilityText: Bool = false,
-        fold: ClosedRange<Double>? = nil, foldActive: Bool = false
+        safeHeight: Double = 0, fold: ClosedRange<Double>? = nil, foldActive: Bool = false
     ) -> Columns? {
         let minimum = FixedChoices.splitMinimumPaneWidth
-        guard widthRegular, heightRegular, !accessibilityText, safe.upperBound - safe.lowerBound >= 2 * minimum else { return nil }
+        let width = safe.upperBound - safe.lowerBound
+        guard widthRegular, heightRegular, !accessibilityText, width >= 2 * minimum, width > safeHeight else { return nil }
         var span = safe
         var split = (safe.lowerBound + safe.upperBound) / 2
         var gutter = FixedChoices.introColumnGutter

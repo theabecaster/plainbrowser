@@ -1,0 +1,48 @@
+{
+  "configurations" : [
+    {
+      "id" : "3C9E1F2A-6B7D-4C8E-9F01-2A3B4C5D6E7F",
+      "name" : "Default",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "codeCoverage" : false,
+    "environmentVariableEntries" : [
+      {
+        "key" : "PLAIN_PROOFS",
+        "value" : "1"
+      }
+    ],
+    "targetForVariableExpansion" : {
+      "containerPath" : "container:Plain.xcodeproj",
+      "identifier" : "4B32C1CDDD0A4D2F137F5F2A",
+      "name" : "Plain"
+    }
+  },
+  "testTargets" : [
+    {
+      "selectedTests" : [
+        "PlainProofUITests\/testCardBuild()",
+        "PlainProofUITests\/testEmbeds()",
+        "PlainProofUITests\/testMemory()",
+        "PlainProofUITests\/testOwnPages()",
+        "PlainProofUITests\/testTikTokVariants()",
+        "PlainProofUITests\/testZoomBack()",
+        "PlainProofUITests\/testZoomDeleted()",
+        "PlainProofUITests\/testZoomInterrupt()",
+        "PlainProofUITests\/testZoomRecycled()",
+        "PlainProofUITests\/testZoomRelaunch()",
+        "PlainProofUITests\/testZoomTabSwitch()"
+      ],
+      "target" : {
+        "containerPath" : "container:Plain.xcodeproj",
+        "identifier" : "7E2C5837224225F691EC81FA",
+        "name" : "PlainUITests"
+      }
+    }
+  ],
+  "version" : 1
+}

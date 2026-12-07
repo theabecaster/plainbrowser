@@ -1,18 +1,21 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
+import PlainTestSupport
 @testable import Storage
 import Testing
 
 /// Budget from docs/plan.md, section 2: the address bar query on 100k history pages, p95 < 16 ms.
 /// Measured end to end through the public async API (`addressBarCandidates`), on a file-backed
-/// DatabasePool like the app uses, while simulating typing.
+/// DatabasePool like the app uses, while simulating typing. Seeding 100k pages takes seconds and
+/// the p95 is wall time in a Debug build on a shared Mac, so it runs only with PLAIN_SLOW_TESTS=1
+/// (`seed` stays available to the other suites).
 @Suite(.serialized) struct OmniboxPerformanceTests {
     static let pageCount = 100_000
     static let readingListCount = 1_000
     static let budget = Duration.milliseconds(16)
 
-    @Test func omniboxQueryOn100kPagesMeetsBudget() async throws {
+    @Test(.enabled(if: SlowTests.enabled, "slow; runs with PLAIN_SLOW_TESTS=1")) func omniboxQueryOn100kPagesMeetsBudget() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "plain-perf-\(UUID())")
         defer { try? FileManager.default.removeItem(at: folder) }
         let database = try await AppDatabase.open(at: folder.appending(path: "Plain.sqlite"))

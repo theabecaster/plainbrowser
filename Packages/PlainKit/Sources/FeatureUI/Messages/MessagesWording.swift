@@ -1,0 +1,294 @@
+import Foundation
+
+/// Every string of the Messages interface (`messages-placement.md` §9, "String inventory").
+nonisolated enum MessagesWording {
+    static let title = String(localized: "Messages")
+    static let done = String(localized: "Done")
+    static let back = String(localized: "Back")
+    static let newMessage = String(localized: "New Message")
+    static let newGroup = String(localized: "New Group")
+    /// New Group's line until two people are picked.
+    static let pickTwo = String(localized: "Pick 2 or more people.")
+    /// New Group's line once there are enough: the same place, so the list never moves.
+    static func picked(_ count: Int) -> String { String(localized: "\(count) people") }
+    /// New Message's rows, spoken: a tap opens the conversation.
+    static let opensConversation = String(localized: "Opens your conversation.")
+    static let search = String(localized: "Search")
+    static let emptyList = String(localized: "Messages from friends show up here.")
+
+    // Setting up a phone (review N4), in the words a first-time person follows: what is
+    // happening, and what to do. The Passport's setup rows and the intro say the same.
+    static func setupTitle(_ setup: ChatSetup) -> String {
+        switch setup {
+        case .publishing: String(localized: "Setting up Messages")
+        case .waitingForKey: String(localized: "Getting your messages ready")
+        case .keyMissing: String(localized: "Your messages haven't come from your other device")
+        case .tooManyDevices: String(localized: "Messages is on too many devices")
+        }
+    }
+
+    static func setupDetail(_ setup: ChatSetup) -> String {
+        switch setup {
+        case .publishing: String(localized: "This takes a moment.")
+        case .waitingForKey:
+            String(localized: "Your key is on its way from your other device through iCloud. This can take a few minutes.")
+        case .keyMissing: String(localized: "They come through iCloud Keychain. Check that it's on in Settings on both devices, then check again.")
+        case .tooManyDevices: String(localized: "Sign out of Messages on a device you don't use, then try again.")
+        }
+    }
+
+    /// The list's way to the setup choices (Check Again, Set Up on This iPhone, Try Again).
+    static let setupOptions = String(localized: "Open Passport")
+    static let checkAgain = String(localized: "Check Again")
+    static let tryAgain = String(localized: "Try Again")
+    static let addFriend = String(localized: "Add a Friend")
+    static let passport = String(localized: "Passport")
+    static let noMatches = String(localized: "No conversations match.")
+    static let messagePlaceholder = String(localized: "Message")
+    static let send = String(localized: "Send")
+    static let sentALink = String(localized: "Sent a link")
+    static let youName = String(localized: "You")
+    static let draft = String(localized: "Draft")
+    static let waitingToSend = String(localized: "Waiting to send")
+    static let waitingForAccept = String(localized: "Waiting for them to accept")
+    static let notSent = String(localized: "Not sent")
+    static let retry = String(localized: "Retry")
+
+    /// Own messages that have not reached someone whose identity change waits for Accept. They go
+    /// by themselves after Accept, so the line names who, and asks nothing.
+    static func notDelivered(to names: [String]) -> String {
+        switch names.count {
+        case 0: return notSent
+        case 1: return String(localized: "Not delivered to \(names[0])")
+        case 2: return String(localized: "Not delivered to \(names[0]) and \(names[1])")
+        default: return String(localized: "Not delivered to \(names[0]) and \(names.count - 1) others")
+        }
+    }
+    /// After "Not delivered to …": goes to the key change row whose Accept lets it through (review N6).
+    static let review = String(localized: "Review")
+    /// Review found no waiting key change: it was accepted meanwhile, on this device or another.
+    static let keyChangeSettled = String(localized: "Already accepted. It's on its way.")
+    /// Review searched far back without reaching the row: it is further up still.
+    static let keyChangeFarBack = String(localized: "The notice is further back. Scroll up to find it.")
+    static let delivered = String(localized: "Delivered")
+    static let read = String(localized: "Read")
+    static let sent = String(localized: "Sent")
+    static let sending = String(localized: "Sending")
+    static let edited = String(localized: "Edited")
+    static let waitingForMessage = String(localized: "This message is still on its way.")
+    static let originalGone = String(localized: "Original message not available")
+    static let offline = String(localized: "You're offline.")
+    static let cellularOff = String(localized: "Cellular data is off for Plain.")
+    static let unreachable = String(localized: "Messages can't be reached right now.")
+    static let today = String(localized: "Today")
+    static let yesterday = String(localized: "Yesterday")
+    static let jumpToLatest = String(localized: "Latest message")
+    static let reply = String(localized: "Reply")
+    /// VoiceOver's actions on a message (review M31): the reaction by its emoji, which VoiceOver
+    /// reads by name, and a link by its site.
+    static func react(_ emoji: String) -> String { String(localized: "React \(emoji)") }
+    static func removeReaction(_ emoji: String) -> String { String(localized: "Remove \(emoji)") }
+    static func openLink(_ host: String) -> String { String(localized: "Open \(host)") }
+    static let copy = String(localized: "Copy")
+    static let copyLink = String(localized: "Copy Link")
+    static let edit = String(localized: "Edit")
+    static let editing = String(localized: "Editing")
+    static let unsend = String(localized: "Unsend")
+    static let delete = String(localized: "Delete")
+    static let cancel = String(localized: "Cancel")
+    static let open = String(localized: "Open")
+    static let pin = String(localized: "Pin")
+    static let unpin = String(localized: "Unpin")
+    static let mute = String(localized: "Mute")
+    static let unmute = String(localized: "Unmute")
+    static let markUnread = String(localized: "Mark Unread")
+    static let markRead = String(localized: "Mark Read")
+    static let muted = String(localized: "Muted")
+    static let unread = String(localized: "Unread")
+    static let members = String(localized: "Members")
+    static let addPeople = String(localized: "Add People")
+    static let add = String(localized: "Add")
+    static let remove = String(localized: "Remove")
+    static let leaveGroup = String(localized: "Leave Group")
+    static let groupName = String(localized: "Group Name")
+    static let groupNameOptional = String(localized: "Group name (optional)")
+    static let admin = String(localized: "Admin")
+    static let to = String(localized: "To")
+    static let start = String(localized: "Start")
+    static let create = String(localized: "Create")
+    static let noFriends = String(localized: "Friends you add show up here.")
+    static let tooLate = String(localized: "That message can't be changed anymore.")
+    static let couldNot = String(localized: "That didn't go through. Try again.")
+    static let unsendNote = String(localized: "Unsending removes the message for people whose phones get the change.")
+    static let mutedGroupNote = String(localized: "A muted group still notifies you of mentions and replies to you.")
+    static let addMessage = String(localized: "Add a message")
+    /// Send in Plain's note was longer than fits with the link: the link stays whole (review M7).
+    static let noteCut = String(localized: "Your note was shortened to fit.")
+    static let sendTo = String(localized: "Send To")
+    static let webPost = String(localized: "Link")
+    static let readOnly = String(localized: "You can't send messages here.")
+    static let readOnlyLeft = String(localized: "You left this group.")
+    static let readOnlyRemoved = String(localized: "You were removed from this group.")
+    /// With its next step (review §4): nothing brings this group back (protocol §10 rule 9), a
+    /// new group with the same people does.
+    static let readOnlyUnverifiable = String(localized: "Can't verify this group. Start a new one.")
+    static let groupFull = String(localized: "A group holds up to 32 people.")
+
+    static func readOnly(_ reason: ChatReadOnlyReason?) -> String {
+        switch reason {
+        case .left?: readOnlyLeft
+        case .removed?: readOnlyRemoved
+        case .unverifiable?: readOnlyUnverifiable
+        case nil: readOnly
+        }
+    }
+
+    // A friend's key change (docs/research/messages-key-change.md): calm, one plain reason,
+    // and what Accept does.
+    static let acceptKey = String(localized: "Accept")
+    static let checkCode = String(localized: "Check Code")
+    static let checkCodeHint = String(localized: "Scan their code to make sure it's them.")
+
+    static func keyChanged(_ name: String, devicesOnly: Bool) -> String {
+        devicesOnly ? String(localized: "\(name)'s devices changed.") : String(localized: "\(name)'s identity changed.")
+    }
+
+    static func keyChangeReason(devicesOnly: Bool) -> String {
+        devicesOnly
+            ? String(localized: "Usually a restored phone. Accept, and waiting messages go through.")
+            : String(localized: "Usually a new phone or a reinstall. Accept, and waiting messages go through.")
+    }
+
+    /// The quiet notice: an unverified friend's new key, taken by itself ("hold only verified
+    /// friends"). Nothing waits, so it says only what happened and how to be sure.
+    static func keyChangedQuiet(_ name: String, devicesOnly: Bool) -> String {
+        devicesOnly ? String(localized: "\(name)'s devices changed.") : String(localized: "\(name)'s key changed.")
+    }
+
+    static func keyChangeQuietReason(devicesOnly: Bool) -> String {
+        devicesOnly
+            ? String(localized: "Usually a restored phone.")
+            : String(localized: "Usually a new phone. Check their code if you want to be sure.")
+    }
+
+    static func keyAccepted(_ name: String, devicesOnly: Bool) -> String {
+        devicesOnly ? String(localized: "You accepted \(name)'s devices.") : String(localized: "You accepted \(name)'s new key.")
+    }
+
+    /// The DM composer while the change waits: sending waits too, and this says for what.
+    static func waitingForKey(_ name: String) -> String { String(localized: "Waiting for you to accept \(name)'s new key") }
+    /// The same, where the whole line does not fit (a narrow pane, the largest text sizes).
+    static let acceptToSend = String(localized: "Accept to send")
+
+    /// The list row's mark, spoken.
+    static func keyChangedMark(_ people: [ChatPerson]) -> String {
+        people.count == 1 ? keyChanged(people[0].name, devicesOnly: false) : String(localized: "Identities changed.")
+    }
+
+    static func you(_ text: String) -> String { String(localized: "You: \(text)") }
+    /// The frame's header says the same ("Open in Instagram"): one name for one action.
+    static func openOn(_ platform: String) -> String { String(localized: "Open in \(platform)") }
+    static func requests(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 Request") : String(localized: "\(count) Requests")
+    }
+    static func waiting(_ count: Int) -> String { String(localized: "\(count) waiting to send") }
+    static func newBelow(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 new message") : String(localized: "\(count) new messages")
+    }
+    static func leaveConfirm(_ name: String) -> String {
+        String(localized: "You'll stop getting messages from \(name). Its messages stay on this iPhone until you delete the conversation.")
+    }
+    static func deleteConfirm(_ name: String) -> String {
+        String(localized: "The conversation with \(name) is deleted from your devices. Others keep their copies.")
+    }
+    static func removeConfirm(_ name: String) -> String { String(localized: "Remove \(name) from the group?") }
+    static func memberCount(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 member") : String(localized: "\(count) members")
+    }
+    static func sendToName(_ name: String) -> String { String(localized: "Send to \(name)") }
+    static func sentTo(_ name: String) -> String { String(localized: "Sent to \(name)") }
+
+    static func connection(_ connection: ChatConnection) -> String? {
+        switch connection {
+        case .online: nil
+        case .offline: offline
+        case .cellularOff: cellularOff
+        case .unreachable: unreachable
+        }
+    }
+
+    static func delivery(_ delivery: ChatDelivery) -> String {
+        switch delivery {
+        case .sending: sending
+        case .waitingForAccept: waitingForAccept
+        case .sent: sent
+        case .delivered: delivered
+        case .read: read
+        case .failed: notSent
+        }
+    }
+
+    static func mute(_ mute: ChatMute) -> String {
+        switch mute {
+        case .hour: String(localized: "For 1 Hour")
+        case .eightHours: String(localized: "For 8 Hours")
+        case .week: String(localized: "For 1 Week")
+        case .always: String(localized: "Always")
+        }
+    }
+}
+
+/// Dates as the list and the conversation say them. The formatters are made once: creating one
+/// costs about a millisecond.
+nonisolated enum MessagesDates {
+    nonisolated(unsafe) private static let time: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    nonisolated(unsafe) private static let weekday: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("EEEE")
+        return formatter
+    }()
+
+    nonisolated(unsafe) private static let monthDay: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("MMMd")
+        return formatter
+    }()
+
+    nonisolated(unsafe) private static let full: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("yMMMd")
+        return formatter
+    }()
+
+    /// DateFormatter is safe to read from several threads; these are never changed after setup.
+    static func time(_ date: Date) -> String { time.string(from: date) }
+
+    /// The day as a separator says it: Today, Yesterday, the weekday within a week, then the date.
+    static func day(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+        switch days {
+        case ...0: return MessagesWording.today
+        case 1: return MessagesWording.yesterday
+        case 2...6: return weekday.string(from: date)
+        default:
+            return calendar.component(.year, from: date) == calendar.component(.year, from: now)
+                ? monthDay.string(from: date) : full.string(from: date)
+        }
+    }
+
+    /// A list row's time: the time today, then as `day`.
+    static func row(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        calendar.isDate(date, inSameDayAs: now) ? time(date) : day(date, now: now, calendar: calendar)
+    }
+
+    /// A separator's line: "Today 9:41 AM".
+    static func separator(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        "\(day(date, now: now, calendar: calendar)) \(time(date))"
+    }
+}

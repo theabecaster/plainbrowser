@@ -216,6 +216,11 @@ extension BrowserViewController {
         let shown = layout.splitShown ? [0, 1] : [session.tabs.focusedPane]
         guard layout != previous || shown != panes.shown else { return }
         duo.layout = layout
+        // Messages moves between its full-screen surface and the side pane with the window's
+        // width (a fold, an unfold), after this layout pass.
+        if layout.sidePaneAvailable != previous?.sidePaneAvailable, hasMessages {
+            DispatchQueue.main.async { [weak self] in self?.messagesFollowLayout() }
+        }
         DuoUIState.logger.debug("""
             layout: area \(String(describing: input.pageArea)) fold \(String(describing: input.division)) \
             active \(input.isDivisionActive) occlusions \(String(describing: input.occlusions)) band \(String(describing: input.chromeBand)) split \(layout.splitShown) sidebar \(layout.sidebar.rawValue) \

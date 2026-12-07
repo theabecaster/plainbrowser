@@ -1,0 +1,639 @@
+{
+  "fixture" : "v11",
+  "integrity" : [
+    "historyRanked",
+    "historyLead",
+    "tabSearch",
+    "readingListSearch"
+  ],
+  "isMovingAtOpen" : false,
+  "searches" : {
+    "favorites" : [
+      {
+        "id" : 1,
+        "position" : 0,
+        "title" : "text:466176",
+        "url" : "url:68747470733a2f2f6661762e6578616d706c652f"
+      },
+      {
+        "id" : 2,
+        "position" : 1,
+        "title" : "text:4e657720736f7570",
+        "url" : "url:68747470733a2f2f6e65772d6661762e6578616d706c652f"
+      }
+    ],
+    "readingList(soup)" : [
+      {
+        "addedAt" : "date:41d97846af000000",
+        "address" : "text:6e65772d726561642e6578616d706c65",
+        "copyLength" : null,
+        "excerpt" : null,
+        "id" : 2,
+        "readAt" : null,
+        "siteName" : null,
+        "title" : "text:536f75702072656164",
+        "url" : "url:68747470733a2f2f6e65772d726561642e6578616d706c652f"
+      },
+      {
+        "addedAt" : "date:41d97846a0000000",
+        "address" : "text:726561642e6578616d706c65",
+        "copyLength" : null,
+        "excerpt" : null,
+        "id" : 1,
+        "readAt" : null,
+        "siteName" : null,
+        "title" : "text:5265616420736f7570",
+        "url" : "url:68747470733a2f2f726561642e6578616d706c652f"
+      }
+    ],
+    "searchArchivedTabs(soup)" : [
+      {
+        "archivedAt" : "date:41d97846b1800000",
+        "entry" : {
+          "createdAt" : "date:41d97846a0400000",
+          "id" : "uuid:00000000-0000-4000-8000-000000000077",
+          "isPinned" : false,
+          "isPrivate" : false,
+          "lastActiveAt" : "date:41d97846a0400000",
+          "openerID" : null,
+          "profileID" : "uuid:00000000-0000-0000-0000-000000000001",
+          "thumbnail" : null,
+          "title" : "text:536f757020746162",
+          "url" : "url:68747470733a2f2f617263682e6578616d706c652f"
+        }
+      },
+      {
+        "archivedAt" : "date:41d97846a0000000",
+        "entry" : {
+          "createdAt" : "date:41d97846a0000000",
+          "id" : "uuid:00000000-0000-4000-8000-000000000002",
+          "isPinned" : false,
+          "isPrivate" : false,
+          "lastActiveAt" : "date:41d97846a0000000",
+          "openerID" : null,
+          "profileID" : "uuid:00000000-0000-0000-0000-000000000001",
+          "thumbnail" : null,
+          "title" : "text:417263686976656420736f7570",
+          "url" : "url:68747470733a2f2f6f6c642e6578616d706c652f"
+        }
+      }
+    ],
+    "searchHistory(a)" : [
+
+    ],
+    "searchHistory(soup)" : [
+      {
+        "adaptiveUse" : null,
+        "frecency" : "real:40686ef5e8ea1597",
+        "isFavorite" : false,
+        "isSaved" : false,
+        "title" : "text:536f75702070616765",
+        "url" : "url:68747470733a2f2f6e65772e6578616d706c652f736f7570"
+      }
+    ],
+    "syncOutbox.count" : 9
+  },
+  "tables" : {
+    "blockingAllowList" : {
+      "columns" : [
+        "site"
+      ],
+      "rows" : [
+        [
+          "text:612e6578616d706c65"
+        ]
+      ]
+    },
+    "closedTab" : {
+      "columns" : [
+        "rowID",
+        "batchID",
+        "tabPosition",
+        "closedAt",
+        "id",
+        "windowID",
+        "windowIndex",
+        "previousTabID",
+        "pane",
+        "wasFocused",
+        "url",
+        "title",
+        "openerID",
+        "isPinned",
+        "createdAt",
+        "lastActiveAt",
+        "thumbnailFile",
+        "thumbnailRevision",
+        "profileID",
+        "splitID",
+        "splitSide",
+        "splitFocused"
+      ],
+      "rows" : [
+        [
+          "integer:1",
+          "text:30303030303030302d303030302d343030302d383030302d303030303030303030343030",
+          "integer:0",
+          "text:323032342d30332d30312030303a30303a30302e303030",
+          "text:30303030303030302d303030302d343030302d383030302d303030303030303030303033",
+          "text:30303030303030302d303030302d343030302d383030302d303030303030303030313030",
+          "integer:1",
+          "null",
+          "null",
+          "integer:0",
+          "text:68747470733a2f2f636c6f7365642e6578616d706c652f",
+          "null",
+          "null",
+          "integer:0",
+          "text:323032342d30332d30312030303a30303a30302e303030",
+          "text:323032342d30332d30312030303a30303a30302e303030",
+          "null",
+          "null",
+          "text:30303030303030302d303030302d303030302d303030302d303030303030303030303031",
+          "null",
+          "null",
+          "integer:0"
+        ]
+      ]
+    },
+    "cookieBannersOff" : {
+      "columns" : [
+        "site"
+      ],
+      "rows" : [
+        [
+          "text:612e6578616d706c65"
+        ]
+      ]
+    },
+    "downloadEntry" : {
+      "columns" : [
+        "id",
+        "fileName",
+        "sourceURL",
+        "bytes",
+        "finishedAt"
+      ],
+      "rows" : [
+
+      ]
+    },
+    "favicon" : {
+      "columns" : [
+        "host",
+        "data",
+        "updatedAt"
+      ],
+      "rows" : [
+        [
+          "text:6661762e6578616d706c65",
+          "blob:",
+          "text:323032342d30332d30312030303a30303a30302e303030"
+        ]
+      ]
+    },
+    "favorite" : {
+      "columns" : [
+        "id",
+        "url",
+        "title",
+        "position"
+      ],
+      "rows" : [
+        [
+          "integer:1",
+          "text:68747470733a2f2f6661762e6578616d706c652f",
+          "text:466176",
+          "integer:0"
+        ]
+      ]
+    },
+    "grdb_migrations" : {
+      "columns" : [
+        "identifier"
+      ],
+      "rows" : [
+        [
+          "text:76312e686973746f7279"
+        ],
+        [
+          "text:7631302e72656164696e674c697374"
+        ],
+        [
+          "text:7631312e7369746550616765417070656172616e6365"
+        ],
+        [
+          "text:7631322e686973746f727952616e6b6564"
+        ],
+        [
+          "text:7631332e74616253706c697473"
+        ],
+        [
+          "text:7631342e646f776e6c6f616473"
+        ],
+        [
+          "text:7631352e636c6f73656453706c6974466f637573"
+        ],
+        [
+          "text:7631362e686973746f7279496d706f7274"
+        ],
+        [
+          "text:7631362e7369746548696464656e4974656d73"
+        ],
+        [
+          "text:7631362e73796e63"
+        ],
+        [
+          "text:7631362e747261636b6572426c6f636b"
+        ],
+        [
+          "text:76322e66617669636f6e73"
+        ],
+        [
+          "text:76322e6661766f7269746573"
+        ],
+        [
+          "text:76322e686973746f7279506c61636573"
+        ],
+        [
+          "text:76322e73657474696e6773"
+        ],
+        [
+          "text:76322e74616273"
+        ],
+        [
+          "text:76332e696e707574486973746f7279"
+        ],
+        [
+          "text:76332e73697465496e646578"
+        ],
+        [
+          "text:76332e76697369744b696e64"
+        ],
+        [
+          "text:76342e74616253657373696f6e"
+        ],
+        [
+          "text:76352e7369746553657474696e6773"
+        ],
+        [
+          "text:76362e73697465506167655a6f6f6d"
+        ],
+        [
+          "text:76372e6461726b50616765734f6666"
+        ],
+        [
+          "text:76382e636f6f6b696542616e6e6572734f6666"
+        ],
+        [
+          "text:76392e70726f66696c6573"
+        ]
+      ]
+    },
+    "historyPlace" : {
+      "columns" : [
+        "id",
+        "url",
+        "address",
+        "title",
+        "visitCount",
+        "lastVisitedAt",
+        "frecency",
+        "searchOrder"
+      ],
+      "rows" : [
+
+      ]
+    },
+    "historyVisit" : {
+      "columns" : [
+        "id",
+        "url",
+        "title",
+        "visitedAt",
+        "kind",
+        "count"
+      ],
+      "rows" : [
+        [
+          "integer:1",
+          "text:68747470733a2f2f7777772e612e6578616d706c652f782366",
+          "text:c38974c3a920f09f8c9e",
+          "text:323032342d30332d30312030303a30303a30302e303030",
+          "integer:0",
+          "null"
+        ],
+        [
+          "integer:2",
+          "text:68747470733a2f2f7573657240622e6578616d706c652f254333254139",
+          "null",
+          "text:323032342d30332d30312030303a30303a30312e303032",
+          "integer:0",
+          "null"
+        ],
+        [
+          "integer:3",
+          "text:68747470733a2f2f786e2d2d6361662d646d612e6578616d706c652f",
+          "text:",
+          "text:303030312d30312d30322030303a30303a30302e303030",
+          "integer:0",
+          "null"
+        ]
+      ]
+    },
+    "inputHistory" : {
+      "columns" : [
+        "input",
+        "url",
+        "useCount",
+        "lastUsedAt"
+      ],
+      "rows" : [
+        [
+          "text:6661",
+          "text:68747470733a2f2f6661762e6578616d706c652f",
+          "real:3ff8000000000000",
+          "text:323032342d30332d30312030303a30303a30302e303030"
+        ]
+      ]
+    },
+    "profile" : {
+      "columns" : [
+        "id",
+        "name",
+        "position"
+      ],
+      "rows" : [
+        [
+          "text:30303030303030302d303030302d303030302d303030302d303030303030303030303031",
+          "text:506572736f6e616c",
+          "integer:0"
+        ]
+      ]
+    },
+    "readingListCopy" : {
+      "columns" : [
+        "itemID",
+        "data"
+      ],
+      "rows" : [
+
+      ]
+    },
+    "readingListItem" : {
+      "columns" : [
+        "id",
+        "url",
+        "address",
+        "title",
+        "siteName",
+        "excerpt",
+        "addedAt",
+        "readAt",
+        "copyLength"
+      ],
+      "rows" : [
+        [
+          "integer:1",
+          "text:68747470733a2f2f726561642e6578616d706c652f",
+          "text:726561642e6578616d706c65",
+          "text:5265616420736f7570",
+          "null",
+          "null",
+          "text:323032342d30332d30312030303a30303a30302e303030",
+          "null",
+          "null"
+        ]
+      ]
+    },
+    "setting" : {
+      "columns" : [
+        "key",
+        "value"
+      ],
+      "rows" : [
+        [
+          "text:617070656172616e6365",
+          "text:6461726b"
+        ]
+      ]
+    },
+    "siteContentMode" : {
+      "columns" : [
+        "site",
+        "mode"
+      ],
+      "rows" : [
+        [
+          "text:612e6578616d706c65",
+          "text:6465736b746f70"
+        ]
+      ]
+    },
+    "siteHiddenItems" : {
+      "columns" : [
+        "site",
+        "selectors",
+        "changed"
+      ],
+      "rows" : [
+
+      ]
+    },
+    "sitePageAppearance" : {
+      "columns" : [
+        "site",
+        "appearance"
+      ],
+      "rows" : [
+        [
+          "text:6461726b2e6578616d706c65",
+          "text:6f6666"
+        ]
+      ]
+    },
+    "sitePageZoom" : {
+      "columns" : [
+        "site",
+        "zoom"
+      ],
+      "rows" : [
+        [
+          "text:612e6578616d706c65",
+          "real:3ff4000000000000"
+        ]
+      ]
+    },
+    "sitePermission" : {
+      "columns" : [
+        "site",
+        "permission",
+        "allowed"
+      ],
+      "rows" : [
+        [
+          "text:612e6578616d706c65",
+          "text:63616d657261",
+          "integer:1"
+        ]
+      ]
+    },
+    "syncDevice" : {
+      "columns" : [
+        "id",
+        "name",
+        "kind",
+        "updatedAt",
+        "tabs"
+      ],
+      "rows" : [
+
+      ]
+    },
+    "syncExcluded" : {
+      "columns" : [
+        "kind",
+        "key"
+      ],
+      "rows" : [
+
+      ]
+    },
+    "syncHistoryClear" : {
+      "columns" : [
+        "id",
+        "url",
+        "fromDate",
+        "toDate"
+      ],
+      "rows" : [
+
+      ]
+    },
+    "syncLoser" : {
+      "columns" : [
+        "recordName",
+        "winnerName"
+      ],
+      "rows" : [
+
+      ]
+    },
+    "syncOutbox" : {
+      "columns" : [
+        "revision",
+        "kind",
+        "key",
+        "changedAt"
+      ],
+      "rows" : [
+
+      ]
+    },
+    "syncRecord" : {
+      "columns" : [
+        "kind",
+        "key",
+        "recordName",
+        "systemFields",
+        "lastHash",
+        "modifiedAt"
+      ],
+      "rows" : [
+
+      ]
+    },
+    "syncState" : {
+      "columns" : [
+        "key",
+        "value"
+      ],
+      "rows" : [
+
+      ]
+    },
+    "tab" : {
+      "columns" : [
+        "id",
+        "url",
+        "title",
+        "position",
+        "lastActiveAt",
+        "isArchived",
+        "archivedAt",
+        "windowID",
+        "openerID",
+        "isPinned",
+        "createdAt",
+        "thumbnailFile",
+        "thumbnailRevision",
+        "profileID"
+      ],
+      "rows" : [
+        [
+          "text:30303030303030302d303030302d343030302d383030302d303030303030303030303031",
+          "text:68747470733a2f2f742e6578616d706c652f",
+          "text:5265636970657320746162",
+          "integer:0",
+          "text:323032342d30332d30312030303a30303a30302e303030",
+          "integer:0",
+          "null",
+          "text:30303030303030302d303030302d343030302d383030302d303030303030303030313030",
+          "null",
+          "integer:1",
+          "text:323032342d30332d30312030303a30303a30312e303032",
+          "null",
+          "null",
+          "text:30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+        ],
+        [
+          "text:30303030303030302d303030302d343030302d383030302d303030303030303030303032",
+          "text:68747470733a2f2f6f6c642e6578616d706c652f",
+          "text:417263686976656420736f7570",
+          "integer:0",
+          "text:323032342d30332d30312030303a30303a30302e303030",
+          "integer:1",
+          "text:323032342d30332d30312030303a30303a30302e303030",
+          "null",
+          "null",
+          "integer:0",
+          "null",
+          "null",
+          "null",
+          "text:30303030303030302d303030302d303030302d303030302d303030303030303030303031"
+        ]
+      ]
+    },
+    "tabWindow" : {
+      "columns" : [
+        "id",
+        "position",
+        "panes",
+        "focusedPane",
+        "profileID",
+        "splits"
+      ],
+      "rows" : [
+        [
+          "text:30303030303030302d303030302d343030302d383030302d303030303030303030313030",
+          "integer:0",
+          "text:30303030303030302d303030302d343030302d383030302d303030303030303030303031",
+          "integer:0",
+          "text:30303030303030302d303030302d303030302d303030302d303030303030303030303031",
+          "text:"
+        ]
+      ]
+    },
+    "trackerBlock" : {
+      "columns" : [
+        "day",
+        "site",
+        "tracker",
+        "lastBlockedAt"
+      ],
+      "rows" : [
+
+      ]
+    }
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "configurations": [
+    {
+      "id": "C3A1E0B2-5D4F-4C6A-8E7B-2F1D0C9B8A71",
+      "name": "Default",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {
+    "commandLineArgumentEntries": [
+      {
+        "argument": "-PlainInMemoryStore"
+      }
+    ],
+    "targetForVariableExpansion": {
+      "containerPath": "container:Plain.xcodeproj",
+      "identifier": "4B32C1CDDD0A4D2F137F5F2A",
+      "name": "Plain"
+    }
+  },
+  "testTargets": [
+    {
+      "selectedTests": [
+        "LaunchSplashTests/testColdLaunchWithNoTabsDivesIntoSearch()",
+        "IntroTests/testSkipFromTheFirstStep()",
+        "LaunchTests/testRelaunchWithTabsShowsTheLastTabOnTheFirstScreen()",
+        "ShellTests/testTypeAndGo()",
+        "ShellTests/testBackAndForward()",
+        "ShellTests/testSuggestionTap()",
+        "ShellTests/testToolbarCollapsesOnScrollAndComesBackAtTheTop()",
+        "ShellTests/testPullToRefresh()",
+        "AddressFocusTests/testTheAddressOpensSelected()",
+        "TypeInPlaceTests/testTypingOverTheAddressLoadsInTheSameTab()",
+        "TabsTests/testGalleryShowsEveryTabFlickClosesOneAndReopenBringsItBack()",
+        "TabsTests/testSwipingTheAddressBarSwitchesTabs()",
+        "TabsTests/testRelaunchRestoresEveryTab()",
+        "NewTabTests/testBarPlusOpensANewTabWithTheField()",
+        "TabCloseTests/testTheLastCloseLeavesAnEmptyTabThatReopenFills()",
+        "TabSearchTests/testSwitchToAnOpenTabFromTheAddressBar()",
+        "PrivateModeTests/testEveryCloseStaysPrivate()",
+        "TabsTests/testPrivateTabLeavesNoHistory()",
+        "PrivateLockTests/testLocksAfterLeavingAndUnlocks()",
+        "SearchSheetTests/testTapOnThePageDismisses()",
+        "EngineTests/testReaderOpensOnAnArticleAndBackReturnsToThePage()",
+        "ReadingListTests/testTheSavedCopyOpensWhenThePageCannotLoad()",
+        "DownloadsTests/testAttachmentsAndUnshowableTypesDownload()",
+        "BlockedPageCaptureTests/testCaptureBlockedPage()",
+        "ImportCaptureTests/testImportFromSettingsShowsInFavoritesAndHistory()",
+        "FeatureSheetTests/testHistoryShowsVisitsSearchesAndOpens()",
+        "AppearanceTests/testAppearanceIsSystemByDefaultAndSurvivesRelaunch()",
+        "GestureTests/testLeadingEdgeSwipeReturnsToTheOpener()",
+        "SystemTests/testAColdLaunchFromALinkOpensThePage()"
+      ],
+      "target": {
+        "containerPath": "container:Plain.xcodeproj",
+        "identifier": "7E2C5837224225F691EC81FA",
+        "name": "PlainUITests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:Plain.xcodeproj",
+        "identifier": "7B51DDAF25B0FF598C63FE8E",
+        "name": "PlainTests"
+      }
+    }
+  ],
+  "version": 1
+}

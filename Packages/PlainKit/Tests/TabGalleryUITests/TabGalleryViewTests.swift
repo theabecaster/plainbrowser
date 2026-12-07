@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import UIKit
+import PlainTestSupport
 import XCTest
 @testable import TabGalleryUI
 
@@ -564,6 +565,9 @@ final class TabGalleryViewTests: XCTestCase {
     /// tens of milliseconds) moves all three. The device perf gate (`scripts/perf-gate.sh`,
     /// `perf/budgets.json`) keeps its own budgets.
     func testScrollingHundredTabsFitsTheFrameBudget() async throws {
+        // Wall-clock and CPU budgets in a Debug build on a shared simulator, with no perf gate
+        // behind them (perf/budgets.json has none): PLAIN_SLOW_TESTS=1 (TEST_RUNNER_ for xcodebuild).
+        try XCTSkipUnless(SlowTests.enabled, SlowTests.reason)
         let ms = { (d: Duration) in String(format: "%.2f", Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000) }
         var runs: [ScrollRun] = []
         var lastGallery: TabGalleryViewController?
@@ -703,7 +707,10 @@ final class TabGalleryViewTests: XCTestCase {
     /// One scroll frame's layout pass (`layoutCards`, what `scrollViewDidScroll` runs) against the
     /// number of tabs, in the cascade: the visible set is a handful of cards whatever the count, so
     /// the pass must stay flat (docs/research/motion-audit.md). Prints the medians and p95s.
-    func testLayoutPassCostByTabCount() {
+    func testLayoutPassCostByTabCount() throws {
+        // Wall-clock and CPU budgets in a Debug build on a shared simulator, with no perf gate
+        // behind them (perf/budgets.json has none): PLAIN_SLOW_TESTS=1 (TEST_RUNNER_ for xcodebuild).
+        try XCTSkipUnless(SlowTests.enabled, SlowTests.reason)
         let clock = ContinuousClock()
         var medians: [Duration] = []
         for count in [2, 10, 50, 200] {

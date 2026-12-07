@@ -37,6 +37,26 @@ final class HapticTests: XCTestCase {
         XCTAssertEqual(played, [.threshold, .selection])
     }
 
+    /// The intro's haptic music listens beside the recorder, for plays that passed the gates;
+    /// a stale owner's token never removes a newer owner's observer.
+    func testObserverSeesAdmittedPlaysAndIsRemovedByItsOwnToken() {
+        var first: [Haptic] = [], second: [Haptic] = []
+        let old = Haptic.observe { first.append($0) }
+        play(.tap)
+        play(.selection, after: 0.01)
+        Haptic.withoutFeedback { play(.success, after: 1) }
+        XCTAssertEqual(first, [.tap], "only plays that passed the throttle and suppression")
+        let new = Haptic.observe { second.append($0) }
+        Haptic.removeObserver(old)
+        play(.close, after: 1)
+        XCTAssertEqual(first, [.tap])
+        XCTAssertEqual(second, [.close])
+        Haptic.removeObserver(new)
+        play(.drop, after: 1)
+        XCTAssertEqual(second, [.close])
+        XCTAssertEqual(played, [.tap, .close, .drop], "the recorder is untouched")
+    }
+
     func testTwoPlaysInsideTheGapAreOneEventAndTheFirstWins() {
         play(.success)
         play(.selection, after: 0.03)

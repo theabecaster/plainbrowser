@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -110,7 +110,7 @@ import Testing
         let report = try await database.runMaintenance(now: t0, lastRun: nil)
         #expect(report.expiredVisits == 1)
         #expect(report.removedPlaces == 0)
-        let place = try #require(try await database.writer.read { db in try HistoryPlace.fetchOne(db) })
+        let place = try #require(try await database.writer.read { db in try HistoryPlace.all(in: db).first })
         #expect(place.visitCount == 2)
     }
 
@@ -121,7 +121,7 @@ import Testing
         let database = try await AppDatabase.open(at: file)
         let title = String(repeating: "A long page title for padding. ", count: 20)
         try await database.apply((0..<3_000).map { .visit(visit("https://site\($0).example/page", "\(title) \($0)")) })
-        try await database.writer.writeWithoutTransaction { db in _ = try db.checkpoint(.truncate) }
+        try await database.writer.writeWithoutTransaction { db in try db.checkpoint(.truncate) }
         let full = try size(file)
 
         // Clear History and Data: history, then icons; one compaction afterwards.

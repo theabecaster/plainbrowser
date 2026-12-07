@@ -11,7 +11,7 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
 - Labels are Title Case nouns ("Search Engine", "Clear History and Data").
 - A row that doesn't apply on this screen stays, disabled, keeping its value, and its footer says why and what to use instead (Tab Layout on a narrow screen: "This screen is too narrow for a tab list. Swipe up from the address bar to see your tabs.").
 
-**Fixed choices.** Every value Plain decides instead of asking lives in one file of named constants, with a short comment saying why (`BrowserCore/FixedChoices.swift`). Examples: blocking is always on, cookie banners are rejected, translation is on the device, PDFs are Letter or A4 by region, haptics follow iOS (System Haptics, no switch of Plain's), text follows Dynamic Type, the archive default is a week and archived tabs leave after 30 days, Appearance starts on System, and no page appearance is chosen (every site as made).
+**Fixed choices.** Every value Plain decides instead of asking lives in one file of named constants, with a short comment saying why (`BrowserCore/FixedChoices.swift`). Examples: blocking is always on, cookie banners are rejected, translation is on the device, PDFs are Letter or A4 by region, haptics follow iOS (System Haptics, no switch of Plain's, except the haptic music of the intro and of Plain's places, which has its own glyph on the screens it plays on and a row in Settings > Music), text follows Dynamic Type, the archive default is a week and archived tabs leave after 30 days, Appearance starts on System, and no page appearance is chosen (every site as made).
 
 ## Options live on the object
 
@@ -90,6 +90,45 @@ Holding ⌘ lists the shortcuts where the system shows that overlay. VoiceOver a
 get the bar's gestures as actions on the pill (Previous Tab, Next Tab, New Tab, Show All Tabs),
 and the two-finger scrub closes the search field or the overview.
 
+### Forms with the keyboard up (2026-12-05, keyboard pass)
+
+Every text field lays out on every screen Plain supports with the keyboard up
+(`KeyboardCaptureTests` on the matrix rows, docs/device-matrix.md):
+
+- **The open field and its one line stay above the keyboard.** A form's scroll view scrolls them
+  clear once the keyboard has risen (`PassportSignInForm`, `revealsAboveKeyboard` for List notes),
+  and again when a line, a suggestion or a button arrives under the field. A sheet or page with a
+  form ends at the keyboard's top (`KeyboardFittingSheet`, the intro's steps view), so SwiftUI
+  never counts the keyboard twice.
+- **The whole form when it fits.** Where the form fits over the keyboard it is all kept in view,
+  so its last control (the intro's Not Now) never hides under the keys; where it doesn't (an
+  accessibility text size, a phone on its side), the open field and everything under it when they
+  fit, else the open field, its line and the controls under it, and the rest is a scroll away. A
+  control is whole or wholly under the keys, never cut by their edge. Over the open field the same:
+  where the form can't all be in view, Continue with Apple steps out of sight while the field is
+  open (its room kept) and is back with the keyboard down, so it is never half under a header.
+- **The intro gives up its picture first.** While a Messages field is open on a phone the dawn
+  window closes to a band and the conversation steps aside; they come back with the keyboard down.
+- **Composers ride the keyboard** (`keyboardLayoutGuide`); their counter and context rows stay in
+  them.
+- **A message's menu takes the screen from the keyboard**, as in Messages: a press on a message
+  while typing puts the keyboard down for the menu, and the keyboard comes back when the menu
+  closes, unless its action takes the field (Reply, Edit) or leaves the conversation (Open).
+- **iPad's number pad floats.** For the 6-digit code iPadOS shows a small floating number pad by
+  the field, over the page and not under it: nothing moves for it, and the field and its line stay
+  clear of it.
+
+### The Return key (owner, 2026-12-05)
+
+Every text field's Return says what it does and does it, as iOS users expect:
+
+- **A field with another after it** (the profile's name, then the username): Next, and Return moves to that field.
+- **The last field of a form:** a label that names the action, and Return performs it. Email: Continue sends the code. Username and the name-only step: Continue. Add a Friend: Search looks the person up. A group's name and the Passport's name: Done saves (with nothing changed it only closes the keyboard). New Group's name: Done creates the group once two people are picked; before that it only closes the keyboard, and the line under the field says what Create waits for.
+- **When the action can't run yet** (an address that can't be one, a username that is taken, too short or still being checked, a name that breaks a rule): Return never submits and never goes dead. The keyboard stays up and the one line under the field says why, with the "nothing there" haptic. A username still being checked continues by itself once it is free; after a failed check, Return checks again.
+- **The 6-digit code** has the number pad, with no Return: the sixth digit sends it.
+- **Composers** (a chat, Site Comments) and multi-line notes (a report): the on-screen Return makes a new line, as in Messages; Send is the button. On a hardware keyboard Return sends and Shift-Return makes a new line (text still being composed, such as Japanese input, takes Return to confirm it).
+- **Keyboard and content types fit the field:** email address with AutoFill for the email, one-time code for the code, name for names, and no autocorrection or capitals for usernames.
+
 ## Chrome
 
 - The page gets the screen. Controls show only while they apply, for example the progress bar while loading or a "Reopen tab" toast after a close.
@@ -121,7 +160,7 @@ and the two-finger scrub closes the search field or the overview.
   - Edge to edge with square corners (the top band, the side pane, the sidebar, the Duo outer
     screen's side bar, the search sheet's bottom): the screen's own corner rounds it.
   Checked with the display's mask on: `xcrun simctl io <udid> screenshot --mask=black`
-  (`CornerCaptureTests`; docs/research/notes.md, "Concentric corners").
+  (docs/research/notes.md, "Concentric corners").
 - **Compact height (an iPhone on its side) is one bottom row,** as Safari keeps one row there:
   Back and Forward in a capsule at the leading end (both slots kept; Forward hides in place), the
   pill in a fixed place, Tabs, New Tab and More in a capsule at the trailing end. About 17% of the height at rest, nothing while reading.
@@ -266,7 +305,9 @@ and the two-finger scrub closes the search field or the overview.
 - After the last tab closes, Plain goes straight to the search field. There is no empty screen in between.
 - **Opening with tabs:** the last tab, exactly as it was, from the first frame (its saved picture until the live page has loaded), the bar resting, no keyboard. After 4 hours away, a fresh search over it instead: keyboard up, the tab behind a paper veil, a swipe down back to it. With no tabs, search with the keyboard up. Rules in docs/state-rules.md, "Launch and return".
 - **First run:** the owner chose a short intro, shown once on first launch and never again after it is finished or skipped. It is the Stem mark assembling, one promise, what's inside, an icon picker (left out where the icon can't change), a live blocking demo and, where Apple Intelligence can run, a live Browse for Me demo (with Turn On Apple Intelligence only while it is off), then it dissolves into the search field with the keyboard up. Every step has Skip. It asks no permissions and sets nothing up by itself: the one setup it offers (Apple Intelligence, when off) is a button beside Not Now, shown once, never a reminder later; camera, location and notifications are still asked only when a site needs them. Its structure follows Arc Search's intro; its look is Plain's own (docs/research/intro.md): paper, a dawn window at the top with the mark on its sill, New York headlines with a coral fold-cut underline, paper cards and a Lagoon Liquid Glass button. These are the intro's own; the rest of the app keeps the rules below.
-- **First run on wide screens:** a window regular both ways is designed for its room, never a scaled-up phone. At least 750 pt wide (the inner screen and iPads in landscape) the intro is two columns: the words and buttons leading, the dawn window and the step's picture trailing, meeting on the Duo's crease with the crease kept clear (`IntroRules.columns`). Narrower (upright, or an accessibility text size) it is one column: the phone's window and mark, then the step and its buttons centered together. Buttons there are 320 pt at most. See docs/decisions.md, "Intro on wide screens".
+- **First-run music:** the intro plays a quiet bossa loop under its steps (five sampled instruments; the band grows as the sun climbs, each step change lands a short figure, Let's Go resolves on a chord, Skip and Not Now fade). The music follows the steps and the steps never wait for it. A speaker glyph beside the haptics glyph mutes it, or plays it even on Silent (Automatic by default: the Silent switch decides). Silent when the user's own audio is playing, under VoiceOver, during a call, when Plain is not in front. Update intros and Passport's sign-up use the same music (`docs/research/intro-sound.md`).
+- **Update intros:** people who finished the intro before a feature the owner chose see an update intro for it once: that feature's intro steps, at a calm startup. Only owner-ordered update intros; never one for every feature, and never a new step in their intro. The intro's Messages step (after Browse for Me, before the default-browser step) offers a second setup, sign in or create a Passport, beside a Not Now of equal width, once, never a reminder later; nothing outside Messages changes without it.
+- **First run on wide screens:** a window regular both ways is designed for its room, never a scaled-up phone. At least 750 pt wide and wider than tall (the inner screen and iPads in landscape) the intro is a two-column spread: the art leading (the dawn window and the step's picture), then the headline, its line and the buttons at the foot of the trailing column, meeting on the Duo's crease with the crease kept clear (`IntroRules.columns`). The top row runs across the spread, the spread keeps the phone's margins and stops at 760 pt tall, centered. Narrower or upright (or at an accessibility text size) it is one column: the phone's window and mark at the column's width, then the step and its buttons centered together. Buttons there are 320 pt at most. See docs/decisions.md, "Intro on wide screens".
 - **Default browser:** the intro's "Make Plain your default" step and the empty start screen's card (the mark, one sentence, "Set as Default Browser", dismissible) wait behind `FixedChoices.defaultBrowserPromptsEnabled` until Plain has the default-browser entitlement.
 
 ## Visual and motion
@@ -277,8 +318,9 @@ and the two-finger scrub closes the search field or the overview.
 - System text styles with Dynamic Type. Tap targets are at least 44 pt (the tappable area, not only the frame around it).
 - Lists of pages with a time (History, Archived Tabs) put the time under the title from the
   first accessibility size, where beside it the title was cut to a word.
-- Text inside fixed-height chrome (the address pill) stops growing at the largest non-accessibility size, as Safari's field does; everything else grows The page sheet's grids of captioned cells (address row, tiles, chips, zoom) keep the default size, as a tab bar's items do, and show large on a long press.
+- Text inside fixed-height chrome (the address pill) stops growing at the largest non-accessibility size, as Safari's field does; everything else grows The page sheet's grids of captioned cells (address row, tiles, chips, zoom) keep the default size, as a tab bar's items do, and show large on a long press. A page sheet row's words grow; its symbol keeps the grids' size, as Settings' row icons do.
 - Corner radii of 6–10 pt for controls and chips. Grouped paper rows in sheets are exempt: they keep the system's inset-grouped radius (about 26 pt), the iOS look (lead's call, 2026-11-27). Liquid Glass only on floating controls, built with one shared helper.
+- **Messages wears the sheets' look** (`MessagesDesign`): a screen's title, a conversation's name included, in New York at the headline size; avatars a New York initial on the person's wash, the same wash in Messages and the Passport; one main button (Lagoon a step deeper, headline, capsule) for the one action of a screen, with Apple's own control for Continue with Apple; the search field the sheets' flat capsule; destructive rows in red.
 - **Sheet headers stay.** Every sheet's title and Done (and Back on a pushed screen) sit in a header pinned above the list (`sheetTitle` in `FeatureUI/Style.swift`), never in the system's bar, which hides on scroll at a compact height (the Duo's outer screen). Done sits in the trailing corner and Back in the leading one, lined up with the cards' edges (16 pt in, counting the safe area; the largest iPhones' lists take 20, so there the controls sit 4 pt nearer the edge); header controls are plain accent text or symbols, not glass, with Done in semibold. A list's search field is its first row and scrolls away with the rows; Search Tabs, whose field is the sheet's purpose, keeps it pinned under the header with the keyboard up. Over the private list Search Tabs is Night, drawn dark, as the private search sheet.
 - **Split: which pane has the focus.** The pane the bar acts on looks as it always does; the
   other one dims a little (a dark veil over its page: about 90% of a white page's brightness by
@@ -314,6 +356,7 @@ and the two-finger scrub closes the search field or the overview.
   10. Nothing from the background: an outcome plays with its toast when the toast appears. Two haptics inside 60 ms are one event, and the first wins (`FixedChoices.hapticMinimumGap`).
   11. iOS mutes haptics while the microphone or camera records, and Plain keeps it that way.
   12. A new haptic adds a row to the inventory in docs/research/haptics.md, and its check to docs/research/haptics-checklist.md.
+  13. The intro's haptic music (docs/research/intro-haptics.md) is not a UI haptic and never stands in for one: it is the soundtrack felt, always softer than the lightest UI haptic, quiet for 180 ms after any of them (`Haptic.observe`), and the one place with a control of Plain's: a glyph (`apple.haptics.and.music.note`, VoiceOver "Haptic Music", On or Off) immediately before Skip on the intro and the update intros and in Passport's header. One remembered choice, on by default, hidden where it cannot play.
 
 ## Wording
 
@@ -324,7 +367,10 @@ and the two-finger scrub closes the search field or the overview.
   long to answer.", "This site's connection isn't private.", "This address doesn't work.",
   "This site keeps redirecting.", "The site sent something Plain can't show.", "Plain doesn't
   open pages on this port.", "This site is restricted on this iPhone." (Screen Time), else
-  "Plain couldn't open this page."
+  "Plain couldn't open this page." A page Plain's own lists blocked (a `$document` rule; WebKit
+  error 104) says "Plain's ad and tracker blocking stopped this page." with Go Back
+  (to the page the load left, or as Back) and Open Anyway under it, never Try Again, which would only fail
+  again. Open Anyway remembers the site; its ads and trackers stay blocked.
   They name the real cause: "Cellular data is off for Plain." is not "You're offline."
 - A summary that can't be written says so in one line of Plain's (`SummaryFailure`), never the
   model's text and never "Apple Intelligence": "This page can't be summarized." (or "This search
@@ -340,6 +386,9 @@ and the two-finger scrub closes the search field or the overview.
 - A feature that is off reads "<Feature> is off for Plain"; one Screen Time blocks reads
   "<Feature> is restricted" (Apple's word in Screen Time). The toast's button is "Settings"; a page's button,
   which has room, is "Open Settings".
+- A link to another app's scheme asks "Open this link in another app?" (Cancel, Open). It names
+  no app: Plain cannot know which app would open. When nothing opens: "Couldn't open this link."
+  A post card's Open in App with no app: "No app opened this link." (docs/research/app-links.md).
 - An item captioned under its symbol uses the same short caption everywhere it shows (the page menu's rows and the start screen's shortcuts: "Private Tab", "Reopen Tab", "Archive"), with the full name for VoiceOver.
 - The same action has the same symbol everywhere: Copy Link is `link`, Share `square.and.arrow.up`, Close Tab `xmark`.
 - The private lock uses Safari's words: "Private Browsing is Locked", and a button that names what will ask: "Unlock with Face ID", "Unlock with Touch ID", "Unlock with Optic ID", or "Unlock" when only the passcode can (read on the device at lock time, never from the model). Its glyph is the system's: `faceid`, `touchid`, `opticid`, `lock.fill`. Its button is a Horizon capsule on Night, the private side's filled look (the switcher's Private side), not the Lagoon accent. docs/state-rules.md, "Private lock".
@@ -390,3 +439,12 @@ and the two-finger scrub closes the search field or the overview.
 - Widgets, controls and shortcuts use the app's own words and actions: "Search in Plain", "New Tab", "New Private Tab", "Open Favorite", "Show Tabs", "Open URL". Each ends on the screen a tap in Plain would reach; none adds a mode of its own.
 - The search widget is paper and the brand's dawn window, with the field drawn like the resting pill and favorites as the monogram discs from above the keyboard. Tinted and clear Home Screens get the same shapes as outlines in the tint.
 - Only favorites appear in Spotlight. Nothing from a private tab leaves the app (no Spotlight, no Handoff).
+
+## Passport (2026-12-05, msg-passport lane)
+
+- The Passport is a paper sheet with the pinned header, opened from Messages, never from Settings. Signed out it is one page that reveals itself in place (`PassportSignInForm`, the same view on the intro's Messages step): the card, "Messages" and "Message friends who use Plain." (no lock line: owner, 2026-12-05), Continue with Apple (Apple's button, the main action) and a quieter bordered Continue with Email. Continue with Email turns into the email field where it stands (arrow to send); the code field opens under the address (tap the address or Change to fix it); a new account's name and username open in place of the buttons, then the print. No Back button and no second screen: every part is reversed on the page. Motion is height and opacity (`Motion.reveal`), a crossfade under Reduce Motion; the open field is kept above the keyboard.
+- The card is a fixed object (ID-1, at most 400 pt wide): its text does not follow Dynamic Type. At the accessibility sizes the Passport adds Handle, Member Since and Number rows that do.
+- The card's back is Brand paper with ink modules in every appearance, with nothing over the code.
+- Rows sit on the thing they act on: the profile, then friends (Scan a Code, Share My Link, Add a Friend, Requests), then Messages' privacy rows, then Sign Out and Delete Account last. Destructive actions confirm with the sentence that names the loss.
+- Settings > About gains Share Plain, first in its section: it shares one link and nothing else.
+- State is shown by the field's ring (hairline, accent, red), a symbol at its end and at most one line under it. The line keeps its height while empty, so nothing moves when it arrives.

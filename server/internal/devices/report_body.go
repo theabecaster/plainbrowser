@@ -1,0 +1,189 @@
+package devices
+
+import (
+	"encoding/base64"
+	"math"
+	"strings"
+	"unicode/utf8"
+
+	"plainbrowser.com/server/internal/ids"
+)
+
+// Body validation for report items (protocol §9, §12). Only the kinds a
+// report can show are accepted: text, card, media and edit. Every other
+// kind, and every body that breaks a rule of its kind, is "Could not be
+// verified": it is never shown as text and never supports a ban.
+
+type bodyCheck struct {
+	m  map[string]any
+	ok bool
+}
+
+// str reads a string member of min to max scalars. Controls and bidi
+// controls are not an error (a recipient strips them); the owner's output
+// escapes them.
+func (c *bodyCheck) str(name string, required bool, min, max int) string {
+	v, has := c.m[name]
+	if !has {
+		c.ok = c.ok && !required
+		return ""
+	}
+	s, isString := v.(string)
+	if !isString || !utf8.ValidString(s) {
+		c.ok = false
+		return ""
+	}
+	// Limits count scalars after the controls a recipient strips.
+	n := 0
+	for _, r := range s {
+		if r == '\n' || !Escaped(r) {
+			n++
+		}
+	}
+	if n < min || n > max {
+		c.ok = false
+	}
+	return s
+}
+
+// integer reads an integer member in 0 to 2^53 − 1.
+func (c *bodyCheck) integer(name string, required bool) {
+	v, has := c.m[name]
+	if !has {
+		c.ok = c.ok && !required
+		return
+	}
+	f, isNumber := v.(float64)
+	if !isNumber || f < 0 || f > 9007199254740991 || f != math.Trunc(f) {
+		c.ok = false
+	}
+}
+
+func (c *bodyCheck) boolean(name string) {
+	if v, has := c.m[name]; has {
+		if _, isBool := v.(bool); !isBool {
+			c.ok = false
+		}
+	}
+}
+
+func isID(v any) bool {
+	s, isString := v.(string)
+	if !isString || s != strings.ToLower(s) {
+		return false
+	}
+	_, err := ids.Parse(s)
+	return err == nil
+}
+
+func b64Len(v any, n int) bool {
+	s, isString := v.(string)
+	if !isString {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	return err == nil && len(raw) == n
+}
+
+// attachmentRef checks one attachment ref.
+func attachmentRef(v any) bool {
+	m, isObject := v.(map[string]any)
+	if !isObject {
+		return false
+	}
+	c := bodyCheck{m: m, ok: true}
+	for _, name := range []string{"size", "w", "h", "expires_at"} {
+		c.integer(name, true)
+	}
+	typ, _ := m["type"].(string)
+	switch typ {
+	case "image/heic", "image/jpeg", "image/png":
+		c.integer("duration_ms", false)
+	case "video/mp4":
+		c.integer("duration_ms", true)
+	default:
+		return false
+	}
+	if thumb, has := m["thumb"]; has {
+		s, isString := thumb.(string)
+		if !isString {
+			return false
+		}
+		raw, err := base64.StdEncoding.DecodeString(s)
+		if err != nil {
+			raw, err = base64.RawStdEncoding.DecodeString(s)
+		}
+		if err != nil || len(raw) > 2048 {
+			return false
+		}
+	}
+	return c.ok && isID(m["id"]) && b64Len(m["key"], 32) && b64Len(m["sha256"], 32)
+}
+
+// card checks a card's members (also an edit's card_data).
+func (c *bodyCheck) card() {
+	url := c.str("url", true, 1, 2048)
+	if !strings.HasPrefix(url, "https://") || len(url) > 2048 {
+		c.ok = false
+	}
+	c.str("title", false, 0, 300)
+	c.str("caption", false, 0, 1000)
+	c.str("author", false, 0, 100)
+	c.str("handle", false, 0, 100)
+	c.boolean("video")
+	c.integer("duration_ms", false)
+	c.integer("pages", false)
+	if image, has := c.m["image"]; has && !attachmentRef(image) {
+		c.ok = false
+	}
+}
+
+// validBody reports whether body, already parsed with the strict JSON
+// rules, is a text, card, media or edit that keeps every rule of its kind.
+func validBody(body map[string]any) bool {
+	c := bodyCheck{m: body, ok: true}
+	switch kind, _ := body["t"].(string); kind {
+	case "text":
+		c.str("text", true, 1, 4000)
+		if mentions, has := body["mentions"]; has {
+			list, isList := mentions.([]any)
+			if !isList || len(list) > 32 {
+				return false
+			}
+			for _, v := range list {
+				if !isID(v) {
+					return false
+				}
+			}
+		}
+	case "card":
+		c.card()
+		c.str("text", false, 0, 4000)
+	case "media":
+		items, isList := body["items"].([]any)
+		if !isList || len(items) < 1 || len(items) > 10 {
+			return false
+		}
+		for _, v := range items {
+			if !attachmentRef(v) {
+				return false
+			}
+		}
+		c.str("text", false, 0, 4000)
+	case "edit":
+		if !isID(body["target"]) {
+			return false
+		}
+		switch mode, _ := body["mode"].(string); mode {
+		case "text":
+			c.str("text", true, 1, 4000)
+		case "card_data":
+			c.card()
+		default:
+			return false
+		}
+	default:
+		return false
+	}
+	return c.ok
+}

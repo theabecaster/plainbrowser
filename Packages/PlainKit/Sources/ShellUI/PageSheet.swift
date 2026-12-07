@@ -394,11 +394,29 @@ final class PageSheetController: UIViewController {
             return button
         case .chips(let actions):
             let card = Self.card()
-            let row = UIStackView(arrangedSubviews: actions.map { chip($0, on: onChips) })
-            row.distribution = .fillEqually
+            let chips = actions.map { chip($0, on: onChips) }
+            let row = UIStackView(arrangedSubviews: chips)
             row.translatesAutoresizingMaskIntoConstraints = false
             card.addSubview(row)
             Self.pin(row, in: card, inset: Spacing.xs)
+            if chips.count > 4 {
+                // Five places do not fit as equal cells ("Reading List" alone needs 74 pt of
+                // each): every cell takes its caption's width and an equal share of what is
+                // left, so the narrowest (History) still clears 44 pt
+                // (`messages-placement.md`, "Five places chips: measured").
+                row.distribution = .fill
+                row.spacing = Spacing.xs
+                let share = UILayoutGuide()
+                card.addLayoutGuide(share)
+                for (chip, action) in zip(chips, actions) {
+                    let caption = (Self.caption(action.title) as NSString).size(withAttributes: [.font: Self.gridFont(.footnote)]).width
+                    let width = chip.widthAnchor.constraint(equalTo: share.widthAnchor, constant: ceil(caption))
+                    width.priority = .init(999)
+                    width.isActive = true
+                }
+            } else {
+                row.distribution = .fillEqually
+            }
             card.maximumContentSizeCategory = Self.gridLimit
             return card
         case .stepper(let actions):
@@ -411,7 +429,12 @@ final class PageSheetController: UIViewController {
                     ]))
                 } else {
                     button.configuration?.image = action.image
+                    // A grid's size, as the address row's buttons: the glyphs stay with the row.
+                    button.configuration?.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(
+                        font: Self.gridFont(.body), scale: .large
+                    )
                     button.accessibilityLabel = action.title
+                    Self.showLarge(button, title: action.title, image: action.image)
                 }
                 button.configuration?.baseForegroundColor = Palette.ink
                 if action.image == nil {
@@ -447,7 +470,9 @@ final class PageSheetController: UIViewController {
         configuration.background.strokeWidth = 1 / max(1, traitCollection.displayScale)
         configuration.image = image
         configuration.imagePadding = Spacing.m
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
+        // The words grow with the text size; the symbol keeps the grids' size, as Settings' row
+        // icons do, so a row's glyph never outgrows the sheet's other symbols.
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(font: Self.gridFont(.body))
         configuration.attributedTitle = AttributedString(title, attributes: AttributeContainer([
             .font: UIFont.preferredFont(forTextStyle: .body), .foregroundColor: Palette.ink,
         ]))
@@ -493,6 +518,13 @@ final class PageSheetController: UIViewController {
             .foregroundColor: isOn ? Palette.accentOnPaper : Palette.inkSecondary,
         ]))
         configuration.titleLineBreakMode = .byTruncatingTail
+        // A second line says what waits there ("2 new" under Messages), in the accent.
+        if let subtitle = (element as? UIAction)?.subtitle {
+            configuration.attributedSubtitle = AttributedString(subtitle, attributes: AttributeContainer([
+                .font: Self.gridFont(.caption2), .foregroundColor: Palette.accentOnPaper,
+            ]))
+            configuration.titleAlignment = .center
+        }
         // No side insets: four chips share the popover's 320 pt, and "Site Settings" (77 pt in the
         // caption's font) needs all of its 80 pt beside Hide Items (it was cut to "Site Settin…").
         configuration.contentInsets = NSDirectionalEdgeInsets(top: Spacing.s, leading: 0, bottom: Spacing.s, trailing: 0)

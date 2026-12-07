@@ -1,0 +1,161 @@
+import Foundation
+
+/// What the engine tells the service. Each event carries a whole value, built off the main thread.
+enum MessagesBackendEvent: Sendable {
+    case account(MessagesAccountState)
+    case connection(MessagesConnection)
+    case conversations([ConversationSummary])
+    case requests([FriendRequest])
+    case friends([Friend])
+    /// Every account this one blocked, friends or not.
+    case blocked(Set<String>)
+    /// The rule a ban names (moderation §7.4), when the account is banned and the server said.
+    case bannedRule(Int?)
+    case signInMethod(SignInMethod?)
+    case profile(MessagesProfile)
+    /// Own messages still in the outbox (Sign Out warns about them).
+    case unsentCount(Int)
+    /// 22 base64url characters of the account key's fingerprint (protocol §13), once keys exist.
+    case codeFingerprint(String?)
+    /// How setting up this device stands (`.settingUp` only).
+    case setupStep(MessagesSetupStep)
+    /// Why the session ended, when the server said; nil once dismissed or signed in again.
+    case sessionEnd(MessagesSessionEnd?)
+    /// Something in this conversation's messages changed: its open thread reads its window again.
+    case messagesChanged(conversationID: String)
+}
+
+/// The engine behind `MessagesService`: the real one (store, network, sync) or the fixtures.
+/// Every method runs off the main thread.
+protocol MessagesBackend: Sendable {
+    /// One stream for the service's life. The current state is replayed to it at once.
+    func events() -> AsyncStream<MessagesBackendEvent>
+
+    /// The app became active or inactive: the event stream is held only while active.
+    func setActive(_ active: Bool) async
+
+    /// The API host of this build's environment, and the `Plain-Client` header value.
+    var apiBaseURL: URL { get }
+    var clientHeader: String { get }
+    /// Sends `request` with the bound session's token. Any HTTP status is returned, not thrown.
+    func authorizedData(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
+
+    // Account.
+    /// `name`: the one Apple shared, kept for a new account's profile.
+    func signInWithApple(identityToken: String, authorizationCode: String, nonce: String, inviteCode: String?, name: String?) async throws
+    func signInForDevelopment(name: String) async throws
+    func checkHandle(_ handle: String) async throws -> HandleAvailability
+    func setHandle(_ handle: String) async throws
+    func signOut() async
+    func registerPushToken(_ token: Data, sandbox: Bool) async
+    /// Sets Messages up again on this device with a new account key, after the person chose to
+    /// (`.keyMissing`). Throws `.reauthRequired` when the sign-in is not fresh.
+    func replaceAccountKey() async throws
+    /// Keep Waiting: setup runs again, waiting for the account key once more.
+    func retrySetup() async
+    /// The session-ended line was read.
+    func clearSessionEnd() async
+    /// "Sign in again" reached another account (`.differentAccount`): erase this device's data
+    /// and continue with it, or keep the device as it was.
+    func confirmAccountSwitch() async throws
+    func cancelAccountSwitch() async
+    /// iOS woke Plain in the background: prekeys and a pending sign-out, nothing else.
+    func backgroundRefresh() async
+
+    // People.
+    func lookUp(handle: String) async throws -> Friend
+    func openConversation(withAccount accountID: String) async throws -> String
+    func accept(requestID: String) async throws
+    func delete(requestID: String) async throws
+    func setBlocked(_ blocked: Bool, accountID: String) async throws
+    /// Accept on a key change row: the person's new key becomes the pinned one (protocol §6),
+    /// held messages show, waiting ones go, and the account's other devices follow.
+    /// `devicesOnly` is what the row said: a change that has since become another kind is not
+    /// accepted under the old words.
+    func acceptKeyChange(accountID: String, devicesOnly: Bool) async
+
+    func blockedPeople() async throws -> [Friend]
+    func report(
+        conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
+        contextMessageIDs: [String], seenThroughSeq: Int64?
+    ) async throws -> Bool
+    func readReceipts() async -> Bool
+    func setReadReceipts(_ on: Bool) async throws
+    /// `GET /v1/account/status`: the ban's rule, nil when active. Also sent as `.bannedRule`.
+    func banRule() async throws -> Int?
+
+    // Email sign-in.
+    func emailSignInStart(email: String) async throws
+    func emailSignInFinish(email: String, code: String) async throws
+    func emailReauthStart() async throws
+    func emailReauthFinish(code: String) async throws
+    func developmentEmailCode(email: String) async throws -> String
+
+    // Passkeys, Delete Account, profile.
+    func passkeySignInBegin(purpose: AuthPurpose) async throws -> PasskeyChallenge
+    func passkeySignInFinish(
+        challengeID: String, credentialID: Data, clientDataJSON: Data, authenticatorData: Data, signature: Data,
+        userHandle: Data?
+    ) async throws
+    func passkeyRegisterBegin(inviteCode: String?) async throws -> PasskeyRegistrationChallenge
+    func passkeyRegisterFinish(challengeID: String, credentialID: Data, clientDataJSON: Data, attestationObject: Data) async throws
+    func deleteAccount() async throws
+    func appleNonce(purpose: AuthPurpose) async throws -> String
+    func reauthenticateWithApple(identityToken: String, authorizationCode: String, nonce: String) async throws
+    func setProfile(_ profile: MessagesProfile) async throws
+    func declineProfileName() async
+
+    // Share profile.
+    func check(handle: String, k: String?, scanned: Bool) async throws -> PersonCheck
+    func add(_ check: PersonCheck, n: String?) async throws -> String
+    func makeCodeNonce() async -> String
+    func scans() -> AsyncStream<CodeScan>
+
+    // Invites.
+    func previewInvite(code: String) async throws -> InvitePreview
+    func invites() async throws -> InviteAllowance
+    func mintInvite() async throws -> Invite
+
+    // Groups.
+    func createGroup(name: String, memberAccountIDs: [String]) async throws -> String
+    func members(conversationID: String) async -> [GroupMember]
+    func changeGroup(conversationID: String, change: GroupChange) async throws
+    func renameGroup(conversationID: String, name: String) async throws
+
+    // Messages.
+    /// The newest `limit` messages, oldest first, whether older ones exist, and the highest
+    /// conversation `seq` this device has processed (a report's snapshot).
+    func messages(conversationID: String, limit: Int) async -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64)
+    /// `id` was made by the service, so the bubble is on screen before this returns. False: the
+    /// message could not be stored (it is not in the outbox).
+    @discardableResult
+    func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) async -> Bool
+    /// Sends what the outbox holds now, with Plain in the background (an inline reply): true once
+    /// no own message is left on its way, false at the end of `seconds`.
+    func sendDueNow(within seconds: TimeInterval) async -> Bool
+    /// The conversation a notification row names by its push ref (its thread identifier), for a
+    /// row the extension could not open ("New message", no conversation id in it). Waits for the
+    /// engine at a cold launch, and reads the queue for a conversation not stored yet. Nil when
+    /// this account holds no such conversation.
+    func conversationID(forPushThread thread: String) async -> String?
+    /// Keeps an inline reply that could not be stored as a message: the conversation's draft, or,
+    /// for a conversation not found yet, kept until a connection finds it. False: nothing kept it.
+    func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool
+    func retry(messageID: String, conversationID: String) async
+    func edit(messageID: String, conversationID: String, text: String) async throws
+    func unsend(messageID: String, conversationID: String) async throws
+    func react(emoji: String?, messageID: String, conversationID: String) async throws
+    func deleteLocally(messageID: String, conversationID: String) async
+
+    // Conversation state.
+    func draft(conversationID: String) async -> String
+    func setDraft(_ text: String, conversationID: String) async
+    func markRead(conversationID: String) async
+    /// The conversation is on screen (or left it): reads follow, and the server holds its pushes.
+    func setVisible(_ visible: Bool, conversationID: String) async
+    func setMuted(until: Date?, conversationID: String) async throws
+    func deleteConversation(conversationID: String) async throws
+    /// Pins and "marked unread" belong to the account (its settings record): every device follows.
+    func setPinned(_ pinned: Bool, conversationID: String) async
+    func setMarkedUnread(_ unread: Bool, conversationID: String) async
+}

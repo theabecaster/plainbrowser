@@ -2,7 +2,7 @@ import BrowserCore
 import CloudKit
 @testable import CloudSync
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Synchronization
 
@@ -60,6 +60,7 @@ final class FakeServer: Sendable {
     }
 
     var records: [CKRecord] { state.withLock { Array($0.records.values) } }
+    var zones: Set<CKRecordZone.ID> { state.withLock { $0.zones } }
 
     func records(ofType type: String) -> [CKRecord] { records.filter { $0.recordType == type } }
 }
@@ -71,10 +72,11 @@ final class FakeTransport: SyncTransport, Sendable {
         var deletes: [CKRecord.ID] = []
         var zoneSaves: [CKRecordZone.ID] = []
         var zoneDeletes: [CKRecordZone.ID] = []
+        var fetchRequests = 0
     }
     private let state = Mutex(State())
 
-    func fetchSoon() {}
+    func fetchSoon() { state.withLock { $0.fetchRequests += 1 } }
 
     func addPending(saves: [CKRecord.ID], deletes: [CKRecord.ID]) {
         state.withLock { state in
@@ -96,12 +98,30 @@ final class FakeTransport: SyncTransport, Sendable {
 
     var pendingSaves: [CKRecord.ID] { state.withLock { $0.saves } }
     var pendingDeletes: [CKRecord.ID] { state.withLock { $0.deletes } }
+    var zoneSaves: [CKRecordZone.ID] { state.withLock { $0.zoneSaves } }
     var zoneDeletes: [CKRecordZone.ID] { state.withLock { $0.zoneDeletes } }
+    var fetchRequests: Int { state.withLock { $0.fetchRequests } }
+
+    /// One send that iCloud refuses: every pending save is built, as the engine does, then
+    /// reported failed with `code`. Returns the records that failed.
+    @discardableResult
+    func failSends(_ coordinator: SyncCoordinator, with code: CKError.Code) async -> [CKRecord] {
+        let saves = state.withLock { state in
+            defer { state.saves = [] }
+            return state.saves
+        }
+        var failed: [CKRecord] = []
+        for id in saves {
+            if let record = await coordinator.record(for: id) { failed.append(record) }
+        }
+        await coordinator.sent(saved: [], failedSaves: failed.map { ($0, CKError(code)) }, deleted: [], failedDeletes: [])
+        return failed
+    }
 
     /// One send, as CKSyncEngine does it: zones first, then each pending record built at send time.
     func send(_ coordinator: SyncCoordinator, to server: FakeServer, as device: String) async {
         let (saves, deletes, zoneSaves, zoneDeletes) = state.withLock { state in
-            defer { state = State() }
+            defer { state = State(fetchRequests: state.fetchRequests) }
             return (state.saves, state.deletes, state.zoneSaves, state.zoneDeletes)
         }
         for zone in zoneSaves { server.saveZone(zone) }

@@ -1,6 +1,8 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
+import PlainTestSupport
+import Synchronization
 @testable import Storage
 import Testing
 
@@ -104,14 +106,14 @@ import Testing
     }
 
     @Test func migrationFromTheLastReleaseKeepsEverything() throws {
-        let queue = try DatabaseQueue()
+        let queue = try InMemoryDatabase()
         try AppDatabase.migrator.migrate(queue, upTo: "v15.closedSplitFocus")
-        try queue.write { db in
+        try queue.bootstrapWrite { db in
             try db.execute(sql: "INSERT INTO favorite (url, title, position) VALUES ('https://a.example/', 'A', 0)")
             try db.execute(sql: "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-0000-0000-000000000001', 'Personal', 0)")
         }
         try AppDatabase.migrator.migrate(queue)
-        let (tables, favorites) = try queue.read { db in
+        let (tables, favorites) = try queue.bootstrapRead { db in
             (
                 try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'sync%'"),
                 try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM favorite")
@@ -121,17 +123,36 @@ import Testing
         #expect(favorites == 1)
     }
 
+    /// The sync triggers call `plain_sync_tracking()`: a connection that does not register it (a
+    /// build from before sync, `grdb-removal.md`, "Found along the way") fails every write to a
+    /// trigger table, and the write leaves nothing behind.
+    @Test(arguments: ["favorite", "readingListItem", "historyVisit", "profile", "tab"])
+    func aTriggerWriteWithoutTheFunctionFails(_ table: String) throws {
+        let queue = try InMemoryDatabase()
+        try AppDatabase.migrator.migrate(queue)
+        let insert = [
+            "favorite": "INSERT INTO favorite (url, title, position) VALUES ('https://a.example/', 'A', 0)",
+            "readingListItem": "INSERT INTO readingListItem (url, address, addedAt) VALUES ('https://a.example/', 'a.example', '2024-03-01 00:00:00.000')",
+            "historyVisit": "INSERT INTO historyVisit (url, visitedAt) VALUES ('https://a.example/', '2024-03-01 00:00:00.000')",
+            "profile": "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000002', 'Work', 1)",
+            "tab": "INSERT INTO tab (id, position, lastActiveAt) VALUES ('00000000-0000-4000-8000-000000000003', 0, '2024-03-01 00:00:00.000')",
+        ][table]!
+        let failure = #expect(throws: DatabaseError.self) { try queue.bootstrapWrite { db in try db.execute(sql: insert) } }
+        #expect(failure?.message == "no such function: plain_sync_tracking")
+        #expect(try queue.bootstrapRead { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM \(table)") } == 0)
+    }
+
     @Test func profileRowsAreWrittenOnlyWhenTheyChange() async throws {
         let database = try AppDatabase.inMemory()
         let work = Profile(name: "Work")
         let session = TabSession(windows: [], tabs: [], recentlyClosed: [], profiles: [.personal, work])
-        try await database.writer.write { db in try TabSessionWriter.writeSession(session, over: nil, in: db) }
+        try await database.writer.write { db in _ = try TabSessionWriter.writeSession(session, over: nil, in: db) }
         try await database.startSyncTracking()
         for change in try await database.syncOutbox() { try await database.markSyncSent(change.entity, revision: change.revision) }
         var renamed = work
         renamed.name = "Job"
         let next = TabSession(windows: [], tabs: [], recentlyClosed: [], profiles: [.personal, renamed])
-        try await database.writer.write { db in try TabSessionWriter.writeSession(next, over: session, in: db) }
+        try await database.writer.write { db in _ = try TabSessionWriter.writeSession(next, over: session, in: db) }
         #expect(try await database.syncOutbox().map(\.entity.key) == [work.id.uuidString])
     }
 
@@ -166,7 +187,9 @@ import Testing
         return clock.now - start
     }
 
-    @Test func trackingAddsLittleToHistoryWrites() async throws {
+    /// A wall-clock ratio of two async runs: a burst of host load during one side fails it, so it
+    /// runs only with PLAIN_SLOW_TESTS=1.
+    @Test(.enabled(if: SlowTests.enabled, "slow; runs with PLAIN_SLOW_TESTS=1")) func trackingAddsLittleToHistoryWrites() async throws {
         let off = try AppDatabase.inMemory()
         let on = try AppDatabase.inMemory()
         try await on.startSyncTracking()
@@ -175,5 +198,50 @@ import Testing
         let with = try await write(on)
         print("[plain-measure] 1,000 visits in 20 batches: tracking off \(without), on \(with)")
         #expect(with < without * 2)
+    }
+}
+
+/// The two change streams (`favoritesChanges`, `syncOutboxChanges`): what each sends and skips.
+/// Every wait is bounded, and each write waits for the value before it, so coalescing never hides
+/// a value.
+@Suite struct ChangeStreamTests {
+    private typealias Collected = StreamCollector
+
+    private let a = URL(string: "https://a.example/")!
+    private let b = URL(string: "https://b.example/")!
+
+    @Test func favoritesChangesSkipsAnEqualListAndEndsWhenCancelled() async throws {
+        let database = try AppDatabase.inMemory()
+        let lists = Collected(database.favoritesChanges())
+        #expect(await lists.has(1), "the list as it is when the stream starts")
+        try await database.addFavorite(url: a, title: "A")
+        #expect(await lists.has(2))
+        // A commit that changes the table and leaves the list equal sends nothing.
+        try await database.writer.write { db in try db.execute(sql: "UPDATE favorite SET title = 'A'") }
+        try await database.addFavorite(url: b, title: "B")
+        #expect(await lists.has(3))
+        #expect(lists.all.map { $0.map(\.title) } == [[], ["A"], ["A", "B"]])
+        lists.cancel()
+        #expect(await lists.ended())
+    }
+
+    @Test func syncOutboxChangesSendsEveryChangeButNeverAnEmptyOutbox() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.startSyncTracking()
+        let counts = Collected(database.syncOutboxChanges())
+        // The empty outbox at the start is not sent.
+        let favorite = try await database.addFavorite(url: a, title: "A")
+        #expect(await counts.has(1))
+        // The favorite's entry is replaced: the count stays 2 and is sent again.
+        try await database.renameFavorite(id: try #require(favorite.id), title: "Renamed")
+        #expect(await counts.has(2))
+        // Emptied (in one transaction, so no count in between exists): nothing is sent until
+        // there is something to send again.
+        try await database.writer.write { db in try db.execute(sql: "DELETE FROM syncOutbox") }
+        try await database.markForSync(SyncEntity(.favorite, a.absoluteString))
+        #expect(await counts.has(3))
+        #expect(counts.all == [2, 2, 1])
+        counts.cancel()
+        #expect(await counts.ended())
     }
 }

@@ -324,6 +324,9 @@ final class PrivateModeTests: XCTestCase {
     /// Every way in to private from a regular page keeps the mode when its field closes
     /// untouched, with no private tabs yet and with some.
     func testEveryEntryStaysPrivate() throws {
+        // Eight entries, each a page, a sheet and its close: about 120 s on a loaded test Mac,
+        // all of it steady steps (no stall), so the run's 2-minute default cuts it at the end.
+        executionTimeAllowance = 240
         let app = try launch()
         var entries: [(String, () -> Void)] = [
             ("tabs menu", { self.tabsMenu(app, pick: "New Private Tab") }),

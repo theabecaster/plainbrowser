@@ -3,7 +3,7 @@
 Plain is designed for the iPhone Duo first and must work on every iPhone and iPad that runs it. Every UI
 change runs `scripts/matrix.sh --quick` for the screens it touches, and the lead reads the contact
 sheets before the change lands. The full matrix runs before each TestFlight release when the
-machine allows. See "Device matrix" in `docs/workflow.md`.
+machine allows. See steps 2, 3 and 6 of "The loop" in `docs/workflow.md`; the wide-screen behavior tests are the Wide plan (`docs/testing.md`).
 
 ## What Plain supports
 
@@ -40,6 +40,8 @@ layout.
 | `duo-inner-portrait` | iPhone Duo, open, rotated | 668x950 inner, portrait | default | full | The inner screen held upright: horizontal system bars. |
 | `17-xxxl` | iPhone 17 | portrait | text `extra-extra-extra-large` | full | The largest standard Dynamic Type size (above XL), which many people use. |
 | `se-ax3` | iPhone SE (3rd generation) | portrait | text `accessibility-extra-large` | full | An accessibility size on the smallest screen: the worst case for text that wraps or clips. |
+| `17-ax3` | iPhone 17 | portrait | text `accessibility-extra-large` | full | An accessibility size on the standard phone: forms with the keyboard up (the keyboard pass, 2026-12-05). |
+| `duo-outer-ax3` | iPhone Duo, closed | 466x678 outer | text `accessibility-extra-large` | full | An accessibility size on the outer screen, where the keyboard takes most of the height. |
 | `17-dark` | iPhone 17 | portrait | Dark appearance | full | The dark theme on the standard phone. |
 | `duo-outer-dark` | iPhone Duo, closed | 466x678 outer | Dark appearance | full | The dark theme on Plain's primary phone layout. |
 | `duo-inner-dark` | iPhone Duo, open | inner, landscape | Dark appearance | full | The dark theme on the Duo's inner screen, where most chrome differs. |
@@ -125,3 +127,24 @@ scripts/matrix.sh --full                                        # every row, bef
   On 2026-11-28 each step there took under 1.5 s, its wait for idle included
   (`SearchSheetIdleTests`; see the polish backlog). The full run, with every capture test,
   takes more than an hour.
+
+## Device pass (once, at the end)
+
+Since 2026-12-04 the owner keeps the Duo for the end: lanes gate on the simulator
+(`scripts/perf-ab.sh`, docs/research/sim-accuracy.md) and never wait for the device. When the owner
+offers the Duo, the lead runs these once, in this order, and nothing else needs it:
+
+1. `scripts/perf-gate.sh --device`: the absolute budgets and the ratchet, and the two hitch ratios
+   (page scroll, heavy dark page), which a simulator cannot record.
+2. Launch on the phone: the cold-launch numbers in that run are the real ones (the simulator reads
+   them 2 to 3 times slower and moves them with host load).
+3. A long session (10 minutes of browsing and tab switching): thermal throttling and sustained speed.
+4. Feel by hand: bar swipe, gallery, pull gestures and scrolling under a real finger (touch
+   latency), haptics on the Taptic Engine, the 120 Hz cadence on both screens. With a hardware
+   keyboard: Return sends and Shift-Return makes a new line in a chat and in Site Comments (the
+   simulator can't deliver the key to the text view; `KeyboardReturnTests` skips that half).
+5. The Duo's hardware: folding and unfolding on the real hinge, both screens (Device Hub only
+   simulates them).
+6. Memory pressure: many heavy tabs until iOS warns or reclaims WebKit's processes (no jetsam on a
+   simulator).
+7. Cellular: a page load and a sync on cellular, and in Low Data Mode.

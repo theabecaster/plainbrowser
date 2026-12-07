@@ -61,12 +61,8 @@ final class StoreShotsTests: XCTestCase {
             app.buttons["more"].firstMatch.tap()
             let reader = app.buttons.matching(NSPredicate(format: "label == 'Show Reader' OR label == 'Reader'")).firstMatch
             if reader.waitFor(timeout: 4) { reader.tap() }
-            let readerView = app.webViews["readerView"]
-            _ = readerView.waitFor(timeout: 6)
-            pause(1.5)
-            // A little way in: the bar settles to its reading size, which names the host only.
-            readerView.swipeUp(velocity: .slow)
-            pause(2)
+            _ = app.webViews["readerView"].waitFor(timeout: 6)
+            pause(2.5)
         }
         attachEveryScreen("store-3-reader")
     }

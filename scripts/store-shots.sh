@@ -51,7 +51,7 @@ cleanup() {
   [[ -n $server ]] && kill $server 2>/dev/null || true
   rm -rf $out/cert
 }
-trap cleanup EXIT
+trap cleanup EXIT INT TERM HUP
 
 # The made-up web: a certificate for its hosts and the proxy that serves them.
 rm -rf $out/cert
@@ -69,12 +69,6 @@ for key in ${(s:,:)only}; do
   while udid=$(sim_udid $name) && [[ -n $udid ]]; do xcrun simctl shutdown $udid 2>/dev/null || true; xcrun simctl delete $udid; done
   udid=$(sim_new $name com.apple.CoreSimulator.SimDeviceType.$type $runtime)
   created+=$udid
-  # US English with a 12-hour clock, written before the first boot so the status bar reads it:
-  # "9:41", never "09:41".
-  prefs=$HOME/Library/Developer/CoreSimulator/Devices/$udid/data/Library/Preferences/.GlobalPreferences
-  defaults write $prefs AppleLocale en_US
-  defaults write $prefs AppleLanguages -array en-US
-  defaults write $prefs AppleICUForce12HourTime -bool true
   sim_boot $udid
   xcrun simctl ui $udid appearance light
   xcrun simctl keychain $udid add-root-cert $out/cert/ca.pem

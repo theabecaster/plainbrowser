@@ -66,7 +66,8 @@ extension XCUIApplication {
     /// Placed from the list's own corner: an offset from the app's missed in landscape.
     func putRowActionsAway(_ row: XCUIElement, in list: XCUIElement, leading: Bool) {
         let frame = list.frame
-        let x = leading ? frame.width * 0.85 : 40
+        // The row's own width: the list's frame runs under the outer screen's floating bar.
+        let x = leading ? min(frame.width, row.frame.width) * 0.85 : 40
         list.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: row.frame.midY - frame.minY)).tap()
         // Back in place before the next swipe: XCUITest places a swipe from the row's frame, and
         // one still read as moved started on the side pane's seam (the divider's strip).

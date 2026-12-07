@@ -479,7 +479,7 @@ struct PassportAvatar: View {
                 Circle().strokeBorder(Color(uiColor: Palette.iconTileEdge), lineWidth: 1)
             }
         }
-        .animation(.easeOut(duration: Motion.crossfadeDuration), value: ready != nil)
+        .animation(Motion.crossfadeAnimation, value: ready != nil)
         .task(id: key) {
             guard let key, decoded?.key != key else { return }
             let image: UIImage? = if let photo {

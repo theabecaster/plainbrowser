@@ -269,11 +269,15 @@ public protocol SystemAccessPresenter: AnyObject {
     func tab(_ tab: Tab, wasDenied features: [SystemFeature], forSite site: String)
     /// What iOS allows for `features` changed (`WebViewPool.systemAccess`). Default: nothing.
     func pool(_ pool: WebViewPool, systemAccessDidChange features: Set<SystemFeature>)
+    /// The device is online again after it was offline (`SystemAccessMonitor.onReconnect`).
+    /// Default: nothing.
+    func poolDidReconnect(_ pool: WebViewPool)
 }
 
 extension SystemAccessPresenter {
     public func tab(_ tab: Tab, wasDenied features: [SystemFeature], forSite site: String) {}
     public func pool(_ pool: WebViewPool, systemAccessDidChange features: Set<SystemFeature>) {}
+    public func poolDidReconnect(_ pool: WebViewPool) {}
 }
 
 /// Where the Downloads list is kept across launches (the shell's database). Finished downloads

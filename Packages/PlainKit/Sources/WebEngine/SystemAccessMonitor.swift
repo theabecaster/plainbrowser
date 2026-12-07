@@ -25,6 +25,9 @@ public final class SystemAccessMonitor {
     public private(set) var access: [SystemFeature: SystemAccess] = [:]
     /// The features whose access changed, after a read.
     public var onChange: (Set<SystemFeature>) -> Void = { _ in }
+    /// The device came back online (the network path is satisfied again after it was not): the
+    /// shell loads again a page that failed for want of the network.
+    public var onReconnect: () -> Void = {}
     private var network = NetworkSnapshot()
     private var started = false
     private var reading: Task<Void, Never>?
@@ -41,12 +44,23 @@ public final class SystemAccessMonitor {
         var cellularDenied = false
         var wifiDenied = false
         var hasWiFi = false
+        /// The path is satisfied: some network can carry a request. True until the first answer.
+        var isOnline = true
     }
+
+    /// Whether the device has a network now, as the system's path says (true until its first
+    /// answer). Debug's `-PlainNetworkPath offline` reports offline, for the offline captures.
+    public var isOnline: Bool { !forcesOffline && network.isOnline }
+    private var forcesOffline = false
 
     public init() {
         #if DEBUG
         overrides = Self.debugOverrides(ProcessInfo.processInfo.arguments)
         overridesOnReturn = Self.debugOverrides(ProcessInfo.processInfo.arguments, flag: "-PlainSystemAccessOnReturn")
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "-PlainNetworkPath"), arguments.indices.contains(index + 1) {
+            forcesOffline = arguments[index + 1] == "offline"
+        }
         #else
         overrides = [:]
         #endif
@@ -93,7 +107,8 @@ public final class SystemAccessMonitor {
             let snapshot = NetworkSnapshot(
                 cellularDenied: path.status != .satisfied && path.unsatisfiedReason == .cellularDenied,
                 wifiDenied: path.status != .satisfied && path.unsatisfiedReason == .wifiDenied,
-                hasWiFi: path.status == .satisfied && path.usesInterfaceType(.wifi)
+                hasWiFi: path.status == .satisfied && path.usesInterfaceType(.wifi),
+                isOnline: path.status == .satisfied
             )
             Task { @MainActor in self?.pathDidChange(snapshot) }
         }
@@ -123,8 +138,14 @@ public final class SystemAccessMonitor {
     private func pathDidChange(_ snapshot: NetworkSnapshot) {
         guard snapshot != network else { return }
         let before = networkBlock
+        let wasOnline = isOnline
         network = snapshot
-        if networkBlock != before { onChange([.cellular]) }
+        // Exactly one retry: a change of a cellular switch reloads the blocked page itself.
+        if networkBlock != before {
+            onChange([.cellular])
+        } else if !wasOnline, isOnline {
+            onReconnect()
+        }
     }
 
     /// A fresh answer the engine read on its own (Save Image reads Photos before it saves).

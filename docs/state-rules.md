@@ -588,6 +588,8 @@ can get annoying"; `docs/research/lobby-music.md`).
 | Tab closed — Reopen | After a hand close of a regular tab (see "Closing a tab" below): ×, a swipe, ⌘W, a menu's Close Tab, Close Other Tabs (its button names the count: "Reopen 7 Tabs"), Close All Tabs. Only when the close added a batch to the recently closed stack, and Reopen brings back exactly that batch. Never for private tabs, and never while the window is private (tab undo is off there). Never when Back closes a child tab or a page calls `window.close()` (that is navigation; ⌘Z and Reopen Closed Tab still bring it back). When the close leaves the gallery (the last card, Close All), the offer moves with it and shows above the search field. |
 | Showing your saved copy. — Try Again | When a saved page's copy opens in the reader after a network failure. Try Again closes the reader and loads the page. Once per failure. |
 | Opened in background — Show | After Open in Background. Show is dropped if the tab closed meanwhile. |
+| Went to developer.apple.com instead. | A typed or pasted address whose site can't be found, corrected by itself: a mistyped ending that can't exist, or a site in history or favorites one key away, and only when that one resolves. No button (Back is the way out). Only for the tab on screen. Where it would take more than two lines (an iPhone SE): "Went to developer.apple.com". Never cut. docs/decisions.md, "An address that can't be found: correct, suggest or search". |
+| Can't find plaintest.com. Searched instead. | A typed or pasted address whose site can't be found and that no likely site matches: what was typed went to the person's engine instead of the error page. Where it would take more than two lines: "Searched instead." Never cut. Never for private or local names (`.local`, `.lan`, an IP address, a port), which keep the error page. |
 | Download finished / failed — Show | Shows on the page or the start screen. While the gallery or a sheet is up, the newest one waits and shows when it closes (a toast over them could not open Downloads). It names the file as saved ("notes 2.txt" when "notes.txt" was taken). |
 | While the gallery is up | The shell's toast hides; the gallery has its own Reopen toast. |
 | N tabs archived — Show (the switcher) | After an archive pass moved tabs of a profile (idle a week, Settings > Archive Tabs): the next time the switcher opens on that profile's regular list, or at once when the pass ends while it is up. Once per pass: taking the count clears it, so opening the switcher again says nothing; passes before it opens add up. Never in the private list (private tabs are never archived; the count waits for the regular one). In the Reopen toast's place, the same capsule; not a modal. Gone after 8 s (`FixedChoices.archiveNoticeDuration`), with a swipe down on it, or with any action in the switcher but a scroll (a close's Reopen toast takes its place). Show opens Archived Tabs over the switcher. D5 of docs/research/tab-model-2026-11-30.md. |
@@ -684,7 +686,12 @@ apply only to what it leaves open.
    refresh follows the page underneath (off in the reader).
 6. **Reader**: reader items in the page menu (§4); pull to refresh off; Back closes the reader.
 7. **What the page shows**, first match wins: crashed → waiting to resend a form → failed → loading
-   → loaded. Crashed and resend have one button each (Reload); failed has Try Again. Failed for
+   → loaded. Crashed and resend have one button each (Reload); failed has Try Again. A typed or
+   pasted address whose site can't be found is not left there: Plain opens the site it surely
+   meant (a toast says so), shows the "Did you mean" page (the likely sites as rows, Search for
+   what was typed, Try Again), or searches (a toast says so); while it checks (at most 1.5 s) the
+   page the load left stays. Offline, a site that can't be found says "You're offline.", and the
+   page loads again by itself once the device is back online. Failed for
    want of the network while cellular data (or Wi-Fi) is off for Plain: "Cellular data is off for
    Plain." with Open Settings, and Try Again under it; turning it back on reloads the page.
    Blocked by Plain's pages list (WebKit 104): "Plain's ad and tracker blocking stopped

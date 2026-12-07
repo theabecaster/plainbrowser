@@ -32,6 +32,18 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   `SidePaneMessagesArrivalTests` (ShellUITests) and `SidePaneMessagesLaunchTests` (UI, the cold
   launch with the pane open). docs/decisions.md, "The side pane offers Messages from the first
   frame".
+- **A typed address that can't be found ends on "can't open" (2026-12-07):** fixed on branch
+  `did-you-mean`, ships in the next TestFlight hotfix batch. Owner: "when a website isn't
+  available like for example I typed in developer.apple.clm have the engine search it or maybe we
+  can use the browse for me to search it and give us something like did you mean with a properly
+  styled screen and navigation to the actual page … fix it we just can't open or something like
+  that. which is wrong". Now an address typed or pasted whose site can't be found goes straight
+  to the site meant when Plain is sure (a mistyped ending such as `.clm`, or a site from your
+  history one key away), with a note saying so; offers the likely sites on a "Did you mean" page
+  when it is not sure (`.co`, a big site one key away), with Search and Try Again; and otherwise
+  searches for what was typed, as Safari does. Offline it says "You're offline." and loads the
+  page again once back online. Links and redirects are never changed. (docs/decisions.md, "An
+  address that can't be found: correct, suggest or search")
 - **Signed out of App Store Connect after a while in the background (2026-12-07):** fixed on
   branch `keep-logins`, a TestFlight hotfix. Owner: "when I leave it in the background for a while
   and come back I'm not logged in anymore. I'm sure it happens for other pages too". WebKit keeps

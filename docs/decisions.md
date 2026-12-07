@@ -11178,6 +11178,104 @@ waited unseen until Plain was opened. Now a request gets one quiet notification.
   simulator grants notifications only through the Passport's prompt after a first send); the tap
   is covered by the delegate test and the opening by the shell's existing notification path.
 
+## An address that can't be found: correct, suggest or search (owner, 2026-12-07, did-you-mean)
+
+Owner: "when a website isn't available like for example I typed in developer.apple.clm have the
+engine search it or maybe we can use the browse for me to search it and give us something like
+did you mean with a properly styled screen and navigation to the actual page. this needs to work
+only when needed … fix it we just can't open or something like that. which is wrong". Until now
+a typed address whose name doesn't resolve (`NSURLErrorCannotFindHost`, `DNSLookupFailed`:
+`LoadFailure.notFound`) ended on "Plain can't find this site." with Try Again.
+
+- **Only when needed.** Only an address the person typed or pasted in the address bar
+  (`TypedAddress`, set by `load(_:kind:typed:)`: Return on an address, the copied-link row), only
+  when that load itself fails with `notFound` at the address typed (same host, path and query).
+  Never a link, a redirect, a page's own navigation that replaced it, a subresource (those never
+  set `loadError`), a picked suggestion (history already knew it) or a search. A load that ends
+  well drops the mark; the check's answer is used only if the tab's failure count is unchanged
+  and the network is still up (else the offline page, and a retry once back online).
+- **Offline: the offline page, then a retry.** When the network path is unsatisfied
+  (`SystemAccessMonitor.isOnline`, the path monitor Plain already runs) nothing is guessed: the
+  page says "You're offline." (also for a `notFound` that arrives offline, where the network is
+  the cause), and when the path comes back (`onReconnect`, only when no cellular switch changed:
+  that path already reloads) the page that failed offline loads again, once, if it is still on
+  screen and still failed. A typed address stays typed for that retry, so a typo found only
+  after reconnecting is still corrected.
+- **Local first, no model, no network for the guess** (`HostCorrection`, BrowserCore, tested
+  on macOS). Candidates, best first: the ending fixed (`FixedChoices.mistypedEndings`: `.clm`,
+  `.con`, `.cmo`, `.ocm`, `.comm`, `.ogr`, `.nte` and the like, none of them a real top-level
+  domain), a real ending that is often a typo (`.co`, `.cm`, `.om`, `.ne`), a dot left out
+  (`www.applecom`), a host in the profile's history or favorites one edit away (Damerau distance 1,
+  compared without `www.`, but the candidate is the host exactly as visited, never one made from
+  it; `AppDatabase.knownHosts`: the hosts of the 3,000 most used pages through the frecency index,
+  parsed from each stored URL, plus every favorite), and a big site one edit away (`FixedChoices.wellKnownSites`, by the end of the
+  host: `developer.aple.com` gives `developer.apple.com`). Names under four letters before the
+  ending are not compared. Then each candidate is looked up (`HostLookup`: `getaddrinfo` per name
+  on a utility queue, in parallel, 1.5 s at most); one that doesn't resolve is dropped.
+- **Never the wrong site.** Only two kinds of candidate open by themselves: the ending fixed when
+  the typed ending can't exist (every other label kept exactly as typed: the same name), and a
+  site the person has visited or saved. Everything else is a row the person taps: a real ending
+  (`.co` can exist), a missing dot (`www.intercom` is not `inter.com`), and every well-known site
+  (most typos of big names are registered by someone else, so Plain never decides between two
+  names on its own). Two sure candidates that differ are both only offered. A sure one opens only
+  when it is the only candidate that resolves. Plain has no public suffix list (the brief assumed
+  one; there is none in the code), so the rule is stated on labels: an ending fix changes the last
+  label only. Unit tests: `HostCorrectionTests` (lookalikes never go, two sure answers are offered).
+- **High confidence: go, with a note.** The corrected address (same path and query) loads at once,
+  counted as typed, and a toast says "Went to developer.apple.com instead." (no
+  button: Back is the way out, and the typo has no page to go back to). Chrome and Safari correct
+  the same way. The brief's "Went to developer.apple.com, not developer.apple.clm." was cut to
+  "not d…" in the toast's two lines on an iPhone 17 (capture): the pill already shows the new
+  address, so the note names only where Plain went. A toast is never cut (lead, 2026-12-07: the
+  SE cut even that to "… in…"): where a message would take more than two lines, the toast shows
+  its shorter form (`ShellToast.show(_:orShorter:)`): "Went to developer.apple.com", and for the
+  search "Searched instead." Either wraps as far as it needs; VoiceOver reads the whole message.
+- **Otherwise: the "Did you mean" page** (`DidYouMeanView`, over the page like the error page):
+  paper, "Plain can't find “developer.apple.co”." in the ink's secondary step, "Did you mean" in New
+  York (title 2, semibold, as the sheets' titles), up to three sites as large rows on a paper card
+  (the host semibold, the characters Plain changed in the accent, the disclosure chevron), then a
+  second card with Search for "developer.apple.co" (`Glyph.search`) and Try Again
+  (`Glyph.retry`), their glyphs in the accent and titles in the ink, as a sheet's rows, so the
+  site offered stays the first thing seen. It crossfades in (`Motion.crossfadeDuration`); rows press with `Palette.pressed`
+  on `Motion.quick`. A 440 pt column, centered a little above the middle, scrolling at large text.
+  Try Again keeps the address typed, so the page comes back if it still can't be found.
+- **Nothing likely: search at once, not a page with a Search button.** What was typed goes to the
+  person's engine, as Safari does and as the owner saw there, with a toast: "Can't find
+  plaintest.com. Searched instead." Why not a page: with no good guess, the next step is always
+  the search, so a page would be one more tap to the same place; the results page also finds the
+  right site when the name is far from it (two or more edits), which no local rule can. The toast
+  keeps the person told why the address became a search.
+- **Private and local names keep the error page.** Only a name under a public ending is corrected
+  or searched (`HostCorrection.isPublicName`): a country's two letters, the common generic endings
+  (`FixedChoices.publicEndings`) or a known mistyping of one. Never `FixedChoices.privateNameEndings`
+  (`.local`, `.lan`, `.home.arpa`, `.internal`, `ts.net` and the like), an unknown ending (an
+  intranet's `build.team`), an IP address, `localhost`, an explicit port, or an address with a user
+  or password (it would go into the search, or to another host): a search can't find a printer
+  and would send the name to the engine.
+- **Private tabs** never read history: only the ending rules and the well-known sites. The search
+  fallback still searches, as a typed search there would.
+- **Browse for Me: not now.** It loads a results page in a hidden view, then up to five pages,
+  then runs the on-device model: several seconds at best, slower than the search fallback's one
+  page, only on phones with Apple Intelligence on, and its answer is a summary, not the site.
+  The results page already puts the site first for a misspelled name. Revisit only if a
+  "find the page you meant" needs the page's content, not its name.
+- **Codex design round (1), taken:** the action titles in the ink, not the accent (Search drew
+  the eye from the site offered); the address in the caption quoted, so its period never reads as
+  part of it. Not taken: "Search for this address" in place of the typed text (the row says
+  exactly what goes to the engine; a long one wraps).
+- **Every retry goes one way** (`reloadFailedPage`: Try Again, back online, cellular data back
+  on), so a typed address stays typed across it, and a reconnect that also changed a cellular
+  switch reloads once (the monitor reports one or the other).
+- **Codex review (code and security, 1 round), taken:** the check tied to the typed load (exact
+  address, failure count) instead of the host; visited hosts exactly as visited and read from the
+  stored URL (the searchable address decodes `%2F`, so `a.com%2F@b.com` read as `a.com`); public
+  endings only, so an intranet's own ending is never searched; no user or password; one retry
+  path; the network checked again before the answer is used.
+- **Main thread.** The history read is the store's own queue, the candidates are made in a
+  detached task, the lookups on `HostLookup`'s queue. While the check runs (tens of
+  milliseconds typically, 1.5 s at most) the page the load left stays, as during the load, and the
+  error page is held back. Signposts: `address.correction` (interval, ends with the outcome),
+  `address.didYouMean` (a row tapped), `page.reconnectRetry`.
 ## The default-browser card trusts a web link, waits for a real "not the default" (2026-12-07, fix-default-card)
 
 TestFlight: the empty tab offered Set as Default Browser on a phone where Plain already was the

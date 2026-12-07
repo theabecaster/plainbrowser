@@ -16,6 +16,9 @@ final class ShellToast: UIView {
     /// else the name on the first line (cut in its middle if it must be) and the outcome on the
     /// second, never a break inside either (`show(name:outcome:)`). Nil for a plain message.
     private var parts: (name: String, outcome: String)?
+    /// A plain message's shorter form, shown where the message would take more than two lines at
+    /// the toast's width (the narrowest phones): a toast is never cut (`show(_:orShorter:)`).
+    private var shorter: (full: String, short: String)?
     private var hideTask: Task<Void, Never>?
     private(set) var isShowing = false
     /// Runs as a toast starts to show (the Dark Pages suggestion gives way to it).
@@ -71,6 +74,7 @@ final class ShellToast: UIView {
     override func sizeThatFits(_ size: CGSize) -> CGSize {
         // A two-part message's natural width is its one-line form, whatever its lines are now.
         let natural = parts.map { textWidth("\($0.name) \($0.outcome)") }
+            ?? shorter.map { textWidth($0.full) }
             ?? label.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: Metrics.tapTarget)).width
         let width = Spacing.l + ceil(natural) + chromeWidth(size)
         let fitted = min(width, size.width)
@@ -95,8 +99,26 @@ final class ShellToast: UIView {
             ).height
             return max(Metrics.tapTarget, ceil(height) + Spacing.s * 2)
         }
+        if shorter != nil {
+            let height = textHeight(shorterText(room: room), room: room)
+            return max(Metrics.tapTarget, ceil(height) + Spacing.s * 2)
+        }
         let text = label.sizeThatFits(CGSize(width: room, height: .greatestFiniteMagnitude)).height
         return max(Metrics.tapTarget, ceil(text) + Spacing.s * 2)
+    }
+
+    /// The message, or its shorter form where the message would take more than two lines in `room`.
+    private func shorterText(room: CGFloat) -> String {
+        guard let shorter else { return label.text ?? "" }
+        let lineHeight = label.font.lineHeight
+        return textHeight(shorter.full, room: room) > lineHeight * 2 + 1 ? shorter.short : shorter.full
+    }
+
+    private func textHeight(_ text: String, room: CGFloat) -> CGFloat {
+        (text as NSString).boundingRect(
+            with: CGSize(width: max(1, room), height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin,
+            attributes: [.font: label.font as Any], context: nil
+        ).height
     }
 
     override func layoutSubviews() {
@@ -114,6 +136,9 @@ final class ShellToast: UIView {
         if let parts {
             let text = Self.lines(name: parts.name, outcome: parts.outcome, room: label.frame.width, width: textWidth)
                 .joined(separator: "\n")
+            if label.text != text { label.text = text }
+        } else if shorter != nil {
+            let text = shorterText(room: label.frame.width)
             if label.text != text { label.text = text }
         }
     }
@@ -159,13 +184,25 @@ final class ShellToast: UIView {
     /// when it is seen (docs/ui-reference.md, "Haptics", rule 10). A toast plays nothing by itself.
     func show(_ message: String, button title: String? = nil, haptic: Haptic? = nil, action: (() -> Void)? = nil) {
         parts = nil
+        shorter = nil
         present(message, button: title, haptic: haptic, action: action)
+    }
+
+    /// Shows `message`, or `short` where the message would take more than two lines at the
+    /// toast's width ("Went to developer.apple.com instead." on an iPhone SE becomes "Went to
+    /// developer.apple.com"). Either wraps as far as it needs: never cut. VoiceOver reads the
+    /// whole message.
+    func show(_ message: String, orShorter short: String, haptic: Haptic? = nil) {
+        parts = nil
+        shorter = (message, short)
+        present(message, button: nil, haptic: haptic, action: nil)
     }
 
     /// Shows a message about `name` ("notes.zip") and what became of it ("downloaded"): on one
     /// line where it fits, else the name on the first line and the outcome on the second.
     func show(name: String, outcome: String, button title: String? = nil, haptic: Haptic? = nil, action: (() -> Void)? = nil) {
         parts = (name, outcome)
+        shorter = nil
         present("\(name) \(outcome)", button: title, haptic: haptic, action: action)
     }
 
@@ -175,9 +212,10 @@ final class ShellToast: UIView {
         willShow?()
         label.text = message
         // VoiceOver reads a two-part message as one sentence, not as its two lines.
-        label.accessibilityLabel = parts == nil ? nil : message
-        // A two-part message keeps its whole outcome (its height follows it); a plain one, two lines.
-        label.numberOfLines = parts == nil ? 2 : 0
+        label.accessibilityLabel = parts == nil && shorter == nil ? nil : message
+        // A two-part message keeps its whole outcome (its height follows it), and a message with a
+        // shorter form all of the form it shows; a plain one, two lines.
+        label.numberOfLines = parts == nil && shorter == nil ? 2 : 0
         button.configuration?.title = title
         button.isHidden = title == nil
         self.action = action

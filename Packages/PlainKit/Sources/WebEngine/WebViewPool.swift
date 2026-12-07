@@ -1741,6 +1741,10 @@ public final class WebViewPool {
         guard !systemAccessStarted else { return }
         systemAccessStarted = true
         systemAccess.onChange = { [weak self] changed in self?.systemAccessDidChange(changed) }
+        systemAccess.onReconnect = { [weak self] in
+            guard let self else { return }
+            host?.poolDidReconnect(self)
+        }
         systemAccess.start()
     }
 

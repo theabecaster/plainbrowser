@@ -138,7 +138,7 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | Kind | Token | Value | Why |
 |---|---|---|---|
 | Small state change: a highlight, an armed mark, a symbol's tint, a line under a field | `Motion.quick` | snappy 0.15 s | Answers in the next frames; too short to watch |
-| Selection pill or segment moving | `Motion.selection` | spring 0.32 s, bounce 0 (`content`'s) | A tap, not a flick; the leaving word fades in `selectionLabelOut` (0.06 s), the arriving one from `selectionLabelInDelay` (0.16 s, the pill ~90% there) over `selectionLabelIn` |
+| Selection pill or segment moving | `Motion.selection` | spring 0.32 s, bounce 0 (`content`'s) | A tap, not a flick; the leaving word fades in `selectionLabelOut` (0.06 s), the arriving one from `selectionLabelInDelay` (0.2 s, the pill nearly its width) over `selectionLabelIn` (0.12 s) |
 | A selection mark in a list (the strip's Lagoon ring, a checkmark) | `Motion.quick` + `.replace` | snappy 0.15 s | Nothing slides; the mark fades out on one and in on the other |
 | Content changing size or place in a screen: a message arriving, a card folding to a line, a section opening | `Motion.content` | spring 0.32 s, bounce 0 | Nothing threw it; the length Messages already used three times |
 | A new message rising from the composer | `Motion.content` + `Motion.rowRise` | 18 pt | Reads as coming from the field |

@@ -47,11 +47,12 @@ extension Motion {
     public static let selection = content
     /// The leaving word goes first and fast, so its shrinking segment never cuts it.
     public static let selectionLabelOut: TimeInterval = 0.06
-    /// The arriving word waits until the pill is about 90% of the way there, then fades in, so it
-    /// is never seen on the track ahead of the pill. At 0.1 s it was (frame strips, 2026-12-07:
-    /// "History" beside the pill at +102 ms).
-    public static let selectionLabelInDelay: TimeInterval = 0.16
-    public static let selectionLabelIn: TimeInterval = 0.14
+    /// The arriving word waits until the pill has nearly its width, then fades in, so it is never
+    /// seen on the track ahead of the pill or against its moving end. At 0.1 s "History" showed
+    /// beside the pill (+102 ms); at 0.16 s the end of "Messages" still touched the growing
+    /// pill's round end (frame strips and design review, 2026-12-07).
+    public static let selectionLabelInDelay: TimeInterval = 0.2
+    public static let selectionLabelIn: TimeInterval = 0.12
 
     // MARK: Surfaces: screens and panes that cover the page
 

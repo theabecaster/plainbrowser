@@ -141,10 +141,12 @@ import UniformTypeIdentifiers
         await stop(ana, ben)
     }
 
-    /// Someone added to a group gets every member's photo; Ana's after 30 days too, from a fresh
-    /// upload (the first is gone from the server by then).
-    @Test func aNewMemberGetsThePhotoAfterThirtyDays() async throws {
+    /// Someone added to a group gets Ana's photo, also once the server deleted the copy the
+    /// group had: Ana uploads a fresh one. Ben keeps the photo he fetched.
+    @Test func aNewMemberGetsThePhotoAfterTheServersCopyIsGone() async throws {
         await server.useClock(clock)
+        // The server's 30 days, shortened to an hour so the clock need not age every prekey.
+        await server.setAttachmentLife(3_600)
         let ana = try await signUp("ana")
         let ben = try await signUp("ben")
         let cy = try await signUp("cy")
@@ -155,22 +157,21 @@ import UniformTypeIdentifiers
         try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
         let first = try #require(await server.attachments.keys.first)
 
-        // 31 days on: the first upload is gone.
-        clock.advance(31 * 86_400)
+        clock.advance(2 * 3_600)
         try await ana.engine.changeGroup(conversationID: group, change: .add([cyID]))
         try await eventually("cy has Ana's photo") { await photo(cy, of: anaID) == jpeg }
-        #expect(await server.attachments.count >= 2)
-        #expect(await cy.probe.photos[anaID] != nil)
-        // Ben keeps the photo he fetched; the server's copy is gone.
+        #expect(await server.attachments.count == 2)
         #expect(await photo(ben, of: anaID) == jpeg)
-        #expect(await server.attachments[first]?.expiresAt ?? 0 < clock.now)
+        #expect(await server.attachments[first]?.expiresAt ?? .max < clock.now)
         await stop(ana, ben, cy)
     }
 
-    /// A photo about to expire goes up again at a connect, so a ref read later still finds it;
-    /// the friend's photo does not change.
+    /// A ref within the margin of the server's deletion goes up again at a connect (at most every
+    /// few hours), so whoever reads it later still finds it; the friend's photo stays the same.
     @Test func aPhotoIsSentAgainBeforeItExpires() async throws {
         await server.useClock(clock)
+        // Two days: inside the 7-day margin from the start.
+        await server.setAttachmentLife(2 * 86_400)
         let ana = try await signUp("ana")
         let ben = try await signUp("ben")
         let anaID = await ana.accountID
@@ -182,8 +183,10 @@ import UniformTypeIdentifiers
         let shown = await ben.probe.photos[anaID]
         #expect(await server.attachments.count == 1)
 
-        // 24 days on, inside the 7-day margin of the server's 30.
-        clock.advance(24 * 86_400)
+        // A quick reconnect does not look again; one after the check's interval does.
+        try await reconnect(ana, ben)
+        #expect(await server.attachments.count == 1)
+        clock.advance(7 * 3_600)
         try await reconnect(ana, ben)
         try await eventually("a fresh copy went up") { await server.attachments.count == 2 }
         try await eventually("ben fetched it") { await server.downloads.count == 2 }
@@ -200,12 +203,14 @@ import UniformTypeIdentifiers
         let anaID = await ana.accountID
         let jpeg = Self.photo(red: 0.5, green: 0.1)
         try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: jpeg))
-        await server.refuse("POST /v1/attachments", times: 1, status: 403, code: "request_pending")
+        await server.refuse("POST /v1/attachments", times: 100, status: 403, code: "request_pending")
         let chat = try await dm(ana, with: "ben")
         _ = await ana.send("hi", in: chat)
         try await eventually("ben knows the name") { await name(ben, of: anaID) == "Ana" }
         #expect(await ben.probe.photos[anaID] == nil)
 
+        // Ben answers: the request is accepted, and the photo follows.
+        await server.refuse("POST /v1/attachments", times: 0, status: 403, code: "request_pending")
         _ = await ben.send("hello", in: chat)
         try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
         await stop(ana, ben)

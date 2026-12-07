@@ -79,6 +79,10 @@ actor FakeServer: MessagesTransport {
     var nowMs: @Sendable () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1000) }
     /// The server's clock follows the test's (an attachment's 30 days pass with it).
     func useClock(_ clock: TestClock) { nowMs = { clock.now } }
+    /// How long a finalized attachment lives (api §9: 30 days). Tests shorten it rather than
+    /// move the clock by weeks, which would also age every prekey.
+    var attachmentLife: UInt64 = 30 * 86_400_000
+    func setAttachmentLife(_ seconds: Double) { attachmentLife = UInt64(seconds * 1000) }
 
     /// Attachments (api §9): reserved by a member of their conversation, uploaded to a staging
     /// URL, final for 30 days. The server sees only the sealed bytes.
@@ -670,7 +674,7 @@ actor FakeServer: MessagesTransport {
         case ("POST", "attachments") where parts.count == 4 && parts[3] == "finalize":
             guard let id = ID16(uuidString: parts[2]), var a = attachments[id], a.owner == session.name else { return error(404, "not_found") }
             guard a.bytes != nil else { return error(409, "not_uploaded") }
-            if a.expiresAt == nil { a.expiresAt = nowMs() + 30 * 86_400_000 }
+            if a.expiresAt == nil { a.expiresAt = nowMs() + attachmentLife }
             attachments[id] = a
             return (200, ["attachment_id": id.uuidString, "size": a.size, "expires_at": a.expiresAt!])
         case ("GET", "attachments") where parts.count == 3:

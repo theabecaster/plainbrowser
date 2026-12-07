@@ -14,7 +14,10 @@
 #   iphone  6.9" (API set APP_IPHONE_67)                iPhone 18 Pro Max  1320x2868 portrait
 #   ipad    APP_IPAD_PRO_3GEN_129 set (13")              iPad Pro 13-inch (M5) 2064x2752 portrait
 #   duo     iPhone Duo inner display, 2853x2007 landscape (Asset Library, IPHONE_DUO), opened in Device Hub
-# Needs network (the shots load plainbrowser.com). Every simulator is made and deleted here.
+# The pages are made-up sites (scripts/store-site/sites, *.example): server.py serves them over
+# TLS on this Mac's loopback as an HTTP CONNECT proxy, Plain uses it through -PlainDemoProxy, and
+# a throwaway root certificate (store-site/make-cert.sh) is trusted by each plain-store-*
+# simulator only. Every simulator and the server are made and removed here; no network needed.
 set -euo pipefail
 cd "${0:A:h}/.."
 source scripts/lib/common.zsh
@@ -42,11 +45,20 @@ typeset -A devices=(
 mkdir -p $out/raw $out/framed
 (( build )) && scripts/build.sh
 
-created=()
+created=() server=""
 cleanup() {
   for u in $created; do xcrun simctl shutdown $u 2>/dev/null || true; xcrun simctl delete $u 2>/dev/null || true; done
+  [[ -n $server ]] && kill $server 2>/dev/null || true
+  rm -rf $out/cert
 }
 trap cleanup EXIT
+
+# The made-up web: a certificate for its hosts and the proxy that serves them.
+rm -rf $out/cert
+scripts/store-site/make-cert.sh $out/cert
+port=$(/usr/bin/python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+/usr/bin/python3 -I scripts/store-site/server.py $port $out/cert/cert.pem $out/cert/key.pem > $out/raw/store-site.log 2>&1 &
+server=$!
 
 failed=0
 nl=$'\n'
@@ -59,6 +71,7 @@ for key in ${(s:,:)only}; do
   created+=$udid
   sim_boot $udid
   xcrun simctl ui $udid appearance light
+  xcrun simctl keychain $udid add-root-cert $out/cert/ca.pem
   # Apple's own screenshots' status bar: 9:41, full signal, a full battery.
   xcrun simctl status_bar $udid override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
     --cellularMode active --cellularBars 4 --operatorName "" --batteryState discharging --batteryLevel 100
@@ -70,7 +83,7 @@ for key in ${(s:,:)only}; do
   dir=$out/raw/$key
   rm -rf $dir; mkdir -p $dir
   result=$dir/result.xcresult
-  env TEST_RUNNER_PLAIN_STORE_SHOTS=1 TEST_RUNNER_PLAIN_STORE_WIDE=$wide \
+  env TEST_RUNNER_PLAIN_STORE_SHOTS=1 TEST_RUNNER_PLAIN_STORE_WIDE=$wide TEST_RUNNER_PLAIN_STORE_PROXY=$port \
     xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" -derivedDataPath build/sim \
     -resultBundlePath $result -only-testing:PlainUITests/StoreShotsTests \
     -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \

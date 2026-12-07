@@ -1,6 +1,6 @@
-// Frames one App Store screenshot: Plain's paper, a headline in New York (the serif of
-// plainbrowser.com and the intro), and the real capture below it with the display's rounded
-// corners. Opaque RGB PNG at exactly the size asked for (App Store Connect refuses alpha).
+// Frames one App Store screenshot: Plain's paper, a headline in New York with one word on the
+// coral underline (the intro's and plainbrowser.com's headline style: `*word*` in the copy), and
+// the real capture below it with the display's rounded corners. Opaque RGB PNG at exactly the size asked for (App Store Connect refuses alpha).
 //
 //   swift scripts/store-frame.swift <capture.png> <out.png> <width> <height> "<headline>" [corner fraction]
 //
@@ -53,17 +53,52 @@ let font = base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $
 let style = NSMutableParagraphStyle()
 style.alignment = .center
 style.lineHeightMultiple = 1.04
-let text = NSAttributedString(string: headline, attributes: [
+// `*word*` marks the word that gets the coral underline (Curl Coral, Brand/identity.md).
+let plainHeadline = headline.replacingOccurrences(of: "*", with: "")
+let text = NSMutableAttributedString(string: plainHeadline, attributes: [
     .font: font, .foregroundColor: NSColor(cgColor: ink)!, .paragraphStyle: style, .kern: -0.01 * fontSize,
 ])
+var marked: NSRange?
+if let open = headline.firstIndex(of: "*"), let close = headline[headline.index(after: open)...].firstIndex(of: "*") {
+    let start = headline.distance(from: headline.startIndex, to: open)
+    marked = NSRange(location: start, length: headline.distance(from: headline.index(after: open), to: close))
+}
 let textWidth = W * (landscape ? 0.70 : 0.84)
 let bounds = text.boundingRect(with: CGSize(width: textWidth, height: H), options: [.usesLineFragmentOrigin, .usesFontLeading])
 let topMargin = H * (landscape ? 0.055 : 0.050)
 let textTop = topMargin
 let textRect = CGRect(x: (W - textWidth) / 2, y: H - textTop - ceil(bounds.height), width: textWidth, height: ceil(bounds.height))
+// Laid out once, drawn flipped into the text's rect, so the marked word's underline sits
+// exactly under its glyphs: a rounded Coral bar a little below the baseline.
+let storage = NSTextStorage(attributedString: text)
+let layout = NSLayoutManager()
+let container = NSTextContainer(size: CGSize(width: textWidth, height: .greatestFiniteMagnitude))
+container.lineFragmentPadding = 0
+layout.addTextContainer(container)
+storage.addLayoutManager(layout)
 NSGraphicsContext.saveGraphicsState()
-NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-text.draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
+context.saveGState()
+context.translateBy(x: textRect.minX, y: textRect.maxY)
+context.scaleBy(x: 1, y: -1)
+NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+let glyphs = layout.glyphRange(for: container)
+if let marked {
+    let markedGlyphs = layout.glyphRange(forCharacterRange: marked, actualCharacterRange: nil)
+    layout.enumerateLineFragments(forGlyphRange: markedGlyphs) { fragment, _, _, lineGlyphs, _ in
+        let part = NSIntersectionRange(lineGlyphs, markedGlyphs)
+        guard part.length > 0 else { return }
+        var box = layout.boundingRect(forGlyphRange: part, in: container)
+        let baseline = fragment.minY + layout.location(forGlyphAt: part.location).y
+        let thickness = fontSize * 0.075
+        box = CGRect(x: box.minX + fontSize * 0.02, y: baseline + fontSize * 0.10, width: box.width - fontSize * 0.04, height: thickness)
+        let bar = CGPath(roundedRect: box, cornerWidth: thickness / 2, cornerHeight: thickness / 2, transform: nil)
+        context.addPath(bar)
+        context.setFillColor(rgb(0xFF6E5E))
+        context.fillPath()
+    }
+}
+layout.drawGlyphs(forGlyphRange: glyphs, at: .zero)
+context.restoreGState()
 NSGraphicsContext.restoreGraphicsState()
 
 // The capture: as large as fits under the headline, centered, bottom margin as the sides'.

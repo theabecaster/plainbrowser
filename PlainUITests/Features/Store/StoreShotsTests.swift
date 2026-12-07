@@ -1,13 +1,16 @@
 import XCTest
 
-/// The App Store screenshots' raw captures: real screens of Plain on Plain's own pages
-/// (plainbrowser.com) and the Messages store world (`-PlainMessagesDesign store`), one launch
-/// each. Not a test of behavior: it skips itself unless `PLAIN_STORE_SHOTS=1` reaches the runner.
+/// The App Store screenshots' raw captures: real screens of Plain on made-up sites
+/// (`scripts/store-site`, `*.example`, served through `-PlainDemoProxy`) and the Messages store
+/// world (`-PlainMessagesDesign store`), one launch each. Not a test of behavior: it skips itself unless `PLAIN_STORE_SHOTS=1` reaches the runner.
 /// `scripts/store-shots.sh` runs it on each required simulator, then frames the attachments
 /// (`scripts/store-frame.swift`, copy in `scripts/store-shots.json`).
 @MainActor
 final class StoreShotsTests: XCTestCase {
-    private static let site = "https://plainbrowser.com/"
+    /// The made-up sites: a long read, a recipe, a front page.
+    private static let article = "https://longwalk.example/"
+    private static let recipe = "https://slowkitchen.example/"
+    private static let news = "https://dailylantern.example/"
 
     override func setUp() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_STORE_SHOTS"] == "1", "store shots run on request only")
@@ -17,6 +20,7 @@ final class StoreShotsTests: XCTestCase {
     private func launch(_ arguments: [String], introSeen: Bool = true) -> XCUIApplication {
         let app = introSeen ? XCUIApplication.introSeen() : XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake"] + arguments
+        if let port = ProcessInfo.processInfo.environment["PLAIN_STORE_PROXY"] { app.launchArguments += ["-PlainDemoProxy", port] }
         app.launch()
         return app
     }
@@ -30,12 +34,9 @@ final class StoreShotsTests: XCTestCase {
     /// Set by the script for the iPad and the Duo's inner screen.
     private var isWide: Bool { ProcessInfo.processInfo.environment["PLAIN_STORE_WIDE"] == "1" }
 
-    /// 1. A page in Plain, on a phone: the page gets the screen. Plain's terms, not its
-    /// home page, whose download row names another platform (App Review 2.3.10). Wide screens
-    /// skip it: their Reader and split shots show pages.
-    func testStore1Browse() throws {
-        try XCTSkipIf(isWide, "the phone's shot only")
-        let app = launch(["-PlainOpen", Self.site + "terms"])
+    /// 1. A long read in Plain: the page gets the screen.
+    func testStore1Browse() {
+        let app = launch(["-PlainOpen", Self.article])
         settle(app)
         attachEveryScreen("store-1-browse")
     }
@@ -48,11 +49,11 @@ final class StoreShotsTests: XCTestCase {
         attachEveryScreen("store-2-blocking")
     }
 
-    /// 3. Reader on Plain's privacy policy (the terms offer no Reader): on a wide screen beside the page (the side pane), on a
+    /// 3. Reader on the long read: on a wide screen beside the page (the side pane), on a
     /// phone from the page sheet.
     func testStore3Reader() {
         let wide = isWide
-        let app = launch(["-PlainOpen", Self.site + "privacy"] + (wide ? ["-PlainSidePane", "reader"] : []))
+        let app = launch(["-PlainOpen", Self.article] + (wide ? ["-PlainSidePane", "reader"] : []))
         settle(app)
         if wide {
             pause(4)
@@ -68,7 +69,7 @@ final class StoreShotsTests: XCTestCase {
 
     /// Wide screens show Messages in the side pane, beside a page (an empty tab would raise the
     /// keyboard).
-    private var besidePage: [String] { isWide ? ["-PlainOpen", Self.site + "privacy"] : [] }
+    private var besidePage: [String] { isWide ? ["-PlainOpen", Self.article] : [] }
 
     /// 4. A group chat in Messages.
     func testStore4Chat() {
@@ -86,11 +87,11 @@ final class StoreShotsTests: XCTestCase {
         attachEveryScreen("store-5-messages")
     }
 
-    /// 6. The tab switcher over a few of Plain's pages, on a phone (a wide grid shows the tabs not
+    /// 6. The tab switcher over the made-up sites (the recipe in front), on a phone (a wide grid shows the tabs not
     /// yet opened as blank cards).
     func testStore6Tabs() throws {
         try XCTSkipIf(isWide, "the phone's shot only")
-        let pages = ["get", "privacy", "support", "terms"].map { Self.site + $0 }
+        let pages = [Self.news, Self.article, Self.recipe]
         let app = launch(["-PlainOpen", pages.joined(separator: ",")])
         settle(app, 10)
         let tabs = app.buttons["tabs"].firstMatch
@@ -109,9 +110,20 @@ final class StoreShotsTests: XCTestCase {
 
     /// 8. Two pages side by side (wide screens: the Duo open, iPad).
     func testStore8Split() throws {
-        let app = launch(["-PlainOpen", [Self.site + "privacy", Self.site + "terms"].joined(separator: ","), "-PlainSplit"])
+        let app = launch(["-PlainOpen", [Self.article, Self.recipe].joined(separator: ","), "-PlainSplit"])
         settle(app, 8)
         try XCTSkipUnless(app.windows.firstMatch.frame.width >= 700, "a split needs a wide window")
         attachEveryScreen("store-8-split")
+    }
+
+    /// 9. Add Friends: by username, by code or nearby, with requests waiting (the Passport's
+    /// scripted scenes). Two takes; the copy picks one.
+    func testStore9Friends() {
+        for (scene, name) in [("add", "store-9-friends"), ("add-live", "store-9-friends-live")] {
+            let app = launch(["-PlainPassport", scene])
+            pause(5)
+            attachEveryScreen(name)
+            app.terminate()
+        }
     }
 }

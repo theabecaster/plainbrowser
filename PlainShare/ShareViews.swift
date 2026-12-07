@@ -91,7 +91,7 @@ final class FaceView: UIView {
         imageView.isHidden = image == nil
         label.text = initial
         label.isHidden = image != nil || initial == nil
-        glyph.image = image == nil && initial == nil ? UIImage(systemName: "person.2.fill") : nil
+        glyph.image = image == nil && initial == nil ? UIImage(glyph: .group) : nil
         glyph.isHidden = glyph.image == nil
     }
 
@@ -113,7 +113,7 @@ final class ShareAvatarView: UIView {
     /// The paper between the front face and the back one.
     private let cut = UIView()
     private let ring = UIView()
-    private let check = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
+    private let check = UIImageView(image: UIImage(glyph: .checked))
     private let checkGround = UIView()
     private var pair = false
 
@@ -298,7 +298,7 @@ final class TargetCell: UICollectionViewCell {
 /// What the last Send could not do, above the link: a symbol in the failure's color and the
 /// sentence, while the picker stays for the picks that can be tried again.
 final class NoticeView: UIView {
-    private let symbol = UIImageView(image: UIImage(systemName: "exclamationmark.circle.fill"))
+    private let symbol = UIImageView(image: UIImage(glyph: .notSent))
     let label = UILabel()
 
     override init(frame: CGRect) {

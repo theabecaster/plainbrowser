@@ -156,6 +156,7 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | A press on something that answers on release | `Motion.pressScale` on `quick` | 0.97 | Feedback, not a bounce |
 | A pulse on the thing the screen jumped to | `Motion.pulseScale`, out on `quick`, back on `zoomReturn` | 1.04 | Once, never a loop |
 | A moment the user earned: an account made, the Passport printed, the first friend | `Motion.celebrate` | spring 0.5 s, bounce 0.15 | The one bounce no flick drives; at most one per flow |
+| A change of mode: into Private and out (Night ⇄ paper) | `Motion.modeChange` (`modeChangeDuration`) | 0.35 s ease in and out, a crossfade | The whole screen at once: the page area from its picture, the chrome's material, the tab lists. A touch over Appearance's 0.3 s, since content changes too; the field opening with it rises inside it (2026-12-07) |
 | Crossfading two contents in one place (a photo over an initial, a new text) | `Motion.crossfadeDuration` or `suggestionFade` | 0.2 s / 0.12 s linear | Opacities add to one; nothing dims to empty |
 | Reduce Motion, any move | `Motion.animate(_:crossfading:)`, SwiftUI `Motion.orCrossfade(_:)` | 0.2 s crossfade | One fallback everywhere |
 

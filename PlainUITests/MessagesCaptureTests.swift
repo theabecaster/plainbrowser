@@ -36,7 +36,6 @@ final class MessagesCaptureTests: XCTestCase {
         shot("messages-list-swipe-trailing")
         app.putRowActionsAway(row, in: list, leading: false)
         pause(0.6)
-        shot("messages-list-swipe-put-away")
         XCTAssertLessThan(abs(row.frame.minX - list.frame.minX), 2, "the row is back in place: \(row.frame), list \(list.frame)")
         row.swipeRight()
         pause(1)

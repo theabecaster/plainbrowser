@@ -33,7 +33,7 @@ final class MessageMenuKeyboardTests: XCTestCase {
         let history = app.descendants(matching: .any).matching(identifier: "chat.messages").allElementsBoundByIndex
             .first { $0.isHittable } ?? app.descendants(matching: .any)["chat.messages"].firstMatch
         history.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.3)).tap()
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "the keyboard comes back when the menu closes (\(app.windows.firstMatch.identifier))")
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "the keyboard comes back when the menu closes")
         XCTAssertFalse(app.descendants(matching: .any)["chat.menu.reply"].firstMatch.exists, "the menu closed")
     }
 

@@ -893,9 +893,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let animator { animator.addCompletion(restore) } else { restore() }
     }
 
-    /// The field takes the keyboard back. The window gets the focus back from the menu's a moment
-    /// after the menu has gone (beside the page, on the Duo's inner screen), and until then the
-    /// field can't take it: a few short tries.
+    /// The field takes the keyboard back. Should the menu's window still hold the focus at that
+    /// moment, the field can't take it yet: a few short tries, then it stays down.
     private func restoreKeyboardAfterMenu(tries: Int) {
         guard !menuLeftConversation, view.window != nil, presentedViewController == nil,
               composer.textView.isEditable, !composer.textView.isFirstResponder else { return }

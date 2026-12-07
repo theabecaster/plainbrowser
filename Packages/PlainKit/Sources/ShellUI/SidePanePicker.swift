@@ -13,7 +13,7 @@ import UIKit
 /// it, and drew its thumb around the glyph alone. Here every frame comes from
 /// `SidePanePickerLayout`: the selected segment grows to hold its glyph and word, the others keep
 /// their glyph, the word is left out (never squeezed) when the room is short, and a change of
-/// section moves the pill and the segments on one spring (`Motion.segmentChange`) while the old
+/// section moves the pill and the segments on one spring (`Motion.selection`) while the old
 /// word fades and the new one arrives. A tap mid-flight retargets from where everything is.
 final class SidePanePicker: UIControl {
     let sections: [SidePaneSection]
@@ -154,10 +154,10 @@ final class SidePanePicker: UIControl {
             segment.label.alpha = shown
         }
         // The leaving word goes first and fast, so it is never seen cut by its shrinking segment.
-        UIView.animate(withDuration: Motion.segmentLabelOut, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+        UIView.animate(withDuration: Motion.selectionLabelOut, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.applyLabels(layout, arriving: false)
         }
-        UIView.animate(Motion.segmentChange, changes: {
+        UIView.animate(Motion.selection, changes: {
             self.apply(layout, labels: false)
         }, completion: {
             signposter.endInterval(Signposts.sidePanePicker, interval)
@@ -167,7 +167,7 @@ final class SidePanePicker: UIControl {
         })
         // The arriving word fades in once the pill is most of the way to it.
         UIView.animate(
-            withDuration: Motion.segmentLabelIn, delay: Motion.segmentLabelInDelay,
+            withDuration: Motion.selectionLabelIn, delay: Motion.selectionLabelInDelay,
             options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]
         ) {
             self.applyLabels(layout, arriving: true)
@@ -179,6 +179,7 @@ final class SidePanePicker: UIControl {
     private func apply(_ layout: SidePanePickerLayout, labels: Bool) {
         applied = layout
         appliedHeight = bounds.height
+        defer { applyTouchAreas(layout) }
         let height = min(bounds.height, SidePaneMetrics.fieldHeight)
         let top = ((bounds.height - height) / 2).rounded()
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
@@ -213,15 +214,27 @@ final class SidePanePicker: UIControl {
         setNeedsLayout()
     }
 
-    /// Touches anywhere in the header's height reach the segment under them: the track is drawn
-    /// 36 pt tall inside a 44 pt row.
+    /// Touches anywhere in the header's height reach the segment under them (the track is drawn
+    /// 36 pt tall inside a 44 pt row), and the segments' areas meet edge to edge across the whole
+    /// track, its end insets included (`SidePanePickerLayout.touchSpans`). The pointer's hover
+    /// follows the same test.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard isUserInteractionEnabled, !isHidden, alpha > 0.01, self.point(inside: point, with: event) else { return nil }
-        for segment in segments {
-            let frame = track.convert(segment.frame, to: self)
-            if point.x >= frame.minX, point.x < frame.maxX { return segment }
+        for segment in segments where segment.touchRect.minX <= point.x && point.x < segment.touchRect.maxX {
+            return segment
         }
         return nil
+    }
+
+    /// Each segment's touch area in the picker, the header's full height: also its VoiceOver
+    /// frame, so the cursor outlines what a tap reaches.
+    private func applyTouchAreas(_ layout: SidePanePickerLayout) {
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        for (i, span) in layout.touchSpans.enumerated() where segments.indices.contains(i) {
+            let x = track.frame.minX + (rtl ? layout.trackWidth - span.maxX : span.x)
+            segments[i].touchRect = CGRect(x: x, y: 0, width: span.width, height: bounds.height)
+            segments[i].picker = self
+        }
     }
 }
 
@@ -233,6 +246,9 @@ final class SidePanePickerSegment: UIButton {
     private let glyph = UIImageView()
     let label = UILabel()
     private var dot: UnreadDot?
+    /// What a tap on this segment covers, in the picker (`SidePanePicker.applyTouchAreas`).
+    var touchRect: CGRect = .zero
+    weak var picker: UIView?
 
     init(section: SidePaneSection) {
         self.section = section
@@ -258,6 +274,23 @@ final class SidePanePickerSegment: UIButton {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// A touch that began in this segment's area stays inside while it is in the area, the
+    /// header's full height: UIKit's tracking (inside or outside on release) follows the same
+    /// area the picker's hit test gives this segment.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard let picker, !touchRect.isEmpty else { return super.point(inside: point, with: event) }
+        return touchRect.contains(convert(point, to: picker))
+    }
+
+    /// VoiceOver outlines the whole area a tap reaches, the header's full height.
+    override var accessibilityFrame: CGRect {
+        get {
+            guard let picker, !touchRect.isEmpty else { return super.accessibilityFrame }
+            return UIAccessibility.convertToScreenCoordinates(touchRect, in: picker)
+        }
+        set { super.accessibilityFrame = newValue }
+    }
 
     override var accessibilityTraits: UIAccessibilityTraits {
         get { isSelected ? [.button, .selected] : .button }

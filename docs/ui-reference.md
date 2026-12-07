@@ -145,7 +145,8 @@ Every text field's Return says what it does and does it, as iOS users expect:
 ## Chrome
 
 - The page gets the screen. Controls show only while they apply, for example the progress bar while loading or a "Reopen tab" toast after a close.
-- No badges, banners or standing overlays.
+- No badges, banners or standing overlays. One exception, the owner's (2026-12-07): Messages' unread shows as the system's red dot on the pill's Messages glyph, on More and on the side pane's Messages segment, and as a red count on the start screen's Messages shortcut. Nothing else wears a badge.
+- **Messages sits in the pill** (every layout), at the resting pill's leading end opposite Reload: `bubble.left.and.bubble.right` sized and weighted as Reload, in the ink. Page Appearance, when it shows, sits beside it toward the host. It goes with the open field and fades with the collapse as Reload does. Selected (filled, in the accent) while Messages is the side pane's section, where a tap hides the pane.
 - **The floating controls read over any page.** Liquid Glass shows the page almost unblurred, so
   each glass control on the page (the pill, the button capsules) has a paper ground under it
   (`ChromeScrim`): the glass's own shape, its edge softened over 2 pt, nothing past it, inside

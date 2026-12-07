@@ -7,6 +7,11 @@ extension Signposts {
     public static let messagesOpen: StaticString = "messages.open"
     /// Event: Messages closed (Done, or the pane left its section).
     public static let messagesClose: StaticString = "messages.close"
+    /// Event: an entry point to Messages tapped ("pill", "start"); the open's own interval follows.
+    public static let messagesEntry: StaticString = "messages.entry"
+    /// Event: a link from a thread opened beside the pane, which made way for it ("narrowed",
+    /// "arrival"; owner, 2026-12-07).
+    public static let messagesLinkBeside: StaticString = "messages.linkBeside"
     /// Interval: a row tapped, until the conversation's bubbles have drawn.
     public static let messagesOpenConversation: StaticString = "messages.openConversation"
     /// Event: a conversation left (Back, the edge swipe).

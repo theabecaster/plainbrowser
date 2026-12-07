@@ -86,7 +86,7 @@ final class SidePaneDividerTests: XCTestCase {
         let (pane, divider) = openPane(app)
         let window = span(app)
         try XCTSkipUnless(window.width >= 900, "needs room for Half (window is \(Int(window.width)) pt wide)")
-        let picker = app.segmentedControls["sidePane.picker"]
+        let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
         let close = app.buttons["sidePane.close"]
         let expand = app.buttons["sidePane.expand"]
         func checkHeader(_ what: String, file: StaticString = #filePath, line: UInt = #line) {
@@ -236,7 +236,7 @@ final class SidePaneDividerTests: XCTestCase {
         XCTAssertTrue(app.buttons["menu.sidePaneWidth.full"].exists)
         half.tap()
         wait({ self.isWidth(pane, 0.5, of: window) }, "the menu's Half")
-        let picker = app.segmentedControls["sidePane.picker"]
+        let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
         picker.buttons.element(boundBy: 1).tap()
         XCTAssertTrue(app.descendants(matching: .any)["sidePane.findField"].waitFor(timeout: 2))
         XCTAssertTrue(isWidth(pane, 0.5, of: window), "Find keeps the width")
@@ -251,7 +251,7 @@ final class SidePaneDividerTests: XCTestCase {
     func testFindKeepsItsKeyboardWhileTheDividerMoves() throws {
         let app = try launch()
         let (pane, divider) = openPane(app)
-        app.segmentedControls["sidePane.picker"].buttons.element(boundBy: 1).tap()
+        app.descendants(matching: .any)["sidePane.picker"].firstMatch.buttons.element(boundBy: 1).tap()
         let field = app.descendants(matching: .any)["sidePane.findField"]
         XCTAssertTrue(field.waitFor(timeout: 2))
         field.tap()

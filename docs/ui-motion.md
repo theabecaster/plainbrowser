@@ -110,7 +110,12 @@ plates.
   on (Requests 2). In the row's trailing meta, secondary ink; a capsule only in the list's count.
 - **A corner mark asks for something:** a pinned avatar's lower corner carries Not sent (Coral)
   or Key changed (accent), one at a time, in that order.
-- Never a red badge: red is failure, and failure is Coral.
+- **Outside Messages, unread is the system's red** (`UnreadMark`, `UnreadDot`,
+  `UnreadCountBadge`): on the entry points only (the pill's glyph, More, the pane's Messages
+  segment, the start screen's shortcut), as iOS badges an app icon, while inside the list it is
+  the accent dot, as in Messages. That red means unread and nothing else; failure is Coral and
+  never sits on an entry point. One signal per place: where the pill's glyph shows its dot,
+  nothing else on the same bar should repeat it (open: More's dot, the owner's pick).
 
 ### 2.4 Symbol effects
 

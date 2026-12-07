@@ -228,7 +228,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         let height = view.window?.bounds.height ?? view.bounds.height
         let largeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let fold = InfoFold()
-        info.onFold = { [weak fold] y in fold?.measured(y) }
+        // The sheet's view holds the fold through this closure (the fold holds the sheet weakly).
+        info.onFold = { y in fold.measured(y) }
         let host = presentSheet(
             info, detents: [fold.detent, .large()],
             opensTall: InfoSheetHeight.opensTall(inWindowOfHeight: height, accessibilityText: largeText)

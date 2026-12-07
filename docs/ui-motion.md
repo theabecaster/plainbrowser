@@ -24,7 +24,9 @@ Tests: `DesignSystemTests/GlyphTests.swift`, `DesignSystemTests/MotionKindsTests
    drawn. Input is never blocked.
 4. **No bounce unless something earned it:** a finger's flick, or a celebration (§3.6).
 5. **Reduce Motion keeps the meaning.** Every move becomes a 0.2 s crossfade: things take their
-   place at once and only opacity animates. Haptics stay.
+   place at once and only opacity animates. Haptics that report something (an outcome, a
+   threshold, a touch) stay. Haptics scored to a motion (the splash's fold and dive taps) go
+   with it: no fold, no taps (§4.4).
 6. **120 Hz or it does not ship.** Transform and opacity only, laid out before the first frame
    (§5).
 
@@ -220,7 +222,14 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
   `@Environment(\.accessibilityReduceMotion)` to choose.
 - A zoom becomes a 0.2 s crossfade between source and destination; nothing scales.
 - Symbol effects off. Loops stop and show their resting state.
-- Haptics stay, timed with the crossfade.
+- Haptics that report something stay, timed with the crossfade: `success`, `failed`, `close`,
+  `nothingThere`, `threshold`, a celebration's outcome. They carry the meaning the motion no
+  longer shows.
+- Haptics scored to a motion go with the motion. The splash's fold and dive taps are the
+  motion's own felt figure, frame by frame (Plain's haptic music, not UI feedback). With no fold
+  and no dive there is nothing for them to describe, and a figure felt with nothing seen is
+  decoration (§4.5). Someone who turned on Reduce Motion asked for less movement, felt or seen.
+  Rule of thumb: if the haptic would still make sense with the screen off, it stays.
 
 ### 4.5 Haptics pairing
 

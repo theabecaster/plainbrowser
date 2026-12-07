@@ -10912,3 +10912,18 @@ look (docs/state-rules.md, the share sheet and Send in Plain rows):
 - **Why:** with the Messages glyph in the pill, the phone's head cut read "…ader —
   longwalk.example" (store screenshots). Dropping the word would hide the mode; a cut word says
   nothing. The symbol keeps the mode said in the room there is.
+
+## Haptics under Reduce Motion: what reports stays, what is scored to motion goes (2026-12-07)
+
+- **Ruling (UI and motion lead):** under Reduce Motion, haptics that report something (an
+  outcome, a threshold, a touch: `success`, `failed`, `close`, `nothingThere`, `threshold`) still
+  play, timed with the crossfade. Haptics scored to a motion (the splash's fold and dive taps,
+  `SplashHaptics`) go with the motion: no fold, no taps. splash-fold-all's "no taps" stands.
+- **Why:** a reporting haptic carries meaning the crossfade no longer shows, so it matters more
+  with motion reduced. A scored haptic is the motion's own felt figure (the haptic music's
+  territory): with nothing moving it describes nothing, which is decoration (ui-motion §4.5), and
+  someone who asked for less movement should not feel the movement instead. Test: if the haptic
+  would still make sense with the screen off, it stays.
+- **Docs and code agree:** ui-motion §1.5 and §4.4, research/haptics.md "Accessibility";
+  `LaunchSplash` makes no `HapticCuePlayer` under Reduce Motion (`SplashPlan`), the only scored
+  haptics Plain has. No code change.

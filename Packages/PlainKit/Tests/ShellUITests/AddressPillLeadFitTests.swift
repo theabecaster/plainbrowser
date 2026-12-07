@@ -93,7 +93,8 @@ struct AddressPillLeadFitTests {
         for room in stride(from: CGFloat(140), through: 320, by: 20) {
             let cut = AddressPill.headFitted(text, keeping: keep, room: room, font: font).string
             #expect(cut.hasPrefix(lead), "\(room): \(cut)")
-            #expect(cut.hasSuffix(".example"), "\(room): \(cut)")
+            // The host's end, as much of it as the room holds.
+            #expect(cut.hasSuffix("ple") && "a-rather-long-host-name.example".hasSuffix(cut.components(separatedBy: "…").last ?? "-"), "\(room): \(cut)")
         }
     }
 

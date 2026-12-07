@@ -77,6 +77,12 @@ public final class UnreadCountBadge: UIView {
             label.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 5),
             heightAnchor.constraint(equalTo: label.heightAnchor, constant: 4),
             widthAnchor.constraint(greaterThanOrEqualTo: heightAnchor),
+            // As tight as the digits allow ("3" is a circle, "12" a short capsule).
+            {
+                let tight = widthAnchor.constraint(equalTo: label.widthAnchor, constant: 10)
+                tight.priority = .defaultHigh
+                return tight
+            }(),
         ])
         isHidden = true
     }

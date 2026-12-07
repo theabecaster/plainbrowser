@@ -1005,16 +1005,24 @@ final class AddressPill: UIView {
         label.alpha = 0
         label.isAccessibilityElement = false
         let height = max(hostLabel.bounds.height, label.font.lineHeight)
+        // The glyphs' end (Messages, Page Appearance) is the leading one: the right in
+        // right-to-left, where Reload's room is the left. `restingHostSpan` takes left and right.
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        func clearance(_ view: UIView?, _ active: Bool) -> CGFloat {
+            guard active, let view else { return 0 }
+            return rtl ? bounds.width - view.frame.minX : view.frame.maxX
+        }
+        let glyphsEdge = max(
+            hostLeading.constant, clearance(darkPagesButton, hostClearsIndicator?.isActive == true),
+            clearance(messagesButton, hostClearsMessages?.isActive == true)
+        )
         // Laid out as the resting host will be once the swipe lands (`display(url:)`), so it
         // arrives there with no sideways step: a long host beside Reload sits off center, cut
         // to the room between the ends.
         let x = Self.restingHostSpan(
             textWidth: label.intrinsicContentSize.width, width: bounds.width,
-            leading: max(
-                hostLeading.constant, hostClearsIndicator?.isActive == true ? darkPagesButton.frame.maxX : 0,
-                hostClearsMessages?.isActive == true ? (messagesButton?.frame.maxX ?? 0) : 0
-            ),
-            trailing: -hostTrailing.constant, scale: traitCollection.displayScale
+            leading: rtl ? -hostTrailing.constant : glyphsEdge,
+            trailing: rtl ? glyphsEdge : -hostTrailing.constant, scale: traitCollection.displayScale
         )
         label.frame = CGRect(x: x.lowerBound, y: (hostLabel.center.y - height / 2).rounded(), width: x.upperBound - x.lowerBound, height: height)
         glass.contentView.addSubview(label)

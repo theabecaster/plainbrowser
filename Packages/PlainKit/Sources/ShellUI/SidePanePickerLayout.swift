@@ -33,7 +33,7 @@ struct SidePanePickerLayout: Equatable {
     static let labelPadding = CGFloat(FixedChoices.sidePanePickerLabelPadding)
     static let labelGap = CGFloat(FixedChoices.sidePanePickerLabelGap)
     static let target = CGFloat(FixedChoices.sidePanePickerTarget)
-    static let minimumSegment = CGFloat(FixedChoices.sidePanePickerMinimumSegment)
+    static let glyphClearance = CGFloat(FixedChoices.sidePanePickerGlyphClearance)
 
     /// The layout for `selected` among segments whose glyphs are `glyph` wide (the widest of
     /// them, so every glyph's slot is the same) with words `labels` wide, in `available` points.
@@ -54,10 +54,10 @@ struct SidePanePickerLayout: Equatable {
             widths = Array(repeating: slot, count: count)
             showsLabel = false
         } else {
-            // The pane at its narrowest beside Expand and Close: the glyphs share the room, down
-            // to the least that still holds a glyph with its padding (the system's segmented
-            // control packs its segments the same way).
-            let floor = max(Self.minimumSegment, ceil(glyph + Self.glyphPadding))
+            // The pane at its narrowest beside Expand and Close: the glyphs share the room equally
+            // (about 37 pt each at 250 pt; the system's segmented control packs the same way),
+            // never narrower than the glyph with `glyphClearance` on each side.
+            let floor = ceil(glyph + 2 * Self.glyphClearance)
             let share = count > 0 ? (room / CGFloat(count)).rounded(.down) : 0
             widths = Array(repeating: max(floor, share), count: count)
             showsLabel = false

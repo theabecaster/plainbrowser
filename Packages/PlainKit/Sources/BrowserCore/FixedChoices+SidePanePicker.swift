@@ -14,8 +14,9 @@ extension FixedChoices {
     public static let sidePanePickerLabelGap = 5.0
     /// A segment's width where the room allows (docs/ui-reference.md: 44 pt targets).
     public static let sidePanePickerTarget = 44.0
-    /// The least a glyph's segment takes when the pane is at its narrowest (250 pt beside Expand
-    /// and Close leaves 157 pt for four): the glyphs share the room rather than squeeze, with
-    /// targets as tall as the header (44 pt).
-    public static let sidePanePickerMinimumSegment = 36.0
+    /// The least room each side of a glyph when the pane is at its narrowest (250 pt beside
+    /// Expand and Close leaves 157 pt for four): the glyphs share the room equally (about 37 pt
+    /// each, targets as tall as the header's 44 pt), and even at the largest text size (a 30 pt
+    /// glyph) four still fit.
+    public static let sidePanePickerGlyphClearance = 1.0
 }

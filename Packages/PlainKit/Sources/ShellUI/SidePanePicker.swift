@@ -200,8 +200,9 @@ final class SidePanePicker: UIControl {
 }
 
 /// One segment: its glyph, and its word beside it when selected. Laid out by frames only; the
-/// segment clips, so a word is cut by its shrinking segment, never narrowed.
-final class SidePanePickerSegment: UIControl {
+/// segment clips, so a word is cut by its shrinking segment, never narrowed. A button with no
+/// title or image of its own: its tap and VoiceOver's activation send the primary action.
+final class SidePanePickerSegment: UIButton {
     let section: SidePaneSection
     private let glyph = UIImageView()
     let label = UILabel()
@@ -211,6 +212,7 @@ final class SidePanePickerSegment: UIControl {
         self.section = section
         super.init(frame: .zero)
         clipsToBounds = true
+        isPointerInteractionEnabled = false
         glyph.contentMode = .center
         glyph.tintColor = .label
         label.text = section.title

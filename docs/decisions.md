@@ -10439,8 +10439,8 @@ even when Plain reopens the last tab. Now (`docs/research/update-intro.md` §3.1
 - **Chosen:** Plain's own control (`SidePanePicker`), its frames from a plain-value layout
   (`SidePanePickerLayout`, tested on macOS). The selected segment wraps its glyph and word with
   even padding; the others keep the glyph in a 44 pt segment. The word shows only where it fits
-  whole; otherwise it is left out, and at the narrowest the glyphs share the room, down to 36 pt
-  each (the system's control packs the same way). A change runs one spring
+  whole; otherwise it is left out, and at the narrowest the glyphs share the room equally,
+  about 37 pt each, never narrower than the glyph (the system's control packs the same way). A change runs one spring
   (`Motion.segmentChange`, 0.32 s, no bounce) for the pill's slide and resize and every segment's
   width and glyph position; the old word fades in 0.1 s, the new one follows the spring as its
   segment grows; segments clip, so a word is cut by its shrinking segment, never narrowed. A tap

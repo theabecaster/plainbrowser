@@ -43,8 +43,7 @@ struct SidePanePickerLayoutTests {
                     #expect(layout.trackWidth <= available, "inside the room at \(available)")
                 }
                 for span in layout.spans {
-                    #expect(span.width >= SidePanePickerLayout.minimumSegment)
-                    #expect(span.width >= Self.glyph + SidePanePickerLayout.glyphPadding, "a glyph is never cut")
+                    #expect(span.width >= Self.glyph + 2 * SidePanePickerLayout.glyphClearance, "a glyph is never cut")
                 }
             }
         }
@@ -67,6 +66,15 @@ struct SidePanePickerLayoutTests {
         let messages = SidePanePickerLayout(available: available, glyph: Self.glyph, labels: Self.labels, selected: 3)
         #expect(find.showsLabel)
         #expect(!messages.showsLabel)
+    }
+
+    /// The narrowest pane at the largest text size the picker takes (a 30 pt glyph): four glyphs
+    /// still fit beside Expand and Close.
+    @Test func theNarrowestPaneHoldsTheLargestGlyphs() {
+        let layout = SidePanePickerLayout(available: 157, glyph: 30, labels: Self.labels.map { $0 * 1.5 }, selected: 3)
+        #expect(!layout.showsLabel)
+        #expect(layout.trackWidth <= 157)
+        for span in layout.spans { #expect(span.width >= 32) }
     }
 
     @Test func theLargestTextSizesKeepTheirTargets() {

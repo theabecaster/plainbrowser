@@ -49,7 +49,7 @@ only one screen uses may stay a literal; when a second screen needs it, it moves
 | Mute (action), Unmute and Notifications | `mute`, `notifications` | `bell.slash`, `bell` |
 | Pin, Unpin, Mark Unread, Mark Read | `pin`, `unpin`, `markUnread`, `markRead` | `pin`, `pin.slash`, `message.badge`, `message` |
 | Send in Plain (from outside a chat) | `sendInPlain` | `paperplane` |
-| Send (composer) | `send` | `arrow.up` on an ink plate |
+| Send (composer) | `send` | `arrow.up` on a round plate: ink in Messages (the own bubble's ink), accent in Site Comments (a public post) |
 | Go on from a field | `submit` | `arrow.forward.circle.fill`, hierarchical |
 | Back, open a screen, open in place | `back`, `disclosure`, `expand` | `chevron.backward`, `chevron.forward`, `chevron.down` |
 | Close a sheet or card / end a line above a field | `close`, `dismiss` | `xmark`, `xmark.circle.fill` |
@@ -297,7 +297,7 @@ to the lead per lane. Jump to Latest keeps its 15 pt glyph and 13 pt count: it i
 | Open in a tab | `arrow.up.forward.app` (History, Archive, Reading List, Favorites); `arrow.up.forward.square` (message menu, `ConversationViewController.swift:789`) | `Glyph.open` |
 | Group | `person.2.fill` (avatar); `person.3` (New Group, `MessagesSheets.swift:451`) | `Glyph.group` |
 | Go on from a field | `arrow.right.circle.fill` (`PassportSignInForm.swift:470`, does not mirror); `arrow.forward.circle.fill` (`PassportView.swift:625`) | `Glyph.submit` |
-| Send | ink plate with `arrow.up` (Messages composer); accent `arrow.up.circle.fill` (`SiteCommentsComposer.swift:95`) | Messages' ink plate in both (`.plate(diameter:)`) |
+| Send | ink plate with `arrow.up` (Messages composer); accent `arrow.up.circle.fill` (`SiteCommentsComposer.swift:95`) | Kept (design call, 2026-12-07): one shape, an up arrow in a circle; the color says where it goes, ink for a private message (the bubble it becomes), accent for a public post. Only the arrow's weight should match when Site Comments' composer is next touched |
 | Not picked | `circle` (New Message, New Group); `plus.circle` (`ReportView.swift:317`) | `Glyph.unchecked` |
 | Disclosure | `chevron.forward` (Messages, Passport); `chevron.right` (`PageSheet.swift:491`, does not mirror) | `Glyph.disclosure` |
 

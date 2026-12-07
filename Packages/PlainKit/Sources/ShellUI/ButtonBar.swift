@@ -455,8 +455,10 @@ final class ButtonBar: UIView {
         guard let button = buttons[.messages] as? BarButton else { return }
         let image = UIImage(glyph: selected ? .messagesShown : .messages)
         if button.configuration?.image != image { button.configuration?.image = image }
-        let tint: UIColor? = selected ? Palette.accentOnGlass : nil
-        if button.tintColor != tint { button.tintColor = tint }
+        if button.isActive != selected {
+            button.isActive = selected
+            button.setNeedsUpdateConfiguration()
+        }
         let traits: UIAccessibilityTraits = selected ? [.button, .selected] : .button
         if button.accessibilityTraits != traits { button.accessibilityTraits = traits }
         button.setDot(unread.showsDot && !selected)
@@ -490,6 +492,12 @@ final class ButtonBar: UIView {
             if isPrivate {
                 // Over a white page the glass still drew the glyphs dark on Night.
                 button.configurationUpdateHandler = { [weak self] button in
+                    if (button as? BarButton)?.isActive == true {
+                        // Messages on screen: the private accent (Horizon), as the pill's selected glyph.
+                        button.configuration?.baseForegroundColor = Palette.privateAccent
+                        button.configuration?.imageColorTransformer = nil
+                        return
+                    }
                     guard self?.keepsDimmedGlyphReadable == true else {
                         button.configuration?.baseForegroundColor = button.isEnabled ? Palette.privateGlyph : UIColor(white: 1, alpha: 0.45)
                         button.configuration?.imageColorTransformer = nil
@@ -504,13 +512,17 @@ final class ButtonBar: UIView {
             } else if isBare {
                 // Bare, on the band: ink, and the system's disabled weight of it when dimmed.
                 button.configurationUpdateHandler = { button in
-                    button.configuration?.baseForegroundColor = button.isEnabled ? Palette.ink : Palette.inkDisabled
+                    let active = (button as? BarButton)?.isActive == true
+                    button.configuration?.baseForegroundColor = active ? Palette.accentOnGlass : button.isEnabled ? Palette.ink : Palette.inkDisabled
                     button.configuration?.imageColorTransformer = nil
                 }
             } else {
-                button.configurationUpdateHandler = nil
-                button.configuration?.baseForegroundColor = nil
-                button.configuration?.imageColorTransformer = nil
+                button.configurationUpdateHandler = { button in
+                    // The glass's own tint, or the accent while Messages is on screen.
+                    let active = (button as? BarButton)?.isActive == true
+                    button.configuration?.baseForegroundColor = active ? Palette.accentOnGlass : nil
+                    button.configuration?.imageColorTransformer = nil
+                }
             }
             button.setNeedsUpdateConfiguration()
         }
@@ -544,8 +556,10 @@ final class ButtonBar: UIView {
 final class BarButton: MenuReportingButton {
     /// The private tint's ground in place of Paper (`ButtonBar.setPrivate`).
     var isPrivate = false
-    /// More's unread dot (`ButtonBar.setUnread`), made the first time it shows.
+    /// Messages' unread dot (`ButtonBar.setMessages`), made the first time it shows.
     private var dot: UnreadDot?
+    /// Messages is on screen: the glyph in the accent (`ButtonBar.setMessages`).
+    var isActive = false
 
     /// The red dot at the symbol's top trailing corner while Messages has something unread.
     func setDot(_ shown: Bool) {

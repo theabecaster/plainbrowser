@@ -26,11 +26,11 @@ final class PillMotionCaptureTests: XCTestCase {
         server?.stop()
     }
 
-    func testCaptureGoAndSidebar() throws {
+    func testCapture1Go() throws {
         for layout in ["default", "left"] {
             // Go: the open field back to the resting pill. The app goes 1.5 s after Return
             // (`-PlainGoAfter`), so the screenshots are already running when the motion starts.
-            var app = XCUIApplication.introSeen()
+            let app = XCUIApplication.introSeen()
             app.launchArguments += ["-PlainAnimationSpeed", "0.1", "-PlainGoAfter", "1.5"]
                 + (layout == "default" ? [] : ["-PlainTabLayout", layout])
             app.launch()
@@ -48,21 +48,21 @@ final class PillMotionCaptureTests: XCTestCase {
             field.typeText("http://a-longer-host-name.127.0.0.1.nip.io:\(server.port)/b\n")
             burst("\(layout)-go", seconds: 8)
             app.terminate()
-            guard layout != "default" else { continue }
-            // The sidebar's toggle, pressed by the app itself at 10 s and 16 s
-            // (`-PlainSidebarToggleAfter`), on the start screen.
-            app = XCUIApplication.introSeen()
-            app.launchArguments += [
-                "-PlainAnimationSpeed", "0.1", "-PlainTabLayout", layout, "-PlainSidebarToggleAfter", "10",
-            ]
+        }
+    }
+
+    /// The sidebar's toggle, pressed by the app itself at 10 s and 16 s
+    /// (`-PlainSidebarToggleAfter`), on the start screen, the window slowed.
+    func testCapture2Toggle() throws {
+        for layout in ["left", "right"] {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainAnimationSpeed", "0.1", "-PlainTabLayout", layout, "-PlainSidebarToggleAfter", "10"]
             app.launch()
             _ = app.buttons["addressPill"].firstMatch.waitFor(timeout: 10)
-            burst("\(layout)-toggle", seconds: 22)
+            _ = innerScreen
+            burst("\(layout)-toggle", seconds: 24)
             app.terminate()
         }
-        // A screen recording running beside the test on the test Mac stops here, while the
-        // simulator is still up (the simulator shares the Mac's /tmp).
-        FileManager.default.createFile(atPath: "/tmp/plain-pill-motion.stop", contents: nil)
     }
 
     /// Screenshots back to back for `seconds`, numbered.

@@ -4,6 +4,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Friend requests get a notification (2026-12-07):** built on branch `request-push`, ships
+  with Messages once merged (server and app). Owner: "yes build the request notification". A
+  request now gets one quiet notification, "Ana wants to add you" ("@ana wants to add you" when
+  the phone doesn't know the name yet), never the message itself. A tap opens Add Friends, where
+  the request is answered. One per person, ever; never from someone you blocked or reported; at
+  most 10 a day. Older TestFlight builds show "New friend request". The row goes once the request
+  is answered. (docs/decisions.md, "Friend-request notifications")
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's

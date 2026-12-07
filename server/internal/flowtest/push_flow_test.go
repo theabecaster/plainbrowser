@@ -182,11 +182,15 @@ func TestPushMessagesRow(t *testing.T) {
 	head := e.count(`SELECT last_q FROM device_queues WHERE device_id = $1`, bd.id)
 	e.want(e.call("POST", "/v1/queue/ack", btok, map[string]any{"through": head}), 200, "")
 	e.noPush()
-	// Requests never push; a control or self bundle never pushes.
+	// A request's message never pushes (its one kind r push is TestRequestPush's); a control
+	// or self bundle never pushes.
 	cat, _, ctok := e.signUp("cat")
 	cat.first(ctok)
 	e.registerPush(ctok, 0xc0, true)
 	rc := e.dmChat(ana, ad, cat)
+	if p := e.onePush(); p.p["k"] != "r" {
+		t.Fatalf("the request: %s", p.N.Payload)
+	}
 	rc.say(ana, atok, protocol.NotifyPing)
 	e.want(c.send(ana, atok, protocol.ClassControl, protocol.NotifyNone), 200, "")
 	e.noPush()

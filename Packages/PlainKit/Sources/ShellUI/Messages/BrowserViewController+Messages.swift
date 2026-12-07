@@ -142,10 +142,24 @@ extension BrowserViewController {
     /// A notification's tap: whatever sheet is up closes first, then the conversation opens
     /// (a tap never does nothing because something else was on screen).
     public func openMessagesFromNotification(conversationID: String?) {
-        let open = { [weak self] in
+        afterSheetsClose { [weak self] in
             guard let self else { return }
             if let conversationID { self.openMessages(conversationID: conversationID) } else { self.showMessages() }
         }
+    }
+
+    /// A friend request's tap: Messages on its list, then Add Friends over it, where the requests
+    /// are answered (docs/decisions.md, "Friend-request notifications").
+    public func showMessagesRequests() {
+        afterSheetsClose { [weak self] in
+            guard let self else { return }
+            self.showMessages()
+            MessagesEntry.showRequests?(self)
+        }
+    }
+
+    /// Runs `open` once whatever sheet is up has closed, and the address field has ended.
+    private func afterSheetsClose(_ open: @escaping () -> Void) {
         let root = navigationController ?? self
         if isEditingAddress { endAddressEditing() }
         guard root.presentedViewController != nil else { return open() }

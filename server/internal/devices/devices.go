@@ -808,6 +808,10 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		`DELETE FROM blocks WHERE blocker = $1 OR blocked = $1`,
 		`DELETE FROM accepted WHERE a = $1 OR b = $1`,
 		`DELETE FROM group_declines WHERE account_id = $1 OR requester = $1`,
+		// Request pushes: its own pairs go; as a sender its id is replaced by a random one,
+		// so the recipient's daily cap still counts the push (the sweep removes it after a day).
+		`DELETE FROM request_pushes WHERE recipient = $1`,
+		`UPDATE request_pushes SET sender = gen_random_uuid() WHERE sender = $1`,
 		`DELETE FROM request_messages WHERE sender = $1 OR conversation_id IN (
 			SELECT m.conversation_id FROM conversation_members m JOIN conversations c ON c.id = m.conversation_id
 			WHERE m.account_id = $1 AND c.kind = 'dm')`,

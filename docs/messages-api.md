@@ -563,8 +563,11 @@ Client rules **[app]**:
   ends it. Deleting a group request is a signed `leave` commit by `a` (others see "Ana left").
   An account may hold at most 5 group requests from accounts it has not accepted; a further add is
   403 `not_allowed`.
-- Requests never push (notifications spec §5). Moderation's limits on new requests apply in the
-  accepting transaction (lock 1).
+- A request's envelopes never push (notifications spec §5). A new request queues one quiet push of
+  kind `r` (§13) to the recipient's devices, once per (recipient, sender) pair, never when either
+  blocked the other or the recipient reported the sender, and at most 10 a day per recipient
+  (docs/decisions.md, "Friend-request notifications"). Moderation's limits on new requests apply in
+  the accepting transaction (lock 1).
 
 | Method and path | Answer |
 |---|---|
@@ -738,7 +741,8 @@ Contract v1, moved here from the notifications spec §10:
 | `ephemeral` (typing) | not queued; open streams only | no | no |
 
 The server refuses any other pair with 400 `bad_class_notify`. Requests and blocks override every
-row. Clear and unsend pushes go only to devices that registered `filtering: true`.
+row; a request's one notification is kind `r` below. Clear and unsend pushes go only to devices that
+registered `filtering: true`.
 
 **Payload.** `aps`: `alert.loc-key` `NEW_MESSAGE`, `mutable-content` 1, `category` `msg`,
 `thread-id` `<ref>`, `sound` (`default` or absent), `interruption-level` (`active` or `passive`),
@@ -751,6 +755,7 @@ kind `k`:
 | `p` | Mentions row | `r`, `s`, `rs`, `n`, `w`, and `e` or `f` |
 | `c` | Clear (filtered) | `r`, `s`, `rs` |
 | `x` | Unsend (filtered) | `r`, `s` (the retracted seq), `rs`, and `e` or `f` (the unsend envelope) |
+| `r` | Friend request | `r` (the request conversation's ref), `s` 0, `rs` 0, `h` (sealed: who asks) |
 
 - `e`: base64url of `prekey_id || enc || ct`, only when `ct` is at most 2,064 bytes and the whole
   payload stays within 4,096 bytes.
@@ -758,6 +763,13 @@ kind `k`:
   /v1/queue/rows/{q}`.
 - `<ref>` = base64url(`HMAC-SHA256(push_secret, label("plain.pushref.v1") || conversation_id)`[0:16])
   (protocol vector `push_ref`).
+- `r` differs in `aps`: `alert.body` "New friend request" (no `loc-key`, so a build without kind `r`
+  shows it as is), `category` `req`, `thread-id` `requests`, `interruption-level` `passive`, no
+  `sound`, `relevance-score` or `target-content-id`; collapse id `r.<ref>`, priority 10, expiration
+  7 days. `h` = base64url(`nonce(12) || AES-256-GCM(key, nonce, {"a","c","h"}, label)`) with key =
+  `HMAC-SHA256(push_secret, label("plain.pushreq.v1"))` and the label `plain.pushreq.v1` as
+  additional data; `a` is the asker's account id, `c` the conversation, `h` their handle
+  (`RequestPushSeal`, `devices.SealRequest`).
 
 Headers: `apns-push-type: alert`, `apns-collapse-id` (`m.<ref>` or `p.<ref>`), `apns-priority` (10
 for alerts, mentions and filtered pushes; 5 for passive updates), `apns-expiration` (7 days for

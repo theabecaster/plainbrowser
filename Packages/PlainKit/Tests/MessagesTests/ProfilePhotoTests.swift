@@ -216,6 +216,68 @@ import UniformTypeIdentifiers
         await stop(ana, ben)
     }
 
+    /// Removed on the account's other phone, with no name set: friends drop the photo too
+    /// (review: that phone never sent the photo itself).
+    @Test func aRemoveOnTheOtherPhoneReachesFriends() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let anaID = await ana.accountID
+        let jpeg = Self.photo(red: 0.6, blue: 0.6)
+        try await ana.engine.setProfile(MessagesProfile(name: "", photoJPEG: jpeg))
+        let chat = try await dm(ana, with: "ben")
+        _ = await ana.send("hi", in: chat)
+        try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        let ana2 = try await phone(of: ana, name: "ana")
+        try await eventually("ana2 shows it") { await photo(ana2, of: anaID) == jpeg }
+        try await eventually("ana2 has the chat") { await ana2.probe.conversations.contains { $0.id == chat } }
+        try await ana2.engine.setProfile(MessagesProfile(name: "", photoJPEG: nil))
+        try await eventually("ben shows the initial") { await ben.probe.photos[anaID] == nil }
+        await stop(ana, ana2, ben)
+    }
+
+    /// A photo set before photos went to friends (an update): the first check sends it to the
+    /// conversations that heard only the name.
+    @Test func anUpdateSendsAPhotoSetBefore() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let anaID = await ana.accountID
+        try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: nil))
+        let chat = try await dm(ana, with: "ben")
+        _ = await ana.send("hi", in: chat)
+        try await eventually("ben knows the name") { await name(ben, of: anaID) == "Ana" }
+        // As a build before this one left it: a photo on the phone, the name sent, no check run.
+        let jpeg = Self.photo(red: 0.1, blue: 0.9)
+        await ana.engine.storePhoto(jpeg)
+        let store = try #require(await ana.engine.store)
+        try await store.write { db in try db.setEngineValue("photos.backfilled", nil) }
+        clock.advance(7 * 3_600)
+        try await reconnect(ana, ben)
+        try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        await stop(ana, ben)
+    }
+
+    /// A fetch the network dropped is tried again at a later check, not given up.
+    @Test func aDroppedFetchIsTriedAgain() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let anaID = await ana.accountID
+        let jpeg = Self.photo(red: 0.8, green: 0.8)
+        try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: jpeg))
+        await server.fail("GET /bucket/", times: 1)
+        let chat = try await dm(ana, with: "ben")
+        _ = await ana.send("hi", in: chat)
+        try await eventually("ben knows the name") { await name(ben, of: anaID) == "Ana" }
+        try await eventually("the fetch failed") { await server.count("GET /bucket/") >= 1 }
+        #expect(await ben.probe.photos[anaID] == nil)
+        clock.advance(7 * 3_600)
+        try await reconnect(ana, ben)
+        try await eventually("ben has Ana's photo") { await photo(ben, of: anaID) == jpeg }
+        await stop(ana, ben)
+    }
+
     /// The notification's sender picture: the friend's photo is in the App Group, under the
     /// name the trust snapshot gives it (protocol §14).
     @Test func theSnapshotNamesTheFriendsPhoto() async throws {

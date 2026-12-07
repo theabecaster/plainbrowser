@@ -308,7 +308,8 @@ actor FakeServer: MessagesTransport {
         requests.append("\(method) \(path)")
         // The bucket's own URLs: no session, the signed URL is the permission.
         if path.hasPrefix("/bucket/"), let id = ID16(uuidString: String(path.dropFirst("/bucket/".count))) {
-            for (key, left) in failures where left > 0 && path.contains(key) {
+            // A failure's key may name the method too ("GET /bucket/").
+            for (key, left) in failures where left > 0 && "\(method) \(path)".contains(key) {
                 failures[key] = left - 1
                 throw URLError(.notConnectedToInternet)
             }

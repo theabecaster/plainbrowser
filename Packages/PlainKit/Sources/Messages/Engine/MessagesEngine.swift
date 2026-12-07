@@ -161,8 +161,8 @@ actor MessagesEngine: MessagesBackend {
     /// Conversations whose profile waits for its photo's upload, in order; one worker at a time.
     var photoUploadQueue: [ID16] = []
     var photoUploading = false
-    /// Friends' photos being fetched now, by attachment row.
-    var photoFetches: Set<Int64> = []
+    /// Friends' photos being fetched now, by attachment id.
+    var photoFetches: Set<ID16> = []
     /// The photos last published to the interface, by account id.
     var photosPublished: [String: ProfilePhotoFile]?
     /// When the last pass over expiring and owed photos ran.

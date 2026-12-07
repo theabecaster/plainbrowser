@@ -451,6 +451,7 @@ extension MessagesEngine {
                 )
                 // The photo the same way: the newest word about it wins.
                 result.photoFetch = try Self.applyProfilePhoto(photo, contact: author, at: fields.at, now: now, in: db)
+                result.photoRemoved = photo == .none
                 result.changed = true
 
             case .groupMeta(_, let name, _):
@@ -517,6 +518,8 @@ extension MessagesEngine {
         if !result.forget.isEmpty { await forget(result.forget) }
         if let name = result.ownName, Self.cleanName(name) != session?.profileName { Task { await self.syncProfile(force: true) } }
         if let id = result.photoFetch { Task { await self.fetchProfilePhoto(id) } }
+        // A photo removed or replaced leaves its file (the sweep keeps what a row still names).
+        if result.photoRemoved { Task { await self.sweepAttachmentFiles() } }
         if result.photoOwed { retryOwedPhoto(fields.conversationID) }
         if let sender = result.deliveredTo {
             pendingDelivered[fields.conversationID, default: [:]][sender, default: []].append(fields.clientID)
@@ -607,6 +610,8 @@ extension MessagesEngine {
         var photoFetch: Int64?
         /// This account's photo is owed to the conversation: try it again.
         var photoOwed = false
+        /// A friend's photo was removed: its file may go.
+        var photoRemoved = false
         var deliveredTo: ID16?
         var metFrom: ID16?
         var readNow = false

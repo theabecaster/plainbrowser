@@ -82,9 +82,11 @@ struct TierTests {
         let saved = try #require(tab.restoration)
         report("discard: \(String(format: "%.2f", ms(discardTime))) ms; interactionState \(saved.interactionState?.count ?? 0) B, sessionStorage \(saved.sessionStorage?.count ?? 0) B")
         #expect(saved.interactionState != nil)
-        try await waitUntil("state file") { (try? Data(contentsOf: states.fileURL(for: tab.id))) != nil }
-        let file = try #require(try await states.read(for: tab.id))
-        #expect(try TabRestorationState(encoded: file) == saved)
+        // The resign-active save above already wrote a file, so wait for the discard's own write,
+        // not just for a file.
+        try await waitUntil("state file holds the discard's state") {
+            (try? Data(contentsOf: states.fileURL(for: tab.id))).flatMap { try? TabRestorationState(encoded: $0) } == saved
+        }
 
         let restoreStart = ContinuousClock.now
         pool.attach(tab, to: harness.container)

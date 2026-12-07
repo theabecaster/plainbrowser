@@ -68,6 +68,13 @@ public final class Tab: Identifiable {
     public let profileID: ProfileID
 
     public internal(set) var url: URL?
+    /// Set while a main-frame navigation has not committed: the address of the page the tab still
+    /// shows (`.some(nil)` for none). `url` is already the destination.
+    var uncommittedFrom: URL??
+    /// The address to save for the tab: `url`, or the page it still shows while a navigation has
+    /// not committed. That navigation may fail, be stopped or become a download, and a tab
+    /// restored from its address would load it again (docs/feedback.md, 2026-12-06).
+    public var savedURL: URL? { uncommittedFrom ?? url }
     public internal(set) var title = ""
     public internal(set) var isLoading = false
     public internal(set) var canGoBack = false

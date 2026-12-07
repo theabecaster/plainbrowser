@@ -368,14 +368,50 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         let nearest = Int((scrollView.contentOffset.x / width).rounded())
         guard nearest != (titled ?? index), items.indices.contains(nearest) else { return }
         titled = nearest
-        UIView.transition(
-            with: topBar, duration: Motion.suggestionFade, options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState]
-        ) { self.updateTitle(for: self.items[nearest]) }
+        swapTitle(to: nearest)
+    }
+
+    /// Counts title swaps, so a swipe back mid-swap ends on the newest title only.
+    private var titleSwaps = 0
+    /// The page a swap under way is bringing in.
+    private var swappingTo: Int?
+
+    /// The title changes as one label: the outgoing name fades out completely, then the incoming
+    /// one fades in (the selection's label timing). A crossfade of the bar drew both names over
+    /// each other mid-swipe (media-polish strips, 2026-12-07). Reduce Motion: the same two fades.
+    private func swapTitle(to page: Int) {
+        titleSwaps += 1
+        let swap = titleSwaps
+        let item = items[page]
+        swappingTo = page
+        // Save and Share act on the page the title is turning to (`shown`) from now on.
+        saveButton.isEnabled = item.media.file != nil
+        shareButton.isEnabled = item.media.file != nil
+        let labels = [titleLabel, detailLabel]
+        UIView.animate(withDuration: Motion.selectionLabelOut, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            for label in labels { label.alpha = 0 }
+        } completion: { _ in
+            guard swap == self.titleSwaps else { return }
+            self.swappingTo = nil
+            self.updateTitle(for: item)
+            UIView.animate(withDuration: Motion.selectionLabelIn, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                for label in labels { label.alpha = 1 }
+            }
+        }
     }
 
     private func updateTitle() {
         guard let item = current else { return }
         titled = index
+        // Settled on the page a swap is bringing in: that swap finishes the title.
+        if swappingTo == index { return }
+        // Settled elsewhere (a rotation, a swipe back): a swap under way ends here.
+        titleSwaps += 1
+        swappingTo = nil
+        for label in [titleLabel, detailLabel] {
+            label.layer.removeAllAnimations()
+            label.alpha = 1
+        }
         updateTitle(for: item)
     }
 

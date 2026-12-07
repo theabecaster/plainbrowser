@@ -340,14 +340,26 @@ final class AddressPill: UIView {
         if fitsNarrowRow, let plain = privateUnmarked, bounds.width > 0 {
             return fitPrivateHost(plain, compact: privateCompactUnmarked)
         }
-        guard notSecure, let full = restingText, let compact = compactText, bounds.width > 0 else { return }
-        var wanted = full
-        // The top bar's narrow pill, or beside a glyph: the warning gives way before the host.
-        if shortensWarning || reloadFace != .hidden || showsDarkPages {
+        guard lead != nil, let full = restingText, let compact = compactText, bounds.width > 0 else { return }
+        // Wherever the words do not fit (the top bar's narrow pill, or beside Reload, Page
+        // Appearance or the Messages glyph), the lead word gives way to its symbol before the host
+        // is cut: never "…ader — host". Measured once per text and room; layout passes reuse it.
+        let room = hostRoom
+        let wanted: NSAttributedString
+        if let fit = leadFit, fit.room == room, fit.font == hostLabel.font, fit.full.isEqual(to: full) {
+            wanted = fit.result
+        } else {
             // The label's own width follows its text, so measure against the capsule's room.
-            let measured = NSMutableAttributedString(attributedString: full)
-            measured.addAttribute(.font, value: hostLabel.font as Any, range: NSRange(location: 0, length: measured.length))
-            if ceil(measured.size().width) > hostRoom { wanted = compact }
+            if Self.width(of: full, font: hostLabel.font) <= room {
+                wanted = full
+            } else if Self.width(of: compact, font: hostLabel.font) <= room {
+                wanted = compact
+            } else {
+                // Even the symbol and the whole host do not fit: the symbol stays and the host is
+                // cut at its head ("⚠ …walk.example"), keeping the end that names the site.
+                wanted = Self.headFitted(compact, keeping: Self.leadPrefixLength(compact), room: room, font: hostLabel.font)
+            }
+            leadFit = (full, room, hostLabel.font, wanted)
         }
         if hostLabel.attributedText != wanted { hostLabel.attributedText = wanted }
         // The short form's symbol is the warning: a long host loses its middle, never the symbol.
@@ -441,6 +453,48 @@ final class AddressPill: UIView {
         let space = (compact.string as NSString).range(of: " ")
         return space.location == NSNotFound ? 0 : NSMaxRange(space)
     }
+
+    /// `text` cut at its head behind its first `keep` UTF-16 units, keeping as much of its end as
+    /// fits `room` (whole characters only); `text` when nothing need go, the shortest cut when
+    /// nothing fits.
+    static func headFitted(_ text: NSAttributedString, keeping keep: Int, room: CGFloat, font: UIFont?) -> NSAttributedString {
+        guard width(of: text, font: font) > room else { return text }
+        let string = text.string as NSString
+        // Where a cut may start: after each whole character of the host but its last.
+        var starts: [Int] = []
+        var index = keep
+        while index < string.length {
+            index = NSMaxRange(string.rangeOfComposedCharacterSequence(at: index))
+            if index < string.length { starts.append(index) }
+        }
+        guard !starts.isEmpty else { return text }
+        func cut(_ start: Int) -> NSAttributedString {
+            let rest = NSMutableAttributedString(attributedString: text.attributedSubstring(from: NSRange(location: start, length: string.length - start)))
+            rest.insert(NSAttributedString(string: "…", attributes: rest.attributes(at: 0, effectiveRange: nil)), at: 0)
+            if keep > 0 { rest.insert(text.attributedSubstring(from: NSRange(location: 0, length: keep)), at: 0) }
+            return rest
+        }
+        // Narrower as the cut starts later: the earliest start that fits, by halving (a few
+        // measurements per fit, not one per character).
+        var low = 0, high = starts.count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if width(of: cut(starts[mid]), font: font) <= room { high = mid } else { low = mid + 1 }
+        }
+        return cut(starts[low])
+    }
+
+    /// The length of a short lead's start that is never cut: everything up to and including the
+    /// lead's symbol and the space after it ("⚠ ", or "✋ Private ⚠ " on a private page).
+    static func leadPrefixLength(_ compact: NSAttributedString) -> Int {
+        let string = compact.string as NSString
+        let symbol = string.range(of: "\u{FFFC}", options: .backwards)
+        guard symbol.location != NSNotFound else { return 0 }
+        return min(string.length, NSMaxRange(symbol) + 1)
+    }
+
+    /// The last lead fit (`fitHostText`): the full text, the room, and the answer.
+    private var leadFit: (full: NSAttributedString, room: CGFloat, font: UIFont?, result: NSAttributedString)?
 
     /// The last private fit (`fitPrivateHost`): what was fitted, into which room, and the answer.
     private var privateFit: (plain: NSAttributedString, room: CGFloat, font: UIFont?, result: NSAttributedString)?
@@ -760,17 +814,20 @@ final class AddressPill: UIView {
         privateUnmarked = isPrivateTint && url != nil
             ? Self.hostText(for: url, query: url.flatMap(searchQuery), lead: lead, placeholder: "Search or enter address")
             : nil
-        compactText = lead == .notSecure
-            ? Self.compactNotSecureText(for: url, font: hostLabel.font, onNight: isPrivateTint).map { isPrivateTint ? Self.privateMarked($0, onPage: true, style: hostStyle) : $0 }
-            : nil
-        privateCompactUnmarked = privateUnmarked != nil && lead == .notSecure
-            ? Self.compactNotSecureText(for: url, font: hostLabel.font, onNight: isPrivateTint)
+        compactText = Self.compactLeadText(for: url, lead: lead, font: hostLabel.font, onNight: isPrivateTint)
+            .map { isPrivateTint ? Self.privateMarked($0, onPage: true, style: hostStyle) : $0 }
+        privateCompactUnmarked = privateUnmarked != nil
+            ? Self.compactLeadText(for: url, lead: lead, font: hostLabel.font, onNight: isPrivateTint)
             : nil
         if let compact = privateCompactUnmarked {
-            // A private page that is not secure: its short form, the host cut behind the symbol.
+            // A private page with a lead word: its short form, the host cut behind the symbol.
             shortestKept = Self.privateMarked(Self.headCut(compact, keeping: Self.warningPrefixLength(compact)), onPage: false, style: hostStyle)
+        } else if let compact = compactText, privateUnmarked == nil {
+            // A lead word's short form, the host cut behind its symbol: what the Messages glyph and
+            // Page Appearance measure their room against, as a plain host's head cut is.
+            shortestKept = Self.headCut(compact, keeping: Self.warningPrefixLength(compact))
         } else {
-            shortestKept = notSecure ? nil : privateUnmarked.map { Self.privateMarked(Self.headCut($0), onPage: false, style: hostStyle) }
+            shortestKept = privateUnmarked.map { Self.privateMarked(Self.headCut($0), onPage: false, style: hostStyle) }
                 ?? Self.headCut(text)
         }
         hostLabel.attributedText = text
@@ -896,14 +953,25 @@ final class AddressPill: UIView {
         return NSAttributedString(string: placeholder, attributes: [.foregroundColor: Palette.placeholderInk])
     }
 
-    /// "Not Secure — host" for a pill too narrow for the words: the warning's symbol, then the host.
-    /// `onNight`: the symbol in the night's secondary colour, as `privateMarked` gives the text (an image
-    /// keeps the colour it was drawn in, so the light one read dark on the private glass).
-    private static func compactNotSecureText(for url: URL?, font: UIFont, onNight: Bool = false) -> NSAttributedString? {
+    /// "Reader — host", "Translated — host" or "Not Secure — host" for a pill too narrow for the
+    /// words: the lead's symbol, then the host, so the mode stays said and the host whole (the
+    /// head cut read "…ader — longwalk.example" beside the Messages glyph: store screenshots,
+    /// 2026-12-07). The symbol is the lead's own (`Glyph.reader`, `.translate`, `.insecure`), as
+    /// its menu item shows it. Nil without a lead word. `onNight`: the symbol in the night's
+    /// secondary colour, as `privateMarked` gives the text (an image keeps the colour it was
+    /// drawn in, so the light one read dark on the private glass).
+    static func compactLeadText(for url: URL?, lead: PillLead?, font: UIFont, onNight: Bool = false) -> NSAttributedString? {
+        let glyph: Glyph
+        switch lead {
+        case .reader: glyph = .reader
+        case .translated: glyph = .translate
+        case .notSecure: glyph = .insecure
+        case .private, nil: return nil
+        }
         guard let host = url?.host(), !host.isEmpty else { return nil }
         let name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         let symbol = UIImage(
-            systemName: "exclamationmark.triangle", withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)
+            systemName: glyph.rawValue, withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)
         )?.withTintColor(
             onNight ? Palette.textSecondary.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)) : Palette.textSecondary,
             renderingMode: .alwaysOriginal

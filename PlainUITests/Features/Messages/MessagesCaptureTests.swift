@@ -343,6 +343,47 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// Retry answers at once (owner 2026-12-07: "the ui for retry needs to feel more responsive"):
+    /// "Not sent · Retry", then "Sending…" with its spinner the moment Retry is chosen, then, with
+    /// the server out of reach, "Couldn't send · Try Again".
+    func testCapture10Retry() throws {
+        let app = launch(scenario: "delivery", open: "list")
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
+        pause(1.5)
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.exists, cancel.isHittable {
+            cancel.tap()
+            pause(1)
+        }
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Dad")).firstMatch
+        for _ in 0..<4 where !row.isHittable {
+            app.descendants(matching: .any)["messages.list"].firstMatch.swipeUp()
+            pause(0.5)
+        }
+        XCTAssertTrue(row.waitFor(timeout: 10), "Dad")
+        row.tap()
+        let bubble = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Not sent")).firstMatch
+        XCTAssertTrue(bubble.waitFor(timeout: 10), "the failed message")
+        pause(1)
+        shot("retry-not-sent")
+        bubble.press(forDuration: 0.6)
+        let retry = app.buttons["Retry"].firstMatch
+        XCTAssertTrue(retry.waitFor(timeout: 5), "Retry in the menu")
+        retry.tap()
+        let sending = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Sending…")).firstMatch
+        XCTAssertTrue(sending.waitFor(timeout: 2), "Sending… at once")
+        shot("retry-sending")
+        let again = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Couldn't send")).firstMatch
+        XCTAssertTrue(again.waitFor(timeout: 10), "failed again says so")
+        pause(0.5)
+        shot("retry-failed-again")
+        app.terminate()
+    }
+
     /// A friend's key change: a verified friend's (the list's mark, the DM's card and waiting
     /// composer, Accept and the settled line with what waited, the same change in a group), and
     /// an unverified friend's, taken by itself with the quiet notice.

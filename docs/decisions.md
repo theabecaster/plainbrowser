@@ -11091,7 +11091,10 @@ Owner feedback, 2026-12-07 (docs/feedback.md). Two changes to private mode, both
   new tab is on screen; the chrome's material and the ground ease on the same curve
   (`setPrivateChrome`, until now `quick`), and the strip's and sidebar's rows swap in the same
   crossfade (until now 0.18 s). Only the page area is a picture: the pill and the field rising from
-  it stay live, so nothing shows twice. Entering private is the same motion, so the pair is
+  it stay live, so nothing shows twice. The search sheet takes the new mode at once (it is closed
+  at the change): eased, its blur held the old mode's dark through the change and switched in one
+  frame (frame strips). Never under the private shield (its panes are private; Codex round 1),
+  and dropped before the app switcher's snapshot and on a size change. Entering private is the same motion, so the pair is
   symmetric. Skipped under the switcher (its zoom owns the screen; a crossfade still running ends
   when it opens) and before the launch is done. Reduce Motion keeps it: nothing moves. Rejected:
   a slide of the tab sets (on a phone there is no tab set on screen to slide, and a mode change

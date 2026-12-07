@@ -370,6 +370,10 @@ public final class PassportFixtureService: PassportService {
         let account = MessagesAccount(id: "00000000-0000-7000-8000-000000000001", handle: handle, memberNumber: number, createdAt: created)
         let service = PassportFixtureService(account: .ready(account))
         service.profile = MessagesProfile(name: name)
+        #if DEBUG && os(iOS)
+        // `-PlainFixturePhotos`: the user's own made-up photo too.
+        service.profile.photoJPEG = FixturePhotos.own
+        #endif
         service.signInMethod = .apple
         service.requests = [
             FriendRequest(

@@ -304,6 +304,8 @@ public final class PassportHost {
                          "again-replaced", "again-email", "deleted", "switch"].contains(name)
         let service = name == "banned" ? PassportFixtureService.banned()
             : signedOut ? PassportFixtureService() : PassportFixtureService.signedIn()
+        // `-PlainFixturePhotos`: friends' made-up photos, and the user's own.
+        FixturePhotos.installIfRequested()
         // Setting up a phone without the account key, and why a session ended (review B3, M10,
         // M14): the engine's states, shown as they land.
         if let account = service.account.account, name.hasPrefix("setup-") {
@@ -335,6 +337,10 @@ public final class PassportHost {
                 service.simulateScan(by: "leo")
             case "add": coordinator.path = [.addFriend]
             case "profile": coordinator.path = [.profile]
+            case "profile-crop":
+                // The crop circle on a made-up wide photo (the simulator's picker is out of process).
+                ProfileEditView.debugCrop = FixturePhotos.landscape()
+                coordinator.path = [.profile]
             case "requests": coordinator.open(.requests)
             case "requests-busy", "requests-failed":
                 coordinator.open(.requests)

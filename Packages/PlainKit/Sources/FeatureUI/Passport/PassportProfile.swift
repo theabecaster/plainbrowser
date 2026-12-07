@@ -19,6 +19,11 @@ struct ProfileEditView: View {
     /// could be set).
     static var title: String { FixedChoices.profilePhotoToFriends ? "Name and Photo" : "Name" }
 
+    #if DEBUG
+    /// `-PlainPassport profile-crop`: a photo the screen opens in the crop circle.
+    @MainActor static var debugCrop: CGImage?
+    #endif
+
     @Bindable var coordinator: PassportCoordinator
     @State private var name = ""
     @State private var photo: Data?
@@ -120,6 +125,12 @@ struct ProfileEditView: View {
             isLoaded = true
             name = profile.name
             photo = profile.photoJPEG
+            #if DEBUG
+            if let image = Self.debugCrop {
+                Self.debugCrop = nil
+                cropping = CropSource(image: image)
+            }
+            #endif
         }
         .onChange(of: picked) { _, item in
             guard let item else { return }

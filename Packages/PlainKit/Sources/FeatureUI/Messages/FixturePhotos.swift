@@ -1,0 +1,80 @@
+#if os(iOS) && DEBUG
+import BrowserCore
+import Foundation
+import Messages
+import UIKit
+
+/// `-PlainFixturePhotos` (Debug builds): made-up profile photos for the fixtures' people, so
+/// captures show avatars with photos beside ones with initials. Abstract portraits (a head and
+/// shoulders on a wash), drawn here: no real faces ship in the app.
+public enum FixturePhotos {
+    public static let argument = "-PlainFixturePhotos"
+
+    public static var isRequested: Bool { ProcessInfo.processInfo.arguments.contains(argument) }
+
+    /// The fixtures' accounts that get a photo; the others keep their initial.
+    private static let people: [(id: String, hue: CGFloat)] = [
+        // `MessagesService.preview()` and the Passport's fixtures.
+        ("00000000-0000-7000-8000-000000000001", 0.58), ("00000000-0000-7000-8000-000000000002", 0.04),
+        ("00000000-0000-7000-8000-000000000004", 0.33), ("00000000-0000-7000-8000-000000000005", 0.75),
+        ("00000000-0000-7000-8000-000000000006", 0.12),
+        // `MessagesFixtureModel` (`-PlainMessagesDesign`).
+        ("00000000-0000-4000-8000-000000000000", 0.58), ("00000000-0000-4000-8000-000000000001", 0.04),
+        ("00000000-0000-4000-8000-000000000003", 0.9), ("00000000-0000-4000-8000-000000000004", 0.45),
+        ("00000000-0000-4000-8000-000000000006", 0.12),
+    ]
+
+    /// The user's own made-up photo, for the Passport's fixture profile.
+    public static var own: Data? { isRequested ? portrait(hue: 0.58) : nil }
+
+    /// Puts the photos where every avatar looks (`ProfilePhotos`), once.
+    @MainActor public static func installIfRequested() {
+        guard isRequested, !installed else { return }
+        installed = true
+        let directory = FileManager.default.temporaryDirectory.appending(path: "fixture-photos", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var files = [String: ProfilePhotoFile]()
+        for person in people {
+            guard let jpeg = portrait(hue: person.hue) else { continue }
+            let url = directory.appending(path: person.id + ".jpg")
+            try? jpeg.write(to: url, options: .atomic)
+            files[person.id] = ProfilePhotoFile(url: url, id: "fixture-\(person.id)-\(person.hue)")
+        }
+        ProfilePhotos.shared.set(files)
+    }
+
+    @MainActor private static var installed = false
+
+    /// A 320-pixel square portrait in one hue: a soft wash, a head and shoulders lighter on it.
+    static func portrait(hue: CGFloat) -> Data? {
+        let side = CGFloat(FixedChoices.profilePhotoSide)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
+            let cg = context.cgContext
+            let top = UIColor(hue: hue, saturation: 0.45, brightness: 0.85, alpha: 1)
+            let bottom = UIColor(hue: (hue + 0.08).truncatingRemainder(dividingBy: 1), saturation: 0.6, brightness: 0.55, alpha: 1)
+            let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [top.cgColor, bottom.cgColor] as CFArray, locations: [0, 1])!
+            cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: side * 0.3, y: side), options: [])
+            UIColor(hue: hue, saturation: 0.18, brightness: 0.97, alpha: 0.92).setFill()
+            cg.fillEllipse(in: CGRect(x: side * 0.34, y: side * 0.2, width: side * 0.32, height: side * 0.36))
+            cg.fillEllipse(in: CGRect(x: side * 0.14, y: side * 0.62, width: side * 0.72, height: side * 0.62))
+        }
+        return image.jpegData(compressionQuality: 0.8)
+    }
+
+    /// A wide made-up photo for the crop circle's capture.
+    public static func landscape() -> CGImage? {
+        guard let jpeg = portrait(hue: 0.08), let square = UIImage(data: jpeg) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: CGSize(width: 960, height: 640), format: format).image { _ in
+            UIColor(hue: 0.55, saturation: 0.35, brightness: 0.75, alpha: 1).setFill()
+            UIRectFill(CGRect(x: 0, y: 0, width: 960, height: 640))
+            square.draw(in: CGRect(x: 280, y: 120, width: 400, height: 400))
+        }.cgImage
+    }
+}
+#endif

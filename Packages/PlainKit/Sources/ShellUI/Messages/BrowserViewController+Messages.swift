@@ -64,6 +64,9 @@ public enum MessagesEntry {
     /// (after the first frame), and for good without one: made once, the first time it can be.
     static var model: (any MessagesUIModel)? {
         if let made { return made }
+        #if DEBUG
+        FixturePhotos.installIfRequested()
+        #endif
         if let scenario = requestedDesign {
             made = MessagesFixtureModel(scenario)
         } else {

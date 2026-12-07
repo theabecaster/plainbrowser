@@ -10755,7 +10755,22 @@ unsent available time frame or however iMessage does this."
   is a JPEG, PNG or HEIC of at most 4,096 px reach the decoder; picture files that fail to attach
   are removed, and a killed extension's files go at the next push (`plain-pictures`, older than
   2 minutes); a `file_removal` record stays until its file is really gone and no send's copy can
-  still write it, so a delete during a copy followed by a crash leaves nothing behind.
+  still write it, so a delete during a copy followed by a crash leaves nothing behind. A second
+  look (round 3b) tightened three: the picture's wait is judged against the session the push was
+  opened under (account, device, generation), the extension sweeps its leftovers on every push,
+  and a send counts as copying from before its rows exist; a record goes only on a removal or
+  ENOENT.
+- **Capture fixes.** The strip walk can wait (`-PlainMediaWalkLead`) and slows the window only once
+  it starts, so a slow runner (an open Duo under Device Hub took 90 s to its first query) never
+  misses it; the grid strip now records the stack opening. On an open Duo the strips are the app's
+  window (the main screen is the dark outer one). The grid strip showed the pile's tiles blank for
+  the first frames of the opening: a tile made for the grid had no layout yet, so its picture grew
+  from a zero frame inside the spring; the tile is laid out at the pile first. The bottom-right
+  tile's colour change in that strip is the fixtures' stand-in (drawn from another seed than its
+  photo), not the app.
+- **Media scroll test, no budget.** `perf/budgets.json` holds device budgets; with no device this
+  lane, the number is noted in `MessagesMediaPerfTests` (simulator: 2.573 s for the two flicks,
+  RSD 0.5%; the hitch metric reports nothing on a simulator). It gets a budget at the device pass.
 
 ## The App Store listing (2026-12-07, store-listing lane)
 

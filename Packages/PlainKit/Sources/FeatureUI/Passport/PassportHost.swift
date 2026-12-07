@@ -115,7 +115,7 @@ public final class PassportHost {
         nearby = BonjourNearbyTransport.isAvailable() ? { service in
             PassportNearby(session: NearbySession(
                 transport: BonjourNearbyTransport(), directory: NearbyServerDirectory(api: messages), me: PassportNearby.me(service)
-            ))
+            ), service: service)
         } : nil
         let safety = MessagesSafety(engine: messages)
         // A ban met while reporting or blocking: the Passport shows the notice (the account's
@@ -353,26 +353,51 @@ public final class PassportHost {
     }
 
     /// People Nearby on a scripted radio and server: captures need people around.
+    /// `nearby-found` (three people), `nearby-quiet` (nobody, after the quiet wait), `nearby-network`
+    /// (Local Network off, one person matched by Wi-Fi only), `nearby-sent` (Add tapped on Leo),
+    /// `nearby-incoming` (Leo added you), `nearby-matched` (you accepted Leo).
     private static func debugNearby(_ name: String) -> (any PassportService) -> PassportNearby? {
         { service in
             let radio = ScriptedNearbyTransport(
                 authorization: name == "nearby-ask" ? .notDetermined : name == "nearby-denied" ? .denied : .allowed,
-                radioOnStart: name == "nearby-off" ? .off : .ready
+                radioOnStart: name == "nearby-off" ? .off : name == "nearby-network" ? .unauthorized : .ready
             )
             radio.runsByItself = true
+            radio.localNetwork = name == "nearby-network" ? "capture-lan" : nil
             let server = ScriptedNearbyDirectory()
             if name == "nearby-offline" { Task { await server.setPublishFailure(.offline) } }
             let session = NearbySession(transport: radio, directory: server, me: PassportNearby.me(service))
-            if name == "nearby-found" {
-                Task { @MainActor in
+            let nearby = PassportNearby(session: session, service: service)
+            let fixture = service as? PassportFixtureService
+            let leoID = "00000000-0000-7000-8000-000000000044"
+            Task { @MainActor in
+                switch name {
+                case "nearby-found", "nearby-sent", "nearby-incoming", "nearby-matched":
                     var around: [String] = []
-                    around.append(await server.add(name: "Leo Martínez", handle: "leo"))
+                    around.append(await server.add(name: "Leo Martínez", handle: "leo.m", accountID: leoID))
                     around.append(await server.add(name: "", handle: "mara.k"))
-                    around.append(await server.add(name: "Sam Okafor", handle: "sam"))
+                    around.append(await server.add(name: "Sam Okafor", handle: "sam.o"))
                     radio.around = around
+                    let leo = Friend(id: leoID, handle: "leo.m", name: "Leo Martínez")
+                    fixture?.script.people["leo.m"] = PassportCheck(friend: leo, verified: false, state: .new)
+                    guard name != "nearby-found" else { return }
+                    try? await Task.sleep(for: .seconds(2))
+                    guard let person = session.people.first(where: { $0.handle == "leo.m" }), let coordinator = PassportHost.shared.coordinator else { return }
+                    if name == "nearby-sent" {
+                        await nearby.add(person, coordinator: coordinator)
+                    } else {
+                        fixture?.simulateNearbyAdd(by: leo)
+                        try? await Task.sleep(for: .seconds(0.5))
+                        if name == "nearby-matched" { await nearby.add(person, coordinator: coordinator) }
+                    }
+                case "nearby-network":
+                    let ana = await server.add(name: "Ana Ruiz", handle: "ana.r")
+                    _ = ana
+                    if let id = await server.people.last?.accountID { await server.setSameNetwork(id, true) }
+                default: break
                 }
             }
-            return PassportNearby(session: session)
+            return nearby
         }
     }
 

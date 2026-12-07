@@ -1571,6 +1571,7 @@ public final class WebViewPool {
     private func privateStore() -> WKWebsiteDataStore {
         if let privateDataStore { return privateDataStore }
         let store = WKWebsiteDataStore.nonPersistent()
+        DemoProxy.apply(to: store)
         privateDataStore = store
         return store
     }

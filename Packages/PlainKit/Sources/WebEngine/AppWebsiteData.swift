@@ -16,7 +16,9 @@ import WebKit
 public enum AppWebsiteData {
     public static let store: WKWebsiteDataStore = {
         guard let id = isolatedBase else { return .default() }
-        return WKWebsiteDataStore(forIdentifier: id)
+        let store = WKWebsiteDataStore(forIdentifier: id)
+        DemoProxy.apply(to: store)
+        return store
     }()
 
     /// This isolated run's own store id (and the start of pruning older runs' stores); nil when

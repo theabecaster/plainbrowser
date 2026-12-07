@@ -79,6 +79,15 @@ final class MessagesMediaCaptureTests: XCTestCase {
         // landed beside the grid and lifted nothing (media-polish, 2026-12-07).
         let probe = message(app, containing: "Photo")
         print("media-menu probe: \(probe.label) at \(probe.frame)")
+        // Diagnosis (media-polish): the earlier press, at once and then again after a wait.
+        probe.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).press(forDuration: 0.8)
+        print("media-menu probe: old press at once opened: \(app.buttons["chat.menu.save"].firstMatch.waitFor(timeout: 2))")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+        pause(1.5)
+        probe.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).press(forDuration: 0.8)
+        print("media-menu probe: old press again opened: \(app.buttons["chat.menu.save"].firstMatch.waitFor(timeout: 2))")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+        pause(1.5)
         let single = message(app, containing: "Trail this morning")
         if single.waitFor(timeout: 5) {
             photoPress(single, in: app).press(forDuration: 0.8)

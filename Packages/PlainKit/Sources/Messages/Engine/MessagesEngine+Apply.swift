@@ -614,8 +614,9 @@ extension MessagesEngine {
                 if !copying, !FileManager.default.fileExists(atPath: url.path) { done.append(name) }
             }
             if !done.isEmpty {
+                let removed = done
                 _ = try? await store.write { db in
-                    for name in done { try db.execute(sql: "DELETE FROM file_removal WHERE name = ?", arguments: [name]) }
+                    for name in removed { try db.execute(sql: "DELETE FROM file_removal WHERE name = ?", arguments: [name]) }
                 }
             }
         }

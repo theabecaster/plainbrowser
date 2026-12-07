@@ -10653,7 +10653,44 @@ unsent available time frame or however iMessage does this."
   still on its way keeps the copy's photos and changes only its caption. Round 2 checked those fixes and
   found 2 blocking and 1 should-fix, fixed the same day: copies of a send deleted during its copy
   are removed at once; every failure write names its message by client id too; a load that used
-  up its retries waits for a tap instead of retrying on every reconnect. **Not reviewed again.**
+  up its retries waits for a tap instead of retrying on every reconnect. Reviewed again on
+  2026-12-07 (media-polish, round 3, below).
+
+## Messages media: the real path, notification pictures, the lifted menu (media-polish, 2026-12-07)
+
+- **Live round trip on the real bucket.** `LiveMediaTests` sends between two fresh accounts on the
+  dev server (its R2 bucket): 1 photo and 10 photos, a real 1080p video made with AVAssetWriter
+  and prepared as the app does (720p H.264), a file, a caption edit, a reaction and a reply on a
+  photo, and an Undo Send of a photo; every attachment opens on the receiver to the sender's
+  prepared bytes, byte for byte, and the unsent photo's files go on both phones. It also fetches
+  the photo as the notification extension does. The local server can't run it: its in-memory
+  bucket hands out `memory://` URLs, so the test needs `PLAIN_MESSAGES_TEST_BUCKET=1` beside the
+  URL and secret. Run it on a test Mac with the dev secret from the Keychain, never printed.
+  Nothing broke on the real path.
+- **The lifted message's neighbours blur.** The system moves a lifted message to make room for its
+  menu, often over the message below (a photo's caption over a file bubble). Behind the lift the
+  conversation now blurs (`systemUltraThinMaterial`, inside the system's own lift and drop
+  animations), as in Messages. No new motion value: the system's menu keeps its own motion
+  (ui-motion: system controls).
+- **The single photo's menu** opens; the capture run that missed it pressed a row found by
+  "Photo", which on the Duo's pane matched the user's own photo, and the press at its leading side
+  hit the empty half of the row. The capture now finds the photo by its caption, presses on the
+  picture's side of the row, and fails if Save is not in the menu.
+- **Notifications for photos and files.** Bodies: "Photo", "3 Photos", "Video", "2 Photos, 1
+  Video", a file's name (it was "📎 name", against §8's no-emoji rule), or the caption's first
+  line. The first photo of a `media` message becomes the row's picture: the extension fetches it
+  as the app does, checks length and SHA-256, opens it chunk by chunk to a file and gives iOS a
+  JPEG of at most 1,024 px from ImageIO's thumbnail path. Only up to 4 MiB sealed, a picture
+  header of at most 4,096 px, 8 s, not on Low Data Mode and not with Show Previews: Never; else
+  text only. Videos and files are text only: a video's frame needs the whole file. Values in
+  `NotificationChoices`.
+- **Codex security round 3 (the round-2 fixes and this lane), 1 blocking and 3 should-fix, all
+  fixed:** the extension judges the plan again after the picture's wait (a sign-out, a block or a
+  chat that went meanwhile shows the generic row and drops the picture); only pictures whose header
+  is a JPEG, PNG or HEIC of at most 4,096 px reach the decoder; picture files that fail to attach
+  are removed, and a killed extension's files go at the next push (`plain-pictures`, older than
+  2 minutes); a `file_removal` record stays until its file is really gone and no send's copy can
+  still write it, so a delete during a copy followed by a crash leaves nothing behind.
 
 ## The App Store listing (2026-12-07, store-listing lane)
 

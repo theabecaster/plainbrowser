@@ -79,7 +79,8 @@ follow the leading edge (`OpenerEdgeSwipe.leadingEdge`, the conversation's swipe
 pops and a short swipe let go stays; the conversation's full-width swipe off a bubble pops; a
 swipe right on a bubble is a reply and stays; the viewer and Settings close with a swipe down.
 Before the fix (`messages` at 36c325aa) the conversation's edge and full-width swipes, Settings'
-page, the Passport's pushed screens, About and Reader failed; the viewer's swipe down and the
+page and Reader failed (the Passport's pushed screens and About share Settings' cause; the first
+run's test could not reach them); the viewer's swipe down and the
 bubble's reply passed. After: all nine pass on the iPhone 17 simulator.
 
 Frame strips: `SwipeBackCaptureTests` with a screen recording beside it (the conversation's pop,

@@ -59,8 +59,8 @@ final class MessagesEntryCaptureTests: XCTestCase {
 
             // The start screen, the keyboard down.
             app = launch(scenario, [])
-            let cancel = app.buttons["search.cancel"].firstMatch
-            if cancel.waitForExistence(timeout: 8), cancel.isHittable { cancel.tap() }
+            let field = app.textFields["searchField"]
+            if field.waitForExistence(timeout: 8), field.hasKeyboardFocus { app.closeSearchSheet() }
             let shortcut = app.buttons["start.messages"].firstMatch
             XCTAssertTrue(shortcut.waitForExistence(timeout: 10), "the start screen offers Messages")
             pause(1.5)

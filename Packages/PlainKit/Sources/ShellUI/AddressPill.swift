@@ -547,7 +547,6 @@ final class AddressPill: UIView {
         button.addAction(UIAction { [weak self] _ in self?.onMessages() }, for: .primaryActionTriggered)
         Pointer.highlight(button, .circle)
         let dot = UnreadDot(diameter: CGFloat(FixedChoices.messagesDotDiameter))
-        button.dot = dot
         messagesDot = dot
         button.alpha = 0
         button.isUserInteractionEnabled = false
@@ -558,6 +557,8 @@ final class AddressPill: UIView {
             button.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
             button.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
         ])
+        // Over the glass's content, not inside the button (`GlyphDotButton`).
+        button.setDot(dot, host: glass.contentView)
         darkPagesAfterMessages = darkPagesButton.leadingAnchor.constraint(equalTo: button.trailingAnchor)
         hostClearsMessages = hostLabel.leadingAnchor.constraint(greaterThanOrEqualTo: button.trailingAnchor)
         messagesButton = button

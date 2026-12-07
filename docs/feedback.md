@@ -4,6 +4,19 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Messages to Gabriela stopped going (2026-12-07):** fixed on `fix-pending-outbox`, a TestFlight
+  hotfix. Owner, build 2612071607: "sent a link to a comment to Gabriela from my prod account and
+  it failed", then "cant send messages they aren't going through to Gabriela". A DM request lets
+  its sender one message until the other side accepts; the rest wait in the outbox, and every
+  later send of that conversation waits behind them. They were let go only by the server's
+  `request_accepted` row, so an accept the phone never heard of (or one that came while a send was
+  on its way and was answered `request_pending` from before it) held the conversation for good,
+  with no send leaving the phone. Now each connect asks the server again for held sends (one
+  that still waits is refused and waits as before), and an accept during a send lets it go at
+  once. The first connect after the update frees an outbox already stuck. A failed message never
+  held the ones after it (tested). Guarded by `HeldSendTests`. The pending-link look ("Sends
+  when Gabriela accepts", link card without its picture) follows on `fix-pending-link`.
+  docs/decisions.md, "Held sends ask again at each connect".
 - **Signed out of App Store Connect after a while in the background (2026-12-07):** fixed on
   branch `keep-logins`, a TestFlight hotfix. Owner: "when I leave it in the background for a while
   and come back I'm not logged in anymore. I'm sure it happens for other pages too". WebKit keeps

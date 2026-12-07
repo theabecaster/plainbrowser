@@ -10976,3 +10976,27 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   is written after a sign-out. The distribution-signed export of the app, `.share` and
   `.notifications` carries `group.dev.abrahamgonzalez.plainbrowser` and the `.shared` Keychain
   group, matching their Info.plists.
+
+## Held sends ask again at each connect (2026-12-07, fix-pending-outbox, hotfix)
+
+- **Why:** owner, TestFlight 2612071607: messages to a friend who had not accepted his request
+  stopped going, and kept not going. A DM request lets its sender one `message` bundle until the
+  other side accepts (api §8); further sends answer 403 `request_pending`, wait in the outbox
+  (state 0) and hold every later send of that conversation behind them, so its order holds. Only
+  a `request_accepted` row let them go. Two ways it never came: the accept landed while a send was
+  on its way, so that send's `request_pending` (given before the accept) put it back on hold after
+  the release had run; or the phone never got the row. Either way the conversation's outbox
+  stopped for good, with no POST leaving the phone.
+- **Choice:** the server decides, again, at each connect. `requeueUnanswered` (run on every
+  connect) moves held sends back to ready: items marked `last_error = 'request_pending'` and, for
+  outboxes held by builds before the mark, state-0 items of conversations that still say they wait
+  for an accept (`outgoing_request`). One still pending costs one refused POST (the head; the rest
+  wait behind it) and is held again. An accept that comes while a send is on its way
+  (`acceptsWhileSending`) sends that item again at once instead of holding it.
+- **Not chosen:** letting later sends pass a held one (the server refuses them too while the
+  request stands, and order matters after the accept); a timer while connected (a connect comes at
+  every return to Plain, and an accept normally arrives as its row).
+- **Kept:** a failed message (state 3) never held the ones after it; `HeldSendTests` guards that
+  too. An identity change's hold (`waitForKey`, also state 0) in a conversation that waits for an
+  accept is resealed at the connect and held again without a POST.
+

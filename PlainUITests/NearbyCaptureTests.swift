@@ -64,13 +64,15 @@ final class NearbyCaptureTests: XCTestCase {
             let bottom = { (passport.exists ? passport.frame : app.windows.firstMatch.frame).maxY - 8 }
             for _ in 0..<8 where !(onScreen() && row.frame.minY >= top() && row.frame.maxY <= bottom()) {
                 let start = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                let down = row.frame.minY < top()
+                // Out of the list's tree (scrolled well past, at the largest sizes), the row is
+                // above the people it opened onto: the list goes down to it.
+                let down = !row.exists || row.frame.minY < top()
                 start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: down ? 120 : -120)),
                             withVelocity: .slow, thenHoldForDuration: 0.3)
                 pause(0.5)
             }
             XCTAssertTrue(onScreen() && row.frame.minY >= top() && row.frame.maxY <= bottom(),
-                          "\(name): People Nearby back in view to close it: \(row.frame)")
+                          "\(name): People Nearby back in view to close it: \(row.exists ? row.frame : .null)")
             row.tap()
             pause(1.5)
             XCTAssertEqual(row.value as? String, "Collapsed", "\(name): a tap on the row closes it")

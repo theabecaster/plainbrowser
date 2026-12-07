@@ -81,11 +81,18 @@ final class NearbyPairTests: XCTestCase {
         let nameField = app.textFields["passportNameField"].firstMatch
         if nameField.exists {
             nameField.tap()
-            nameField.typeText(name)
+            _ = waitUntil(timeout: 2) { nameField.hasKeyboardFocus }
+            if nameField.hasKeyboardFocus { nameField.typeText(name) }
         }
-        handleField.tap()
+        // The name suggests a username: the field is focused (a tap can land before it takes
+        // focus), emptied, then typed.
+        for _ in 0..<5 where !handleField.hasKeyboardFocus {
+            handleField.tap()
+            _ = waitUntil(timeout: 2) { handleField.hasKeyboardFocus }
+        }
+        XCTAssertTrue(handleField.hasKeyboardFocus, "the username field takes focus")
         if let typed = handleField.value as? String, !typed.isEmpty, typed != "username" {
-            handleField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count))
+            handleField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count + 2))
         }
         handleField.typeText(handle)
         let next = app.buttons["passportHandleContinue"].firstMatch

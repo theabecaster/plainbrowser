@@ -97,7 +97,7 @@ final class MessagesEntryCaptureTests: XCTestCase {
     /// default and an accessibility text size.
     func testCapture3PickerSections() throws {
         for size in ["default", "AX3"] {
-            var extra = ["-PlainOpen", server.address("/long"), "-PlainSidePane", "reader"]
+            var extra = ["-PlainSidePane", "reader"]
             if size == "AX3" { extra += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"] }
             let app = launch("standard", extra)
             let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
@@ -118,7 +118,13 @@ final class MessagesEntryCaptureTests: XCTestCase {
     /// The picker's motion for a screen recording: Reader, History, Messages, Find, then a tap
     /// mid-flight (`-PlainPaneWalk`). A shot every 0.1 s while it walks.
     func testCapture4PickerWalk() throws {
-        let app = launch("standard", ["-PlainOpen", server.address("/long"), "-PlainSidePane", "find", "-PlainPaneWalk", "3"])
+        try walk(width: "narrow")
+        // Half: room for the words, so they fade out and in as the pill moves.
+        try walk(width: "half")
+    }
+
+    private func walk(width: String) throws {
+        let app = launch("standard", ["-PlainSidePane", "find", "-PlainSidePaneWidth", width, "-PlainPaneWalk", "3"])
         let picker = app.descendants(matching: .any)["sidePane.picker"].firstMatch
         guard picker.waitForExistence(timeout: 20) else { app.terminate(); throw XCTSkip("no side pane here") }
         // A screen recording on the test Mac starts on this mark (the capture job's recorder).
@@ -126,9 +132,9 @@ final class MessagesEntryCaptureTests: XCTestCase {
         defer { try? FileManager.default.removeItem(atPath: "/tmp/plain-entry-walk.flag") }
         // The walk starts 3 s after the pane opens (itself 4 s after launch): shoot through it.
         pause(2.5)
-        for index in 0..<70 {
-            shot(String(format: "walk-%02d", index))
-            Thread.sleep(forTimeInterval: 0.05)
+        for index in 0..<35 {
+            shot(String(format: "walk-\(width)-%02d", index))
+            Thread.sleep(forTimeInterval: 0.1)
         }
         app.terminate()
     }

@@ -119,6 +119,12 @@ final class SidePanePicker: UIControl {
         let layout = makeLayout()
         // A pass with nothing new (the header's own layout mid-spring) changes nothing.
         guard layout != applied || bounds.height != appliedHeight else { return }
+        // The word comes or goes as the pane's width crosses its room (the divider moving, a
+        // rotation): a quick fade and resize, never a snap. Any other width change follows at once.
+        if let applied, applied.showsLabel != layout.showsLabel, window != nil, !Motion.prefersCrossfade {
+            UIView.animate(Motion.quick) { self.apply(layout, labels: true) }
+            return
+        }
         UIView.performWithoutAnimation { apply(layout, labels: true) }
     }
 

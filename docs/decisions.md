@@ -10762,3 +10762,13 @@ look (docs/state-rules.md, the share sheet and Send in Plain rows):
 - `twoAccountsTalk` waited for "Hi Ben" to read exactly "sent"; against a local server it is
   delivered within one 20 ms poll, so the check now takes sent, delivered or read.
 - `server/scripts/with-local-server.sh` makes a fresh random dev sign-in secret each run.
+
+## The pill's lead word gives way to its symbol, never to a cut (2026-12-07, pill-fit)
+
+- **Chosen:** where "Reader — host", "Translated — host" or "Not Secure — host" does not fit the
+  resting pill, the word becomes the lead's symbol (`Glyph.reader`, `.translate`, `.insecure`, the
+  ones its menu items show) and the host stays whole. Measured everywhere, not only on the top
+  bar's narrow pill. Not Secure already did this on the top bar.
+- **Why:** with the Messages glyph in the pill, the phone's head cut read "…ader —
+  longwalk.example" (store screenshots). Dropping the word would hide the mode; a cut word says
+  nothing. The symbol keeps the mode said in the room there is.

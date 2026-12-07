@@ -695,9 +695,12 @@ struct PassportSignInForm: View {
                 // still arriving (the code's), and a slack cut short stopped the scroll before
                 // the field reached the top (the Duo's inner sheet, ui-polish-2).
                 slack = fit.room
+                // The code keeps the address it went to (and Change) over it when they and all
+                // under them fit: the address is the email field's place in that step.
+                let top: PassportFormField = field == .code && fit.tailFits(from: .email) ? .email : field
                 try? await Task.sleep(for: .milliseconds(30))
                 guard !Task.isCancelled else { return }
-                withAnimation(reveal) { scroll.scrollTo(FieldTop(field: field), anchor: .top) }
+                withAnimation(reveal) { scroll.scrollTo(FieldTop(field: top), anchor: .top) }
                 return
             }
             slack = 0

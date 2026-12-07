@@ -1,0 +1,108 @@
+// Uploads the framed App Store screenshots (scripts/store-shots.sh) to the App Store version's
+// en-US localization, replacing what each set held, in the order of scripts/store-shots.json.
+//
+//   node scripts/store-upload.mjs <framed dir> [iphone,ipad,duo] [--dry-run]
+//
+// iphone -> screenshot set APP_IPHONE_67 (the 6.9" display, 1320x2868)
+// ipad   -> screenshot set APP_IPAD_PRO_3GEN_129 (13", 2064x2752)
+// duo    -> Asset Library placements APP_SCREENSHOT / IPHONE_DUO_PROFILE (inner, 2853x2007); the
+//           classic screenshot sets have no Duo type.
+// Needs ASC_KEY_ID, ASC_ISS (scripts/local.env) and STORE_APP_ID (default: TESTFLIGHT_APP_ID).
+// Never touches builds, TestFlight or the submission. docs/app-store-submission.md, "Screenshots".
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { call } from './lib/asc.mjs';
+
+const [dir, which = 'iphone,ipad,duo', flag] = process.argv.slice(2);
+if (!dir) { console.error('usage: store-upload.mjs <framed dir> [iphone,ipad,duo] [--dry-run]'); process.exit(2); }
+const dryRun = flag === '--dry-run';
+const appId = process.env.STORE_APP_ID || process.env.TESTFLIGHT_APP_ID;
+const order = JSON.parse(fs.readFileSync(new URL('./store-shots.json', import.meta.url))).shots.map(s => s.id);
+
+async function api(method, p, body) {
+  const r = await call(method, p, body);
+  if (r.status >= 300) throw new Error(`${method} ${p}: ${r.status} ${r.text.slice(0, 600)}`);
+  return r.text ? JSON.parse(r.text) : {};
+}
+
+// The editable version and its en-US localization.
+const versions = await api('GET', `/v1/apps/${appId}/appStoreVersions?filter[platform]=IOS&filter[appStoreState]=PREPARE_FOR_SUBMISSION,DEVELOPER_REJECTED,REJECTED,METADATA_REJECTED`);
+const version = versions.data[0];
+if (!version) throw new Error('no editable App Store version');
+const locs = await api('GET', `/v1/appStoreVersions/${version.id}/appStoreVersionLocalizations`);
+const loc = locs.data.find(l => l.attributes.locale === 'en-US');
+console.log(`version ${version.attributes.versionString}, localization ${loc.id}`);
+
+function files(key) {
+  const d = path.join(dir, key);
+  return order.map(id => path.join(d, `${id}.png`)).filter(f => fs.existsSync(f));
+}
+
+// Reserve, PUT the bytes the way uploadOperations say, then commit with the checksum.
+async function put(operations, bytes) {
+  for (const op of operations) {
+    const headers = Object.fromEntries((op.requestHeaders || []).map(h => [h.name, h.value]));
+    const res = await fetch(op.url, { method: op.method, headers, body: bytes.subarray(op.offset, op.offset + op.length) });
+    if (!res.ok) throw new Error(`upload part: ${res.status}`);
+  }
+}
+
+async function uploadSet(displayType, list) {
+  const sets = await api('GET', `/v1/appStoreVersionLocalizations/${loc.id}/appScreenshotSets?filter[screenshotDisplayType]=${displayType}`);
+  let set = sets.data[0];
+  if (dryRun) { console.log(`${displayType}: would upload ${list.length}`); return; }
+  if (!set) {
+    set = (await api('POST', '/v1/appScreenshotSets', { data: { type: 'appScreenshotSets', attributes: { screenshotDisplayType: displayType },
+      relationships: { appStoreVersionLocalization: { data: { type: 'appStoreVersionLocalizations', id: loc.id } } } } })).data;
+  }
+  const old = await api('GET', `/v1/appScreenshotSets/${set.id}/appScreenshots?limit=50`);
+  for (const s of old.data) await api('DELETE', `/v1/appScreenshots/${s.id}`);
+  const ids = [];
+  for (const file of list) {
+    const bytes = fs.readFileSync(file);
+    const shot = (await api('POST', '/v1/appScreenshots', { data: { type: 'appScreenshots',
+      attributes: { fileName: path.basename(file), fileSize: bytes.length },
+      relationships: { appScreenshotSet: { data: { type: 'appScreenshotSets', id: set.id } } } } })).data;
+    await put(shot.attributes.uploadOperations, bytes);
+    await api('PATCH', `/v1/appScreenshots/${shot.id}`, { data: { type: 'appScreenshots', id: shot.id,
+      attributes: { uploaded: true, sourceFileChecksum: crypto.createHash('md5').update(bytes).digest('hex') } } });
+    ids.push(shot.id);
+    console.log(`${displayType}: ${path.basename(file)}`);
+  }
+  await api('PATCH', `/v1/appScreenshotSets/${set.id}/relationships/appScreenshots`, { data: ids.map(id => ({ type: 'appScreenshots', id })) });
+}
+
+async function uploadDuo(list) {
+  const group = 'IPHONE_DUO_PROFILE';
+  const placed = await api('GET', `/v1/appAssetLibraryPlacements?filter[appStoreVersionLocalization]=${loc.id}&filter[placementType]=APP_SCREENSHOT&filter[placementGroup]=${group}&limit=50`).catch(() => ({ data: [] }));
+  if (dryRun) { console.log(`${group}: would upload ${list.length} (now ${placed.data.length})`); return; }
+  for (const p of placed.data) await api('DELETE', `/v1/appAssetLibraryPlacements/${p.id}`);
+  const ids = [];
+  for (const file of list) {
+    const bytes = fs.readFileSync(file);
+    const image = (await api('POST', '/v1/appAssetLibraryImages', { data: { type: 'appAssetLibraryImages',
+      attributes: { category: 'APP_SCREENSHOTS_AND_PREVIEWS', fileName: path.basename(file), fileSize: bytes.length, referenceName: `Duo ${path.basename(file, '.png')}` },
+      relationships: { assetLibrary: { data: { type: 'appAssetLibraries', id: appId } } } } })).data;
+    await put(image.attributes.uploadOperations, bytes);
+    await api('PATCH', `/v1/appAssetLibraryImages/${image.id}`, { data: { type: 'appAssetLibraryImages', id: image.id, attributes: { uploaded: true } } });
+    const placement = (await api('POST', '/v1/appAssetLibraryPlacements', { data: { type: 'appAssetLibraryPlacements',
+      attributes: { placementType: 'APP_SCREENSHOT', placementGroup: group },
+      relationships: { image: { data: { type: 'appAssetLibraryImages', id: image.id } },
+        appStoreVersionLocalization: { data: { type: 'appStoreVersionLocalizations', id: loc.id } } } } })).data;
+    ids.push(placement.id);
+    console.log(`${group}: ${path.basename(file)}`);
+  }
+  await api('POST', '/v1/appAssetLibraryPlacementOrderingRequests', { data: { type: 'appAssetLibraryPlacementOrderingRequests',
+    attributes: { placementGroup: group },
+    relationships: { orderedPlacements: { data: ids.map(id => ({ type: 'appAssetLibraryPlacements', id })) },
+      appStoreVersionLocalization: { data: { type: 'appStoreVersionLocalizations', id: loc.id } } } } });
+}
+
+for (const key of which.split(',')) {
+  const list = files(key);
+  if (!list.length) { console.log(`${key}: no framed shots in ${dir}/${key}`); continue; }
+  if (key === 'iphone') await uploadSet('APP_IPHONE_67', list);
+  else if (key === 'ipad') await uploadSet('APP_IPAD_PRO_3GEN_129', list);
+  else if (key === 'duo') await uploadDuo(list);
+}

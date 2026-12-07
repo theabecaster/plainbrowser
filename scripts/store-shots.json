@@ -1,0 +1,13 @@
+{
+  "_": "App Store screenshot copy, one headline per shot, in the order they show. scripts/store-shots.sh frames the captures of PlainUITests/StoreShotsTests with these. Short, plain, true for the app as it is (docs/app-store-submission.md).",
+  "shots": [
+    { "id": "store-1-browse",   "headline": "The web, plainly." },
+    { "id": "store-2-blocking", "headline": "Ads and trackers\nstay out." },
+    { "id": "store-3-reader",   "headline": "Reader keeps\njust the words." },
+    { "id": "store-4-chat",     "headline": "Chat with friends,\nend-to-end encrypted." },
+    { "id": "store-5-messages", "headline": "Messages,\nright in your browser." },
+    { "id": "store-6-tabs",     "headline": "Every tab,\nat a glance." },
+    { "id": "store-7-private",  "headline": "Private tabs lock\nwhen you leave." },
+    { "id": "store-8-split",    "headline": "Two pages,\nside by side." }
+  ]
+}

@@ -730,7 +730,11 @@ extension MessagesEngine {
     /// Creates the DM with `peer` on the server (a signed create commit, protocol §10) and
     /// locally. An existing one on the server is adopted after its commit verifies.
     @discardableResult
-    func createDM(with peer: ID16, replacing: Bool = false) async throws -> ID16 {
+    /// - Parameter asksFirst: an Add (Add Friends): a DM this call creates fresh is one the other
+    ///   side has never accepted (every way to accept needs the DM, whose id is fixed), so it
+    ///   lists at once as a request this account sent ("Requested"), until their
+    ///   `request_accepted` row. The caller sends the request's one message.
+    func createDM(with peer: ID16, replacing: Bool = false, asksFirst: Bool = false) async throws -> ID16 {
         guard let own, let deviceKey, let store else { throw MessagesError.notSignedIn }
         let conversation = Identifiers.dmConversationID(own.account, peer)
         if !replacing, try await store.read({ db in try db.conversationRowID(conversation) }) != nil, await chain(of: conversation) != nil {
@@ -750,6 +754,7 @@ extension MessagesEngine {
         let mine = try SignedCommit(signing: commit, with: deviceKey)
         var signed = mine
         var actorKey = deviceKey.publicKey
+        var fresh = true
         do {
             try await authed { token throws(APIError) in
                 try await self.api.run("POST", "/v1/conversations/\(conversation.uuidString)/commits", token: token, body: Wire.CommitRequest(mine))
@@ -757,6 +762,7 @@ extension MessagesEngine {
         } catch let error as APIError {
             // The DM exists: its version 1 commit comes back and becomes the base (api §5).
             guard error.code == "exists", let existing = try? error.wire?.existingCommit() else { throw surfaced(error) }
+            fresh = false
             await loadPins([existing.commit.actorAccount])
             guard let key = historicalKey(existing.commit.actorAccount, existing.commit.actorDevice) else { throw MessagesError.notAllowed }
             signed = existing
@@ -770,15 +776,7 @@ extension MessagesEngine {
             // Creating a DM accepts the other side (api §8).
             try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [peer.uuidString])
             try db.execute(sql: "UPDATE conversation SET state = 0 WHERE server_id = ? AND state IN (1, 3)", arguments: [conversation.uuidString])
-        }
-        // An Add sends no message (Add Friends), so no `request_pending` will say the other side
-        // has not accepted: the server's member states do, and the DM lists as a request this
-        // account sent ("Requested") until their `request_accepted` row. A failed read leaves it
-        // to the first send, as before.
-        if let info: Wire.ConversationResponse = try? await authed({ token throws(APIError) in
-            try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
-        }), info.members.contains(where: { $0.accountID == peer && $0.state == .request }) {
-            _ = try? await store.write { db in
+            if asksFirst, fresh {
                 try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE server_id = ?", arguments: [conversation.uuidString])
             }
         }

@@ -902,14 +902,35 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
 | Test Sign-In | Debug builds of Plain Dev, or the fixtures | Not in the build's UI |
 | Music glyphs in the Passport's header | Never: Passport from the browser has no music (only an intro's own Messages step plays it, in place) | Not shown |
 | Invite field's Continue | The text is a code or this build's invite link | Disabled |
-| Handle's Continue | The server said the handle is available | Disabled |
-| Scan a Code (row, tile) | The device has a back camera | Left out |
-| Requests row | At least one incoming request | Left out |
+| Username's Continue | The server said the username is available | Disabled |
+| Add Friends row (Passport) | Signed in and this phone set up; its value is the incoming request count when there is one | Left out while setting up (the setup rows say why) |
 | Notifications row | Notifications are off ("Off", opens Plain's notification settings), delivered quietly, or never asked ("Not set up", asks) | Left out |
 | Turn On card (Notifications) | Right after a sign-up's print or a sign-in, on the sheet or the intro's Messages step, while iOS has never asked and the card was never answered on this device (`PassportNotificationsRules.offersStep`) | Not shown; the flow goes straight on |
 | Invite a Friend | The account may mint, or holds an unshared code | Disabled, with the reason and date in the footer |
-| "@ana scanned your code." row | A scan matched a code that is on screen now | Not shown; the request is an ordinary one |
-| Found card's button | The check gave an action (Add, Message, Accept, Unblock) | A line in its place; Try Again for a failure that can pass (at most 3) |
+| "Ana scanned your code" row (My Code) | A scan matched a code that is on screen now: Accept and ✕, or Message once friends | Not shown; the request is an ordinary one |
+| Person card's button | The check gave an action: Add, then Message (Requested); Accept (they asked); Message (friends; a link's key change); Accept (a scan that matched a new key); Unblock; Scan Again (a code that doesn't match); Try Again (not ready yet) | A line in its place; Try Again for a failure that can pass (at most 3) |
+
+## Add Friends (2026-12-07, add-friends-ux lane)
+
+| Control | Shows when | Otherwise |
+|---|---|---|
+| Messages header's Add Friends | The list can reach the Passport's flow | Left out |
+| Messages header's picture (Passport) | Signed in | Left out (the chip opens the Passport while signed out) |
+| Username result row | A valid username was looked up (after a 1 s pause, 3+ characters, at most 10 automatic lookups per screen, or Return), for the text in the field now | Nothing; Return on a name that breaks a rule shows the rule under the field |
+| Result's button | Add (new); Requested · Message (asked); Accept (they asked); Message (friend); Unblock (blocked); Try Again (not ready, a failure) | — |
+| "No account found for @x." with Share My Link | The lookup found nobody | — |
+| Friend Requests | At least one incoming request, or one accepted on this screen | Left out |
+| Show All (n) | More than three requests | Left out |
+| Nearby | The app can look for people nearby (Info.plist's Local Network string and Bonjour service) | Left out |
+| Nearby's Turn On row | Never asked, or turned off | People, Looking…, or one line (Wi-Fi off; Local Network off with Open Settings; a failure with Try Again) |
+| Nearby's ••• (Turn Off) and visibility footer | On | Left out |
+| "Ask them to open Add Friends." | Looking with nobody found for 5 s | Left out |
+| Scan Code tile, Scan Their Code | The device has a back camera | Left out |
+| Requested | Someone asked earlier has not answered (not counting rows added on this screen) | Left out |
+| Setup line | This phone is still setting up | The screen's parts |
+| New Message's "Add @x" | A typed valid username no friend has | Left out |
+| Add People's requested people | Someone asked has not answered: pickable, "@x · Requested" | — |
+| Site comment's Add @x / Message @x | Signed in, someone else's visible comment with a username; Message for a friend | Left out |
 | Share Plain (Settings > About) | Always | — |
 ## Site Comments (2026-12-05, site-comments lane)
 

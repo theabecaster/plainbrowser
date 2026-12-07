@@ -191,10 +191,15 @@ extension MessagesEngine {
         let isNew = (try? await store.read { db in
             try db.conversationRowID(Identifiers.dmConversationID(own.account, account))
         } ?? nil) == nil
-        let conversation = try await createDM(with: account)
-        // `met`: only for a scan that carried `n`, and only where a message bundle is allowed now
-        // (a DM this Add just made, or one the other side accepted): share-profile §5.4.
-        if stagedCheck.scanned, let n, n.utf8.count == 22 {
+        let conversation = try await createDM(with: account, asksFirst: stagedCheck.state == .new)
+        // `met`: a scan sends back the code's number (share-profile §5.4). An Add that made the
+        // DM sends one too, with a fresh number no phone shows, so the other side gets a request
+        // (api §8: a DM becomes a request with its first message bundle); a `met` renders as
+        // nothing and never notifies (add-friends-redesign §3.2). Only where a message bundle is
+        // allowed now: a DM this Add just made, or one the other side accepted.
+        let scannedN = stagedCheck.scanned && n?.utf8.count == 22 ? n : nil
+        let metN = scannedN ?? (stagedCheck.state == .new && isNew ? Base64URL.encode(Crypto.random32().prefix(16)) : nil)
+        if let n = metN {
             _ = try? await store.write { db in
                 guard let row = try Row.fetchOne(db, sql: "SELECT id, outgoing_request FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
                       isNew || (row["outgoing_request"] as Int64) == 0

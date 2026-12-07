@@ -123,7 +123,7 @@ Every text field lays out on every screen Plain supports with the keyboard up
 Every text field's Return says what it does and does it, as iOS users expect:
 
 - **A field with another after it** (the profile's name, then the username): Next, and Return moves to that field.
-- **The last field of a form:** a label that names the action, and Return performs it. Email: Continue sends the code. Username and the name-only step: Continue. Add a Friend: Search looks the person up. A group's name and the Passport's name: Done saves (with nothing changed it only closes the keyboard). New Group's name: Done creates the group once two people are picked; before that it only closes the keyboard, and the line under the field says what Create waits for.
+- **The last field of a form:** a label that names the action, and Return performs it. Email: Continue sends the code. Username and the name-only step: Continue. Add Friends: Search looks the username up. A group's name and the Passport's name: Done saves (with nothing changed it only closes the keyboard). New Group's name: Done creates the group once two people are picked; before that it only closes the keyboard, and the line under the field says what Create waits for.
 - **When the action can't run yet** (an address that can't be one, a username that is taken, too short or still being checked, a name that breaks a rule): Return never submits and never goes dead. The keyboard stays up and the one line under the field says why, with the "nothing there" haptic. A username still being checked continues by itself once it is free; after a failed check, Return checks again.
 - **The 6-digit code** has the number pad, with no Return: the sixth digit sends it.
 - **Composers** (a chat, Site Comments) and multi-line notes (a report): the on-screen Return makes a new line, as in Messages; Send is the button. On a hardware keyboard Return sends and Shift-Return makes a new line (text still being composed, such as Japanese input, takes Return to confirm it).
@@ -443,8 +443,34 @@ Every text field's Return says what it does and does it, as iOS users expect:
 ## Passport (2026-12-05, msg-passport lane)
 
 - The Passport is a paper sheet with the pinned header, opened from Messages, never from Settings. Signed out it is one page that reveals itself in place (`PassportSignInForm`, the same view on the intro's Messages step): the card, "Messages" and "Message friends who use Plain." (no lock line: owner, 2026-12-05), Continue with Apple (Apple's button, the main action) and a quieter bordered Continue with Email. Continue with Email turns into the email field where it stands (arrow to send); the code field opens under the address (tap the address or Change to fix it); a new account's name and username open in place of the buttons, then the print. No Back button and no second screen: every part is reversed on the page. Motion is height and opacity (`Motion.reveal`), a crossfade under Reduce Motion; the open field is kept above the keyboard.
-- The card is a fixed object (ID-1, at most 400 pt wide): its text does not follow Dynamic Type. At the accessibility sizes the Passport adds Handle, Member Since and Number rows that do.
+- The card is a fixed object (ID-1, at most 400 pt wide): its text does not follow Dynamic Type. At the accessibility sizes the Passport adds Username, Member Since and Number rows that do.
 - The card's back is Brand paper with ink modules in every appearance, with nothing over the code.
-- Rows sit on the thing they act on: the profile, then friends (Scan a Code, Share My Link, Add a Friend, Requests), then Messages' privacy rows, then Sign Out and Delete Account last. Destructive actions confirm with the sentence that names the loss.
+- Rows sit on the thing they act on: the profile, then Add Friends (one row, with the friend-request count), then Messages' privacy rows, then Sign Out and Delete Account last. Destructive actions confirm with the sentence that names the loss.
+
+## Add Friends (2026-12-07, add-friends-ux lane)
+
+Spec: `docs/research/add-friends-redesign.md` (owner approved 2026-12-07).
+
+- **One screen for every way to add someone**, the same from everywhere: the Messages header's
+  `person.badge.plus` (beside New Message; the Passport is the user's own picture, trailing, owner
+  2026-12-07), the empty list's Add Friends, the list's "2 friend requests" row, New Message's Add
+  Friends row and its "Add @ben" for a typed username, a group's Add People, the Passport's Add
+  Friends row, and "Add @leo" in a site comment's menu ("Message @leo" for a friend). From a
+  picker it opens over the picker; closing it comes back with the picks kept.
+- **Top to bottom, each part only when it has something:** the Username field; its result row;
+  Friend Requests (three, then Show All) with Accept and a visible ••• (Delete, Report…, Block);
+  Nearby; In Person (Show My Code and Scan Code tiles, Share My Link); Requested (people asked who
+  have not answered, with Message).
+- **Every action answers in its row** and the row stays until the screen closes: Add becomes
+  "@ben · Requested" with Message, Accept "@leo · Friends" with Message, Join "Joined" with Open.
+  No jump into the conversation (owner, 2026-12-07). A failure is one line in the row and the
+  button becomes Try Again.
+- **The word is Username** everywhere the user sees it (owner, 2026-12-07); `handle` stays in code.
+- **A scan or a link opens the person card:** their picture, name in New York, "@username", one
+  button. No title, no seal: a scan still verifies underneath, and a code that doesn't match offers
+  Scan Again, never Add. A key change is the conversation's to show.
+- **People Nearby is a section**, not a drop-down: off until Turn On (that row says it goes both
+  ways), then on whenever Add Friends is on top, paused under a sheet, off with Turn Off in its •••.
+  While on, the footer says "Visible to people nearby with Add Friends open."
 - Settings > About gains Share Plain, first in its section: it shares one link and nothing else.
 - State is shown by the field's ring (hairline, accent, red), a symbol at its end and at most one line under it. The line keeps its height while empty, so nothing moves when it arrives.

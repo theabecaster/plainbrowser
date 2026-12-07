@@ -180,6 +180,8 @@ public struct ChromeState: Sendable, Equatable {
     public var offersMessages = false
     /// Messages is the side pane's section, on screen.
     public var isMessagesInPane = false
+    /// The window is narrower than `FixedChoices.phoneBarForwardMinWidth` (the SE, the mini).
+    public var isNarrowWindow = false
     /// Messages fills the window (its full-screen surface), the page under it.
     public var isMessagesSurfaceOpen = false
     /// The page's address has a Site Comments thread (`CommentHost.key`: the web's schemes, a
@@ -278,6 +280,11 @@ public struct ControlRules: Sendable, Equatable {
         }
         return base.dimmingInsteadOfHiding(state.usesVerticalBar || state.usesTopBar)
     }
+
+    /// Forward leaves the phone bar's row on a narrow phone (`isNarrowWindow`): it is in Back's
+    /// long press and the page sheet's address row instead (`forward` still says whether there is
+    /// somewhere forward).
+    public var forwardInPhoneBar: Bool { !(usesPhoneBar && state.isNarrowWindow) }
 
     /// What the phone bar's Forward shows while a finger rests on the bar: its place (in the bar or
     /// out of it) is kept until the finger lifts, so nothing changes width under a touch. A Forward

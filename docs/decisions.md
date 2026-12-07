@@ -11537,3 +11537,22 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
 - **Private tabs keep it:** Messages is a place, not a page; nothing of the private tab reaches it.
 - **Fit:** the phone bar's pill gives the button its 44 pt (the SE's pill is the tightest; captures
   in the lane). Every target stays 44 pt.
+
+## The SE's phone bar: Forward leaves the row, a private pill may drop Not Secure's symbol (2026-12-07)
+
+The lead's call, open to the owner's veto. With the bar's Messages button the SE's pill gave up
+44 pt: about 119 pt with Forward showing, and a private page that is not secure read "…lhost".
+
+- **Forward on a narrow phone:** below `FixedChoices.phoneBarForwardMinWidth` (390 pt: the SE and
+  the mini, upright) the phone bar has no Forward. Back's long press lists the pages forward in a
+  section of their own after the pages back, and the page sheet's address row keeps Forward.
+  Landscape and every wider phone keep it in the row. Forward is the least used of the bar's
+  buttons (Safari 26 hides it until Back is used); the address is used on every page.
+- **Not Secure on a private narrow pill:** only on a private page, only when keeping the warning's
+  symbol would leave the host fewer than `FixedChoices.privatePillKeepsHostCharacters` (10)
+  characters, the symbol goes and the host keeps that room. Acceptable because the warning
+  protects the user from typing into an unprotected page they think is someone else's; a host cut
+  to five letters is itself the bigger risk (the user can no longer tell where they are). Not
+  Secure is still in the page sheet's address row and in the pill's VoiceOver value, and the
+  private glass and mark stay. A pill that is not private never drops it: there the symbol stays
+  and the host is cut, as before.

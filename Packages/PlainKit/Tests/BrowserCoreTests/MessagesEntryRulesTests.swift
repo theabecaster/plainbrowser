@@ -86,6 +86,22 @@ import Testing
         #expect(ControlRules(Self.start(private: true)).startShortcuts == [.regularTab])
     }
 
+    /// A narrow phone's bar (the SE, the mini) has no Forward: Back, the pill, Messages, Tabs and
+    /// More fill it. Elsewhere Forward keeps its place.
+    @Test func forwardLeavesANarrowPhonesBar() {
+        var narrow = Self.page()
+        narrow.isNarrowWindow = true
+        narrow.canGoForward = true
+        #expect(!ControlRules(narrow).forwardInPhoneBar)
+        #expect(ControlRules(narrow).forward == .shown, "still somewhere forward: the page sheet's row has it")
+        var wide = narrow
+        wide.isNarrowWindow = false
+        #expect(ControlRules(wide).forwardInPhoneBar)
+        var top = narrow
+        top.usesTopBar = true
+        #expect(ControlRules(top).forwardInPhoneBar, "only the phone bar")
+    }
+
     @Test func theUnreadCountReadsAsTheBadgeAndTheWords() {
         #expect(!MessagesUnread.none.showsDot)
         #expect(MessagesUnread.none.badge == nil)

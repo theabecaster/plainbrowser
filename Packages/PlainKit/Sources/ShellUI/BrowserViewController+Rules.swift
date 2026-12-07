@@ -15,6 +15,7 @@ extension BrowserViewController {
         var state = ChromeState()
         state.usesVerticalBar = usesVerticalBar
         state.usesTopBar = chromeOnTop
+        state.isNarrowWindow = view.bounds.width > 0 && Double(view.bounds.width) < FixedChoices.phoneBarForwardMinWidth
         state.isEditing = isEditingAddress
         state.hasDownloads = !session.pool.downloads.downloads.isEmpty
         state.sideTabs = duo.layout?.showsSidebar ?? false
@@ -158,8 +159,9 @@ extension BrowserViewController {
         for (kind, rule) in visibility {
             let applied = onPage || kind == .tabs ? rule : (rule.isVisible ? .dimmed : .hidden)
             if kind == .forward, phoneBar {
-                // The phone bar places Forward itself, after the others (`placeForward`).
-                forwardInBar = applied
+                // The phone bar places Forward itself, after the others (`placeForward`); a narrow
+                // phone's bar has no room for it (Back's long press and the page sheet have it).
+                forwardInBar = rules.forwardInPhoneBar ? applied : .hidden
             } else {
                 buttonBar.setVisibility(applied, for: kind)
             }

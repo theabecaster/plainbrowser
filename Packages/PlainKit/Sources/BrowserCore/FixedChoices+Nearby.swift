@@ -50,4 +50,25 @@ extension FixedChoices {
     public static let nearbyOwnNamesKept = 8
     /// A browser or listener that failed (the network changed under it) is made again after this.
     public static let nearbyRestartDelay: TimeInterval = 3
+    /// Local Network refused (or iOS's alert still up, which refuses until it is answered): the
+    /// browser is made again this often, so an Allow takes effect while the view stays open.
+    public static let nearbyDeniedRetry: TimeInterval = 2
+    /// A listener whose service the system has not registered in this long is made again: a
+    /// phone that can't be found is never left looking as if it could.
+    public static let nearbyRegisterTimeout: TimeInterval = 5
+    /// Open this long with nobody found: the view says so, with what to try (never a spinner
+    /// that runs forever).
+    public static let nearbyQuietAfter: TimeInterval = 20
+    /// On a local network, the server is asked this often who else is on the view behind the same
+    /// address (`POST /v1/nearby/around`): someone opening it shows within a couple of seconds,
+    /// even where Bonjour can't reach (Local Network off, a router that drops it).
+    public static let nearbyAroundInterval: TimeInterval = 2
+    /// After `nearbyAroundFastFor` seconds open, the ask slows to this, under the server's limit.
+    public static let nearbyAroundSlowInterval: TimeInterval = 5
+    public static let nearbyAroundFastFor: TimeInterval = 60
+    /// Someone the server stopped naming for this long leaves the list (they closed the view).
+    public static let nearbyAroundForget: TimeInterval = 8
+    /// This phone's meet codes (the `n` an Add from People Nearby carries) are recognized this
+    /// long: a little over two rotations, so an Add tapped just before a rotation still lands live.
+    public static let nearbyCodeLife: TimeInterval = 600
 }

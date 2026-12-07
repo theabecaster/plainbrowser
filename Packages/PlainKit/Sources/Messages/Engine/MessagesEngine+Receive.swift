@@ -380,6 +380,9 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [r.accountID.uuidString])
                 try self.commitQueue(r.q, in: db)
             }
+            // People Nearby shows the match live.
+            let accepted = r.accountID.uuidString.lowercased()
+            for c in acceptContinuations.values { c.yield(accepted) }
             return r.conversationID
         case .block(let r):
             blockChanges += 1

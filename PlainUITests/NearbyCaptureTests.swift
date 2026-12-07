@@ -20,6 +20,15 @@ final class NearbyCaptureTests: XCTestCase {
         }
     }
 
+    /// The second build's states (2026-12-07): matched by network, Add sent, an add from nearby,
+    /// friends, and nobody after the quiet wait. Its own test: the Duo's inner screen takes
+    /// longer than one test's five minutes for all of them.
+    func testCaptureNearbyAdds() throws {
+        for scene in ["nearby-network", "nearby-sent", "nearby-incoming", "nearby-matched", "nearby-quiet"] {
+            capture(scene)
+        }
+    }
+
     /// The largest text size (AX5, above the matrix's AX3 rows): the found people with Add under
     /// the name, and the row collapsed again.
     func testCaptureNearbyLargestText() throws {
@@ -56,7 +65,9 @@ final class NearbyCaptureTests: XCTestCase {
             swipes += 1
         }
         if swipes > 0 { surface.swipeUp() }
-        pause(scene == "nearby-found" ? 4 : 2.5)
+        // The quiet line comes after `nearbyQuietAfter` (20 s) with nobody; the add scenes run a
+        // couple of seconds after the people arrive.
+        pause(scene == "nearby-quiet" ? 22 : ["nearby-sent", "nearby-incoming", "nearby-matched"].contains(scene) ? 5 : scene == "nearby-found" ? 4 : 2.5)
         shot(name)
         if scene == "nearby-found" {
             // Collapsed: the row alone, the people it found behind it. The row is brought back by

@@ -132,7 +132,8 @@ public final class PassportHomeModel {
             for await scan in scans {
                 guard let self else { return }
                 // Only while a code view is on screen; otherwise the request is an ordinary one.
-                guard self.codeViews > 0 else { continue }
+                // People Nearby's adds are People Nearby's to show.
+                guard self.codeViews > 0, scan.via == .code else { continue }
                 Signposts.signposter.emitEvent(Signposts.metMatched)
                 self.scan = scan
                 // Its number is spent: the code on screen is renewed.

@@ -162,6 +162,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         layout.invalidateLayout()
         pages.layoutIfNeeded()
         pages.contentOffset.x = CGFloat(index) * frame.width
+        // Back on `index` (a rotation mid-swipe): the title names it again.
+        if titled != nil, titled != index { updateTitle() }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -179,6 +181,12 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     // MARK: Opening and closing (matched geometry, ui-motion §4.1)
 
     private var current: MediaViewerItem? { items.indices.contains(index) ? items[index] : nil }
+    /// The item the title names: Save and Share act on it, so mid-swipe they act on what the
+    /// title says (Codex review).
+    private var shown: MediaViewerItem? {
+        let at = titled ?? index
+        return items.indices.contains(at) ? items[at] : current
+    }
 
     private func zoomIn() {
         opening = true
@@ -391,7 +399,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     }
 
     private func share() {
-        guard let file = current?.media.file else { return }
+        guard let file = shown?.media.file else { return }
         Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "share")
         let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = shareButton
@@ -399,7 +407,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     }
 
     private func save() {
-        guard let item = current, let file = item.media.file else { return }
+        guard let item = shown, let file = item.media.file else { return }
         Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "save")
         let video = item.media.kind == .video
         Task { [weak self] in

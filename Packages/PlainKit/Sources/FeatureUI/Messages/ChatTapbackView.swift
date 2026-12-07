@@ -85,11 +85,15 @@ final class ChatTapbackView: UIView {
         container.addSubview(self)
         let safe = container.safeAreaLayoutGuide.layoutFrame
         var size = card.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        // A narrow pane: the margins tighten, then each reaction narrows (never below 36 pt) so
-        // the whole row shows inside the container.
+        // A narrow pane (the Duo's side pane cut the heart at its edge): the margins tighten to
+        // 4 pt and the row's gaps close, every reaction keeping its 44 pt target. Only a container
+        // narrower than that (under ~284 pt, none Plain shows today) narrows the reactions, never
+        // below 36 pt, each still taking its whole slot of the row (Codex review).
         var margin = Spacing.m
         if size.width > safe.width - 2 * margin {
-            margin = Spacing.s
+            margin = Spacing.xs
+            row.spacing = 0
+            size = card.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
             let over = size.width - (safe.width - 2 * margin)
             if over > 0, !widths.isEmpty {
                 let side = max(36, (Metrics.tapTarget - over / CGFloat(widths.count)).rounded(.down))

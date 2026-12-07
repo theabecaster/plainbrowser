@@ -31,6 +31,12 @@ struct ChatTapbackFitTests {
         }
     }
 
+    /// A side pane as narrow as the Duo's keeps every reaction a full 44 pt target.
+    @Test func aSidePaneKeepsFullTapTargets() {
+        let (card, _) = shown(containerWidth: 290, own: false)
+        #expect(card.width >= 6 * Metrics.tapTarget, "\(card.width)")
+    }
+
     @Test func aPhoneKeepsFullTapTargets() {
         let (card, _) = shown(containerWidth: 402, own: true)
         #expect(card.width >= 6 * Metrics.tapTarget, "44 pt each on a phone")

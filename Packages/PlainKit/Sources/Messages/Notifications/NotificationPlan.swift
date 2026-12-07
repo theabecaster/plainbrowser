@@ -38,6 +38,10 @@ public enum NotificationChoices {
     /// The picture handed to iOS: long side in pixels. The expanded row is at most a phone's
     /// width; the extension decodes at most this many pixels (about 3 MB of its 24 MB).
     public static let picturePixels = 1024
+    /// The largest picture the extension reads, on its long side, from the picture's header:
+    /// twice what Plain sends (2,048 px), so any photo from Plain fits and a picture made to
+    /// decode huge from a few bytes never reaches the decoder.
+    public static let pictureSourceMaxPixels = 4096
 }
 
 /// What the push says about itself outside `p`: the server's choices, which the extension may

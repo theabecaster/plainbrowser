@@ -139,4 +139,46 @@ import UniformTypeIdentifiers
         )
         #expect(url == nil && ContinuousClock.now - started < .seconds(5))
     }
+
+    @Test func aPlanIsJudgedAgainAfterThePicturesWait() async throws {
+        let w = try World()
+        let p = try await plan(w, BodyEncoder.media([Self.ref()], text: nil))
+        let processor = NotificationProcessor(secrets: w.secrets.view(as: .appExtension), files: w.files, fetch: { _ in nil })
+        #expect(processor.stillShows(p))
+        // The chat went while the picture came: nothing of it shows.
+        try w.drop(w.dm)
+        #expect(!processor.stillShows(p))
+        // Signed out meanwhile.
+        let again = try World()
+        let q = try await plan(again, BodyEncoder.media([Self.ref()], text: nil))
+        try MessagesSessionFile(signedIn: false, generation: 4, accountID: nil, deviceID: nil).write(to: again.files.session)
+        #expect(!NotificationProcessor(secrets: again.secrets.view(as: .appExtension), files: again.files, fetch: { _ in nil }).stillShows(q))
+    }
+
+    @Test func onlyPicturesOfASizePlainSendsAreRead() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "plain-picture-size-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fine = folder.appending(path: "fine"), huge = folder.appending(path: "huge")
+        try Self.jpeg(4096, 64).write(to: fine)
+        try Self.jpeg(NotificationChoices.pictureSourceMaxPixels + 1, 8).write(to: huge)
+        #expect(NotificationPictureLoad.downscaled(fine, to: folder.appending(path: "fine.jpg")) != nil)
+        #expect(NotificationPictureLoad.downscaled(huge, to: folder.appending(path: "huge.jpg")) == nil)
+        // Not a picture at all.
+        let text = folder.appending(path: "text")
+        try Data("<svg/>".utf8).write(to: text)
+        #expect(NotificationPictureLoad.downscaled(text, to: folder.appending(path: "text.jpg")) == nil)
+    }
+
+    @Test func aKilledExtensionsFilesGoAtTheNextPush() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "plain-pictures-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let old = folder.appending(path: "plain-picture-a.opened"), fresh = folder.appending(path: "plain-picture-b.sealed")
+        try Data([1]).write(to: old)
+        try Data([2]).write(to: fresh)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-600)], ofItemAtPath: old.path)
+        NotificationPictureLoad.sweep(folder)
+        #expect(!FileManager.default.fileExists(atPath: old.path) && FileManager.default.fileExists(atPath: fresh.path))
+    }
 }

@@ -602,9 +602,21 @@ extension MessagesEngine {
         if let gone = try? await store.read({ db in
             try String.fetchAll(db, sql: "SELECT name FROM file_removal WHERE name NOT IN (SELECT file_name FROM attachment WHERE file_name IS NOT NULL)")
         }), !gone.isEmpty {
-            for name in gone where !name.contains("..") { try? FileManager.default.removeItem(at: directory.appending(path: name)) }
-            _ = try? await store.write { db in
-                for name in gone { try db.execute(sql: "DELETE FROM file_removal WHERE name = ?", arguments: [name]) }
+            // A record goes only once its file is gone and no send's copy can still write it: a
+            // delete or Undo Send during a send's copy keeps it until the copy ends, so a crash
+            // between the copy and its own cleanup still finds the file at the next start; an
+            // unlink that failed is tried again (security round 3, 2026-12-07).
+            let copying = !copyingMessages.isEmpty
+            var done: [String] = []
+            for name in gone where !name.contains("..") {
+                let url = directory.appending(path: name)
+                try? FileManager.default.removeItem(at: url)
+                if !copying, !FileManager.default.fileExists(atPath: url.path) { done.append(name) }
+            }
+            if !done.isEmpty {
+                _ = try? await store.write { db in
+                    for name in done { try db.execute(sql: "DELETE FROM file_removal WHERE name = ?", arguments: [name]) }
+                }
             }
         }
         guard let names = try? await store.read({ db in try String.fetchSet(db, sql: "SELECT file_name FROM attachment WHERE file_name IS NOT NULL") })

@@ -13,12 +13,28 @@ public enum NotificationPictureLoad {
     /// The downscaled picture's file, or nil.
     public typealias Load = @Sendable (NotificationPicture) async -> URL?
 
-    public static func live(api: URL, secrets: any SecretStore, folder: URL = FileManager.default.temporaryDirectory) -> Load {
+    public static func live(
+        api: URL, secrets: any SecretStore, folder: URL = FileManager.default.temporaryDirectory.appending(path: "plain-pictures")
+    ) -> Load {
         let transport = URLSessionTransport()
         let client = QueueRowFetch.clientHeader()
         return { picture in
+            // What a killed extension left (it may be stopped mid-download): gone before anything new.
+            sweep(folder)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             guard let token = try? secrets.read(.session) else { return nil }
             return await load(picture, api: api, token: token, client: client, transport: transport, folder: folder)
+        }
+    }
+
+    /// Removes the folder's files older than the extension's whole run (30 s, with margin), so a
+    /// push still being worked on in the same process keeps its own.
+    static func sweep(_ folder: URL, olderThan age: TimeInterval = 120, now: Date = Date()) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] {
+            let url = folder.appending(path: name)
+            let written = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
+            if now.timeIntervalSince(written) > age { try? fm.removeItem(at: url) }
         }
     }
 
@@ -90,14 +106,22 @@ public enum NotificationPictureLoad {
             return nil
         }
         try? FileManager.default.removeItem(at: sealed)
+        guard !Task.isCancelled else { return nil }
         return downscaled(opened, to: stem.appendingPathExtension("jpg"))
     }
 
     /// A JPEG of at most `NotificationChoices.picturePixels` on its long side, made by ImageIO's
     /// thumbnail path (a JPEG decodes at a reduced scale): never the whole picture in memory.
     static func downscaled(_ source: URL, to destination: URL) -> URL? {
+        // Only a picture a phone sends, of a size Plain sends (a modified client could seal a
+        // tiny file that decodes huge): checked from the header, before any decoding.
         guard let image = CGImageSourceCreateWithURL(source as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-              CGImageSourceGetCount(image) > 0,
+              CGImageSourceGetCount(image) > 0, let type = CGImageSourceGetType(image) as String?,
+              [UTType.jpeg, .png, .heic].contains(where: { $0.identifier == type }),
+              let header = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
+              let width = (header[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (header[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              width > 0, height > 0, max(width, height) <= NotificationChoices.pictureSourceMaxPixels,
               let small = CGImageSourceCreateThumbnailAtIndex(image, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                   kCGImageSourceThumbnailMaxPixelSize: NotificationChoices.picturePixels, kCGImageSourceShouldCacheImmediately: false,

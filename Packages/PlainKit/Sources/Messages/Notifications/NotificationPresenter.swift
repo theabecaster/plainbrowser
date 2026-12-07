@@ -25,7 +25,7 @@ public enum NotificationPresenter {
         )
         return await content(
             for: decision, original: original, files: environment.files,
-            picture: NotificationPictureLoad.live(api: environment.api, secrets: secrets)
+            picture: NotificationPictureLoad.live(api: environment.api, secrets: secrets), recheck: { processor.stillShows($0) }
         )
     }
 
@@ -48,21 +48,32 @@ public enum NotificationPresenter {
     /// generic row with the server's thread, badge and collapse id, all of which are kept.
     public static func content(
         for decision: NotificationDecision, original: UNNotificationContent, files: MessagesSharedFiles,
-        picture: NotificationPictureLoad.Load? = nil
+        picture: NotificationPictureLoad.Load? = nil, recheck: (@Sendable (NotificationPlan) -> Bool)? = nil
     ) async -> UNNotificationContent {
         switch decision {
         case .untouched:
             return original
         case .show(let plan):
-            let shown = await content(for: plan, original: original, files: files)
-            guard let photo = plan.picture, let picture, await previewsShow() else { return shown }
+            guard let photo = plan.picture, let picture, await previewsShow() else {
+                return await content(for: plan, original: original, files: files)
+            }
             // The photo as the row's picture; on any failure the row is the same, as text.
-            guard let file = await picture(photo),
-                  let attachment = try? UNNotificationAttachment(
-                      identifier: "picture", url: file, options: [UNNotificationAttachmentOptionsTypeHintKey: UTType.jpeg.identifier]
-                  ),
-                  let c = shown.mutableCopy() as? UNMutableNotificationContent
-            else { return shown }
+            let file = await picture(photo)
+            // The fetch took time: a sign-out, a block or a chat that went meanwhile is judged
+            // again before anything of the message shows (security round 3, 2026-12-07).
+            guard recheck?(plan) ?? true else {
+                if let file { try? FileManager.default.removeItem(at: file) }
+                return await content(for: .generic, original: original, files: files)
+            }
+            let shown = await content(for: plan, original: original, files: files)
+            guard let file else { return shown }
+            guard let attachment = try? UNNotificationAttachment(
+                identifier: "picture", url: file, options: [UNNotificationAttachmentOptionsTypeHintKey: UTType.jpeg.identifier]
+            ), let c = shown.mutableCopy() as? UNMutableNotificationContent
+            else {
+                try? FileManager.default.removeItem(at: file)
+                return shown
+            }
             c.attachments = [attachment]
             return c
         case .clear(let thread, let through):

@@ -83,22 +83,25 @@ struct LiveMediaTests {
         // The notification extension's path for the same photo: the download URL with Ben's
         // token, the bucket, the check and the opening, a downscaled picture for the row.
         let store = try #require(await ben.engine.store)
-        let row = try #require(try await store.read { db in
-            try Row.fetchOne(
+        let client = try #require(ID16(uuidString: one))
+        struct Ref: Sendable { let id: String, key: Data, sha: Data, size: Int64 }
+        let ref = try await store.read { db -> Ref? in
+            guard let r = try Row.fetchOne(
                 db, sql: "SELECT a.server_id, a.key, a.sha256, a.byte_size FROM attachment a JOIN message m ON m.id = a.message_id WHERE m.client_id = ?",
-                arguments: [try #require(ID16(uuidString: one)).bytes]
-            )
-        })
-        let serverID: String = try #require(row["server_id"]), key: Data = try #require(row["key"]), sha: Data = try #require(row["sha256"])
+                arguments: [client.bytes]
+            ), let id: String = r["server_id"], let key: Data = r["key"], let sha: Data = r["sha256"] else { return nil }
+            return Ref(id: id, key: key, sha: sha, size: r["byte_size"])
+        }
+        let stored = try #require(ref)
         let picture = NotificationPicture(
-            id: try #require(ID16(uuidString: serverID)), key: key, sha256: try #require(Bytes32(sha)), size: UInt64(row["byte_size"] as Int64)
+            id: try #require(ID16(uuidString: stored.id)), key: stored.key, sha256: try #require(Bytes32(stored.sha)), size: UInt64(stored.size)
         )
         let token = try #require(try ben.secrets.read(.session))
         let shown = try #require(await NotificationPictureLoad.load(
             picture, api: url, token: token, client: "ios/1/1", transport: URLSessionTransport(), folder: picks.folder
         ))
-        let source = try #require(CGImageSourceCreateWithURL(shown as CFURL, nil))
-        let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        let shownImage = try #require(CGImageSourceCreateWithURL(shown as CFURL, nil))
+        let properties = try #require(CGImageSourceCopyPropertiesAtIndex(shownImage, 0, nil) as? [CFString: Any])
         #expect((properties[kCGImagePropertyPixelWidth] as? Int) == NotificationChoices.picturePixels)
 
         // Ten photos in one message, in the order picked.

@@ -53,7 +53,7 @@ final class StoreShotsTests: XCTestCase {
     /// phone from the page sheet.
     func testStore3Reader() {
         let wide = isWide
-        let app = launch(["-PlainOpen", Self.article] + (wide ? ["-PlainSidePane", "reader"] : []))
+        let app = launch(["-PlainOpen", Self.article] + (wide ? ["-PlainSidePane", "reader", "-PlainSidePaneWidth", "half"] : []))
         settle(app)
         if wide {
             pause(4)
@@ -61,15 +61,21 @@ final class StoreShotsTests: XCTestCase {
             app.buttons["more"].firstMatch.tap()
             let reader = app.buttons.matching(NSPredicate(format: "label == 'Show Reader' OR label == 'Reader'")).firstMatch
             if reader.waitFor(timeout: 4) { reader.tap() }
-            _ = app.webViews["readerView"].waitFor(timeout: 6)
-            pause(2.5)
+            let readerView = app.webViews["readerView"]
+            _ = readerView.waitFor(timeout: 6)
+            pause(1.5)
+            // A little way in: the bar settles to its reading size, which names the host only.
+            readerView.swipeUp(velocity: .slow)
+            pause(2)
         }
         attachEveryScreen("store-3-reader")
     }
 
     /// Wide screens show Messages in the side pane, beside a page (an empty tab would raise the
     /// keyboard).
-    private var besidePage: [String] { isWide ? ["-PlainOpen", Self.article] : [] }
+    private var besidePage: [String] {
+        isWide ? ["-PlainOpen", Self.article, "-PlainSidePane", "messages", "-PlainSidePaneWidth", "half"] : []
+    }
 
     /// 4. A group chat in Messages.
     func testStore4Chat() {

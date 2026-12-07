@@ -64,10 +64,17 @@ if let open = headline.firstIndex(of: "*"), let close = headline[headline.index(
     marked = NSRange(location: start, length: headline.distance(from: headline.index(after: open), to: close))
 }
 let textWidth = W * (landscape ? 0.70 : 0.84)
-let bounds = text.boundingRect(with: CGSize(width: textWidth, height: H), options: [.usesLineFragmentOrigin, .usesFontLeading])
+// Every frame keeps two lines' room for its headline, so a one-line headline's capture sits where
+// the others' do.
+let measured = text.boundingRect(with: CGSize(width: textWidth, height: H), options: [.usesLineFragmentOrigin, .usesFontLeading])
+let twoLines = NSAttributedString(string: "A\nA", attributes: text.attributes(at: 0, effectiveRange: nil))
+    .boundingRect(with: CGSize(width: textWidth, height: H), options: [.usesLineFragmentOrigin, .usesFontLeading])
+let bounds = CGRect(x: 0, y: 0, width: measured.width, height: max(measured.height, twoLines.height))
 let topMargin = H * (landscape ? 0.055 : 0.050)
 let textTop = topMargin
-let textRect = CGRect(x: (W - textWidth) / 2, y: H - textTop - ceil(bounds.height), width: textWidth, height: ceil(bounds.height))
+// A one-line headline sits centered in the two lines' room.
+let textRect = CGRect(x: (W - textWidth) / 2, y: H - textTop - ceil(bounds.height) + floor((bounds.height - measured.height) / 2),
+                      width: textWidth, height: ceil(measured.height))
 // Laid out once, drawn flipped into the text's rect, so the marked word's underline sits
 // exactly under its glyphs: a rounded Coral bar a little below the baseline.
 let storage = NSTextStorage(attributedString: text)
@@ -90,7 +97,8 @@ if let marked {
         var box = layout.boundingRect(forGlyphRange: part, in: container)
         let baseline = fragment.minY + layout.location(forGlyphAt: part.location).y
         let thickness = fontSize * 0.075
-        box = CGRect(x: box.minX + fontSize * 0.02, y: baseline + fontSize * 0.10, width: box.width - fontSize * 0.04, height: thickness)
+        // Below the descenders (g, y, p), as the site's underline sits.
+        box = CGRect(x: box.minX + fontSize * 0.02, y: baseline + fontSize * 0.17, width: box.width - fontSize * 0.04, height: thickness)
         let bar = CGPath(roundedRect: box, cornerWidth: thickness / 2, cornerHeight: thickness / 2, transform: nil)
         context.addPath(bar)
         context.setFillColor(rgb(0xFF6E5E))
@@ -114,7 +122,7 @@ let path = CGPath(roundedRect: shot, cornerWidth: radius, cornerHeight: radius, 
 
 // A soft lift under it, then the picture, then the paper cards' hairline edge.
 context.saveGState()
-context.setShadow(offset: CGSize(width: 0, height: -short * 0.012), blur: short * 0.05, color: rgb(0x0A2133, 0.20))
+context.setShadow(offset: CGSize(width: 0, height: -short * 0.010), blur: short * 0.035, color: rgb(0x0A2133, 0.14))
 context.addPath(path)
 context.setFillColor(paper)
 context.fillPath()

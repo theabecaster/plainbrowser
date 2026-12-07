@@ -4,7 +4,9 @@ import XCTest
 /// world and dives through the P into the app, which is whole and takes touches underneath.
 /// An isolated run plays it only with `-PlainSplash`. When it has ended, the app's window carries
 /// an element (`plainLaunchSplash`) whose value says how: "metal" (the GPU dive), "iris" (Core
-/// Animation), "crossfade" (Reduce Motion), "skipped" (a touch, a link) or "left".
+/// Animation), "crossfade" (Reduce Motion), "skipped" (a touch, a link) or "left", then who
+/// drew the fold that every splash plays first ("fold gpu", "fold ca") or "fold missed" (its
+/// pictures were not drawn by the first frame, which never waits for them on a normal launch).
 @MainActor
 final class LaunchSplashTests: XCTestCase {
     private var server: TestServer!
@@ -54,6 +56,12 @@ final class LaunchSplashTests: XCTestCase {
         return (CGFloat(rgba[0]) / 255, CGFloat(rgba[1]) / 255, CGFloat(rgba[2]) / 255)
     }
 
+    /// Every splash turns the P's corner over before the dive (owner, 2026-12-07), not only the
+    /// first run's.
+    private func assertFolded(_ how: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(how.contains("fold gpu") || how.contains("fold ca"), "the splash did not fold: \(how)", file: file, line: line)
+    }
+
     // MARK: The dive
 
     /// No tab: the dive ends on the focused search field with the keyboard up.
@@ -61,6 +69,7 @@ final class LaunchSplashTests: XCTestCase {
         let app = launch()
         let how = ending(app)
         XCTAssertTrue(how.hasPrefix("metal") || how.hasPrefix("iris"), "the dive did not run to its end: \(how)")
+        assertFolded(how)
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 5))
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "no tab: search with the keyboard up")
@@ -84,6 +93,7 @@ final class LaunchSplashTests: XCTestCase {
         app = launch(["-PlainTestStore"])
         let how = ending(app)
         XCTAssertTrue(how.hasPrefix("metal") || how.hasPrefix("iris"), "the dive did not run to its end: \(how)")
+        assertFolded(how)
         XCTAssertFalse(app.keyboards.firstMatch.exists, "the last tab opens with the bar resting, no keyboard")
         XCTAssertEqual(app.buttons["addressPill"].value as? String, "http://" + server.address("/launch"))
         XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10))
@@ -149,6 +159,22 @@ final class LaunchSplashTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 10), "the keyboard did not come once the splash ended")
     }
 
+    /// A touch while the corner turns over ends the splash at once, as it does the dive: the app
+    /// underneath is untouched and the keyboard comes.
+    func testATouchDuringTheFoldEndsIt() {
+        // Eight times slower: the turn lasts about 2.9 s, from 0.3 to 0.55 s after the first frame.
+        let app = launch(["-PlainSplashSlow", "8"])
+        // The turn has begun (it is chosen just before it starts); nothing on screen marks it.
+        pause(1.2)
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch.exists, "the splash ended by itself")
+        app.tapInWindow(CGVector(dx: 0.5, dy: 0.5))
+        let how = ending(app, within: 2)
+        XCTAssertTrue(how.hasPrefix("skipped"), how)
+        assertFolded(how)
+        XCTAssertTrue(app.textFields["searchField"].hasKeyboardFocus, "the tap that ended the splash acted on the app")
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 10), "the keyboard did not come once the splash ended")
+    }
+
     /// The first run: the dive opens onto the intro.
     func testTheIntroComesAfterTheSplash() {
         let app = XCUIApplication.isolated()
@@ -156,6 +182,7 @@ final class LaunchSplashTests: XCTestCase {
         app.launch()
         let how = ending(app)
         XCTAssertTrue(how.hasPrefix("metal") || how.hasPrefix("iris"), how)
+        assertFolded(how)
         XCTAssertTrue(app.buttons["introSkip"].waitFor(timeout: 5), "the intro is not under the splash")
     }
     #endif

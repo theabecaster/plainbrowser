@@ -72,8 +72,12 @@ for key in ${(s:,:)only}; do
   sim_boot $udid
   xcrun simctl ui $udid appearance light
   xcrun simctl keychain $udid add-root-cert $out/cert/ca.pem
-  # Apple's own screenshots' status bar: 9:41, full signal, a full battery.
-  xcrun simctl status_bar $udid override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
+  # Apple's own screenshots' status bar: 9:41 (12-hour, US English, on the Messages world's
+  # Saturday), full signal, a full battery.
+  xcrun simctl spawn $udid defaults write -g AppleLocale en_US
+  xcrun simctl spawn $udid defaults write -g AppleLanguages -array en-US
+  xcrun simctl spawn $udid defaults write -g AppleICUForce12HourTime -bool true
+  xcrun simctl status_bar $udid override --time 2026-12-05T09:41:00 --dataNetwork wifi --wifiMode active --wifiBars 3 \
     --cellularMode active --cellularBars 4 --operatorName "" --batteryState discharging --batteryLevel 100
   if [[ $key == duo ]]; then
     scripts/duo-fold.sh $name Open > $out/raw/duo-fold.log 2>&1 \
@@ -83,7 +87,7 @@ for key in ${(s:,:)only}; do
   dir=$out/raw/$key
   rm -rf $dir; mkdir -p $dir
   result=$dir/result.xcresult
-  env TEST_RUNNER_PLAIN_STORE_SHOTS=1 TEST_RUNNER_PLAIN_STORE_WIDE=$wide TEST_RUNNER_PLAIN_STORE_PROXY=$port \
+  env TEST_RUNNER_PLAIN_STORE_SHOTS=1 TEST_RUNNER_PLAIN_STORE_WIDE=$wide TEST_RUNNER_PLAIN_STORE_PROXY=$port TEST_RUNNER_PLAIN_STORE_SIZE=$key \
     xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" -derivedDataPath build/sim \
     -resultBundlePath $result -only-testing:PlainUITests/StoreShotsTests \
     -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \

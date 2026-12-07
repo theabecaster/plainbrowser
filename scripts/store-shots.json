@@ -4,7 +4,6 @@
     { "id": "store-2-blocking",  "headline": "Blocks ads\nand *trackers*." },
     { "id": "store-4-chat",      "headline": "Chat with *friends*,\nend-to-end encrypted." },
     { "id": "store-9-friends",   "headline": "Add friends by username,\ncode or *nearby*." },
-    { "id": "store-9-friends-live", "headline": "Add friends by username,\ncode or *nearby*." },
     { "id": "store-3-reader",    "headline": "The *article*,\nnot the clutter." },
     { "id": "store-7-private",   "headline": "Private tabs,\nkept out of *history*." },
     { "id": "store-5-messages",  "headline": "*Messages*,\nright in your browser." },

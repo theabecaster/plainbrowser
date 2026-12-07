@@ -75,6 +75,7 @@ final class StoreShotsTests: XCTestCase {
     func testStore4Chat() {
         let app = launch(besidePage + ["-PlainMessagesDesign", "store", "-PlainMessagesOpen", "conversation:0"])
         _ = app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 30)
+        if isWide { settle(app) }
         pause(3)
         attachEveryScreen("store-4-chat")
     }
@@ -83,6 +84,7 @@ final class StoreShotsTests: XCTestCase {
     func testStore5Messages() {
         let app = launch(besidePage + ["-PlainMessagesDesign", "store", "-PlainMessagesOpen", "list"])
         _ = app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30)
+        if isWide { settle(app) }
         pause(3)
         attachEveryScreen("store-5-messages")
     }
@@ -116,14 +118,13 @@ final class StoreShotsTests: XCTestCase {
         attachEveryScreen("store-8-split")
     }
 
-    /// 9. Add Friends: by username, by code or nearby, with requests waiting (the Passport's
-    /// scripted scenes). Two takes; the copy picks one.
-    func testStore9Friends() {
-        for (scene, name) in [("add", "store-9-friends"), ("add-live", "store-9-friends-live")] {
-            let app = launch(["-PlainPassport", scene])
-            pause(5)
-            attachEveryScreen(name)
-            app.terminate()
-        }
+    /// 9. Add Friends: by username, by code or nearby, with requests waiting and people nearby
+    /// (the Passport's scripted scene). Not on the iPad, where it is a small sheet in the middle
+    /// of an empty screen.
+    func testStore9Friends() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["PLAIN_STORE_SIZE"] == "ipad", "a phone's and the Duo's shot")
+        let app = launch(["-PlainPassport", "add-live"])
+        pause(5)
+        attachEveryScreen("store-9-friends")
     }
 }

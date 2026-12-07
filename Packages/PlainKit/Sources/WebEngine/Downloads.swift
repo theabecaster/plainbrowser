@@ -16,6 +16,8 @@ public final class Download: Identifiable {
         case finished(URL)
         case failed(String)
         case cancelled
+        /// A Wallet pass, handed to the system's Add to Wallet sheet: no file was kept.
+        case inWallet
     }
 
     public let id: UUID
@@ -27,6 +29,12 @@ public final class Download: Identifiable {
     public let isPrivate: Bool
     public internal(set) var filename: String
     public internal(set) var state = State.inProgress
+    /// A Wallet pass (`WalletPassRules`), known once WebKit has the response: it goes to the Add to
+    /// Wallet sheet when it ends, and is no row in Downloads.
+    public internal(set) var isWalletPass = false
+    /// A Wallet pass that Wallet couldn't take (PassKit couldn't read it): saved as a download
+    /// instead, and its toast says so.
+    public internal(set) var isUnreadablePass = false
     /// When it finished, for the kept list's order.
     @ObservationIgnored var finishedAt: Date?
     /// WebKit's progress, updated many times a second, so it is not observed: bind it with
@@ -77,7 +85,7 @@ public final class Download: Identifiable {
     public var canRetry: Bool {
         switch state {
         case .failed, .cancelled: break
-        case .inProgress, .finished: return false
+        case .inProgress, .finished, .inWallet: return false
         }
         guard let scheme = sourceURL?.scheme?.lowercased(), ["http", "https", "data"].contains(scheme) else { return false }
         // A closed tab keeps no pool (`WebViewPool.close`).
@@ -126,6 +134,8 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     public private(set) var downloads: [Download] = []
 
     @ObservationIgnored private let store: (any DownloadListStore)?
+    /// Reads Wallet passes off the main thread; tests stand in for PassKit.
+    @ObservationIgnored public var walletPasses = WalletPassReader.passKit
     @ObservationIgnored private var active: [ObjectIdentifier: Download] = [:]
     @ObservationIgnored private var frames: [ObjectIdentifier: WKFrameInfo] = [:]
     /// Blob fallbacks in progress (they no longer have a `WKDownload`).
@@ -296,8 +306,17 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         _ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String
     ) async -> URL? {
         guard let item = active[ObjectIdentifier(download)] else { return nil }
-        let name = NavigationRules.sanitizedFilename(suggestedFilename)
+        var name = NavigationRules.sanitizedFilename(suggestedFilename)
+        let isPass = WalletPassRules.isPass(mimeType: response.mimeType, filename: suggestedFilename, url: response.url ?? item.sourceURL)
+        // A pass saved as a file keeps a name Wallet and Files know (`/ticket` gives "ticket").
+        if isPass { name = WalletPassRules.passFilename(name, mimeType: response.mimeType) }
         item.filename = name
+        // A Wallet pass goes to the Add to Wallet sheet, not to Downloads, where this device can
+        // add passes and a window is there to show the sheet.
+        if isPass, item.pool?.host != nil, walletPasses.canAddPasses() {
+            item.isWalletPass = true
+            downloads.removeAll { $0 === item }
+        }
         let staging = stagingDirectory.appending(path: item.id.uuidString, directoryHint: .isDirectory).appending(path: name)
         guard (try? await Self.makeFolder(staging.deletingLastPathComponent())) != nil else { return nil }
         // Cancelled while the folder was being made.
@@ -316,16 +335,63 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
             return
         }
         Task {
-            do {
-                let (file, bytes) = try await moveIntoDownloads(staging, named: item.filename)
-                if item.progress.completedUnitCount <= 0 { item.progress.completedUnitCount = bytes }
-                item.filename = file.lastPathComponent
-                end(item, .finished(file))
-            } catch {
-                await Self.delete(staging.deletingLastPathComponent())
-                end(item, .failed(error.localizedDescription))
+            if item.isWalletPass {
+                if await offerToWallet(await WalletPassReader.contents(of: staging), from: item) {
+                    await Self.delete(staging.deletingLastPathComponent())
+                    return
+                }
+            }
+            await finish(item, staging: staging)
+            closeBlankPopup(of: item)
+        }
+    }
+
+    /// Moves the finished file into Downloads and ends the row.
+    private func finish(_ item: Download, staging: URL) async {
+        do {
+            let (file, bytes) = try await moveIntoDownloads(staging, named: item.filename)
+            if item.progress.completedUnitCount <= 0 { item.progress.completedUnitCount = bytes }
+            item.filename = file.lastPathComponent
+            end(item, .finished(file))
+        } catch {
+            await Self.delete(staging.deletingLastPathComponent())
+            end(item, .failed(error.localizedDescription))
+        }
+    }
+
+    // MARK: Wallet passes
+
+    /// Reads `data` as passes (off the main thread) and shows the Add to Wallet sheet. True when
+    /// the sheet is up and the download ended; false when the passes can't be read (or there are
+    /// no bytes: too big to be a pass) or shown: the row is back in Downloads, marked so its toast
+    /// says Wallet couldn't take it, and the caller saves the file.
+    private func offerToWallet(_ data: Data?, from item: Download) async -> Bool {
+        if let data, let passes = await walletPasses.read(data), let host = item.pool?.host {
+            // The tab a link opened only for the pass closes once the sheet does.
+            let shown = host.download(item, addToWallet: passes) { [weak self, weak tab = item.tab, weak pool = item.pool] in
+                guard let tab, let pool else { return }
+                self?.closeBlankPopup(tab, in: pool)
+            }
+            if shown {
+                downloads.removeAll { $0 === item }
+                end(item, .inWallet)
+                return true
             }
         }
+        item.isWalletPass = false
+        item.isUnreadablePass = true
+        if !downloads.contains(where: { $0 === item }) { downloads.append(item) }
+        return false
+    }
+
+    private func closeBlankPopup(of item: Download) {
+        guard item.isUnreadablePass, let tab = item.tab, let pool = item.pool else { return }
+        closeBlankPopup(tab, in: pool)
+    }
+
+    private func closeBlankPopup(_ tab: Tab, in pool: WebViewPool) {
+        guard tab.pool === pool else { return }
+        pool.closeIfBlankPopup(tab)
     }
 
     public func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
@@ -366,14 +432,21 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
                     UserScripts.readBlobSource, arguments: ["url": url.absoluteString], in: frame,
                     contentWorld: UserScripts.world
                 )
-                guard let result = value as? [String: Any], let base64 = result["data"] as? String else {
+                guard let result = value as? [String: Any], let base64 = result["data"] as? String,
+                      let data = await Self.decode(base64: base64)
+                else {
                     throw URLError(.cannotDecodeContentData)
+                }
+                if item.isWalletPass
+                    || (WalletPassRules.isPass(mimeType: result["type"] as? String, filename: item.filename, url: nil)
+                        && item.pool?.host != nil && walletPasses.canAddPasses()) {
+                    if await offerToWallet(data, from: item) { return }
                 }
                 guard let destination = await reserveDestination(for: item.filename) else {
                     throw URLError(.cannotCreateFile)
                 }
                 defer { reserved.remove(destination) }
-                let bytes = try await Self.write(base64: base64, to: destination)
+                let bytes = try await Self.write(data, to: destination)
                 // The list shows the size from the progress, as for WebKit's downloads.
                 item.progress.totalUnitCount = Int64(bytes)
                 item.progress.completedUnitCount = Int64(bytes)
@@ -382,6 +455,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
             } catch {
                 end(item, .failed(error.localizedDescription))
             }
+            closeBlankPopup(of: item)
         }
     }
 
@@ -409,6 +483,8 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
             backgroundTask?.end()
             backgroundTask = nil
         }
+        // A pass that failed on its way gets its row back, so the toast's Show finds it (and Retry).
+        if item.isWalletPass, state != .inWallet, !downloads.contains(where: { $0 === item }) { downloads.append(item) }
         item.state = state
         if case .finished(let file) = state {
             item.finishedAt = Date()
@@ -461,6 +537,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         case .finished: "finished"
         case .failed: "failed"
         case .cancelled: "cancelled"
+        case .inWallet: "inWallet"
         }
     }
 
@@ -532,8 +609,12 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     }
 
     @concurrent
-    nonisolated static func write(base64: String, to destination: URL) async throws -> Int {
-        guard let data = Data(base64Encoded: base64) else { throw URLError(.cannotDecodeContentData) }
+    nonisolated static func decode(base64: String) async -> Data? {
+        Data(base64Encoded: base64)
+    }
+
+    @concurrent
+    nonisolated static func write(_ data: Data, to destination: URL) async throws -> Int {
         try data.write(to: destination, options: .withoutOverwriting)
         return data.count
     }

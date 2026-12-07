@@ -259,6 +259,30 @@ extension AppDatabase {
         }
     }
 
+    /// The hosts of the most used pages (`limit` by frecency, through its index) and of every
+    /// favorite, lowercased, without `www.`: what a typed address that can't be found is compared
+    /// with (`HostCorrection`). One bounded read, off the main thread.
+    public func knownHosts(limit: Int = FixedChoices.correctionHistoryPages) async throws -> Set<String> {
+        try await writer.read { db in
+            var hosts = Set<String>()
+            let addresses = try String.fetchAll(
+                db, sql: "SELECT address FROM \(Schema.historyPlace) ORDER BY frecency DESC LIMIT ?", arguments: [limit]
+            )
+            for address in addresses {
+                let host = AddressBarSuggestions.siteKey(address)
+                // Neither a user nor a port is part of the name.
+                let afterUser = host.split(separator: "@").last.map(String.init) ?? host
+                let name = afterUser.split(separator: ":", maxSplits: 1).first.map(String.init) ?? afterUser
+                if !name.isEmpty { hosts.insert(name.lowercased()) }
+            }
+            for favorite in try Self.favoritesInOrder(db) {
+                guard let host = favorite.url.host()?.lowercased() else { continue }
+                hosts.insert(host.hasPrefix("www.") ? String(host.dropFirst(4)) : host)
+            }
+            return hosts
+        }
+    }
+
     /// The newest visits first.
     public func recentVisits(limit: Int) async throws -> [HistoryVisit] {
         try await writer.read { db in

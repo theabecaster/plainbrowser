@@ -32,7 +32,7 @@ final class NearbyPairTests: XCTestCase {
         // The other phone shows within a few seconds of both being open (the peer may still be
         // signing up: up to two minutes for it to arrive at all).
         let add = app.descendants(matching: .any)["addFriends.add.\(them)"].firstMatch
-        let found = add.waitForExistence(timeout: 120)
+        let found = add.waitFor(timeout: 120)
         shot("\(role)-found")
         XCTAssertTrue(found, "\(me) never saw @\(them) nearby")
 
@@ -40,20 +40,20 @@ final class NearbyPairTests: XCTestCase {
             // Ana adds Ben: one tap sends the request.
             add.tap()
             let sent = app.staticTexts.matching(NSPredicate(format: "label == %@", "@\(them) · Requested")).firstMatch
-            XCTAssertTrue(sent.waitForExistence(timeout: 30), "Add on @\(them) shows it was sent")
+            XCTAssertTrue(sent.waitFor(timeout: 30), "Add on @\(them) shows it was sent")
             shot("a-sent")
             // Ben accepts on his phone: Ana sees the match live.
             let matched = app.staticTexts.matching(NSPredicate(format: "label == %@", "@\(them) · Friends")).firstMatch
-            XCTAssertTrue(matched.waitForExistence(timeout: 90), "Ana sees Ben accept, live")
+            XCTAssertTrue(matched.waitFor(timeout: 90), "Ana sees Ben accept, live")
             shot("a-matched")
         } else {
             // Ben sees Ana's request live in Friend Requests, and accepts in place.
             let accept = app.descendants(matching: .any)["addFriends.requestAccept"].firstMatch
-            XCTAssertTrue(accept.waitForExistence(timeout: 90), "Ben sees Ana's add live")
+            XCTAssertTrue(accept.waitFor(timeout: 90), "Ben sees Ana's add live")
             shot("b-incoming")
             accept.tap()
             let matched = app.staticTexts.matching(NSPredicate(format: "label == %@", "@\(them) · Friends")).firstMatch
-            XCTAssertTrue(matched.waitForExistence(timeout: 30), "Ben sees the match")
+            XCTAssertTrue(matched.waitFor(timeout: 30), "Ben sees the match")
             shot("b-matched")
             // Stay open a while, so Ana's phone sees the accept before this one closes.
             pause(20)
@@ -63,21 +63,21 @@ final class NearbyPairTests: XCTestCase {
     /// Signed out: Messages opens the Passport's sign-in. Test Sign-In, then the name and handle.
     private func signUp(_ app: XCUIApplication, handle: String, name: String) {
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        XCTAssertTrue(field.waitFor(timeout: 15))
         if field.hasKeyboardFocus { app.closeSearchSheet() }
-        XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["more"].waitFor(timeout: 5))
         app.buttons["more"].tap()
         let messages = app.buttons["menu.messages"]
-        XCTAssertTrue(messages.waitForExistence(timeout: 5), "Messages in More")
+        XCTAssertTrue(messages.waitFor(timeout: 5), "Messages in More")
         messages.tap()
         let testSignIn = app.buttons["passportTestSignIn"].firstMatch
-        for _ in 0..<6 where !testSignIn.waitForExistence(timeout: 2) {
+        for _ in 0..<6 where !testSignIn.waitFor(timeout: 2) {
             app.descendants(matching: .any)["passport"].firstMatch.swipeUp()
         }
         XCTAssertTrue(testSignIn.exists, "Test Sign-In on the sign-in form")
         testSignIn.tap()
         let handleField = app.textFields["passportHandleField"].firstMatch
-        XCTAssertTrue(handleField.waitForExistence(timeout: 30), "the handle step after sign-in")
+        XCTAssertTrue(handleField.waitFor(timeout: 30), "the handle step after sign-in")
         let nameField = app.textFields["passportNameField"].firstMatch
         if nameField.exists {
             nameField.tap()

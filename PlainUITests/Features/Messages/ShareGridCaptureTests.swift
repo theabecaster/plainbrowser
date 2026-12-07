@@ -33,17 +33,17 @@ final class ShareGridCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainMessagesDesign", "crowd"] + extraArguments
         app.launch()
         let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(field.waitFor(timeout: 20))
         field.typeText(server.address("/long") + "\n")
-        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 30))
         let more = app.buttons["more"].firstMatch
-        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        XCTAssertTrue(more.waitFor(timeout: 10))
         more.tap()
         let send = app.buttons["menu.sendInPlain"].firstMatch
-        XCTAssertTrue(send.waitForExistence(timeout: 10), "a page with someone to send to has Send in Plain")
+        XCTAssertTrue(send.waitFor(timeout: 10), "a page with someone to send to has Send in Plain")
         send.tap()
         let people = app.descendants(matching: .any).matching(identifier: "sendPage.person")
-        XCTAssertTrue(people.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(people.firstMatch.waitFor(timeout: 10))
         pause(1.2)
         shot("\(prefix)-many")
 
@@ -55,7 +55,7 @@ final class ShareGridCaptureTests: XCTestCase {
         pause(0.6)
         shot("\(prefix)-picked")
         let message = app.descendants(matching: .any).matching(identifier: "sendPage.message").firstMatch
-        if message.waitForExistence(timeout: 5) {
+        if message.waitFor(timeout: 5) {
             message.tap()
             message.typeText("Saturday, 10 am?")
             if !app.keyboards.firstMatch.exists { message.tap() }
@@ -65,7 +65,7 @@ final class ShareGridCaptureTests: XCTestCase {
 
         // A live search with the keyboard up, then one that finds nobody.
         let search = app.descendants(matching: .any).matching(identifier: "sendPage.search").firstMatch
-        if search.waitForExistence(timeout: 5) {
+        if search.waitFor(timeout: 5) {
             search.tap()
             search.typeText("an")
             if !app.keyboards.firstMatch.exists { search.tap() }

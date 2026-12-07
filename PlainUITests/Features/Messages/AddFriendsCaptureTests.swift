@@ -50,7 +50,7 @@ final class AddFriendsCaptureTests: XCTestCase {
             shot(name)
             if scene == "add" {
                 let more = app.descendants(matching: .any)["addFriends.requestMore"].firstMatch
-                if more.waitForExistence(timeout: 5) {
+                if more.waitFor(timeout: 5) {
                     more.tap()
                     pause(1)
                     shot("af-22-request-menu")
@@ -58,7 +58,7 @@ final class AddFriendsCaptureTests: XCTestCase {
             }
             if scene == "add-live" {
                 let menu = app.descendants(matching: .any)["addFriends.nearbyMenu"].firstMatch
-                if menu.waitForExistence(timeout: 5) {
+                if menu.waitFor(timeout: 5) {
                     menu.tap()
                     pause(1)
                     shot("af-23-nearby-menu")
@@ -100,7 +100,7 @@ final class AddFriendsCaptureTests: XCTestCase {
     func testCapture3Keyboard() throws {
         let app = launch("add-empty")
         let field = app.textFields["addFriends.field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "Add Friends has its field")
+        XCTAssertTrue(field.waitFor(timeout: 10), "Add Friends has its field")
         field.tap()
         pause(1)
         shot("kb-01-focused")
@@ -133,22 +133,22 @@ final class AddFriendsCaptureTests: XCTestCase {
     /// its Add Friends row and "Add @zoe", and a group's Add People with someone asked.
     func testCapture5Messages() throws {
         var app = launchMessages("empty")
-        _ = app.descendants(matching: .any)["messages.empty"].firstMatch.waitForExistence(timeout: 30)
+        _ = app.descendants(matching: .any)["messages.empty"].firstMatch.waitFor(timeout: 30)
         pause(1.5)
         shot("ms-01-empty")
         app.terminate()
 
         app = launchMessages("standard")
-        _ = app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30)
+        _ = app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30)
         pause(2)
         shot("ms-02-list")
         let new = onScreen(app.buttons.matching(identifier: "messages.new"))
-        if new.waitForExistence(timeout: 5) {
+        if new.waitFor(timeout: 5) {
             new.tap()
             pause(1.5)
             shot("ms-03-new-message")
             let search = app.descendants(matching: .any)["messages.people.search"].firstMatch
-            if search.waitForExistence(timeout: 5) {
+            if search.waitFor(timeout: 5) {
                 search.tap()
                 search.typeText("zoe")
                 pause(1.2)
@@ -159,13 +159,13 @@ final class AddFriendsCaptureTests: XCTestCase {
         }
         let groups = app.descendants(matching: .any)
             .matching(NSPredicate(format: "(identifier == 'messages.pinned' OR identifier == 'messages.row') AND label BEGINSWITH 'Run club'"))
-        if groups.firstMatch.waitForExistence(timeout: 5) {
+        if groups.firstMatch.waitFor(timeout: 5) {
             onScreen(groups).tap()
             pause(1.5)
             onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
             pause(1.2)
             let infoTitle = app.staticTexts["Info"].firstMatch
-            if !app.buttons["chat.info.add"].firstMatch.isHittable, infoTitle.waitForExistence(timeout: 5) {
+            if !app.buttons["chat.info.add"].firstMatch.isHittable, infoTitle.waitFor(timeout: 5) {
                 infoTitle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                     .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
                 pause(1)
@@ -176,7 +176,7 @@ final class AddFriendsCaptureTests: XCTestCase {
                 pause(0.6)
             }
             let add = app.buttons["chat.info.add"].firstMatch
-            if add.waitForExistence(timeout: 5) {
+            if add.waitFor(timeout: 5) {
                 add.tap()
                 pause(1.5)
                 shot("ms-05-add-people")
@@ -192,14 +192,14 @@ final class AddFriendsCaptureTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]?.hasSuffix("-17") ?? false, "the 17 row only")
         var app = launch("find:ben", slow: true)
         let add = app.descendants(matching: .any)["addFriends.add.ben"].firstMatch
-        if add.waitForExistence(timeout: 15) {
+        if add.waitFor(timeout: 15) {
             add.tap()
             burst("mo-add")
         }
         app.terminate()
         app = launch("add", slow: true)
         let accept = app.descendants(matching: .any)["addFriends.requestAccept"].firstMatch
-        if accept.waitForExistence(timeout: 15) {
+        if accept.waitFor(timeout: 15) {
             pause(2)
             accept.tap()
             burst("mo-accept")
@@ -231,7 +231,7 @@ final class AddFriendsCaptureTests: XCTestCase {
         app.launch()
         // Beside the page (a wide window) launch opens the address field's search: Cancel first.
         let cancel = app.buttons["search.cancel"].firstMatch
-        if cancel.waitForExistence(timeout: 3), cancel.isHittable {
+        if cancel.waitFor(timeout: 3), cancel.isHittable {
             cancel.tap()
             pause(1)
         }
@@ -241,7 +241,7 @@ final class AddFriendsCaptureTests: XCTestCase {
     /// The copy of an element that is on screen: beside the page the full-screen Messages keeps
     /// a hidden copy of the same controls.
     private func onScreen(_ query: XCUIElementQuery) -> XCUIElement {
-        _ = query.firstMatch.waitForExistence(timeout: 10)
+        _ = query.firstMatch.waitFor(timeout: 10)
         return query.allElementsBoundByIndex.first { $0.isHittable } ?? query.firstMatch
     }
 

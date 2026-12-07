@@ -1,0 +1,327 @@
+# Glyphs and motion
+
+The one reference for how Plain's screens draw symbols and how they move. Every lane follows it,
+Messages first. It extends `docs/ui-reference.md` ("Visual and motion", "Haptics") and the motion
+table in `docs/plan.md` §5; where they disagree, the newer rule here wins and the older doc gets a
+pointer.
+
+Owner, 2026-12-07: "it fits our glyphs design, simple yet elegant, and meaningful animation, as
+well as well-thought-out transition animations and motion graphics in general. Always
+performant." Owner, 2026-12-04: show state with motion and symbols, never unclear; every string
+earns its place.
+
+Code: `DesignSystem/Glyph.swift` (`Glyph`, `GlyphSize`), `DesignSystem/Motion.swift` and
+`DesignSystem/MotionKinds.swift` (`Motion`), `DesignSystem/Haptic.swift` (`Haptic`).
+Tests: `DesignSystemTests/GlyphTests.swift`, `DesignSystemTests/MotionKindsTests.swift`.
+
+## 1. Principles
+
+1. **One symbol, one meaning.** The same action shows the same symbol in a menu, a swipe, a
+   button and a row. A symbol Plain already uses for something else is taken.
+2. **Motion says what happened.** Things move from where they were to where they now are. A move
+   that only decorates is cut.
+3. **Nothing waits for motion.** Every animation can be interrupted and picked up from where it is
+   drawn. Input is never blocked.
+4. **No bounce unless something earned it:** a finger's flick, or a celebration (§3.6).
+5. **Reduce Motion keeps the meaning.** Every move becomes a 0.2 s crossfade; haptics stay.
+6. **120 Hz or it does not ship.** Transform and opacity only, laid out before the first frame
+   (§5).
+
+## 2. Glyphs
+
+### 2.1 Which symbol
+
+Use `Glyph` for any symbol a second screen could need: `UIImage(glyph: .reply, size: .row)`,
+`Image(glyph: .reply)`, `Label("Reply", glyph: .reply)`. Its raw value is the SF Symbol's name,
+and Swift refuses two cases with one name, so a symbol cannot quietly mean two things. A symbol
+only one screen uses may stay a literal; when a second screen needs it, it moves into `Glyph`.
+
+| Meaning | Glyph | Symbol |
+|---|---|---|
+| Private browsing (action / state / leave) | `privateBrowsing`, `privateMark`, `leavePrivate` | `hand.raised`, `hand.raised.fill`, `hand.raised.slash` |
+| Reply / replying (the composer's line) | `reply` | `arrowshape.turn.up.left` (`.fill` on the line) |
+| Copy, Copy Link, Share | `copy`, `copyLink`, `share` | `doc.on.doc`, `link`, `square.and.arrow.up` |
+| Open in a tab | `open` | `arrow.up.forward.app` |
+| Edit, Delete, Unsend | `edit`, `delete`, `unsend` | `pencil`, `trash`, `arrow.uturn.backward.circle` |
+| Try again, reload a part | `retry` | `arrow.clockwise` |
+| Report, Block, Unblock | `report`, `block`, `unblock` | `flag`, `nosign`, `person.crop.circle.badge.checkmark` |
+| Mute (action), Unmute and Notifications | `mute`, `notifications` | `bell.slash`, `bell` |
+| Pin, Unpin, Mark Unread, Mark Read | `pin`, `unpin`, `markUnread`, `markRead` | `pin`, `pin.slash`, `message.badge`, `message` |
+| Send in Plain (from outside a chat) | `sendInPlain` | `paperplane` |
+| Send (composer) | `send` | `arrow.up` on an ink plate |
+| Go on from a field | `submit` | `arrow.forward.circle.fill`, hierarchical |
+| Back, open a screen, open in place | `back`, `disclosure`, `expand` | `chevron.backward`, `chevron.forward`, `chevron.down` |
+| Close a sheet or card / end a line above a field | `close`, `dismiss` | `xmark`, `xmark.circle.fill` |
+| New Message, Search | `newMessage`, `search` | `square.and.pencil`, `magnifyingglass` |
+| Yes (picked, a field that is right, a step done) / not picked | `checked`, `unchecked` | `checkmark.circle.fill`, `circle` |
+| Not sent, waiting to send | `notSent`, `waiting` | `exclamationmark.circle.fill` (Coral), `clock` |
+| Muted, pinned, key changed, offline | `muted`, `pinned`, `keyChanged`, `offline` | `bell.slash.fill`, `pin.fill`, `person.badge.key.fill`, `wifi.slash` |
+| Verified person | `verified` | `checkmark.seal.fill` |
+| Messages, Site Comments, Passport | `messages`, `siteComments`, `passport` | `bubble.left.and.bubble.right`, `text.bubble`, `person.crop.circle` |
+| Add a Friend, Requests, Group | `addFriend`, `requests`, `group` | `person.badge.plus`, `person.crop.circle.badge.questionmark`, `person.2.fill` |
+| People Nearby, looking | `nearby`, `looking` | `person.wave.2`, `dot.radiowaves.left.and.right` |
+| Photo, Camera, Play | `photo`, `camera`, `play` | `photo`, `camera`, `play.fill` |
+
+Rules:
+
+- **Outline for an action, filled for a state on content.** A menu item, a button or a swipe is
+  outline (`bell.slash`). The mark the action leaves on a row or a header is filled
+  (`bell.slash.fill`). A thing (a group's avatar, Play on a video) is filled.
+- **Directions mirror.** `forward`/`backward`, never `right`/`left` arrows or chevrons, so
+  right-to-left languages read the right way.
+- **A slash undoes.** `pin.slash`, `bell.slash`: only for the opposite of the same action.
+- **Clock means waiting to send. Coral means did not send.** Neither appears for anything else.
+- **The hand is private browsing.** Never Block, never a content blocker.
+
+### 2.2 Sizes and weights
+
+A glyph beside text takes that text's style, so it grows with Dynamic Type and carries the text's
+weight. Fixed point sizes only in fixed chrome (the button bar, the pill: Safari's rule) and on
+plates.
+
+| Place | `GlyphSize` | Configuration |
+|---|---|---|
+| Sheet header control (New Message, Back) | `.header` | body, large, semibold |
+| Row's leading symbol | `.row` | body, regular, accent |
+| Row's status mark (muted, waiting, not sent) | `.status` | footnote, small, secondary ink (Coral for not sent) |
+| Inside a line of text | `.inline(style)` | the line's style, small |
+| Disclosure chevron | `.disclosure` | footnote, semibold, tertiary |
+| Empty screen's symbol | `.empty` | title1, regular, secondary ink |
+| On a round plate (Send, Play, a card's ×) | `.plate(diameter:)` | 45% of the diameter, semibold |
+| Button bar (fixed chrome) | literal | 19 pt, medium (`ButtonBar`) |
+
+- Weight follows the text. Only header controls, disclosure chevrons and plates go to
+  semibold; nothing goes bold except a plate glyph at 12 pt or under (a tab card's ×).
+- **Rendering:** monochrome, tinted by role: accent for actions and row symbols, secondary ink
+  for status, Coral for failure, Horizon for private. Hierarchical only for a filled circle
+  button (`submit`, `dismiss`), so the circle reads lighter than its arrow. Never multicolor or
+  palette.
+
+### 2.3 Dots, counts and badges
+
+- **A dot says new.** Unread is a 10 pt accent dot in the leading margin of a row
+  (`MessagesDesign.unreadDot`); on a pinned avatar, 12 pt with a 2 pt paper ring at its top
+  trailing corner.
+- **A number only when it matters:** from two on (a row's unread count), or a count the user acts
+  on (Requests 2). In the row's trailing meta, secondary ink; a capsule only in the list's count.
+- **A corner mark asks for something:** a pinned avatar's lower corner carries Not sent (Coral)
+  or Key changed (accent), one at a time, in that order.
+- Never a red badge: red is failure, and failure is Coral.
+
+### 2.4 Symbol effects
+
+- `.contentTransition(.symbolEffect(.replace))` when a symbol changes state in place (checked,
+  unchecked; Send turning into Done while editing; Mute and Unmute).
+- `.symbolEffect(.bounce)` once, non-repeating, when a step the user waited for is done (Report
+  sent). Not on taps whose result shows anyway.
+- `.symbolEffect(.variableColor.iterative)` only while a wait has no known end (looking for
+  people nearby), and only while on screen.
+- All three are off under Reduce Motion (`isActive: !reduceMotion`), and the state still shows
+  by the symbol itself. No `.pulse`, `.wiggle` or `.rotate` loops.
+
+## 3. Motion tokens
+
+Pick from the table by the kind of change. Each has a `Spring` value (for `SpringDriver` and
+tests) and the same spring as an `Animation`. Never write a spring literal in a feature; if no
+kind fits, add one here with a reason, and a test in `MotionKindsTests` for the rule it keeps.
+
+| Kind | Token | Value | Why |
+|---|---|---|---|
+| Small state change: a highlight, an armed mark, a symbol's tint, a line under a field | `Motion.quick` | snappy 0.15 s | Answers in the next frames; too short to watch |
+| Selection pill or segment moving | `Motion.segmentChange` (messages-entry) | spring 0.32 s, bounce 0 | A tap, not a flick; the leaving word fades in `segmentLabelOut` (0.1 s), the arriving one after `segmentLabelInDelay` |
+| A selection mark in a list (the strip's Lagoon ring, a checkmark) | `Motion.quick` + `.replace` | snappy 0.15 s | Nothing slides; the mark fades out on one and in on the other |
+| Content changing size or place in a screen: a message arriving, a card folding to a line, a section opening | `Motion.content` | spring 0.32 s, bounce 0 | Nothing threw it; the length Messages already used three times |
+| A new message rising from the composer | `Motion.content` + `Motion.rowRise` | 18 pt | Reads as coming from the field |
+| A row leaving | `Motion.stepFadeOut`, then `Motion.content` | 0.08 s linear, then the gap closes | Its ink goes first, so the gap never shows a half-row |
+| Reflowing many items (cards, Nearby's list) | `Motion.reflow` | snappy 0.3 s | The existing reflow |
+| A part opening in place in a form | `Motion.reveal` | spring 0.36 s, bounce 0 | Field and keyboard arrive together |
+| A screen rising over the page (Messages, a page from under the pane) | `Motion.surfaceArrive` | spring 0.38 s, bounce 0 | Covers the whole window: a touch longer than a sheet |
+| That screen going | `Motion.surfaceLeave` | spring 0.32 s, bounce 0 | Leaving never keeps the user waiting |
+| System sheets and their detents | UIKit's own | system | Never re-timed |
+| Popover from a button | `Motion.popoverOpen` / `popoverClose` | 0.28 / 0.18 s | The existing pair |
+| Shared element: a bubble into the viewer, a card into its tab, a row into its card | `Motion.zoomSpring` (tap), `Motion.zoom` (swipe release) | spring 0.3 s, bounce 0.1 | The tab gallery's zoom: every zoom in Plain lands the same way |
+| A swipe to dismiss that did not commit | `Motion.zoomReturn` (= `cardReturn`) | spring 0.32 s, bounce 0.12 | The finger's momentum earns the slight give |
+| A finger moving something 1:1 | `Motion.tracking` | interactive spring 0.06 s | ~16 ms behind the finger, carries velocity into the release |
+| A press on something that answers on release | `Motion.pressScale` on `quick` | 0.97 | Feedback, not a bounce |
+| A pulse on the thing the screen jumped to | `Motion.pulseScale`, out on `quick`, back on `zoomReturn` | 1.04 | Once, never a loop |
+| A moment the user earned: an account made, the Passport printed, the first friend | `Motion.celebrate` | spring 0.5 s, bounce 0.15 | The one bounce no flick drives; at most one per flow |
+| Crossfading two contents in one place (a photo over an initial, a new text) | `Motion.crossfadeDuration` or `suggestionFade` | 0.2 s / 0.12 s linear | Opacities add to one; nothing dims to empty |
+| Reduce Motion, any move | `Motion.animate(_:crossfading:)`, SwiftUI `Motion.orCrossfade(_:)` | 0.2 s crossfade | One fallback everywhere |
+
+`IntroMotion` keeps its own choreography (the dawn, the steps); its `crossfade` is the same 0.2 s
+crossfade and should point at `Motion.crossfadeAnimation`.
+
+## 4. Transition patterns
+
+### 4.1 Matched geometry (zoom)
+
+For a thing that becomes its full view: a photo bubble into the viewer, a post card into its tab
+(and back), a row into its card.
+
+1. Lay out the destination at its final frame before the first frame. Hide it.
+2. Fly a snapshot or the already-decoded image from the source's frame to the destination's on
+   `Motion.zoomSpring` (a Core Animation spring, so it moves on the frame after the tap). Corner
+   radius animates from the source's to the destination's on the same spring.
+3. Hide the source while the flight owns it (alpha 0), so it is never in two places.
+4. The backdrop fades in over the first 60% of the travel; the destination's chrome arrives
+   after the flight is 90% there (`galleryChromeArrive`'s delay), never two sets of controls at
+   once.
+5. At rest, swap the snapshot for the live view in the same frame. A sharper image crossfades in
+   over `suggestionFade` only if it differs.
+6. Back is the same motion reversed. If the source is gone (scrolled away, deleted), the view
+   fades and shrinks to 0.9 about its center on `surfaceLeave`.
+7. Swipe down to dismiss: the view follows the finger 1:1, shrinking to at most 0.8 and fading
+   the backdrop with distance. Release past 28% of the height or faster than 500 pt/s down
+   commits, flying back into the source with the release velocity (`Motion.zoom`); else
+   `zoomReturn`. No haptic: the motion says it.
+
+### 4.2 Crossfade or slide
+
+- **Slide** when the thing has a place it comes from: a screen from the edge that opened it, a
+  message from the composer, a row from its neighbours. The direction names where it came from.
+- **Crossfade** when the content changes but the place does not: a photo over an initial, a new
+  status line, two steps of a form, a mode change. Fade out first (`stepFadeOut`), then in, so
+  two texts never show at once.
+- **Never both on one element**, and never a fade of a thing that only moves.
+- **Scale** only for growth from a source (a popover from its button, a zoom) and the press. No
+  zoom-in entrances from nowhere.
+
+### 4.3 Interruptions
+
+- Every move starts from what is on screen (`.beginFromCurrentState`, `SpringDriver`, SwiftUI's
+  additive springs). A second tap retargets; it never queues and never snaps.
+- A gesture can catch a flight: frame-by-frame moves run on `SpringDriver`, so a finger takes
+  them where they are drawn.
+- A reverse mid-flight keeps the velocity it had (`UIView.animate(_:changes:)` with a SwiftUI
+  spring, or `SpringDriver`), never restarts from rest.
+- Completion handlers check state before acting: a finished close never undoes a newer open.
+
+### 4.4 Reduce Motion
+
+- UIKit: `Motion.animate(_:crossfading:changes:)` with the container whose contents move.
+  `SpringDriver` moves: `Motion.crossfade(_:changes:)`.
+- SwiftUI: `.animation(Motion.orCrossfade(Motion.content), value:)`, or read
+  `@Environment(\.accessibilityReduceMotion)` and use `Motion.crossfadeAnimation`. Transitions
+  become `.opacity`.
+- A zoom becomes a 0.2 s crossfade between source and destination; nothing scales.
+- Symbol effects off. Loops stop and show their resting state.
+- Haptics stay, timed with the crossfade.
+
+### 4.5 Haptics pairing
+
+The rules are `docs/ui-reference.md`, "Haptics". For motion, in short:
+
+| Moment | Haptic |
+|---|---|
+| A gesture crosses its commit line, and back | `threshold`, then `selection` back (`ThresholdLatch`) |
+| A tap whose result is on screen (send, open, back, a sheet) | none |
+| A result that is invisible or ends a wait (copied, sent from the share sheet, a report sent, a friend added) | `success`, when it shows |
+| Something the user waited for failed | `failed`, with its one line |
+| Something went away (a conversation deleted, a tab closed) | `close` |
+| Nothing to do (Return refused, a swipe with nowhere to go) | `nothingThere` |
+| A celebration | the outcome's haptic (`success`; a stamp pressed in is a `tap`), once, on the frame it lands |
+| System controls (menus, swipe actions, pickers, toggles) | theirs; never a second |
+
+Never decorative: no haptic for a crossfade, a scroll, a symbol effect or a list insert.
+
+## 5. Performance
+
+Motion is checked at the end of each release batch (Animation Hitches trace, 120 Hz on the Duo).
+Design so it passes:
+
+1. **Transform and opacity only.** Lay out the final state once, before the first frame, then
+   animate `transform` and `alpha`. A height change is one layout pass inside the animation
+   block, never a layout per frame.
+2. **No offscreen rendering while scrolling or flying.** No `mask` layers, no shadows without a
+   `shadowPath`, no `shouldRasterize` on moving content, no blur on cells. Round with the layer's
+   own `cornerRadius` and `cornerCurve = .continuous`.
+3. **Decode before the move.** Images are decoded and sized off the main thread
+   (`byPreparingThumbnail`, `prepareForDisplay`) before the flight starts. Snapshots use
+   `snapshotView(afterScreenUpdates: false)`.
+4. **Core Animation for taps, `SpringDriver` for fingers.** A tap's move runs in the render server
+   from its commit. A frame-by-frame driver asks for `CAFrameRateRange(80, 120, 120)`.
+5. **The first frame is the tap's.** The work in the tap's turn fits one 120 Hz frame (8 ms);
+   anything heavier starts after the first frame.
+6. **Loops only on screen.** A repeating effect stops when its view leaves the window or the
+   wait ends.
+7. **Signpost every user-visible transition**: an interval from the input to rest
+   (`Signposts.signposter.beginInterval` / `endInterval` in the completion), an event for an
+   instant change. Name it in the screen's signpost file and its state-rules row.
+
+## 6. Audit (2026-12-07, `messages` at 9a75697d)
+
+From the code and the phone captures (`final-batch/run1-phone/17`, 2026-12-06). Each line is a
+fix for the lane that owns the file; the lead routes them.
+
+### 6.1 One symbol meaning two things
+
+| Symbol | Meanings | Fix |
+|---|---|---|
+| `hand.raised` | Private browsing (shell, 15 places); Block (`MessagesSafety.swift:67`, `SafetyViews.swift:27,31,209`, `PassportEntries.swift:36`, `PassportView.swift:799`) | Block → `Glyph.block` (`nosign`) |
+| `hand.raised.slash` | Leave Private (`BrowserViewController+Gallery.swift:813`, `+Tabs.swift:127`); Open Blocked Pages (`+Tab.swift:1064`); Unblock (`MessagesSafety.swift:60`) | Unblock → `Glyph.unblock`. Open Blocked Pages needs its own (shell; `shield.slash`) |
+| `text.bubble` | Site Comments; the X platform mark (`FramedPost.swift:151`) | X → `quote.bubble` |
+| `checkmark.circle.fill` vs `checkmark.seal.fill` | fine: checked vs verified; keep them apart | — |
+
+### 6.2 Two symbols for one thing
+
+| Meaning | Symbols | Fix |
+|---|---|---|
+| Block | `hand.raised` (Messages, Passport); `nosign` (`SiteCommentRow.swift:225`) | `Glyph.block` everywhere |
+| Requests | `person.crop.circle.badge.questionmark` (list, `ConversationListViewController.swift:282`); `tray` (Passport, `PassportView.swift`) | `Glyph.requests` in both |
+| Open in a tab | `arrow.up.forward.app` (History, Archive, Reading List, Favorites); `arrow.up.forward.square` (message menu, `ConversationViewController.swift:789`) | `Glyph.open` |
+| Group | `person.2.fill` (avatar); `person.3` (New Group, `MessagesSheets.swift:451`) | `Glyph.group` |
+| Go on from a field | `arrow.right.circle.fill` (`PassportSignInForm.swift:470`, does not mirror); `arrow.forward.circle.fill` (`PassportView.swift:625`) | `Glyph.submit` |
+| Send | ink plate with `arrow.up` (Messages composer); accent `arrow.up.circle.fill` (`SiteCommentsComposer.swift:95`) | Messages' ink plate in both (`.plate(diameter:)`) |
+| Not picked | `circle` (New Message, New Group); `plus.circle` (`ReportView.swift:317`) | `Glyph.unchecked` |
+| Disclosure | `chevron.forward` (Messages, Passport); `chevron.right` (`PageSheet.swift:491`, does not mirror) | `Glyph.disclosure` |
+
+### 6.3 Mixed sizes and weights
+
+- Disclosure chevrons: footnote small regular (`ConversationListViewController.swift:790`) vs
+  footnote semibold tertiary (`PassportView.swift:232`). → `.disclosure`.
+- Fixed point sizes beside text, which do not grow with Dynamic Type: the pinned avatar's marks
+  19 pt and 11 pt (`ConversationListViewController.swift:959,963`: two sizes in one slot), the
+  reply swipe's 22 pt (`ChatMessageCell.swift:267`), Jump to Latest's 15 pt
+  (`ConversationViewController.swift:1188`), the Passport tile's 28 pt (`PassportView.swift:688`).
+  → the marks one size, scaled to the avatar (`.plate(diameter:)` of the mark's plate); the
+  others `.inline`/`.row`.
+- Plates: Send 15 bold on 30 (`ChatComposerView.swift:85`), Play 17 semibold on 44
+  (`MessageCardView.swift:148`), the group avatar 36% (`ChatMessageCell.swift:65`). →
+  `.plate(diameter:)` (45%, semibold).
+- `dismiss` (×) draws full ink in the composer and the notifications line, heavier than the
+  content it closes. → secondary ink, hierarchical.
+
+### 6.4 Motion written as literals
+
+| Where | Now | Token |
+|---|---|---|
+| `ConversationViewController.swift:367`, `ChatKeyChangeCell.swift:277` | spring 0.32, bounce 0 | `Motion.content` |
+| `ConversationViewController.swift:402-404` | 18 pt, spring 0.32, bounce 0.05 | `Motion.rowRise`, `Motion.content` (no bounce: nothing threw it) |
+| `ConversationViewController.swift:1038` (swipe release) | spring 0.32, bounce 0.1 | `Motion.zoomReturn` |
+| `BrowserViewController+Messages.swift:267, 289` | 0.38 / 0.32, bounce 0 | `surfaceArrive` / `surfaceLeave` |
+| `ChatMessageCell.swift:419-422` (flash) | `UIView.animate` 0.18 then 0.3, ease | `pulseScale` on `quick`, back on `zoomReturn` |
+| `MessagesSheets.swift:448, 490` | crossfade or snappy 0.25 | `Motion.orCrossfade(Motion.reflow)` |
+| `MessagesSheets.swift:794` | snappy 0.2 | `Motion.quick` |
+| `SafetyViews.swift:46`, `ReportView.swift:74`, `NearbySection.swift:46-48` | `reduceMotion ? .easeInOut(0.2) : …` | `Motion.crossfadeAnimation` |
+| `PassportSignUpView.swift:182, 332` (print, stamp) | spring `passportPrintRise`/0.1, 0.32/0.12 | `Motion.celebrate` for the landing |
+| `PassportNotificationsCard.swift:65` | spring 0.5, bounce 0.22 | `Motion.celebrate` (imitates a banner; 0.22 wobbles) |
+| `SiteCommentRow.swift:254` (press) | easeOut 0.15 | `pressScale` on `quick` |
+| `IntroModel.swift:351` | `.easeInOut(0.2)` | `= Motion.crossfadeAnimation` |
+
+### 6.5 Haptics to check
+
+- `ChatKeyChangeCell.swift:410`: `success` on Accept, before the result. The card folding shows
+  it; play `success` only when the engine confirms (the result is a wait), else nothing.
+- Everything else in Messages follows the rules (failed with its line, close on delete,
+  nothingThere on refusals, success on copy and report).
+
+## 7. Review checklist (for each lane's captures and strips)
+
+- Every symbol is the `Glyph` for its meaning; new meanings added to `Glyph` first.
+- Glyph sizes follow text; plates 45%; no bold except small plates.
+- Each state change has a motion from §3 and a Reduce Motion form; no literals.
+- Slides come from somewhere; crossfades keep their place; nothing both.
+- Shared elements: source hidden in flight, chrome after 90%, reversible, catchable.
+- Haptics: one per outcome, none on visible taps, none decorative.
+- 30 fps strips show no pop, no blank frame, no two sets of controls at once.
+- Transform and opacity only; images decoded before; a signpost per transition.

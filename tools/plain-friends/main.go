@@ -35,6 +35,8 @@ type Config struct {
 	Server string
 	Names  []string
 	Host   string // the friend who starts the group
+	// Review, when set, is review mode (review.go): Plain Team for App Review.
+	Review *Review
 }
 
 // Secret reads the dev sign-in secret.
@@ -63,6 +65,11 @@ type Friend struct {
 	// observe, when set, sees every opened envelope and turns the
 	// friend's own behaviour off (the e2e test's person).
 	observe func(*Incoming)
+	// Review mode (review.go): the reviewer's account and when it and its
+	// devices were last looked up, and the last comment seeding try.
+	reviewID                    proto.ID
+	reviewLooked, devicesLooked time.Time
+	seedTried                   time.Time
 }
 
 func (f *Friend) logf(format string, args ...any) { f.log.Printf(format, args...) }
@@ -73,14 +80,26 @@ func main() {
 	stateDir := flag.String("state", filepath.Join(home, "Library", "Application Support", "plain-friends"), "state directory")
 	names := flag.String("names", "ana,robin,kai", "friend names (handles are plain.<name>)")
 	host := flag.String("host", "ana", "the friend who starts the group")
+	review := flag.Bool("review", false, "review mode: Plain Team for App Review, on the production server by default (review.go)")
 	flag.Parse()
-	if strings.Contains(*server, "api.plainbrowser.com") {
-		log.Fatal("plain-friends runs against the dev server only")
+	set := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	cfg := &Config{Server: strings.TrimRight(*server, "/"), Names: strings.Split(*names, ","), Host: *host}
+	if *review {
+		if !set["server"] {
+			cfg.Server = "https://api.plainbrowser.com"
+		}
+		if !set["state"] {
+			*stateDir = filepath.Join(home, "Library", "Application Support", "plain-review-friend")
+		}
+		cfg.Names, cfg.Host = []string{reviewTeamName}, reviewTeamName
+		cfg.Review = &Review{Handle: reviewHandle, CommentsHost: "plainbrowser.com"}
+	} else if strings.Contains(*server, "api.plainbrowser.com") {
+		log.Fatal("plain-friends runs against the dev server only (or -review)")
 	}
 	if err := os.MkdirAll(*stateDir, 0o700); err != nil {
 		log.Fatal(err)
 	}
-	cfg := &Config{Server: strings.TrimRight(*server, "/"), Names: strings.Split(*names, ","), Host: *host}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	var wg sync.WaitGroup
@@ -150,6 +169,9 @@ func (f *Friend) run(ctx context.Context) {
 			backoff = time.Second
 		}
 		f.runJobs(ctx)
+		if f.cfg.Review != nil && f.observe == nil {
+			f.reviewTick(ctx)
+		}
 		if time.Since(lastTopUp) > 6*time.Hour {
 			lastTopUp = time.Now()
 			if err := f.topUp(ctx); err != nil {

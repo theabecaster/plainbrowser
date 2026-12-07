@@ -6,7 +6,6 @@ package ops
 //
 //	plain-server review status
 //	plain-server review setup
-//	plain-server review reset
 //
 // setup makes sure both exist and are friends, and is safe to run again:
 //   - the reviewer's account: PLAIN_REVIEW_EMAIL, handle plain.review;
@@ -23,9 +22,11 @@ package ops
 // address that already belongs to an account this command did not make
 // is refused, never adopted.
 //
-// reset deletes the reviewer's account (only a marked one), as Delete
-// Account would, then runs setup: a fresh account with no keys, for the
-// next submission, or after the reviewer deleted it.
+// A fresh reviewer account (for the next submission, or after the
+// reviewer deleted it) is Delete Account through the API, which
+// scripts/review-account.sh reset does with the review code, then setup
+// again. This command does not delete: deletion needs the running
+// service's devices layer.
 
 import (
 	"context"
@@ -53,10 +54,8 @@ func (e *Env) reviewRun(ctx context.Context, sub string) error {
 		return e.reviewStatus(ctx)
 	case "setup":
 		return e.reviewSetup(ctx)
-	case "reset":
-		return e.reviewReset(ctx)
 	}
-	return errors.New("plain-server review status|setup|reset")
+	return errors.New("plain-server review status|setup")
 }
 
 func (e *Env) reviewSignIns() (reviewer, team auth.ReviewSignIn, err error) {
@@ -174,30 +173,6 @@ func (e *Env) reviewSetup(ctx context.Context) error {
 	e.printf("reviewer  @%s  account %s  %s\n", ReviewHandle, revID, state(revNew))
 	e.printf("friends   yes\n")
 	return nil
-}
-
-func (e *Env) reviewReset(ctx context.Context) error {
-	reviewer, _, err := e.reviewSignIns()
-	if err != nil {
-		return err
-	}
-	in, err := e.reviewInfo(ctx, reviewer.Email)
-	if err != nil {
-		return err
-	}
-	if in.found {
-		if !in.marked {
-			return errors.New("the reviewer's address belongs to an account the review command did not make: not deleting it")
-		}
-		if err := e.Auth.DeleteWithoutSession(ctx, in.id, true, nil, nil); err != nil {
-			return err
-		}
-		if err := e.logRow(ctx, "review reset", &in.id, nil, nil, ReviewHandle); err != nil {
-			return err
-		}
-		e.printf("deleted the reviewer's account %s\n", in.id)
-	}
-	return e.reviewSetup(ctx)
 }
 
 // reviewAccount makes sure the marked account of email exists, active,

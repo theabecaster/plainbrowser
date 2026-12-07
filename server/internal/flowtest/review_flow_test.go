@@ -124,14 +124,6 @@ func TestReviewSignIn(t *testing.T) {
 		t.Fatalf("status: %s", out)
 	}
 
-	// reset: a fresh reviewer account (no keys), friends again; the team stays.
-	team := e.count(`SELECT count(*) FROM accounts WHERE handle = 'plain.team'`)
-	out = e.mustOps("review", "reset")
-	if !strings.Contains(out, "deleted the reviewer's account") || !strings.Contains(out, "friends   yes") || team != 1 ||
-		e.count(`SELECT count(*) FROM accounts WHERE handle = 'plain.team'`) != 1 {
-		t.Fatalf("reset: %s", out)
-	}
-
 	logs := e.logs.String()
 	if !strings.Contains(logs, `"kind":"review_sign_in"`) || !strings.Contains(logs, "review sign-in: wrong code") {
 		t.Fatal("review sign-ins are not logged")
@@ -139,7 +131,7 @@ func TestReviewSignIn(t *testing.T) {
 }
 
 // RV2: a review setting that names someone's real address never signs in
-// to that account, and the command refuses to adopt or delete it.
+// to that account, and the command refuses to adopt it.
 func TestReviewNeverTakesOver(t *testing.T) {
 	e := newEnv(t)
 	// A person signed up with the address before it was configured.
@@ -154,9 +146,6 @@ func TestReviewNeverTakesOver(t *testing.T) {
 	e.want(e.call("POST", "/v1/auth/email/finish", tok, map[string]any{"purpose": "reauth", "code": code}), 401, "email_code_expired")
 	if _, err := e.ops("review", "setup"); err == nil || !strings.Contains(err.Error(), "did not make") {
 		t.Fatalf("setup adopted a real account: %v", err)
-	}
-	if _, err := e.ops("review", "reset"); err == nil || !strings.Contains(err.Error(), "did not make") {
-		t.Fatalf("reset deleted a real account: %v", err)
 	}
 	// The team account was made (setup does it first); the person's stays theirs, unmarked.
 	if e.count(`SELECT count(*) FROM accounts WHERE handle = 'realperson'`) != 1 ||

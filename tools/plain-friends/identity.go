@@ -17,22 +17,29 @@ const (
 	prekeyHardDelete   = 30*24*time.Hour + time.Hour
 )
 
-var errWaitHandle = errors.New("waiting for the handle: run plain-server testers on the dev server")
+var errWaitHandle = errors.New("waiting for the handle: run plain-server testers on the dev server (review mode: plain-server review setup)")
 
 // signIn gets a session from the dev sign-in when the friend has none.
 func (f *Friend) signIn(ctx context.Context) error {
 	if f.st.Session != "" {
 		return nil
 	}
-	secret, err := f.cfg.Secret()
-	if err != nil {
-		return err
-	}
-	// The testers command made the account under this name
-	// (server/internal/ops/testers.go DevName).
-	out, err := f.c.DevSignIn(ctx, secret, "friend_"+f.st.Name)
-	if err != nil {
-		return fmt.Errorf("dev sign-in: %w", err)
+	var out *api.SignedIn
+	if f.cfg.Review != nil {
+		var err error
+		if out, err = f.reviewSignIn(ctx); err != nil {
+			return fmt.Errorf("review sign-in: %w", err)
+		}
+	} else {
+		secret, err := f.cfg.Secret()
+		if err != nil {
+			return err
+		}
+		// The testers command made the account under this name
+		// (server/internal/ops/testers.go DevName).
+		if out, err = f.c.DevSignIn(ctx, secret, "friend_"+f.st.Name); err != nil {
+			return fmt.Errorf("dev sign-in: %w", err)
+		}
 	}
 	f.st.Session, f.st.Bound = out.SessionToken, false
 	f.c.Token = out.SessionToken

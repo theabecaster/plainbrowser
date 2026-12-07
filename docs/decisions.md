@@ -10430,6 +10430,52 @@ even when Plain reopens the last tab. Now (`docs/research/update-intro.md` §3.1
   splash always ends before the check starts. Past it: `late`, next cold launch.
 - **Accepted limit, narrower:** someone whose every cold launch comes from a link never sees it.
 
+## Send in Plain: a grid of people (owner, 2026-12-07)
+
+Owner: "for share in plain the list of friends under should be more like instagram a bubble and
+the name under in a grid style". Send in Plain (`SendPageView`) and the Share extension
+(`PlainShare`) now show who to send to as one grid, in Plain's paper and ink, not Instagram's
+look (docs/state-rules.md, the share sheet and Send in Plain rows):
+- **The grid.** Round faces, 64 pt, with the name under each: one line cut with "…", two at the
+  accessibility sizes. Three to a phone's row (every iPhone is 343 to 408 pt inside the
+  margins), two at the accessibility sizes, up to six on a wide sheet, from the grid's own width
+  (`ShareGrid` in DesignSystem, shared by both, since the extension has no `FixedChoices`). Most
+  recently active first; in Send in Plain a pinned chat is not moved up: here the order is who
+  the user talks to now. The two lists before it (recents as avatars over a list of rows in Send
+  in Plain, rows with circles in the extension) are gone.
+- **Faces.** Messages' own avatar (`ChatAvatarView`) in Send in Plain, so a friend's photo shows
+  as soon as the profile-photo work puts it on the phone, with the initial on the person's wash
+  until then. The extension cannot link FeatureUI (memory, and UIKit views it never shows), so it
+  draws the same face from the trust snapshot (`ShareTarget.faces`: account, initial, avatar
+  file) with the same wash (`ShareGrid.wash`, checked equal to `MessagesDesign.avatarTint` by a
+  test). A group with no picture of its own is two of its people overlapping, the front one cut
+  out of the back one by a paper ring.
+- **Picked:** the accent ring around the face and a white check on the accent at its edge, which
+  spring in (a crossfade under Reduce Motion). No haptic: the result is on screen. Picks keep their
+  tap order and stay picked while a search hides them (`SharePicks`); several picks are still
+  separate sends, all or nothing per chat as before.
+- **The note and Send rise from the bottom** once someone is picked and go when nobody is, above
+  the keyboard; while the search field has the keyboard only Send shows, so the faces keep the
+  room. Send left the header: one main button where the thumb is, titled with the outcome as before.
+- **Search** is live, by name or username, without case or accents ("lucia" finds Lucía), a group
+  by its name or its people's; never the last message's text (Send in Plain matched it before).
+  "No one matches “zz”." while it finds nobody. Its keyboard grows Send in Plain to full height
+  and scrolls the card away (the extension's sheet is already full): at 72% with the keyboard up,
+  one row of faces was left on an iPhone 17.
+- **The sheet's height.** Send in Plain opens at 72% of the screen
+  (`FixedChoices.sendInPlainSheetShare`), up from half, which held one row of faces on an SE.
+- **No row of actions under the grid** (Instagram's Copy Link, Share, other apps). Send in Plain
+  opens from the page sheet and Site Comments, which already have Copy Link and Share beside it;
+  the extension is itself inside the system's share sheet. A row there would repeat them.
+- **Motion** (docs/ui-motion.md tokens): a pick is a selection mark, the ring and check fading
+  on `Motion.quick`, no bounce on a tap; a press gives `Motion.pressScale` on `quick`; the note and
+  Send rise on `Motion.content`; Reduce Motion crossfades. The group glyph on a face is
+  `GlyphSize.plate`. The same in SwiftUI and UIKit (`UIView.animate` with the SwiftUI animation).
+- **No people button beside the search** (Instagram's "new group"): a share never makes a group.
+- **Memory:** the extension keeps decoded faces in an `NSCache` capped at 16 MB
+  (`ShareChoices.avatarCacheBytes`), decoded off the main thread at the grid's pixel size; a face
+  scrolled away is decoded again. `ShareSheetTests.testACrowdOfPhotosStaysLight` scrolls 300
+  faces with photos.
 ## Glyphs and motion: one reference, `Glyph` and motion by kind (owner, 2026-12-07, design-system-motion)
 
 - **Chosen:** `docs/ui-motion.md` is the one reference for symbols and motion. `Glyph` (DesignSystem)

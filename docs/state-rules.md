@@ -970,11 +970,10 @@ Signposts: `messages.notification.reply` (interval), `messages.notification.open
 | Control | Rule | Why |
 |---|---|---|
 | Cancel | Always, pinned in the header; gone once the outcome shows | The way out never scrolls away. |
-| Send | Only with something to send and a conversation to send it to; dimmed until one is picked. Its title is the outcome: "Send", "Send to Ana", "Send to 2" (VoiceOver: "Send separately to Ana and Leo") | A button that says what it will do. |
 | The link (or text) | Always, first: its title and site | What is being sent. |
-| "Add a message…" | With the picker | A note with a link is optional. |
-| Search | With the picker; filters by name and handle | Past a screenful of conversations. |
-| A conversation row | Accepted conversations, most recent first: avatar, name, "@handle" or "4 people", and a circle that fills when picked. A tap picks or unpicks; several picks are separate sends | Picked state on the row itself. |
+| Search | With the grid; filters live by name and username, without case or accents ("lucia" finds Lucía); a group by its name or its people's. "No one matches “zz”." while it finds nobody. Its keyboard scrolls the link away (and grows Send in Plain to full height), so the field leads and the faces it finds stay above the keyboard | Past a screenful of faces. |
+| The grid (owner, 2026-12-07) | Accepted conversations, most recent first, as round faces with the name under each (one line cut with "…"; two lines at the accessibility sizes). Three to a phone's row, two at the accessibility sizes, up to six on a wide sheet (`ShareGrid`, from the grid's width). A photo, else the initial on the person's wash; a group with no photo as two of its people overlapping. A tap picks (the accent ring and a check on the face's edge) or unpicks; several picks are separate sends. VoiceOver: the name, then "@handle" or "4 people", and "Selected" | Who it goes to, recognized by face, as in the share sheets people know. |
+| "Add a message…" and Send | Rise from the bottom, above the keyboard, once someone is picked; go when nobody is. While the search field has the keyboard, Send alone. Send's title is the outcome: "Send", "Send to Ana", "Send to 2" (VoiceOver: "Send separately to Ana and Leo") | Nothing to fill in before there is someone to send to. |
 | "No conversations yet. Start one in Plain, then share this again." | Signed in with no conversation; no Send, no picker | One sentence, no dead control. |
 | "Plain can send links and text." | The shared item holds neither | — |
 | "Open Plain and sign in to Messages to send this." + Save for Later | Signed out. Save for Later only with something to save | An extension cannot open Plain; the item is kept 7 days and offered once after sign-in. |
@@ -983,7 +982,8 @@ Signposts: `messages.notification.reply` (interval), `messages.notification.open
 | A sign-out during Send | The signed-out state above, nothing written | The real cause, not a guess. |
 | "Couldn't save this. Free up space on your iPhone, then try again." + Save for Later | Save for Later failed; nothing of it is left | A failed save never closes the sheet silently. |
 
-Signposts: `messages.share.open`, `messages.share.send` (intervals).
+Signposts: `messages.share.open`, `messages.share.send` (intervals); `messages.share.pick`,
+`messages.share.search` (events).
 
 ## Messages: the interface (msg-ui lane, 2026-12-05)
 
@@ -995,7 +995,7 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Messages glyph (pill), start screen shortcut | See "Every bar control" and the start screen's shortcuts. A tap: the Passport signed out, else Messages (the pane on wide screens) | `messages.entry` ("pill", "start"), then `messages.open` |
 | A link or card in a thread beside the page (the pane) | Opens in a new tab in the page. With the pane wider than Narrow or at the whole width, the pane steps down to Narrow on the divider's spring (the user's resize is the undo); already Narrow (or a split's one rest), the page comes out from under the pane: 28 pt and from 60 % opacity, `Motion.surfaceArrive` (Reduce Motion: the fade alone). Owner, 2026-12-07: "if I'm full screen chat I don't even realize it went" | `messages.linkBeside` ("narrowed", "arrival") |
 | Messages section (side pane, fourth segment) | The side pane can show and the app has Messages | `messages.open` |
-| Send in Plain (page sheet row) | A regular page that can be shared, not private, with at least one conversation | `messages.sendPage`, `messages.sendPage.sent` |
+| Send in Plain (page sheet row) | A regular page that can be shared, not private, with at least one conversation. The sheet: the page's card, a search field, then the people grid of the share sheet above (the same faces, sizes and rules, most recent first, a pinned chat not moved up); "Add a message" and Send rise from the bottom once someone is picked. Opens at 72% of the screen's height (full at the accessibility sizes). No row of other actions under the grid: Copy Link and Share sit beside Send in Plain wherever it opens | `messages.sendPage`, `messages.sendPage.sent`, `messages.share.pick`, `messages.share.search` |
 | Done (list) | Full screen only; the pane has its own close | `messages.close` |
 | New Message | Always on the list. A tap on a person opens the conversation with them at once (no Start step; owner, 2026-12-06); the row spins while a new one is made, and a failure keeps the sheet up with its line | `messages.new` |
 | New Group (New Message, first row) | New Message with nothing typed, groups can be made, and two or more friends. Turns the rows into checkmarks under a "Group name (optional)" field, titled New Group, with Back and Create; Create needs two people ("Pick 2 or more people." until then) | `messages.new` ("group") |

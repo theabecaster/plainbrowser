@@ -81,6 +81,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var focusedAtPress = false
     /// The menu's action took the user away from the composer (a card opened in the page).
     private var menuLeftConversation = false
+    /// Behind a lifted message the conversation blurs, as in Messages: the system moves the lifted
+    /// message to make room for its menu, often over its neighbours (a photo's caption over the
+    /// file below it, design round 2026-12-07), and the blur keeps them from reading as one.
+    private var menuBackdrop: UIVisualEffectView?
     private var draftTask: Task<Void, Never>?
     private var loadingEarlier = false
     private var isVisible = false
@@ -1055,6 +1059,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         menuLeftConversation = false
+        showMenuBackdrop(animator)
         guard focusedAtPress || composer.textView.isFirstResponder else { return }
         focusedAtPress = false
         keyboardBeforeMenu = true
@@ -1068,6 +1073,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         _ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
+        hideMenuBackdrop(animator)
         guard keyboardBeforeMenu else { return }
         keyboardBeforeMenu = false
         let restore = { [weak self] in
@@ -1075,6 +1081,36 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             DispatchQueue.main.async { [weak self] in self?.restoreKeyboardAfterMenu(tries: 3) }
         }
         if let animator { animator.addCompletion(restore) } else { restore() }
+    }
+
+    /// The blur rides the system's own lift and drop (ui-motion: system menus keep their motion).
+    private func showMenuBackdrop(_ animator: (any UIContextMenuInteractionAnimating)?) {
+        let backdrop = menuBackdrop ?? UIVisualEffectView(effect: nil)
+        menuBackdrop = backdrop
+        backdrop.frame = view.bounds
+        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backdrop.isUserInteractionEnabled = false
+        backdrop.accessibilityElementsHidden = true
+        view.addSubview(backdrop)
+        let blur = { backdrop.effect = UIBlurEffect(style: .systemUltraThinMaterial) }
+        if let animator { animator.addAnimations(blur) } else { blur() }
+    }
+
+    private func hideMenuBackdrop(_ animator: (any UIContextMenuInteractionAnimating)?) {
+        guard let backdrop = menuBackdrop else { return }
+        let clear = { backdrop.effect = nil }
+        // A menu opened again before this one's drop ended keeps the backdrop it put back.
+        let remove = { [weak self, weak backdrop] in
+            guard let backdrop, backdrop.effect == nil, self?.menuBackdrop === backdrop else { return }
+            backdrop.removeFromSuperview()
+        }
+        if let animator {
+            animator.addAnimations(clear)
+            animator.addCompletion(remove)
+        } else {
+            clear()
+            remove()
+        }
     }
 
     /// The field takes the keyboard back. Should the menu's window still hold the focus at that

@@ -74,10 +74,15 @@ final class MessagesMediaCaptureTests: XCTestCase {
             pause(1.2)
         }
 
-        // A photo's menu: the reactions on top, then Reply, Save.
-        let single = message(app, containing: "Photo")
-        if single.exists {
-            single.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).press(forDuration: 0.8)
+        // A photo's menu: the reactions on top, then Reply, Save. Found by its caption: "Photo"
+        // also matches "4 Photos", whose row is the user's own, so a press at its leading side
+        // landed beside the grid and lifted nothing (media-polish, 2026-12-07).
+        let probe = message(app, containing: "Photo")
+        print("media-menu probe: \(probe.label) at \(probe.frame)")
+        let single = message(app, containing: "Trail this morning")
+        if single.waitFor(timeout: 5) {
+            photoPress(single, in: app).press(forDuration: 0.8)
+            XCTAssertTrue(app.buttons["chat.menu.save"].firstMatch.waitFor(timeout: 3), "a single photo's menu opens, with Save")
             pause(1.2)
             shot("media-menu")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
@@ -163,6 +168,13 @@ final class MessagesMediaCaptureTests: XCTestCase {
         let cancel = app.buttons["search.cancel"].firstMatch
         if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
         return app
+    }
+
+    /// A point on a row's picture: the leading side of someone else's, the trailing side of the
+    /// user's own (a row is as wide as the conversation; its bubble keeps to one side).
+    private func photoPress(_ row: XCUIElement, in app: XCUIApplication) -> XCUICoordinate {
+        let own = row.identifier == "chat.bubble.own"
+        return row.coordinate(withNormalizedOffset: CGVector(dx: own ? 0.85 : 0.2, dy: 0.35))
     }
 
     /// The on-screen row whose spoken label holds `text`.

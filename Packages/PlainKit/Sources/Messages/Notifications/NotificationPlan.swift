@@ -27,6 +27,17 @@ public enum NotificationChoices {
     /// A notification's text is cut here: a lock-screen row shows a few lines, and the extension
     /// has 24 MB.
     public static let maxBodyScalars = 300
+    /// A photo's picture is fetched for its row only up to this sealed size (2026-12-07): a photo
+    /// as Plain sends it (2,048 px, JPEG at 0.82) is about 0.3 to 1.5 MB, so nearly every photo
+    /// gets one; a larger one (a big PNG) costs a phone's data and the extension's 30 seconds for
+    /// a small picture, and its row stays text.
+    public static let pictureMaxBytes = 4 << 20
+    /// The picture's fetch and download may take this long in all, after the envelope's own
+    /// fetch (at most `fetchTimeout`): the row then shows as text, well inside the 30 seconds.
+    public static let pictureTimeout: TimeInterval = 8
+    /// The picture handed to iOS: long side in pixels. The expanded row is at most a phone's
+    /// width; the extension decodes at most this many pixels (about 3 MB of its 24 MB).
+    public static let picturePixels = 1024
 }
 
 /// What the push says about itself outside `p`: the server's choices, which the extension may
@@ -71,6 +82,10 @@ public struct NotificationPlan: Equatable, Sendable {
     public var replyToMe = false
     /// A row rebuilt after an unsend shows another message than its push named: that message's seq.
     public var shownSeq: UInt64?
+    /// The photo the row shows as its picture, when the message's first item is one small enough
+    /// (`NotificationChoices.pictureMaxBytes`). Videos and files stay text: a frame of a video
+    /// needs the whole file.
+    public var picture: NotificationPicture?
 
     public static let generic = NotificationPlan(
         title: NotificationChoices.genericTitle, body: NotificationChoices.genericBody, subtitle: nil, sound: false, passive: true
@@ -111,6 +126,7 @@ public enum NotificationComposer {
         )
         plan.conversation = h.conversationID
         plan.sender = sender
+        plan.picture = NotificationPicture(opened.body)
         if isGroup {
             plan.group = NotificationPlan.Group(
                 name: conversation.name, avatar: conversation.avatar,
@@ -153,7 +169,8 @@ public enum NotificationComposer {
         case .text(let text, _): clipped(text)
         case .card(_, let text): firstLine(text) ?? "Sent a link"
         case .media(let items, let text): firstLine(text) ?? Self.mediaLine(items)
-        case .file(let file, let text): firstLine(text) ?? "📎 \(clipped(file.name))"
+        // The file's name, without an emoji of Plain's (§8: "no emoji added by Plain").
+        case .file(let file, let text): firstLine(text) ?? clipped(file.name)
         case .reaction(_, _, let emoji, let remove): remove ? nil : "Reacted \(emoji) to your message"
         default: nil
         }
@@ -191,5 +208,27 @@ public enum NotificationComposer {
         let s = MessageText.sanitized(text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard s.unicodeScalars.count > NotificationChoices.maxBodyScalars else { return s }
         return String(String.UnicodeScalarView(s.unicodeScalars.prefix(NotificationChoices.maxBodyScalars))) + "…"
+    }
+}
+
+
+/// The photo a notification shows (owner, 2026-12-07): the first item of a `media` message, when
+/// it is a picture whose sealed object is at most `NotificationChoices.pictureMaxBytes`. The
+/// extension fetches it as the app does (`GET /v1/attachments/{id}`, the presigned URL), checks
+/// its length and SHA-256, opens it chunk by chunk to a file and hands iOS a downscaled copy.
+public struct NotificationPicture: Equatable, Sendable {
+    public let id: ID16
+    public let key: Data
+    public let sha256: Bytes32
+    public let size: UInt64
+
+    init?(_ body: Body) {
+        guard case .media(let items, _) = body, let first = items.first, first.type != .mp4,
+              first.size > 0, first.size <= UInt64(NotificationChoices.pictureMaxBytes)
+        else { return nil }
+        id = first.id
+        key = first.key
+        sha256 = first.sha256
+        size = first.size
     }
 }

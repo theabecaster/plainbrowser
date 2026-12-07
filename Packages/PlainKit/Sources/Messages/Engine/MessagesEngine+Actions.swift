@@ -314,10 +314,22 @@ extension MessagesEngine {
 
         if hasPicture, var withPicture = card, let jpeg = message.cardImage {
             // Encrypted and uploaded; then the stored body gains the picture's ref and goes.
-            if let ref = await uploadCardImage(jpeg, conversation: conversation, messageID: messageID) { withPicture.imageRef = ref }
+            let ref = await uploadCardImage(jpeg, conversation: conversation, messageID: messageID)
+            withPicture.imageRef = ref
             let final = content(withPicture, reply: reply)
             let after = nowMs
             _ = try? await store.write { db in
+                // The picture did not go up (a request not accepted yet takes none, api §9; no
+                // network): the card goes as its title, host and text, and this device's own
+                // bubble shows the same, never the room of a picture that is not coming.
+                if ref == nil, var kept = cardExtras.flatMap({ try? JSONDecoder().decode(StoredCardData.self, from: $0) }) {
+                    kept.imageAspect = nil
+                    kept.thumb = nil
+                    try db.execute(
+                        sql: "UPDATE message SET card_data = ? WHERE id = ? AND client_id = ?",
+                        arguments: [try JSONEncoder().encode(kept), messageID, client.bytes]
+                    )
+                }
                 try db.execute(
                     sql: "UPDATE outbox SET content = ?, next_attempt_at = ? WHERE client_id = ? AND state = 1",
                     arguments: [try JSONEncoder().encode(final), Int64(after), client.bytes]

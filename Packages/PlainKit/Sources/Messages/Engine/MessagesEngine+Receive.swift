@@ -371,6 +371,7 @@ extension MessagesEngine {
         case .requestAccepted(let r):
             acceptsWhileCreating.insert(r.conversationID)
             acceptsWhileSending.insert(r.conversationID)
+            acceptCounts[r.conversationID, default: 0] += 1
             // The other side accepted: held items go (api §14 `request_pending`).
             try await store.write { db in
                 if let id = try db.conversationRowID(r.conversationID) {
@@ -378,6 +379,8 @@ extension MessagesEngine {
                     try db.execute(
                         sql: "UPDATE outbox SET state = 1, next_attempt_at = ? WHERE conversation_id = ? AND state = 0", arguments: [Int64(now), id]
                     )
+                    // Photos and files that waited go up now.
+                    try Self.releaseHeldUploads(conversationRow: id, in: db)
                 }
                 try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [r.accountID.uuidString])
                 try self.commitQueue(r.q, in: db)

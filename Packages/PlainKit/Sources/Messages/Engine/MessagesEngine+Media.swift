@@ -220,7 +220,8 @@ extension MessagesEngine {
             let uploads = try Int64.fetchAll(
                 db,
                 sql: """
-                    SELECT o.message_id FROM outbox o WHERE o.kind = 0 AND o.state = 6 AND o.message_id IS NOT NULL AND (
+                    SELECT o.message_id FROM outbox o WHERE o.kind = 0 AND o.state = 6 AND o.message_id IS NOT NULL
+                      AND o.last_error IS NOT '\(Self.uploadHeld)' AND (
                       EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11) AND a.next_attempt_at <= ?)
                       OR NOT EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11))
                         AND EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1)
@@ -330,6 +331,10 @@ extension MessagesEngine {
         case transient
         /// It can never go (too large, refused): the message fails with "Not Delivered".
         case final(String)
+        /// The other side has not accepted the request (api §9 `request_pending`): the message
+        /// waits, whole, for the accept. Never "Not Delivered". `accepts`: the conversation's
+        /// `acceptCounts` from before the reserve asked.
+        case held(accepts: Int)
     }
 
     /// Uploads a message's items in order, then writes its body and lets the outbox send it.
@@ -339,7 +344,7 @@ extension MessagesEngine {
         let read = try? await store.read { db -> (items: [UploadItem], client: Data, conversation: String, outboxID: Int64)? in
             guard let m = try Row.fetchOne(
                 db,
-                sql: "SELECT m.client_id, c.server_id, o.id AS outbox_id FROM message m JOIN conversation c ON c.id = m.conversation_id JOIN outbox o ON o.message_id = m.id AND o.kind = 0 WHERE m.id = ? AND o.state = 6",
+                sql: "SELECT m.client_id, c.server_id, o.id AS outbox_id FROM message m JOIN conversation c ON c.id = m.conversation_id JOIN outbox o ON o.message_id = m.id AND o.kind = 0 WHERE m.id = ? AND o.state = 6 AND o.last_error IS NOT '\(Self.uploadHeld)'",
                 arguments: [message]
             ) else { return nil }
             let items = try Row.fetchAll(
@@ -389,6 +394,10 @@ extension MessagesEngine {
             } catch UploadError.final(let reason) {
                 if Task.isCancelled { return }
                 await failUpload(message: message, outbox: read.outboxID, client: client, conversation: conversation, reason: reason)
+                return
+            } catch UploadError.held(let accepts) {
+                if Task.isCancelled { return }
+                await holdUpload(message: message, outbox: read.outboxID, client: client, conversation: conversation, accepts: accepts)
                 return
             } catch {
                 if Task.isCancelled { return }
@@ -494,6 +503,7 @@ extension MessagesEngine {
         let current = item.fileName
         _ = try? await store.write { db in try db.execute(sql: "UPDATE attachment SET state = 11 WHERE id = ? AND file_name = ? AND state = 10", arguments: [rowID, current]) }
         progress(0.1)
+        let accepts = acceptCounts[conversation] ?? 0
         do {
             try Task.checkCancellation()
             // Files go in the 100 MiB size class: the server never learns an object is a file.
@@ -540,6 +550,9 @@ extension MessagesEngine {
             if case .http(let status, let code, _, _) = error {
                 // Over the day's quota or the service's budget: later. A refusal of the object: never.
                 if status == 429 || status >= 500 || code == "not_uploaded" || code == "idempotency_in_progress" { throw UploadError.transient }
+                // A request not accepted yet takes no photos or files: the message waits for
+                // the accept (`holdUpload`).
+                if code == "request_pending" { throw UploadError.held(accepts: accepts) }
                 throw UploadError.final(code)
             }
             throw UploadError.transient
@@ -593,6 +606,77 @@ extension MessagesEngine {
         }
         emitTransfer(conversation: conversation.uuidString, message: messageID, nil)
         wakeTransfers(at: next)
+    }
+
+    /// The mark (`outbox.last_error`) of a message whose photos or file wait for the other side
+    /// to accept the request. Its item stays `uploading` (6), so the conversation's later
+    /// messages wait behind it, and no upload starts until `releaseHeldUploads`.
+    nonisolated static let uploadHeld = "upload_request_pending"
+
+    /// The other side has not accepted the request: the message waits ("Sends when Ana
+    /// accepts"), with its files, and goes up at the accept or at the next connect that finds
+    /// the request accepted. Never failed: nothing is wrong, and nothing is for the person to do.
+    ///
+    /// The accept came while the reserve was on its way (`acceptCounts` moved since `accepts`):
+    /// the refusal is older than it, so the item asks again at once instead of waiting for an
+    /// accept that already came. The count is read just before this write is queued, and the
+    /// accept's row raises it before its own write: either this sees the count moved, or the
+    /// accept's release runs after the mark is set and finds it.
+    private func holdUpload(message: Int64, outbox: Int64, client: ID16, conversation: ID16, accepts: Int) async {
+        guard let store else { return }
+        let accepted = (acceptCounts[conversation] ?? 0) != accepts
+        _ = try? await store.write { db in
+            guard try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [message, client.bytes]) != nil else { return }
+            try db.execute(sql: "UPDATE attachment SET state = 10, attempts = 0, next_attempt_at = 0 WHERE message_id = ? AND direction = 1 AND state IN (10, 11)", arguments: [message])
+            if accepted { return }
+            try db.execute(sql: "UPDATE outbox SET last_error = ? WHERE id = ? AND client_id = ? AND state = 6", arguments: [Self.uploadHeld, outbox, client.bytes])
+            try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE server_id = ?", arguments: [conversation.uuidString])
+        }
+        if accepted {
+            // After this upload's task has ended (`uploadTasks`), so the next look starts it again.
+            Task { await self.kickTransfers() }
+            return
+        }
+        emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)
+        await publishAll()
+        emit(.messagesChanged(conversationID: conversation.uuidString))
+    }
+
+    /// Lets the held photos and files of `conversationRow` (nil: of every conversation) ask the
+    /// server again, in the caller's transaction. Each carries the mark of a send that was held
+    /// (`request_pending`), so its send ends the conversation's wait (`settle`). The caller
+    /// then calls `kickTransfers`.
+    nonisolated static func releaseHeldUploads(conversationRow: Int64? = nil, in db: Database) throws {
+        var arguments: [(any DatabaseValueConvertible)?] = [Self.uploadHeld]
+        if let conversationRow { arguments.append(conversationRow) }
+        try db.execute(
+            sql: "UPDATE outbox SET last_error = 'request_pending' WHERE state = 6 AND last_error = ?" + (conversationRow == nil ? "" : " AND conversation_id = ?"),
+            arguments: StatementArguments(arguments)
+        )
+    }
+
+    /// At each connect: an accept this device did not hear of lets the held photos and files
+    /// go. The conversation's state is asked first (one small GET per conversation that holds
+    /// some), so a video is not sealed again at every connect only to be refused.
+    func recheckHeldUploads() async {
+        guard let store, let own else { return }
+        let held = (try? await store.read { db in
+            try Row.fetchAll(
+                db,
+                sql: "SELECT DISTINCT c.id, c.server_id FROM outbox o JOIN conversation c ON c.id = o.conversation_id WHERE o.state = 6 AND o.last_error = ?",
+                arguments: [Self.uploadHeld]
+            ).map { ($0["id"] as Int64, $0["server_id"] as String) }
+        }) ?? []
+        var released = false
+        for (row, id) in held {
+            let info: Wire.ConversationResponse? = try? await authed { token throws(APIError) in
+                try await self.api.call("GET", "/v1/conversations/\(id)", token: token)
+            }
+            guard let info, !info.members.contains(where: { $0.accountID != own.account && $0.state == .request }) else { continue }
+            _ = try? await store.write { db in try Self.releaseHeldUploads(conversationRow: row, in: db) }
+            released = true
+        }
+        if released { kickTransfers() }
     }
 
     /// "Not Delivered", with Retry: the message and its outbox item fail; the files stay for Retry.

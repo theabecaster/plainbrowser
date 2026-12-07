@@ -11541,6 +11541,60 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   too. An identity change's hold (`waitForKey`, also state 0) in a conversation that waits for an
   accept is resealed at the connect and held again without a POST.
 
+## What waits for an accept says so, and goes by itself (2026-12-07, pending-ux)
+
+- **Why:** owner, TestFlight 2612071607: "cant send messages they aren't going through to
+  Gabriela". The hotfix above made held sends go. What was left is what the person sees. A DM
+  request takes one message and no attachment until the other side accepts (api §8, §9). A photo
+  or a file sent into one was refused at its reserve and shown as "Not sent" with Retry, which
+  could only fail again. A link's card kept the room of a picture that never came. A held text
+  said "Waiting for them to accept" under the last message only, and nothing in the conversation
+  said the request was pending.
+- **Photos and files wait, whole.** A reserve refused `request_pending` holds the message: its
+  outbox item stays `uploading` (6) with the mark `upload_request_pending`, so the messages sent
+  after it wait behind it and the order holds. No upload starts while the mark stands. The
+  `request_accepted` row lets it go; so does a connect, after one `GET /v1/conversations/{id}`
+  per conversation that holds some shows the other side is no longer `request` (an accept this
+  phone missed). The conversation is asked first so a video is not sealed again at every connect
+  only to be refused. An accept that lands while a reserve is on its way makes the refusal older
+  than it (`acceptCounts`): the item asks again at once. A photo an earlier build failed this way
+  (`request_pending` on a failed item, within a day) waits now, with no tap.
+- **A link's card into a request goes without its picture, and stays that way.** Its title, host
+  and text are the request's message; the recipient sees the request with the link. The picture
+  does not follow after the accept. An edit can't add one (an edit carries text only, protocol
+  §9), and a second bundle would be a second message, or a new body kind that every earlier build
+  shows as "Update Plain". The card opens the page with one tap either way. The sender's own
+  bubble drops the picture's room when the upload did not happen (`card_data` loses the aspect and
+  the stand-in), so both sides see the same card. This also covers a card whose picture failed for
+  want of a network.
+- **Not chosen:** keeping the picture on the phone to upload after the accept for a card that was
+  itself held (a second link before the accept). It needs the picture stored across launches and
+  the body rewritten at release; a link sent while a request is pending is text-only, whichever
+  place it has.
+- **On the bubble:** a held message shows the clock (`Glyph.waiting`: in Messages the clock means
+  waiting to send) under it, and the last held one the words, "Sends when Gabriela accepts". Never
+  "Not sent", never Coral, no Retry: nothing failed and nothing is for the person to do. One line,
+  not one per bubble (every string earns its place); the clock alone carries the earlier ones, and
+  VoiceOver reads the words on each.
+- **In the conversation:** "Hasn't accepted yet" under the person's name in the header, where a
+  group has its member count. Once, no banner, no button, nothing to dismiss. Not in the
+  composer's field: the bubble's line sits right above it and would say the same thing twice.
+- **At the accept:** the header's line folds away and the rows close up on `Motion.content`; each
+  footer crossfades to its new state (`Motion.crossfadeDuration`). Reduce Motion: a crossfade,
+  nothing moves. No haptic: the person did nothing, and the change is on screen.
+- **A failed message's tap:** a tap anywhere on a message that did not go (its text, card or
+  photo) opens a menu on it with Retry and Delete (`UIEditMenuInteraction`; "Try Again" after a
+  Retry that failed, the footer's own word). Before, only the footer's Retry and a long press
+  answered, and a tap on a failed card opened its page. The footer's Retry stays one tap.
+- **Recommendation, not built: should the server take one card picture with a request?** No, for
+  now. A request is the one message a stranger can put in front of someone; today it can only be
+  text, so it can't carry an image the recipient did not ask for (the reason attachments wait for
+  the accept). A card's picture is whatever the sender's phone uploads, not what the page shows:
+  the server can't check it, it is sealed. If the owner wants request cards with pictures later,
+  the safe form is: the server takes one `card_image` reserve per request generation (the size
+  class it already has), and the recipient's phone does not fetch or show it until the accept.
+  That is a server rule, a client rule and a fake-server rule; nothing here blocks it.
+
 ## A reinstalled phone keeps the old phone's lists (2026-12-07, fix-pending-outbox, hotfix)
 
 - **Why:** owner, TestFlight 2612071607: after Plain was installed again, every message to a

@@ -22,6 +22,8 @@ extension Signposts {
     public static let messagesSend: StaticString = "messages.send"
     /// Event: Retry on a message that did not leave.
     public static let messagesRetry: StaticString = "messages.retry"
+    /// A tap on a message that did not go: its menu (Retry, Delete) shows.
+    public static let messagesFailedMenu: StaticString = "messages.failedMenu"
     /// Event: a reaction set or taken back (message: the emoji).
     public static let messagesReact: StaticString = "messages.react"
     /// Event: a reply started (message: "swipe" or "menu").

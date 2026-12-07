@@ -159,6 +159,8 @@ final class ChatMessageCell: UICollectionViewCell {
     private let footerLabel = UILabel()
     /// Beside "Sending…" after Retry: the send is moving (owner 2026-12-07: Retry "feels stuck").
     private let footerSpinner = UIActivityIndicatorView(style: .medium)
+    /// The clock before "Sends when Ana accepts" (`Glyph.waiting`: in Messages, waiting to send).
+    private let footerGlyph = UIImageView()
     private let timeLabel = UILabel()
     private let replyGlyph = UIImageView(image: UIImage(systemName: "arrowshape.turn.up.left.circle.fill"))
 
@@ -210,6 +212,7 @@ final class ChatMessageCell: UICollectionViewCell {
         if hasMediaView { mediaView.setItemHidden(nil) }
         // A row reused as a separator or a notice never shows the last bubble's spinner.
         footerSpinner.stopAnimating()
+        footerGlyph.isHidden = true
         bubbleView.alpha = 1
         body.alpha = 1
         alpha = 1
@@ -222,6 +225,8 @@ final class ChatMessageCell: UICollectionViewCell {
     }
 
     func configure(_ layout: ChatRowLayout, fonts: ChatFonts, pictures: ChatPictures, media: ChatMediaContext = .empty) {
+        // The same message, no longer held for an accept: its footer changes in a crossfade.
+        let leftWaiting = self.layout?.footerWaits == true && !layout.footerWaits && self.layout?.id == layout.id && window != nil
         self.layout = layout
         let width = bounds.width
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
@@ -357,6 +362,36 @@ final class ChatMessageCell: UICollectionViewCell {
                 layout.footerText ?? "", retries: layout.footerRetries, warns: layout.footerWarns, edits: layout.footerEdits, fonts: fonts
             )
         }
+        if layout.footerWaits, let frame = layout.footer {
+            if footerGlyph.superview == nil {
+                footerGlyph.tintColor = Palette.inkSecondary
+                footerGlyph.contentMode = .center
+                body.addSubview(footerGlyph)
+            }
+            footerGlyph.image = UIImage(glyph: .waiting)
+            footerGlyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: fonts.footer, scale: .small)
+            // Before the words, on the side they start from; alone, at the bubble's edge.
+            let side = ChatRowLayout.footerGlyphSide(fonts)
+            let text = placed(frame)
+            let gap = layout.footerText == nil ? 0 : ChatRowLayout.footerGlyphGap
+            // Words that wrap (large text) fill the line: the clock keeps its room at its start.
+            let words = min(ceil(footerLabel.attributedText?.size().width ?? 0), text.width - side - gap)
+            let trailing = footerLabel.textAlignment == .right
+            let x = trailing ? text.maxX - (layout.footerText == nil ? 0 : words + gap) - side : text.minX + (layout.footerText == nil ? 0 : words + gap)
+            footerGlyph.frame = CGRect(x: x, y: text.minY + (ceil(fonts.footer.lineHeight) - side) / 2, width: side, height: side)
+            footerGlyph.isHidden = false
+        } else {
+            footerGlyph.isHidden = true
+        }
+        if leftWaiting {
+            // A new status line in the same place (ui-motion §4.2): a crossfade, nothing moves.
+            for layer in [footerLabel.layer, footerGlyph.layer] {
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = Motion.crossfadeDuration
+                layer.add(fade, forKey: "footerState")
+            }
+        }
         if layout.footerBusy, !footerLabel.isHidden {
             if footerSpinner.superview == nil {
                 footerSpinner.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
@@ -397,7 +432,7 @@ final class ChatMessageCell: UICollectionViewCell {
         if let text = layout.attributedText?.string { spoken.append(text) }
         if let reactionText = layout.reactionText { spoken.append(reactionText) }
         spoken.append(layout.time ?? "")
-        if let footer = layout.footerText { spoken.append(footer) }
+        if let footer = layout.footerSpoken ?? layout.footerText { spoken.append(footer) }
         accessibilityLabel = spoken.filter { !$0.isEmpty }.joined(separator: ", ")
         accessibilityIdentifier = own ? "chat.bubble.own" : "chat.bubble.theirs"
     }
@@ -479,6 +514,15 @@ final class ChatMessageCell: UICollectionViewCell {
 
     /// What a touch at `point` (in the cell) is on.
     enum Part { case card, bubble, quote, footer, link(URL), media(ChatMediaView.Part), none }
+
+    /// Where the message itself is drawn in the cell (its card, photos or bubble), as placed:
+    /// what a menu about the message points at.
+    var focusFrame: CGRect? {
+        guard let focus = layout?.focus ?? layout?.text else { return nil }
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let placed = rtl ? CGRect(x: bounds.width - focus.maxX, y: focus.minY, width: focus.width, height: focus.height) : focus
+        return body.convert(placed, to: self)
+    }
 
     func part(at point: CGPoint) -> Part {
         guard let layout, case .bubble = layout.row else { return .none }

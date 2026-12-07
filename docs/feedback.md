@@ -4,6 +4,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **What can't go until a friend accepts looked failed (2026-12-07):** fixed on branch
+  `pending-ux`, for the next TestFlight. Owner, build 2612071607: "cant send messages they aren't
+  going through to Gabriela". The hotfix made held messages go; this is what the person sees
+  meanwhile. A photo or file sent before the accept said "Not sent"; it now waits and goes by
+  itself. Each waiting message shows a clock, and the last one "Sends when Gabriela accepts". The
+  header says "Hasn't accepted yet" under her name until she does. A link sent as the request
+  goes as its title and text, without the picture, on both phones. A tap on a message that
+  really failed offers Retry and Delete. Guarded by `PendingRequestSendTests`,
+  `LivePendingRequestTests` (dev server), `MessagesUITests` and
+  `MessagesCaptureTests/testCapture11PendingRequest`. docs/decisions.md, "What waits for an
+  accept says so, and goes by itself".
 - **Friends showed by username after a request was accepted (2026-12-07):** fixed on `messages`
   (branch `friend-names`). Owner: "when I add some one by user name I should get their name once
   they accept or we both accept and in the profile show the persons name always". The person who

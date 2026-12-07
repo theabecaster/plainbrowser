@@ -384,6 +384,93 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// A request the other person has not accepted (owner 2026-12-07: "cant send messages they
+    /// aren't going through to Gabriela"): the header says so once, the request's link card went
+    /// without its picture, and the text and the photo sent after it wait with the clock, "Sends
+    /// when Gabriela accepts", never "Not sent". Her accept lets them go.
+    func testCapture11PendingRequest() throws {
+        let app = launch(scenario: "pending", open: "list")
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
+        pause(1.5)
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.exists, cancel.isHittable {
+            cancel.tap()
+            pause(1)
+        }
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Gabriela")).firstMatch
+        for _ in 0..<4 where !row.isHittable {
+            app.descendants(matching: .any)["messages.list"].firstMatch.swipeUp()
+            pause(0.5)
+        }
+        XCTAssertTrue(row.waitFor(timeout: 10), "Gabriela")
+        row.tap()
+        let title = app.descendants(matching: .any)["chat.title"].firstMatch
+        XCTAssertTrue(title.waitFor(timeout: 10))
+        XCTAssertTrue(title.label.contains("Hasn't accepted yet"), "the header says the request waits: \(title.label)")
+        let own = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
+        let held = own.matching(NSPredicate(format: "label CONTAINS %@", "Sends when Gabriela Hernández accepts"))
+        XCTAssertTrue(held.firstMatch.waitFor(timeout: 10), "what waits says so")
+        XCTAssertEqual(held.count, 2, "the text and the photo both wait")
+        XCTAssertEqual(own.matching(NSPredicate(format: "label CONTAINS %@", "Not sent")).count, 0, "nothing reads as failed")
+        pause(1.5)
+        shot("pending-request")
+
+        // One more message waits too.
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        field.tap()
+        field.typeText("accept")
+        app.buttons["chat.composer.send"].firstMatch.tap()
+        XCTAssertTrue(held.element(boundBy: 2).waitFor(timeout: 5), "a new message waits as well")
+        shot("pending-request-sent")
+        // She accepts: the line under her name goes and the messages go.
+        let delivered = own.matching(NSPredicate(format: "label CONTAINS %@", "Delivered")).firstMatch
+        XCTAssertTrue(delivered.waitFor(timeout: 10), "accepted: what waited went")
+        XCTAssertEqual(held.count, 0, "nothing waits any more")
+        XCTAssertFalse(title.label.contains("Hasn't accepted yet"), "the header's line is gone: \(title.label)")
+        pause(1)
+        shot("pending-request-accepted")
+        app.terminate()
+    }
+
+    /// A tap on a message that did not go offers Retry and Delete on the message.
+    func testCapture12FailedTap() throws {
+        let app = launch(scenario: "delivery", open: "list")
+        XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
+        pause(1.5)
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.exists, cancel.isHittable {
+            cancel.tap()
+            pause(1)
+        }
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Dad")).firstMatch
+        for _ in 0..<4 where !row.isHittable {
+            app.descendants(matching: .any)["messages.list"].firstMatch.swipeUp()
+            pause(0.5)
+        }
+        XCTAssertTrue(row.waitFor(timeout: 10), "Dad")
+        row.tap()
+        let failed = app.descendants(matching: .any).matching(identifier: "chat.bubble.own")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Not sent"))
+        XCTAssertTrue(failed.firstMatch.waitFor(timeout: 10), "the failed message")
+        let before = failed.count
+        pause(1)
+        // The bubble's text, away from its footer (whose Retry is one tap).
+        failed.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.25)).tap()
+        let retry = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Retry")).firstMatch
+        let delete = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Delete")).firstMatch
+        XCTAssertTrue(retry.waitFor(timeout: 5), "a tap offers Retry")
+        XCTAssertTrue(delete.exists, "and Delete")
+        pause(0.6)
+        shot("failed-tap-menu")
+        delete.tap()
+        pause(1)
+        XCTAssertEqual(failed.count, before - 1, "Delete takes the message away")
+        app.terminate()
+    }
+
     /// A friend's key change: a verified friend's (the list's mark, the DM's card and waiting
     /// composer, Accept and the settled line with what waited, the same change in a group), and
     /// an unverified friend's, taken by itself with the quiet notice.

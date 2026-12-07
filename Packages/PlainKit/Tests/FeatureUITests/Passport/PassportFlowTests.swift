@@ -561,7 +561,7 @@ final class RecordedMusic: PassportMusic {
         await model.check()
         #expect(model.actionTitle == "Accept")
         #expect(await model.act(n: nil) == nil)
-        #expect(model.subtitle == "@leo · Friends")
+        #expect(model.subtitle == "Friends", "no name: the username is the title")
         #expect(model.actionTitle == "Message")
         #expect(await model.act(n: nil) == "00000000-0000-7000-8000-000000000101")
     }

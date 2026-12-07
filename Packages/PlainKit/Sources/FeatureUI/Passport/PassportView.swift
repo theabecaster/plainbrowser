@@ -395,10 +395,12 @@ private struct ScanRow: View {
             HStack(spacing: Spacing.m) {
                 PassportAvatar(photo: nil, name: scan.from.shownName, size: 44, accountID: scan.from.id)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(AddFriendsWording.scannedYourCode(scan.from.shownName))
+                    Text(AddFriendsWording.scannedYourCode(AddFriendsWording.name(scan.from.name, handle: scan.from.handle)))
                         .font(.body)
                         .foregroundStyle(Style.ink)
-                    Text("@" + scan.from.handle).font(.footnote).foregroundStyle(Style.inkSecondary)
+                    if let line = AddFriendsWording.line(scan.from.name, handle: scan.from.handle) {
+                        Text(line).font(.footnote).foregroundStyle(Style.inkSecondary)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -523,9 +525,10 @@ struct FoundCardView: View {
                             .font(.system(.title, design: .serif).weight(.semibold))
                             .foregroundStyle(Style.ink)
                             .multilineTextAlignment(.center)
-                        Text(model.subtitle)
+                        Text(model.subtitle ?? " ")
                             .font(.subheadline)
                             .foregroundStyle(Style.inkSecondary)
+                            .opacity(model.subtitle == nil ? 0 : 1)
                             .contentTransition(.opacity)
                             .animation(Motion.quick, value: model.subtitle)
                     }

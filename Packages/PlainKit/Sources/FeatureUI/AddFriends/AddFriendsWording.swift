@@ -76,6 +76,23 @@ nonisolated enum AddFriendsWording {
     /// "@ben · Requested", "@ana · Friends".
     static func stateLine(_ handle: String, _ state: String) -> String { "@\(handle) · \(state)" }
 
+    /// A person as Add Friends names them: the name they set, else "@username".
+    static func name(_ name: String?, handle: String) -> String {
+        if let name = name?.trimmingCharacters(in: .whitespaces), !name.isEmpty { return name }
+        return "@" + handle
+    }
+
+    /// The line under that name: "@username" under a name, then where things stand ("@ben ·
+    /// Requested"); without a name the username is already the title, so only the state shows.
+    static func line(_ name: String?, handle: String, state: String? = nil) -> String? {
+        let named = !(name?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+        switch (named, state) {
+        case (true, nil): return "@" + handle
+        case (true, let state?): return stateLine(handle, state)
+        case (false, let state): return state
+        }
+    }
+
     nonisolated(unsafe) private static let relative: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full

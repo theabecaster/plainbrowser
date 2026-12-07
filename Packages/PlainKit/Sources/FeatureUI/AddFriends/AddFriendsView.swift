@@ -77,7 +77,6 @@ struct AddFriendsView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.asciiCapable)
-                    .textContentType(.username)
                     .submitLabel(.search)
                     .focused($fieldFocused)
                     .onSubmit {
@@ -129,7 +128,7 @@ struct AddFriendsView: View {
         case .found(_, let check):
             if check.state == .notReady {
                 PersonRowLayout(
-                    name: check.friend.shownName, subtitle: AddFriendsWording.notReady(check.friend.handle),
+                    name: AddFriendsWording.name(check.friend.name, handle: check.friend.handle), subtitle: AddFriendsWording.notReady(check.friend.handle),
                     avatar: { PassportAvatar(photo: nil, name: check.friend.shownName, size: 40, accountID: check.friend.id) }
                 ) {
                     RowButton(title: AddFriendsWording.tryAgain, style: .plain) { model.retry() }
@@ -321,7 +320,8 @@ struct AddFriendsView: View {
             Section {
                 ForEach(asked) { request in
                     PersonRowLayout(
-                        name: request.from.shownName, subtitle: AddFriendsWording.askedLine(request.from.handle, at: request.receivedAt),
+                        name: AddFriendsWording.name(request.from.name, handle: request.from.handle),
+                        subtitle: AddFriendsWording.askedLine(request.from.handle, at: request.receivedAt),
                         avatar: { PassportAvatar(photo: nil, name: request.from.shownName, size: 40, accountID: request.from.id) }
                     ) {
                         RowButton(title: AddFriendsWording.message, style: .plain) { coordinator.open(conversation: request.id) }
@@ -414,7 +414,7 @@ struct PersonRowLayout<Avatar: View, Control: View>: View {
             HStack(spacing: Spacing.m) {
                 avatar()
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name).foregroundStyle(Style.ink).lineLimit(stacked ? nil : 1)
+                    Text(name).foregroundStyle(Style.ink).lineLimit(stacked ? nil : 2)
                     if let subtitle {
                         Text(subtitle).font(.footnote).foregroundStyle(Style.inkSecondary).lineLimit(stacked ? nil : 2)
                             .contentTransition(.opacity)
@@ -437,6 +437,7 @@ struct RowButton: View {
     var title: String
     var style: Look
     var isBusy = false
+    var identifier: String?
     var action: () -> Void
 
     var body: some View {
@@ -458,6 +459,16 @@ struct RowButton: View {
         .buttonStyle(.plain)
         .contentTransition(.opacity)
         .animation(Motion.quick, value: title)
+        .modifier(RowButtonIdentifier(identifier: identifier))
+    }
+}
+
+/// A row button's identifier, only when it has one (an empty one would hide the caller's).
+private struct RowButtonIdentifier: ViewModifier {
+    var identifier: String?
+
+    func body(content: Content) -> some View {
+        if let identifier { content.accessibilityIdentifier(identifier) } else { content }
     }
 }
 
@@ -474,41 +485,38 @@ struct PersonRow: View {
     var act: (Action) -> Void
 
     var body: some View {
-        PersonRowLayout(name: friend.shownName, subtitle: subtitle, avatar: {
+        PersonRowLayout(name: AddFriendsWording.name(friend.name, handle: friend.handle), subtitle: subtitle, avatar: {
             PassportAvatar(photo: nil, name: friend.shownName, size: 40, accountID: friend.id)
         }) {
             control
         }
     }
 
-    private var subtitle: String {
+    private var subtitle: String? {
         switch relation {
-        case .requested: AddFriendsWording.stateLine(friend.handle, AddFriendsWording.requested)
-        case .friends: AddFriendsWording.stateLine(friend.handle, AddFriendsWording.friends)
+        case .requested: AddFriendsWording.line(friend.name, handle: friend.handle, state: AddFriendsWording.requested)
+        case .friends: AddFriendsWording.line(friend.name, handle: friend.handle, state: AddFriendsWording.friends)
         case .blocked: AddFriendsWording.blocked(friend.handle)
         case .failed(let line): line
-        default: "@" + friend.handle
+        default: AddFriendsWording.line(friend.name, handle: friend.handle)
         }
     }
 
     @ViewBuilder private var control: some View {
         switch relation {
         case .none:
-            RowButton(title: AddFriendsWording.add, style: .filled) { act(.add) }
-                .accessibilityLabel("\(AddFriendsWording.add) \(friend.shownName)")
-                .accessibilityIdentifier("addFriends.add.\(friend.handle)")
+            RowButton(title: AddFriendsWording.add, style: .filled, identifier: "addFriends.add.\(friend.handle)") { act(.add) }
+                .accessibilityLabel("\(AddFriendsWording.add) \(AddFriendsWording.name(friend.name, handle: friend.handle))")
         case .adding:
             RowButton(title: AddFriendsWording.add, style: .filled, isBusy: isSlow) {}
                 .disabled(true)
-                .accessibilityLabel("\(AddFriendsWording.add) \(friend.shownName)")
+                .accessibilityLabel("\(AddFriendsWording.add) \(AddFriendsWording.name(friend.name, handle: friend.handle))")
         case .requested(let conversation), .friends(let conversation):
-            RowButton(title: AddFriendsWording.message, style: .plain) { act(.message(conversation)) }
-                .accessibilityLabel("\(AddFriendsWording.message) \(friend.shownName)")
-                .accessibilityIdentifier("addFriends.message.\(friend.handle)")
+            RowButton(title: AddFriendsWording.message, style: .plain, identifier: "addFriends.message.\(friend.handle)") { act(.message(conversation)) }
+                .accessibilityLabel("\(AddFriendsWording.message) \(AddFriendsWording.name(friend.name, handle: friend.handle))")
         case .wantsYou:
-            RowButton(title: AddFriendsWording.accept, style: .filled) { act(.accept) }
-                .accessibilityLabel("\(AddFriendsWording.accept) \(friend.shownName)")
-                .accessibilityIdentifier("addFriends.accept.\(friend.handle)")
+            RowButton(title: AddFriendsWording.accept, style: .filled, identifier: "addFriends.accept.\(friend.handle)") { act(.accept) }
+                .accessibilityLabel("\(AddFriendsWording.accept) \(AddFriendsWording.name(friend.name, handle: friend.handle))")
         case .blocked:
             RowButton(title: AddFriendsWording.unblock, style: .plain) { act(.unblock) }
         case .failed:
@@ -527,14 +535,14 @@ private struct RequestRow: View {
     @State private var isExpanded = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private var who: String { request.from.shownName }
+    private var who: String { AddFriendsWording.name(request.from.name, handle: request.from.handle) }
     private var title: String { request.isGroup ? AddFriendsWording.invited(who, to: request.groupTitle) : who }
     private var isAccepted: Bool { model.isAccepted(request) }
     private var work: PassportHomeModel.RequestAction? { model.home.requestWork[request.id] }
 
-    private var subtitle: String {
-        guard isAccepted else { return "@" + request.from.handle }
-        return AddFriendsWording.stateLine(request.from.handle, request.isGroup ? AddFriendsWording.joined : AddFriendsWording.friends)
+    private var subtitle: String? {
+        guard isAccepted else { return AddFriendsWording.line(request.from.name, handle: request.from.handle) }
+        return AddFriendsWording.line(request.from.name, handle: request.from.handle, state: request.isGroup ? AddFriendsWording.joined : AddFriendsWording.friends)
     }
 
     var body: some View {

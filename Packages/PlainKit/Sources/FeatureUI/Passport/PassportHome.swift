@@ -490,11 +490,10 @@ public final class PassportFoundModel: Identifiable {
     public var shownName: String { person }
 
     /// The line under the name: their username, and where things stand.
-    public var subtitle: String {
-        let handle = "@" + handle
-        if acceptedHere { return AddFriendsWording.stateLine(self.handle, AddFriendsWording.friends) }
-        if isRequested { return AddFriendsWording.stateLine(self.handle, AddFriendsWording.requested) }
-        return handle
+    public var subtitle: String? {
+        let name: String? = if case .found(let check) = phase { check.friend.name } else { nil }
+        let state: String? = acceptedHere ? AddFriendsWording.friends : isRequested ? AddFriendsWording.requested : nil
+        return AddFriendsWording.line(name, handle: handle, state: state)
     }
 
     /// The account asked this person and they have not answered.

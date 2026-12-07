@@ -44,7 +44,7 @@ final class AddFriendsCaptureTests: XCTestCase {
             if scene.hasPrefix("nearby-") || scene == "add-live" { scrollTo(app.descendants(matching: .any)["addFriends.nearbyAsk"], or: "addFriends.looking", in: app) }
             shot(name)
             if scene == "add" {
-                let more = app.buttons["addFriends.requestMore"].firstMatch
+                let more = app.descendants(matching: .any)["addFriends.requestMore"].firstMatch
                 if more.waitForExistence(timeout: 5) {
                     more.tap()
                     pause(1)
@@ -52,7 +52,7 @@ final class AddFriendsCaptureTests: XCTestCase {
                 }
             }
             if scene == "add-live" {
-                let menu = app.buttons["addFriends.nearbyMenu"].firstMatch
+                let menu = app.descendants(matching: .any)["addFriends.nearbyMenu"].firstMatch
                 if menu.waitForExistence(timeout: 5) {
                     menu.tap()
                     pause(1)
@@ -102,7 +102,7 @@ final class AddFriendsCaptureTests: XCTestCase {
         field.typeText("ben")
         pause(3)
         shot("kb-02-found")
-        app.buttons["addFriends.add.ben"].firstMatch.tap()
+        app.descendants(matching: .any)["addFriends.add.ben"].firstMatch.tap()
         pause(1.5)
         shot("kb-03-requested")
         app.terminate()
@@ -142,7 +142,7 @@ final class AddFriendsCaptureTests: XCTestCase {
             new.tap()
             pause(1.5)
             shot("ms-03-new-message")
-            let search = app.textFields["messages.people.search"].firstMatch
+            let search = app.descendants(matching: .any)["messages.people.search"].firstMatch
             if search.waitForExistence(timeout: 5) {
                 search.tap()
                 search.typeText("zoe")

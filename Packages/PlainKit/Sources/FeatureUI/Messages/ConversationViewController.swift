@@ -888,13 +888,21 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         keyboardBeforeMenu = false
         let restore = { [weak self] in
             // A turn later: an action's own work (a sheet, Reply's focus) has run by then.
-            DispatchQueue.main.async { [weak self] in
-                guard let self, !menuLeftConversation, view.window != nil, presentedViewController == nil,
-                      composer.textView.isEditable, !composer.textView.isFirstResponder else { return }
-                composer.textView.becomeFirstResponder()
-            }
+            DispatchQueue.main.async { [weak self] in self?.restoreKeyboardAfterMenu(tries: 3) }
         }
         if let animator { animator.addCompletion(restore) } else { restore() }
+    }
+
+    /// The field takes the keyboard back. The window gets the focus back from the menu's a moment
+    /// after the menu has gone (beside the page, on the Duo's inner screen), and until then the
+    /// field can't take it: a few short tries.
+    private func restoreKeyboardAfterMenu(tries: Int) {
+        guard !menuLeftConversation, view.window != nil, presentedViewController == nil,
+              composer.textView.isEditable, !composer.textView.isFirstResponder else { return }
+        if composer.textView.becomeFirstResponder() || tries <= 1 { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            self?.restoreKeyboardAfterMenu(tries: tries - 1)
+        }
     }
 
     func collectionView(

@@ -29,6 +29,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
         case setupWaiting = "setup-waiting"
         /// The key did not come: the standard world restored so far, with the line to the choices.
         case setupMissing = "setup-missing"
+        /// The App Store screenshots' world (`scripts/store-shots.sh`): a few friends and a group,
+        /// everything delivered, no link cards (they show other companies' names) and no error.
+        case store
         /// The standard world and many more friends, each with a chat: Send in Plain's grid past a
         /// screenful, long names, and a second group.
         case crowd
@@ -65,6 +68,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         setup = scenario == .setupWaiting ? .waitingForKey : scenario == .setupMissing ? .keyMissing : nil
         guard scenario != .empty, scenario != .setupWaiting else { return }
         connection = scenario == .offline ? .offline : scenario == .delivery ? .unreachable : .online
+        if scenario == .store {
+            buildStore()
+            return
+        }
         build()
         if scenario == .delivery { buildDelivery() }
         if scenario == .keychange { buildKeyChange() }
@@ -514,6 +521,68 @@ extension MessagesFixtureModel {
         conversations.sort { $0.date > $1.date }
         drafts[Conversation.leo] = "Did you get home ok"
         update(Conversation.leo) { $0.draft = "Did you get home ok" }
+    }
+
+    /// The App Store screenshots' world: plain text, reactions and a reply, all delivered.
+    private func buildStore() {
+        let ana = ChatPerson(id: Self.id(1), name: "Ana Reyes", handle: "ana")
+        let leo = ChatPerson(id: Self.id(2), name: "Leo Park", handle: "leo")
+        let mia = ChatPerson(id: Self.id(3), name: "Mia Chen", handle: "mia")
+        let sam = ChatPerson(id: Self.id(5), name: "Sam Okafor", handle: "sam")
+        let ivy = ChatPerson(id: Self.id(6), name: "Ivy Tran", handle: "ivy")
+        let noor = ChatPerson(id: Self.id(7), name: "Noor Haddad", handle: "noor")
+        func at(_ daysAgo: Int, _ hour: Int, _ minute: Int) -> Date {
+            let day = Calendar.current.date(byAdding: .day, value: -daysAgo, to: now) ?? now
+            return Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day
+        }
+        var counter = 2000
+        func next() -> UUID {
+            counter += 1
+            return Self.id(counter)
+        }
+        func theirs(_ person: ChatPerson, _ text: String, _ date: Date, quote: ChatQuote? = nil, reactions: [ChatReaction] = []) -> ChatMessage {
+            ChatMessage(id: next(), sender: person, isOwn: false, text: text, date: date, quote: quote, reactions: reactions)
+        }
+        func mine(_ text: String, _ date: Date, reactions: [ChatReaction] = []) -> ChatMessage {
+            ChatMessage(id: next(), sender: me, isOwn: true, text: text, date: date, delivery: .read, reactions: reactions)
+        }
+
+        let route = theirs(sam, "Route for Sunday. 14k, flat, coffee at the end.", at(0, 8, 2))
+        add(Conversation.runClub, title: "Run club", people: [sam, ivy, noor, leo], group: true, admin: true, messages: [
+            ChatMessage(id: next(), kind: .notice, sender: me, isOwn: true, text: "You named the group “Run club”.", date: at(6, 7, 30)),
+            theirs(ivy, "Who's in for Sunday?", at(1, 7, 41)),
+            theirs(noor, "Me, if it isn't raining", at(1, 7, 44)),
+            theirs(noor, "Okay even if it is", at(1, 7, 44), reactions: [ChatReaction(emoji: "👍", count: 3, isMine: true)]),
+            mine("In.", at(1, 8, 10)),
+            route,
+            theirs(leo, "I'll be late, start without me", at(0, 8, 40), quote: ChatQuote(of: route)),
+            mine("We always do", at(0, 9, 31), reactions: [ChatReaction(emoji: "😂", count: 2, isMine: false)]),
+        ], pinned: true)
+        add(Conversation.ana, title: ana.name, people: [ana], messages: [
+            theirs(ana, "Are you still coming Saturday?", at(1, 18, 2)),
+            mine("Yes. I'll bring the good coffee.", at(1, 18, 5)),
+            theirs(ana, "Perfect", at(1, 18, 5), reactions: [ChatReaction(emoji: "❤️", count: 1, isMine: true)]),
+            theirs(ana, "Found the recipe. Bringing dessert too", at(0, 9, 12)),
+        ], unread: 1, pinned: true)
+        add(Conversation.leo, title: leo.name, people: [leo], messages: [
+            theirs(leo, "Thanks for dinner last night", at(0, 7, 15)),
+            mine("Anytime. Same place next week?", at(0, 7, 18)),
+        ])
+        add(Conversation.mia, title: mia.name, people: [mia], messages: [
+            mine("Happy birthday!", at(1, 10, 0)),
+            theirs(mia, "Thank you!! Dinner Friday?", at(1, 10, 4)),
+        ])
+        add(Conversation.long, title: ivy.name, people: [ivy], messages: [
+            theirs(ivy, "That article you sent was great", at(2, 21, 12)),
+            mine("Right? Saved it to read again", at(2, 21, 30)),
+        ])
+        add(Conversation.studio, title: noor.name, people: [noor], messages: [
+            mine("See you at the market", at(3, 11, 0)),
+            theirs(noor, "Two minutes away", at(3, 11, 6)),
+        ])
+        conversations.sort { $0.date > $1.date }
+        friends = [ana, leo, mia, sam, ivy, noor]
+        requestCount = 0
     }
 
     /// The delivery scenario's extras, over the standard world.

@@ -10600,6 +10600,28 @@ even when Plain reopens the last tab. Now (`docs/research/update-intro.md` §3.1
   splash always ends before the check starts. Past it: `late`, next cold launch.
 - **Accepted limit, narrower:** someone whose every cold launch comes from a link never sees it.
 
+## The App Store listing (2026-12-07, store-listing lane)
+
+The listing for 1.0 is set through the App Store Connect API; `docs/app-store-submission.md` has
+every value and the owner's checklist.
+
+- **Name "Plain: Web Browser".** "Plain" and "Plain Browser" belong to other accounts. The Home
+  Screen name stays "Plain". Owner may pick "Plain Web Browser" or "Plain – Web Browser" instead.
+- **Utilities, then Productivity:** where the other browsers sit; Messages is a part of Plain, not
+  its category.
+- **Manual release:** an approval never publishes by itself; the owner presses Release.
+- **Every storefront but China mainland**, which needs an ICP filing number Plain doesn't have.
+- **Screenshots are real captures, framed:** `scripts/store-shots.sh` (StoreShotsTests on
+  `plain-store-*` simulators, then `scripts/store-frame.swift`: Paper, a New York headline with one
+  word on the Coral underline, the capture with the display's corners). The pages are made-up
+  sites of our own (`scripts/store-site`, `*.example`, own text and drawn pictures) served through
+  a Debug-only HTTP CONNECT proxy (`-PlainDemoProxy`, isolated runs only) with a root certificate
+  trusted by the capture simulator alone, so the field shows a host on a secure page; never
+  third-party sites. Not plainbrowser.com: its home page names another platform (App Review
+  2.3.10). Messages shows the `store` world (made-up friends, no link cards, which show other
+  companies' names).
+- **Copy says only what the code does:** "known" ads and trackers, private site data cleared with
+  the last private tab, the lock only with a passcode, a report shares messages with Plain.
 ## Send in Plain: a grid of people (owner, 2026-12-07)
 
 Owner: "for share in plain the list of friends under should be more like instagram a bubble and

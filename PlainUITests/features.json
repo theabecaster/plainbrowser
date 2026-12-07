@@ -580,6 +580,20 @@
         "KeyboardReturnTests",
         "MessageMenuKeyboardTests"
       ]
+    },
+    "store-listing": {
+      "about": "The App Store screenshots: their captures, frames and copy (docs/app-store-submission.md). Captures run on request only.",
+      "paths": [
+        "scripts/store-shots.sh",
+        "scripts/store-frame.swift",
+        "scripts/store-shots.json",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/MessagesFixtures.swift",
+        "scripts/store-site/**",
+        "Packages/PlainKit/Sources/WebEngine/DemoProxy.swift"
+      ],
+      "classes": [
+        "StoreShotsTests"
+      ]
     }
   }
 }

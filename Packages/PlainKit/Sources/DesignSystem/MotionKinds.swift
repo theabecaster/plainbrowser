@@ -13,8 +13,10 @@ extension Motion {
     /// The Reduce Motion crossfade as a SwiftUI animation (`crossfadeDuration`, ease in and out).
     public static let crossfadeAnimation = Animation.easeInOut(duration: crossfadeDuration)
 
-    /// `animation`, or the crossfade under Reduce Motion: for a SwiftUI change that moves
-    /// something. Read live, as `prefersCrossfade` is.
+    /// `animation`, or the crossfade's curve under Reduce Motion. It swaps the curve only: an ease
+    /// still moves what changes place, so under Reduce Motion the caller also gives positions and
+    /// sizes their end at once and uses `.opacity` transitions (docs/ui-motion.md §4.4). Read
+    /// live, as `prefersCrossfade` is.
     public static func orCrossfade(_ animation: Animation) -> Animation {
         orCrossfade(animation, reduced: prefersCrossfade)
     }

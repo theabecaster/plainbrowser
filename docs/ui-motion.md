@@ -23,7 +23,8 @@ Tests: `DesignSystemTests/GlyphTests.swift`, `DesignSystemTests/MotionKindsTests
 3. **Nothing waits for motion.** Every animation can be interrupted and picked up from where it is
    drawn. Input is never blocked.
 4. **No bounce unless something earned it:** a finger's flick, or a celebration (§3.6).
-5. **Reduce Motion keeps the meaning.** Every move becomes a 0.2 s crossfade; haptics stay.
+5. **Reduce Motion keeps the meaning.** Every move becomes a 0.2 s crossfade: things take their
+   place at once and only opacity animates. Haptics stay.
 6. **120 Hz or it does not ship.** Transform and opacity only, laid out before the first frame
    (§5).
 
@@ -70,7 +71,9 @@ Rules:
 - **Directions mirror.** `forward`/`backward`, never `right`/`left` arrows or chevrons, so
   right-to-left languages read the right way.
 - **A slash undoes.** `pin.slash`, `bell.slash`: only for the opposite of the same action.
-- **Clock means waiting to send. Coral means did not send.** Neither appears for anything else.
+- **In Messages, clock means waiting to send and Coral means did not send.** No other delivery
+  or status mark uses them. (History's clock and the progress bar's Coral tip are outside
+  Messages and stay.)
 - **The hand is private browsing.** Never Block, never a content blocker.
 
 ### 2.2 Sizes and weights
@@ -94,8 +97,9 @@ plates.
   semibold; nothing goes bold except a plate glyph at 12 pt or under (a tab card's ×).
 - **Rendering:** monochrome, tinted by role: accent for actions and row symbols, secondary ink
   for status, Coral for failure, Horizon for private. Hierarchical only for a filled circle
-  button (`submit`, `dismiss`), so the circle reads lighter than its arrow. Never multicolor or
-  palette.
+  button (`submit`, `dismiss`), so the circle reads lighter than its arrow. Palette only for
+  `checked` sitting on a picture or an avatar (a white check on accent, as Photos does), so it
+  reads on any image. Never multicolor.
 
 ### 2.3 Dots, counts and badges
 
@@ -110,14 +114,15 @@ plates.
 
 ### 2.4 Symbol effects
 
-- `.contentTransition(.symbolEffect(.replace))` when a symbol changes state in place (checked,
-  unchecked; Send turning into Done while editing; Mute and Unmute).
-- `.symbolEffect(.bounce)` once, non-repeating, when a step the user waited for is done (Report
-  sent). Not on taps whose result shows anyway.
-- `.symbolEffect(.variableColor.iterative)` only while a wait has no known end (looking for
-  people nearby), and only while on screen.
-- All three are off under Reduce Motion (`isActive: !reduceMotion`), and the state still shows
-  by the symbol itself. No `.pulse`, `.wiggle` or `.rotate` loops.
+- `.contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))` when a symbol changes
+  state in place (checked, unchecked; Send turning into Done while editing; Mute and Unmute).
+- `.symbolEffect(.bounce, value: done)` once, when a step the user waited for is done (Report
+  sent), with `done` changing only when Reduce Motion is off. Not on taps whose result shows
+  anyway.
+- `.symbolEffect(.variableColor.iterative, options: .repeating, isActive: looking && !reduceMotion)`
+  only while a wait has no known end (looking for people nearby), and only while on screen.
+- Under Reduce Motion the state still shows by the symbol itself. No `.pulse`, `.wiggle` or
+  `.rotate` loops.
 
 ## 3. Motion tokens
 
@@ -128,7 +133,7 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | Kind | Token | Value | Why |
 |---|---|---|---|
 | Small state change: a highlight, an armed mark, a symbol's tint, a line under a field | `Motion.quick` | snappy 0.15 s | Answers in the next frames; too short to watch |
-| Selection pill or segment moving | `Motion.segmentChange` (messages-entry) | spring 0.32 s, bounce 0 | A tap, not a flick; the leaving word fades in `segmentLabelOut` (0.1 s), the arriving one after `segmentLabelInDelay` |
+| Selection pill or segment moving | `Motion.segmentChange` (lands with the messages-entry lane; not on `messages` yet) | spring 0.32 s, bounce 0 | A tap, not a flick; the leaving word fades in `segmentLabelOut` (0.1 s), the arriving one after `segmentLabelInDelay` |
 | A selection mark in a list (the strip's Lagoon ring, a checkmark) | `Motion.quick` + `.replace` | snappy 0.15 s | Nothing slides; the mark fades out on one and in on the other |
 | Content changing size or place in a screen: a message arriving, a card folding to a line, a section opening | `Motion.content` | spring 0.32 s, bounce 0 | Nothing threw it; the length Messages already used three times |
 | A new message rising from the composer | `Motion.content` + `Motion.rowRise` | 18 pt | Reads as coming from the field |
@@ -163,9 +168,9 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
    `Motion.zoomSpring` (a Core Animation spring, so it moves on the frame after the tap). Corner
    radius animates from the source's to the destination's on the same spring.
 3. Hide the source while the flight owns it (alpha 0), so it is never in two places.
-4. The backdrop fades in over the first 60% of the travel; the destination's chrome arrives
-   after the flight is 90% there (`galleryChromeArrive`'s delay), never two sets of controls at
-   once.
+4. The backdrop fades in over the first 60% of the travel. The source's chrome leaves on
+   `galleryChromeLeave` (gone in ~80 ms) and the destination's arrives on `galleryChromeArrive`
+   (0.12 s later), so two sets of controls never show at once.
 5. At rest, swap the snapshot for the live view in the same frame. A sharper image crossfades in
    over `suggestionFade` only if it differs.
 6. Back is the same motion reversed. If the source is gone (scrolled away, deleted), the view
@@ -182,7 +187,9 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
 - **Crossfade** when the content changes but the place does not: a photo over an initial, a new
   status line, two steps of a form, a mode change. Fade out first (`stepFadeOut`), then in, so
   two texts never show at once.
-- **Never both on one element**, and never a fade of a thing that only moves.
+- **A thing that stays on screen and moves never fades.** Moving and fading together is for
+  arriving and leaving only: a part revealed in place (height and opacity, `Motion.reveal`), a
+  message rising in, a view going back to a source that is gone.
 - **Scale** only for growth from a source (a popover from its button, a zoom) and the press. No
   zoom-in entrances from nowhere.
 
@@ -200,9 +207,11 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
 
 - UIKit: `Motion.animate(_:crossfading:changes:)` with the container whose contents move.
   `SpringDriver` moves: `Motion.crossfade(_:changes:)`.
-- SwiftUI: `.animation(Motion.orCrossfade(Motion.content), value:)`, or read
-  `@Environment(\.accessibilityReduceMotion)` and use `Motion.crossfadeAnimation`. Transitions
-  become `.opacity`.
+- SwiftUI: `Motion.orCrossfade(_:)` only swaps the curve; an ease still moves what changes
+  place. So under Reduce Motion the view also stops moving: positions and sizes take their end
+  at once (no offset, scale or frame change inside the animation) and transitions become
+  `.opacity`; only opacity rides `Motion.crossfadeAnimation`. Read
+  `@Environment(\.accessibilityReduceMotion)` to choose.
 - A zoom becomes a 0.2 s crossfade between source and destination; nothing scales.
 - Symbol effects off. Loops stop and show their resting state.
 - Haptics stay, timed with the crossfade.
@@ -302,7 +311,7 @@ fix for the lane that owns the file; the lead routes them.
 | `ChatMessageCell.swift:419-422` (flash) | `UIView.animate` 0.18 then 0.3, ease | `pulseScale` on `quick`, back on `zoomReturn` |
 | `MessagesSheets.swift:448, 490` | crossfade or snappy 0.25 | `Motion.orCrossfade(Motion.reflow)` |
 | `MessagesSheets.swift:794` | snappy 0.2 | `Motion.quick` |
-| `SafetyViews.swift:46`, `ReportView.swift:74`, `NearbySection.swift:46-48` | `reduceMotion ? .easeInOut(0.2) : …` | `Motion.crossfadeAnimation` |
+| `SafetyViews.swift:46`, `ReportView.swift:74`, `NearbySection.swift:46-48` | `reduceMotion ? .easeInOut(0.2) : …` (rows still slide under Reduce Motion) | `Motion.crossfadeAnimation` with `.opacity` transitions (§4.4) |
 | `PassportSignUpView.swift:182, 332` (print, stamp) | spring `passportPrintRise`/0.1, 0.32/0.12 | `Motion.celebrate` for the landing |
 | `PassportNotificationsCard.swift:65` | spring 0.5, bounce 0.22 | `Motion.celebrate` (imitates a banner; 0.22 wobbles) |
 | `SiteCommentRow.swift:254` (press) | easeOut 0.15 | `pressScale` on `quick` |

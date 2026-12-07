@@ -37,7 +37,15 @@ public enum MessagesRules {
     public static let editWindowMs: UInt64 = 15 * 60_000
     public static let maxEdits = 5
     public static let cardDataWindowMs: UInt64 = dayMs
-    public static let unsendWindowMs: UInt64 = dayMs
+    /// The sender's window (owner, 2026-12-07, as in iMessage): Unsend shows for 2 minutes.
+    public static let unsendWindowMs: UInt64 = 2 * 60_000
+    /// The recipient's window (§9 `unsend`): 24 hours, the rule before 2026-12-07, so an unsend
+    /// from a build that still offers 24 hours keeps landing. A newer sender never sends one past
+    /// `unsendWindowMs`.
+    public static let unsendAcceptWindowMs: UInt64 = dayMs
+    /// A file's name and MIME type (§9 `file`).
+    public static let maxFileNameScalars = 255
+    public static let maxMimeTypeBytes = 127
     public static let typingMaxAgeMs: UInt64 = 30_000
     /// The NSE shows nothing older (alerts expire after 7 days, §8 "Opening in the NSE" rule 7).
     public static let nseMaxAgeMs: UInt64 = 7 * dayMs

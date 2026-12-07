@@ -463,7 +463,7 @@ class's allowed set with 400 **[server]**.
 
 | Kind (§9) | Class (`u8`) | Allowed `notify` | Queued | Audience the server enforces |
 |---|---|---|---|---|
-| `text`, `card`, `media` | `message` (1) | `normal`, `ping` | yes | every required device (below) |
+| `text`, `card`, `media`, `file` | `message` (1) | `normal`, `ping` | yes | every required device (below) |
 | `reaction` | `message` (1) | `quiet`, `none` | yes | every required device |
 | `unsend` | `control` (2) | `retract`, `none` | yes | any subset of member devices |
 | `edit`, `receipt`, `group_meta`, `profile`, `resend_request`, `resend` | `control` (2) | `none` | yes | any subset of member devices |
@@ -596,7 +596,7 @@ any failure shows the passive generic "New message" with no sound:
 6. The push's `r` equals the ref recomputed from the decrypted `conversation_id` and this
    device's push secret (`messages-api.md` §13). Else generic.
 7. `sender_ts` is at most 7 days old (alerts expire after 7 days). Else generic.
-8. The kind is `text`, `card`, `media` or `reaction` in class `message`, or, for a filtered
+8. The kind is `text`, `card`, `media`, `file` or `reaction` in class `message`, or, for a filtered
    unsend push (`k` = `x`), `unsend` in class `control` with `notify` `retract`, fetched from its own queue row when the push
    carries `f` (`messages-api.md` §6, the NSE's only fetch); the matrix holds.
    Other kinds are never shown.
@@ -655,10 +655,11 @@ so two clients never read one signed body two ways:
 |---|---|---|
 | `text` | `text` (1 to 4,000), `mentions` (optional list of account ids, at most 32) | |
 | `card` | `url` (https, ≤ 2,048 bytes); optional: `title` ≤ 300, `caption` ≤ 1,000, `author` ≤ 100, `handle` ≤ 100, `image` (attachment ref), `video` (bool), `duration_ms`, `pages`, `text` ≤ 4,000 | Platform comes from the recipient's own URL recognizer, never from the body. A `card` with only `url` (and `text`) is a card still being built |
-| `media` | `items` (1 to 10 attachment refs); optional `text` ≤ 4,000 | |
+| `media` | `items` (1 to 10 attachment refs); optional `text` ≤ 4,000 | Photos and videos, in the order picked; `text` is the caption |
+| `file` | `file` (a file ref, below); optional `text` ≤ 4,000 | One document a message (2026-12-07). A build before `file` shows it as "This message needs a newer version of Plain." (the unknown-kind rule above): files never ride in `media`, whose items an older build would refuse as `malformed` |
 | `reaction` | `target` (client id), `target_author` (account id), `emoji` (one grapheme, ≤ 32 bytes), `remove` (bool) | The target is the message of this conversation with that author and client id (client ids are unique only per sender) |
-| `edit` (its bundle, and a `reaction`'s, MUST include a `self` envelope to the sending device: every device applies these from its queue, in `seq` order) | `target`; `mode` (`text` or `card_data`); for `text`: the new `text`; for `card_data`: the card's optional members above, and `url` | Only the target's sender account and the target's conversation. `text`: within 15 min of the target's `sender_ts` (by the edit's own `sender_ts`), at most 5, applied in conversation `seq` order (a `text` edit with a lower `seq` than a `text` edit already applied changes no text, and still counts toward the 5; storage S6.6). `card_data`: once per target, within 24 h, only when the target is a `card` with only `url`; `url` MUST equal the target's; it fills the card and changes no text. Edits of an unsent target are dropped |
-| `unsend` | `target`; `target_seq` (the target's conversation `seq`, which the bundle also states in the clear so the server can recount, `messages-api.md` §7); optional `previous` (`seq`, `sender` account id, `text` ≤ 500 bytes) | Only the target's sender account; within 24 h of the target's `sender_ts`. `previous` is the conversation's message before the target, as the sender saw it, for rebuilding a notification row (NSE rule 9) |
+| `edit` (its bundle, and a `reaction`'s, MUST include a `self` envelope to the sending device: every device applies these from its queue, in `seq` order) | `target`; `mode` (`text` or `card_data`); for `text`: the new `text` (of a `text` message, or the caption of a `media` or `file` message; **[app]** a caption is edited only where one was sent); for `card_data`: the card's optional members above, and `url` | Only the target's sender account and the target's conversation. `text`: within 15 min of the target's `sender_ts` (by the edit's own `sender_ts`), at most 5, applied in conversation `seq` order (a `text` edit with a lower `seq` than a `text` edit already applied changes no text, and still counts toward the 5; storage S6.6). `card_data`: once per target, within 24 h, only when the target is a `card` with only `url`; `url` MUST equal the target's; it fills the card and changes no text. Edits of an unsent target are dropped |
+| `unsend` | `target`; `target_seq` (the target's conversation `seq`, which the bundle also states in the clear so the server can recount, `messages-api.md` §7); optional `previous` (`seq`, `sender` account id, `text` ≤ 500 bytes) | Only the target's sender account. **[sender]** within 2 minutes of the target's `sender_ts` (`unsendWindow`, owner 2026-12-07, as in iMessage); **[recipient]** within 24 h (`unsendAcceptWindow`), so an unsend from a build that still offers 24 hours lands on every phone, and the sender's and the friend's never disagree. A newer sender never sends one past 2 minutes; a modified client could still unsend its own message for up to a day, which is no worse than before. `previous` is the conversation's message before the target, as the sender saw it, for rebuilding a notification row (NSE rule 9) |
 | `receipt` | `state` (`delivered` or `read`), `targets` (1 to 100 client ids) | To the targets' senders only. `read` only when the sender's read-receipt switch is on. A message read as it lands in the conversation on screen gets `read` with the batch's receipts, one per sender, in place of `delivered` |
 | `group_meta` | `commit` (`commit_hash` of the commit it describes, base64url), `name` ≤ 64, `photo` (attachment ref, optional) | `commit` MUST equal the envelope's own `membership_hash`, and the sender MUST be an admin at that version (a demoted admin cannot name an older commit). Else `malformed`. **[app]** The newest name wins by `seq`. A "named the group" line shows only where the name differs from the line before it in `seq` order, so the same name sent again (to someone added, to a member's new device) adds none, and every device of the account ends with the same lines whatever order they came in |
 | `profile` | `name` ≤ 64, `avatar` (attachment ref, optional) | Names and avatars are never sent to the server in the clear. **[app]** A sender's newest name wins by the envelope's server time `at` (it comes in every shared conversation, so `seq` does not compare), whatever order the queue and the history log bring them in |
@@ -674,6 +675,15 @@ server's deletion time from finalize, `messages-api.md` §9), `thumb` (optional,
 JPEG, base64, for the bubble's first frame). Several messages of the same conversation may carry the same ref (a resend); a ref is
 never reused in another conversation, whose members could not download it (`messages-api.md`
 §3).
+
+**File ref** (2026-12-07): `id`, `key`, `sha256`, `size` and `expires_at` as an attachment ref;
+`type`, a MIME type as RFC 6838 restricted names, lowercase, `type/subtype`, 3 to 127 bytes; `name`,
+1 to 255 scalars after the text rules, with no `/`, `\`, `:` or line break, no leading `.` and no
+leading or trailing space. Else `malformed`. **[app]** The type is only a hint for the icon and
+the viewer: a received file is stored under an extension chosen from its type (never from its
+name), and anything a viewer would run as a page (HTML, XML, SVG, scripts) is stored as plain text.
+It is encrypted, framed and checked exactly as an attachment. The server reserves it in the
+`video` size class (100 MiB, `messages-api.md` §9), so it never learns that an object is a file.
 
 **Attachment encryption.** A fresh random 32-byte key per attachment, never reused. The file is
 cut into 65,536-byte chunks (the last may be shorter, never empty unless the file is empty, then
@@ -1329,7 +1339,7 @@ reason.
 | `pendingVerificationTTL` | 7 days |
 | `resendRequestsPerMessage` | 3, 24 h apart, within 7 days |
 | `editWindow`, `maxEdits` | 15 min, 5 |
-| `unsendWindow` | 24 h |
+| `unsendWindow` (sender), `unsendAcceptWindow` (recipient) | 2 min, 24 h (2026-12-07) |
 | `typingMaxAge` | 30 s |
 | `snapshotMaxBytes`, `snapshotAvatarMaxBytes` | 1 MiB, 64 KiB |
 | `attachmentChunkBytes` | 65,536 |

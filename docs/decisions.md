@@ -10378,3 +10378,22 @@ even when Plain reopens the last tab. Now (`docs/research/update-intro.md` §3.1
 - **A late check is waited for**, at most `FixedChoices.updateIntroCheckWait` (1 s): a `missed`
   splash always ends before the check starts. Past it: `late`, next cold launch.
 - **Accepted limit, narrower:** someone whose every cold launch comes from a link never sees it.
+
+## The App Store listing (2026-12-07, store-listing lane)
+
+The listing for 1.0 is set through the App Store Connect API; `docs/app-store-submission.md` has
+every value and the owner's checklist.
+
+- **Name "Plain: Web Browser".** "Plain" and "Plain Browser" belong to other accounts. The Home
+  Screen name stays "Plain". Owner may pick "Plain Web Browser" or "Plain – Web Browser" instead.
+- **Utilities, then Productivity:** where the other browsers sit; Messages is a part of Plain, not
+  its category.
+- **Manual release:** an approval never publishes by itself; the owner presses Release.
+- **Every storefront but China mainland**, which needs an ICP filing number Plain doesn't have.
+- **Screenshots are real captures, framed:** `scripts/store-shots.sh` (StoreShotsTests on
+  `plain-store-*` simulators, then `scripts/store-frame.swift`: Paper, a New York headline, the
+  capture with the display's corners). Only Plain's own pages and the `store` Messages world
+  (made-up friends, no link cards, which show other companies' names). Phone shot 1 is scrolled
+  past the home page's "Android · Coming soon" line (App Review 2.3.10); wide screens skip it.
+- **Copy says only what the code does:** "known" ads and trackers, private site data cleared with
+  the last private tab, the lock only with a passcode, a report shares messages with Plain.

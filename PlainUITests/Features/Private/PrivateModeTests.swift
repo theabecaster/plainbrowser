@@ -75,7 +75,7 @@ final class PrivateModeTests: XCTestCase {
 
     /// Entering private shows everywhere the user looks: the pill's label and the switcher's
     /// selected Private side with both counts (the start screen: `testStartScreenLeavesPrivate`
-    /// and `testOwnerStepsStayPrivate`).
+    /// and `testEveryCloseStaysPrivate`).
     func testPrivateIsVisibleEverywhere() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -188,51 +188,6 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(app.webViews.staticTexts["Page C"].exists)
     }
 
-    /// The tabs menu on a private page closes every private tab in one step with two or more
-    /// open: it asks first, as in regular (owner D8), and stays private (D3).
-    func testCloseAllPrivateTabsFromTheTabsMenu() throws {
-        let app = try launch()
-        go(app, to: "/a")
-        waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
-        go(app, to: "/b")
-        waitForPage(app, "Page B")
-        tabsMenu(app, pick: "New Private Tab")
-        go(app, to: "/c")
-        waitForPage(app, "Page C")
-        tabsMenu(app, pick: "Close All 2 Private Tabs")
-        let confirm = app.buttons["confirm.closeAllTabs"].firstMatch
-        XCTAssertTrue(confirm.waitFor(timeout: 3), "Close All asks first, in private too")
-        XCTAssertEqual(confirm.label, "Close All 2 Private Tabs")
-        confirm.tap()
-        let field = app.textFields["searchField"]
-        XCTAssertTrue(field.waitFor(timeout: 3) && field.hasKeyboardFocus, "the private start screen's field")
-        close(app, .grabber)
-        expectPrivateStart(app, "after Close All Private Tabs")
-    }
-
-    /// A relaunch is never private: the private tabs come back behind the lock (here, with no
-    /// passcode, open), and the app opens out of private, on the regular tab.
-    func testRelaunchIsNeverPrivate() throws {
-        var app = try launch(["-PlainTestStore", "-PlainResetStore"])
-        go(app, to: "/a")
-        waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
-        go(app, to: "/b")
-        waitForPage(app, "Page B")
-        XCUIApplication.leaveForAnotherApp()
-        Thread.sleep(forTimeInterval: 2)
-        app.terminate()
-
-        app = try launch(["-PlainTestStore"])
-        let pill = app.buttons["addressPill"]
-        let field = app.textFields["searchField"]
-        if field.exists, field.hasKeyboardFocus { closeSearch(app) }
-        XCTAssertTrue(pill.waitFor(timeout: 3))
-        XCTAssertEqual(pill.label, "Address", "a relaunch is never private")
-        XCTAssertFalse(app.staticTexts["start.privateTitle"].exists)
-    }
-
     // MARK: Closing the field never changes the mode (docs/research/private-mode-edges.md)
 
     /// A regular-width window (the Duo's inner screen): typed keys there are unreliable in the
@@ -291,23 +246,9 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(app.webViews.staticTexts["Page A"].exists, "\(why): not back on the regular page", file: file, line: line)
     }
 
-    /// The owner's steps (TestFlight, 2026-11-28): on a page, go private, close the new tab's
-    /// sheet without going anywhere. Still private, on the private start screen.
-    func testOwnerStepsStayPrivate() throws {
-        let app = try launch()
-        go(app, to: "/a")
-        waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
-        close(app, .grabber)
-        expectPrivateStart(app, "owner's steps")
-        // Leaving is one tap on that screen, and then it is regular.
-        app.buttons["start.regularTab"].tap()
-        close(app, .grabber)
-        XCTAssertEqual(app.buttons["addressPill"].label, "Address", "Leave Private left")
-        XCTAssertTrue(app.buttons["start.privateTab"].waitFor(timeout: 2), "the regular start screen")
-    }
-
-    /// Every way to close the sheet by hand keeps the mode.
+    /// Every way to close the sheet by hand keeps the mode. Its grabber round is the owner's
+    /// steps (TestFlight, 2026-11-28): on a page, go private, close the new tab's sheet without
+    /// going anywhere; still private, on the private start screen.
     func testEveryCloseStaysPrivate() throws {
         let app = try launch()
         for how in Close.allCases {

@@ -85,20 +85,6 @@ final class NewTabTests: XCTestCase {
         expectTabCount(app, 2)
     }
 
-    /// A New Tab from a page whose field closes with nothing typed stays, on its start screen: the
-    /// page does not come back (owner, 2026-11-30: "It stays"; until then the close cancelled the
-    /// New Tab).
-    func testClosingAnUntouchedNewTabKeepsIt() throws {
-        let app = try launch()
-        go(app, to: "/a", heading: "Page A")
-        app.tapNewTab()
-        expectNewTabField(app)
-        closeSheet(app)
-        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "the new tab's start screen")
-        XCTAssertFalse(app.webViews.staticTexts["Page A"].exists, "Page A does not come back")
-        expectTabCount(app, 2)
-    }
-
     /// With no tab at all (first run) the start screen's Search and the pill are the new tab: no
     /// "+" beside them.
     func testNoNewTabButtonWithNoTab() throws {
@@ -169,8 +155,9 @@ final class NewTabTests: XCTestCase {
         expectTabCount(app, 3)
     }
 
-    /// New Tab, its field closed untouched, then New Tab again from that New Tab and closed the
-    /// same way: every New Tab stays (owner, 2026-11-30: "if i tap new tab button in a new tab out
+    /// New Tab from a page, its field closed untouched: it stays on its start screen and the page
+    /// does not come back (until 2026-11-30 the close cancelled the New Tab). Then New Tab again
+    /// from that New Tab and closed the same way: every New Tab stays (owner, 2026-11-30: "if i tap new tab button in a new tab out
     /// of the switcher it acts funny"; "It stays"). Three tabs, the last on screen. With the bar's
     /// own New Tab, not ⌘T: on the Duo's inner screen a key typed right after a sheet closes is
     /// lost by the simulator.
@@ -181,6 +168,7 @@ final class NewTabTests: XCTestCase {
         expectNewTabField(app)
         closeSheet(app)
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "the first New Tab stays")
+        XCTAssertFalse(app.webViews.staticTexts["Page A"].exists, "Page A does not come back")
         app.tapNewTab()
         expectNewTabField(app)
         closeSheet(app)

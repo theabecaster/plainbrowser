@@ -4,19 +4,27 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
-- **A tap on a notification crashed Plain (2026-12-07):** fixed on dev, ships in the next
-  release. In TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
+- **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
+  Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's
   completion handler ran on a background thread, and UIKit raises when it is called off the main
   thread. Plain now calls the handler itself, on the main thread. `NotificationDelegateTests` (MessagesTests, on the
   iPhone simulator) calls the real Objective-C delegate methods, as the system does, and fails
   when a handler runs off the main thread or not exactly once.
-- **A relaunch downloads a finished download again (2026-12-06):** found by the tests, not yet
-  fixed; on dev too. Relaunching soon after a download finished downloads the same file again by
-  itself, before any tap (screen recording: "plain-attachment 2.txt downloaded" right after the
-  relaunch). Suspects: the restored tab replaying the download, or the finished record saved
-  late. `DownloadsTests/testListIsKeptAcrossRelaunchAndClearListKeepsFiles` is quarantined
-  (PlainUITests/quarantine.txt) until the fix; take it off the list then.
+- **A relaunch downloads a finished download again (2026-12-06):** fixed on dev, ships in the
+  next release. Found by the tests: relaunching soon after a download finished downloaded the same
+  file again by itself, before any tap (screen recording: "plain-attachment 2.txt downloaded" right
+  after the relaunch). The cause: a tab's page state was saved while the tapped link was still on
+  its way (the save comes due a second after the page loads, and again when the app leaves the
+  screen). WebKit's saved state then carries that address as the navigation in flight, and a
+  restore loads it instead of the page. The link became a download and the tab went back to its
+  page, but nothing saved the tab again, so the relaunch asked for the file again. The finished
+  record was not late. Now a tab's state is never saved while a navigation has not committed; the
+  save waits and runs when the navigation commits, fails, stops or becomes a download, so the file
+  always holds a page the tab showed. Guarded by
+  `SavedTabTests/aNavigationThatBecameADownloadIsNotWhatARestoredTabLoads` and
+  `DownloadsTests/testListIsKeptAcrossRelaunchAndClearListKeepsFiles`, which is off the
+  quarantine list.
 - **The app never goes idle while a link menu is open on the iPad (2026-12-06):** found by the
   tests, not yet fixed; on dev too. After a long press on a link, XCUITest never gets "animations
   complete" (it gives up after 60 s, every step), so something in the link menu or its preview

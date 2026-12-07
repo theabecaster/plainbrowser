@@ -74,5 +74,49 @@ struct SavedTabTests {
         #expect(!FileManager.default.fileExists(atPath: harness.pool.thumbnails.fileURL(for: first.id).path))
         #expect(FileManager.default.fileExists(atPath: states.fileURL(for: regular.id).path))
     }
+    /// A save that comes due while a navigation is in flight (the debounced save, or the app
+    /// leaving the screen) must not keep that navigation: when it becomes a download, the tab is
+    /// back on its page, and a relaunch must bring back that page, not download the file again
+    /// (docs/feedback.md, 2026-12-06).
+    @Test func aNavigationThatBecameADownloadIsNotWhatARestoredTabLoads() async throws {
+        // The file's answer waits for the save, so the navigation is in flight when it runs.
+        let saved = DispatchSemaphore(value: 0)
+        let harness = try await Harness(tabStates: true, route: { request in
+            guard request.path == "/slow.bin" else { return Pages.route(request) }
+            _ = saved.wait(timeout: .now() + 10)
+            return .data(Data(repeating: 7, count: 4096), type: "application/octet-stream",
+                         headers: ["Content-Disposition": "attachment; filename=\"slow.bin\""])
+        })
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        await harness.pool.saveAllTabs()
+
+        let page = harness.server.url("/a")
+        let file = harness.server.url("/slow.bin")
+        _ = try await harness.evaluate("location.href = '/slow.bin'; 0", in: tab)
+        try await waitUntil("the navigation is in flight") { tab.url == file }
+        await harness.pool.saveAllTabs()
+        saved.signal()
+        try await waitUntil("download end") { !harness.host.endedDownloads.isEmpty }
+        #expect(tab.url == page)
+
+        // The app is killed and launched again: a new pool over the same files. The file would
+        // answer at once now, so a download the restore starts shows.
+        saved.signal()
+        let relaunched = try await Harness(tabStates: true, directory: harness.directory)
+        defer { relaunched.cleanUp() }
+        let restored = relaunched.pool.makeSavedTab(id: tab.id, url: page, title: "A")
+        relaunched.pool.attach(restored, to: relaunched.container)
+        try await waitUntil("restored") {
+            !relaunched.host.startedDownloads.isEmpty || (restored.title == "A" && !restored.isLoading)
+        }
+        // Time for a download the restore should not start.
+        try await Task.sleep(for: .seconds(2))
+        #expect(relaunched.host.startedDownloads.isEmpty, "the restored tab downloaded the file again")
+        #expect(harness.server.requests.filter { $0.path == "/slow.bin" }.count == 1)
+        #expect(restored.url == page)
+    }
 }
 #endif

@@ -1518,6 +1518,13 @@ extension ConversationViewController {
         return Float(arguments[index + 1])
     }()
     private static var walked = false
+    /// `-PlainMediaWalkLead <s>`: the walk starts this long after the conversation shows, for a
+    /// runner slow to its first query (a folded Duo under Device Hub missed the whole walk).
+    private static let walkLead: Double = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-PlainMediaWalkLead"), index + 1 < arguments.count else { return 0 }
+        return max(0, Double(arguments[index + 1]) ?? 0)
+    }()
 
     /// `-PlainMediaTray`: Debug builds only. Two photos, a video and a file wait in the composer's
     /// tray (the system pickers run out of process, where a capture can't pick for the user).
@@ -1551,9 +1558,10 @@ extension ConversationViewController {
         Self.walked = true
         if let speed = Self.walkSpeed, speed > 0 { view.window?.layer.speed = speed }
         // When the walk began, on the wall clock the test runner shares: its strips line up.
-        view.accessibilityValue = String(Date().timeIntervalSince1970)
+        let lead = Self.walkLead
+        view.accessibilityValue = String(Date().timeIntervalSince1970 + lead)
         func at(_ seconds: Double, _ step: @escaping () -> Void) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: step)
+            DispatchQueue.main.asyncAfter(deadline: .now() + lead + seconds, execute: step)
         }
         let messages = { [weak self] in self.map { $0.model.messages(in: $0.conversationID) } ?? [] }
         at(2) { [weak self] in

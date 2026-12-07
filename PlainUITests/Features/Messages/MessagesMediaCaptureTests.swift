@@ -74,22 +74,12 @@ final class MessagesMediaCaptureTests: XCTestCase {
             pause(1.2)
         }
 
-        // A photo's menu: the reactions on top, then Reply, Save. Found by its caption: "Photo"
-        // also matches "4 Photos", whose row is the user's own, so a press at its leading side
-        // landed beside the grid and lifted nothing (media-polish, 2026-12-07).
-        let probe = message(app, containing: "Photo")
-        print("media-menu probe: \(probe.label) at \(probe.frame)")
-        // Diagnosis (media-polish): the earlier press, at once and then again after a wait.
-        probe.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).press(forDuration: 0.8)
-        print("media-menu probe: old press at once opened: \(app.buttons["chat.menu.save"].firstMatch.waitFor(timeout: 2))")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
-        pause(1.5)
-        probe.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).press(forDuration: 0.8)
-        print("media-menu probe: old press again opened: \(app.buttons["chat.menu.save"].firstMatch.waitFor(timeout: 2))")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
-        pause(1.5)
+        // A photo's menu: the reactions on top, then Reply, Save. The press lands on the part of
+        // the picture that is on screen, once the list is still: the run that missed this menu
+        // pressed the middle of a row half under the header, on the header (media-polish, 2026-12-07).
         let single = message(app, containing: "Trail this morning")
         if single.waitFor(timeout: 5) {
+            pause(1)
             photoPress(single, in: app).press(forDuration: 0.8)
             XCTAssertTrue(app.buttons["chat.menu.save"].firstMatch.waitFor(timeout: 3), "a single photo's menu opens, with Save")
             pause(1.2)
@@ -146,12 +136,14 @@ final class MessagesMediaCaptureTests: XCTestCase {
     /// Frame strips: the stack opening as a grid, a photo zooming into the viewer, the carousel,
     /// the swipe down back into the bubble, and the grid closing (animations at 12% speed).
     func testCapture3MotionStrips() throws {
-        let app = launch(extra: ["-PlainMediaWalk", "-PlainAnimationSpeed", "0.12"])
+        // The walk waits 30 s, so a runner slow to its first query still sees all of it.
+        let app = launch(extra: ["-PlainMediaWalk", "-PlainAnimationSpeed", "0.12", "-PlainMediaWalkLead", "30"])
         XCTAssertTrue(onScreen(app.descendants(matching: .any).matching(identifier: "chat.messages")).waitFor(timeout: 30))
         // The walk's own start, which the app writes on its conversation (same wall clock).
         let marker = app.descendants(matching: .any)["chat.conversation"].firstMatch
         let began = (marker.value as? String).flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
-        let start = began ?? Date()
+        let start = began ?? Date().addingTimeInterval(30)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2, "the walk's strips start after the runner is ready")
         func strip(_ name: String, from: Double, to: Double) {
             while Date().timeIntervalSince(start) < from { pause(0.05) }
             var frame = 0
@@ -179,11 +171,17 @@ final class MessagesMediaCaptureTests: XCTestCase {
         return app
     }
 
-    /// A point on a row's picture: the leading side of someone else's, the trailing side of the
-    /// user's own (a row is as wide as the conversation; its bubble keeps to one side).
+    /// A point on a row's picture that is on screen: the leading side of someone else's, the
+    /// trailing side of the user's own (a row is as wide as the conversation; its bubble keeps to
+    /// one side), in the visible part of the row's top three quarters (the caption is below).
     private func photoPress(_ row: XCUIElement, in app: XCUIApplication) -> XCUICoordinate {
         let own = row.identifier == "chat.bubble.own"
-        return row.coordinate(withNormalizedOffset: CGVector(dx: own ? 0.85 : 0.2, dy: 0.35))
+        let frame = row.frame
+        let picture = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height * 0.75)
+        let visible = picture.intersection(app.windows.firstMatch.frame.insetBy(dx: 0, dy: 110))
+        let y = visible.isNull || visible.isEmpty ? picture.midY : visible.midY
+        return row.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.width * (own ? 0.85 : 0.2), dy: y - frame.minY))
     }
 
     /// The on-screen row whose spoken label holds `text`.

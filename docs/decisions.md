@@ -9380,7 +9380,8 @@ it doesn't break apart and make conversations incoherent."
   new version.
 - **The profile photo picker is hidden** (`FixedChoices.profilePhotoToFriends`, M26): friends do
   not receive the photo yet, and a photo only one's own devices show would mislead. A photo
-  already set can be removed.
+  already set can be removed. (Closed 2026-12-07: friends receive it, see "Messages: profile
+  photos".)
 - **Costs.** 64 MiB of log per account (oldest trimmed, `floor` reported), 8 GiB per server
   (507 `history_full`, sends unaffected), settings ≤ 64 KiB. About $2 a month at the worst case of
   the server cap; a tester base costs cents.
@@ -9662,7 +9663,8 @@ routing.
 - **Update Plain (review §4)** under "Update Plain to use Messages." opens TestFlight
   (`itms-beta://`), where every build comes from until the App Store release changes
   `FixedChoices.passportUpdateURL`; without TestFlight, its App Store page.
-- **The Name screen (M26 leftover):** "Name" while `profilePhotoToFriends` is off.
+- **The Name screen (M26 leftover):** "Name" while `profilePhotoToFriends` is off; "Name and
+  Photo" again since 2026-12-07.
 - **Site Comments on a phone setting up (review §4):** `SiteCommentsAccount.settingUp`, one line
   in the composer's place ("Messages is still setting up on this iPhone. You can comment once it's
   ready."), no Reply, Like or Report until then. A failed next page says so at the foot with Try
@@ -10344,3 +10346,60 @@ Messages list, a link. Since the intros run Passport's flow in place on their Me
 intro opens that sheet, so the sheet now has no music and no glyph (`PassportFlow.hasMusic`).
 `PassportSoundtrack` and `FixedChoices.passportMusicOncePerLaunch` went with it. Found by the
 release check: the update path's Messages entry showed the music glyph in Passport's header.
+
+## Messages: profile photos (2026-12-07, profile-photo lane)
+
+The owner asked for profile pictures ("there isn't a way to add a picture now"). The photo was
+hidden (M26) because friends never received it. Now they do, end to end encrypted, and the picker
+is back (`FixedChoices.profilePhotoToFriends` on; the screen is "Name and Photo" again).
+
+- **Setting it.** The profile screen's avatar and its "Add Photo" / "Edit Photo" button open one
+  menu: Choose Photo (the system's out-of-process picker: no permission, and no Photos usage
+  string, which WebKit would treat as prohibited and turn page scripts off), Take Photo (the
+  system camera, front first; `NSCameraUsageDescription` is not on WebKit's list, checked against
+  `DefaultWebBrowserChecks.mm` on main, 2026-12-07; its string now names the profile photo), and
+  Remove Photo. A photo opens in a crop circle (move and pinch, as Contacts does; the circle is
+  always covered, zoom up to 4x). The kept square is 320 px JPEG within 64 KiB (the quality steps
+  down until it fits). Decoding, cropping and encoding run off the main thread.
+- **Your own phones** get it through the account's sealed profile (ProfileSeal, protocol §9A),
+  which already carried the photo. Only the phone where the person saved it tells conversations;
+  the account's other phones show it (one upload per conversation, not one per phone).
+- **Friends** get it with the `profile` message (protocol §9): the photo is a sealed attachment
+  of that conversation (fresh key, ChaCha20-Poly1305 chunks, the card-picture path and bucket,
+  kind `image`); the body carries its ref. `no_avatar: true` says the photo was removed; a profile
+  without either says nothing about it (one sent before its photo could go, or by an older build),
+  and friends keep what they show. The newest word wins by the envelope's server time, as names do.
+- **Simplest design that outlives the server's 30 days: friends keep it, senders re-upload.** A
+  friend fetches the photo once, keeps it (an attachment row of kind 3, `contact.avatar_attachment_id`;
+  the shown photo stays until a newer one has arrived) and never needs the server's copy again.
+  A sender keeps, per conversation, the ref it sent, the photo's hash and the server's deletion
+  time. A profile sent again (a new member, a friend's new phone, M25) reuses that ref while it
+  has 7 days left (`messagesProfilePhotoMargin`) and uploads a fresh copy otherwise. A connect, at
+  most every 6 hours (`messagesProfilePhotoCheck`), sends the photo again to conversations whose
+  ref is inside the margin, so a ref read later (a friend's phone back from weeks away, the history
+  log) still finds a file. No server change and no per-account budget: the server's lifetime and
+  quotas stay as they are. Rejected: a per-account photo the server keeps (a new endpoint and
+  table, an authorization model for "who may read my photo" that conversations already give).
+- **A request** refuses attachments (`request_pending`): the name goes alone (`profile_sent` 2,
+  "photo owed"), and the photo follows the first message from the other side, or the next check.
+  So a stranger's request shows an initial, never an unsolicited picture.
+- **New members** of a group get every member's name and photo: a commit that adds people makes
+  each member's phones send their profile to the group again (the ref already sent, when it is
+  still good).
+- **Shown everywhere from one place.** `ProfilePhotos` (Messages) holds the photo file per
+  account, the user's own included; the engine publishes it with the lists. `ChatAvatarView` (the
+  list, the chat header, members, the people picker) and `PassportAvatar` (the Passport, requests,
+  People Nearby, Add Friends, scanned codes) look there by account, so a row that knows only an
+  account shows the photo. Their APIs did not change (the add-friends lane uses them). Pictures
+  decode off the main thread once per photo and size (`AvatarImages`, 120 kept), and a photo that
+  arrives while an avatar shows fades in. Without a photo: the initial on the person's wash, as
+  before. People not yet friends (Nearby, a found handle) have no photo here: none was sent.
+- **Notifications** show the friend's photo as the sender's picture: a copy of at most 64 KiB in
+  the App Group named by its SHA-256 (protocol §14), named in the trust snapshot; it leaves when
+  the photo is removed, and Sign Out deletes the folder.
+- **Privacy.** The server sees an attachment's size (to the byte) and when it was uploaded, as for
+  card pictures; never the photo or which profile it belongs to.
+- **Tests:** `ProfilePhotoTests` (fake server with attachments): a photo reaches a friend, the
+  friend's later phone and the sender's own second phone; change and remove; a member added after
+  the server's copy is gone; the re-upload before expiry; a request's refusal; the snapshot and
+  App Group copy. The fake server gained attachments (reserve, upload, finalize, download, expiry).

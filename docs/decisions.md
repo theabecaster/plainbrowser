@@ -10819,9 +10819,24 @@ background for a while and come back I'm not logged in anymore."
   expiry, Secure, HttpOnly and SameSite are kept. A launch while the device is locked (in the background)
   loads without them and checks again on `protectedDataDidBecomeAvailable`; nothing is saved over
   the file before a check has run.
-- **Clear History and Data and deleting a profile** remove the store's file before its website
-  data, and drop any save already on its way (`SessionCookieVault.epoch`), so nothing is written
-  back or put back afterwards.
+- **Clear History and Data and deleting a profile** hold the keeper from before the file goes
+  until the store's own data is gone (for ever for a deleted profile): a check under way finishes
+  first, no save or restore runs meanwhile, a save already on its way is dropped
+  (`SessionCookieVault.epoch`), and the file is removed again at the end. A file that can't be
+  deleted is emptied. A file whose backup exclusion can't be set is deleted, never left.
+- **Codex review (security), one round.** Taken: the clear race (blocking), the sign-out undone
+  after a process loss, a late restore after the gate opened, a failed restore setting the marker,
+  deletion and backup-exclusion failures. Not taken: moving the cookie mapping off the main thread.
+  WebKit delivers the jar to the main thread as `HTTPCookie` objects anyway; Plain's own work is a
+  pass over them reading six properties, once per leave, return or 5 s of cookie changes, and the
+  file work is already off the main thread.
+- **Saved when cookies change too** (`EngineChoices.cookieSaveDelay`, 5 s after the last change,
+  as well as when the app leaves): a sign-out (a cookie deleted) reaches the file before WebKit's
+  process can end, so a later restore never brings it back.
+- **A restore that can't finish puts nothing back half-way.** No reply from WebKit, a clear under
+  way, or loads that already stopped waiting (the 2 s cap) end it without the marker, so the next
+  return checks again and no save writes the file over meanwhile. A page whose process ended while
+  Plain was active checks the cookies before its reload too.
 - **Private tabs never persist**: their store has no keeper, and nothing of theirs is written.
 - **Tests.** `SessionCookieTests` (WebEngineTests, iPhone simulator): a launch after the app
   ended, the network and page processes ended in the background (WebKit's

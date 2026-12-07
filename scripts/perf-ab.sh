@@ -268,7 +268,7 @@ launch_only=(${(f)"$(matching .simAb.launchOnly $app)"})
 interaction=(${app:|launch_only})
 if (( ! ${#app} )) && (( ! force )); then
   echo "perf-ab: no app code changed between ${base_sha[1,8]} and ${cand_sha[1,8]} (${#changed} files: tests, scripts, docs); nothing to measure. --force measures anyway."
-  perf_tests=(${(M)changed:#PlainUITests/(PerfTests.swift|Perf.xctestplan)})
+  perf_tests=(${(M)changed:#PlainUITests/(Perf/PerfTests.swift|Perf.xctestplan)})
   (( ${#perf_tests} )) && echo "note: the perf tests changed (${(j:, :)perf_tests}); the A/B never judges test changes, both builds run their own tests."
   exit 0
 fi

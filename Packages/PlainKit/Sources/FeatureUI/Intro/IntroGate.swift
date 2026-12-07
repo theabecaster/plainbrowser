@@ -73,17 +73,19 @@ public nonisolated enum DefaultBrowserPrompts {
 
     /// Whether the empty start screen should show the card: prompts on, not closed (or retired
     /// because Plain is the default) before, not in the launch that showed the intro, whose last
-    /// step was the same offer (two default-browser prompts back to back), and not before the
-    /// system's first answer (`DefaultBrowserStatus`), so a phone where Plain already is the
-    /// default never sees it.
+    /// step was the same offer (two default-browser prompts back to back), and only once the
+    /// system said Plain is not the default (`DefaultBrowserStatus`). Before the first answer, or
+    /// when the only reads failed, the card waits: a phone where Plain already is the default never
+    /// sees it.
     public static func showsEmptyTabCard(
         arguments: [String] = ProcessInfo.processInfo.arguments, defaults: UserDefaults = TestIsolation.defaults,
         introSeenThisLaunch: Bool = IntroGate.wasSeenThisLaunch || UpdateIntroGate.shownThisLaunch, entitled: Bool = WebBrowserEntitlement.isPresent
     ) -> Bool {
         guard isEnabled(arguments: arguments, entitled: entitled), !introSeenThisLaunch,
               !defaults.bool(forKey: cardDismissedKey) else { return false }
-        return !(asksSystem(arguments: arguments, defaults: defaults, entitled: entitled)
-            && DefaultBrowserStatus.isAwaitingFirstAnswer(defaults: defaults))
+        // `-PlainForceDefaultBrowserPrompts` asks nothing and shows the card anyway.
+        guard asksSystem(arguments: arguments, defaults: defaults, entitled: entitled) else { return true }
+        return DefaultBrowserStatus.cached(defaults: defaults) == false
     }
 
     /// Whether the intro has its default-browser step: prompts on, and Plain not known to be the
@@ -125,12 +127,16 @@ public nonisolated enum DefaultBrowserPrompts {
 /// iOS 18.2+). The system answers an app at most four times a year, then throws a rate-limit
 /// error with a retry date (docs/research/notes.md), so Plain asks sparingly and keeps the answer
 /// with its date: once while nothing is known, on the return from Settings after an offer sent the
-/// user there, and when the last answer is `FixedChoices.defaultBrowserRecheckInterval` old. Never
-/// on the launch path, and the call itself runs off the main thread.
+/// user there, and when the last answer is `FixedChoices.defaultBrowserRecheckInterval` old while
+/// the year's answers leave room for the returns (`FixedChoices.defaultBrowserScheduledAnswers`).
+/// Never on the launch path, and the call itself runs off the main thread.
+///
+/// A web link from another app is the same answer for free: iOS sends those only to the default
+/// browser (`recordLinkFromAnotherApp`).
 ///
 /// "Is the default" retires the card for good, as closing it does, so someone who later picks
 /// another browser is not asked again. While rate-limited (or after any other failure) the last
-/// answer stands; with none, the offer shows.
+/// answer stands; with none, no offer shows.
 public nonisolated enum DefaultBrowserStatus {
     /// What one call to the system gave.
     public enum Reading: Sendable, Equatable {
@@ -147,24 +153,66 @@ public nonisolated enum DefaultBrowserStatus {
     public static let answeredAtKey = "PlainDefaultBrowserAnsweredAt"
     public static let retryAtKey = "PlainDefaultBrowserRetryAt"
     public static let askOnReturnKey = "PlainDefaultBrowserAskOnReturn"
+    /// When the system gave its true or false answers over the last year (`[Date]`): its budget.
+    public static let answerDatesKey = "PlainDefaultBrowserAnswerDates"
+    /// The span the system's budget of answers covers.
+    static let budgetSpan: TimeInterval = 365 * 24 * 60 * 60
 
     /// The last answer; nil before the first.
     public static func cached(defaults: UserDefaults = TestIsolation.defaults) -> Bool? {
         defaults.object(forKey: answeredAtKey) == nil ? nil : defaults.bool(forKey: isDefaultKey)
     }
 
-    /// Nothing known yet and nothing failed: the card waits for the first answer.
-    public static func isAwaitingFirstAnswer(defaults: UserDefaults = TestIsolation.defaults) -> Bool {
-        defaults.object(forKey: answeredAtKey) == nil && defaults.object(forKey: retryAtKey) == nil
-    }
-
     /// Whether to ask now: never before a retry date; otherwise when nothing is known, after an
-    /// offer sent the user to Settings, or when the last answer is old.
+    /// offer sent the user to Settings, or when the last answer is old and fewer than
+    /// `FixedChoices.defaultBrowserScheduledAnswers` answers came in the last year, so the
+    /// scheduled asks never spend the ones the return from Settings needs.
     public static func isDue(now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) -> Bool {
         if let retry = defaults.object(forKey: retryAtKey) as? Date, now < retry { return false }
         if defaults.object(forKey: askOnReturnKey) != nil { return true }
         guard let answered = defaults.object(forKey: answeredAtKey) as? Date else { return true }
-        return now.timeIntervalSince(answered) >= FixedChoices.defaultBrowserRecheckInterval
+        guard now.timeIntervalSince(answered) >= FixedChoices.defaultBrowserRecheckInterval else { return false }
+        return answers(since: now.addingTimeInterval(-budgetSpan), defaults: defaults).count
+            < FixedChoices.defaultBrowserScheduledAnswers
+    }
+
+    /// The system's true or false answers since `start`. A build from before the count kept only
+    /// the last answer's date: that one counts.
+    static func answers(since start: Date, defaults: UserDefaults) -> [Date] {
+        let dates = defaults.array(forKey: answerDatesKey) as? [Date]
+            ?? (defaults.object(forKey: answeredAtKey) as? Date).map { [$0] } ?? []
+        return dates.filter { $0 >= start }
+    }
+
+    /// Counts one of the system's answers against its yearly budget, dropping those past it.
+    static func noteSystemAnswer(now: Date, defaults: UserDefaults) {
+        defaults.set(answers(since: now.addingTimeInterval(-budgetSpan), defaults: defaults) + [now], forKey: answerDatesKey)
+    }
+
+    /// A web link (http or https) another app opened in Plain: iOS opens those only in the default
+    /// browser ("The system invokes the default web browser in iOS whenever the user opens an HTTP
+    /// or HTTPS link", Apple, "Preparing your app to be the default web browser"), so Plain is the
+    /// default, known without spending one of the system's answers. Records it and retires the
+    /// card, as the system's "is the default" does. Returns whether anything changed.
+    ///
+    /// Only links the system routed: a cold launch's `urlContexts` and `scene(_:openURLContexts:)`.
+    /// Not Plain's own scheme (widgets, App Intents, the share sheet, Passport links), and not a
+    /// web page continued from another device: Plain advertises its own pages for Handoff, so one
+    /// reaches Plain whatever the default is. Not on a Mac, where any app can be handed a link.
+    /// Only while the prompts are on (`isEnabled`: off in test runs unless forced).
+    @discardableResult
+    public static func recordLinkFromAnotherApp(
+        _ urls: [URL], now: Date = .now, arguments: [String] = ProcessInfo.processInfo.arguments,
+        defaults: UserDefaults = TestIsolation.defaults, entitled: Bool = WebBrowserEntitlement.isPresent,
+        onMac: Bool = ProcessInfo.processInfo.isiOSAppOnMac
+    ) -> Bool {
+        let webLink = urls.contains { url in url.scheme.map { ["http", "https"].contains($0.lowercased()) } ?? false }
+        guard webLink, !onMac, DefaultBrowserPrompts.isEnabled(arguments: arguments, entitled: entitled) else { return false }
+        let known = cached(defaults: defaults) == true && defaults.bool(forKey: DefaultBrowserPrompts.cardDismissedKey)
+        guard !known else { return false }
+        record(.isDefault, now: now, defaults: defaults)
+        DefaultBrowserPrompts.dismissEmptyTabCard(defaults: defaults)
+        return true
     }
 
     /// An offer opened Settings: ask again when Plain comes back. Kept as the time it was asked
@@ -217,6 +265,12 @@ public nonisolated enum DefaultBrowserStatus {
         let askedAt = now()
         guard isDue(now: askedAt, defaults: defaults) else { return false }
         let reading = await Task.detached(priority: .utility) { read() }.value
+        if reading == .isDefault || reading == .notDefault { noteSystemAnswer(now: now(), defaults: defaults) }
+        // A web link proved "is the default" while the system was asked: that answer is newer.
+        if let answered = defaults.object(forKey: answeredAtKey) as? Date, answered > askedAt {
+            NotificationCenter.default.post(name: DefaultBrowserPrompts.changed, object: nil)
+            return true
+        }
         if record(reading, now: now(), askedAt: askedAt, defaults: defaults) {
             DefaultBrowserPrompts.dismissEmptyTabCard(defaults: defaults)
         } else {

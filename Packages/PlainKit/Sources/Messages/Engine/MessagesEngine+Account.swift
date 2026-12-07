@@ -920,6 +920,9 @@ extension MessagesEngine {
         await retryPendingSignOut()
         guard let session, session.enrolled, !session.invalid, !session.banned, store != nil else { return }
         await maintainPrekeys()
+        // The Share sheet's list, fresh for when Plain was not opened in a while (cheap: one
+        // read and one small file).
+        await writeTrustSnapshotIfNeeded(force: true)
     }
 
     // MARK: Leaving

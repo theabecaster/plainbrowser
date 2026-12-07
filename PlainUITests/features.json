@@ -24,6 +24,7 @@
       "classes": [
         "LaunchTests",
         "LaunchSplashTests",
+        "StaySignedInTests",
         "PlainTests"
       ]
     },
@@ -57,7 +58,9 @@
         "SuggestionTests",
         "ShellTests/testTypeAndGo",
         "ShellTests/testSuggestionTap",
-        "PillReloadTests"
+        "PillReloadTests",
+        "PillFitCaptureTests",
+        "PillCommentsCaptureTests"
       ]
     },
     "search-sheet": {
@@ -552,6 +555,33 @@
       ],
       "classes": [
         "@Check"
+      ]
+    },
+    "messages": {
+      "about": "Messages: threads, composers, the message menu, sign-in (Passport), People Nearby, Site Comments and their entry points.",
+      "paths": [
+        "Plain/AppMessages.swift",
+        "Plain/MessagesPushWiring.swift",
+        "Packages/PlainKit/Sources/Messages/**",
+        "Packages/PlainKit/Sources/MessagesCore/**",
+        "Packages/PlainKit/Sources/Nearby/**",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/**",
+        "Packages/PlainKit/Sources/FeatureUI/MessagesSafety/**",
+        "Packages/PlainKit/Sources/FeatureUI/Nearby/**",
+        "Packages/PlainKit/Sources/FeatureUI/Passport/**",
+        "Packages/PlainKit/Sources/FeatureUI/SiteComments/**",
+        "Packages/PlainKit/Sources/ShellUI/Messages/**",
+        "Packages/PlainKit/Sources/ShellUI/Passport/**",
+        "Packages/PlainKit/Sources/ShellUI/SiteComments/**",
+        "Packages/PlainKit/Sources/BrowserCore/ControlRules+Messages.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Messages*.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Nearby.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Passport.swift"
+      ],
+      "classes": [
+        "KeyboardLayoutTests",
+        "KeyboardReturnTests",
+        "MessageMenuKeyboardTests"
       ]
     }
   }

@@ -236,13 +236,18 @@ evaluation criteria over the common tasks. Publish from App Store Connect > Acce
 
 ## Screenshots
 
-`scripts/store-shots.sh` makes them from real captures: `PlainUITests/StoreShotsTests` launches
-Plain on `plain-store-*` simulators (status bar 9:41, light), on Plain's own pages
-(plainbrowser.com) and the Messages store world (`-PlainMessagesDesign store`: made-up friends,
-no link cards, nothing failed), and `scripts/store-frame.swift` frames each one on Paper with a
-New York headline from `scripts/store-shots.json`. `node scripts/store-upload.mjs
-build/store-shots/framed` replaces the version's screenshots. No third-party sites, logos or real
-people appear.
+`scripts/store-shots.sh` makes them from real captures: `PlainUITests/Features/Store/StoreShotsTests`
+launches Plain on `plain-store-*` simulators (status bar 9:41, light) and `scripts/store-frame.swift`
+frames each one on Paper with a New York headline from `scripts/store-shots.json`, one word on the
+Coral underline (the intro's and plainbrowser.com's headline style). The pages are three made-up
+sites in `scripts/store-site/sites` (a long read, a recipe, a front page; our own text and
+drawn SVG pictures, under the reserved `.example` domain): `scripts/store-site/server.py` serves
+them over TLS as an HTTP CONNECT proxy on the test Mac's loopback, Plain uses it through the
+Debug-only `-PlainDemoProxy` (`WebEngine/DemoProxy.swift`), and a throwaway root certificate is
+trusted by the capture simulator only, so the field shows a real host on a secure page. Messages
+shows the `store` world (`-PlainMessagesDesign store`: made-up friends, no link cards, nothing
+failed) and Add Friends the Passport's scripted `add-live` scene. No third-party sites, logos,
+brands or real people appear.
 
 | Set | Required | Size (px) | Simulator | API |
 |---|---|---|---|---|
@@ -250,26 +255,22 @@ people appear.
 | iPad 13" | Yes (the app runs on iPad; 12.9" and 11" scale from it) | 2064x2752 portrait | iPad Pro 13-inch (M5) | `APP_IPAD_PRO_3GEN_129` |
 | iPhone Duo | Optional now, required from April 2027; adds the "made for iPhone Duo" badge | inner 2853x2007 landscape | iPhone Duo, opened in Device Hub | Asset Library, `APP_SCREENSHOT` / `IPHONE_DUO_PROFILE` |
 
-Uploaded 2026-12-07, all processed (`COMPLETE`, placements `ACTIVE`), in this order:
+Uploaded 2026-12-07 (second pass), all processed (`COMPLETE`, placements `ACTIVE`), in this order:
 
 | # | Headline | iPhone 6.9" | iPad 13" | Duo inner |
 |---|---|---|---|---|
-| 1 | Blocks ads and trackers. | Intro's blocking step (sample page, "9 blocked") | same | same |
-| 2 | Chat with friends, end-to-end encrypted. | Run club group chat | beside the privacy policy (side pane) | same |
-| 3 | The article, not the clutter. | Reader on the privacy policy | Reader in the side pane beside the page | same |
-| 4 | Private tabs, kept out of history. | New private tab | same | same |
-| 5 | Messages, right in your browser. | Messages list | beside a page | same |
-| 6 | Two pages, side by side. | (wide only) | privacy + terms split | same |
-| 7 | Every tab, at a glance. | Tab switcher | (phone only) | (phone only) |
-| 8 | The web, plainly. | The terms page | (phone only) | (phone only) |
+| 1 | Blocks ads and *trackers*. | Intro's blocking step (sample page, "9 blocked") | same | same |
+| 2 | Chat with *friends*, end-to-end encrypted. | Run club group chat | beside the long read (side pane) | same |
+| 3 | Add friends by username, code or *nearby*. | Add Friends with requests and people nearby | (left out: a small sheet on an empty screen) | same as iPhone |
+| 4 | The *article*, not the clutter. | Reader on the long read | Reader in the side pane beside it | same |
+| 5 | Private tabs, kept out of *history*. | New private tab | same | same |
+| 6 | *Messages*, right in your browser. | Messages list | beside the long read | same |
+| 7 | Two pages, side by *side*. | (wide only) | long read + recipe split | same |
+| 8 | Every tab, at a *glance*. | Tab switcher, recipe in front | (phone only) | (phone only) |
+| 9 | The web, *plainly*. | The long read | same | same |
 
-Counts: iPhone 7, iPad 6, Duo 6 (the Duo set also reads back as screenshot set `APP_IPHONE_DUO`,
-a type the published OpenAPI spec doesn't list yet). Contact sheets of this run are in the lead's
-scratchpad (`store-listing/sheet-*.png`); regenerate with the script.
-
-- The home page `plainbrowser.com` is left out on purpose: its hero has "Android · Coming soon",
-  and screenshots must not name other mobile platforms (Guideline 2.3.10). **Owner (optional):**
-  drop that line from the site and the home page can be shot 1 again (`StoreShotsTests.testStore1Browse`).
+- No plainbrowser.com page appears: its home page has "Android · Coming soon", and screenshots
+  must not name other mobile platforms (Guideline 2.3.10).
 - The Duo row opens the fold through Device Hub (`scripts/duo-fold.sh`), so it needs a test Mac
   with Accessibility access for `sshd` (m6desk worked on 2026-12-07). Its inner capture comes in
   the panel's portrait axes and is turned to landscape before framing.

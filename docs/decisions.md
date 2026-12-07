@@ -10612,10 +10612,14 @@ every value and the owner's checklist.
 - **Manual release:** an approval never publishes by itself; the owner presses Release.
 - **Every storefront but China mainland**, which needs an ICP filing number Plain doesn't have.
 - **Screenshots are real captures, framed:** `scripts/store-shots.sh` (StoreShotsTests on
-  `plain-store-*` simulators, then `scripts/store-frame.swift`: Paper, a New York headline, the
-  capture with the display's corners). Only Plain's own pages and the `store` Messages world
-  (made-up friends, no link cards, which show other companies' names). Phone shot 1 is scrolled
-  past the home page's "Android · Coming soon" line (App Review 2.3.10); wide screens skip it.
+  `plain-store-*` simulators, then `scripts/store-frame.swift`: Paper, a New York headline with one
+  word on the Coral underline, the capture with the display's corners). The pages are made-up
+  sites of our own (`scripts/store-site`, `*.example`, own text and drawn pictures) served through
+  a Debug-only HTTP CONNECT proxy (`-PlainDemoProxy`, isolated runs only) with a root certificate
+  trusted by the capture simulator alone, so the field shows a host on a secure page; never
+  third-party sites. Not plainbrowser.com: its home page names another platform (App Review
+  2.3.10). Messages shows the `store` world (made-up friends, no link cards, which show other
+  companies' names).
 - **Copy says only what the code does:** "known" ads and trackers, private site data cleared with
   the last private tab, the lock only with a passcode, a report shares messages with Plain.
 ## Send in Plain: a grid of people (owner, 2026-12-07)

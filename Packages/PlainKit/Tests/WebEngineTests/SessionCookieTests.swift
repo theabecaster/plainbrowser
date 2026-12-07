@@ -142,7 +142,8 @@ struct SessionCookieTests {
         let setup = try await Setup()
         let store = setup.makeStore()
         let keeper = setup.makeKeeper(for: store)
-        let pool = setup.makePool(store: store, keeper: keeper)
+        // Tab states on, as in the app: the save as the app leaves keeps the page's sessionStorage.
+        let pool = setup.makePool(store: store, keeper: keeper, tabStates: true)
         let tab = pool.makeTab()
         pool.attach(tab, to: setup.container)
         try await setup.signIn(tab)

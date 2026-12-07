@@ -83,6 +83,7 @@ import Testing
             retrying: [messages[0].id, messages[1].id], failedAgain: [messages[2].id]
         ))
         #expect(bubbles.map(\.status) == [.retrying, .retrying, .failedAgain, .delivery(.delivered)])
+        #if canImport(UIKit)
         let measured = ChatMeasurer.measure(
             ChatTimeline(messages: messages, isGroup: false, now: Self.noon, calendar: Self.calendar, retrying: [messages[0].id], failedAgain: [messages[2].id]).rows,
             width: 390, isGroup: false, fonts: ChatFonts(category: .large)
@@ -90,6 +91,7 @@ import Testing
         let footers = measured.compactMap(\.footerText)
         #expect(footers.contains("Sending…"))
         #expect(footers.contains("Couldn't send · Try Again"))
+        #endif
     }
 
     @Test func aNoticeIsALineAndBreaksARun() {

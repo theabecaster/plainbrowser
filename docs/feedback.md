@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Sharing from Instagram showed "No conversations yet" (2026-12-07):** fixed on `fix-share-ext`
+  (hotfix), ships in the next TestFlight. Owner, build 2612070846: "I tried to share an instagram
+  post when I clicked the share extension got this ... cant send anything should show all my
+  friends". The sheet verified Plain's list of friends for the extensions and found it empty: the
+  list was written only on some changes, an older write could land last, and nothing rewrote it
+  when Plain came back. Now Plain rewrites it at every return to the front, in its background
+  wake, after a block and when the chats' order changes, one write at a time. An empty sheet now
+  says "Open Plain to load your friends, then share this again." See docs/decisions.md, "Share
+  sheet: the extensions' snapshot is always this run's".
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's

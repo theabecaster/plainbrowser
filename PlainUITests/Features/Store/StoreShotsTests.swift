@@ -23,7 +23,7 @@ final class StoreShotsTests: XCTestCase {
 
     /// Waits for the page's web view, then for the page to settle (fonts, the dawn's art).
     private func settle(_ app: XCUIApplication, _ seconds: TimeInterval = 6) {
-        _ = app.webViews.firstMatch.waitForExistence(timeout: 20)
+        _ = app.webViews.firstMatch.waitFor(timeout: 20)
         pause(seconds)
     }
 
@@ -43,7 +43,7 @@ final class StoreShotsTests: XCTestCase {
     /// 2. The intro's blocking step: the same sample page with blocking on.
     func testStore2Blocking() {
         let app = launch(["-PlainShowIntro", "-PlainIntroStart", "blocking", "-PlainAlternateIcons", "on"], introSeen: false)
-        _ = app.otherElements.firstMatch.waitForExistence(timeout: 10)
+        _ = app.otherElements.firstMatch.waitFor(timeout: 10)
         pause(5)
         attachEveryScreen("store-2-blocking")
     }
@@ -59,8 +59,8 @@ final class StoreShotsTests: XCTestCase {
         } else {
             app.buttons["more"].firstMatch.tap()
             let reader = app.buttons.matching(NSPredicate(format: "label == 'Show Reader' OR label == 'Reader'")).firstMatch
-            if reader.waitForExistence(timeout: 4) { reader.tap() }
-            _ = app.webViews["readerView"].waitForExistence(timeout: 6)
+            if reader.waitFor(timeout: 4) { reader.tap() }
+            _ = app.webViews["readerView"].waitFor(timeout: 6)
             pause(2.5)
         }
         attachEveryScreen("store-3-reader")
@@ -73,7 +73,7 @@ final class StoreShotsTests: XCTestCase {
     /// 4. A group chat in Messages.
     func testStore4Chat() {
         let app = launch(besidePage + ["-PlainMessagesDesign", "store", "-PlainMessagesOpen", "conversation:0"])
-        _ = app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForExistence(timeout: 30)
+        _ = app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 30)
         pause(3)
         attachEveryScreen("store-4-chat")
     }
@@ -81,7 +81,7 @@ final class StoreShotsTests: XCTestCase {
     /// 5. The Messages list.
     func testStore5Messages() {
         let app = launch(besidePage + ["-PlainMessagesDesign", "store", "-PlainMessagesOpen", "list"])
-        _ = app.descendants(matching: .any)["messages.list"].firstMatch.waitForExistence(timeout: 30)
+        _ = app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30)
         pause(3)
         attachEveryScreen("store-5-messages")
     }
@@ -94,7 +94,7 @@ final class StoreShotsTests: XCTestCase {
         let app = launch(["-PlainOpen", pages.joined(separator: ",")])
         settle(app, 10)
         let tabs = app.buttons["tabs"].firstMatch
-        if tabs.waitForExistence(timeout: 5) { tabs.tap() }
+        if tabs.waitFor(timeout: 5) { tabs.tap() }
         pause(2.5)
         attachEveryScreen("store-6-tabs")
     }
@@ -102,7 +102,7 @@ final class StoreShotsTests: XCTestCase {
     /// 7. A new private tab.
     func testStore7Private() {
         let app = launch(["-PlainPrivate"])
-        _ = app.textFields["searchField"].waitForExistence(timeout: 10)
+        _ = app.textFields["searchField"].waitFor(timeout: 10)
         pause(4)
         attachEveryScreen("store-7-private")
     }

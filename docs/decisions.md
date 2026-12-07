@@ -10383,5 +10383,16 @@ sections after it; wire §8A.
   add-friends redesign (`add-friends-ux` lane) can put People Nearby on Add a Friend and a
   presence line on the Passport without touching the transport. The Passport's drop-down stays
   as it was, with the new row states.
+- **Codex privacy round** (all taken): one public address is not one network (CGNAT, VPN exits),
+  so `around` also needs the phone's hash of its local subnet; a trigger forgets the network
+  whenever any build ends a row; `met` counts only in the DM between the two; live adds show
+  only while shown and only from someone found nearby (the server can compute a meet code);
+  "Friends" only once the server says they accepted; the browser's list is read once a second,
+  not on every change.
+- **A Messages race found on the way:** a DM reaches the other phone before its first message
+  makes it a request at the server, and a stored conversation never turns back into a request,
+  so the other phone lists the person as a friend and never shows a request. People Nearby asks
+  the server before offering Accept; the Messages list itself is not changed here (reported to
+  the lead).
 - **Two-simulator test**, `scripts/nearby-pair.sh`: two fresh dev accounts find each other, add
   and accept. Debug only (the test sign-in is Debug only).

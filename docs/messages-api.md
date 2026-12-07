@@ -601,7 +601,7 @@ data, over `{"name", "handle", "k"}`. The server never sees the token or the car
 |---|---|---|---|
 | `PUT /v1/nearby` | bound | `{"id", "card"}`: 32 bytes, 1 to 512 bytes, base64url | 200 `{"expires_at"}` (10 minutes on). The caller's other tokens stop at once. An id another account holds, or any ended or expired id until it is swept (1 hour after it expired), is 409 `exists`. 60 an hour per account |
 | `POST /v1/nearby/resolve` | bound | `{"ids": [...]}`: 1 to 16 ids | 200 `{"people": [{"id", "account_id", "handle", "card"}]}` for each live id of an active, unbanned account with an active handle, not the caller, and with no block between them either way; other ids are left out. A caller with no live token of its own is 403 `not_allowed` (the app publishes again). 600 ids an hour per account |
-| `POST /v1/nearby/around` | bound | `{"id"}`: the caller's own live id | 200 `{"people": [...]}` in resolve's shape: the other live ids whose phone asked `around` from the same network within 15 s (the caller's IPv4 address, or its IPv6 /64), of an active, unbanned account with an active handle, never across a block, at most 16, freshest first. The caller's row keeps HMAC-SHA256 of that network under the rate key (`"plain.nearby.network.v1\0"` ‖ address bytes) and the time, never the address. An id that is not the caller's live one is 403 `not_allowed`. 900 an hour per account. The app asks only on Wi-Fi or a wired network, every 2 s for the view's first minute and every 5 s after (2026-12-07) |
+| `POST /v1/nearby/around` | bound | `{"id", "lan"}`: the caller's own live id, and `lan` = the first 16 bytes of SHA-256(`"plain.nearby.lan.v1\0"` ‖ its local subnet, "192.168.1.0/24" or an IPv6 /64), base64url | 200 `{"people": [...]}` in resolve's shape: the other live ids whose phone asked `around` from the same network within 15 s (the same public IPv4 address, or IPv6 /64, and the same `lan`: one carrier address shared by many homes is not one network), of an active, unbanned account with an active handle, never across a block, at most 16, freshest first. The caller's row keeps HMAC-SHA256 of that network under the rate key (`"plain.nearby.network.v1\0"` ‖ address length ‖ address bytes ‖ `lan`) and the time, never the address; a trigger clears both whenever a row is ended or anonymized, whichever build writes it. An id that is not the caller's live one is 403 `not_allowed`. 900 an hour per account. The app asks only on Wi-Fi or a wired network, every 2 s for the view's first minute and every 5 s after (2026-12-07) |
 | `DELETE /v1/nearby/{id}` | bound | — | 204: that id ends if it is the caller's (kept, ended, until swept); anyone else's is left alone, with the same 204. Only the one id, so a late end from an earlier session never ends a newer one |
 
 The app checks that the card opens under the heard token and that its handle is the answer's.
@@ -613,7 +613,10 @@ the account's rows and clears their account, card and network.
 **Live adds** (no server change): Add from People Nearby sends `met` (protocol, share-profile
 §5.4) with `n` = the first 16 bytes of SHA-256(`"plain.nearby.met.v1\0"` ‖ the person's id),
 base64url. Their phone recognizes the meet codes of its own ids for 10 minutes (never consumed:
-several people may add one phone) and shows the add live, with the request to accept in place.
+several people may add one phone) and shows the add live, with the request to accept in place,
+only while People Nearby is shown, only from someone it found nearby, and only for a `met` in the
+DM between the two. The server can compute a meet code, so a live add is a convenience, never a
+proof of nearness.
 
 ## 9. Attachments
 

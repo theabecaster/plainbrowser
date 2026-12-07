@@ -144,11 +144,16 @@ stayed on "Looking…" forever.
 
 ## Matched by network (2026-12-07)
 
-On Wi-Fi or a wired network (never cellular, where one address is shared by strangers), the
-phone asks `POST /v1/nearby/around` with its own live id every 2 s for the view's first minute,
-then every 5 s. The server keeps on that row a keyed hash of the network it asked from (the IPv4
-address, or the IPv6 /64), and answers the other live rows that asked from the same network in
-the last 15 s: wire §8A.
+On Wi-Fi or a wired network (never cellular or a phone's hotspot, where one address is shared
+by strangers), the phone asks `POST /v1/nearby/around` with its own live id and a hash of its
+local subnet every 2 s for the view's first minute, then every 5 s. The server keeps on that row
+a keyed hash of the network it asked from (the public IPv4 address or IPv6 /64, plus the subnet
+hash), and answers the other live rows that asked from the same network in the last 15 s:
+wire §8A. The subnet is there because one public address is not one network: a carrier's shared
+address (CGNAT, common for fixed-wireless and satellite home internet) or a VPN exit holds many
+homes (Codex privacy round). Two homes behind one carrier address with the same subnet (many
+routers use 192.168.1.0/24) can still match; mutual presence within 15 s, handles only, and the
+limits bound what that shows.
 
 - **Why:** phones on one Wi-Fi share one public address, so the server can match two people who
   both have the view open without any radio or permission. It covers Local Network refused, a
@@ -169,6 +174,14 @@ the last 15 s: wire §8A.
   bytes of SHA-256(`"plain.nearby.met.v1\0"` ‖ their published id), wire §8A). Their phone
   knows its own codes for 10 minutes and, while People Nearby is shown, lists "Wants to add
   you" with Accept, at once. A code is never consumed, so several people can add one phone.
+- Shown only while People Nearby is on screen, only from someone this phone found nearby, and
+  only for a `met` in the DM between the two (a `met` in a group would offer an Accept that
+  accepts the group). The server can compute a meet code from the id, so the live add is a
+  convenience, never proof that the person is near.
+- The DM can reach the other phone before its first message made it a request at the server
+  (both members start accepted), and a stored conversation never turns back into a request, so
+  the phone asks the server whether its side is a request before it offers Accept (found by
+  the two-simulator test).
 - Add on someone who already added you accepts: two people who both tap Add are friends.
 - Accept turns both sides to Friends live: the accepter at once, the adder when the server's
   `request_accepted` arrives (`MessagesService.accepts`).
@@ -187,7 +200,7 @@ and main-actor.
 | Permission | `session.phase` | `.explaining` (never asked: show one line and Continue, which calls `session.allow()`), `.starting`, `.looking`, `.denied` (Local Network off: Open Settings; people on the same Wi-Fi still show), `.wifiOff`, `.unsupported`, `.failed(.offline/.busy/.other)` (`retry()` for `.other`) |
 | Nobody yet | `session.isQuiet` | Looking 20 s with nobody: say so with what to try, stop the pulse |
 | The live list | `session.people` | In the order first found. `Person`: `accountID`, `handle`, `name` (empty when matched by network only), `k`, `via` (`.radio`, `.network`), `meetCode` |
-| Where you stand | `nearby.relation(person)` / `relation(accountID:)` | `.none` (Add), `.adding`, `.sent`, `.wantsYou(requestID:)` (Accept), `.accepting`, `.friends(conversationID:)` (Message), `.failed(line)` |
+| Where you stand | `nearby.relation(person)` / `relation(accountID:)` | `.none` (Add), `.adding`, `.sent`, `.wantsYou(requestID:)` (Accept), `.accepting`, `.checking` (a friend on this phone whose accept the server is asked about, a moment), `.friends(conversationID:)` (Message: only once the server says they accepted), `.failed(line)` |
 | Who added you | `nearby.incoming` | People who added this phone from People Nearby while it was shown, even if not on your list: `from`, `requestID` |
 | Act | `await nearby.add(person, coordinator:)`, `await nearby.accept(incoming)`, `nearby.open(accountID:coordinator:)` | Add (accepts when they already added you), Accept, Message |
 | On the network | `session.onLocalNetwork` | Wi-Fi or wired: the server matches too |

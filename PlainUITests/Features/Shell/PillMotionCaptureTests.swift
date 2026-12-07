@@ -49,16 +49,15 @@ final class PillMotionCaptureTests: XCTestCase {
             burst("\(layout)-go", seconds: 8)
             app.terminate()
             guard layout != "default" else { continue }
-            // The sidebar's toggle, pressed by the app itself at 10 s and 14 s
-            // (`-PlainSidebarToggleAfter`), on a page opened at launch.
+            // The sidebar's toggle, pressed by the app itself at 10 s and 16 s
+            // (`-PlainSidebarToggleAfter`), on the start screen.
             app = XCUIApplication.introSeen()
             app.launchArguments += [
                 "-PlainAnimationSpeed", "0.1", "-PlainTabLayout", layout, "-PlainSidebarToggleAfter", "10",
-                "-PlainOpen", server.address("/a"),
             ]
             app.launch()
             _ = app.buttons["addressPill"].firstMatch.waitFor(timeout: 10)
-            burst("\(layout)-toggle", seconds: 18)
+            burst("\(layout)-toggle", seconds: 22)
             app.terminate()
         }
         // A screen recording running beside the test on the test Mac stops here, while the

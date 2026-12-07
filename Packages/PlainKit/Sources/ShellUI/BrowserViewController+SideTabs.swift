@@ -508,13 +508,15 @@ extension BrowserViewController {
     /// it there): titles in and out, a tab picked, a tab opened and closed, the sidebar hidden
     /// and back.
     /// `-PlainSidebarToggleAfter <seconds>`: the sidebar's toggle pressed by the app itself, then
-    /// again 4 s later, so a UI test's screenshots run through the motion (XCUITest waits for
+    /// again 6 s later, so a UI test's screenshots run through the motion (XCUITest waits for
     /// the app to settle after its own taps).
     public func debugSidebarToggle(after delay: Double) {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
+            // The window is up now: its animations run at the strips' speed too.
+            if let speed = Self.debugAnimationSpeed { self?.view.window?.layer.speed = speed }
             _ = self?.toggleSidebar()
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleep(for: .seconds(6))
             _ = self?.toggleSidebar()
         }
     }

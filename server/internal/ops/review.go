@@ -235,7 +235,7 @@ func (e *Env) reviewAccount(ctx context.Context, email, handle string, now time.
 			return err
 		}
 		if banned {
-			return errors.New("the account is banned: run plain-server unban first, or review reset")
+			return errors.New("the account is banned: run plain-server unban first, or scripts/review-account.sh reset")
 		}
 		if current != nil && *current == handle {
 			return nil

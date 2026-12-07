@@ -799,10 +799,11 @@ actor FakeServer: MessagesTransport {
                     created.isGroup = true
                     created.requests = groupRequests(commit.commit, added: members)
                 } else if dmRequestsAtCreate {
-                    // Creating it accepts the other member; the other member is asked.
+                    // Creating it accepts the other member, who is asked unless it accepted the
+                    // creator before (a group's Accept, say).
                     for m in members where m != me.id {
                         accept(me.id, m)
-                        created.requests[m] = me.id
+                        if !hasAccepted(m, me.id) { created.requests[m] = me.id }
                     }
                 } else {
                     for a in members { for b in members where a != b { accept(a, b) } }

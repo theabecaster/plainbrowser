@@ -349,7 +349,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     private var titled: Int?
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrollView === pages, scrollView.isDragging || scrollView.isDecelerating else { return }
+        // Any scroll of the pages (a finger, or the walk's animated page): the title names the
+        // page most on screen. Layout passes that keep the page leave it as it is.
+        guard scrollView === pages else { return }
         let width = max(1, pages.bounds.width)
         let nearest = Int((scrollView.contentOffset.x / width).rounded())
         guard nearest != (titled ?? index), items.indices.contains(nearest) else { return }

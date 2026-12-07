@@ -237,6 +237,15 @@ actor MessagesEngine: MessagesBackend {
     /// Conversations whose `request_accepted` row landed while `createDM` asked the server about
     /// them: the accept wins over the "Requested" mark that the answer would set.
     var acceptsWhileCreating: Set<ID16> = []
+    /// DMs whose `request_accepted` came while one of their items was being sent: a
+    /// `request_pending` that answer gets was given before the accept, so the item goes again at
+    /// once instead of waiting for an accept that already came (owner 2026-12-07: messages to
+    /// Gabriela stopped going).
+    var acceptsWhileSending: Set<ID16> = []
+    /// Accounts whose earlier device lists this run fetched to check an old commit (`chain(of:)`),
+    /// and the fetches on their way, which a second caller waits for.
+    var listHistoryDone: Set<ID16> = []
+    var listHistoryFetches: [ID16: Task<Bool, Never>] = [:]
 
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
 

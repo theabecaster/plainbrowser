@@ -467,6 +467,9 @@ final class ChatMediaView: UIView {
             tile.layer.cornerRadius = MessagesDesign.bubbleRadius
             tile.alpha = slot < 3 ? 1 : 0
             if slot == 0 { bringSubviewToFront(tile) }
+            // A tile made for this grid has had no layout yet: its picture would grow from a
+            // zero frame inside the spring, a blank card for the first frames (media-polish).
+            tile.layoutIfNeeded()
         }
         bringSubviewToFront(collapseButton)
         collapseButton.alpha = 0

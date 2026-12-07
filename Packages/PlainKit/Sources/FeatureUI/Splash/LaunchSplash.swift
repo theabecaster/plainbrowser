@@ -256,6 +256,23 @@ public final class LaunchSplash {
     /// or when the splash ends sooner. The keyboard of a search-first launch waits for this.
     public var onOpening: (() -> Void)?
 
+    /// The app's status bar text under the splash: light over a dark app.
+    private func appStatusBarIsLight() -> Bool? {
+        guard let window = content()?.window, var shown = window.rootViewController else { return nil }
+        while let child = shown.childForStatusBarStyle { shown = child }
+        switch shown.preferredStatusBarStyle {
+        case .lightContent: return true
+        case .darkContent: return false
+        default: return window.traitCollection.userInterfaceStyle == .dark
+        }
+    }
+
+    /// The splash's status bar becomes the app's (`SplashViewController.handStatusBar`).
+    private func handStatusBar(duration: TimeInterval) {
+        guard let controller = window?.rootViewController as? SplashViewController, let light = appStatusBarIsLight() else { return }
+        controller.handStatusBar(light: light, duration: duration)
+    }
+
     private func opening() {
         let open = onOpening
         onOpening = nil
@@ -451,7 +468,11 @@ public final class LaunchSplash {
 
         if Motion.prefersCrossfade {
             view.crossfade(t0: start, duration: Motion.crossfadeDuration) { [weak self] in self?.finish(.crossfade) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.opening() }
+            // The status bar fades to the app's with the picture, not after it (Codex review).
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.opening()
+                self?.handStatusBar(duration: Motion.crossfadeDuration)
+            }
             return
         }
 
@@ -606,13 +627,20 @@ public final class LaunchSplash {
                 if let diveInterval { Signposts.signposter.endInterval(Signposts.launchSplashDive, diveInterval, "crossfade") }
                 diveInterval = nil
                 view.crossfade(t0: start, duration: Motion.crossfadeDuration) { [weak self] in self?.finish(.crossfade) }
-                DispatchQueue.main.asyncAfter(deadline: .now() + (start - now)) { [weak self] in self?.opening() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + (start - now)) { [weak self] in
+                    self?.opening()
+                    self?.handStatusBar(duration: Motion.crossfadeDuration)
+                }
                 return
             }
             view.playIris(t0: start, slow: k) { [weak self] in self?.finish(.iris) }
         }
         // The dive's build-up, from the dive's own start.
         haptics?.play(SplashHaptics.dive(slow: k), atHost: start)
+        // The status bar turns to the app's as the opening clears the top of the screen.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (start - now) + FixedChoices.splashStatusBarAt * k) { [weak self] in
+            self?.handStatusBar(duration: 0.15 * k)
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + (start - now) + FixedChoices.splashKeyboardAt * k) { [weak self] in
             self?.opening()
         }
@@ -661,6 +689,7 @@ public final class LaunchSplash {
     /// while the app underneath already has the touch.
     public func end() {
         guard !ended, let view else { return finish(.skipped) }
+        handStatusBar(duration: FixedChoices.splashSkipFade)
         // Ended before the dive started: during the fold, or the still mark before it.
         if foldStart != nil, let t0, CACurrentMediaTime() < t0 { foldNote = (foldNote ?? "fold") + " cut short" }
         ended = true
@@ -704,6 +733,9 @@ public final class LaunchSplash {
         if let typing { NotificationCenter.default.removeObserver(typing) }
         typing = nil
         let host = content()?.window
+        // Whatever path ends it (iris, crossfade, the dive's end), the status bar is the app's
+        // before the window goes.
+        handStatusBar(duration: 0)
         if window != nil { MainThreadQuiet.release() }
         window?.isHidden = true
         window?.rootViewController = nil

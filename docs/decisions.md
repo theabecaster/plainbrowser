@@ -10716,7 +10716,61 @@ unsent available time frame or however iMessage does this."
   still on its way keeps the copy's photos and changes only its caption. Round 2 checked those fixes and
   found 2 blocking and 1 should-fix, fixed the same day: copies of a send deleted during its copy
   are removed at once; every failure write names its message by client id too; a load that used
-  up its retries waits for a tap instead of retrying on every reconnect. **Not reviewed again.**
+  up its retries waits for a tap instead of retrying on every reconnect. Reviewed again on
+  2026-12-07 (media-polish, round 3, below).
+
+## Messages media: the real path, notification pictures, the lifted menu (media-polish, 2026-12-07)
+
+- **Live round trip on the real bucket.** `LiveMediaTests` sends between two fresh accounts on the
+  dev server (its R2 bucket): 1 photo and 10 photos, a real 1080p video made with AVAssetWriter
+  and prepared as the app does (720p H.264), a file, a caption edit, a reaction and a reply on a
+  photo, and an Undo Send of a photo; every attachment opens on the receiver to the sender's
+  prepared bytes, byte for byte, and the unsent photo's files go on both phones. It also fetches
+  the photo as the notification extension does. The local server can't run it: its in-memory
+  bucket hands out `memory://` URLs, so the test needs `PLAIN_MESSAGES_TEST_BUCKET=1` beside the
+  URL and secret. Run it on a test Mac with the dev secret from the Keychain, never printed.
+  Nothing broke on the real path.
+- **The lifted message's neighbours blur.** The system moves a lifted message to make room for its
+  menu, often over the message below (a photo's caption over a file bubble). Behind the lift the
+  conversation now blurs (`systemUltraThinMaterial`, inside the system's own lift and drop
+  animations), as in Messages. No new motion value: the system's menu keeps its own motion
+  (ui-motion: system controls).
+- **The single photo's menu: the test, not the app.** After the grid and the viewer the
+  capture's list stops at a different place each run; in the missed run the photo's row was half
+  under the header, and the press at the row's middle landed on the header (a diagnosis run: the
+  same press failed with the row at y = -90 and opened the menu once the row was in view; every
+  press on the picture opened it). The capture now presses the visible part of the picture once
+  the list is still, and fails if Save is missing from the menu.
+- **Notifications for photos and files.** Bodies: "Photo", "3 Photos", "Video", "2 Photos, 1
+  Video", a file's name (it was "📎 name", against §8's no-emoji rule), or the caption's first
+  line. The first photo of a `media` message becomes the row's picture: the extension fetches it
+  as the app does, checks length and SHA-256, opens it chunk by chunk to a file and gives iOS a
+  JPEG of at most 1,024 px from ImageIO's thumbnail path. Only up to 4 MiB sealed, a picture
+  header of at most 4,096 px, 8 s, not on Low Data Mode and not with Show Previews: Never; else
+  text only. Videos and files are text only: a video's frame needs the whole file. Values in
+  `NotificationChoices`.
+- **Codex security round 3 (the round-2 fixes and this lane), 1 blocking and 3 should-fix, all
+  fixed:** the extension judges the plan again after the picture's wait (a sign-out, a block or a
+  chat that went meanwhile shows the generic row and drops the picture); only pictures whose header
+  is a JPEG, PNG or HEIC of at most 4,096 px reach the decoder; picture files that fail to attach
+  are removed, and a killed extension's files go at the next push (`plain-pictures`, older than
+  2 minutes); a `file_removal` record stays until its file is really gone and no send's copy can
+  still write it, so a delete during a copy followed by a crash leaves nothing behind. A second
+  look (round 3b) tightened three: the picture's wait is judged against the session the push was
+  opened under (account, device, generation), the extension sweeps its leftovers on every push,
+  and a send counts as copying from before its rows exist; a record goes only on a removal or
+  ENOENT.
+- **Capture fixes.** The strip walk can wait (`-PlainMediaWalkLead`) and slows the window only once
+  it starts, so a slow runner (an open Duo under Device Hub took 90 s to its first query) never
+  misses it; the grid strip now records the stack opening. On an open Duo the strips are the app's
+  window (the main screen is the dark outer one). The grid strip showed the pile's tiles blank for
+  the first frames of the opening: a tile made for the grid had no layout yet, so its picture grew
+  from a zero frame inside the spring; the tile is laid out at the pile first. The bottom-right
+  tile's colour change in that strip is the fixtures' stand-in (drawn from another seed than its
+  photo), not the app.
+- **Media scroll test, no budget.** `perf/budgets.json` holds device budgets; with no device this
+  lane, the number is noted in `MessagesMediaPerfTests` (simulator: 2.573 s for the two flicks,
+  RSD 0.5%; the hitch metric reports nothing on a simulator). It gets a budget at the device pass.
 
 ## The App Store listing (2026-12-07, store-listing lane)
 
@@ -10972,3 +11026,32 @@ of ours. Guide: `docs/app-review-guide.md`.
   a second reviewer on another Apple Account would otherwise meet the first reviewer's key.
 - **Handles:** `plain.review` and `plain.team` are reserved words (handles rule 6). Only this
   command assigns them, so setup takes a held one back after a deletion.
+## Haptics under Reduce Motion: what reports stays, what is scored to motion goes (2026-12-07)
+
+- **Ruling (UI and motion lead):** under Reduce Motion, haptics that report something (an
+  outcome, a threshold, a touch: `success`, `failed`, `close`, `nothingThere`, `threshold`) still
+  play, timed with the crossfade. Haptics scored to a motion (the splash's fold and dive taps,
+  `SplashHaptics`) go with the motion: no fold, no taps. splash-fold-all's "no taps" stands.
+- **Why:** a reporting haptic carries meaning the crossfade no longer shows, so it matters more
+  with motion reduced. A scored haptic is the motion's own felt figure (the haptic music's
+  territory): with nothing moving it describes nothing, which is decoration (ui-motion §4.5), and
+  someone who asked for less movement should not feel the movement instead. Test: if the haptic
+  would still make sense with the screen off, it stays.
+- **Docs and code agree:** ui-motion §1.5 and §4.4, research/haptics.md "Accessibility";
+  `LaunchSplash` makes no `HapticCuePlayer` under Reduce Motion (`SplashPlan`), the only scored
+  haptics Plain has. No code change.
+
+## Splash polish: the status bar and the keyboard arrive with the app (2026-12-07, splash-polish)
+
+- **Status bar.** The splash's window holds the icon field's status bar (dark text over Dawn's
+  mint). It now hands over to the app's style as the opening clears the top of the screen
+  (`FixedChoices.splashStatusBarAt`, 0.45 s into the dive), with the crossfade on the Reduce
+  Motion and no-art paths, on a skip, and before the window goes on every path. Before, iOS kept
+  the dark text over a dark app for ~0.3 s after the splash (captures, 17 dark mode).
+- **Keyboard.** `FixedChoices.splashKeyboardAt` 0.6 to 0.45 s: the keyboard shows its first rows
+  ~0.1 s (device) to ~0.25 s (simulator) after it is asked for, so at 0.6 it rose a beat after
+  the dive had cleared. Simulator captures: first rows ~0.15 s after the clear, from ~0.3 s.
+  The device pass confirms the device timing.
+- **The crease sliver** in splash-fold-all's strip did not reproduce at 6x slow, before or after
+  (the fold already renders with 4x MSAA); the dark stair-step in that frame reads as the video's
+  compression on a hard diagonal. No change.

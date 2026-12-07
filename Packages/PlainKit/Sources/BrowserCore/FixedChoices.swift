@@ -121,8 +121,16 @@ public enum FixedChoices {
     /// its keyboard stays down until this far into the dive: iOS draws the keyboard above every
     /// window of the app, so it would lie over the splash. It rises as the dive lands, when the
     /// opening has cleared the screen: a keyboard coming up through the moving sheet was a third
-    /// motion over the other two (design review). A touch brings it at once.
-    public static let splashKeyboardAt: TimeInterval = 0.6
+    /// motion over the other two (design review). A touch brings it at once. 0.45, not 0.6: the
+    /// keyboard shows its first rows ~0.1 s (device) to ~0.25 s (simulator) after it is asked
+    /// for, so at 0.6 it started rising ~0.2 s after the dive had cleared, a beat late (captures,
+    /// 2026-12-07). Asked for at 0.45, it comes up as the dive's last edge leaves the screen.
+    public static let splashKeyboardAt: TimeInterval = 0.45
+    /// The status bar turns from the icon field's text color to the app's this far into the dive,
+    /// as the opening's edge passes the top of the screen (captures, 2026-12-07: the hole covers
+    /// the status bar from about two thirds of the dive). Left to the splash window's removal,
+    /// dark text sat over a dark app for ~0.3 s.
+    public static let splashStatusBarAt: TimeInterval = 0.45
     /// The app starts this much larger under the hole and settles to its size as the hole opens,
     /// so the page comes up toward the viewer instead of sitting flat behind a growing circle.
     public static let splashContentZoom: Double = 1.08

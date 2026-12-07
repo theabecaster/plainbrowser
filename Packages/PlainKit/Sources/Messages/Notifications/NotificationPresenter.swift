@@ -3,6 +3,7 @@ import BrowserCore
 import Foundation
 import Intents
 import MessagesCore
+import UniformTypeIdentifiers
 import UserNotifications
 
 /// Turns a decision into what iOS shows (notifications spec §5 to §8): the content, the
@@ -15,6 +16,10 @@ public enum NotificationPresenter {
         guard NotificationProcessor.info(userInfo: original.userInfo) != nil else { return original }
         guard let environment = MessagesSharedEnvironment.current() else { return unopened(original) }
         let secrets = KeychainSecretStore.make(configuration: environment.keychain, process: .appExtension)
+        // What a killed extension left behind goes first, whatever this push is.
+        NotificationPictureLoad.sweep(NotificationPictureLoad.folder)
+        // The session the push is judged under; the picture's wait is checked against it.
+        let session = MessagesSessionFile.read(environment.files.session)
         let processor = NotificationProcessor(
             secrets: secrets, files: environment.files, fetch: QueueRowFetch.live(api: environment.api, secrets: secrets)
         )
@@ -22,7 +27,10 @@ public enum NotificationPresenter {
             userInfo: original.userInfo,
             presentation: PushPresentation(sound: original.sound != nil, passive: original.interruptionLevel == .passive)
         )
-        return await content(for: decision, original: original, files: environment.files)
+        return await content(
+            for: decision, original: original, files: environment.files,
+            picture: NotificationPictureLoad.live(api: environment.api, secrets: secrets), recheck: { processor.stillShows($0, session: session) }
+        )
     }
 
     /// What shows when the push cannot be opened in time or at all: "New message", passive and
@@ -43,13 +51,35 @@ public enum NotificationPresenter {
     /// The content for one push. `original` is what iOS would show if the extension failed: the
     /// generic row with the server's thread, badge and collapse id, all of which are kept.
     public static func content(
-        for decision: NotificationDecision, original: UNNotificationContent, files: MessagesSharedFiles
+        for decision: NotificationDecision, original: UNNotificationContent, files: MessagesSharedFiles,
+        picture: NotificationPictureLoad.Load? = nil, recheck: (@Sendable (NotificationPlan) -> Bool)? = nil
     ) async -> UNNotificationContent {
         switch decision {
         case .untouched:
             return original
         case .show(let plan):
-            return await content(for: plan, original: original, files: files)
+            guard let photo = plan.picture, let picture, await previewsShow() else {
+                return await content(for: plan, original: original, files: files)
+            }
+            // The photo as the row's picture; on any failure the row is the same, as text.
+            let file = await picture(photo)
+            // The fetch took time: a sign-out, a block or a chat that went meanwhile is judged
+            // again before anything of the message shows (security round 3, 2026-12-07).
+            guard recheck?(plan) ?? true else {
+                if let file { try? FileManager.default.removeItem(at: file) }
+                return await content(for: .generic, original: original, files: files)
+            }
+            let shown = await content(for: plan, original: original, files: files)
+            guard let file else { return shown }
+            guard let attachment = try? UNNotificationAttachment(
+                identifier: "picture", url: file, options: [UNNotificationAttachmentOptionsTypeHintKey: UTType.jpeg.identifier]
+            ), let c = shown.mutableCopy() as? UNMutableNotificationContent
+            else {
+                try? FileManager.default.removeItem(at: file)
+                return shown
+            }
+            c.attachments = [attachment]
+            return c
         case .clear(let thread, let through):
             let center = UNUserNotificationCenter.current()
             center.removeDeliveredNotifications(withIdentifiers: NotificationRows.read(await rows(center), thread: thread, through: through))
@@ -69,6 +99,12 @@ public enum NotificationPresenter {
         case .nothing:
             return empty(badge: original.badge)
         }
+    }
+
+    /// Previews hidden (Settings, Notifications, Show Previews: Never): iOS shows no picture, so
+    /// none is fetched. "When Unlocked" fetches: the row shows it once the phone is unlocked.
+    static func previewsShow() async -> Bool {
+        await UNUserNotificationCenter.current().notificationSettings().showPreviewsSetting != .never
     }
 
     /// What a filtered push returns: nothing to show, only the badge (needs

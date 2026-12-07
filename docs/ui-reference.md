@@ -366,7 +366,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   6. No error pattern, and nothing when a confirmation dialog appears: the haptic comes with the destructive choice.
   7. System controls keep their own haptic (context menus, button menus, pickers, `Toggle`, swipe actions, drag lift), and Plain never adds a second.
   8. Nothing from key commands, the pointer or hover (`Haptic.withoutFeedback`).
-  9. Reduce Motion keeps haptics: they play with the crossfade.
+  9. Reduce Motion keeps the haptics that report something: they play with the crossfade. Haptics scored to a motion (the splash's fold and dive taps) go with the motion (decisions.md, "Haptics under Reduce Motion").
   10. Nothing from the background: an outcome plays with its toast when the toast appears. Two haptics inside 60 ms are one event, and the first wins (`FixedChoices.hapticMinimumGap`).
   11. iOS mutes haptics while the microphone or camera records, and Plain keeps it that way.
   12. A new haptic adds a row to the inventory in docs/research/haptics.md, and its check to docs/research/haptics-checklist.md.

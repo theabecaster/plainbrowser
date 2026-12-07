@@ -26,9 +26,11 @@ final class SwipeBackTests: XCTestCase {
     func testConversationEdgeSwipePopsAndAShortOneStays() throws {
         let app = launchConversation()
         let conversation = onScreen(app.descendants(matching: .any).matching(identifier: "chat.conversation"))
-        shortEdgeSwipe(app)
+        // Full screen on a phone; beside the page, the side pane's width.
+        let surface = conversation.frame
+        shortEdgeSwipe(app, in: surface)
         XCTAssertTrue(conversation.isHittable, "a short edge swipe let go stays on the conversation")
-        edgeSwipe(app)
+        edgeSwipe(app, in: surface)
         XCTAssertTrue(waitForList(app), "the edge swipe goes back to the list")
     }
 
@@ -128,9 +130,10 @@ final class SwipeBackTests: XCTestCase {
         let duck = app.buttons["DuckDuckGo"]
         XCTAssertTrue(duck.waitFor(timeout: 3))
         pause(0.8)
-        shortEdgeSwipe(app)
+        let sheet = sheetFrame(app, back: backButton(app))
+        shortEdgeSwipe(app, in: sheet)
         XCTAssertTrue(duck.isHittable, "a short edge swipe stays on Search Engine")
-        edgeSwipe(app)
+        edgeSwipe(app, in: sheet)
         XCTAssertTrue(engineRow.waitFor(timeout: 3) && duck.waitForAbsence(timeout: 3), "the edge swipe goes back to Settings")
         // Settings has no Back: a swipe down closes it.
         pause(0.8)
@@ -157,10 +160,11 @@ final class SwipeBackTests: XCTestCase {
         credits.tap()
         XCTAssertTrue(credits.waitForAbsence(timeout: 3), "the credits show")
         pause(0.8)
-        edgeSwipe(app)
+        let sheet = sheetFrame(app, back: backButton(app))
+        edgeSwipe(app, in: sheet)
         XCTAssertTrue(credits.waitFor(timeout: 3), "the edge swipe goes back to About")
         pause(0.8)
-        edgeSwipe(app)
+        edgeSwipe(app, in: sheet)
         XCTAssertTrue(about.waitFor(timeout: 3) && credits.waitForAbsence(timeout: 3), "and again to Settings")
     }
 
@@ -179,6 +183,7 @@ final class SwipeBackTests: XCTestCase {
         pause(1)
         shortEdgeSwipe(app)
         XCTAssertTrue(reader.exists, "a short edge swipe keeps the reader")
+        XCTAssertEqual(reader.frame.minX, app.windows.firstMatch.frame.minX, accuracy: 2, "the reader is back in place")
         edgeSwipe(app)
         XCTAssertTrue(reader.waitForAbsence(timeout: 4), "the edge swipe closes the reader")
         XCTAssertTrue(app.webViews.staticTexts["Pinch Article"].exists, "the page is back")
@@ -227,9 +232,10 @@ final class SwipeBackTests: XCTestCase {
         let back = app.buttons.matching(NSPredicate(format: "label == 'Back'")).firstMatch
         XCTAssertTrue(back.waitFor(timeout: 25), "\(pushedTitle) shows, with Back")
         pause(1)
-        shortEdgeSwipe(app)
+        let sheet = sheetFrame(app, back: back)
+        shortEdgeSwipe(app, in: sheet)
         XCTAssertTrue(back.isHittable, "a short edge swipe stays on \(pushedTitle)")
-        edgeSwipe(app)
+        edgeSwipe(app, in: sheet)
         XCTAssertTrue(back.waitForAbsence(timeout: 3), "the edge swipe goes back from \(pushedTitle)")
         XCTAssertTrue(app.descendants(matching: .any)["passport"].firstMatch.exists, "the Passport stays")
     }
@@ -240,24 +246,43 @@ final class SwipeBackTests: XCTestCase {
             && waitUntil(timeout: 3) { !app.descendants(matching: .any).matching(identifier: "chat.conversation").allElementsBoundByIndex.contains { $0.isHittable } }
     }
 
-    /// From the leading edge across most of the width.
-    private func edgeSwipe(_ app: XCUIApplication) {
+    /// From the leading edge of the screen that goes back across most of its width. `surface` is
+    /// that screen's frame where it is narrower than the window (a centered sheet, the side pane);
+    /// nil is the whole window.
+    private func edgeSwipe(_ app: XCUIApplication, in surface: CGRect? = nil) {
+        swipe(app, in: surface, to: 0.85, velocity: .default, hold: 0.05)
+    }
+
+    /// From the same edge a quarter of the way, held still, then let go: it springs back.
+    private func shortEdgeSwipe(_ app: XCUIApplication, in surface: CGRect? = nil) {
+        swipe(app, in: surface, to: 0.25, velocity: .slow, hold: 0.5)
+    }
+
+    private func swipe(_ app: XCUIApplication, in surface: CGRect?, to share: CGFloat, velocity: XCUIGestureVelocity, hold: TimeInterval) {
         let window = app.windows.firstMatch
-        window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.55)).withOffset(CGVector(dx: 1, dy: 0)).press(
-            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.55)),
-            withVelocity: .default, thenHoldForDuration: 0.05
+        let frame = surface ?? window.frame
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        let y = frame.minY + frame.height * 0.55
+        origin.withOffset(CGVector(dx: frame.minX + 1, dy: y)).press(
+            forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: frame.minX + frame.width * share, dy: y)),
+            withVelocity: velocity, thenHoldForDuration: hold
         )
         pause(1)
     }
 
-    /// From the leading edge a quarter of the way, held still, then let go: it springs back.
-    private func shortEdgeSwipe(_ app: XCUIApplication) {
-        let window = app.windows.firstMatch
-        window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.55)).withOffset(CGVector(dx: 1, dy: 0)).press(
-            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.55)),
-            withVelocity: .slow, thenHoldForDuration: 0.5
-        )
-        pause(1)
+    /// The pinned header's Back (by its label: an identifier on a container covers its rows').
+    private func backButton(_ app: XCUIApplication) -> XCUIElement {
+        let back = app.buttons.matching(NSPredicate(format: "label == 'Back'")).firstMatch
+        XCTAssertTrue(back.waitFor(timeout: 3), "the screen has Back")
+        return back
+    }
+
+    /// A sheet's frame from its Back button: the button sits a list margin in from its edge.
+    private func sheetFrame(_ app: XCUIApplication, back: XCUIElement) -> CGRect? {
+        let window = app.windows.firstMatch.frame
+        let edge = back.frame.minX - 16
+        guard edge > window.minX + 8 else { return nil }
+        return CGRect(x: edge, y: window.minY, width: window.maxX - 2 * (edge - window.minX), height: window.height)
     }
 
     private func onScreen(_ query: XCUIElementQuery, timeout: TimeInterval = 10) -> XCUIElement {

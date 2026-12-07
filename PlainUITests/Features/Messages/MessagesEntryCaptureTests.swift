@@ -1,8 +1,8 @@
 import XCTest
 
-/// Messages, easy to find (owner, 2026-12-07): the pill's Messages glyph in every bar state, with
-/// and without unread, the start screen's shortcut, More's dot, the side pane's picker on every
-/// section, and a link from a thread opening beside the pane. Skips itself unless `PLAIN_CAPTURE=1`
+/// Messages, easy to find (owner, 2026-12-07): the bar's Messages button in every bar state, with
+/// and without unread (its dot), selected while Messages is on screen, the side pane's picker on
+/// every section, and a link from a thread opening beside the pane. Skips itself unless `PLAIN_CAPTURE=1`
 /// reaches the runner. Run it through
 /// `scripts/matrix.sh --rows 17,17-dark,se,duo-outer,duo-inner,duo-inner-dark,ipad-mini -only-testing:PlainUITests/MessagesEntryCaptureTests`.
 @MainActor
@@ -28,9 +28,9 @@ final class MessagesEntryCaptureTests: XCTestCase {
             // A page, resting.
             var app = launch(scenario, [])
             app.go(to: server.address("/long"), heading: "Long Read")
-            let glyph = app.buttons["pill.messages"].firstMatch
-            // Only while something is unread (owner, 2026-12-07, build 2612070846).
-            XCTAssertEqual(glyph.waitFor(timeout: scenario == "standard" ? 20 : 3), scenario == "standard", "the Messages glyph only with unread")
+            let glyph = app.buttons["bar.messages"].firstMatch
+            // Always in the bar; its dot says what is unread.
+            XCTAssertTrue(glyph.waitFor(timeout: 20), "the bar has Messages")
             pause(2)
             if scenario == "standard" {
                 XCTAssertEqual(glyph.value as? String, "2 unread", "VoiceOver hears the count")
@@ -46,28 +46,29 @@ final class MessagesEntryCaptureTests: XCTestCase {
             let pill = app.descendants(matching: .any)["addressPill"].firstMatch
             if pill.waitFor(timeout: 5) { pill.tap() }
             pause(1.2)
-            XCTAssertFalse(glyph.exists && glyph.isHittable, "the glyph steps aside while typing")
+            XCTAssertFalse(glyph.exists && glyph.isHittable, "the bar steps aside while typing")
             shot("entry-editing-\(unread)")
             app.terminate()
 
             // Private.
             app = launch(scenario, ["-PlainPrivate"])
             app.go(to: server.address("/long"), heading: "Long Read")
-            XCTAssertEqual(app.buttons["pill.messages"].firstMatch.waitFor(timeout: scenario == "standard" ? 20 : 3), scenario == "standard")
+            XCTAssertTrue(app.buttons["bar.messages"].firstMatch.waitFor(timeout: 20), "private tabs keep Messages")
             pause(2)
             shot("entry-private-\(unread)")
             app.terminate()
 
-            // The start screen, the keyboard down.
+            // The start screen, the keyboard down: the bar's Messages button is there too.
             app = launch(scenario, [])
             let field = app.textFields["searchField"]
             if field.waitFor(timeout: 8), field.hasKeyboardFocus { app.closeSearchSheet() }
-            let shortcut = app.buttons["start.messages"].firstMatch
-            XCTAssertTrue(shortcut.waitFor(timeout: 10), "the start screen offers Messages")
+            let button = app.buttons["bar.messages"].firstMatch
+            XCTAssertTrue(button.waitFor(timeout: 10), "the start screen's bar has Messages")
+            XCTAssertFalse(app.buttons["start.messages"].exists, "no Messages shortcut under the mark")
             pause(1.5)
             shot("entry-start-\(unread)")
-            // The shortcut opens Messages (beside the page on a wide screen).
-            shortcut.tap()
+            // It opens Messages (beside the page on a wide screen).
+            button.tap()
             pause(2)
             shot("entry-start-opened-\(unread)")
             app.terminate()
@@ -79,20 +80,25 @@ final class MessagesEntryCaptureTests: XCTestCase {
     func testCapture2GlyphOpensThePane() throws {
         let app = launch("standard", [])
         app.go(to: server.address("/long"), heading: "Long Read")
-        let glyph = app.buttons["pill.messages"].firstMatch
+        let glyph = app.buttons["bar.messages"].firstMatch
         XCTAssertTrue(glyph.waitFor(timeout: 20))
         pause(2)
         glyph.tap()
         pause(2)
         shot("entry-glyph-opened")
         let pane = app.descendants(matching: .any)["sidePane"].firstMatch
-        // The inner screen upright: the pill beside the pane is too narrow, and the glyph gives
-        // the host its room (it yields).
-        guard pane.exists, glyph.exists else { return }
-        XCTAssertTrue(glyph.isSelected, "the glyph is selected while Messages is the pane's section")
-        glyph.tap()
-        pause(1.5)
-        XCTAssertFalse(pane.isHittable, "a second tap hides the pane")
+        // Selected while Messages is on screen; a second tap goes back to the page.
+        XCTAssertTrue(glyph.isSelected, "the button is selected while Messages is on screen")
+        if pane.exists {
+            glyph.tap()
+            pause(1.5)
+            XCTAssertFalse(pane.isHittable, "a second tap hides the pane")
+        } else if glyph.isHittable {
+            // Beside the Duo's vertical bar: the surface goes, the page's buttons come back.
+            glyph.tap()
+            pause(1.5)
+            XCTAssertTrue(app.buttons["more"].firstMatch.waitFor(timeout: 3), "back to the page")
+        }
         shot("entry-glyph-closed")
     }
 

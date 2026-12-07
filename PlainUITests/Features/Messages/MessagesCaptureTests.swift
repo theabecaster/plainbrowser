@@ -174,12 +174,10 @@ final class MessagesCaptureTests: XCTestCase {
         let more = app.buttons["more"].firstMatch
         XCTAssertTrue(more.waitFor(timeout: 10))
         more.tap()
-        let chip = app.buttons["menu.messages"].firstMatch
-        XCTAssertTrue(chip.waitFor(timeout: 10), "the page sheet has the Messages chip")
+        let send = app.buttons["menu.sendInPlain"].firstMatch
+        XCTAssertTrue(send.waitFor(timeout: 10), "the page sheet is up")
         pause(1.2)
         shot("page-sheet")
-        let send = app.buttons["menu.sendInPlain"].firstMatch
-        XCTAssertTrue(send.exists, "a page with someone to send to has Send in Plain")
         send.tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "sendPage.person").firstMatch.waitFor(timeout: 10))
         pause(1.2)

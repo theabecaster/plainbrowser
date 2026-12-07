@@ -11515,3 +11515,25 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   list. P3 left: in right-to-left, a segment added by `messagesDidArrive` while the track also
   changes width moves with the track during its fade. The app never takes that path (the segment
   is there from the first frame wherever Messages is offered).
+
+## Messages is a button of Plain's own bar (2026-12-07, messages-bar)
+
+- **Owner:** "the side button in the duo outer screen should change when in messages also I want
+  to add the messages button to the side bar and equivalent in other screens and take messages out
+  from in the three dots menu. this will make it more accessible and that other navigation will be
+  pointless at that point. really ensure it fits in well in all screens and phones we support".
+- **Chosen:** `PageButton.messages` (`Glyph.messages`) in every bar: the phone bar's trailing
+  capsule by the pill (Messages, Tabs, More), the start screen's capsule beside the pill, the top
+  bar's trailing group (Messages, Tabs, New Tab, More), the skinny bar, the Duo's vertical bar
+  after Back and Forward. Red dot with unread; selected (`messagesShown`, accent) while Messages is
+  on screen, where a tap goes back to the page. Beside the Duo's vertical bar (the outer screen,
+  where Messages fills the window and the system's bar stays), the page's buttons rest and the
+  selected Messages button is the way back.
+- **Removed:** the pill's Messages glyph (Site Comments stays), More's dot and the page sheet's
+  Messages chip, and the start screen's Messages shortcut. One way in, always in the same place:
+  a second way that is sometimes there taught the user nothing (the pill's glyph came and went
+  with unread). The start screen's bar has the button, so the shortcut under the mark would only
+  repeat it.
+- **Private tabs keep it:** Messages is a place, not a page; nothing of the private tab reaches it.
+- **Fit:** the phone bar's pill gives the button its 44 pt (the SE's pill is the tightest; captures
+  in the lane). Every target stays 44 pt.

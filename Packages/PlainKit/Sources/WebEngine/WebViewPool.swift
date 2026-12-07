@@ -1367,6 +1367,13 @@ public final class WebViewPool {
         slot.committedIsSaved = false
     }
 
+    /// `pushState`, `replaceState` or a move within the document changed the address: no
+    /// navigation ends, so the kept page is read again here. The address only changes this way
+    /// while nothing loads, so the web view's state has no provisional URL.
+    func pageMovedWithinDocument(_ slot: Slot) {
+        keepCommittedState(of: slot)
+    }
+
     func navigationBecameProvisional(_ slot: Slot, _ navigation: WKNavigation?) {
         slot.isNavigationProvisional = true
         slot.provisionalNavigation = navigation
@@ -2321,7 +2328,10 @@ extension WebViewPool {
                         let previous = tab.url
                         let sameDocument = previous != nil && previous != url && !webView.isLoading
                         tab.set(\.url, url)
-                        if sameDocument { tab.pool?.darkPagesAddressChanged(in: self) }
+                        if sameDocument {
+                            tab.pool?.darkPagesAddressChanged(in: self)
+                            tab.pool?.pageMovedWithinDocument(self)
+                        }
                         self.handler.updateSecurity(of: webView)
                         // `pushState` never ends a load: its new back-forward item is a visit
                         // here (`replaceState` keeps the item, so it adds none). A jump to an

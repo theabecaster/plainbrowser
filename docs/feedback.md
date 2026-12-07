@@ -30,8 +30,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   (Reopen Closed Tab) and a memory-pressure discard wrote the web view's state as it was. The pool
   now keeps each tab's page as it was when its last navigation ended or it was last saved, and
   all three write that while a navigation has not committed. The tab's record keeps the page's
-  address until the commit too (`Tab.savedURL`). Guarded by three more `SavedTabTests`
-  (`leavingTheScreenDuringANavigation…`, `closingDuringANavigation…`,
+  address until the commit too (`Tab.savedURL`). A page that moved itself (`pushState`) is kept
+  where it moved. Guarded by four more `SavedTabTests` (`leavingTheScreenDuringANavigation…`,
+  `closingDuringANavigationKeepsThePage…`, `closingDuringANavigationKeepsWhereThePageMovedItself`,
   `discardingDuringANavigation…`).
 - **The app never goes idle while a link menu is open on the iPad (2026-12-06):** found by the
   tests, not yet fixed; on dev too. After a long press on a link, XCUITest never gets "animations

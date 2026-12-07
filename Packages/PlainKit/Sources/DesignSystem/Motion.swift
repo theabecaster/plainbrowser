@@ -122,6 +122,10 @@ public enum Motion {
     /// the spring as its segment grows. A tap mid-flight retargets from where it is.
     public static let segmentChange = Animation.spring(duration: 0.32, bounce: 0)
     public static let segmentLabelOut: TimeInterval = 0.1
+    /// The arriving word waits until the pill is most of the way there, then fades in: never
+    /// seen on the track ahead of the pill.
+    public static let segmentLabelInDelay: TimeInterval = 0.1
+    public static let segmentLabelIn: TimeInterval = 0.18
     /// A page opened from a thread beside the pane comes out from under it (no bounce).
     public static let pageArrival = Animation.spring(duration: 0.38, bounce: 0)
     /// Cards reflowing after a close (M2).

@@ -148,10 +148,16 @@ final class SidePanePicker: UIControl {
         }
         UIView.animate(Motion.segmentChange, changes: {
             self.apply(layout, labels: false)
-            self.applyLabels(layout, arriving: true)
         }, completion: {
             signposter.endInterval(Signposts.sidePanePicker, interval)
         })
+        // The arriving word fades in once the pill is most of the way to it.
+        UIView.animate(
+            withDuration: Motion.segmentLabelIn, delay: Motion.segmentLabelInDelay,
+            options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]
+        ) {
+            self.applyLabels(layout, arriving: true)
+        }
     }
 
     /// Every frame from `layout`: the track around the segments, the pill on the selected one,

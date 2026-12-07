@@ -88,15 +88,13 @@ struct SessionCookieTests {
         }
     }
 
-    /// Ends the store's network process (WebKit SPI, tests only) and leaves the store as a kill
-    /// by iOS does: no session cookie (the marker included) and no sessionStorage. WebKit's own
-    /// termination hands its session cookies to the next process, which a kill never does
-    /// (measured: a SIGKILL of the simulator's Networking process lost them; after this SPI they
-    /// were still there).
+    /// Leaves the store as iOS ending WebKit's network process does: no session cookie (the marker
+    /// included) and no sessionStorage, both of which live only in that process's memory
+    /// (measured in the simulator: a SIGKILL of the Networking process lost exactly these). Not a
+    /// real kill: one network process serves every store of the test process, so ending it would
+    /// break the other suites' pages; and WebKit's own `_terminateNetworkProcess` hands the
+    /// session cookies to the next process, which a kill never does.
     private func endNetworkProcess(of store: WKWebsiteDataStore) async throws {
-        let selector = NSSelectorFromString("_terminateNetworkProcess")
-        try #require(store.responds(to: selector), "WebKit has no _terminateNetworkProcess")
-        store.perform(selector)
         for cookie in await store.httpCookieStore.allCookies() where cookie.isSessionOnly {
             await store.httpCookieStore.deleteCookie(cookie)
         }
@@ -165,7 +163,7 @@ struct SessionCookieTests {
         pool.applicationDidBecomeActive()
         try await waitUntil("reloaded") { tab.title == "sid=abc" && !tab.isLoading && pool.slot(for: tab)?.needsReload == false }
         #expect(keeper.restores == 1 && keeper.lastCheckFoundLoss)
-        let kept = try await pool.existingWebView(for: tab)?.evaluateJavaScript("sessionStorage.getItem('k')") as? String
+        let kept = try await pool.existingWebView(for: tab)?.evaluateJavaScript("sessionStorage.getItem('k') || 'none'") as? String
         #expect(kept == "kept", "the page's sessionStorage came back with it")
         await setup.cleanUp()
     }

@@ -10839,8 +10839,9 @@ background for a while and come back I'm not logged in anymore."
   Plain was active checks the cookies before its reload too.
 - **Private tabs never persist**: their store has no keeper, and nothing of theirs is written.
 - **Tests.** `SessionCookieTests` (WebEngineTests, iPhone simulator): a launch after the app
-  ended, the network and page processes ended in the background (WebKit's
-  `_terminateNetworkProcess` and `_killWebContentProcessAndResetState`, tests only), a discarded
+  ended, the network and page processes ended in the background (the page's process
+  killed with WebKit's `_killWebContentProcessAndResetState`, tests only; the network process's
+  loss as a kill leaves the store, since one process serves every test's store), a discarded
   tab restored after the network process ended, an archived (saved) tab reopened in a new launch,
   a sign-out and a clear never undone, private tabs never saved, and the vault's format and late
   saves. `StaySignedInTests` (UI, launch): the five kinds of site data after the app left and was

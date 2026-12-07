@@ -1,0 +1,74 @@
+#if canImport(UIKit)
+import SwiftUI
+import UIKit
+
+/// Motion by kind of change (docs/ui-motion.md, "Motion tokens"): the springs a new screen picks
+/// from, so Messages and every screen after it move like the browser. Each is a `Spring` value
+/// (for `SpringDriver` and tests) and the same spring as an `Animation`. They extend `Motion`'s
+/// vocabulary and reuse its values where a kind already has one (`quick`, `reflow`,
+/// `galleryZoom`, `cardReturn`); never a second spring for a kind listed here.
+extension Motion {
+    // MARK: Reduce Motion, for SwiftUI
+
+    /// The Reduce Motion crossfade as a SwiftUI animation (`crossfadeDuration`, ease in and out).
+    public static let crossfadeAnimation = Animation.easeInOut(duration: crossfadeDuration)
+
+    /// `animation`, or the crossfade under Reduce Motion: for a SwiftUI change that moves
+    /// something. Read live, as `prefersCrossfade` is.
+    public static func orCrossfade(_ animation: Animation) -> Animation {
+        orCrossfade(animation, reduced: prefersCrossfade)
+    }
+
+    static func orCrossfade(_ animation: Animation, reduced: Bool) -> Animation {
+        reduced ? crossfadeAnimation : animation
+    }
+
+    // MARK: Content: rows and parts of a screen
+
+    /// Content changing size or place inside a screen: a message arriving, a card folding into a
+    /// line, a section opening, a row's neighbours closing its gap. No bounce: nothing threw it.
+    /// 0.32 s, the length three Messages changes already used.
+    public static let contentSpring = Spring(duration: 0.32, bounce: 0)
+    public static let content = Animation.spring(contentSpring)
+    /// How far a new message rises as it arrives from the composer, in points: enough to read
+    /// as coming from the field, under a line's height.
+    public static let rowRise: CGFloat = 18
+    // A row leaving: its ink goes first in `stepFadeOut`, then its room closes on `content`.
+
+    // MARK: Surfaces: screens and panes that cover the page
+
+    /// A screen rising over the page (Messages from the page sheet, a page out from under the
+    /// pane): no bounce, a touch longer than a sheet, since it covers the whole window.
+    public static let surfaceArriveSpring = Spring(duration: 0.38, bounce: 0)
+    public static let surfaceArrive = Animation.spring(surfaceArriveSpring)
+    /// The same screen going: quicker than it came. Leaving never keeps the user waiting.
+    public static let surfaceLeaveSpring = Spring(duration: 0.32, bounce: 0)
+    public static let surfaceLeave = Animation.spring(surfaceLeaveSpring)
+
+    // MARK: Shared elements: one object growing into its screen
+
+    /// A thing growing into its full view and back (a photo's bubble into the viewer, a row into
+    /// its card, a post card into its tab): the tab gallery's zoom, so every zoom in Plain lands
+    /// the same way. A button or a tap runs `zoomSpring` in Core Animation; a swipe's release
+    /// runs `zoom` with the finger's velocity.
+    public static let zoomSpring = galleryZoomSpring
+    public static let zoom = galleryZoom
+    /// A swipe to dismiss that did not commit, back where it was: `cardReturn`, whose slight
+    /// bounce the finger's momentum earns.
+    public static let zoomReturn = cardReturn
+
+    // MARK: Moments
+
+    /// A moment the user earned (an account made, the first friend added, the Passport printed):
+    /// the one bounce no flick drives, at most one per flow, with `Haptic.success`. Under Reduce
+    /// Motion it is a crossfade and the haptic stays.
+    public static let celebrateSpring = Spring(duration: 0.5, bounce: 0.15)
+    public static let celebrate = Animation.spring(celebrateSpring)
+    /// A press on something that answers on release (a bubble, a tile): it gives this much, in
+    /// `quick`, and comes back on `quick`.
+    public static let pressScale: CGFloat = 0.97
+    /// A pulse on a thing the screen jumped to (the quoted message): out on `quick`, back on
+    /// `cardReturn`. Once, never on a loop.
+    public static let pulseScale: CGFloat = 1.04
+}
+#endif

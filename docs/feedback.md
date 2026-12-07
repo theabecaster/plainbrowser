@@ -4,6 +4,11 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Send in Plain's people as a grid (2026-12-07):** in progress (lane `share-grid`). Owner: "for
+  share in plain the list of friends under should be more like instagram a bubble and the name
+  under in a grid style". Send in Plain and "Plain" in other apps' share sheets list friends and
+  chats as a grid of round faces with the name under each, three to a phone's row.
+
 - **A relaunch downloads a finished download again (2026-12-06):** found by the tests, not yet
   fixed; on dev too. Relaunching soon after a download finished downloads the same file again by
   itself, before any tap (screen recording: "plain-attachment 2.txt downloaded" right after the

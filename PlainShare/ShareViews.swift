@@ -1,5 +1,6 @@
 import DesignSystem
 import Messages
+import MessagesCore
 import UIKit
 
 /// The link being shared: its title (or the text) and its site, on a paper card.
@@ -62,95 +63,233 @@ final class LinkPreviewView: UIView {
     }
 }
 
-/// One conversation in the picker: avatar, name, handle or size, and its check when picked.
-final class TargetCell: UITableViewCell {
-    private let avatar = UIImageView()
-    private let monogram = UILabel()
-    private let name = UILabel()
-    private let detail = UILabel()
-    private let check = UIImageView()
-    private(set) var avatarName: String?
+/// One round picture: a photo, or an initial (or the group glyph) on a wash.
+final class FaceView: UIView {
+    private let imageView = UIImageView()
+    private let label = UILabel()
+    private let glyph = UIImageView()
 
-    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
-        super.init(style: style, reuseIdentifier: reuseIdentifier)
-        backgroundColor = .clear
-        let size = ShareChoices.avatarSize
-        avatar.backgroundColor = Palette.iconLetterFill
-        avatar.layer.cornerRadius = size / 2
-        avatar.clipsToBounds = true
-        avatar.contentMode = .scaleAspectFill
-        avatar.tintColor = Palette.inkSecondary
-        monogram.font = .systemFont(ofSize: 17, weight: .semibold)
-        monogram.textColor = Palette.inkSecondary
-        monogram.textAlignment = .center
-        monogram.translatesAutoresizingMaskIntoConstraints = false
-        avatar.addSubview(monogram)
-        name.font = .preferredFont(forTextStyle: .body)
-        name.textColor = Palette.textPrimary
-        // A name is what the pick is made by: it wraps before it is cut.
-        name.numberOfLines = 2
-        detail.font = .preferredFont(forTextStyle: .footnote)
-        detail.textColor = Palette.textSecondary
-        for l in [name, detail] { l.adjustsFontForContentSizeCategory = true }
-        check.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title3)
-        check.setContentHuggingPriority(.required, for: .horizontal)
-        check.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let text = UIStackView(arrangedSubviews: [name, detail])
-        text.axis = .vertical
-        text.spacing = Spacing.xxs
-        let row = UIStackView(arrangedSubviews: [avatar, text, check])
-        row.alignment = .center
-        row.spacing = Spacing.m
-        row.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(row)
-        let guide = contentView.layoutMarginsGuide
-        NSLayoutConstraint.activate([
-            avatar.widthAnchor.constraint(equalToConstant: size),
-            avatar.heightAnchor.constraint(equalToConstant: size),
-            monogram.centerXAnchor.constraint(equalTo: avatar.centerXAnchor),
-            monogram.centerYAnchor.constraint(equalTo: avatar.centerYAnchor),
-            row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Spacing.s),
-            row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Spacing.s),
-            row.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
-            contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.rowHeight),
-        ])
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        imageView.contentMode = .scaleAspectFill
+        label.textAlignment = .center
+        label.textColor = Palette.ink
+        label.adjustsFontSizeToFitWidth = true
+        glyph.contentMode = .center
+        glyph.tintColor = Palette.ink
+        for view in [label, glyph, imageView] { addSubview(view) }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ target: ShareTarget, picked: Bool, avatar image: UIImage?) {
-        avatarName = target.avatar
-        name.text = target.title
-        detail.text = target.detail
-        if let image {
-            setAvatar(image)
-        } else {
-            avatar.image = target.isGroup ? UIImage(systemName: "person.2.fill")?.applyingSymbolConfiguration(.init(scale: .small)) : nil
-            avatar.contentMode = .center
-            monogram.text = target.isGroup ? nil : target.title.first.map { String($0).uppercased() }
+    /// A photo when there is one; else the initial, or the group glyph with no initial.
+    func show(image: UIImage?, initial: String?, wash: UIColor) {
+        backgroundColor = wash
+        imageView.image = image
+        imageView.isHidden = image == nil
+        label.text = initial
+        label.isHidden = image != nil || initial == nil
+        glyph.image = image == nil && initial == nil ? UIImage(systemName: "person.2.fill") : nil
+        glyph.isHidden = glyph.image == nil
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.width / 2
+        for view in [label, glyph, imageView] { view.frame = bounds }
+        label.font = ShareGrid.initialFont(side: bounds.width)
+        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: bounds.width * 0.36, weight: .semibold)
+    }
+}
+
+/// A conversation's picture in the grid, as Send in Plain draws it: the photo, or the person's
+/// initial on their wash; a group with no photo of its own as two of its people overlapping.
+/// Picked: the accent ring around it and a check on its edge.
+final class ShareAvatarView: UIView {
+    private let back = FaceView()
+    private let front = FaceView()
+    /// The paper between the front face and the back one.
+    private let cut = UIView()
+    private let ring = UIView()
+    private let check = UIImageView(image: UIImage(systemName: "checkmark.circle.fill"))
+    private let checkGround = UIView()
+    private var pair = false
+
+    static var outset: CGFloat { ShareGrid.ringGap + ShareGrid.ringWidth }
+    static var side: CGFloat { ShareGrid.avatarSide + 2 * outset }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        ring.layer.borderWidth = ShareGrid.ringWidth
+        ring.isUserInteractionEnabled = false
+        cut.backgroundColor = Palette.background
+        checkGround.backgroundColor = Palette.background
+        check.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: ShareGrid.checkSide, weight: .semibold)
+            .applying(UIImage.SymbolConfiguration(paletteColors: [.white, Palette.accentOnPaper]))
+        for view in [back, cut, front, ring, checkGround, check] { addSubview(view) }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: ShareAvatarView, _) in
+            view.ring.layer.borderColor = Palette.accentOnPaper.resolvedColor(with: view.traitCollection).cgColor
         }
-        setPicked(picked, animated: false)
-        accessibilityLabel = target.title + ", " + target.detail
+        ring.layer.borderColor = Palette.accentOnPaper.resolvedColor(with: traitCollection).cgColor
+        setPicked(false, animated: false)
+        isAccessibilityElement = false
     }
 
-    func setAvatar(_ image: UIImage) {
-        avatar.image = image
-        avatar.contentMode = .scaleAspectFill
-        monogram.text = nil
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: Self.side, height: Self.side) }
+
+    /// The avatar files this target's picture reads, so the sheet loads them.
+    static func files(of target: ShareTarget) -> [String] {
+        ([target.avatar] + target.faces.map(\.avatar)).compactMap { $0 }
     }
 
-    /// Picked shows as a filled check; the change is the symbol's own replace, so it reads as one
-    /// control changing state.
+    func show(_ target: ShareTarget, images: (String?) -> UIImage?) {
+        if let photo = images(target.avatar) {
+            pair = false
+            back.show(image: photo, initial: nil, wash: Palette.iconLetterFill)
+        } else if target.isGroup, target.faces.count >= 2 {
+            pair = true
+            back.show(image: images(target.faces[1].avatar), initial: target.faces[1].initial, wash: Self.wash(target.faces[1].account))
+            front.show(image: images(target.faces[0].avatar), initial: target.faces[0].initial, wash: Self.wash(target.faces[0].account))
+        } else if !target.isGroup, let face = target.faces.first {
+            pair = false
+            back.show(image: images(face.avatar), initial: face.initial, wash: Self.wash(face.account))
+        } else {
+            pair = false
+            back.show(image: nil, initial: target.isGroup ? nil : target.title.first.map { String($0).uppercased() }, wash: Self.wash(target.id))
+        }
+        front.isHidden = !pair
+        cut.isHidden = !pair
+        setNeedsLayout()
+    }
+
+    private static func wash(_ id: ID16) -> UIColor {
+        UUID(uuidString: id.uuidString).map(ShareGrid.wash(for:)) ?? Palette.iconLetterFill
+    }
+
+    /// The ring and the check appear together; the check springs in, as the in-app grid's does.
     func setPicked(_ picked: Bool, animated: Bool) {
-        let image = UIImage(systemName: picked ? "checkmark.circle.fill" : "circle")
-        check.tintColor = picked ? Palette.accent : Palette.inkDisabled
-        if animated, !UIAccessibility.isReduceMotionEnabled {
-            check.setSymbolImage(image ?? UIImage(), contentTransition: .replace)
-        } else {
-            check.image = image
+        let change = {
+            self.ring.alpha = picked ? 1 : 0
+            self.ring.transform = picked ? .identity : CGAffineTransform(scaleX: 0.92, y: 0.92)
+            self.check.alpha = picked ? 1 : 0
+            self.checkGround.alpha = picked ? 1 : 0
+            self.check.transform = picked ? .identity : CGAffineTransform(scaleX: 0.4, y: 0.4)
         }
+        if animated, !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.72, initialSpringVelocity: 0, options: [.beginFromCurrentState], animations: change)
+        } else if animated {
+            UIView.animate(withDuration: 0.2, animations: change)
+        } else {
+            change()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let outset = Self.outset
+        let side = ShareGrid.avatarSide
+        let picture = CGRect(x: outset, y: outset, width: side, height: side)
+        // The ring's frame is set with no transform, so a picked ring keeps its size.
+        let transform = ring.transform
+        ring.transform = .identity
+        ring.frame = picture.insetBy(dx: -outset, dy: -outset)
+        ring.layer.cornerRadius = ring.frame.width / 2
+        ring.transform = transform
+        if pair {
+            let face = side * ShareGrid.groupFaceScale
+            back.frame = CGRect(x: picture.minX, y: picture.minY, width: face, height: face)
+            front.frame = CGRect(x: picture.maxX - face, y: picture.maxY - face, width: face, height: face)
+            cut.frame = front.frame.insetBy(dx: -ShareGrid.groupFaceRing, dy: -ShareGrid.groupFaceRing)
+            cut.layer.cornerRadius = cut.frame.width / 2
+        } else {
+            back.frame = picture
+        }
+        let checkTransform = check.transform
+        check.transform = .identity
+        check.sizeToFit()
+        let c = check.bounds.size
+        // Its trailing and bottom edges just inside the ring's outer edge, as in Send in Plain.
+        check.center = CGPoint(x: picture.maxX + outset - 2 - c.width / 2, y: picture.maxY + outset - 2 - c.height / 2)
+        check.transform = checkTransform
+        checkGround.frame = CGRect(x: check.center.x - c.width / 2 - 2, y: check.center.y - c.height / 2 - 2, width: c.width + 4, height: c.height + 4)
+        checkGround.layer.cornerRadius = checkGround.frame.width / 2
+    }
+}
+
+/// The grid's first item: the sheet's one stack of the notice, the link and the search field,
+/// moved into whichever cell the grid hands out for it.
+final class TopCell: UICollectionViewCell {
+    func hold(_ content: UIView) {
+        guard content.superview !== contentView else { return }
+        content.removeFromSuperview()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: contentView.topAnchor),
+            content.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+        ])
+    }
+}
+
+/// One conversation in the grid: its picture and its name under it. VoiceOver reads the name,
+/// the username or size, and "Selected" when picked.
+final class TargetCell: UICollectionViewCell {
+    let avatar = ShareAvatarView()
+    let name = UILabel()
+    private(set) var target: ShareTarget?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        name.font = .preferredFont(forTextStyle: .subheadline)
+        name.adjustsFontForContentSizeCategory = true
+        name.textColor = Palette.textPrimary
+        name.textAlignment = .center
+        name.lineBreakMode = .byTruncatingTail
+        let stack = UIStackView(arrangedSubviews: [avatar, name])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = Spacing.xs
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            name.widthAnchor.constraint(equalTo: stack.widthAnchor),
+        ])
+        isAccessibilityElement = true
+        updateLines()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (cell: TargetCell, _) in cell.updateLines() }
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    private func updateLines() {
+        name.numberOfLines = ShareGrid.nameLines(accessible: traitCollection.preferredContentSizeCategory.isAccessibilityCategory)
+    }
+
+    func show(_ target: ShareTarget, picked: Bool, images: (String?) -> UIImage?) {
+        self.target = target
+        name.text = target.title
+        avatar.show(target, images: images)
+        accessibilityLabel = target.title
+        accessibilityValue = target.detail
+        setPicked(picked, animated: false)
+    }
+
+    func setPicked(_ picked: Bool, animated: Bool) {
+        avatar.setPicked(picked, animated: animated)
         accessibilityTraits = picked ? [.button, .selected] : .button
+    }
+
+    override var isHighlighted: Bool {
+        didSet { contentView.alpha = isHighlighted ? 0.55 : 1 }
     }
 }
 

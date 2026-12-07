@@ -1,4 +1,5 @@
 import DesignSystem
+import ImageIO
 import Messages
 import MessagesCore
 import PerfSignposts
@@ -7,12 +8,14 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// "Plain" in every app's share sheet: send a link into a Plain chat
-/// (docs/research/messages-placement.md §4). A paper sheet with a pinned header (Cancel, Send),
-/// the link, an optional note, and a compact picker of recent conversations.
+/// (docs/research/messages-placement.md §4). A paper sheet with a pinned header (Cancel), the
+/// link, a search field, and the conversations as a grid of faces with their names under them,
+/// as Send in Plain shows them (owner, 2026-12-07). Once someone is picked, a note and Send rise
+/// from the bottom, above the keyboard.
 ///
 /// It writes one handoff record per recipient to the App Group and stops there: the app's outbox
 /// sends them (docs/decisions.md, "Messages: extensions"). It holds no database and no web view.
-final class ShareViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate, UITextFieldDelegate {
+final class ShareViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate, UITextFieldDelegate {
     private enum Phase { case loading, signedOut, ready, done }
 
     /// The App Group and the shared Keychain; nil when the extension is not signed with them, which
@@ -34,8 +37,13 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     private var content = HandoffRecord.Content(url: nil, text: nil)
     private var targets: [ShareTarget] = []
     private var shown: [ShareTarget] = []
-    private var picked: [ShareTarget] = []
-    private var avatars: [String: UIImage] = [:]
+    private(set) var picks = SharePicks<ID16>()
+    /// The picks, in pick order, as targets (a pick a search hides still counts).
+    private var picked: [ShareTarget] { picks.picked(in: targets) }
+    /// Decoded avatars by file name, held up to `ShareChoices.avatarCacheBytes`: the extension's
+    /// memory is capped (messages-placement.md §4), and a face scrolled away is decoded again.
+    private let avatars = NSCache<NSString, UIImage>()
+    private var loadingAvatars: Set<String> = []
     private var openInterval: OSSignpostIntervalState?
 
     private let header = UIView()
@@ -44,8 +52,14 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     private let titleLabel = UILabel()
     private let preview = LinkPreviewView()
     let note = UITextField()
-    private let search = UISearchBar()
-    let table = UITableView(frame: .zero, style: .plain)
+    let search = UISearchBar()
+    /// The grid: section 0 holds the link and the search field, section 1 the conversations.
+    private(set) lazy var grid = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
+    /// "No one matches …" under the search field, while a search finds nobody.
+    let noMatch = UILabel()
+    /// The note and Send, risen from the bottom once someone is picked.
+    let composer = UIView()
+    private let noteRow = UIView()
     let status = StatusView()
     /// What the last Send could not do, above the link, while the sheet stays open for the rest.
     let notice = NoticeView()
@@ -59,10 +73,15 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         openInterval = Signposts.signposter.beginInterval(Signposts.messagesShareOpen)
         Paper.apply(to: view)
         view.tintColor = Palette.accent
+        avatars.totalCostLimit = ShareChoices.avatarCacheBytes
         buildHeader()
         buildBody()
+        buildComposer()
         render()
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.render() }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
+            self.grid.collectionViewLayout.invalidateLayout()
+            self.render()
+        }
         loading = Task { await load() }
     }
 
@@ -82,16 +101,13 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         cancelButton.configuration?.titleLineBreakMode = .byTruncatingTail
         cancelButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         cancelButton.addAction(UIAction { [weak self] _ in self?.cancel() }, for: .primaryActionTriggered)
-        sendButton.configuration?.cornerStyle = .capsule
-        sendButton.configuration?.titleLineBreakMode = .byTruncatingTail
-        sendButton.addAction(UIAction { [weak self] _ in self?.send() }, for: .primaryActionTriggered)
         titleLabel.text = "Plain"
         titleLabel.font = .preferredFont(forTextStyle: .headline)
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = Palette.textPrimary
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        for v in [cancelButton, titleLabel, sendButton] as [UIView] {
+        for v in [cancelButton, titleLabel] as [UIView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             header.addSubview(v)
         }
@@ -107,17 +123,13 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
             header.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.rowHeight),
             header.heightAnchor.constraint(equalToConstant: Metrics.rowHeight).withPriority(.defaultLow),
             cancelButton.bottomAnchor.constraint(lessThanOrEqualTo: header.bottomAnchor, constant: -Spacing.xs),
-            sendButton.bottomAnchor.constraint(lessThanOrEqualTo: header.bottomAnchor, constant: -Spacing.s),
             cancelButton.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: -Spacing.m),
             cancelButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             cancelButton.topAnchor.constraint(greaterThanOrEqualTo: header.topAnchor, constant: Spacing.xs),
-            sendButton.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
-            sendButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            sendButton.topAnchor.constraint(greaterThanOrEqualTo: header.topAnchor, constant: Spacing.s),
-            sendButton.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: Spacing.s),
             titleLabel.centerXAnchor.constraint(equalTo: header.centerXAnchor).withPriority(.defaultLow),
             titleLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: cancelButton.trailingAnchor, constant: Spacing.s),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: guide.trailingAnchor),
             line.leadingAnchor.constraint(equalTo: header.leadingAnchor),
             line.trailingAnchor.constraint(equalTo: header.trailingAnchor),
             line.bottomAnchor.constraint(equalTo: header.bottomAnchor),
@@ -126,36 +138,23 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     }
 
     private func buildBody() {
-        // The placeholder is the field's only sign that it is a field: the secondary ink, not the
-        // fainter system placeholder.
-        note.attributedPlaceholder = NSAttributedString(
-            string: "Add a message…", attributes: [.foregroundColor: Palette.textSecondary]
-        )
-        note.font = .preferredFont(forTextStyle: .body)
-        note.adjustsFontForContentSizeCategory = true
-        note.textColor = Palette.textPrimary
-        note.returnKeyType = .done
-        note.delegate = self
-        note.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
-        note.addAction(UIAction { [weak self] _ in self?.fitNote() }, for: .editingChanged)
-        noteLine.text = Self.noteCut
-        noteLine.font = .preferredFont(forTextStyle: .footnote)
-        noteLine.adjustsFontForContentSizeCategory = true
-        noteLine.textColor = Palette.textSecondary
-        noteLine.numberOfLines = 0
-        noteLine.isHidden = true
-        noteLine.accessibilityIdentifier = "share.noteCut"
-
         search.searchBarStyle = .minimal
         search.placeholder = "Search"
         search.delegate = self
         search.autocapitalizationType = .none
         search.autocorrectionType = .no
+        search.accessibilityIdentifier = "share.search"
+        noMatch.font = .preferredFont(forTextStyle: .body)
+        noMatch.adjustsFontForContentSizeCategory = true
+        noMatch.textColor = Palette.textSecondary
+        noMatch.textAlignment = .center
+        noMatch.numberOfLines = 0
+        noMatch.isHidden = true
 
-        // The preview, the note and the search field scroll with the list, so at large text and
-        // with the keyboard up the header's Cancel and Send stay reachable.
+        // The link and the search field scroll with the faces, so at large text and with the
+        // keyboard up Cancel and Send stay reachable.
         // The search bar draws its field 8 pt inside its own edges: a holder pulls it out, so the
-        // field lines up with the card and the note above it.
+        // field lines up with the card above it and the faces under it.
         let searchHolder = UIView()
         search.translatesAutoresizingMaskIntoConstraints = false
         searchHolder.addSubview(search)
@@ -166,46 +165,36 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
             search.trailingAnchor.constraint(equalTo: searchHolder.trailingAnchor, constant: Spacing.s),
         ])
         notice.isHidden = true
-        let top = UIStackView(arrangedSubviews: [notice, preview, note, noteLine, searchHolder])
+        top.addArrangedSubview(notice)
+        top.addArrangedSubview(preview)
+        top.addArrangedSubview(searchHolder)
+        top.addArrangedSubview(noMatch)
         top.axis = .vertical
         top.spacing = Spacing.s
+        top.setCustomSpacing(Spacing.l, after: noMatch)
         top.isLayoutMarginsRelativeArrangement = true
         top.directionalLayoutMargins = .init(top: Spacing.m, leading: Spacing.l, bottom: 0, trailing: Spacing.l)
-        top.setCustomSpacing(Spacing.xs, after: note)
-        top.setCustomSpacing(Spacing.xs, after: noteLine)
         top.translatesAutoresizingMaskIntoConstraints = false
-        topCell.backgroundColor = .clear
-        topCell.selectionStyle = .none
-        topCell.separatorInset = UIEdgeInsets(top: 0, left: .greatestFiniteMagnitude, bottom: 0, right: 0)
-        topCell.contentView.addSubview(top)
-        NSLayoutConstraint.activate([
-            top.topAnchor.constraint(equalTo: topCell.contentView.topAnchor),
-            top.bottomAnchor.constraint(equalTo: topCell.contentView.bottomAnchor, constant: -Spacing.xs),
-            top.leadingAnchor.constraint(equalTo: topCell.contentView.leadingAnchor),
-            top.trailingAnchor.constraint(equalTo: topCell.contentView.trailingAnchor),
-        ])
 
-        table.dataSource = self
-        table.delegate = self
-        table.backgroundColor = .clear
-        table.separatorColor = Palette.paperHairline
-        table.rowHeight = UITableView.automaticDimension
-        table.estimatedRowHeight = Metrics.rowHeight
-        table.keyboardDismissMode = .interactive
-        table.sectionHeaderTopPadding = 0
-        // Row lines start at the names, under the avatars' trailing edge.
-        table.separatorInset = UIEdgeInsets(top: 0, left: Spacing.l + ShareChoices.avatarSize + Spacing.m, bottom: 0, right: 0)
-        table.register(TargetCell.self, forCellReuseIdentifier: "target")
-        table.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(table)
+        grid.dataSource = self
+        grid.delegate = self
+        grid.backgroundColor = .clear
+        grid.allowsMultipleSelection = false
+        grid.keyboardDismissMode = .interactive
+        grid.alwaysBounceVertical = true
+        grid.accessibilityIdentifier = "share.grid"
+        grid.register(TopCell.self, forCellWithReuseIdentifier: "top")
+        grid.register(TargetCell.self, forCellWithReuseIdentifier: "target")
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(grid)
 
         status.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(status)
         NSLayoutConstraint.activate([
-            table.topAnchor.constraint(equalTo: header.bottomAnchor),
-            table.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            table.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            table.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            grid.topAnchor.constraint(equalTo: header.bottomAnchor),
+            grid.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            grid.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            grid.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             status.topAnchor.constraint(equalTo: header.bottomAnchor),
             status.leadingAnchor.constraint(equalTo: view.readableContentGuide.leadingAnchor),
             status.trailingAnchor.constraint(equalTo: view.readableContentGuide.trailingAnchor),
@@ -213,9 +202,123 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         ])
     }
 
-    /// The preview, the note and the search field: the list's first row, so it sizes itself at
-    /// every text size and scrolls with the conversations.
-    private let topCell = UITableViewCell(style: .default, reuseIdentifier: nil)
+    /// The note and Send: hidden until someone is picked, then pinned over the grid's foot, above
+    /// the keyboard. While the search field has the keyboard only Send shows, so the faces keep
+    /// the room.
+    private func buildComposer() {
+        Paper.apply(to: composer)
+        composer.translatesAutoresizingMaskIntoConstraints = false
+        composer.accessibilityIdentifier = "share.composer"
+        view.addSubview(composer)
+        let line = UIView()
+        line.backgroundColor = Palette.paperHairline
+        line.translatesAutoresizingMaskIntoConstraints = false
+        composer.addSubview(line)
+
+        // The placeholder is the field's only sign that it is a field: the secondary ink, not the
+        // fainter system placeholder.
+        note.attributedPlaceholder = NSAttributedString(
+            string: "Add a message…", attributes: [.foregroundColor: Palette.textSecondary]
+        )
+        note.font = .preferredFont(forTextStyle: .body)
+        note.adjustsFontForContentSizeCategory = true
+        note.textColor = Palette.textPrimary
+        note.returnKeyType = .done
+        note.delegate = self
+        note.accessibilityIdentifier = "share.note"
+        note.addAction(UIAction { [weak self] _ in self?.fitNote() }, for: .editingChanged)
+        note.translatesAutoresizingMaskIntoConstraints = false
+        noteRow.backgroundColor = Palette.ink.withAlphaComponent(0.07)
+        noteRow.layer.cornerRadius = ShareChoices.noteRadius
+        noteRow.layer.cornerCurve = .continuous
+        noteRow.addSubview(note)
+        NSLayoutConstraint.activate([
+            note.topAnchor.constraint(equalTo: noteRow.topAnchor),
+            note.bottomAnchor.constraint(equalTo: noteRow.bottomAnchor),
+            note.leadingAnchor.constraint(equalTo: noteRow.leadingAnchor, constant: Spacing.m),
+            note.trailingAnchor.constraint(equalTo: noteRow.trailingAnchor, constant: -Spacing.m),
+            noteRow.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
+        ])
+        noteLine.text = Self.noteCut
+        noteLine.font = .preferredFont(forTextStyle: .footnote)
+        noteLine.adjustsFontForContentSizeCategory = true
+        noteLine.textColor = Palette.textSecondary
+        noteLine.numberOfLines = 0
+        noteLine.isHidden = true
+        noteLine.accessibilityIdentifier = "share.noteCut"
+
+        var send = UIButton.Configuration.filled()
+        send.cornerStyle = .capsule
+        send.buttonSize = .large
+        send.baseBackgroundColor = Palette.accentFill
+        send.baseForegroundColor = .white
+        send.titleLineBreakMode = .byTruncatingTail
+        send.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = UIFont.preferredFont(forTextStyle: .headline)
+            return attributes
+        }
+        sendButton.configuration = send
+        sendButton.accessibilityIdentifier = "share.send"
+        sendButton.addAction(UIAction { [weak self] _ in self?.send() }, for: .primaryActionTriggered)
+
+        let stack = UIStackView(arrangedSubviews: [noteRow, noteLine, sendButton])
+        stack.axis = .vertical
+        stack.spacing = Spacing.s
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        composer.addSubview(stack)
+        NSLayoutConstraint.activate([
+            composer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            composer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            composer.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            line.topAnchor.constraint(equalTo: composer.topAnchor),
+            line.leadingAnchor.constraint(equalTo: composer.leadingAnchor),
+            line.trailingAnchor.constraint(equalTo: composer.trailingAnchor),
+            line.heightAnchor.constraint(equalToConstant: ShareChoices.hairline),
+            stack.topAnchor.constraint(equalTo: composer.topAnchor, constant: Spacing.m),
+            stack.bottomAnchor.constraint(equalTo: composer.bottomAnchor, constant: -Spacing.s),
+            stack.leadingAnchor.constraint(equalTo: view.readableContentGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: view.readableContentGuide.trailingAnchor),
+        ])
+        composer.isHidden = true
+    }
+
+    /// Three faces to a phone's row, two at the accessibility sizes, more on a wide sheet: from
+    /// the grid's own width (`ShareGrid`).
+    private func makeLayout() -> UICollectionViewLayout {
+        UICollectionViewCompositionalLayout { section, environment in
+            if section == 0 {
+                let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(160))
+                return NSCollectionLayoutSection(group: .vertical(layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)]))
+            }
+            let accessible = environment.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            let width = environment.container.effectiveContentSize.width - 2 * Spacing.l
+            let columns = ShareGrid.columns(width: width, accessible: accessible)
+            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(110)))
+            let row = NSCollectionLayoutGroup.horizontal(
+                layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(110)), repeatingSubitem: item, count: columns
+            )
+            row.interItemSpacing = .fixed(Spacing.s)
+            let grid = NSCollectionLayoutSection(group: row)
+            grid.interGroupSpacing = ShareGrid.rowSpacing
+            grid.contentInsets = .init(top: Spacing.l, leading: Spacing.l, bottom: Spacing.xl, trailing: Spacing.l)
+            return grid
+        }
+    }
+
+    /// The notice, the link, the search field and the no-match line: the grid's first item, so
+    /// it sizes itself at every text size and scrolls with the faces.
+    private let top = UIStackView()
+
+    /// The composer's height over the grid's foot, so the last row scrolls clear of it.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let covered = composer.isHidden ? 0 : composer.frame.height
+        if grid.contentInset.bottom != covered {
+            grid.contentInset.bottom = covered
+            grid.verticalScrollIndicatorInsets.bottom = covered
+        }
+    }
 
     // MARK: State
 
@@ -232,7 +335,7 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
             targets = all
             shown = all
             phase = .ready
-            table.reloadData()
+            grid.reloadData()
         }
         render()
         if let openInterval { Signposts.signposter.endInterval(Signposts.messagesShareOpen, openInterval) }
@@ -243,17 +346,17 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     /// Each control shows only in the state it works in (docs/state-rules.md).
     private func render() {
         let empty = content.isEmpty
-        // At accessibility text sizes the header holds Cancel and Send only.
+        // At accessibility text sizes the header holds Cancel only.
         titleLabel.isHidden = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        table.isHidden = phase != .ready || targets.isEmpty || empty
-        sendButton.isHidden = table.isHidden
+        grid.isHidden = phase != .ready || targets.isEmpty || empty
+        let picked = picked
+        sendButton.isHidden = grid.isHidden
         sendButton.configuration?.title = ShareTargets.sendTitle(picked)
         sendButton.isEnabled = !picked.isEmpty && !sending
-        table.allowsSelection = !sending
+        grid.allowsSelection = !sending
         // The full names, which the button's short title may cut.
-        sendButton.accessibilityLabel = picked.count > 1
-            ? "Send separately to " + ListFormatter.localizedString(byJoining: picked.map(\.title))
-            : picked.first.map { "Send to " + $0.title }
+        sendButton.accessibilityLabel = ShareTargets.sendLabel(picked.map(\.title))
+        showComposer(!grid.isHidden && !picked.isEmpty)
         switch phase {
         case .loading:
             status.show(nil)
@@ -286,7 +389,7 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     private func cancel() { close(false) }
 
     func send() {
-        guard let source, !picked.isEmpty, !sending else { return }
+        guard let source, !picks.isEmpty, !sending else { return }
         let interval = Signposts.signposter.beginInterval(Signposts.messagesShareSend)
         var message = content
         let typed = MessagesNote.prefix((note.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines), scalars: noteRoom)
@@ -300,7 +403,7 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         // second tap sends nothing twice.
         sending = true
         render()
-        let targets = picked
+        let targets = self.picked
         let outgoing = message
         sendTask = Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) { source.send(outgoing, to: targets) }.value
@@ -318,23 +421,23 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
             return finish(symbol: "checkmark.circle.fill", text: "It sends the next time you open Plain.")
         }
         if result.isSignedOut {
-            picked = []
+            picks = SharePicks()
             phase = .signedOut
             notice.show(nil)
             return render()
         }
         let text = ShareTargets.outcome(result)
         let gone = Set(result.failed.filter { $0.reason == .conversationGone }.map(\.target.id))
-        picked = result.failed.filter { $0.reason == .notSaved }.map(\.target)
-        if picked.isEmpty, !result.sent.isEmpty {
+        picks = SharePicks(result.failed.filter { $0.reason == .notSaved }.map(\.target.id))
+        if picks.isEmpty, !result.sent.isEmpty {
             // Nothing left to try again: the outcome stands alone, as a full send's does.
             return finish(symbol: "exclamationmark.circle.fill", text: text, tinted: false)
         }
         targets.removeAll { gone.contains($0.id) }
         shown.removeAll { gone.contains($0.id) }
         notice.show(text)
-        table.reloadData()
-        table.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: !UIAccessibility.isReduceMotionEnabled)
+        grid.reloadData()
+        grid.scrollToItem(at: IndexPath(item: 0, section: 0), at: .top, animated: !UIAccessibility.isReduceMotionEnabled)
         render()
         UIAccessibility.post(notification: .announcement, argument: text)
     }
@@ -363,8 +466,9 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
     private func finish(symbol: String, text: String, tinted: Bool = true) {
         phase = .done
         view.endEditing(true)
-        table.isHidden = true
+        grid.isHidden = true
         sendButton.isHidden = true
+        showComposer(false)
         cancelButton.isHidden = true
         notice.show(nil)
         status.show(.init(symbol: symbol, text: text, action: nil), tinted: tinted)
@@ -380,61 +484,145 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
 
     // MARK: Picker
 
-    /// Section 0 is the preview, the note and the search field; section 1 the conversations.
+    /// Section 0 is the link and the search field; section 1 the conversations.
     static let targetsSection = 1
 
-    func numberOfSections(in tableView: UITableView) -> Int { 2 }
+    /// Shows or hides the note and Send, rising from the bottom.
+    private func showComposer(_ show: Bool) {
+        guard composer.isHidden == show else { return }
+        if !show, note.isFirstResponder { note.resignFirstResponder() }
+        let rise = composer.bounds.height > 0 ? composer.bounds.height : ShareChoices.composerRise
+        let animated = viewIfLoaded?.window != nil
+        if show {
+            composer.isHidden = false
+            composer.alpha = 0
+            composer.transform = UIAccessibility.isReduceMotionEnabled ? .identity : CGAffineTransform(translationX: 0, y: rise)
+        }
+        let change = {
+            self.composer.alpha = show ? 1 : 0
+            self.composer.transform = show || UIAccessibility.isReduceMotionEnabled ? .identity : CGAffineTransform(translationX: 0, y: rise)
+        }
+        let done = { (_: Bool) in
+            if !show { self.composer.isHidden = true }
+            self.composer.transform = .identity
+            self.view.setNeedsLayout()
+        }
+        if animated {
+            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0, options: [.beginFromCurrentState], animations: change, completion: done)
+        } else {
+            change()
+            done(true)
+        }
+        view.setNeedsLayout()
+    }
 
-    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+    func numberOfSections(in collectionView: UICollectionView) -> Int { 2 }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
         section == Self.targetsSection ? shown.count : 1
     }
 
-    func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
-        indexPath.section == Self.targetsSection
+    func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool {
+        indexPath.section == Self.targetsSection && !sending
     }
 
-    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        guard indexPath.section == Self.targetsSection else { return topCell }
-        let cell = tableView.dequeueReusableCell(withIdentifier: "target", for: indexPath) as! TargetCell
-        let target = shown[indexPath.row]
-        cell.show(target, picked: picked.contains(target), avatar: target.avatar.flatMap { avatars[$0] })
-        if let name = target.avatar, avatars[name] == nil, let source {
-            // Decoded off the main thread; a file whose name is not its hash is not shown.
-            Task.detached(priority: .userInitiated) { [weak self] in
-                guard let image = source.avatar(named: name).flatMap(UIImage.init(data:)),
-                      let ready = await image.byPreparingThumbnail(ofSize: CGSize(width: 120, height: 120))
-                else { return }
-                await self?.loaded(ready, name: name)
-            }
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        guard indexPath.section == Self.targetsSection else {
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "top", for: indexPath) as! TopCell
+            cell.hold(top)
+            return cell
         }
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "target", for: indexPath) as! TargetCell
+        let target = shown[indexPath.item]
+        cell.show(target, picked: picks.contains(target.id), images: image(named:))
+        for name in ShareAvatarView.files(of: target) where image(named: name) == nil { loadAvatar(name) }
         return cell
     }
 
-    private func loaded(_ image: UIImage, name: String) {
-        avatars[name] = image
-        for case let cell as TargetCell in table.visibleCells where cell.avatarName == name { cell.setAvatar(image) }
+    private func image(named name: String?) -> UIImage? {
+        name.flatMap { avatars.object(forKey: $0 as NSString) }
     }
 
-    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        guard indexPath.section == Self.targetsSection else { return }
-        tableView.deselectRow(at: indexPath, animated: true)
-        let target = shown[indexPath.row]
-        if let i = picked.firstIndex(of: target) { picked.remove(at: i) } else { picked.append(target) }
-        (tableView.cellForRow(at: indexPath) as? TargetCell)?.setPicked(picked.contains(target), animated: true)
+    /// Decoded off the main thread, one at a time and straight to the grid's size (ImageIO's
+    /// thumbnail, never the whole photo), so a fast scroll through hundreds of faces never holds
+    /// more than one photo's bytes at once. A file whose name is not its hash is not shown.
+    private func loadAvatar(_ name: String) {
+        guard let source, !loadingAvatars.contains(name) else { return }
+        loadingAvatars.insert(name)
+        let pixels = ShareGrid.avatarSide * max(traitCollection.displayScale, 1)
+        Self.decoder.async { [weak self] in
+            let image = autoreleasepool { source.avatar(named: name).flatMap { Self.thumbnail($0, pixels: pixels) } }
+            Task { @MainActor [weak self] in self?.loaded(image, name: name) }
+        }
+    }
+
+    private static let decoder = DispatchQueue(label: "plain.share.avatars", qos: .userInitiated)
+
+    nonisolated static func thumbnail(_ data: Data, pixels: CGFloat) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: pixels,
+        ] as CFDictionary
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options).map { UIImage(cgImage: $0) }
+    }
+
+    private func loaded(_ image: UIImage?, name: String) {
+        loadingAvatars.remove(name)
+        guard let image else { return }
+        let size = image.size.width * image.scale * image.size.height * image.scale * 4
+        avatars.setObject(image, forKey: name as NSString, cost: Int(size))
+        for case let cell as TargetCell in grid.visibleCells {
+            guard let target = cell.target, ShareAvatarView.files(of: target).contains(name) else { continue }
+            cell.avatar.show(target, images: image(named:))
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        guard indexPath.section == Self.targetsSection, !sending else { return }
+        collectionView.deselectItem(at: indexPath, animated: false)
+        let target = shown[indexPath.item]
+        let now = picks.toggle(target.id)
+        Signposts.signposter.emitEvent(Signposts.messagesSharePick, "\(now ? "pick" : "unpick")")
+        (collectionView.cellForItem(at: indexPath) as? TargetCell)?.setPicked(now, animated: true)
         render()
     }
 
     func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
         shown = ShareTargets.search(targets, searchText)
-        // Only the conversations: the search field's own row stays, with its focus.
-        table.reloadSections([Self.targetsSection], with: .none)
+        Signposts.signposter.emitEvent(Signposts.messagesShareSearch)
+        let query = searchText.trimmingCharacters(in: .whitespaces)
+        noMatch.text = "No one matches “\(query)”."
+        let nobody = shown.isEmpty && !query.isEmpty
+        // Only the conversations: the search field's own item stays, with its focus.
+        UIView.performWithoutAnimation {
+            grid.reloadSections([Self.targetsSection])
+        }
+        if noMatch.isHidden == nobody {
+            noMatch.isHidden = !nobody
+            grid.collectionViewLayout.invalidateLayout()
+        }
     }
 
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
 
+    /// While the search field has the keyboard the composer holds only Send.
+    func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) { setNoteShown(false) }
+    func searchBarTextDidEndEditing(_ searchBar: UISearchBar) { setNoteShown(true) }
+
+    private func setNoteShown(_ shown: Bool) {
+        noteRow.isHidden = !shown
+        noteLine.isHidden = !shown || !noteWasCut
+        view.setNeedsLayout()
+    }
+
     // MARK: The note's length (review M7)
 
     static let noteCut = "Your note was shortened to fit."
+    /// The note was cut once: the line under it stays while the note shows.
+    private var noteWasCut = false
 
     /// What the note may hold beside what it goes with: a link that is not https goes in the same
     /// text as the note (the engine's `linkAsTextUnlessHTTPS`), as does a shared text; both are
@@ -451,11 +639,10 @@ final class ShareViewController: UIViewController, UITableViewDataSource, UITabl
         let typed = note.text ?? ""
         guard typed.unicodeScalars.count > noteRoom else { return }
         note.text = MessagesNote.prefix(typed, scalars: noteRoom)
-        guard noteLine.isHidden else { return }
+        guard !noteWasCut else { return }
+        noteWasCut = true
         noteLine.isHidden = false
-        // The first row grows by the line.
-        table.beginUpdates()
-        table.endUpdates()
+        view.setNeedsLayout()
         UIAccessibility.post(notification: .announcement, argument: Self.noteCut)
     }
 
@@ -490,7 +677,13 @@ enum ShareChoices {
     static let doneHoldVoiceOverMs = 4500
     /// A shared text is cut here (the protocol's text limit is 4,000 scalars; a note may join it).
     static let maxTextScalars = 3000
-    static let avatarSize: CGFloat = 40
+    /// Decoded faces kept at once: about a hundred at the grid's size (64 pt at 3x, 147 KB each),
+    /// far inside the extension's 60 MB budget (messages-placement.md §4); more are decoded again.
+    static let avatarCacheBytes = 16 * 1024 * 1024
+    /// The note field's corner: a rounded field, as Send in Plain's.
+    static let noteRadius: CGFloat = 22
+    /// How far the composer rises from before its first layout.
+    static let composerRise: CGFloat = 140
     /// The line under the header: the hairline Plain's paper sheets draw between rows.
     static let hairline: CGFloat = 0.5
 }

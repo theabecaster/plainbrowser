@@ -352,11 +352,17 @@ public enum FixedChoices {
     /// 2026-12-02): without it Plain could not be chosen as the default, so the prompts would have
     /// pointed at a choice that was not there.
     public static let defaultBrowserPromptsEnabled = true
-    /// How old the system's "is Plain the default?" answer gets before Plain asks again while the
-    /// card can still show: 180 days. The system answers an app at most four times a year
-    /// (`UIApplication.isDefault(_:)`), so the scheduled asks take two and leave two for the
-    /// return from Settings after the card's button (the ask that matters most).
-    public static let defaultBrowserRecheckInterval: TimeInterval = 180 * 24 * 60 * 60
+    /// How old the system's "is Plain the default?" answer ("not the default", since "is" retires
+    /// the card) gets before Plain asks again while the card can still show: 30 days. Someone who
+    /// picked Plain in Settings on their own, not through the card, stops seeing it within a month
+    /// (sooner when a link from another app opens Plain). The budget below keeps this from
+    /// spending the system's answers.
+    public static let defaultBrowserRecheckInterval: TimeInterval = 30 * 24 * 60 * 60
+    /// The scheduled asks (the first, and the recheck above) run only while fewer than 2 answers
+    /// came in the last year. The system answers an app at most four times a year
+    /// (`UIApplication.isDefault(_:)`), so at least two stay for the return from Settings after
+    /// the card's button (the ask that matters most).
+    public static let defaultBrowserScheduledAnswers = 2
     /// After a rate-limit error without a retry date, or any other failure, Plain waits a day
     /// before asking again (meanwhile the last answer, or else the card, stands): failures don't
     /// repeat on every return to the app.

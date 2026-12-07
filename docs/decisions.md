@@ -10762,3 +10762,34 @@ look (docs/state-rules.md, the share sheet and Send in Plain rows):
 - `twoAccountsTalk` waited for "Hi Ben" to read exactly "sent"; against a local server it is
   delivered within one 20 ms poll, so the check now takes sent, delivered or read.
 - `server/scripts/with-local-server.sh` makes a fresh random dev sign-in secret each run.
+
+## The default-browser card trusts a web link, waits for a real "not the default" (2026-12-07, fix-default-card)
+
+TestFlight: the empty tab offered Set as Default Browser on a phone where Plain already was the
+default; the card left only after the button's trip to Settings, whose return asks the system
+again (docs/feedback.md). The system answers `isDefault(_:)` four times a year (Apple's page,
+rechecked today), so Plain keeps the answer, and two kept states showed the card: a "not the
+default" from before the user picked Plain in Settings themselves (the next scheduled ask was 180
+days out), and a read that failed with no answer before it.
+
+- **A web link from another app is the answer, for free.** Apple: "The system invokes the default
+  web browser in iOS whenever the user opens an HTTP or HTTPS link." So an http or https URL in a
+  cold launch's `urlContexts` or in `scene(_:openURLContexts:)` records "is the default" and
+  retires the card (`DefaultBrowserStatus.recordLinkFromAnotherApp`), without spending an answer.
+  Not Plain's own scheme (widgets, App Intents, Passport links, the Debug `from=app` test link).
+  Not Handoff (`continue userActivity` with a web page), although the brief suggested it: Plain
+  advertises its own pages for Handoff, and those reach Plain on another device whatever its
+  default is. Not on a Mac, where any app can be handed a link. Only while the prompts are on, so
+  isolated test runs write nothing; with `-PlainForceDefaultBrowserPrompts` a link still retires the
+  card, which is how `EmptyTabCardTests` proves it.
+- **No card without a "not the default".** The card used to wait only for the first answer, and a
+  failed read (rate-limited, or any error) counted as one. Now only a cached "not the default"
+  shows it; a failure waits for its retry date and shows nothing meanwhile. A missed offer costs
+  little; a wrong one is the bug.
+- **A stale "not the default" is asked again after 30 days, within a budget.** The scheduled asks
+  (the first, and the recheck at `defaultBrowserRecheckInterval`, now 30 days, was 180) run only
+  while fewer than `defaultBrowserScheduledAnswers` (2) answers came in the last 365 days, counted
+  in the defaults (`answerDatesKey`). The return from Settings is never held back by the count, so
+  it keeps at least two of the system's four. Rejected: a recheck tied to the card being on
+  screen; the card can show at any launch, so "about to show" is every foreground, the same
+  trigger with more code.

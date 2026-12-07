@@ -44,7 +44,7 @@ import Testing
         #expect(model.query == "ben")
         #expect(model.search == .typed("ben"))
         await settle { if case .found = model.search { true } else { false } }
-        guard case .found("ben", let check) = model.search else { return Issue.record("\(model.search)") }
+        guard case .found("ben", let check) = model.search else { Issue.record("\(model.search)"); return }
         #expect(check.friend.handle == "ben")
         #expect(model.relation(of: check.friend, state: check.state) == .none)
     }
@@ -144,7 +144,7 @@ import Testing
         model.setQuery("ben")
         model.submit()
         await settle { if case .found = model.search { true } else { false } }
-        guard case .found(_, let check) = model.search else { return Issue.record("not found") }
+        guard case .found(_, let check) = model.search else { Issue.record("not found"); return }
         await model.add(check)
         #expect(model.relation(of: check.friend, state: check.state) == .requested(conversationID: "conversation-ben"))
         #expect(service.requests.contains { $0.direction == .outgoing && $0.from.handle == "ben" })
@@ -158,7 +158,7 @@ import Testing
         model.setQuery("ben")
         model.submit()
         await settle { if case .found = model.search { true } else { false } }
-        guard case .found(_, let check) = model.search else { return Issue.record("not found") }
+        guard case .found(_, let check) = model.search else { Issue.record("not found"); return }
         service.script.nextFailure = .notAllowed
         await model.add(check)
         #expect(model.relation(of: check.friend, state: check.state) == .failed("Couldn't add @ben."))
@@ -172,8 +172,8 @@ import Testing
         model.setQuery("leo")
         model.submit()
         await settle { if case .found = model.search { true } else { false } }
-        guard case .found(_, let check) = model.search else { return Issue.record("not found") }
-        guard case .wantsYou = model.relation(of: check.friend, state: check.state) else { return Issue.record("not wantsYou") }
+        guard case .found(_, let check) = model.search else { Issue.record("not found"); return }
+        guard case .wantsYou = model.relation(of: check.friend, state: check.state) else { Issue.record("not wantsYou"); return }
         await model.add(check)
         #expect(service.calls.contains { $0.hasPrefix("accept:") })
         #expect(!service.calls.contains { $0.hasPrefix("add:") })

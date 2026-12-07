@@ -17,7 +17,15 @@ actor FakeServer: MessagesTransport {
         var commit: [String: Any]
         var members: [ID16]
         var seq: UInt64 = 1
+        /// Members whose DM is a request (api §8, with `dmRequestsAtCreate`), until they accept.
+        var requested: Set<ID16> = []
+        var creator: ID16?
     }
+
+    /// The server's 2026-12-07 rule (api §8): a new DM is a request for the other member from its
+    /// creation, until it accepts. Off by default: the other tests model DMs already accepted.
+    var dmRequestsAtCreate = false
+    func setDMRequestsAtCreate(_ on: Bool) { dmRequestsAtCreate = on }
 
     private var accounts: [String: Account] = [:]
     private var byID: [ID16: String] = [:]
@@ -703,7 +711,12 @@ actor FakeServer: MessagesTransport {
                     return (409, ["error": "exists", "message": "", "commit": existing.commit["commit"]!, "sig": existing.commit["sig"]!])
                 }
                 let members = commit.commit.members.map(\.account)
-                conversations[id] = Conversation(commit: ["seq": 1, "commit": body["commit"]!, "sig": body["sig"]!], members: members)
+                var created = Conversation(commit: ["seq": 1, "commit": body["commit"]!, "sig": body["sig"]!], members: members)
+                if dmRequestsAtCreate, commit.commit.kind == .dm {
+                    created.creator = me.id
+                    created.requested = Set(members.filter { $0 != me.id })
+                }
+                conversations[id] = created
                 for member in members {
                     guard let name = byID[member] else { continue }
                     for device in accounts[name]!.devices.keys {
@@ -725,9 +738,22 @@ actor FakeServer: MessagesTransport {
                 return (200, [
                     "id": id.uuidString, "kind": "dm", "membership_version": extraCommits[id]?.last?.version ?? 1, "last_seq": conversation.seq,
                     "muted_until": NSNull(),
-                    "generation": NSNull(),
-                    "members": conversation.members.map { ["account_id": $0.uuidString, "role": "admin", "state": "accepted"] },
+                    "generation": conversation.requested.isEmpty ? NSNull() : 1 as Any,
+                    "members": conversation.members.map {
+                        ["account_id": $0.uuidString, "role": "admin", "state": conversation.requested.contains($0) ? "request" : "accepted"]
+                    },
                 ])
+            }
+            if method == "POST", tail == "accept", conversation.requested.contains(me.id) {
+                conversations[id]?.requested.remove(me.id)
+                if let creator = conversation.creator, let name = byID[creator], let a = accounts[name] {
+                    for device in a.devices.keys.sorted() {
+                        enqueue([
+                            "kind": "request_accepted", "at": nowMs(), "conversation_id": id.uuidString, "account_id": me.id.uuidString,
+                        ], to: device)
+                    }
+                }
+                return (204, nil)
             }
             if method == "POST", tail == "read" {
                 if let seq = (body["seq"] as? NSNumber)?.uint64Value {

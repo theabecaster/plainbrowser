@@ -234,22 +234,41 @@ import Testing
         await pair.stop()
     }
 
-    /// Add Friends (add-friends-redesign §3.2): an online phone lists a DM someone else just made
-    /// as accepted (the server reports members accepted until the first message); the request row
-    /// that follows makes it a request while it is empty and its maker was never accepted here,
-    /// and never once it holds anything.
-    @Test func aRequestRowMakesAnEmptyDMFromSomeoneNewARequest() async throws {
-        let pair = try await Pair.make()
-        try await eventually("Ben lists the DM") { await pair.ben.probe.conversations.contains { $0.id == pair.conversation } }
-        await pair.server.inject([
-            "kind": "conversation_state", "at": pair.clock.now, "conversation_id": pair.conversation, "state": "request",
-            "generation": 1, "muted_until": NSNull(),
-        ], to: "ben")
-        try await eventually("a request") {
-            await pair.ben.probe.requests.contains { $0.id == pair.conversation && $0.direction == .incoming }
+    /// Add Friends (add-friends-redesign §3.2), the order that hid requests: Ana's Add makes the DM
+    /// and nothing else yet, and Ben's phone, online, reads the DM before any message. It is a
+    /// request there (never a friend) until Ben accepts; Ana sees it as Requested until then.
+    @Test func aDMReadBeforeItsFirstMessageIsARequest() async throws {
+        let server = FakeServer()
+        await server.setDMRequestsAtCreate(true)
+        let ana = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+        let ben = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        let anaID = await ana.accountID, benID = await ben.accountID
+        // The request's message waits: Ben reads the bare DM first.
+        await server.holdBundles(of: "ana", true)
+        let check = try await ana.engine.check(handle: "ben", k: nil, scanned: false)
+        let conversation = try await ana.engine.add(check, n: nil)
+        try await eventually("Ben has a request") {
+            await ben.probe.requests.contains { $0.id == conversation && $0.direction == .incoming && $0.from.id == anaID }
         }
-        #expect(await !pair.ben.probe.conversations.contains { $0.id == pair.conversation })
-        await pair.stop()
+        #expect(await !ben.probe.friends.contains { $0.id == anaID })
+        #expect(await !ben.probe.conversations.contains { $0.id == conversation })
+        #expect(await ana.probe.requests.contains { $0.id == conversation && $0.direction == .outgoing && $0.from.id == benID })
+        // The request's message arrives: still a request.
+        await server.holdBundles(of: "ana", false)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await ben.probe.requests.contains { $0.id == conversation })
+        // Ben accepts: friends both ways.
+        try await ben.engine.accept(requestID: conversation)
+        try await eventually("Ben's friend") { await ben.probe.friends.contains { $0.id == anaID } }
+        try await eventually("Ana is told") { await !ana.probe.requests.contains { $0.id == conversation } }
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+        await ana.probe.stop()
+        await ben.probe.stop()
     }
 
     /// Minor: a device-list change rewrites the extensions' trust snapshot at once.

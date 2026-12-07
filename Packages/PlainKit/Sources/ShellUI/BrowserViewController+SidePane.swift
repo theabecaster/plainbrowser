@@ -297,7 +297,21 @@ extension BrowserViewController {
         let offset = (open ? sidePaneColumnIfOpened().map { sidePaneTravel($0) } : nil) ?? (sidePaneUI.width?.constant ?? 0) + Spacing.s
         if open {
             controller.view.isHidden = false
-            if sidePaneUI.dragColumn == nil { controller.view.transform = CGAffineTransform(translationX: sidePaneDirection * offset, y: 0) }
+            if sidePaneUI.dragColumn == nil {
+                controller.view.transform = CGAffineTransform(translationX: sidePaneDirection * offset, y: 0)
+                // Its content laid out at the open width before the spring, so only the slide
+                // moves: laid out inside it, from the closed pane's zero width, the picker and
+                // the rows flew in from the corner over the bar (owner, 2026-12-07: "the show
+                // side pane button transition also stutters").
+                if let column = sidePaneColumnIfOpened(), column.width > 0 {
+                    UIView.performWithoutAnimation {
+                        // Bounds and center, not frame: the slide's transform is already set.
+                        controller.view.bounds = CGRect(x: 0, y: 0, width: column.width, height: view.bounds.height)
+                        controller.view.center = CGPoint(x: column.midX, y: view.bounds.midY)
+                        controller.view.layoutIfNeeded()
+                    }
+                }
+            }
         }
         sidePaneUI.dragColumn = nil
         let changes = { [self] in
@@ -329,6 +343,11 @@ extension BrowserViewController {
             return
         }
         Motion.animate(Motion.sidebarSettle(flicked: flicked), changes: changes, completion: done)
+        // The pill's Messages glyph takes its new face as the pane starts to move: it kept the
+        // old one (filled, selected) until the spring had settled, then popped (owner,
+        // 2026-12-07: the show side pane button's transition "stutters").
+        rules = currentRules()
+        applyMessagesEntry()
     }
 
     #if DEBUG

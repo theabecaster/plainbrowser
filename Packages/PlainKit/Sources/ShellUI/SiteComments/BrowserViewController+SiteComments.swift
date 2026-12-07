@@ -42,6 +42,9 @@ import WebEngine
     var hooks = SiteCommentsHooks()
     var drafts: [String: String] = [:]
     var cameFrom: [String: UUID] = [:]
+    /// The last address the pill's glyph asked about and its key (`hasCommentThread`): worked out
+    /// once per address, not on every chrome update.
+    var pillKey: (url: URL?, isPrivate: Bool, key: String?)?
     /// Created on the first tap on Site Comments: nothing of it exists at launch or on a page load.
     var client: LiveSiteCommentsClient?
     /// The open sheet's model, to follow the account while it is open.
@@ -80,11 +83,43 @@ extension BrowserViewController {
     /// The thread the tab's page belongs to: its committed address's host key (with Reader open,
     /// the article's), nil in a private tab. Worked out here, when the page sheet opens: nothing
     /// about Site Comments runs on navigation.
-    private func siteCommentsHost(for tab: WebEngine.Tab) -> String? {
+    func siteCommentsHost(for tab: WebEngine.Tab) -> String? {
         #if DEBUG
         if SiteCommentsFixtures.requested != nil, !tab.isPrivate, tab.url != nil { return Self.fixtureHost }
         #endif
         return CommentHost.key(for: tab.url, isPrivate: tab.isPrivate)
+    }
+
+    /// The tab's address has a thread: the pill's glyph shows (`ControlRules.pillComments`). A
+    /// string check on the address (`CommentHost.key`), once per address; nothing is made or sent
+    /// before the tap.
+    func hasCommentThread(_ tab: WebEngine.Tab) -> Bool {
+        if let last = siteCommentsUI.pillKey, last.url == tab.url, last.isPrivate == tab.isPrivate { return last.key != nil }
+        let key = siteCommentsHost(for: tab)
+        siteCommentsUI.pillKey = (tab.url, tab.isPrivate, key)
+        return key != nil
+    }
+
+    /// The launch's stand-in for the last page (never a private one: those leave no hint).
+    func hasCommentThread(placeholder url: URL) -> Bool {
+        #if DEBUG
+        if SiteCommentsFixtures.requested != nil { return true }
+        #endif
+        return CommentHost.key(for: url) != nil
+    }
+
+    /// The pill's glyph: the thread of the page on screen opens, as the page sheet's row opens it.
+    /// Messages is made first if the tap came in the moment before it was (Site Comments rides on
+    /// its service).
+    func siteCommentsPillTapped() {
+        guard presentedViewController == nil, let tab = currentTab, let host = siteCommentsHost(for: tab) else { return }
+        if siteCommentsUI.hooks.messages == nil { MessagesEntry.makeService?() }
+        var isWired = siteCommentsUI.hooks.messages != nil
+        #if DEBUG
+        isWired = isWired || SiteCommentsFixtures.requested != nil
+        #endif
+        guard isWired else { return }
+        showSiteComments(host: host)
     }
 
     /// The page sheet's row, right after Zoom: "Site Comments" over the host, the one tap that

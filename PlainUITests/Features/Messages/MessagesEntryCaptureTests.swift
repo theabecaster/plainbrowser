@@ -29,7 +29,8 @@ final class MessagesEntryCaptureTests: XCTestCase {
             var app = launch(scenario, [])
             app.go(to: server.address("/long"), heading: "Long Read")
             let glyph = app.buttons["pill.messages"].firstMatch
-            XCTAssertTrue(glyph.waitFor(timeout: 20), "the pill has the Messages glyph")
+            // Only while something is unread (owner, 2026-12-07, build 2612070846).
+            XCTAssertEqual(glyph.waitFor(timeout: scenario == "standard" ? 20 : 3), scenario == "standard", "the Messages glyph only with unread")
             pause(2)
             if scenario == "standard" {
                 XCTAssertEqual(glyph.value as? String, "2 unread", "VoiceOver hears the count")
@@ -45,14 +46,14 @@ final class MessagesEntryCaptureTests: XCTestCase {
             let pill = app.descendants(matching: .any)["addressPill"].firstMatch
             if pill.waitFor(timeout: 5) { pill.tap() }
             pause(1.2)
-            XCTAssertFalse(glyph.isHittable, "the glyph steps aside while typing")
+            XCTAssertFalse(glyph.exists && glyph.isHittable, "the glyph steps aside while typing")
             shot("entry-editing-\(unread)")
             app.terminate()
 
             // Private.
             app = launch(scenario, ["-PlainPrivate"])
             app.go(to: server.address("/long"), heading: "Long Read")
-            XCTAssertTrue(app.buttons["pill.messages"].firstMatch.waitFor(timeout: 20))
+            XCTAssertEqual(app.buttons["pill.messages"].firstMatch.waitFor(timeout: scenario == "standard" ? 20 : 3), scenario == "standard")
             pause(2)
             shot("entry-private-\(unread)")
             app.terminate()

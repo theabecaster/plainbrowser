@@ -44,7 +44,8 @@ extension ControlRules {
     public var messagesButtonSelected: Bool { state.isMessagesInPane || state.isMessagesSurfaceOpen }
 
     /// Messages fills the window beside the Duo's vertical bar (the outer screen): the bar's page
-    /// buttons rest (they act on a page that is not on screen) and the Messages button, selected,
+    /// buttons rest, dim in their places (they act on a page that is not on screen, and the bar
+    /// keeps its shape), and the Messages button, selected,
     /// is the way back (owner, 2026-12-07: "the side button in the duo outer screen should change
     /// when in messages").
     public var barRestsForMessages: Bool { state.isMessagesSurfaceOpen && state.usesVerticalBar }

@@ -140,16 +140,18 @@ extension BrowserViewController {
         // Under the gallery the page's own buttons rest; Tabs goes back to the page.
         let onPage = !isShowingGallery
         let tabsSlot: ControlVisibility = rules.tabsSlot == .hidden ? .hidden : .shown
-        // Beside the Duo's vertical bar, Messages filling the window rests the page's buttons: the
-        // Messages button, selected, is the way back to the page.
+        // Beside the Duo's vertical bar, Messages filling the window rests the page's buttons: dim
+        // in their places, so the Messages button, selected, stays where it was and is the way
+        // back to the page (design review: a lone button jumped to the bar's end).
         let rests = rules.barRestsForMessages
+        func resting(_ rule: ControlVisibility) -> ControlVisibility { rests && rule.isVisible ? .dimmed : rule }
         let visibility: [PageButton: ControlVisibility] = [
-            .back: rests ? .hidden : rules.back,
-            .forward: rests ? .hidden : rules.forward,
+            .back: resting(rules.back),
+            .forward: resting(rules.forward),
             .messages: rules.messagesButton,
-            .tabs: rests ? .hidden : tabsSlot,
-            .newTab: rests ? .hidden : rules.newTab,
-            .more: rests ? .hidden : rules.more,
+            .tabs: resting(tabsSlot),
+            .newTab: resting(rules.newTab),
+            .more: resting(rules.more),
         ]
         let phoneBar = usesSingleRow
         var forwardInBar = ControlVisibility.hidden

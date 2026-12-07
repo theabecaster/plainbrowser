@@ -953,7 +953,9 @@ final class AddressPill: UIView {
         hostLabel.attributedText = text
         updateAppearanceYield()
         // The full text's truncation (`fitHostText` changes it for the short form).
-        let truncation: NSLineBreakMode = isPrivateTint ? .byTruncatingMiddle : .byTruncatingHead
+        // The placeholder reads from its start: cut at its head it read "…rch or enter address" on
+        // the SE at the largest text sizes (design review, 2026-12-07).
+        let truncation: NSLineBreakMode = url == nil ? .byTruncatingTail : isPrivateTint ? .byTruncatingMiddle : .byTruncatingHead
         if hostLabel.lineBreakMode != truncation { hostLabel.lineBreakMode = truncation }
         fitHostText()
         // VoiceOver hears a mode as the pill shows it ("Reader, https://…"), without the private

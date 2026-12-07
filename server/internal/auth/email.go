@@ -540,7 +540,7 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 		}
 	}
 	var out *signedIn
-	wrong := false
+	wrong, reviewLocked := false, false
 	for attempt := 0; ; attempt++ {
 		err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 			wrong = false
@@ -560,9 +560,23 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 				(sess != nil && (session == nil || *session != sess.ID)) {
 				return errEmailCodeExpired
 			}
+			// A review address's day budget is checked again under the code
+			// row's lock and counted in the same transaction, so finishes at
+			// once cannot all pass the check made before it.
+			if isReview {
+				if err := ratelimit.Check(ctx, tx, now, limReviewFail, s.reviewFailKey(email)); err != nil {
+					reviewLocked = true
+					return err
+				}
+			}
 			if subtle.ConstantTimeCompare(hash, s.emailCodeHash(email, code)) != 1 {
 				// Counted and committed: the fifth wrong code ends the code.
 				wrong = true
+				if isReview {
+					if err := ratelimit.Add(ctx, tx, now, limReviewFail, s.reviewFailKey(email)); err != nil {
+						return err
+					}
+				}
 				_, err := tx.Exec(ctx, `UPDATE email_purpose_codes SET attempts = attempts + 1 WHERE email = $1 AND purpose = $2`, email, wantPurpose)
 				return err
 			}
@@ -609,6 +623,9 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 			continue
 		}
 		if err != nil {
+			if reviewLocked {
+				s.reviewLog(slog.LevelError, "review sign-in locked for the day: too many wrong codes", review, wantPurpose)
+			}
 			return nil, err
 		}
 		break
@@ -616,7 +633,6 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 	if wrong {
 		s.fail(ctx, limEmailFailTo, key)
 		if isReview {
-			s.fail(ctx, limReviewFail, s.reviewFailKey(email))
 			s.reviewLog(slog.LevelWarn, "review sign-in: wrong code", review, wantPurpose)
 		}
 		return nil, errEmailCodeWrong

@@ -1,7 +1,9 @@
 package flowtest_test
 
 import (
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -147,6 +149,16 @@ func TestReviewNeverTakesOver(t *testing.T) {
 	if _, err := e.ops("review", "setup"); err == nil || !strings.Contains(err.Error(), "did not make") {
 		t.Fatalf("setup adopted a real account: %v", err)
 	}
+	// The finish re-checks the mark in its transaction: a code stored while the
+	// address was marked does not sign in once it is not (the start's guard alone
+	// would not catch this).
+	e.exec(`UPDATE email_identities SET review = true WHERE email = $1`, reviewEmail)
+	e.clock.Advance(31 * time.Second)
+	e.reviewStart(reviewEmail, "", map[string]any{"email": reviewEmail})
+	e.reviewStart(reviewEmail, tok, map[string]any{"purpose": "reauth"})
+	e.exec(`UPDATE email_identities SET review = false WHERE email = $1`, reviewEmail)
+	e.reviewFinish(reviewEmail, code, 401, "email_code_expired")
+	e.want(e.call("POST", "/v1/auth/email/finish", tok, map[string]any{"purpose": "reauth", "code": code}), 401, "email_code_expired")
 	// The team account was made (setup does it first); the person's stays theirs, unmarked.
 	if e.count(`SELECT count(*) FROM accounts WHERE handle = 'realperson'`) != 1 ||
 		e.count(`SELECT count(*) FROM email_identities WHERE review AND email = $1`, reviewEmail) != 0 {
@@ -199,4 +211,52 @@ func TestReviewLimits(t *testing.T) {
 	if e.count(`SELECT count(*) FROM rate_limits WHERE bucket = 'email_send_all' AND n > 0`) != 0 {
 		t.Fatal("a review start used the email budget")
 	}
+}
+
+// RV4: finishes sent at once cannot pass the wrong-code budget together: it
+// is checked and counted under the code row's lock. unlock clears it.
+func TestReviewLimitsConcurrent(t *testing.T) {
+	e := newEnv(t)
+	code, _ := e.withReview()
+	e.mustOps("review", "setup")
+	e.limitsOn()
+	e.exec(`UPDATE rate_limits SET n = 0`)
+	wrongs := func(n int, src string) {
+		e.want(e.callFrom(src, "POST", "/v1/auth/email/start", "", map[string]any{"email": reviewEmail}), 204, "")
+		for j := 0; j < n; j++ {
+			e.want(e.callFrom(src, "POST", "/v1/auth/email/finish", "", map[string]any{"email": reviewEmail, "code": "000000"}), 401, "email_code_wrong")
+		}
+		e.clock.Advance(31 * time.Second)
+	}
+	wrongs(5, "203.0.113.1")
+	wrongs(4, "203.0.113.2") // 9 of 10
+	e.want(e.callFrom("203.0.113.3", "POST", "/v1/auth/email/start", "", map[string]any{"email": reviewEmail}), 204, "")
+	var wg sync.WaitGroup
+	statuses := make([]int, 5)
+	for i := range statuses {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := e.callFrom(fmt.Sprintf("203.0.114.%d", i+1), "POST", "/v1/auth/email/finish", "", map[string]any{"email": reviewEmail, "code": "111111"})
+			statuses[i] = r.Status
+		}()
+	}
+	wg.Wait()
+	wrong := 0
+	for _, st := range statuses {
+		if st == 401 {
+			wrong++
+		}
+	}
+	if wrong != 1 || e.count(`SELECT coalesce(sum(n), 0)::int FROM rate_limits WHERE bucket = 'review_fail'`) != 10 {
+		t.Fatalf("%d wrong codes were tried past the 9th (%v), want 1", wrong, statuses)
+	}
+	e.want(e.callFrom("203.0.113.4", "POST", "/v1/auth/email/finish", "", map[string]any{"email": reviewEmail, "code": code}), 429, "rate_limited")
+	// unlock (after a rotation) clears the day's budget.
+	if out := e.mustOps("review", "unlock"); !strings.Contains(out, "cleared 1") {
+		t.Fatalf("unlock: %s", out)
+	}
+	e.clock.Advance(31 * time.Second)
+	e.want(e.callFrom("203.0.113.5", "POST", "/v1/auth/email/start", "", map[string]any{"email": reviewEmail}), 204, "")
+	e.want(e.callFrom("203.0.113.5", "POST", "/v1/auth/email/finish", "", map[string]any{"email": reviewEmail, "code": code}), 200, "")
 }

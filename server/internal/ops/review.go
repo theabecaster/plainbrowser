@@ -6,6 +6,7 @@ package ops
 //
 //	plain-server review status
 //	plain-server review setup
+//	plain-server review unlock   (after a lockout: clears the wrong-code budget)
 //
 // setup makes sure both exist and are friends, and is safe to run again:
 //   - the reviewer's account: PLAIN_REVIEW_EMAIL, handle plain.review;
@@ -54,8 +55,10 @@ func (e *Env) reviewRun(ctx context.Context, sub string) error {
 		return e.reviewStatus(ctx)
 	case "setup":
 		return e.reviewSetup(ctx)
+	case "unlock":
+		return e.reviewUnlock(ctx)
 	}
-	return errors.New("plain-server review status|setup")
+	return errors.New("plain-server review status|setup|unlock")
 }
 
 func (e *Env) reviewSignIns() (reviewer, team auth.ReviewSignIn, err error) {
@@ -172,6 +175,20 @@ func (e *Env) reviewSetup(ctx context.Context) error {
 	e.printf("team      @%s  account %s  %s\n", ReviewTeamHandle, teamID, state(teamNew))
 	e.printf("reviewer  @%s  account %s  %s\n", ReviewHandle, revID, state(revNew))
 	e.printf("friends   yes\n")
+	return nil
+}
+
+// reviewUnlock ends a review address's lockout for the day (auth's
+// review_fail budget), after the owner rotated the codes.
+func (e *Env) reviewUnlock(ctx context.Context) error {
+	tag, err := e.Pool.Exec(ctx, `DELETE FROM rate_limits WHERE bucket = 'review_fail'`)
+	if err != nil {
+		return err
+	}
+	if err := e.logRow(ctx, "review unlock", nil, nil, nil, ""); err != nil {
+		return err
+	}
+	e.printf("cleared %d review lockout counters\n", tag.RowsAffected())
 	return nil
 }
 

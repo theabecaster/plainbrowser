@@ -2,9 +2,11 @@
 # App Review's accounts (docs/app-review-guide.md, "The review accounts"; decisions "App Review:
 # the review accounts"). Never prints a code; prints an address only when asked (address).
 #
-#   scripts/review-account.sh generate [--rotate]  make both addresses and codes; store them in this
+#   scripts/review-account.sh generate             make both addresses and codes; store them in this
 #                                                  Mac's login Keychain: plain-review-account (the
 #                                                  reviewer) and plain-review-team (Plain Team)
+#   scripts/review-account.sh rotate               new codes, same addresses (then railway, a redeploy,
+#                                                  bot-keychain, and `plain-server review unlock`)
 #   scripts/review-account.sh railway              set the four PLAIN_REVIEW_* variables on production
 #                                                  (plain-server, production), from the Keychain, by
 #                                                  stdin, without a deploy (run where `railway link`
@@ -47,8 +49,8 @@ store() { # service account code
 cmd=${1:-}
 case $cmd in
 generate)
-  if { have $REVIEW || have $TEAM; } && [ "${2:-}" != "--rotate" ]; then
-    die "the Keychain already holds $REVIEW or $TEAM; pass --rotate to replace both (then run railway and bot-keychain again)"
+  if have $REVIEW || have $TEAM; then
+    die "the Keychain already holds $REVIEW or $TEAM; use rotate for new codes (the addresses stay: the accounts are theirs)"
   fi
   r=$(new_code); t=$(new_code)
   while [ "$t" = "$r" ]; do t=$(new_code); done
@@ -56,6 +58,16 @@ generate)
   store $TEAM "$(new_address team)" "$t"
   unset r t
   print "stored $REVIEW and $TEAM in the login Keychain"
+  ;;
+rotate)
+  have $REVIEW && have $TEAM || die "run generate first"
+  old_r=$(code_of $REVIEW); old_t=$(code_of $TEAM)
+  r=$(new_code); while [ "$r" = "$old_r" ]; do r=$(new_code); done
+  t=$(new_code); while [ "$t" = "$r" ] || [ "$t" = "$old_t" ]; do t=$(new_code); done
+  store $REVIEW "$(account_of $REVIEW)" "$r"
+  store $TEAM "$(account_of $TEAM)" "$t"
+  unset r t old_r old_t
+  print "new codes for $REVIEW and $TEAM (same addresses); now: railway, a redeploy, bot-keychain <host>, then railway ssh -- plain-server review unlock"
   ;;
 railway)
   have $REVIEW && have $TEAM || die "run generate first"
@@ -80,9 +92,11 @@ bot-keychain)
 reset)
   api=${2:-https://api.plainbrowser.com}
   have $REVIEW || die "run generate first"
-  REVIEW_EMAIL=$(account_of $REVIEW) REVIEW_CODE=$(code_of $REVIEW) API=$api /usr/bin/python3 -I -c '
-import json, os, sys, urllib.request, urllib.error
-api, email, code = os.environ["API"], os.environ["REVIEW_EMAIL"], os.environ["REVIEW_CODE"]
+  # The address and code go to Python on stdin, never in its arguments or environment.
+  { account_of $REVIEW; code_of $REVIEW; } | /usr/bin/python3 -I -c '
+import json, sys, urllib.request, urllib.error
+api = sys.argv[1]
+email, code = sys.stdin.readline().strip(), sys.stdin.readline().strip()
 def call(path, body, token=None):
     req = urllib.request.Request(api + path, data=json.dumps(body).encode(), method="POST",
         headers={"Content-Type": "application/json", "Plain-Client": "ios/1/1"})
@@ -93,15 +107,16 @@ def call(path, body, token=None):
     except urllib.error.HTTPError as e:
         raw = e.read(); return e.code, (json.loads(raw) if raw else {})
 s, b = call("/v1/auth/email/start", {"email": email})
-if s != 204: sys.exit("start: %d %s" % (s, b.get("error")))
+if s != 204: sys.exit("start: %d %s (retry in a minute if rate_limited)" % (s, b.get("error")))
 s, b = call("/v1/auth/email/finish", {"email": email, "code": code, "allow_create": False})
-if s in (401, 404):
-    print("the reviewer has no account to delete (run: railway ssh -- plain-server review setup)"); sys.exit(0)
-if s != 200: sys.exit("finish: %d %s" % (s, b.get("error")))
+if s == 401 and b.get("error") == "email_code_expired":
+    # The server stores the review code only for the marked account: none to delete.
+    print("the reviewer has no account to delete (check: railway ssh -- plain-server review status)"); sys.exit(0)
+if s != 200: sys.exit("finish: %d %s (a wrong code: are the Keychain and Railway codes the same?)" % (s, b.get("error")))
 account = b["account"]["id"]
 s, b = call("/v1/account/delete", {}, b["session_token"])
 if s != 200: sys.exit("delete: %d %s" % (s, b.get("error")))
-print("deleted the reviewer account %s; now run: railway ssh -- plain-server review setup" % account)'
+print("deleted the reviewer account %s; now run: railway ssh -- plain-server review setup" % account)' "$api"
   ;;
 address)
   have $REVIEW || die "run generate first"

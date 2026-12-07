@@ -60,7 +60,7 @@ plain-server comments host <host> open|slow|off [--reason <text>]
 plain-server comments optout <host> add|remove [--note <text>]
 plain-server comments mode on|read-only|off
 plain-server testers [--invites n] [name ...]   (dev only: owner invites and the plain.<name> test friends)
-plain-server review status|setup   (App Review's accounts: @plain.review and its friend @plain.team)
+plain-server review status|setup|unlock   (App Review's accounts: @plain.review and its friend @plain.team)
 `
 
 // ReadOnlyCommand reports whether args name a command that only reads.

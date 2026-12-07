@@ -36,12 +36,11 @@ nonisolated enum AddFriendsWording {
     static let scanCode = String(localized: "Scan Code")
     static let scanTheirCode = String(localized: "Scan Their Code")
     static let shareMyLink = String(localized: "Share My Link")
-    static let myCodeHint = String(localized: "Let a friend scan this with Plain or their Camera.")
+    static let myCodeHint = String(localized: "Have a friend scan this with Plain or their Camera.")
     static func scannedYourCode(_ name: String) -> String { String(localized: "\(name) scanned your code") }
 
     static let checking = String(localized: "Checking…")
     static func noAccount(_ handle: String) -> String { String(localized: "No account found for @\(handle).") }
-    static let linkGetsPlain = String(localized: "Your link also gets them Plain.")
     static let thatsYou = String(localized: "That's you.")
     static func couldntLookUp(_ handle: String) -> String { String(localized: "Couldn't look up @\(handle).") }
     static func couldntAdd(_ handle: String) -> String { String(localized: "Couldn't add @\(handle).") }
@@ -58,7 +57,7 @@ nonisolated enum AddFriendsWording {
     static let looking = String(localized: "Looking…")
     static let nobodyYet = String(localized: "No one nearby yet.")
     static let lookingHint = String(localized: "Ask them to open Add Friends, on the same Wi-Fi or close by.")
-    static let localNetworkMore = String(localized: "To find more people nearby, allow Local Network.")
+    static let localNetworkMore = String(localized: "To find more people nearby, allow Local Network in Settings.")
     static let wifiOff = String(localized: "Turn on Wi-Fi to find people nearby.")
     static let localNetworkOff = String(localized: "Local Network is off for Plain.")
     static let openSettings = String(localized: "Open Settings")

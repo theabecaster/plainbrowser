@@ -73,7 +73,7 @@ struct AddFriendsView: View {
         Section {
             HStack(spacing: 2) {
                 Text("@").foregroundStyle(Style.inkSecondary).accessibilityHidden(true)
-                TextField(AddFriendsWording.username, text: $text)
+                TextField(AddFriendsWording.username, text: $text, prompt: Text(AddFriendsWording.username).foregroundStyle(Style.inkSecondary))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.asciiCapable)
@@ -157,8 +157,6 @@ struct AddFriendsView: View {
         case .notFound(let handle):
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(AddFriendsWording.noAccount(handle)).foregroundStyle(Style.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(AddFriendsWording.linkGetsPlain).font(.footnote).foregroundStyle(Style.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button { share() } label: { LinkLabel(title: AddFriendsWording.shareMyLink) }
                     .buttonStyle(.plain)
@@ -431,7 +429,7 @@ struct PersonRowLayout<Avatar: View, Control: View>: View {
             HStack(spacing: Spacing.m) {
                 avatar()
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name).foregroundStyle(Style.ink).lineLimit(stacked ? nil : 2)
+                    Text(name).foregroundStyle(Style.ink).lineLimit(stacked ? nil : 3)
                     if let subtitle {
                         Text(subtitle).font(.footnote).foregroundStyle(Style.inkSecondary).lineLimit(stacked ? nil : 2)
                             .contentTransition(.opacity)

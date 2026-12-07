@@ -339,6 +339,8 @@ public final class AddFriendsModel {
         service.requests.filter { request in
             guard request.direction == .outgoing, !request.isGroup else { return false }
             if case .requested? = steps[request.from.id.lowercased()] { return false }
+            // Someone listed under Nearby shows Requested there: one row per person.
+            if nearbyPeople.contains(where: { $0.accountID.lowercased() == request.from.id.lowercased() }) { return false }
             return true
         }
     }

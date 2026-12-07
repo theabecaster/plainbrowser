@@ -221,6 +221,49 @@ struct LiveRoundTripTests {
         await second.engine.signOut()
     }
 
+    /// Add Friends' Add (docs/research/add-friends-redesign.md §3.2): Add sends no message, and
+    /// still reaches the other person as a request; the adder sees it as sent ("Requested"), and
+    /// Accept makes them friends both ways.
+    @Test(.enabled(if: url != nil && secret != nil))
+    func anAddWithNoMessageIsARequest() async throws {
+        let url = try #require(Self.url), secret = try #require(Self.secret)
+        let run = String(UInt64(Date().timeIntervalSince1970 * 1000) % 100_000_000, radix: 36)
+        let ana = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
+        let ben = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
+        try await Self.pacing { try await ana.signUp(name: "af_ana_\(run)", handle: "afana\(run)") }
+        try await Self.pacing { try await ben.signUp(name: "af_ben_\(run)", handle: "afben\(run)") }
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        try await eventually("both streams", seconds: 20) {
+            let a = await ana.probe.connection, b = await ben.probe.connection
+            return a == .connected && b == .connected
+        }
+        let anaID = await ana.accountID, benID = await ben.accountID
+
+        let check = try await ana.engine.check(handle: "afben\(run)", k: nil, scanned: false)
+        #expect(check.state == .new)
+        let conversation = try await ana.engine.add(check, n: nil)
+        // Ben: a request from Ana, with no message in it.
+        try await eventually("Ben's request", seconds: 20) {
+            await ben.probe.requests.contains { $0.id == conversation && $0.direction == .incoming && $0.from.id == anaID }
+        }
+        // Ana: sent, waiting for Ben; not a friend yet.
+        try await eventually("Ana's sent request", seconds: 20) {
+            await ana.probe.requests.contains { $0.id == conversation && $0.direction == .outgoing && $0.from.id == benID }
+        }
+        #expect(await !ana.probe.friends.contains { $0.id == benID })
+        #expect(await ben.probe.requests.first { $0.id == conversation }?.preview == nil)
+
+        try await ben.engine.accept(requestID: conversation)
+        try await eventually("Ana is told", seconds: 20) {
+            await !ana.probe.requests.contains { $0.id == conversation }
+        }
+        await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+        await ana.engine.signOut()
+        await ben.engine.signOut()
+    }
+
     /// The server's per-address limits (the whole suite signs in from one address): a refused
     /// call is sent again after the time the server names, at most twice.
     static func pacing<T>(_ call: () async throws -> T) async throws -> T {

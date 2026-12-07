@@ -112,6 +112,13 @@ struct TestDevice: Sendable {
         get async { await probe.account.account?.id ?? "" }
     }
 
+    /// Accepts the request a DM someone else made arrives as (add-friends-redesign §3.2), once
+    /// it has arrived.
+    func acceptRequest(_ conversation: String) async throws {
+        try await eventually("the request arrives") { await probe.requests.contains { $0.id == conversation && $0.direction == .incoming } }
+        try await engine.accept(requestID: conversation)
+    }
+
     func texts(in conversation: String) async -> [String] {
         // A key change row is this device's own line, not a message (KeyChangeRowTests reads it).
         await engine.messages(conversationID: conversation, limit: 200).items.filter { !$0.isKeyChangeRow }.map { item in

@@ -128,11 +128,17 @@ func TestDMRequests(t *testing.T) {
 	e.want(r, 200, "")
 	c := e.dmChat(ana, ad, ben)
 	path := "/v1/conversations/" + c.id.String()
-	if s := e.stateOf(btok, c.id); s != "accepted" {
+	// The DM is a request for Ben from its creation, generation 1 (add-friends-redesign §3.2:
+	// a phone that reads it before the first message lists it as one).
+	if s := e.stateOf(btok, c.id); s != "request" {
 		t.Fatalf("before any message: %s", s)
 	}
+	r = e.want(e.call("GET", path, btok, nil), 200, "")
+	if r.Body["generation"] != float64(1) {
+		t.Fatalf("generation %v", r.Body["generation"])
+	}
 
-	// Ana's first message makes the DM a request for Ben, generation 1.
+	// Ana's first message is the request's one message.
 	first := c.say(ana, atok, protocol.NotifyNormal)
 	if s := e.stateOf(btok, c.id); s != "request" {
 		t.Fatalf("after the first message: %s", s)
@@ -140,18 +146,13 @@ func TestDMRequests(t *testing.T) {
 	if s := e.stateOf(atok, c.id); s != "accepted" {
 		t.Fatalf("the sender's own state: %s", s)
 	}
-	r = e.want(e.call("GET", path, btok, nil), 200, "")
-	if r.Body["generation"] != float64(1) {
-		t.Fatalf("generation %v", r.Body["generation"])
-	}
-	// Both of Ben's devices: the commit, the state row, then the envelope.
+	// Both of Ben's devices: the commit, then the envelope.
 	for _, tok := range []string{btok, b2.token} {
 		rows := rowsOf(e.queue(tok, 0))
 		n := len(rows)
-		st, env := rows[n-2], rows[n-1]
-		if st["kind"] != "conversation_state" || st["state"] != "request" || st["generation"] != float64(1) || st["muted_until"] != nil ||
-			st["conversation_id"] != c.id.String() || env["kind"] != "envelope" || env["seq"] != float64(first) {
-			t.Fatalf("%v\n%v", st, env)
+		cm, env := rows[n-2], rows[n-1]
+		if cm["kind"] != "commit" || cm["conversation_id"] != c.id.String() || env["kind"] != "envelope" || env["seq"] != float64(first) {
+			t.Fatalf("%v\n%v", cm, env)
 		}
 	}
 	// A request never counts.
@@ -803,32 +804,30 @@ func TestRequestAndGroupLimits(t *testing.T) {
 		p.first(tok)
 		people = append(people, p)
 	}
-	// 20 first messages to people who have not accepted Ana; the 21st waits
-	// for tomorrow.
-	var chats []*chat
-	for i, p := range people {
+	// 20 new DMs with people who have not accepted Ana (each a request from its creation,
+	// add-friends-redesign §3.2); the 21st waits for tomorrow and writes nothing.
+	for i, p := range people[:20] {
 		c := e.dmChat(ana, ad, p)
-		chats = append(chats, c)
 		if i%10 == 9 {
 			e.clock.Advance(time.Minute) // 30 message bundles a minute
 		}
-		r := c.send(ana, atok, protocol.ClassMessage, protocol.NotifyNormal)
-		if i < 20 {
-			e.want(r, 200, "")
-			continue
-		}
-		e.want(r, 429, "rate_limited")
-		if r.Body["retry_after_s"] == nil || r.Header.Get("Retry-After") == "" {
-			t.Fatalf("%v", r.Body)
-		}
-		if e.count(`SELECT count(*) FROM conversation_members WHERE conversation_id = $1 AND state = 'request'`, c.id) != 0 ||
-			e.count(`SELECT last_seq FROM conversations WHERE id = $1`, c.id) != 1 {
-			t.Fatal("a refused request wrote something")
-		}
+		e.want(c.send(ana, atok, protocol.ClassMessage, protocol.NotifyNormal), 200, "")
+	}
+	last := people[20]
+	conv := protocol.DMConversationID(ana.account, last.account)
+	body, _ := e.signCommit(ad, &protocol.Commit{Conversation: conv, Kind: protocol.KindDM, Op: protocol.OpCreate,
+		ActorAccount: ana.account, Members: members(admin(ana.account), admin(last.account))})
+	r := e.want(e.call("POST", "/v1/conversations/"+conv.String()+"/commits", ad.token, body), 429, "rate_limited")
+	if r.Body["retry_after_s"] == nil || r.Header.Get("Retry-After") == "" {
+		t.Fatalf("%v", r.Body)
+	}
+	if e.count(`SELECT count(*) FROM conversations WHERE id = $1`, conv) != 0 {
+		t.Fatal("a refused request wrote something")
 	}
 	// An account older than 7 days gets 50.
 	e.exec(`UPDATE accounts SET created_at = $2 WHERE id = $1`, ana.account, e.clock.Now().Add(-8*24*time.Hour))
-	e.want(chats[20].send(ana, atok, protocol.ClassMessage, protocol.NotifyNormal), 200, "")
+	c := e.dmChat(ana, ad, last)
+	e.want(c.send(ana, atok, protocol.ClassMessage, protocol.NotifyNormal), 200, "")
 
 	// Groups created: 3 a day for a new account. Friends, so no request.
 	bob, _, btok := e.signUp("bob")

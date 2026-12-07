@@ -31,8 +31,11 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var onOpenPost: ((MessagesPost) -> Void)?
     /// A link in a message, or "Open on <platform>".
     public var onOpenLink: ((URL) -> Void)?
-    /// Add a Friend (the Passport's flow). Nil: the empty list has no button.
+    /// Add Friends (the Passport's flow), from the header, the empty list, New Message and Add
+    /// People. Nil: the empty list has no button.
     public var onAddFriend: (() -> Void)?
+    /// Add Friends with a typed username found (New Message's "Add @ben").
+    public var onFind: ((String) -> Void)?
     /// The Passport, from the list's header. Nil: the header has no Passport button.
     public var onShowPassport: (() -> Void)?
     /// A message sent from the conversation on screen has left (the moment for the one
@@ -185,12 +188,12 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     /// New Message: the people picker.
     public func showNewMessage() {
-        let addFriend: (() -> Void)? = onAddFriend == nil ? nil : { [weak self] in
-            self?.dismiss(animated: true) { self?.onAddFriend?() }
-        }
+        // Add Friends goes over the picker: closing it comes back here, picks and all.
+        let addFriend: (() -> Void)? = onAddFriend == nil ? nil : { [weak self] in self?.onAddFriend?() }
+        let find: ((String) -> Void)? = onFind == nil ? nil : { [weak self] handle in self?.onFind?(handle) }
         weak var sheet: UIViewController?
         let picker = PeoplePickerView(
-            model: model, onCancel: { [weak self] in self?.dismiss(animated: true) }, onAddFriend: addFriend,
+            model: model, onCancel: { [weak self] in self?.dismiss(animated: true) }, onAddFriend: addFriend, onFind: find,
             onStart: { [weak self] people, name in
                 guard let self else { return false }
                 Signposts.signposter.emitEvent(Signposts.messagesNew, "\(people.count > 1 ? "group" : "conversation")")
@@ -216,7 +219,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
                 self?.dismiss(animated: true)
                 self?.showList(animated: true)
             },
-            moreActions: { [weak self] in self?.conversationMenuItems?(id) ?? [] }
+            moreActions: { [weak self] in self?.conversationMenuItems?(id) ?? [] },
+            onAddFriend: onAddFriend == nil ? nil : { [weak self] in self?.onAddFriend?() }
         )
         // A short window opens it tall: its half held only the avatar (the Duo's inner screen).
         let height = view.window?.bounds.height ?? view.bounds.height

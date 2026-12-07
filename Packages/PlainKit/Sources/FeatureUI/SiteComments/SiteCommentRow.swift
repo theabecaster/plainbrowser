@@ -217,12 +217,21 @@ struct SiteCommentRow: View {
         if model.canSendInMessages(comment) {
             Button { model.onSendInMessages(comment) } label: { Label(String(localized: "Send in Messages"), systemImage: "paperplane") }
         }
+        if model.canAddFriend(comment), let handle = comment.handle {
+            if let conversation = model.conversation(withAuthorOf: comment) {
+                Button { model.onMessageFriend?(conversation) } label: {
+                    Label(String(localized: "Message @\(handle)"), systemImage: "bubble.left")
+                }
+            } else {
+                Button { model.onAddFriend?(handle) } label: { Label(AddFriendsWording.addHandle(handle), glyph: .addFriend) }
+            }
+        }
         Section {
             if model.canReport(comment) {
                 Button { model.report(comment) } label: { Label(String(localized: "Report"), systemImage: "flag") }
             }
             if model.canBlock(comment), let handle = comment.handle {
-                Button { model.block(comment) } label: { Label(String(localized: "Block @\(handle)"), systemImage: "nosign") }
+                Button { model.block(comment) } label: { Label(String(localized: "Block @\(handle)"), glyph: .block) }
             }
             if model.canDelete(comment) {
                 Button(role: .destructive) { model.delete(comment) } label: { Label(String(localized: "Delete"), systemImage: "trash") }
@@ -251,7 +260,7 @@ struct SiteCommentActionStyle: ButtonStyle {
             .frame(minWidth: alignment == .center ? Metrics.tapTarget : Self.edgeWidth, minHeight: Metrics.tapTarget, alignment: alignment)
             .contentShape(Rectangle().inset(by: alignment == .center ? 0 : -(Metrics.tapTarget - Self.edgeWidth) / 2))
             .opacity(configuration.isPressed ? 0.35 : 1)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .animation(Motion.quick, value: configuration.isPressed)
     }
 }
 #endif

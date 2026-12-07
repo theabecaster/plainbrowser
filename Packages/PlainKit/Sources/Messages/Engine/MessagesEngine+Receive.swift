@@ -332,6 +332,7 @@ extension MessagesEngine {
         case .conversationState(let r):
             let state: StoredConversationState = switch r.state { case .accepted: .active; case .request: .request; case .deleted: .deleted }
             let muted = r.mutedUntil, generation = r.generation
+            let ownAccount: ID16? = own.account
             let forget = try await store.write { db -> [ForgetTarget] in
                 var forget = [ForgetTarget]()
                 if let id = try db.conversationRowID(r.conversationID) {
@@ -345,7 +346,8 @@ extension MessagesEngine {
                     let pendingOrGone = current == .request || current == .deleted
                     let moves = switch state {
                     case .active: pendingOrGone
-                    case .request, .deleted: pendingOrGone
+                    case .request: try pendingOrGone || (current == .active && Self.neverAnswered(id, own: ownAccount, in: db))
+                    case .deleted: pendingOrGone
                     default: false
                     }
                     let clears = state == .deleted && moves
@@ -367,6 +369,7 @@ extension MessagesEngine {
             await self.forget(forget)
             return r.conversationID
         case .requestAccepted(let r):
+            acceptsWhileCreating.insert(r.conversationID)
             // The other side accepted: held items go (api §14 `request_pending`).
             try await store.write { db in
                 if let id = try db.conversationRowID(r.conversationID) {
@@ -609,6 +612,7 @@ extension MessagesEngine {
         }
         let mine = info.members.first { $0.accountID == own.account }?.state ?? .accepted
         let state: StoredConversationState = switch mine { case .accepted: .active; case .request: .request; case .deleted: .deleted }
+        let listed = state
         // A DM whose other member has not accepted yet is a request this account sent (on a new
         // phone too), not a friend.
         let outgoing = commit.commit.kind == .dm && mine == .accepted
@@ -623,7 +627,7 @@ extension MessagesEngine {
         }?.commit.commit.actorAccount
         try await store.write { db in
             try self.insertConversation(
-                chain, state: chain.receiveState.role(of: account) == nil ? .left : state, mutedUntil: info.mutedUntil,
+                chain, state: chain.receiveState.role(of: account) == nil ? .left : listed, mutedUntil: info.mutedUntil,
                 generation: info.generation, in: db, nowMs: now, own: account
             )
             if let id = try db.conversationRowID(conversation) {
@@ -643,6 +647,23 @@ extension MessagesEngine {
             await self.readHistory()
         }
         return conversation
+    }
+
+    /// A DM listed as accepted only because the server reports a member as accepted until the
+    /// first message (api §8): the other side made it, this account never accepted them (its
+    /// contact not accepted), and nothing is in it yet (the request row comes before the message
+    /// that starts the request). Only then may a request row make it a request: an empty
+    /// conversation has no history a server could hide (add-friends-redesign §3.2: an Add, or any
+    /// first message, reached an online phone as an accepted conversation).
+    nonisolated static func neverAnswered(_ conversation: Int64, own: ID16?, in db: Database) throws -> Bool {
+        guard own != nil,
+              let kind = try db.int("SELECT kind FROM conversation WHERE id = ?", [conversation]), kind == 0,
+              let peerState = try db.int(
+                  "SELECT p.state FROM conversation c JOIN contact p ON p.id = c.peer_contact_id WHERE c.id = ?", [conversation]
+              ),
+              peerState != 1
+        else { return false }
+        return try db.int("SELECT 1 FROM message WHERE conversation_id = ? LIMIT 1", [conversation]) == nil
     }
 
     // MARK: Envelope rows (protocol §8 "Opening")

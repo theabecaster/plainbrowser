@@ -10345,6 +10345,66 @@ intro opens that sheet, so the sheet now has no music and no glyph (`PassportFlo
 `PassportSoundtrack` and `FixedChoices.passportMusicOncePerLaunch` went with it. Found by the
 release check: the update path's Messages entry showed the music glyph in Passport's header.
 
+## Add Friends: one screen for every way to add someone (2026-12-07, add-friends-ux lane)
+
+- **Owner (2026-12-07), after the TestFlight build:** "the adding friends is a bit cumbersome…
+  that whole adding friends part is a bit confusing", and People Nearby "more present". Audit,
+  research and proposal: `docs/research/add-friends-redesign.md`; mockups
+  `docs/research/add-friends-mockups.html`. Approved as proposed, with three choices: Add stays in
+  place ("Requested" with Message, no jump into the chat); the word is "Username" on screen
+  (`handle` in code); the Messages header has Add Friends and New Message leading and the user's
+  own picture (the Passport) trailing.
+- **One screen, opened the same way from everywhere** (`FeatureUI/AddFriends/`): the Username
+  field, its result row, Friend Requests, Nearby, In Person, Requested. It is the Passport sheet's
+  first screen when a Messages control opens it (`PassportCoordinator.root`), pushed from the
+  Passport's single Add Friends row. Folded into it: the Passport's Scan a Code, Share My Link, Add
+  a Friend, Requests and People Nearby rows, the Add a Friend screen, the Requests screen and the
+  typed-handle found card. Invite a Friend went: the link's page already offers Get Plain.
+- **Answered in the row, kept until the screen closes:** no timed removal, which would race a tap
+  and move VoiceOver's focus (Codex design round 1).
+- **Search budget:** exact usernames only (no directory of people). Automatic lookups after a 1 s
+  pause on 3+ characters, at most 10 per screen (`FixedChoices.addFriendsAutoLookups`); Return
+  always looks up; answers are cached for the screen. The server's 60-an-hour limit stays.
+- **The person card replaces the found card** for scans and links: no title, no seal. A scan still
+  pins `verified`. A code that doesn't match offers Scan Again, never Add. A key change shows only
+  in the conversation, except a scan that matched the new key (Check Code's path), which keeps
+  Accept.
+- **An Add sends one hidden message.** The server makes a DM a request only with its first message
+  bundle (api §8), so an Add with nothing sent reached no one (proved by the live test
+  `anAddWithNoMessageIsARequest`, which failed before). The Add now sends a `met` with a fresh
+  number no phone shows (protocol §9: renders as nothing, never notifies, grants no trust; a scan
+  sends its code's number as before), and a DM the Add created fresh lists at once as a request this
+  account sent (`createDM(asksFirst:)`; every way to accept needs that DM, whose id is fixed).
+  The request's one message is spent, so a typed "hi" waits for the accept, as after a scan.
+- **An online phone saw an Add as an empty conversation.** The server lists a DM's members as
+  accepted until the first message (api §8); a phone that read the DM's commit before the `met`
+  listed it as accepted, and a later request row never makes an accepted conversation a request.
+  Now a request row does move a DM the other side made that this account never answered (no
+  message of its own, its contact not accepted): nothing of the account's own is hidden by it
+  (`neverAnswered`). The same race hit any first message to an online phone (the live test
+  `twoAccountsTalk` failed on `messages` before). Replying in a DM request accepts it on the
+  device too, as the server does with that bundle.
+- **The server makes a new DM a request at its creation** (lead, 2026-12-07: "Add with no message,
+  or the DM's arrival, must always surface as a request until accepted"). A phone that read the
+  DM before the first message listed the creator as a friend, and the engine never turns a stored
+  conversation back into a request; the engine alone could not tell "accepted" from "no message
+  yet" (a second device of an account that accepted reads the same state). So
+  `POST …/commits` for a DM create puts the other member in `request` (generation 1, counted
+  against the creator's new-request limit, refused with `rate_limited` at the 21st of a day) unless
+  it accepted the creator before; the first message is the request's one message. Flow tests:
+  `TestDMRequests`, `TestRequestAndGroupLimits`. The engine's request-row rule stays as a backstop
+  for a server without this change. Needs the server deployed with the app.
+- **People Nearby moves into Add Friends** as a section, driven straight by `NearbySession`: off
+  until Turn On (once; kept in `plain.addFriends.nearbyOff`), then on whenever Add Friends is on top
+  and Plain in front, paused under a sheet over it (a person card, the scanner). The transport,
+  server and session are the nearby-v2 lane's; its live adds and accepts plug into the rows.
+- **Requested people can be invited to a group** (`MessagesUIModel.requested`): the group invite
+  reaches them as a request (api §8), and the engine already holds their pin from the Add.
+- **Site Comments:** "Add @leo" (Add Friends with Leo found) or "Message @leo" for a friend, in the
+  comment's menu, signed in.
+- **The `/@username` page** says "Message @abe on Plain." and "Have Plain? Open it. New here? Get
+  it, then come back to this page." It never claims the person "wants" anything: a link can be
+  forwarded.
 ## People Nearby, second build: why it found nobody, and finding people without Local Network (2026-12-07, nearby-v2 lane)
 
 The owner's first real test (two iPhones, TestFlight 2612062316, one home Wi-Fi) stayed on

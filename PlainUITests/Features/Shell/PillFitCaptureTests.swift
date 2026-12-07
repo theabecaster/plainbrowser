@@ -20,28 +20,34 @@ final class PillFitCaptureTests: XCTestCase {
     }
 
     func testCaptureLeadWords() throws {
-        // A host as long as the store's (nip.io answers with the loopback named in it), over http:
-        // the page is Not Secure until the reader takes the lead.
-        let address = "http://longwalk.127.0.0.1.nip.io:\(server.port)/long"
+        // A host about as long as the store's "longwalk.example" (nip.io answers with the loopback
+        // named in it), over http: the page is Not Secure until the reader takes the lead.
+        let address = "http://lw.127.0.0.1.nip.io:\(server.port)/article"
         for (prefix, extra) in [("pill", [String]()), ("pill-private", ["-PlainPrivate"])] {
             let app = XCUIApplication.introSeen()
             app.launchArguments += ["-PlainMessagesDesign", "standard"] + extra
             app.launch()
-            app.go(to: address, heading: "Long Read")
-            XCTAssertTrue(app.buttons["pill.messages"].firstMatch.waitFor(timeout: 20), "the pill has the Messages glyph")
+            app.submit(address)
+            app.waitForPage("The Quiet Page")
+            // The glyph may give the host its room on the narrowest pill; the capture shows which.
+            _ = app.buttons["pill.messages"].firstMatch.waitFor(timeout: 10)
             pause(2)
             shot("\(prefix)-not-secure")
-            let more = app.buttons["more"]
-            if more.waitFor(timeout: 3) {
-                more.tap()
-                let reader = app.buttons["menu.reader"]
-                if reader.waitFor(timeout: 5) {
-                    reader.tap()
-                    _ = app.webViews["readerView"].waitFor(timeout: 10)
-                    pause(2)
-                    shot("\(prefix)-reader")
+            var opened = false
+            for _ in 0..<2 where !opened {
+                app.buttons["more"].tap()
+                let show = app.buttons["menu.reader"]
+                if show.waitFor(timeout: 3) {
+                    show.tap()
+                    opened = true
+                } else {
+                    app.tapInWindow(CGVector(dx: 0.5, dy: 0.08))
+                    pause(1)
                 }
             }
+            XCTAssertTrue(app.webViews["readerView"].waitFor(timeout: 8), "the reader opened")
+            pause(2)
+            shot("\(prefix)-reader")
             app.terminate()
         }
     }

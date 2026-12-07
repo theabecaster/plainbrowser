@@ -45,6 +45,7 @@ final class PillMotionCaptureTests: XCTestCase {
             _ = innerScreen
             // A host of another length, so the resting label's width changes with the text.
             field.typeText("http://a-longer-host-name.127.0.0.1.nip.io:\(server.port)/b\n")
+            // The video (scripts outside the test) shows the morph; the burst marks where it is.
             burst("\(layout)-go", seconds: 5)
             pause(3)
             // The sidebar's toggle (the tabs slot), shown and hidden, where the layout has one.

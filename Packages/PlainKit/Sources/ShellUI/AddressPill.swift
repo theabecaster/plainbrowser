@@ -1321,6 +1321,51 @@ final class AddressPill: UIView {
         rim.alpha = min(max(progress, 0), 1)
     }
 
+    // MARK: The search sheet's morph
+
+    /// The host's width while the pill morphs to a narrower rest: the rest's own room, so the
+    /// host is cut as it will rest from the morph's first frame instead of changing at its end.
+    private lazy var hostMorphRoom: NSLayoutConstraint = hostLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 0)
+
+    /// The search sheet's morph scales the whole pill between the open field and the resting pill
+    /// (`SearchSheetGeometry.transform`, transform only). Scaled with it, the host's text, the
+    /// field's text and the glyphs stretched (the inner screen upright: the field is much wider
+    /// than the resting pill; owner, 2026-12-07: "looks stretched weird for a slight second").
+    /// Each is drawn back at its own size here, by the inverse scale, and kept at the edge it is
+    /// pinned to (the field and the leading glyphs at the leading end, Reload at the trailing
+    /// end, the host at the middle), so only the glass changes size. While the scale is not 1 the
+    /// content is clipped to the glass, so a long address never draws outside it. `restWidth`:
+    /// the resting pill's width, for the host's room. Transform only: no layout per frame.
+    func setMorphScale(x sx: CGFloat, y sy: CGFloat, restWidth: CGFloat?) {
+        let morphing = abs(sx - 1) > 0.001 || abs(sy - 1) > 0.001
+        let content = glass.contentView
+        if content.clipsToBounds != morphing { content.clipsToBounds = morphing }
+        // The host's room at rest, set once per morph (a layout of the pill only then).
+        let room = restWidth.map { max(0, $0 - hostLeading.constant + hostTrailing.constant - messagesReserve) }
+        if morphing, let room, room < hostLabel.bounds.width - 0.5 || hostMorphRoom.isActive {
+            if hostMorphRoom.constant != room || !hostMorphRoom.isActive {
+                hostMorphRoom.constant = room
+                hostMorphRoom.isActive = true
+                UIView.performWithoutAnimation { layoutIfNeeded() }
+            }
+        } else if !morphing, hostMorphRoom.isActive {
+            hostMorphRoom.isActive = false
+            setNeedsLayout()
+        }
+        let bounds = content.bounds
+        for view in content.subviews where view !== progressBar {
+            guard morphing, sx > 0, sy > 0 else {
+                if view.transform != .identity { view.transform = .identity }
+                continue
+            }
+            let x = view.center.x
+            // Pinned to its edge: the leading or trailing end it sits at; the host at the middle.
+            let edge = view === hostLabel ? x : view === textField || x < bounds.midX ? bounds.minX : bounds.maxX
+            let shift = (x - edge) * (1 - sx) / sx
+            view.transform = CGAffineTransform(translationX: shift, y: 0).scaledBy(x: 1 / sx, y: 1 / sy)
+        }
+    }
+
     /// Shows `accessory` at the field's trailing end. No layout outside the field: its text area
     /// is the field's own business within the pill.
     func setAccessory(_ next: Accessory) {

@@ -948,6 +948,20 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     public func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        #if DEBUG
+        // Frame strips of the close after Go (`-PlainGoAfter <seconds>`): Return goes that much
+        // later, so a UI test's screenshots are already running when the motion starts (XCUITest
+        // waits for the app to settle after each key).
+        if let delay = Self.debugGoAfter, !Self.debugGoPending {
+            Self.debugGoPending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self else { return }
+                if self.textFieldShouldReturn(textField) { textField.resignFirstResponder() }
+                Self.debugGoPending = false
+            }
+            return false
+        }
+        #endif
         let signposter = Signposts.signposter
         let state = signposter.beginInterval(Signposts.addressSubmit)
         // Browse for Me armed from the field: Return browses for what would search.
@@ -1939,6 +1953,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     #if DEBUG
     /// `-PlainAnimationSpeed <share>`: Debug builds only, for the page sheet's frame strips.
     static let debugAnimationSpeed: Float? = debugNumber("-PlainAnimationSpeed").map { Float($0) }
+    /// `-PlainGoAfter <seconds>`: Debug builds only; Return goes this much later (frame strips).
+    static let debugGoAfter: TimeInterval? = debugNumber("-PlainGoAfter")
+    /// A delayed Go is waiting (`-PlainGoAfter`); the Go itself runs once.
+    static var debugGoPending = false
 
     /// Frame strips of any motion (`-PlainAnimationSpeed`): the window's animations and the
     /// springs `SpringDriver` drives run at that share of their speed from launch.

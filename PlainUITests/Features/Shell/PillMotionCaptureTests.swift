@@ -28,16 +28,17 @@ final class PillMotionCaptureTests: XCTestCase {
 
     func testCaptureGoAndSidebar() throws {
         for layout in ["default", "left"] {
-            let app = XCUIApplication.introSeen()
-            app.launchArguments += ["-PlainAnimationSpeed", "0.1"] + (layout == "default" ? [] : ["-PlainTabLayout", layout])
+            // Go: the open field back to the resting pill. The app goes 1.5 s after Return
+            // (`-PlainGoAfter`), so the screenshots are already running when the motion starts.
+            var app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainAnimationSpeed", "0.1", "-PlainGoAfter", "1.5"]
+                + (layout == "default" ? [] : ["-PlainTabLayout", layout])
             app.launch()
             app.submit(server.address("/a"))
-            app.waitForPage("Page A", timeout: 30)
+            app.waitForPage("Page A", timeout: 40)
             pause(4)
             shot("\(layout)-resting")
-            // Go: the open field back to the resting pill.
-            let pill = app.buttons["addressPill"].firstMatch
-            pill.tap()
+            app.buttons["addressPill"].firstMatch.tap()
             let field = app.textFields["searchField"]
             _ = field.waitFor(timeout: 10)
             pause(4)
@@ -45,20 +46,19 @@ final class PillMotionCaptureTests: XCTestCase {
             _ = innerScreen
             // A host of another length, so the resting label's width changes with the text.
             field.typeText("http://a-longer-host-name.127.0.0.1.nip.io:\(server.port)/b\n")
-            // The video (scripts outside the test) shows the morph; the burst marks where it is.
-            burst("\(layout)-go", seconds: 5)
-            pause(3)
-            // The sidebar's toggle (the tabs slot), shown and hidden, where the layout has one.
-            let toggle = app.buttons["tabs"].firstMatch
-            if layout != "default", toggle.waitFor(timeout: 3) {
-                toggle.tap()
-                burst("\(layout)-toggle-a", seconds: 4)
-                pause(2)
-                if toggle.waitFor(timeout: 3) {
-                    toggle.tap()
-                    burst("\(layout)-toggle-b", seconds: 4)
-                }
-            }
+            burst("\(layout)-go", seconds: 8)
+            app.terminate()
+            guard layout != "default" else { continue }
+            // The sidebar's toggle, pressed by the app itself at 10 s and 14 s
+            // (`-PlainSidebarToggleAfter`), on a page opened at launch.
+            app = XCUIApplication.introSeen()
+            app.launchArguments += [
+                "-PlainAnimationSpeed", "0.1", "-PlainTabLayout", layout, "-PlainSidebarToggleAfter", "10",
+                "-PlainOpen", server.address("/a"),
+            ]
+            app.launch()
+            _ = app.buttons["addressPill"].firstMatch.waitFor(timeout: 10)
+            burst("\(layout)-toggle", seconds: 18)
             app.terminate()
         }
         // A screen recording running beside the test on the test Mac stops here, while the

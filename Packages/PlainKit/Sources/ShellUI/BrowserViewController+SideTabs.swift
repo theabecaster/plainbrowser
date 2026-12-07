@@ -507,6 +507,18 @@ extension BrowserViewController {
     /// its motions with pauses, for a screen recording of the inner screen (XCUITest can't drive
     /// it there): titles in and out, a tab picked, a tab opened and closed, the sidebar hidden
     /// and back.
+    /// `-PlainSidebarToggleAfter <seconds>`: the sidebar's toggle pressed by the app itself, then
+    /// again 4 s later, so a UI test's screenshots run through the motion (XCUITest waits for
+    /// the app to settle after its own taps).
+    public func debugSidebarToggle(after delay: Double) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            _ = self?.toggleSidebar()
+            try? await Task.sleep(for: .seconds(4))
+            _ = self?.toggleSidebar()
+        }
+    }
+
     public func debugSidebarWalk(after delay: Double) {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))

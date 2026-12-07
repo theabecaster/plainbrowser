@@ -587,7 +587,9 @@
         "scripts/store-shots.sh",
         "scripts/store-frame.swift",
         "scripts/store-shots.json",
-        "Packages/PlainKit/Sources/FeatureUI/Messages/MessagesFixtures.swift"
+        "Packages/PlainKit/Sources/FeatureUI/Messages/MessagesFixtures.swift",
+        "scripts/store-site/**",
+        "Packages/PlainKit/Sources/WebEngine/DemoProxy.swift"
       ],
       "classes": [
         "StoreShotsTests"

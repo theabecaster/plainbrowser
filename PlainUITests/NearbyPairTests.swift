@@ -97,7 +97,12 @@ final class NearbyPairTests: XCTestCase {
         handleField.typeText(handle)
         let next = app.buttons["passportHandleContinue"].firstMatch
         XCTAssertTrue(waitUntil(timeout: 20) { next.isEnabled }, "the handle is free")
-        next.tap()
+        // Continue, until the profile step is gone (a tap while the check settles can be lost).
+        for _ in 0..<4 where handleField.exists {
+            if next.exists, next.isHittable { next.tap() } else { handleField.typeText("\n") }
+            _ = handleField.waitForAbsence(timeout: 8)
+        }
+        XCTAssertFalse(handleField.exists, "the profile step finished")
         shot("\(handle)-signed-up")
     }
 

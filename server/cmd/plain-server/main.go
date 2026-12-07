@@ -122,7 +122,7 @@ func command(args []string) int {
 	env := &ops.Env{Pool: pool, Bucket: store, Clock: c, Out: os.Stdout, ReadOnly: readOnly,
 		// A ban also deletes the account's Site Comments likes, and its
 		// replies stop counting until an unban.
-		Auth: &auth.Service{Pool: pool, Clock: c, Log: log, Bucket: store, Cfg: auth.Config{Env: cfg.Env, TombstoneKey: cfg.TombstoneKey},
+		Auth: &auth.Service{Pool: pool, Clock: c, Log: log, Bucket: store, Cfg: auth.Config{Env: cfg.Env, TombstoneKey: cfg.TombstoneKey, Review: reviewSignIns(cfg)},
 			BanStep: comments.BanTx, UnbanStep: comments.UnbanTx},
 		Ready: func(ctx context.Context) ([]string, error) {
 			addr := cfg.Addr
@@ -147,4 +147,13 @@ func command(args []string) int {
 		return fail(err)
 	}
 	return 0
+}
+
+// reviewSignIns hands config's review sign-ins to the review command.
+func reviewSignIns(cfg config.Config) []auth.ReviewSignIn {
+	var out []auth.ReviewSignIn
+	for _, r := range cfg.Review {
+		out = append(out, auth.ReviewSignIn{Role: r.Role, Email: r.Email, Code: r.Code})
+	}
+	return out
 }

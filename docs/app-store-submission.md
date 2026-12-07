@@ -20,6 +20,12 @@ screenshots, 2026-10-05), `yxkh08us` (new age rating questions, due 2027-01-12),
 
 ## What still needs the owner, in order
 
+0. **Blocker: the notification filtering entitlement.** The App Store 1.0 release waits for Apple
+   to grant `com.apple.developer.usernotifications.filtering`, request **N86APMPNY9**, for the
+   notification extension. Nothing can check it through the API. The owner watches his email and
+   the developer portal for the grant. When it comes, apply it as `docs/messages-followups.md` §1
+   says, before the 1.0 build. What App Review sees with and without it:
+   `docs/app-review-guide.md`, "Notifications".
 1. **Marketing version.** The ASC version is `1.0`; `project.yml` has `MARKETING_VERSION: "0.1.0"`, and
    App Store Connect attaches only a build whose version string equals the version's. Set
    `MARKETING_VERSION: "1.0"` before the release build (recommended), or rename the ASC version to
@@ -65,7 +71,9 @@ screenshots, 2026-10-05), `yxkh08us` (new age rating questions, due 2027-01-12),
    accepts with the Program License Agreement. The API cannot read agreements: check Business >
    Agreements shows no pending agreement (an updated agreement blocks submission until accepted).
    No paid agreement, tax or banking is needed.
-6. **Demo account for App Review** (decision, blocks submission). See "App Review" below.
+6. **Demo account for App Review** (built on `review-ready`; the lead runs the steps in
+   `docs/app-review-guide.md`, "Steps for the lead"). Review Information then takes the address
+   and the code (below).
 7. **Accessibility Nutrition Labels** (optional, voluntary today). Two drafts exist (iPhone, iPad);
    check and publish them, or delete them. See below.
 8. **Moderation gates (Guideline 1.2, block submission):** the production server runs the seeded
@@ -177,44 +185,63 @@ all fixed or recorded here).
 
 ### App Review information
 
+Set in App Store Connect when the build is chosen. The review accounts and why they're safe are in
+`docs/app-review-guide.md` ("The review accounts") and decisions ("App Review: the review accounts").
+
 | Field | Value |
 |---|---|
 | Contact (name, phone, email) | Copied from the app's TestFlight beta review contact (not printed here) |
-| Sign-in required | No: browsing needs no account; Messages is optional |
-| Demo account | None yet (owner decision below) |
-| Notes | Below |
+| Sign-in required | **Yes** |
+| User name | The reviewer's address: `scripts/review-account.sh address` (Keychain `plain-review-account`). It is never written in the repo |
+| Password | The reviewer's fixed 6-digit code: `scripts/review-account.sh code` copies it to the clipboard |
+| Attachment | Recommended: a 30-second screen recording of the sign-in and Plain Team's hello (guide, Gap 3) |
+| Notes | Below (about 3,000 bytes of 4,000, with the code pasted) |
 
 ```
-Plain is a web browser. Every browsing feature works without an account.
+Plain is a web browser for iPhone and iPad (iOS 27.2 or later), free, with no purchases or ads. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account.
 
-Messages is optional: end-to-end encrypted chat between Plain users. It needs a free account. To try it, open any page, tap the More (•••) button, then Messages. Choose Continue with Apple (any Apple Account) or Continue with Email (we email a 6-digit code; there is no password), then pick a name and a username. Sign-up is open and needs no invite.
+SIGN IN (no email is sent)
+1. Tap the Messages button (two speech bubbles) at the left end of the address bar.
+2. Tap Continue with Email, enter the User Name above, tap Continue.
+3. On the code screen, enter the Password above. It is this address's fixed sign-in code and does not expire. No email arrives.
+Sign-in code: <paste at submission>
+The account is @plain.review. Notifications are optional. If Plain says your Messages key hasn't arrived, tap Set Up on This iPhone.
 
-To exchange messages you need a second account on another device: add each other by username.
+MESSAGES
+About 15 seconds after you sign in, Plain Team (@plain.team), a test account that answers automatically, opens a chat and says hello. Reply, send a photo or a link, or touch and hold a message to react or reply. Only the devices in the chat can decrypt it, not our server; a report shares the reported messages with us.
+Add Friends (person+ button in Messages): by username, or Show My Code and Scan Code. People Nearby needs two phones, each signed in to a different account, on the same Wi-Fi: on both, open Add Friends, tap Turn On under Nearby and allow Local Network.
 
-Site Comments: on a loaded website in a regular (not private) tab, More (•••), then Site Comments. Reading needs no account; posting needs the same account as Messages.
+SITE COMMENTS
+Open plainbrowser.com in a regular tab, tap More (•••), then Site Comments. Plain Team's comments are there.
 
-Moderation (Guideline 1.2): Messages are end-to-end encrypted, so our server cannot read them. Users can report received messages and comments, and block other users, from the message, the comment, the chat menu and message requests. Comments pass a word and link filter. Reports are reviewed within 24 hours. A stranger's request carries one message until it is accepted. Users agree to the Terms of Use (https://plainbrowser.com/terms) when they sign in. Delete Account is in the Passport (the account screen).
+REPORT AND BLOCK (Guideline 1.2)
+- Message: touch and hold, Report…
+- Chat: tap its name at the top, or touch and hold it in the list: Report… or Block.
+- Friend request: its •••, Report… or Block.
+- Comment: touch and hold, Report or Block @username (their comments leave at once).
+The Terms (plainbrowser.com/terms), agreed at sign-in, do not tolerate objectionable content or abusive users. We act on every report within 24 hours: we remove what breaks the rules and end the author's account. Comments pass a word and link filter. Messages can't be scanned (end-to-end encrypted), so a stranger's request carries one message until accepted, and sending is rate-limited.
 
-Encryption: Plain uses only the encryption built into iOS (CryptoKit, Security, URLSession). ITSAppUsesNonExemptEncryption is NO.
+DELETE ACCOUNT
+Messages, your picture (top right), Delete Account (last row). It may ask for the same code again. It deletes the account and its data, comments included. If you delete the demo account early, write to us and we will restore it within hours.
 
-Plain asks for camera, microphone and location only when a website asks (and the camera to scan a friend's code, the microphone for dictation in the search field).
+DEFAULT BROWSER
+Settings > Apps > Default Apps > Browser App > Plain. Links from other apps then open in Plain, straight to the page.
+
+PERMISSIONS
+Asked only when needed: camera, microphone or location when a website asks; the camera to scan a friend's code or take a photo in a chat; Local Network for People Nearby.
+
+ENCRYPTION
+Only the encryption built into iOS (CryptoKit, Security, URLSession). ITSAppUsesNonExemptEncryption is NO.
 ```
 
-**Demo account (Owner decision, blocks submission).** Guideline 2.1 asks for full access to
-account features, and open sign-up isn't enough. Two limits shape it: email sign-in sends a
-one-time code to an inbox the reviewer can't read, and Messages history is end-to-end encrypted
-with keys in the account's iCloud Keychain, so a reviewer's device sees only messages that arrive
-after it signs in. Options:
-
-- **A (recommended): a review account with a fixed code.** A server change: one allowlisted
-  address (for example `appreview@plainbrowser.com`) accepts a fixed 6-digit code, production
-  only, logged, removable after review. Plus a second account, `plainreview2`, already friends
-  with it, on a device the owner keeps signed in, that answers a message. Review Information:
-  Sign-in required **Yes**; user name the address; password "the code is 000000 (email
-  sign-in)"; notes add "plainreview2 is a friend: send it a message and it replies."
-- **B: a test Apple Account for Sign in with Apple.** No server change, but Apple's two-factor
-  prompt goes to the owner's trusted number, which reviewers handle badly.
-- **C: none.** Rely on Sign in with Apple and the notes. Most likely to draw a 2.1 rejection.
+Every path above was checked against the code on 2026-12-07:
+- the Messages glyph in the pill: `ControlRules.pillMessages`;
+- the Passport is the user's picture in the Messages header;
+- Delete Account is the Passport's last row;
+- the chat's title opens its info, with Report and Block (`ConversationViewController`, `ChatInfoView`);
+- People Nearby's Turn On is in Add Friends (`AddFriendsModel`); the composer offers the camera (`ChatComposerView`);
+- the list row's menu has Report and Block;
+- a comment's menu has "Block @user".
 
 Sign-ups must stay open and under `max_accounts`, and the away switch off, while in review
 (readiness B6).
@@ -377,8 +404,10 @@ one Codex design round:
    build id.)
 4. Export compliance: no question appears (`ITSAppUsesNonExemptEncryption = NO`). If it does
    appear: "Uses encryption: Yes, only encryption within Apple's operating system; exempt", no documents.
-5. Check the owner items above are done (App Privacy published, DSA answered, agreements clear,
-   demo account in Review Information if chosen).
+5. Check the owner items above are done: the filtering entitlement applied (item 0), App Privacy
+   published, DSA answered, agreements clear. Run the review-account steps
+   (`docs/app-review-guide.md`), with a `reset` and `review setup` last, so the reviewer starts
+   with no keys.
 6. **Add for Review**, then **Submit to App Review**. Release is manual: after approval, press
    **Release This Version**.
 

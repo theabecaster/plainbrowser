@@ -35,7 +35,7 @@ All read 2026-12-06.
 | B4 | CoreBluetooth in the binary without a usage string | **Closed (nearby-mpc lane, 2026-12-06)** | People Nearby moved to Network.framework Bonjour (Multipeer Connectivity is deprecated in iOS 27). The CoreBluetooth transport is deleted. A Release build for iOS links no CoreBluetooth in the app or any extension, and `nm -m` finds no `CBCentralManager`, `CBPeripheralManager` or `CBUUID` symbol |
 | B5 | Site Comments' word filter is empty | **Fixed (word-filter lane, 2026-12-06); Owner deploys** | 1.2 asks for "a method for filtering objectionable material from being posted". `server/internal/comments/blocked-words.txt` now holds 249 slurs, hate terms and sexually explicit terms from LDNOOBW (en, es; CC-BY-4.0), trimmed of words with innocent uses, matched by whole words. It goes live with the next production server deploy |
 | B7 | People Nearby ships dormant (2.5.19) | **Closed (nearby-mpc lane, 2026-12-06)** | People Nearby is wired whenever Info.plist lists its Bonjour service, which Release does: it ships visible and working |
-| B6 | A reviewer can sign in | **Owner** | Messages and Site Comments need an account. Put a demo account (an email that receives codes, or steps for Sign in with Apple) in App Review notes; sign-up must be open and under `max_accounts` while in review, and the away switch off |
+| B6 | A reviewer can sign in | **Built (review-ready, 2026-12-07); Lead deploys** | A fixed-code review account `@plain.review` and its friend `@plain.team` (a bot), safe on production: `docs/app-review-guide.md`, decisions "App Review: the review accounts". Sign-up must stay open and under `max_accounts` while in review, and the away switch off |
 
 ## Info.plist and entitlements, every target
 

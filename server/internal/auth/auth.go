@@ -48,6 +48,8 @@ type Config struct {
 	// MailDailyBudget is the service's daily sign-in email budget (M21).
 	// 0: 90.
 	MailDailyBudget int
+	// Review is App Review's fixed-code sign-ins (review.go). Empty: none.
+	Review []ReviewSignIn
 }
 
 // Hooks are the parts of other specs that auth's transactions call. The

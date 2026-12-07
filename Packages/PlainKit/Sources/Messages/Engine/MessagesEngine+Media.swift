@@ -150,7 +150,8 @@ extension MessagesEngine {
         copyingMessages.remove(messageRow)
         let still = (try? await store.read { db in try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [messageRow, client.bytes]) != nil }) ?? false
         guard copied, still else {
-            // Deleted meanwhile (its files go with it), or the picked files were gone: nothing goes.
+            // Deleted meanwhile, or the picked files were gone: nothing goes, and no copy stays.
+            for c in copies { try? FileManager.default.removeItem(at: outgoing.appending(path: c.name)) }
             _ = try? await store.write { db in try db.execute(sql: "DELETE FROM message WHERE id = ? AND client_id = ?", arguments: [messageRow, client.bytes]) }
             await sweepAttachmentFiles()
             await publishAll()
@@ -383,6 +384,7 @@ extension MessagesEngine {
                 await retryLater(item, message: message, messageID: messageID, conversation: conversation)
                 return
             } catch UploadError.final(let reason) {
+                if Task.isCancelled { return }
                 await failUpload(message: message, outbox: read.outboxID, client: client, conversation: conversation, reason: reason)
                 return
             } catch {
@@ -577,7 +579,10 @@ extension MessagesEngine {
             return
         }
         let next = nowMs + UInt64(ladder[attempts - 1] * 1000)
+        let clientBytes = ID16(uuidString: messageID)?.bytes ?? Data()
         _ = try? await store.write { db in
+            // The message itself, by its client id: a row number can be taken again after a delete.
+            guard try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [message, clientBytes]) != nil else { return }
             try db.execute(
                 sql: "UPDATE attachment SET attempts = ?, next_attempt_at = ?, state = CASE WHEN state = 11 THEN 10 ELSE state END WHERE message_id = ? AND direction = 1 AND state IN (10, 11)",
                 arguments: [attempts, Int64(next), message]
@@ -591,6 +596,7 @@ extension MessagesEngine {
     private func failUpload(message: Int64, outbox: Int64, client: ID16, conversation: ID16, reason: String) async {
         guard let store else { return }
         _ = try? await store.write { db in
+            guard try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [message, client.bytes]) != nil else { return }
             try db.execute(sql: "UPDATE message SET state = 2 WHERE id = ? AND state = 0", arguments: [message])
             try db.execute(sql: "UPDATE outbox SET state = 3, last_error = ? WHERE id = ? AND client_id = ? AND state = 6", arguments: [reason, outbox, client.bytes])
             try db.execute(sql: "UPDATE attachment SET state = 10 WHERE message_id = ? AND state = 11", arguments: [message])
@@ -779,7 +785,7 @@ extension MessagesEngine {
             if case .http(let status, _, _, _) = error { return status >= 500 || status == 429 }
             return false
         }() {
-            await failLoad(load.attempts, auto: load.auto, finish: finish)
+            await failLoad(row, load.attempts, auto: load.auto, finish: finish)
         } catch let error as APIError {
             if case .http(410, _, _, _) = error { return await finish(state: .expired) }
             await finish(state: .failed)
@@ -791,18 +797,22 @@ extension MessagesEngine {
                 _ = try? await store.write { db in try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1", arguments: [row]) }
                 return
             }
-            await failLoad(load.attempts, auto: load.auto, finish: finish)
+            await failLoad(row, load.attempts, auto: load.auto, finish: finish)
         }
     }
 
     /// The network: the row goes back to `remote` and, if it loads by itself, tries again on the
     /// ladder; a tap asks again at any time.
     private func failLoad(
-        _ attempts: Int64, auto: Bool, finish: (StoredAttachmentState, String?, UInt64?) async -> Void
+        _ row: Int64, _ attempts: Int64, auto: Bool, finish: (StoredAttachmentState, String?, UInt64?) async -> Void
     ) async {
         let ladder = FixedChoices.messagesTransferRetries
         let next = auto && Int(attempts) < ladder.count ? nowMs + UInt64(ladder[Int(attempts)] * 1000) : nil
         await finish(.remote, nil, next)
+        // Past its ladder it waits for a tap ("Tap to load"), never retrying by itself again.
+        if next == nil, auto {
+            _ = try? await store?.write { db in try db.execute(sql: "UPDATE attachment SET auto = 0 WHERE id = ? AND state = 0", arguments: [row]) }
+        }
     }
 
     private nonisolated static func isImage(_ url: URL) -> Bool {

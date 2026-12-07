@@ -10480,7 +10480,10 @@ unsent available time frame or however iMessage does this."
   the commit, whatever their age, and again after a crash (S12.5); a message whose items are all
   up but whose body was never written is picked up again; rows left mid-transfer by a dead process
   reset at the next start; a message's items share one retry time; an edit that reaches a copy
-  still on its way keeps the copy's photos and changes only its caption.
+  still on its way keeps the copy's photos and changes only its caption. Round 2 checked those fixes and
+  found 2 blocking and 1 should-fix, fixed the same day: copies of a send deleted during its copy
+  are removed at once; every failure write names its message by client id too; a load that used
+  up its retries waits for a tap instead of retrying on every reconnect. **Not reviewed again.**
 ## Glyphs and motion: one reference, `Glyph` and motion by kind (owner, 2026-12-07, design-system-motion)
 
 - **Chosen:** `docs/ui-motion.md` is the one reference for symbols and motion. `Glyph` (DesignSystem)

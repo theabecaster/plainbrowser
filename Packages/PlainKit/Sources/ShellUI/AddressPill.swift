@@ -339,10 +339,10 @@ final class AddressPill: UIView {
     /// "Not Secure — host": cut at the head it read "…ure — localhost". There the warning
     /// becomes its symbol and the host stays whole.
     private func fitHostText() {
-        if fitsNarrowRow, let plain = privateUnmarked, bounds.width > 0 {
+        if fitsNarrowRow, let plain = privateUnmarked, yieldWidth > 0 {
             return fitPrivateHost(plain, compact: privateCompactUnmarked)
         }
-        guard notSecure, let full = restingText, let compact = compactText, bounds.width > 0 else { return }
+        guard notSecure, let full = restingText, let compact = compactText, yieldWidth > 0 else { return }
         var wanted = full
         // The top bar's narrow pill, or beside a glyph: the warning gives way before the host.
         if shortensWarning || reloadFace != .hidden || showsDarkPages {
@@ -1237,7 +1237,7 @@ final class AddressPill: UIView {
     private var hostRoom: CGFloat {
         let glyphs = (showsDarkPages ? Metrics.tapTarget : 0) + messagesReserve
         let leading = glyphs > 0 ? Spacing.xxs + glyphs : hostLeading.constant
-        return bounds.width - leading + hostTrailing.constant
+        return yieldWidth - leading + hostTrailing.constant
     }
 
     /// Ink, or `Palette.privateGlyph` on the always-dark private glass, as the bar's glyphs (the
@@ -1354,9 +1354,12 @@ final class AddressPill: UIView {
         if restAt != morphRestWidth {
             morphRestWidth = restAt
             Motion.animate(Motion.quick, changes: { self.updateAppearanceYield() })
+            // The host's text as it will rest: the warning in words or as its symbol, by the
+            // resting room (`hostRoom` reads the resting width while it is set).
+            fitHostText()
         }
         // The host's room at rest, set once per morph (a layout of the pill only then).
-        let room = restWidth.map { max(0, $0 - hostLeading.constant + hostTrailing.constant - messagesReserve) }
+        let room = restWidth.map { _ in max(0, hostRoom) }
         if morphing, let room, room < hostLabel.bounds.width - 0.5 || hostMorphRoom.isActive {
             if hostMorphRoom.constant != room || !hostMorphRoom.isActive {
                 hostMorphRoom.constant = room

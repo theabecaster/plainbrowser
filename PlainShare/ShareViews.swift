@@ -1,6 +1,7 @@
 import DesignSystem
 import Messages
 import MessagesCore
+import SwiftUI
 import UIKit
 
 /// The link being shared: its title (or the text) and its site, on a paper card.
@@ -99,7 +100,7 @@ final class FaceView: UIView {
         layer.cornerRadius = bounds.width / 2
         for view in [label, glyph, imageView] { view.frame = bounds }
         label.font = ShareGrid.initialFont(side: bounds.width)
-        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: bounds.width * 0.36, weight: .semibold)
+        glyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: bounds.width).configuration
     }
 }
 
@@ -169,24 +170,16 @@ final class ShareAvatarView: UIView {
         UUID(uuidString: id.uuidString).map(ShareGrid.wash(for:)) ?? Palette.iconLetterFill
     }
 
-    /// The ring and the check appear together; the check springs in, as the in-app grid's does.
+    /// A selection mark (docs/ui-motion.md): the ring and the check fade in on `Motion.quick`,
+    /// nothing slides or scales, and no bounce on a tap; the crossfade under Reduce Motion.
     func setPicked(_ picked: Bool, animated: Bool) {
-        // Under Reduce Motion only the opacity changes: nothing scales.
-        let still = UIAccessibility.isReduceMotionEnabled
         let change = {
             self.ring.alpha = picked ? 1 : 0
-            self.ring.transform = picked || still ? .identity : CGAffineTransform(scaleX: 0.92, y: 0.92)
             self.check.alpha = picked ? 1 : 0
             self.checkGround.alpha = picked ? 1 : 0
-            self.check.transform = picked || still ? .identity : CGAffineTransform(scaleX: 0.4, y: 0.4)
         }
-        if animated, !UIAccessibility.isReduceMotionEnabled {
-            UIView.animate(springDuration: ShareGrid.pickDuration, bounce: ShareGrid.pickBounce, options: [.beginFromCurrentState], animations: change)
-        } else if animated {
-            UIView.animate(withDuration: Motion.crossfadeDuration, animations: change)
-        } else {
-            change()
-        }
+        guard animated else { return change() }
+        UIView.animate(Motion.orCrossfade(Motion.quick), changes: change)
     }
 
     override func layoutSubviews() {
@@ -290,8 +283,15 @@ final class TargetCell: UICollectionViewCell {
         accessibilityTraits = picked ? [.button, .selected] : .button
     }
 
+    /// A press gives `Motion.pressScale` on `quick` and comes back on it (docs/ui-motion.md).
     override var isHighlighted: Bool {
-        didSet { contentView.alpha = isHighlighted ? 0.55 : 1 }
+        didSet {
+            guard isHighlighted != oldValue else { return }
+            let pressed = isHighlighted && !UIAccessibility.isReduceMotionEnabled
+            UIView.animate(Motion.quick) {
+                self.contentView.transform = pressed ? CGAffineTransform(scaleX: Motion.pressScale, y: Motion.pressScale) : .identity
+            }
+        }
     }
 }
 

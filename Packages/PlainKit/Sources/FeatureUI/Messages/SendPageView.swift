@@ -159,7 +159,7 @@ public struct SendPageView: View {
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(reduceMotion ? .easeInOut(duration: Motion.crossfadeDuration) : .spring(duration: ShareGrid.composerDuration, bounce: 0), value: picked.isEmpty)
+        .animation(Motion.orCrossfade(Motion.content), value: picked.isEmpty)
         .overlay {
             if all.isEmpty {
                 PaperEmptyState(message: MessagesWording.emptyList, systemImage: "bubble.left.and.bubble.right")
@@ -258,9 +258,8 @@ public struct SendPageView: View {
     }
 
     private func toggle(_ id: UUID) {
-        let now = withAnimation(reduceMotion ? .easeInOut(duration: Motion.crossfadeDuration) : .spring(duration: ShareGrid.pickDuration, bounce: ShareGrid.pickBounce)) {
-            picks.toggle(id)
-        }
+        // A selection mark: fades on `quick`, no bounce on a tap (docs/ui-motion.md).
+        let now = withAnimation(Motion.orCrossfade(Motion.quick)) { picks.toggle(id) }
         Signposts.signposter.emitEvent(Signposts.messagesSharePick, "\(now ? "pick" : "unpick")")
     }
 
@@ -303,7 +302,6 @@ public struct SendPageView: View {
 private struct SendAvatar: View {
     let summary: ChatSummary
     let picked: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let side = ShareGrid.avatarSide
@@ -315,7 +313,6 @@ private struct SendAvatar: View {
                     .strokeBorder(Style.accent, lineWidth: ShareGrid.ringWidth)
                     .padding(-outset)
                     .opacity(picked ? 1 : 0)
-                    .scaleEffect(picked || reduceMotion ? 1 : 0.92)
             }
             .overlay(alignment: .bottomTrailing) {
                 if picked {
@@ -325,7 +322,7 @@ private struct SendAvatar: View {
                         .foregroundStyle(Color.white, Style.accent)
                         .background(Circle().fill(Color(uiColor: Palette.background)).padding(-2))
                         .offset(x: outset - 2, y: outset - 2)
-                        .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
+                        .transition(.opacity)
                 }
             }
             .padding(outset)
@@ -349,12 +346,15 @@ private struct SendAvatar: View {
     }
 }
 
-/// A tile under the finger dims, as a plain button does.
+/// A tile under the finger gives `Motion.pressScale` on `quick` (docs/ui-motion.md): feedback,
+/// not a bounce; nothing moves under Reduce Motion.
 private struct SendTileStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.55 : 1)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? Motion.pressScale : 1)
+            .animation(Motion.quick, value: configuration.isPressed)
     }
 }
 

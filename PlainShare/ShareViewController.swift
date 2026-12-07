@@ -3,6 +3,7 @@ import ImageIO
 import Messages
 import MessagesCore
 import PerfSignposts
+import SwiftUI
 import os
 import UIKit
 import UniformTypeIdentifiers
@@ -517,7 +518,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             self.view.setNeedsLayout()
         }
         if animated {
-            UIView.animate(springDuration: ShareGrid.composerDuration, bounce: 0, options: [.beginFromCurrentState], animations: change, completion: done)
+            UIView.animate(Motion.orCrossfade(Motion.content), changes: change) { done(true) }
         } else {
             change()
             done(true)

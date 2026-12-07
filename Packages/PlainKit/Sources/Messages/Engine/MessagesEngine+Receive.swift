@@ -383,9 +383,12 @@ extension MessagesEngine {
             }
             // Friends now: the friend who accepted sent their name with the accept, and this
             // account's name and photo go back (owner 2026-12-07: "I should get their name once
-            // they accept"). Off this row's processing: the queue does not wait for an upload.
+            // they accept"), again even where a message request carried them: a request deleted
+            // before it was read lost them (api §8, `void`). The photo goes under the ref already
+            // sent while the server keeps it. Off this row's processing: the queue does not wait
+            // for an upload.
             let conversation = r.conversationID
-            Task { await self.sendProfileIfNeeded(conversation) }
+            Task { await self.resendProfile(to: conversation) }
             // People Nearby shows the match live.
             let accepted = r.accountID.uuidString.lowercased()
             for c in acceptContinuations.values { c.yield(accepted) }

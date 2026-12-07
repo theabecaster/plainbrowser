@@ -131,6 +131,11 @@ extension MessagesEngine {
             await sendProfileIfNeeded(conversation)
             return
         }
+        // Asked for twice (a message, then the accept) while an upload ran: the first one sent it.
+        let sent = try? await store.read { db in
+            try db.int("SELECT profile_sent FROM conversation WHERE server_id = ?", [conversation.uuidString])
+        }
+        if sent == 1 { return }
         var uploaded: Uploaded?
         do {
             uploaded = try await uploadSealed(photo.jpeg, conversation: conversation, kind: .image)

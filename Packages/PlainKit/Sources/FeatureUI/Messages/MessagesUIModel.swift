@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import MessagesCore
 
 // What the Messages interface needs from its data, and nothing else. Every screen in
 // `FeatureUI/Messages` reads and writes through `MessagesUIModel`; the real service
@@ -23,6 +24,13 @@ nonisolated public struct ChatPerson: Identifiable, Hashable, Sendable {
         self.name = name
         self.handle = handle
         self.avatar = avatar
+    }
+
+    /// "@username" under the name. Nil while no name came: the handle is then the name already
+    /// (`ShownName`), and saying it twice reads as a mistake.
+    public var handleLine: String? {
+        guard !handle.isEmpty, name != ShownName.bare(handle) else { return nil }
+        return "@" + handle
     }
 }
 

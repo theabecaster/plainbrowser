@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Friends showed by username after a request was accepted (2026-12-07):** fixed on `messages`
+  (branch `friend-names`). Owner: "when I add some one by user name I should get their name once
+  they accept or we both accept and in the profile show the persons name always". The person who
+  asked never sent their name: names travel end-to-end encrypted with a message or an accept,
+  and Add sends no message. Now both sides send their name and photo when the request is
+  accepted (and group members when they join), the name shows in the list, the chat header,
+  Send in Plain, notifications and Info (large, with the username under it), and a stranger still
+  sees only the username until they accept. See decisions.md, "Friends get each other's name when
+  a request is accepted".
 - **A tap on a notification crashed Plain (2026-12-07):** fixed in TestFlight 2612070453.
   Crashed in TestFlight 2612070100. Owner: "crash in TestFlight multiple time swhen users click a
   notification". The notification delegate's methods were `nonisolated async`, so the system's

@@ -115,17 +115,24 @@ public actor SessionCookieVault {
             let encoder = PropertyListEncoder()
             encoder.outputFormat = .binary
             let data = try encoder.encode(cookies)
-            let folder = fileURL.deletingLastPathComponent()
+            var folder = fileURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try folder.setResourceValues(values)
             #if os(iOS)
             try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUnlessOpen])
             #else
             try data.write(to: fileURL, options: .atomic)
             #endif
             var url = fileURL
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try? url.setResourceValues(values)
+            do {
+                try url.setResourceValues(values)
+            } catch {
+                // Never a file of cookies a backup could carry.
+                _ = deleteFile()
+                return false
+            }
             return true
         } catch {
             return false
@@ -133,10 +140,13 @@ public actor SessionCookieVault {
     }
 
     /// Clear History and Data, or the store's profile deleted: the file goes, and any save
-    /// already on its way is dropped.
-    public func remove() {
+    /// already on its way is dropped. A file that can't be deleted is emptied instead, so no
+    /// cookie in it can come back; false when neither worked.
+    @discardableResult
+    public func remove() -> Bool {
         epoch += 1
-        _ = deleteFile()
+        if deleteFile() { return true }
+        return (try? Data().write(to: fileURL, options: .atomic)) != nil
     }
 
     private func deleteFile() -> Bool {

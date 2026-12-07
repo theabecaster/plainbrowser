@@ -64,17 +64,22 @@ public enum AppWebsiteData {
         return folder.appending(path: name + ".cookies", directoryHint: .notDirectory)
     }
 
-    /// The saved session cookies of `profile`'s store go (Clear History and Data, the profile
-    /// deleted). Before the store's own data is removed, so a check in between finds none to
-    /// put back. A profile whose store was not used this launch has its file removed directly.
+    /// The saved cookies of `profile`'s store go (Clear History and Data, the profile deleted)
+    /// while `clear` removes the store's own data: nothing is saved or put back in between
+    /// (`SessionCookieKeeper.forget`). A profile whose store was not used this launch has its
+    /// file removed directly.
     @MainActor
-    private static func forgetSessionCookies(ofProfile profile: ProfileID) async {
+    private static func forgetSessionCookies(
+        ofProfile profile: ProfileID, permanently: Bool = false, while clear: () async -> Void = {}
+    ) async {
         let store = profile == Profile.defaultID ? Self.store : profileStores[profile]
         if let store, let keeper = keepers[ObjectIdentifier(store)] {
-            await keeper.forget()
+            await keeper.forget(permanently: permanently, while: clear)
         } else {
             let name = profile == Profile.defaultID ? "default" : identifier(forProfile: profile).uuidString
-            await SessionCookieVault(fileURL: sessionCookiesFile(name)).remove()
+            let vault = SessionCookieVault(fileURL: sessionCookiesFile(name))
+            await vault.remove()
+            await clear()
         }
     }
 
@@ -105,7 +110,7 @@ public enum AppWebsiteData {
     @MainActor
     public static func removeProfileData(_ id: ProfileID) async {
         guard id != Profile.defaultID else { return }
-        await forgetSessionCookies(ofProfile: id)
+        await forgetSessionCookies(ofProfile: id, permanently: true)
         if let store = profileStores[id] { keepers[ObjectIdentifier(store)] = nil }
         profileStores[id] = nil
         let store = identifier(forProfile: id)
@@ -150,8 +155,10 @@ public enum AppWebsiteData {
     public static func removeAllData(profiles: [ProfileID]) async {
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
         for profile in Set(profiles + [Profile.defaultID]) {
-            await forgetSessionCookies(ofProfile: profile)
-            await store(forProfile: profile).removeData(ofTypes: types, modifiedSince: .distantPast)
+            let store = store(forProfile: profile)
+            await forgetSessionCookies(ofProfile: profile) {
+                await store.removeData(ofTypes: types, modifiedSince: .distantPast)
+            }
         }
     }
 }

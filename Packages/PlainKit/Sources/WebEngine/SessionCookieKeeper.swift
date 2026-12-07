@@ -45,6 +45,17 @@ public final class SessionCookieKeeper {
     /// Restores run, and cookies put back (tests and the log).
     public private(set) var restores = 0
     public private(set) var restoredCookies = 0
+    /// Above zero while Clear History and Data (or the profile's deletion) runs: nothing is saved
+    /// or put back. For ever once the store's profile is deleted.
+    private var forgetting = 0
+    /// False once loads stopped waiting for the check under way (`sessionCookiesWait`): a late
+    /// restore could replace what a page set since, so it puts nothing back.
+    private var restoreAllowed = true
+    /// Sees the store's cookies change: a save follows (`saveDelay`), so a sign-out (a cookie
+    /// deleted) reaches the file before WebKit's process can end, not only when the app leaves.
+    private var changes: ChangeObserver?
+    private let saveDelay: Duration
+    private var pendingSave: Task<Void, Never>?
 
     static let logger = Logger(subsystem: Signposts.subsystem, category: "sessionCookies")
 
@@ -52,11 +63,17 @@ public final class SessionCookieKeeper {
     /// keepers); tests drive `save()` and `check()` themselves.
     public init(
         store: WKWebsiteDataStore, vault: SessionCookieVault, observesApp: Bool = true,
+        saveDelay: Duration = EngineChoices.cookieSaveDelay,
         isProtectedDataAvailable: @escaping () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
     ) {
         cookies = store.httpCookieStore
         self.vault = vault
+        self.saveDelay = saveDelay
         self.isProtectedDataAvailable = isProtectedDataAvailable
+        let changes = ChangeObserver()
+        self.changes = changes
+        cookies.add(changes)
+        changes.onChange = { [weak self] in self?.scheduleSave() }
         if observesApp {
             let center = NotificationCenter.default
             let observe: (Notification.Name, @escaping @MainActor (SessionCookieKeeper) -> Void) -> any NSObjectProtocol = { name, act in
@@ -80,6 +97,19 @@ public final class SessionCookieKeeper {
 
     isolated deinit {
         observers.forEach { NotificationCenter.default.removeObserver($0) }
+        if let changes { cookies.remove(changes) }
+        pendingSave?.cancel()
+    }
+
+    /// A save `saveDelay` after the last change of the store's cookies (one at a time).
+    private func scheduleSave() {
+        guard forgetting == 0, pendingSave == nil else { return }
+        pendingSave = Task { [weak self, saveDelay] in
+            try? await Task.sleep(for: saveDelay)
+            guard let self else { return }
+            self.pendingSave = nil
+            await self.save()
+        }
     }
 
     /// Whether the pool must wait before loading a page in this store.
@@ -90,6 +120,7 @@ public final class SessionCookieKeeper {
     @discardableResult
     public func check() -> Task<Void, Never> {
         if let ready { return ready }
+        if running == nil { restoreAllowed = true }
         let work = running ?? Task { [weak self] in
             await self?.checkNow()
             self?.running = nil
@@ -101,6 +132,8 @@ public final class SessionCookieKeeper {
             await withWebKitTimeout(fallback: (), timeout: EngineChoices.sessionCookiesWait) { done in
                 Task { await work.value; done(()) }
             }
+            // Loads go ahead now: a restore still on its way must not write over them.
+            if let self, self.running == work { self.restoreAllowed = false }
             self?.ready = nil
         }
         ready = gate
@@ -116,7 +149,7 @@ public final class SessionCookieKeeper {
         defer { signposter.endInterval(Signposts.sessionCookiesCheck, interval) }
         // Locked (a launch in the background): the file can't be read yet. Loads go ahead
         // without the saved cookies; `protectedDataDidBecomeAvailable` checks again.
-        guard isProtectedDataAvailable() else { return }
+        guard isProtectedDataAvailable(), forgetting == 0 else { return }
         // No answer: the network process is frozen. Nothing is put back, and the next return
         // checks again.
         guard let hasMarker = await webKit({ [cookies] in
@@ -127,24 +160,26 @@ public final class SessionCookieKeeper {
             hasChecked = true
             return
         }
-        guard case .cookies(let saved) = await vault.read() else { return }
-        await restore(saved)
+        guard case .cookies(let saved) = await vault.read(), await restore(saved) else { return }
         guard let marker = Self.makeMarker(), await webKit({ [cookies] in await cookies.setCookie(marker) }) != nil else { return }
         hasChecked = true
     }
 
-    /// Puts back the saved cookies the store does not have.
-    private func restore(_ saved: [SavedCookie]) async {
-        guard !saved.isEmpty else { return }
+    /// Puts back the saved cookies the store does not have. False when it could not (no answer
+    /// from WebKit, loads no longer waiting, a clear under way): the marker stays unset, so the
+    /// next return checks again and no save writes over the file meanwhile.
+    private func restore(_ saved: [SavedCookie]) async -> Bool {
+        guard !saved.isEmpty else { return true }
         let start = ContinuousClock.now
         // The network process just started: only cookies a page set since are here.
         guard let present = await webKit({ [cookies] in Set(await cookies.allCookies().map { SavedCookie(keyOf: $0).key }) }) else {
-            return
+            return false
         }
+        guard restoreAllowed, forgetting == 0 else { return false }
         let now = Date()
         let missing = saved.filter { !present.contains($0.key) && !$0.hasExpired(at: now) }.compactMap(\.cookie)
         // All at once: each is a message to the network process, answered in order.
-        _ = await webKit { [cookies] in
+        let done = await webKit { [cookies] in
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 let left = Countdown(missing.count) { continuation.resume() }
                 for cookie in missing {
@@ -152,11 +187,13 @@ public final class SessionCookieKeeper {
                 }
             }
         }
+        guard done != nil else { return false }
         restores += 1
         restoredCookies += missing.count
         let took = ContinuousClock.now - start
         let ms = Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
         Self.logger.notice("restored \(missing.count) cookies of \(saved.count) in \(ms, format: .fixed(precision: 1)) ms")
+        return true
     }
 
     /// A call into WebKit's network process, or nil when it has not answered within
@@ -184,9 +221,9 @@ public final class SessionCookieKeeper {
 
     private func save(checkingFirst: Bool) async {
         await running?.value
-        guard hasChecked else { return }
+        guard hasChecked, forgetting == 0 else { return }
         let epoch = await vault.epoch
-        guard let all = await webKit({ [cookies] in await cookies.allCookies().compactMap(SavedCookie.init) }) else {
+        guard let all = await webKit({ [cookies] in await cookies.allCookies().compactMap { SavedCookie($0) } }) else {
             return
         }
         // The marker went with the session cookies (the process ended while Plain was active):
@@ -197,13 +234,24 @@ public final class SessionCookieKeeper {
             await check().value
             return await save(checkingFirst: false)
         }
+        guard forgetting == 0 else { return }
         await vault.write(all.filter { !$0.isMarker }, epoch: epoch)
     }
 
-    /// Clear History and Data or the profile's deletion: the saved cookies go, and a save on its
-    /// way is dropped. The store's own data is removed by the caller.
-    public func forget() async {
+    /// Clear History and Data or the profile's deletion: the saved cookies go while `clear`
+    /// removes the store's own data. Nothing is saved or put back from the start until `clear`
+    /// has ended (for ever with `permanently`, the profile deleted): a check under way finishes
+    /// first, a save already on its way is dropped (`SessionCookieVault.epoch`), and the file is
+    /// removed again after `clear`.
+    public func forget(permanently: Bool = false, while clear: () async -> Void = {}) async {
+        forgetting += 1
+        pendingSave?.cancel()
+        pendingSave = nil
+        await running?.value
         await vault.remove()
+        await clear()
+        await vault.remove()
+        if !permanently { forgetting -= 1 }
     }
 
     nonisolated static var markerDomain: String { markerURL.host()! }
@@ -214,6 +262,15 @@ public final class SessionCookieKeeper {
         ])
     }
 }
+/// Tells the keeper when the store's cookies change. WebKit wants an `NSObject`.
+private final class ChangeObserver: NSObject, WKHTTPCookieStoreObserver {
+    var onChange: (@MainActor () -> Void)?
+
+    nonisolated func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+        MainActor.assumeIsolated { onChange?() }
+    }
+}
+
 /// Calls `done` once `tick()` has been called `count` times (at once for none).
 @MainActor
 private final class Countdown {

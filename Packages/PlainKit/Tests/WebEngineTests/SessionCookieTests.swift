@@ -51,10 +51,11 @@ struct SessionCookieTests {
             return WKWebsiteDataStore(forIdentifier: id)
         }
 
-        func makeKeeper(for store: WKWebsiteDataStore) -> SessionCookieKeeper {
+        /// `saveDelay`: long by default, so only the test that wants a save after a change gets one.
+        func makeKeeper(for store: WKWebsiteDataStore, saveDelay: Duration = .seconds(60)) -> SessionCookieKeeper {
             SessionCookieKeeper(
                 store: store, vault: SessionCookieVault(fileURL: vaultFile), observesApp: false,
-                isProtectedDataAvailable: { true }
+                saveDelay: saveDelay, isProtectedDataAvailable: { true }
             )
         }
 
@@ -87,11 +88,19 @@ struct SessionCookieTests {
         }
     }
 
-    /// Ends the store's network process (WebKit SPI, tests only), as iOS does to a suspended app's.
-    private func endNetworkProcess(of store: WKWebsiteDataStore) throws {
+    /// Ends the store's network process (WebKit SPI, tests only) and leaves the store as a kill
+    /// by iOS does: no session cookie (the marker included) and no sessionStorage. WebKit's own
+    /// termination hands its session cookies to the next process, which a kill never does
+    /// (measured: a SIGKILL of the simulator's Networking process lost them; after this SPI they
+    /// were still there).
+    private func endNetworkProcess(of store: WKWebsiteDataStore) async throws {
         let selector = NSSelectorFromString("_terminateNetworkProcess")
         try #require(store.responds(to: selector), "WebKit has no _terminateNetworkProcess")
         store.perform(selector)
+        for cookie in await store.httpCookieStore.allCookies() where cookie.isSessionOnly {
+            await store.httpCookieStore.deleteCookie(cookie)
+        }
+        await store.removeData(ofTypes: [WKWebsiteDataTypeSessionStorage], modifiedSince: .distantPast)
     }
 
     /// Ends the page's WebContent process (WebKit SPI, tests only) and waits until the pool has
@@ -148,7 +157,7 @@ struct SessionCookieTests {
         pool.applicationWillResignActive()
         await pool.saveAllTabs()
         await keeper.save()
-        try endNetworkProcess(of: store)
+        try await endNetworkProcess(of: store)
         try await endWebContentProcess(of: tab, in: pool)
 
         // The return: the keeper checks, the pool reloads the page once the cookies are back.
@@ -175,7 +184,7 @@ struct SessionCookieTests {
         await keeper.save()
         pool.handleMemoryWarning()
         try await waitUntil("discarded") { tab.tier == .discarded }
-        try endNetworkProcess(of: store)
+        try await endNetworkProcess(of: store)
 
         keeper.check()
         pool.attach(tab, to: setup.container)
@@ -197,9 +206,10 @@ struct SessionCookieTests {
         // A later launch reopens it from its saved state (the archive, Reopen Closed Tab).
         let second = setup.makeStore()
         let relaunched = setup.makePool(store: second, keeper: setup.makeKeeper(for: second), tabStates: true)
-        let reopened = relaunched.makeSavedTab(id: tab.id, url: tab.url, title: tab.title)
+        // Saved under another title, so the wait sees the page's own once it has loaded.
+        let reopened = relaunched.makeSavedTab(id: tab.id, url: tab.url, title: "Saved")
         relaunched.attach(reopened, to: setup.container)
-        try await waitUntil("reopened signed in") { reopened.title == "sid=abc" && !reopened.isLoading && reopened.url != nil }
+        try await waitUntil("reopened signed in") { reopened.title == "sid=abc" && !reopened.isLoading }
         let webView = try #require(relaunched.existingWebView(for: reopened))
         #expect(webView.backForwardList.backList.count == 1, "the history came back with it")
         await setup.cleanUp()
@@ -208,7 +218,7 @@ struct SessionCookieTests {
     @Test func aSignOutOrAClearIsNeverUndone() async throws {
         let setup = try await Setup()
         let store = setup.makeStore()
-        let keeper = setup.makeKeeper(for: store)
+        let keeper = setup.makeKeeper(for: store, saveDelay: .milliseconds(200))
         let pool = setup.makePool(store: store, keeper: keeper)
         let tab = pool.makeTab()
         pool.attach(tab, to: setup.container)
@@ -225,11 +235,26 @@ struct SessionCookieTests {
         try await waitUntil("signed out") { tab.title == "none" && !tab.isLoading }
         #expect(keeper.restores == 0)
 
-        // Clear History and Data: the saved cookies go first, then the store's.
+        // The change reaches the file by itself (`saveDelay`), so when the network process then
+        // ends, before the app ever left, the sign-out still stands.
+        var saved = await savedCookies(setup).map(\.name)
+        for _ in 0..<50 where saved.contains("sid") {
+            try await Task.sleep(for: .milliseconds(100))
+            saved = await savedCookies(setup).map(\.name)
+        }
+        #expect(!saved.contains("sid"))
+        try await endNetworkProcess(of: store)
+        await keeper.check().value
+        tab.load(setup.server.url("/who"))
+        try await waitUntil("still signed out") { tab.title == "none" && !tab.isLoading }
+
+        // Clear History and Data: the saved cookies go while the store's are removed.
         try await setup.signIn(tab)
         await keeper.save()
-        await keeper.forget()
-        await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        await keeper.forget {
+            await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        }
+        try await endNetworkProcess(of: store)
         await keeper.check().value
         tab.load(setup.server.url("/who"))
         try await waitUntil("cleared") { tab.title == "none" && !tab.isLoading }

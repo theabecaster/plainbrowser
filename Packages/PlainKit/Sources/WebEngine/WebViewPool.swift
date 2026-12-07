@@ -1877,7 +1877,12 @@ public final class WebViewPool {
             slot.isDiscarding = false
             discard(slot, fetchingSessionStorage: false)
         } else if isAppActive {
-            reloadAfterCrash(slot, tab: tab)
+            // The network process may have ended with it (its session cookies and sessionStorage):
+            // check, and reload once they are back.
+            cookieKeeper(isPrivate: tab.isPrivate, profile: tab.profileID)?.check()
+            afterCookies(of: slot) { [weak self, weak slot] lost in
+                if let self, let slot { self.reloadAfterCrash(slot, tab: tab, restoringSessionStorage: lost) }
+            }
         } else {
             slot.needsReload = true
         }

@@ -900,7 +900,7 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
 | "No email? Check your spam folder." | The code part, once Resend Code is on, with no failure and no resend | Not shown |
 | Name, username, Continue | A new account (needs a username) | Not shown |
 | Test Sign-In | Debug builds of Plain Dev, or the fixtures | Not in the build's UI |
-| Music glyphs in the Passport's header | A sign-up's music can be heard or felt (`Soundtrack.canChooseMusic`); once per launch | Hidden, never dimmed |
+| Music glyphs in the Passport's header | Never: Passport from the browser has no music (only an intro's own Messages step plays it, in place) | Not shown |
 | Invite field's Continue | The text is a code or this build's invite link | Disabled |
 | Handle's Continue | The server said the handle is available | Disabled |
 | Scan a Code (row, tile) | The device has a back camera | Left out |

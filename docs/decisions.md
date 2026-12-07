@@ -10281,3 +10281,13 @@ show updaters no Messages intro and new users no Messages step. Now `true` in ev
   default-browser step needs its own argument there.
 - Test: `UpdateIntrosHistoryTests.messagesShipsInEveryBuild` (fails under the old value: `swift
   test` runs without the `.dev` id) and `onboardingOffersMessagesOutsideTestRuns` (iOS).
+
+## Passport from the browser plays no music (2026-12-06, release-verify)
+
+The owner's rule (2026-12-05, "keep to intros, not any other screen"; decisions, "Remove lobby
+music") gives Passport's sign-up music only when an intro leads there. `PassportHost` still started
+a sign-up run once per launch for any signed-out sheet: from the page sheet's Messages chip, the
+Messages list, a link. Since the intros run Passport's flow in place on their Messages step, no
+intro opens that sheet, so the sheet now has no music and no glyph (`PassportFlow.hasMusic`).
+`PassportSoundtrack` and `FixedChoices.passportMusicOncePerLaunch` went with it. Found by the
+release check: the update path's Messages entry showed the music glyph in Passport's header.

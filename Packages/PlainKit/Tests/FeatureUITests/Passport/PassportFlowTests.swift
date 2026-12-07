@@ -54,6 +54,14 @@ final class RecordedMusic: PassportMusic {
         for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
+    /// The music glyph shows only on a sign-up with music (an intro's Messages step); the sheet
+    /// from the browser has none (owner, 2026-12-05: music only in the intros).
+    @Test func theGlyphFollowsTheMusic() {
+        #expect(flow().hasMusic)
+        let quiet = PassportFlow(service: service, authorizer: authorizer, environment: .dev, isOnline: { true }, defaults: .passportTest())
+        #expect(!quiet.hasMusic)
+    }
+
     @Test func newAccountWithApple_handleThenPrint() async {
         let flow = flow()
         #expect(flow.stage == .offer)

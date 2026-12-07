@@ -150,9 +150,11 @@ public final class PassportHost {
         guard let service, let authorizer, var top = presenter?() else { return nil }
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         (authorizer as? PassportAuthorizer)?.anchor = top.view.window
-        // Music only for a sign-up, and never in an isolated test run.
-        let music: (any PassportMusic)? = service.account == .signedOut && !TestIsolation.isActive ? PassportSoundtrack() : nil
-        let coordinator = PassportCoordinator(service: service, authorizer: authorizer, music: music, entries: entries())
+        // No music: it plays only in the intros, and in a sign-up an intro leads to (owner,
+        // 2026-12-05, "keep to intros, not any other screen"). The intros run this flow in place on
+        // their own Messages step and never open this sheet, so every sheet here is reached from
+        // the browser (the page sheet, Messages, a link).
+        let coordinator = PassportCoordinator(service: service, authorizer: authorizer, music: nil, entries: entries())
         coordinator.nearby = nearby?(service)
         if let emailDraft { coordinator.flow.restore(emailDraft) }
         emailDraft = nil

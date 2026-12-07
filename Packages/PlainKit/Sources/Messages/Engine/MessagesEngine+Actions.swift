@@ -256,6 +256,14 @@ extension MessagesEngine {
         let stored = try? await store.write { db -> Stored in
             guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
             let me = try db.contactID(own.account, nowMs: now)
+            // Replying in a DM request accepts it (api §8), as the server does with this bundle.
+            if try db.int("SELECT state FROM conversation WHERE id = ? AND kind = 0", [conversationRow]) == 1 {
+                try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ?", arguments: [conversationRow])
+                try db.execute(
+                    sql: "UPDATE contact SET state = 1 WHERE state = 0 AND id IN (SELECT peer_contact_id FROM conversation WHERE id = ?)",
+                    arguments: [conversationRow]
+                )
+            }
             // The id was used before (a handoff record imported twice, a message already consumed).
             if try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationRow, me, client.bytes]) != nil
                 || db.int("SELECT 1 FROM replay WHERE sender_account = ? AND client_id = ?", [own.account.uuidString, client.bytes]) != nil

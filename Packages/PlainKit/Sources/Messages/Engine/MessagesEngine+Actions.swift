@@ -140,6 +140,8 @@ extension MessagesEngine {
             try Self.clearConversation(row.id, in: db)
             try db.execute(sql: "UPDATE conversation SET state = 3 WHERE id = ?", arguments: [row.id])
         }
+        await cancelOrphanedUploads()
+        await sweepAttachmentFiles()
         await publishAll()
     }
 
@@ -209,6 +211,7 @@ extension MessagesEngine {
         let limit = MessagesRules.maxTextScalars
         let message = Self.linkAsTextUnlessHTTPS(message)
         let text = String(String.UnicodeScalarView(BodyEncoder.clean(message.text).unicodeScalars.prefix(limit)))
+        if !message.attachments.isEmpty { return await storeMedia(message, client: client, conversation: conversation, text: text) }
         guard !text.isEmpty || message.card != nil else { return false }
 
         // Mentions: `@handle` of a member pings that member (protocol §8).
@@ -339,6 +342,8 @@ extension MessagesEngine {
         _ = try? await store.write { db in
             guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db), ref.state == .failed else { return }
             try db.execute(sql: "UPDATE message SET state = 0 WHERE id = ?", arguments: [ref.rowID])
+            // Items that did not all go up go up again first (`requeueUploads`).
+            if try Self.requeueUploads(message: ref.rowID, nowMs: now, in: db) { return }
             // The same client id: a bundle the server did take answers `duplicate` (api §5).
             try db.execute(
                 sql: "UPDATE outbox SET state = CASE WHEN bundle IS NULL THEN 1 ELSE 2 END, attempts = 0, next_attempt_at = ?, created_at = ?, last_error = NULL WHERE message_id = ? AND state = 3",
@@ -347,6 +352,7 @@ extension MessagesEngine {
         }
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
+        kickTransfers()
         wakeOutbox()
     }
 
@@ -359,7 +365,10 @@ extension MessagesEngine {
         let client = Identifiers.makeClientID(nowMs: now)
         let outcome = try await store.write { db -> MessagesError? in
             guard let ref = try Self.messageRef(messageID, conversation: conversation, in: db) else { return .notFound }
-            guard ref.author == own.account, ref.kind == .text, ref.state != .unsent, ref.state != .failed else { return .notAllowed }
+            // Text, or a photo's or file's caption (a caption is never added where there is none).
+            guard ref.author == own.account, Self.editableKinds.contains(ref.kind.rawValue), ref.kind == .text || !(ref.body ?? "").isEmpty,
+                  ref.state != .unsent, ref.state != .failed
+            else { return .notAllowed }
             // The rules of plan §5: 15 minutes, 5 edits.
             guard now - min(now, ref.sentAt) <= MessagesRules.editWindowMs, ref.editCount < MessagesRules.maxEdits else { return .tooLate }
             try db.execute(
@@ -424,6 +433,7 @@ extension MessagesEngine {
             return nil
         }
         if let outcome { throw outcome }
+        await cancelOrphanedUploads()
         await sweepAttachmentFiles()
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
@@ -469,6 +479,8 @@ extension MessagesEngine {
             try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [ref.rowID])
             try Self.recountUnread(ref.conversationRow, in: db)
         }
+        await cancelOrphanedUploads()
+        await sweepAttachmentFiles()
         await publishAll()
         emit(.messagesChanged(conversationID: conversationID))
     }
@@ -728,6 +740,8 @@ extension MessagesEngine {
             try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: id, messageID: nil, nowMs: now, in: db)
             return (through, forget)
         }
+        await cancelOrphanedUploads()
+        await sweepAttachmentFiles()
         if let deleted {
             // The account keeps the deletion (a new phone does not bring it back) and the words
             // leave its history log.

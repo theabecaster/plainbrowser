@@ -54,6 +54,30 @@ enum BodyEncoder {
         return json(o)
     }
 
+    /// `media`: 1 to 10 attachment refs (their JSON members) and an optional caption.
+    static func media(_ items: [[String: Any]], text: String?) -> Data {
+        var o: [String: Any] = ["t": "media", "items": items]
+        if let text, !text.isEmpty { o["text"] = clean(text) }
+        return json(o)
+    }
+
+    /// `file`: one file ref (its JSON members, `name` included) and an optional caption.
+    static func file(_ file: [String: Any], text: String?) -> Data {
+        var o: [String: Any] = ["t": "file", "file": file]
+        if let text, !text.isEmpty { o["text"] = clean(text) }
+        return json(o)
+    }
+
+    /// A copy of a message's body with its text replaced (an edit that reaches a copy still on its
+    /// way): a `media` or `file` body keeps its items and takes the new caption; anything else
+    /// becomes the text.
+    static func replacingText(in body: Data, with text: String, mentions: [ID16]) -> Data {
+        guard var o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], let t = o["t"] as? String, t == "media" || t == "file"
+        else { return Self.text(text, mentions: mentions) }
+        o["text"] = clean(text)
+        return json(o)
+    }
+
     static func reaction(target: ID16, targetAuthor: ID16, emoji: String, remove: Bool) -> Data {
         json(["t": "reaction", "target": target.uuidString, "target_author": targetAuthor.uuidString, "emoji": emoji, "remove": remove])
     }

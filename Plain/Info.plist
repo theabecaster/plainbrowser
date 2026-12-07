@@ -101,9 +101,9 @@
 	<true/>
 	<!-- Asked only when a site needs them; Plain then remembers each site's answer. -->
 	<key>NSCameraUsageDescription</key>
-	<string>Websites you allow can use the camera for calls and photos. Plain also uses it to scan a friend's code in Messages.</string>
+	<string>Websites you allow can use the camera for calls and photos. In Messages, Plain uses it to take photos and videos you send and to scan a friend's code.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Websites you allow can use the microphone, for calls and voice. The microphone in the search field turns what you say into text on your phone.</string>
+	<string>Websites you allow can use the microphone, for calls and voice. The microphone in the search field turns what you say into text on your phone. In Messages, it records the sound of videos you take.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>The microphone in the search field turns what you say into text. It happens on your phone; nothing you say is sent anywhere.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
@@ -122,7 +122,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Face ID unlocks your private tabs after you leave Plain, so nobody else can see them.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Images you save from websites go to your photo library.</string>
+	<string>Photos and videos you save from websites and Messages go to your photo library. Plain can only add to it, never see it.</string>
 	<!-- Windows: the iPhone Duo's inner screen and iPad-size windows take more than one
 	     (docs/decisions.md, "Open in New Window"). -->
 	<key>UIApplicationSceneManifest</key>

@@ -13,6 +13,8 @@ extension MessagesEngine {
         switch StoredMessageKind(rawValue: kind) {
         case .text: return body ?? ""
         case .card: return body ?? cardTitle ?? cardCaption ?? cardURL.flatMap { URL(string: $0)?.host() } ?? "Link"
+        case .media: return body ?? cardTitle ?? "Photo"
+        case .file: return body ?? cardTitle.map { "📎 " + $0 } ?? "File"
         case .undecryptable: return "Message could not be decrypted"
         default: return "Update Plain to see this message."
         }
@@ -203,7 +205,7 @@ extension MessagesEngine {
         guard let store, let own else { return ([], false, 0) }
         let me = own.account.uuidString
         let now = nowMs
-        let attachments = store.directory?.appending(path: "Attachments")
+        let attachments = attachmentsFolder()
         let page = try? await store.read { db -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) in
             guard let conversation = try Row.fetchOne(
                 db, sql: "SELECT id, kind, outgoing_request, max(ingest_seq, last_seq) AS ingest_seq, cleared_seq FROM conversation WHERE server_id = ?", arguments: [conversationID]
@@ -273,6 +275,7 @@ extension MessagesEngine {
             ) {
                 if let shown: String = r["shown"] { leftOut[r["message_id"], default: []].append(shown) }
             }
+            let media = try Self.attachments(of: ids, directory: attachments, in: db)
             var files = [Int64: (name: String?, state: Int64)]()
             for r in try Row.fetchAll(
                 db, sql: "SELECT message_id, file_name, state FROM attachment WHERE kind = 2 AND message_id IN (\(marks))", arguments: idArguments
@@ -351,6 +354,11 @@ extension MessagesEngine {
                             ),
                             text: body
                         )
+                    case .media:
+                        let items = media[rowID] ?? []
+                        content = items.isEmpty ? .unsupported : .media(items, text: body)
+                    case .file:
+                        if let file = media[rowID]?.first { content = .file(file, text: body) } else { content = .unsupported }
                     case .undecryptable: content = .unreadable
                     default: content = .unsupported
                     }
@@ -393,7 +401,8 @@ extension MessagesEngine {
                         : nil,
                     notDeliveredTo: isMe ? leftOut[rowID] ?? [] : [],
                     editCount: editCount, editHistory: edits[rowID] ?? [],
-                    canEdit: isMe && kind == .text && (state == .sent || state == .queued) && editCount < MessagesRules.maxEdits
+                    canEdit: isMe && (kind == .text || ((kind == .media || kind == .file) && !(body ?? "").isEmpty))
+                        && (state == .sent || state == .queued) && editCount < MessagesRules.maxEdits
                         && now - min(now, sentAt) <= MessagesRules.editWindowMs,
                     canUnsend: isMe && state != .unsent && now - min(now, sentAt) <= MessagesRules.unsendWindowMs
                 ))

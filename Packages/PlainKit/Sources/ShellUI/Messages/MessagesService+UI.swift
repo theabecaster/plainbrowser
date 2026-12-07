@@ -5,6 +5,7 @@ import Foundation
 import Messages
 import Network
 import Observation
+import UniformTypeIdentifiers
 
 /// `MessagesService` as the Messages interface reads it (`FeatureUI.MessagesUIModel`): the one
 /// place the interface's types meet the engine's. Ids are lowercase UUID strings on the engine's
@@ -285,6 +286,50 @@ final class MessagesServiceModel: MessagesUIModel {
         return UUID(uuidString: id) ?? UUID()
     }
 
+    /// Photos and videos go as one message (the text its caption); each document as its own
+    /// message, the text with the first one when there are no photos.
+    @discardableResult
+    func send(text: String, attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID] {
+        _ = thread(conversation)
+        func outgoing(_ draft: ChatAttachmentDraft) -> OutgoingAttachment {
+            let w = draft.aspect.map { _ in 1000 }
+            let h = draft.aspect.map { aspect in max(1, Int((1000 / max(aspect, 0.01)).rounded())) }
+            return OutgoingAttachment(
+                kind: draft.kind == .photo ? .photo : draft.kind == .video ? .video : .file, file: draft.file, name: draft.name,
+                mimeType: draft.typeIdentifier.flatMap { UTType($0)?.preferredMIMEType }, thumb: draft.thumb, width: w, height: h,
+                durationMs: draft.durationSeconds.map { UInt64(max(0, $0) * 1000) }
+            )
+        }
+        let media = attachments.filter { $0.kind != .file }.prefix(FixedChoices.messagesMaxMediaItems)
+        let files = attachments.filter { $0.kind == .file }
+        var ids: [UUID] = []
+        var caption: String? = text
+        var reply = replyingTo
+        if !media.isEmpty {
+            let id = service.send(
+                OutgoingMessage(text: text, replyTo: reply.map(Self.string), attachments: media.map(outgoing)), in: Self.string(conversation)
+            )
+            ids.append(UUID(uuidString: id) ?? UUID())
+            caption = nil
+            reply = nil
+        }
+        for file in files {
+            let id = service.send(
+                OutgoingMessage(text: caption ?? "", replyTo: reply.map(Self.string), attachments: [outgoing(file)]), in: Self.string(conversation)
+            )
+            ids.append(UUID(uuidString: id) ?? UUID())
+            caption = nil
+            reply = nil
+        }
+        return ids
+    }
+
+    func transfer(of message: UUID) -> Double? { service.transfers[Self.string(message)] }
+
+    func load(_ message: UUID, item index: Int, in conversation: UUID) {
+        if let item = item(message, in: conversation) { service.loadAttachment(item, index: index) }
+    }
+
     private func item(_ message: UUID, in conversation: UUID) -> MessageItem? {
         thread(conversation).message(Self.string(message))
     }
@@ -472,6 +517,7 @@ final class MessagesServiceModel: MessagesUIModel {
             isEdited: item.isEdited, canEdit: item.canEdit, canUnsend: item.canUnsend
         )
         message.notDeliveredTo = item.notDeliveredTo
+        message.editHistory = item.editHistory
         switch item.content {
         case .text(let text):
             message.text = text
@@ -486,6 +532,15 @@ final class MessagesServiceModel: MessagesUIModel {
             )
             message.cardImageFile = card.imageFile
             message.cardThumb = card.imageThumb
+        case .media(let items, let text):
+            message.text = text ?? ""
+            message.media = items.map { media(item.id, $0) }
+        case .file(let file, let text):
+            message.text = text ?? ""
+            message.file = ChatFile(
+                name: file.name ?? String(localized: "File"), mimeType: file.mimeType, byteSize: file.byteSize, file: file.file,
+                state: state(file.state)
+            )
         case .unsent:
             message.kind = .notice
             message.text = item.sender.isMe
@@ -505,6 +560,24 @@ final class MessagesServiceModel: MessagesUIModel {
             message.text = noticeText(notice, by: item.sender)
         }
         return message
+    }
+
+    nonisolated static func state(_ state: MessageAttachment.State) -> ChatMedia.State {
+        switch state {
+        // The user's own item on its way shows its own file; the ring says how far it is.
+        case .ready, .uploading: .ready
+        case .remote: .remote
+        case .loading: .loading
+        case .unavailable: .unavailable
+        }
+    }
+
+    nonisolated static func media(_ message: String, _ a: MessageAttachment) -> ChatMedia {
+        ChatMedia(
+            id: "\(message)/\(a.index)", index: a.index, kind: a.kind == .video ? .video : .photo,
+            aspect: a.width > 0 && a.height > 0 ? Double(a.width) / Double(a.height) : 1, thumb: a.thumb, file: a.file,
+            durationSeconds: a.durationMs.map { Double($0) / 1000 }, state: state(a.state)
+        )
     }
 
     /// A group's notice row as one sentence: who did what, "you" for this account.

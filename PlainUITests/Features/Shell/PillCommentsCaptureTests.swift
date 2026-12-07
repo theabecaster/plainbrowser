@@ -31,12 +31,13 @@ final class PillCommentsCaptureTests: XCTestCase {
             app.go(to: server.address("/article"), heading: "The Quiet Page")
             let comments = app.buttons["pill.comments"].firstMatch
             let messages = app.buttons["pill.messages"].firstMatch
-            XCTAssertTrue(comments.waitFor(timeout: 10), "a page with a thread has Site Comments")
-            pause(2)
             if unread {
-                // On the narrowest pills the unread glyph takes Site Comments' spot.
-                XCTAssertTrue(messages.exists, "something unread: the Messages glyph is in the pill")
+                // On the narrower pills the unread glyph takes Site Comments' spot.
+                XCTAssertTrue(messages.waitFor(timeout: 10), "something unread: the Messages glyph is in the pill")
+                pause(2)
             } else {
+                XCTAssertTrue(comments.waitFor(timeout: 10), "a page with a thread has Site Comments")
+                pause(2)
                 XCTAssertFalse(messages.exists && messages.isHittable, "nothing unread: no Messages glyph")
             }
             shot("pill-page-\(name)")

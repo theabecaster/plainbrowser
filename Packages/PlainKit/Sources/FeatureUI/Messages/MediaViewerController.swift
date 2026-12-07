@@ -23,6 +23,9 @@ protocol MediaViewerSource: AnyObject {
     func viewerHide(_ item: MediaViewerItem?)
     /// One quiet line (Save's outcome).
     func viewerSay(_ text: String)
+    /// The conversation's own chrome (header, composer) leaves while the viewer's shows: two
+    /// sets of controls never show at once (ui-motion §4.1, step 4).
+    func viewerSetChrome(visible: Bool)
 }
 
 /// The full-screen viewer (owner, 2026-12-07: "full screen carousel etc."): a photo zooms out of
@@ -184,6 +187,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         }
         guard !Motion.prefersCrossfade, let tile, let image, let item else {
             // Reduce Motion, or nothing on screen to come from: a crossfade in place.
+            source?.viewerSetChrome(visible: false)
             UIView.animate(withDuration: Motion.crossfadeDuration, animations: {
                 self.backdrop.alpha = 1
                 self.pages.alpha = 1
@@ -204,6 +208,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         // The backdrop over the first part of the travel; the chrome once it is nearly home.
         let spring = Motion.zoomSpring
         UIView.animate(withDuration: spring.duration * 0.6) { self.backdrop.alpha = 1 }
+        source?.viewerSetChrome(visible: false)
         UIView.animate(Motion.galleryChromeArrive) { self.topBar.alpha = 1 }
         UIView.animate(springDuration: spring.duration, bounce: spring.bounce, options: [.beginFromCurrentState, .allowUserInteraction]) {
             flight.frame = target
@@ -225,6 +230,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         let page = pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage
         page?.stop()
         let tile = item.flatMap { source?.viewerTile(for: $0) }
+        // The conversation's chrome comes back as the viewer's goes.
+        source?.viewerSetChrome(visible: true)
         let finish = { [weak self] in
             guard let self else { return }
             self.source?.viewerHide(nil)

@@ -63,13 +63,14 @@ final class MessagesMediaCaptureTests: XCTestCase {
             shot("media-grid")
             // A tile opens the viewer; a swipe goes to the next.
             let grid = message(app, containing: "4 Photos")
-            grid.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.3)).tap()
+            grid.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.75)).tap()
             pause(1.5)
             shot("media-viewer")
             app.swipeLeft()
             pause(1.2)
             shot("media-viewer-carousel")
-            app.buttons["viewer.close"].firstMatch.tap()
+            let close = app.buttons["viewer.close"].firstMatch
+            if close.waitForExistence(timeout: 3) { close.tap() }
             pause(1.2)
         }
 
@@ -133,7 +134,10 @@ final class MessagesMediaCaptureTests: XCTestCase {
     func testCapture3MotionStrips() throws {
         let app = launch(extra: ["-PlainMediaWalk", "-PlainAnimationSpeed", "0.12"])
         XCTAssertTrue(onScreen(app.descendants(matching: .any).matching(identifier: "chat.messages")).waitForExistence(timeout: 30))
-        let start = Date()
+        // The walk's own start, which the app writes on its conversation (same wall clock).
+        let marker = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        let began = (marker.value as? String).flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
+        let start = began ?? Date()
         func strip(_ name: String, from: Double, to: Double) {
             while Date().timeIntervalSince(start) < from { pause(0.05) }
             var frame = 0
@@ -166,9 +170,15 @@ final class MessagesMediaCaptureTests: XCTestCase {
         onScreen(app.cells.matching(NSPredicate(format: "label CONTAINS %@", text)), timeout: 3)
     }
 
+    /// The copy of an element whose frame is inside the screen's message area (cells scrolled
+    /// out of view have no hit point, and asking them for one fails the test).
     private func onScreen(_ query: XCUIElementQuery, timeout: TimeInterval = 10) -> XCUIElement {
         _ = query.firstMatch.waitForExistence(timeout: timeout)
-        if let element = query.allElementsBoundByIndex.first(where: { $0.isHittable }) { return element }
+        let screen = XCUIApplication().windows.firstMatch.frame
+        let visible = screen.insetBy(dx: 0, dy: 110)
+        if let element = query.allElementsBoundByIndex.first(where: { $0.exists && visible.intersects($0.frame) && !$0.frame.isEmpty }) {
+            return element
+        }
         return query.firstMatch
     }
 

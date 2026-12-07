@@ -35,6 +35,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     /// + beside the field: Photos, Camera, Files (`ComposerAttachSource`).
     let attachButton = ChatSendButton(type: .system)
     private let inputRow = UIStackView()
+    private let attachSlot = UIView()
     private let tray = ComposerAttachmentTray()
     /// What the next message carries besides its text, in the order picked.
     private(set) var attachments: [ChatAttachmentDraft] = []
@@ -133,7 +134,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         // Centered on the field's first line, wherever the field grows to.
         inputRow.isLayoutMarginsRelativeArrangement = false
         attachButton.translatesAutoresizingMaskIntoConstraints = false
-        inputRow.addArrangedSubview(attachButton)
+        // In a slot of the field's one-line height, so the + sits on the first line's center.
+        attachSlot.addSubview(attachButton)
+        inputRow.addArrangedSubview(attachSlot)
         inputRow.addArrangedSubview(field)
         tray.isHidden = true
         tray.onRemove = { [weak self] draft in self?.removeAttachment(draft.id) }
@@ -179,6 +182,10 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             sendButton.heightAnchor.constraint(equalToConstant: 30),
             attachButton.widthAnchor.constraint(equalToConstant: 34),
             attachButton.heightAnchor.constraint(equalToConstant: 34),
+            attachSlot.widthAnchor.constraint(equalToConstant: 34),
+            attachSlot.heightAnchor.constraint(equalToConstant: 38),
+            attachButton.centerXAnchor.constraint(equalTo: attachSlot.centerXAnchor),
+            attachButton.centerYAnchor.constraint(equalTo: attachSlot.centerYAnchor),
             // Over Send, in the room the field has once its text runs to several lines.
             countdown.centerXAnchor.constraint(equalTo: sendButton.centerXAnchor),
             countdown.bottomAnchor.constraint(equalTo: sendButton.topAnchor, constant: -Spacing.xs),
@@ -286,7 +293,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             let target = CGRect(x: center.x - half, y: center.y - half, width: half * 2, height: half * 2)
             if target.contains(point) { return sendButton }
         }
-        if !attachButton.isHidden, attachButton.alpha > 0.5 {
+        if !attachSlot.isHidden, attachButton.alpha > 0.5 {
             let center = attachButton.convert(CGPoint(x: attachButton.bounds.midX, y: attachButton.bounds.midY), to: self)
             let half = max(Metrics.tapTarget, attachButton.bounds.width) / 2
             if CGRect(x: center.x - half, y: center.y - half, width: half * 2, height: half * 2).contains(point) { return attachButton }
@@ -312,7 +319,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         let line = readOnly ? MessagesWording.readOnly(reason) : waitingLine ?? MessagesWording.messagePlaceholder
         guard textView.isEditable == readOnly || placeholder.text != line else { return }
         isReadOnly = readOnly
-        attachButton.isHidden = readOnly || isEditingMessage
+        attachSlot.isHidden = readOnly || isEditingMessage
         textView.isEditable = !readOnly
         textView.isSelectable = !readOnly
         if readOnly { textView.resignFirstResponder() }
@@ -420,7 +427,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         contextRow.show(symbol: "pencil", title: MessagesWording.editing, detail: original)
         sendButton.configuration?.image = UIImage(systemName: "checkmark")
         // An edit changes words only: nothing to add.
-        attachButton.isHidden = true
+        attachSlot.isHidden = true
         tray.isHidden = true
         setContext(shown: true)
         cardRow.isHidden = true
@@ -429,7 +436,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     func clearContext() {
         isEditingMessage = false
         sendButton.configuration?.image = UIImage(glyph: .send)
-        attachButton.isHidden = isReadOnly
+        attachSlot.isHidden = isReadOnly
         tray.isHidden = attachments.isEmpty
         setContext(shown: false)
     }
@@ -563,7 +570,8 @@ final class ComposerAttachmentTray: UIView {
         super.init(frame: frame)
         scroll.showsHorizontalScrollIndicator = false
         scroll.alwaysBounceHorizontal = true
-        scroll.clipsToBounds = false
+        // Clipped to the composer's column: an item scrolled past its edge never runs off screen.
+        scroll.clipsToBounds = true
         row.axis = .horizontal
         row.spacing = Spacing.s
         row.alignment = .center

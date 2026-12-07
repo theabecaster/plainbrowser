@@ -215,7 +215,10 @@ final class ChatMediaTile: UIView {
         self.item = item
         layer.cornerRadius = radius
         let video = item.kind == .video
-        playPlate.isHidden = !video || item.state == .unavailable
+        // Play only where it can play: a video still on the server says how to get it instead.
+        playPlate.isHidden = !video || item.state == .unavailable || item.state == .remote
+        // Gone for good: the stand-in stays, faded, under its line.
+        imageView.alpha = item.state == .unavailable ? 0.35 : 1
         duration.isHidden = !video || item.durationSeconds == nil
         duration.text = item.durationSeconds.map(MessagesWording.duration)
         switch item.state {
@@ -274,6 +277,11 @@ final class PaddedLabel: UILabel {
     var insets = UIEdgeInsets.zero
 
     override func drawText(in rect: CGRect) { super.drawText(in: rect.inset(by: insets)) }
+
+    override var intrinsicContentSize: CGSize {
+        let inner = super.intrinsicContentSize
+        return CGSize(width: ceil(inner.width + insets.left + insets.right), height: ceil(inner.height + insets.top + insets.bottom))
+    }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
         let inner = super.sizeThatFits(CGSize(width: size.width - insets.left - insets.right, height: size.height))
@@ -337,10 +345,14 @@ final class ChatMediaView: UIView {
     ) {
         let sameMessage = self.message?.id == message.id
         let previous = sameMessage ? self.layout : nil
+        let newTop = message.media.isEmpty ? 0 : stackTop % message.media.count
+        // The same shapes as now: only the pictures and states change, so a move under way
+        // (the stack opening, a card going to the back) is never cut short by a reconfigure.
+        let place = previous != layout || newTop != self.stackTop
         self.message = message
         self.layout = layout
         self.own = message.isOwn
-        self.stackTop = message.media.isEmpty ? 0 : stackTop % message.media.count
+        self.stackTop = newTop
         let isFile = layout.style == .file
         for view in [fileIcon, fileName, fileDetail] { view.isHidden = !isFile }
         collapseButton.isHidden = layout.style != .grid
@@ -359,16 +371,15 @@ final class ChatMediaView: UIView {
             layer.borderWidth = 0
             clipsToBounds = false
             for card in cards { card.isHidden = true }
-            showTiles(message.media.prefix(1).map { $0 }, frames: layout.tiles, pictures: pictures, radius: MessagesDesign.bubbleRadius)
+            showTiles(message.media.prefix(1).map { $0 }, frames: layout.tiles, pictures: pictures, radius: MessagesDesign.bubbleRadius, place: place)
         case .grid:
             backgroundColor = .clear
             layer.borderWidth = 0
-            clipsToBounds = false
             for card in cards { card.isHidden = true }
-            showTiles(message.media, frames: layout.tiles, pictures: pictures, radius: 6)
+            showTiles(message.media, frames: layout.tiles, pictures: pictures, radius: 6, place: place)
             // The grid's outer corners are the bubble's: its view rounds the whole block.
             layer.cornerRadius = MessagesDesign.bubbleRadius
-            clipsToBounds = true
+            if place { clipsToBounds = true }
             collapseButton.frame = layout.collapse ?? .zero
             collapseGlyph.frame = collapseButton.bounds
             if let previous, previous.style == .stack { spread(from: previous, count: message.media.count) }
@@ -377,7 +388,7 @@ final class ChatMediaView: UIView {
             layer.borderWidth = 0
             clipsToBounds = false
             for tile in tiles { tile.isHidden = true }
-            showStack(message, layout: layout, pictures: pictures, animated: false)
+            showStack(message, layout: layout, pictures: pictures, animated: false, place: place)
             if let previous, previous.style == .grid { gather(from: previous) }
         }
         setTransfer(transfer)
@@ -394,22 +405,30 @@ final class ChatMediaView: UIView {
         return pool[index]
     }
 
-    private func showTiles(_ items: [ChatMedia], frames: [CGRect], pictures: ChatMediaPictures, radius: CGFloat) {
+    private func showTiles(_ items: [ChatMedia], frames: [CGRect], pictures: ChatMediaPictures, radius: CGFloat, place: Bool = true) {
         for (index, item) in items.enumerated() where index < frames.count {
             let view = tile(index, in: &tiles)
             view.isHidden = false
-            view.transform = .identity
-            view.frame = frames[index]
-            view.show(item, pictures: pictures, radius: radius)
+            if place {
+                view.transform = .identity
+                view.frame = frames[index]
+            }
+            view.show(item, pictures: pictures, radius: place ? radius : view.layer.cornerRadius)
         }
         for index in items.count..<max(items.count, tiles.count) { tiles[index].isHidden = true }
     }
 
     /// The stack: the top card straight, the two under it turned a little either way.
-    private func showStack(_ message: ChatMessage, layout: ChatMediaLayout, pictures: ChatMediaPictures, animated: Bool) {
+    private func showStack(_ message: ChatMessage, layout: ChatMediaLayout, pictures: ChatMediaPictures, animated: Bool, place: Bool = true) {
         let items = message.media
         let count = min(3, items.count)
         let frame = layout.tiles.first ?? .zero
+        guard place else {
+            for slot in 0..<min(count, cards.count) {
+                cards[slot].show(items[(stackTop + slot) % items.count], pictures: pictures, radius: MessagesDesign.bubbleRadius)
+            }
+            return
+        }
         for slot in 0..<count {
             let view = tile(slot, in: &cards)
             view.isHidden = false

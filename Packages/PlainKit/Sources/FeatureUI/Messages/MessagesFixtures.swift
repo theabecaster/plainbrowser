@@ -411,6 +411,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     private func deliver(_ message: UUID, in conversation: UUID, fails: Bool) {
         Task { [weak self, sendDelay] in
             try? await Task.sleep(for: sendDelay)
+            // Photos leave once their upload is done.
+            while self?.transfers[message] != nil { try? await Task.sleep(for: .milliseconds(100)) }
             self?.change(message, in: conversation) { $0.delivery = fails ? .failed : .sent }
             guard !fails else { return }
             try? await Task.sleep(for: sendDelay)

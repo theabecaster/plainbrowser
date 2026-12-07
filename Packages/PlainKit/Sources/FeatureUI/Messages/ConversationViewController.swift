@@ -1188,6 +1188,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 expandedStacks.insert(message.id)
                 animateNextLayout = true
                 measure(model.messages(in: conversationID), width: columnWidth)
+                reveal(message.id)
                 return
             }
             switch item.state {
@@ -1203,6 +1204,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         case .none:
             break
         }
+    }
+
+    /// The grid that just opened in full view, when its top went under the header.
+    private func reveal(_ message: UUID) {
+        guard let index = indexByMessage[message], let frame = layout.frame(at: index) else { return }
+        let top = collectionView.contentOffset.y
+        guard frame.minY < top + Spacing.s else { return }
+        let target = max(0, frame.minY - Spacing.s)
+        Motion.animate(Motion.content, crossfading: collectionView) { self.collectionView.contentOffset.y = target }
     }
 
     // MARK: The viewer
@@ -1482,6 +1492,8 @@ extension ConversationViewController {
         guard Self.walkAsked, !Self.walked else { return }
         Self.walked = true
         if let speed = Self.walkSpeed, speed > 0 { view.window?.layer.speed = speed }
+        // When the walk began, on the wall clock the test runner shares: its strips line up.
+        view.accessibilityValue = String(Date().timeIntervalSince1970)
         func at(_ seconds: Double, _ step: @escaping () -> Void) {
             DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: step)
         }
@@ -1559,6 +1571,16 @@ extension ConversationViewController: MediaViewerSource, QLPreviewControllerData
     }
 
     func viewerSay(_ text: String) { host?.conversation(self, say: text) }
+
+    func viewerSetChrome(visible: Bool) {
+        let alpha: CGFloat = visible ? 1 : 0
+        UIView.animate(visible ? Motion.galleryChromeArrive : Motion.galleryChromeLeave) {
+            for view in [self.header, self.composer] { view.alpha = alpha }
+            if !visible { self.jumpButton.alpha = 0 }
+        } completion: {
+            if visible { self.updateJump() }
+        }
+    }
 
     func numberOfPreviewItems(in controller: QLPreviewController) -> Int { quickLookFile == nil ? 0 : 1 }
 

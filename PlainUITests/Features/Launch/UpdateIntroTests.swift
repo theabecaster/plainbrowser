@@ -67,6 +67,9 @@ final class UpdateIntroTests: XCTestCase {
         let app = launchUpdate()
         let apple = app.buttons["introMessagesApple"]
         XCTAssertTrue(apple.waitFor(timeout: 10))
+        // The step's parts are still arriving when the button first exists (`arrive()`): a tap on
+        // it while it moves highlights it and starts nothing. Tap once it rests.
+        XCTAssertTrue(apple.waitForStableFrame(), "Continue with Apple came to rest")
         apple.tap()
         let line = app.staticTexts["introMessagesLine"]
         let started = NSPredicate { _, _ in line.exists || (apple.value as? String) == "In progress" }

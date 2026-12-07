@@ -262,6 +262,18 @@ Design so it passes:
 From the code and the phone captures (`final-batch/run1-phone/17`, 2026-12-06). Each line is a
 fix for the lane that owns the file; the lead routes them.
 
+**Status (2026-12-07, glyph-sweep):** fixed in code no lane owns: Block and Unblock
+(`nosign`, `person.crop.circle.badge.checkmark`) in the safety menus, the Blocked list and the
+Passport's Blocked row; the closed account's screen (a crossed-out person, not the hand); Open
+Blocked Pages (`shield.slash`); X's mark (`quote.bubble`); the message menu's Open; the email
+step's Submit; the page sheet's chevron; Report's "not picked" and its chevron; the card's Play
+as a plate; the conversation's, the key change's, the print's and the notifications card's
+springs; Reduce Motion in the Blocked list and Report (a crossfade, nothing slides); Accept's
+`success`, which now plays when the engine settles the row (`KeyChangeAccepts`). Items in files
+that add-friends-ux, media-send, share-grid, messages-entry and profile-photo are rewriting went
+to the lead per lane. Jump to Latest keeps its 15 pt glyph and 13 pt count: it is fixed chrome (a
+44 pt glass control), like the button bar.
+
 ### 6.1 One symbol meaning two things
 
 | Symbol | Meanings | Fix |

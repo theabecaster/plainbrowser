@@ -486,7 +486,8 @@ final class AddressPill: UIView {
             if faceChanged { applyMessagesLook(messagesButton) }
             messagesButton.accessibilityValue = unread.spoken
             messagesButton.accessibilityTraits = face == .selected ? [.button, .selected] : .button
-            messagesDot?.setShown(unread.showsDot, animated: true)
+            // Selected, Messages is on screen beside the page: its list carries the unread.
+            messagesDot?.setShown(unread.showsDot && face != .selected, animated: true)
         }
         if placeChanged {
             // The indicator and the host take their places beside it (no fade: it comes and goes

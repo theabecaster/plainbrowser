@@ -26,7 +26,8 @@ final class MessagesEntryCaptureTests: XCTestCase {
         for scenario in ["standard", "empty"] {
             let unread = scenario == "standard" ? "unread" : "read"
             // A page, resting.
-            var app = launch(scenario, ["-PlainOpen", server.address("/long")])
+            var app = launch(scenario, [])
+            app.go(to: server.address("/long"), heading: "Long Read")
             let glyph = app.buttons["pill.messages"].firstMatch
             XCTAssertTrue(glyph.waitForExistence(timeout: 20), "the pill has the Messages glyph")
             pause(2)
@@ -49,7 +50,8 @@ final class MessagesEntryCaptureTests: XCTestCase {
             app.terminate()
 
             // Private.
-            app = launch(scenario, ["-PlainOpen", server.address("/long"), "-PlainPrivate"])
+            app = launch(scenario, ["-PlainPrivate"])
+            app.go(to: server.address("/long"), heading: "Long Read")
             XCTAssertTrue(app.buttons["pill.messages"].firstMatch.waitForExistence(timeout: 20))
             pause(2)
             shot("entry-private-\(unread)")
@@ -74,7 +76,8 @@ final class MessagesEntryCaptureTests: XCTestCase {
     /// On a wide screen: the glyph opens Messages in the side pane and is selected there; a
     /// second tap hides the pane.
     func testCapture2GlyphOpensThePane() throws {
-        let app = launch("standard", ["-PlainOpen", server.address("/long")])
+        let app = launch("standard", [])
+        app.go(to: server.address("/long"), heading: "Long Read")
         let glyph = app.buttons["pill.messages"].firstMatch
         XCTAssertTrue(glyph.waitForExistence(timeout: 20))
         pause(2)
@@ -140,6 +143,10 @@ final class MessagesEntryCaptureTests: XCTestCase {
         guard expand.waitForExistence(timeout: 5) else { app.terminate(); throw XCTSkip("no side pane here") }
         expand.tap()
         pause(1.5)
+        // A screen recording on the test Mac runs while this mark is there (the job's recorder).
+        FileManager.default.createFile(atPath: "/tmp/plain-entry-walk.flag", contents: Data())
+        defer { try? FileManager.default.removeItem(atPath: "/tmp/plain-entry-walk.flag") }
+        pause(1)
         shot("link-full-before")
         let card = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ivy Tran")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5), "the card is on screen")

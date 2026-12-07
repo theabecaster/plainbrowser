@@ -204,7 +204,10 @@ final class CardsArchiveTests: XCTestCase {
         show.tap()
         let sheet = app.otherElements["archiveSheet"]
         XCTAssertTrue(sheet.waitFor(timeout: 4), "Show opens Archived Tabs")
-        XCTAssertEqual(sheet.buttons.matching(identifier: "archiveRow").count, 2)
+        // The sheet shows before its rows: they load from the database in the view's task.
+        let rows = sheet.buttons.matching(identifier: "archiveRow")
+        let two = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 2"), object: rows)
+        XCTAssertEqual(fastWait(for: [two], timeout: 4), .completed, "two archived rows, found \(rows.count)")
         keep("archive-from-notice")
         sheet.buttons["Done"].firstMatch.tap()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 4))

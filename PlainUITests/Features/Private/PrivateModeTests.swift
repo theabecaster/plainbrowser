@@ -259,6 +259,12 @@ final class PrivateModeTests: XCTestCase {
             expectPrivateStart(app, "closed by \(how)")
             app.buttons["start.regularTab"].tap()
             XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 2))
+            guard how == .grabber else { continue }
+            // The owner's steps end on the regular start screen, not back on Page A.
+            close(app, .grabber)
+            XCTAssertEqual(app.buttons["addressPill"].label, "Address", "Leave Private left")
+            XCTAssertTrue(app.buttons["start.privateTab"].waitFor(timeout: 2), "the regular start screen")
+            XCTAssertFalse(app.webViews.staticTexts["Page A"].exists, "not back on Page A")
         }
     }
 

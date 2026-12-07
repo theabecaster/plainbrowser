@@ -79,6 +79,24 @@ struct AddressPillLeadFitTests {
         #expect(AddressPill.compactLeadText(for: url, lead: nil, font: font) == nil)
     }
 
+    /// The head cut keeps the whole lead (the private mark, the word Private and the lead's
+    /// symbol) and only ever cuts the host (Codex review: a prefix of only "✋ " could cut "Private").
+    @Test func theHeadCutKeepsTheWholeLead() throws {
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        let text = NSMutableAttributedString(attachment: NSTextAttachment(image: try #require(UIImage(systemName: "hand.raised.fill"))))
+        text.append(NSAttributedString(string: " Private "))
+        text.append(NSAttributedString(attachment: NSTextAttachment(image: try #require(UIImage(systemName: "doc.plaintext")))))
+        text.append(NSAttributedString(string: " a-rather-long-host-name.example"))
+        let keep = AddressPill.leadPrefixLength(text)
+        let lead = (text.string as NSString).substring(to: keep)
+        #expect(lead.hasSuffix("\u{FFFC} ") && lead.contains("Private"))
+        for room in stride(from: CGFloat(140), through: 320, by: 20) {
+            let cut = AddressPill.headFitted(text, keeping: keep, room: room, font: font).string
+            #expect(cut.hasPrefix(lead), "\(room): \(cut)")
+            #expect(cut.hasSuffix(".example"), "\(room): \(cut)")
+        }
+    }
+
     @Test func aPrivateReaderPillNeverCutsTheWordPrivateOrTheMode() throws {
         let pill = pill(width: 260, reader: true, isPrivate: true)
         let text = try shown(pill)

@@ -495,6 +495,10 @@ public enum Signposts {
     public static let tabAttach: StaticString = "tab.attach"
     /// Interval from a discarded tab's restore starting to its page committing.
     public static let tabRestore: StaticString = "tab.restore"
+    /// Interval: checking that WebKit still has a store's session cookies (launch, return from the
+    /// background) and putting the saved ones back when it lost them. Page loads in that store
+    /// wait for it (`SessionCookieKeeper`).
+    public static let sessionCookiesCheck: StaticString = "sessionCookies.check"
     /// Interval from a tab's discard starting (reading its state) to its web view being released.
     public static let tabDiscard: StaticString = "tab.discard"
     /// Interval of a tab thumbnail snapshot, until WebKit returns the image.

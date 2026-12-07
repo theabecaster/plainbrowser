@@ -179,4 +179,56 @@ import Testing
         state.hasPage = false
         #expect(!ControlRules(state).siteComments(hostKey: "nytimes.com"))
     }
+
+    // MARK: The pill's glyph (owner, 2026-12-07, build 2612070846)
+
+    static func commentablePage() -> ChromeState {
+        var state = ChromeState()
+        state.hasTab = true
+        state.hasPage = true
+        state.condition = .loaded
+        state.offersMessages = true
+        state.hasCommentThread = true
+        return state
+    }
+
+    @Test func thePillShowsSiteCommentsOnEveryPageWithAThread() {
+        #expect(ControlRules(Self.commentablePage()).pillComments)
+        var loading = Self.commentablePage()
+        loading.condition = .loading
+        #expect(ControlRules(loading).pillComments, "a navigation keeps it: never gone and back")
+        var reader = Self.commentablePage()
+        reader.isReaderOpen = true
+        #expect(ControlRules(reader).pillComments, "the article's site has its thread")
+        var top = Self.commentablePage()
+        top.usesTopBar = true
+        #expect(ControlRules(top).pillComments)
+    }
+
+    @Test func thePillHasNoSiteCommentsWhereThereIsNoThread() {
+        var start = Self.commentablePage()
+        start.hasPage = false
+        #expect(!ControlRules(start).pillComments, "the start screen: no page to comment on")
+        var noKey = Self.commentablePage()
+        noKey.hasCommentThread = false
+        #expect(!ControlRules(noKey).pillComments, "a file, about:, a local host: no thread")
+        var priv = Self.commentablePage()
+        priv.isPrivate = true
+        #expect(!ControlRules(priv).pillComments, "private tabs have no Site Comments")
+        var failed = Self.commentablePage()
+        failed.condition = .failed
+        #expect(!ControlRules(failed).pillComments)
+        var crashed = Self.commentablePage()
+        crashed.condition = .crashed
+        #expect(!ControlRules(crashed).pillComments)
+        var editing = Self.commentablePage()
+        editing.isEditing = true
+        #expect(!ControlRules(editing).pillComments, "the field takes the pill")
+        var picking = Self.commentablePage()
+        picking.isHidingItems = true
+        #expect(!ControlRules(picking).pillComments, "the bar stands aside for Hide Items")
+        var unwired = Self.commentablePage()
+        unwired.offersMessages = false
+        #expect(!ControlRules(unwired).pillComments, "Site Comments rides on Messages")
+    }
 }

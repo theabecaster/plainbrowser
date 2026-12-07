@@ -281,6 +281,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         // Messages, opposite Reload (owner, 2026-12-07; docs/decisions.md, "Messages, easy to find").
         pill.onMessages = { [weak self] in self?.messagesEntryTapped(source: "pill") }
+        pill.onComments = { [weak self] in self?.siteCommentsPillTapped() }
         pill.onReloadFromOrigin = { [weak self] in
             Signposts.signposter.emitEvent(Signposts.reload, "pill from origin")
             self?.reloadPageFromOrigin()
@@ -948,6 +949,20 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     public func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        #if DEBUG
+        // Frame strips of the close after Go (`-PlainGoAfter <seconds>`): Return goes that much
+        // later, so a UI test's screenshots are already running when the motion starts (XCUITest
+        // waits for the app to settle after each key).
+        if let delay = Self.debugGoAfter, !Self.debugGoPending {
+            Self.debugGoPending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self else { return }
+                if self.textFieldShouldReturn(textField) { textField.resignFirstResponder() }
+                Self.debugGoPending = false
+            }
+            return false
+        }
+        #endif
         let signposter = Signposts.signposter
         let state = signposter.beginInterval(Signposts.addressSubmit)
         // Browse for Me armed from the field: Return browses for what would search.
@@ -1939,6 +1954,18 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     #if DEBUG
     /// `-PlainAnimationSpeed <share>`: Debug builds only, for the page sheet's frame strips.
     static let debugAnimationSpeed: Float? = debugNumber("-PlainAnimationSpeed").map { Float($0) }
+    /// `-PlainGoAfter <seconds>`: Debug builds only; Return goes this much later (frame strips).
+    static let debugGoAfter: TimeInterval? = debugNumber("-PlainGoAfter")
+    /// A delayed Go is waiting (`-PlainGoAfter`); the Go itself runs once.
+    static var debugGoPending = false
+
+    /// Frame strips of any motion (`-PlainAnimationSpeed`): the window's animations and the
+    /// springs `SpringDriver` drives run at that share of their speed from launch.
+    public func debugSlowMotion() {
+        guard let speed = Self.debugAnimationSpeed else { return }
+        SpringDriver.debugTimeScale = Double(speed)
+        DispatchQueue.main.async { [weak self] in self?.view.window?.layer.speed = speed }
+    }
     /// `-PlainPageSheetCloseAfter <seconds>`: Debug builds only; the page sheet closes itself that
     /// long after it was asked for (a close mid-open for the frame strips).
     static let debugCloseAfter: TimeInterval? = debugNumber("-PlainPageSheetCloseAfter")

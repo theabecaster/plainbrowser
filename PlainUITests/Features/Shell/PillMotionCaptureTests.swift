@@ -28,10 +28,10 @@ final class PillMotionCaptureTests: XCTestCase {
 
     func testCapture1Go() throws {
         for layout in ["default", "left"] {
-            // Go: the open field back to the resting pill. The app goes 1.5 s after Return
+            // Go: the open field back to the resting pill. The app goes 3 s after Return
             // (`-PlainGoAfter`), so the screenshots are already running when the motion starts.
             let app = XCUIApplication.introSeen()
-            app.launchArguments += ["-PlainAnimationSpeed", "0.1", "-PlainGoAfter", "1.5"]
+            app.launchArguments += ["-PlainAnimationSpeed", "0.1", "-PlainGoAfter", "3"]
                 + (layout == "default" ? [] : ["-PlainTabLayout", layout])
             app.launch()
             app.submit(server.address("/a"))
@@ -65,15 +65,21 @@ final class PillMotionCaptureTests: XCTestCase {
         }
     }
 
-    /// The pill's Messages glyph opening the side pane and closing it, pressed by the app itself
-    /// at 10 s and 16 s (`-PlainMessagesGlyphAfter`), the window slowed.
+    /// The pill's Messages glyph opening the side pane on Messages (signed in: the design
+    /// fixtures) and closing it, pressed by the app itself at 25 s and 31 s
+    /// (`-PlainMessagesGlyphAfter`), on a page, the window slowed.
     func testCapture3MessagesPane() throws {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainAnimationSpeed", "0.1", "-PlainMessagesGlyphAfter", "10"]
+        app.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainAnimationSpeed", "0.1", "-PlainMessagesGlyphAfter", "25"]
         app.launch()
-        _ = app.buttons["addressPill"].firstMatch.waitFor(timeout: 10)
+        let started = Date()
+        app.submit(server.address("/a"))
+        app.waitForPage("Page A", timeout: 20)
         _ = innerScreen
-        burst("default-pane", seconds: 26)
+        // Up to the first press, then through both.
+        let wait = 23 - Date().timeIntervalSince(started)
+        if wait > 0 { pause(wait) }
+        burst("default-pane", seconds: 16)
         app.terminate()
     }
 

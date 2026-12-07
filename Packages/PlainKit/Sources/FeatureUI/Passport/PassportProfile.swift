@@ -32,6 +32,10 @@ struct ProfileEditView: View {
     @State private var takesPhoto = false
     /// The photo in the crop circle, once decoded.
     @State private var cropping: CropSource?
+    /// The cropped photo while the crop is still leaving: it lands on the avatar once the crop
+    /// has gone, so its crossfade is seen (under the leaving crop it was over before it showed).
+    @State private var landing: Data?
+    @State private var isCropLeaving = false
     @State private var isLoaded = false
     @State private var photoLoad: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
@@ -112,8 +116,9 @@ struct ProfileEditView: View {
             }
             .ignoresSafeArea()
         }
-        .fullScreenCover(item: $cropping) { source in
+        .fullScreenCover(item: $cropping, onDismiss: land) { source in
             PhotoCropView(image: source.image) { crop in
+                isCropLeaving = true
                 cropping = nil
                 finish(source.image, crop: crop)
             } onCancel: {
@@ -223,8 +228,16 @@ struct ProfileEditView: View {
             defer { Signposts.signposter.endInterval(Signposts.passportPhotoCrop, interval) }
             let square = await Task.detached(priority: .userInitiated) { PassportPhoto.square(image, crop: crop) }.value
             guard !Task.isCancelled, let square else { return }
-            photo = square
+            if cropping == nil, landing == nil, !isCropLeaving { photo = square } else { landing = square }
         }
+    }
+
+    /// The crop has gone: the photo it made lands now.
+    private func land() {
+        isCropLeaving = false
+        guard let landing else { return }
+        self.landing = nil
+        photo = landing
     }
 
     private func save() {

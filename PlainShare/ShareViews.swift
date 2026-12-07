@@ -346,6 +346,8 @@ final class StatusView: UIView {
     private let label = UILabel()
     private let button = UIButton(configuration: .borderedProminent())
     private var run: (() -> Void)?
+    /// The line it shows, for a test.
+    var text: String? { isHidden ? nil : label.text }
 
     override init(frame: CGRect) {
         super.init(frame: frame)

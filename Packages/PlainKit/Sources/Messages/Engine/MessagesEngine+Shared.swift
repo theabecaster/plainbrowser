@@ -20,14 +20,35 @@ extension MessagesEngine: HandoffOutbox {
             // Sign Out and Delete Account delete the snapshot with the keys (plan §8).
             try? FileManager.default.removeItem(at: files.trustSnapshot)
             try? FileManager.default.removeItem(at: files.avatars)
-            snapshotGeneration = -1
+            snapshotInputs = nil
         }
     }
 
-    /// Writes the trust snapshot when trust data changed since the last one: the pins and
-    /// accepted lists, the conversations (most recently active first) with their members.
-    /// Extensions fail closed on anything not in it.
-    func writeTrustSnapshotIfNeeded() async {
+    /// Writes the trust snapshot when what it is made from changed since the last one; `force`
+    /// writes it whatever (at each return to Plain and in a background wake, so the Share sheet
+    /// never lists from a file an earlier run left). One write at a time: a call made during a
+    /// write runs once that write ends, so an older read never replaces a newer one on disk
+    /// (TestFlight 2612070846: the sheet said "No conversations yet" to an account with friends).
+    func writeTrustSnapshotIfNeeded(force: Bool = false) async {
+        if force { snapshotInputs = nil }
+        if snapshotWriting {
+            snapshotAgain = true
+            return
+        }
+        snapshotWriting = true
+        defer { snapshotWriting = false }
+        repeat {
+            snapshotAgain = false
+            await writeTrustSnapshotOnce()
+        } while snapshotAgain
+    }
+
+    /// The trust snapshot: the pins and accepted lists, the conversations (most recently active
+    /// first) with their members. Extensions fail closed on anything not in it. Written when its
+    /// inputs changed: the trust generation (pins, lists, members, conversations), but also the
+    /// order of the conversations (a new message moves one up, the Share sheet lists by it) and
+    /// the blocks (a block changes no trust row, yet the extensions must stop showing the person).
+    private func writeTrustSnapshotOnce() async {
         guard let files = config.shared, let store, let own, session?.enrolled == true else { return }
         struct Read: Sendable {
             var generation: Int64 = 0
@@ -53,7 +74,9 @@ extension MessagesEngine: HandoffOutbox {
                 db, sql: "SELECT server_id, kind, state, title, muted_until FROM conversation WHERE state IN (0, 1) ORDER BY last_activity_at DESC"
             ).map { ($0["server_id"], $0["kind"], $0["state"], $0["title"], $0["muted_until"]) }
             return out
-        }), read.generation != snapshotGeneration else { return }
+        }) else { return }
+        let inputs = SnapshotInputs(generation: read.generation, order: read.conversations.map(\.id), blocked: read.blocked)
+        guard inputs != snapshotInputs else { return }
 
         var contacts = [TrustSnapshot.Contact]()
         // A friend's photo is the notification's sender picture: its App Group copy, by name.
@@ -92,9 +115,12 @@ extension MessagesEngine: HandoffOutbox {
             selfHandle: read.handle, contacts: contacts, conversations: conversations, selfList: selfList
         )
         guard let key, let bytes = snapshot.file(key: key) else { return }
+        // Signed out, or another sign-in, while this was read: the sign-out deleted the snapshot,
+        // and nothing of the old session is put back.
+        guard self.own?.account == own.account, self.own?.device == own.device, session?.enrolled == true else { return }
         do {
             try DurableFile.publish(bytes, at: files.trustSnapshot)
-            snapshotGeneration = read.generation
+            snapshotInputs = inputs
             if let name = config.trustNotification {
                 CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(name as CFString), nil, nil, true)
             }
@@ -110,4 +136,12 @@ extension MessagesEngine: HandoffOutbox {
     nonisolated func enqueueHandoff(clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date) async -> Bool {
         await store(message, id: clientID, conversationID: conversationID)
     }
+}
+
+/// What one trust snapshot was made from: the next is written only when these differ.
+struct SnapshotInputs: Equatable, Sendable {
+    var generation: Int64
+    /// The conversations' ids, most recently active first.
+    var order: [String]
+    var blocked: Set<String>
 }

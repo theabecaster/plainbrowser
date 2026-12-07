@@ -1,15 +1,24 @@
 #if os(iOS)
 import BrowserCore
 import DesignSystem
+import Messages
+import Observation
 import UIKit
 
 /// A person's or a group's round picture: the photo when there is one, else the initial on a soft
 /// wash of the brand's colors (the same wash for the same person everywhere), or the group glyph.
+/// A person's photo is the one in `person.avatar`, else the one Messages holds for their account
+/// (`ProfilePhotos`); the view follows that one by itself, so a photo that arrives while it shows
+/// fades in without the screen asking.
 final class ChatAvatarView: UIView {
     private let imageView = UIImageView()
     private let label = UILabel()
     private let glyph = UIImageView()
     private var shown: UUID?
+    /// The photo shown or on its way (`ProfilePhotoFile.id`, or the bytes' key).
+    private var shownPhoto: String?
+    private var person: ChatPerson?
+    private var observing = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -28,20 +37,42 @@ final class ChatAvatarView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     func show(_ person: ChatPerson) {
+        self.person = person
+        observePhotos()
         // The name can change under the same person (the handle first, then the profile's name).
         let initial = person.name.first.map { String($0).uppercased() } ?? "?"
-        guard shown != person.id || label.text != initial || imageView.image == nil && person.avatar != nil else { return }
+        let file = person.avatar == nil ? ProfilePhotos.shared.file(for: person.id.uuidString) : nil
+        let photo = person.avatar.map(AvatarImages.key(for:)) ?? file?.id
+        guard shown != person.id || label.text != initial || shownPhoto != photo else { return }
+        let samePerson = shown == person.id
         shown = person.id
+        shownPhoto = photo
         backgroundColor = MessagesDesign.avatarTint(for: person.id)
         glyph.isHidden = true
         label.isHidden = false
         label.text = initial
-        imageView.image = nil
-        if let data = person.avatar {
-            let id = person.id
-            Task { [weak self] in
-                let image = await Task.detached { ChatPictures.decodeSmall(data, maxPixels: 192) }.value
-                guard let self, self.shown == id else { return }
+        guard let photo else {
+            imageView.image = nil
+            return
+        }
+        let pixels = AvatarImages.pixels(for: bounds.width)
+        if let ready = AvatarImages.shared.cached(photo, pixels: pixels) {
+            imageView.image = ready
+            return
+        }
+        // A new photo of the same person keeps the old one until the new one is ready.
+        if !samePerson { imageView.image = nil }
+        let data = person.avatar
+        Task { [weak self] in
+            let image: UIImage? = if let data {
+                await AvatarImages.shared.image(data: data, key: photo, pixels: pixels)
+            } else if let file {
+                await AvatarImages.shared.image(file: file, pixels: pixels)
+            } else {
+                nil
+            }
+            guard let self, self.shownPhoto == photo, let image else { return }
+            UIView.transition(with: self.imageView, duration: Motion.crossfadeDuration, options: .transitionCrossDissolve) {
                 self.imageView.image = image
             }
         }
@@ -49,12 +80,29 @@ final class ChatAvatarView: UIView {
 
     func show(_ summary: ChatSummary) {
         if !summary.isGroup, let person = summary.people.first { return show(person) }
+        person = nil
         shown = summary.id
+        shownPhoto = nil
         backgroundColor = MessagesDesign.avatarTint(for: summary.id)
         imageView.image = nil
         label.isHidden = true
         glyph.isHidden = false
         glyph.image = UIImage(systemName: "person.2.fill")
+    }
+
+    /// Shows again when Messages' photos change (one arrived, one was removed).
+    private func observePhotos() {
+        guard !observing else { return }
+        observing = true
+        withObservationTracking {
+            _ = ProfilePhotos.shared.files
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.observing = false
+                if let person = self.person { self.show(person) }
+            }
+        }
     }
 
     override func layoutSubviews() {

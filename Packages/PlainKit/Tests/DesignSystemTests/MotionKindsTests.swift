@@ -37,6 +37,15 @@ final class MotionKindsTests: XCTestCase {
         }
     }
 
+    /// A selection pill moves on content's spring, and its arriving word waits until the pill is
+    /// most of the way there, ending as the pill rests.
+    func testSelectionWordsWaitForThePill() {
+        XCTAssertEqual(Motion.selectionSpring, Motion.contentSpring)
+        XCTAssertGreaterThanOrEqual(Motion.selectionLabelInDelay, Motion.selectionSpring.duration / 2)
+        XCTAssertLessThanOrEqual(Motion.selectionLabelInDelay + Motion.selectionLabelIn, Motion.selectionSpring.duration + 0.001)
+        XCTAssertLessThan(Motion.selectionLabelOut, Motion.selectionLabelInDelay)
+    }
+
     /// Reduce Motion swaps any move for the 0.2 s crossfade, and leaves it alone otherwise.
     func testOrCrossfade() {
         XCTAssertEqual(Motion.orCrossfade(Motion.content, reduced: true), Motion.crossfadeAnimation)

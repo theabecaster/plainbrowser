@@ -107,10 +107,11 @@ extension BrowserViewController {
 extension BrowserViewController {
     /// A link or a card in a thread opened in the page beside the pane (owner, 2026-12-07: "if
     /// I'm full screen chat I don't even realize it went"). With the pane wider than Narrow, or
-    /// with the whole width, it steps down to Narrow on the divider's own spring, so the page that
-    /// opened is plainly there; the user's resize is the undo. Already Narrow (or a split's one
-    /// rest), the page itself arrives: it slides out from under the pane and comes up from a
-    /// dim, once (Reduce Motion: the fade alone).
+    /// with the whole width, it steps down to Narrow, so the page that
+    /// opened is plainly there; the user's resize is the undo. Either way the page arrives: it
+    /// slides out from under the pane and comes up from a dim, once (Reduce Motion: the fade
+    /// alone). Narrowing, the pane's step and the page's arrival are one move on one spring
+    /// (`Motion.surfaceArrive`; design review, 2026-12-07: as two steps it read as two).
     func messagesMakeWayForPage() {
         guard isMessagesInPane else { return }
         let signposter = Signposts.signposter
@@ -119,18 +120,26 @@ extension BrowserViewController {
             let shown = divider.rest(for: sidePaneUI.restWidth).width
             if sidePaneUI.takesOver || shown > .narrow {
                 signposter.emitEvent(Signposts.messagesLinkBeside, "narrowed")
-                sidePaneUI.divider?.move(to: .rest(divider.rests.count > 1 ? .narrow : divider.rests[0].width))
+                sidePaneUI.divider?.move(
+                    to: .rest(divider.rests.count > 1 ? .narrow : divider.rests[0].width), spring: Motion.surfaceArriveSpring
+                )
+                pageArrivesFromPane()
                 return
             }
         }
         signposter.emitEvent(Signposts.messagesLinkBeside, "arrival")
+        pageArrivesFromPane()
+    }
+
+    /// The page comes out from under the pane and up from a dim, on `Motion.surfaceArrive`.
+    private func pageArrivesFromPane() {
         let page = webContainer
         guard page.window != nil, !isShowingGallery else { return }
         // Toward the pane: the page comes out from under it.
         let fromPane = (view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1) * CGFloat(FixedChoices.messagesPageArrivalTravel)
         page.alpha = CGFloat(FixedChoices.messagesPageArrivalDim)
         if !Motion.prefersCrossfade { page.transform = CGAffineTransform(translationX: fromPane, y: 0) }
-        UIView.animate(Motion.pageArrival) {
+        UIView.animate(Motion.surfaceArrive) {
             page.alpha = 1
             page.transform = .identity
         }

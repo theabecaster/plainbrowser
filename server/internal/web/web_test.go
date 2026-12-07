@@ -300,6 +300,7 @@ func TestHandlePage(t *testing.T) {
 	}
 	webHeaders(t, rec, true)
 	for _, want := range []string{`<h1>@ana.b</h1>`, `data-h="ana.b"`, `data-s="plainbrowser"`,
+		`<p>Message @ana.b on Plain.</p>`, `<p id="t">Have Plain? Open it. New here? Get it, then come back to this page.</p>`,
 		`<meta property="og:description" content="An invite to Messages.">`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)

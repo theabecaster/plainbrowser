@@ -837,7 +837,7 @@ extension BrowserViewController: GalleryHost {
             // Messages beside Private Tab (owner, 2026-12-07), with the unread count as an app
             // icon's badge; signed out it opens the Passport.
             EmptyTabView.Shortcut(
-                id: StartShortcutIDs.messages, title: String(localized: "Messages"), symbol: "bubble.left.and.bubble.right",
+                id: StartShortcutIDs.messages, title: String(localized: "Messages"), symbol: Glyph.messages.rawValue,
                 badge: MessagesUnreadWatch.unread.badge, accessibilityValue: MessagesUnreadWatch.unread.spoken
             ) {
                 [weak self] in self?.messagesEntryTapped(source: "start")

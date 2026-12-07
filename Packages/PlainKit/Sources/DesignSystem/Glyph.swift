@@ -23,6 +23,10 @@ public enum Glyph: String, CaseIterable, Sendable {
     case privateMark = "hand.raised.fill"
     /// Leaving private browsing.
     case leavePrivate = "hand.raised.slash"
+    /// Content blocking (the page menu's toggle, the privacy report).
+    case contentBlocking = "shield.lefthalf.filled"
+    /// Open Blocked Pages: a site whose blocked pages the user chose to open.
+    case openBlockedPages = "shield.slash"
 
     // MARK: Actions on a message, a link or a page (menus, swipes, buttons)
 
@@ -69,6 +73,12 @@ public enum Glyph: String, CaseIterable, Sendable {
     /// End something that rides above a field (a reply, a link's card, a line): secondary.
     case dismiss = "xmark.circle.fill"
     case newMessage = "square.and.pencil"
+    /// A row's or a page's menu of more actions.
+    case more = "ellipsis"
+    /// The user's own code, to show to a friend.
+    case myCode = "qrcode"
+    /// Scan a friend's code with the camera.
+    case scanCode = "qrcode.viewfinder"
     case search = "magnifyingglass"
     /// Yes: picked in a list of choices, a field that is right (a handle that is free), a step
     /// done (a report sent). Accent. Its empty state is `unchecked`.
@@ -92,6 +102,8 @@ public enum Glyph: String, CaseIterable, Sendable {
     // MARK: Places and people
 
     case messages = "bubble.left.and.bubble.right"
+    /// Messages on screen: the pill's glyph while the pane or the surface shows it.
+    case messagesShown = "bubble.left.and.bubble.right.fill"
     case siteComments = "text.bubble"
     case passport = "person.crop.circle"
     case addFriend = "person.badge.plus"

@@ -311,9 +311,11 @@ to expire; until then no bucket storage is added. This is the deferred part of t
   (operations 7.5).
 - **A request you sent (minor).** At bootstrap a DM whose other member is still in `request` state
   on the server is an outgoing request, not a friend.
-- **The profile photo (M26).** Photos are not sent to friends yet (they would need a sealed
-  attachment per conversation that outlives 30 days). The picker is hidden until they are; the
-  name is the profile.
+- **The profile photo.** Sent with the name (protocol §9 `profile`) as a sealed attachment of
+  each conversation; friends keep the photo they fetched, and the sender uploads a fresh copy when
+  a profile goes again within 7 days of the server's deletion, and at a connect for refs inside
+  that margin, so new members and friends' new devices always find one (docs/decisions.md,
+  "Messages: profile photos").
 
 ## 7. Tests
 

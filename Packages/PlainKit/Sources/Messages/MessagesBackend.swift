@@ -13,6 +13,8 @@ enum MessagesBackendEvent: Sendable {
     case bannedRule(Int?)
     case signInMethod(SignInMethod?)
     case profile(MessagesProfile)
+    /// Every profile photo this device holds, the account's own included, by account id.
+    case photos([String: ProfilePhotoFile])
     /// Own messages still in the outbox (Sign Out warns about them).
     case unsentCount(Int)
     /// 22 base64url characters of the account key's fingerprint (protocol §13), once keys exist.

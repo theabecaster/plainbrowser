@@ -179,7 +179,8 @@ struct PassportSignUpView: View {
                     .padding(.horizontal, Spacing.xl)
                     .passportColumn()
                     .frame(maxWidth: .infinity, minHeight: height, alignment: .top)
-                    .animation(reduceMotion ? IntroMotion.crossfade : .spring(duration: FixedChoices.passportPrintRise, bounce: 0.1), value: flow.stage)
+                    // The account is made: the flow's one celebration (docs/ui-motion.md §3).
+                    .animation(reduceMotion ? IntroMotion.crossfade : Motion.celebrate, value: flow.stage)
                     .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: isShort)
                 }
                 .scrollBounceBehavior(.basedOnSize)
@@ -329,7 +330,8 @@ struct PassportSignUpCard: View {
     private func land() {
         guard flow.stage == .print, !print.isDone else { return }
         print.isDone = true
-        withAnimation(reduceMotion ? IntroMotion.crossfade : .spring(duration: 0.32, bounce: 0.12)) {
+        // Pressed in, no second bounce: the card's rise was the flow's one celebration.
+        withAnimation(reduceMotion ? IntroMotion.crossfade : Motion.content) {
             print.showsDetails = true
             print.stamp = 1
         }

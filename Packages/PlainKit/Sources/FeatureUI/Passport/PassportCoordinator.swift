@@ -155,14 +155,23 @@ public enum PassportNotifications {
 }
 
 /// A Passport screen another place opens directly.
-public enum PassportRoute: Sendable, Equatable { case addFriend, requests }
+public enum PassportRoute: Sendable, Equatable {
+    /// Add Friends (docs/research/add-friends-redesign.md), its own sheet.
+    case addFriends
+    /// Add Friends with a username typed and looked up ("Add @leo" in a comment's menu, New
+    /// Message's last row).
+    case find(String)
+}
 
 /// The Passport as one object: the sign-up flow, the signed-in screen, the sheets over it and
 /// the links that arrive from outside. One per presented Passport.
 @MainActor
 @Observable
 public final class PassportCoordinator {
-    enum Route: Hashable { case addFriend, profile, requests }
+    enum Route: Hashable { case addFriends, profile }
+    /// The sheet's first screen: the Passport's home, or Add Friends when a Messages control
+    /// opened it (its Done closes the sheet).
+    enum Root: Equatable { case home, addFriends }
 
     public let flow: PassportFlow
     public let home: PassportHomeModel
@@ -171,6 +180,10 @@ public final class PassportCoordinator {
     public var entries: [PassportEntry]
 
     var path: [Route] = []
+    var root = Root.home
+    /// Add Friends' state, one per presented sheet: its rows stay as they were left while the
+    /// person moves between it and the Passport.
+    @ObservationIgnored private(set) lazy var addFriends = AddFriendsModel(service: service, home: home, nearby: nearby)
     /// A link's or a typed handle's found card.
     var found: PassportFoundModel?
     var showsScanner = false
@@ -194,6 +207,8 @@ public final class PassportCoordinator {
     @ObservationIgnored public var onBlockRequest: ((FriendRequest) -> Void)?
 
     @ObservationIgnored private var pendingAdd: PassportCode?
+    /// A route asked for while signed out: shown once the sign-in finishes.
+    @ObservationIgnored private var pendingRoute: PassportRoute?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
 
     public init(
@@ -207,36 +222,46 @@ public final class PassportCoordinator {
         home = PassportHomeModel(service: service, authorizer: authorizer, environment: environment)
         flow.onSignedIn = { [weak self] in
             guard let self else { return }
-            // A link that waited for the sign-in comes first; else the host takes over.
-            if !self.resumePendingAdd() { self.onSignedIn?() }
+            // A link or Add Friends that waited for the sign-in comes first; else the host takes over.
+            if !self.resumePendingAdd(), !self.resumePendingRoute() { self.onSignedIn?() }
         }
         flow.onSignedUp = { [weak self] in
             guard let self else { return }
-            if !self.resumePendingAdd() { self.onSignedUp?() }
+            if !self.resumePendingAdd(), !self.resumePendingRoute() { self.onSignedUp?() }
         }
         home.onOpenConversation = { [weak self] id in self?.onOpenConversation?(id) }
     }
 
     // MARK: Routes
 
-    /// Opens the screen a Messages row names (Add a Friend, Requests) straight away (review
-    /// M27). Only on the signed-in Passport: signed out, the sign-up comes first.
+    /// Opens Add Friends as the sheet's first screen (review M27). Signed out, the sign-up comes
+    /// first and Add Friends after it; while this phone sets up, Add Friends says so itself.
     public func open(_ route: PassportRoute) {
-        guard service.account.account?.handle != nil else { return }
-        // Add a Friend waits on setup (review N4): the Passport opens on its setup rows, which say
-        // what is happening and what to do, and Add a Friend shows there once this phone is ready.
-        if route == .addFriend, case .settingUp = service.account { return path = [] }
-        let next: Route = switch route {
-        case .addFriend: .addFriend
-        case .requests: .requests
+        guard service.account.account?.handle != nil else {
+            pendingRoute = route
+            return
         }
-        if path != [next] { path = [next] }
+        Signposts.signposter.emitEvent(Signposts.passportLink, "addFriends")
+        root = .addFriends
+        path = []
+        if case .find(let handle) = route {
+            addFriends.setQuery(handle)
+            addFriends.submit()
+        }
+    }
+
+    private func resumePendingRoute() -> Bool {
+        guard let route = pendingRoute else { return false }
+        pendingRoute = nil
+        open(route)
+        return true
     }
 
     /// The account was banned while the Passport was up: everything over its first screen goes,
     /// so the notice and its Sign Out and Delete Account are what shows (review M16).
     func showBanNotice() {
         path = []
+        root = .home
         found = nil
         showsScanner = false
         showsMyCode = false
@@ -274,13 +299,6 @@ public final class PassportCoordinator {
         let model = PassportFoundModel(code: code, source: source, service: service)
         found = model
         Task { await model.check() }
-    }
-
-    /// A handle typed in Add a Friend: exact match only.
-    func search(_ typed: String) {
-        let handle = HandleRules.normalize(typed)
-        guard !handle.isEmpty else { return }
-        showFound(PassportCode(handle: handle), source: .search)
     }
 
     // MARK: The scanner

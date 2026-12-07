@@ -31,7 +31,7 @@ final class NearbyPairTests: XCTestCase {
 
         // The other phone shows within a few seconds of both being open (the peer may still be
         // signing up: up to two minutes for it to arrive at all).
-        let add = app.buttons["passportNearbyAdd.\(them)"].firstMatch
+        let add = app.descendants(matching: .any)["addFriends.add.\(them)"].firstMatch
         let found = add.waitForExistence(timeout: 120)
         shot("\(role)-found")
         XCTAssertTrue(found, "\(me) never saw @\(them) nearby")
@@ -39,20 +39,20 @@ final class NearbyPairTests: XCTestCase {
         if role == "a" {
             // Ana adds Ben: one tap sends the request.
             add.tap()
-            let sent = app.descendants(matching: .any)["passportNearbyRequested.\(them)"].firstMatch
+            let sent = app.staticTexts.matching(NSPredicate(format: "label == %@", "@\(them) · Requested")).firstMatch
             XCTAssertTrue(sent.waitForExistence(timeout: 30), "Add on @\(them) shows it was sent")
             shot("a-sent")
             // Ben accepts on his phone: Ana sees the match live.
-            let matched = app.descendants(matching: .any)["passportNearbyMatched.\(them)"].firstMatch
+            let matched = app.staticTexts.matching(NSPredicate(format: "label == %@", "@\(them) · Friends")).firstMatch
             XCTAssertTrue(matched.waitForExistence(timeout: 90), "Ana sees Ben accept, live")
             shot("a-matched")
         } else {
-            // Ben sees "Ana wants to add you" live, and accepts in place.
-            let accept = app.buttons["passportNearbyAccept.\(them)"].firstMatch
+            // Ben sees Ana's request live in Friend Requests, and accepts in place.
+            let accept = app.descendants(matching: .any)["addFriends.requestAccept"].firstMatch
             XCTAssertTrue(accept.waitForExistence(timeout: 90), "Ben sees Ana's add live")
             shot("b-incoming")
             accept.tap()
-            let matched = app.descendants(matching: .any)["passportNearbyMatched.\(them)"].firstMatch
+            let matched = app.staticTexts.matching(NSPredicate(format: "label == %@", "@\(them) · Friends")).firstMatch
             XCTAssertTrue(matched.waitForExistence(timeout: 30), "Ben sees the match")
             shot("b-matched")
             // Stay open a while, so Ana's phone sees the accept before this one closes.
@@ -106,27 +106,25 @@ final class NearbyPairTests: XCTestCase {
         shot("\(handle)-signed-up")
     }
 
-    /// The Passport's home, then People Nearby, with Continue under its explanation the first time.
+    /// Add Friends from the Messages list's header, then People Nearby's Turn On the first time.
     private func openNearby(_ app: XCUIApplication) {
-        let row = app.buttons["passportNearby"].firstMatch
-        let passportButton = app.buttons["messages.passport"].firstMatch
+        let addFriends = app.buttons["messages.addFriends"].firstMatch
+        let screen = app.descendants(matching: .any)["addFriends"].firstMatch
         let deadline = Date().addingTimeInterval(60)
-        while !row.exists, Date() < deadline {
-            // A finished sign-up lands on Messages: its Passport button opens the home.
-            if passportButton.exists, passportButton.isHittable { passportButton.tap() }
+        while !screen.exists, Date() < deadline {
+            // A finished sign-up lands on Messages: its header opens Add Friends.
+            if addFriends.exists, addFriends.isHittable { addFriends.tap() }
             let notNow = app.buttons["introNotNow"].firstMatch
             if notNow.exists, notNow.isHittable { notNow.tap() }
             pause(1)
         }
-        XCTAssertTrue(row.exists, "People Nearby on the Passport")
-        let passport = app.descendants(matching: .any)["passport"].firstMatch
-        for _ in 0..<8 where !row.isHittable { (passport.exists ? passport : app).swipeUp() }
-        row.tap()
-        let next = app.buttons["passportNearbyContinue"].firstMatch
-        if next.waitForExistence(timeout: 3) { next.tap() }
-        // The list follows the rows as they come: keep the drop-down on screen.
+        XCTAssertTrue(screen.exists, "Add Friends")
+        let turnOn = app.descendants(matching: .any)["addFriends.nearbyOn"].firstMatch
+        for _ in 0..<6 where !(turnOn.exists && turnOn.isHittable) && !app.descendants(matching: .any)["addFriends.looking"].exists {
+            screen.swipeUp()
+        }
+        if turnOn.exists, turnOn.isHittable { turnOn.tap() }
         pause(1)
-        for _ in 0..<4 where !row.isHittable { (passport.exists ? passport : app).swipeUp() }
     }
 
     private func shot(_ name: String) {

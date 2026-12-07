@@ -69,4 +69,17 @@ struct SidePanePickerLayout: Equatable {
         }
         trackWidth = x + Self.inset
     }
+
+    /// Each segment's touch area along the track: its span, with the track's end insets given to
+    /// the first and the last, so the areas tile the whole track edge to edge with no dead gap.
+    /// The picker gives each the header's full height (44 pt), for touch, the pointer and
+    /// VoiceOver alike: at the narrowest pane a segment is about 37 pt wide, under the 44 pt
+    /// target, so it keeps the full height and its neighbours' edges (design review, 2026-12-07).
+    var touchSpans: [Span] {
+        spans.enumerated().map { index, span in
+            let start = index == 0 ? 0 : span.x
+            let end = index == spans.count - 1 ? trackWidth : span.maxX
+            return Span(x: start, width: end - start)
+        }
+    }
 }

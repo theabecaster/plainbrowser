@@ -196,6 +196,8 @@ final class ChatMessageCell: UICollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         setSwipe(reply: 0, armed: false, times: 0)
+        // A row reused as a separator or a notice never shows the last bubble's spinner.
+        footerSpinner.stopAnimating()
         bubbleView.alpha = 1
         body.alpha = 1
         alpha = 1
@@ -308,7 +310,7 @@ final class ChatMessageCell: UICollectionViewCell {
             if footerSpinner.superview == nil {
                 footerSpinner.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
                 footerSpinner.hidesWhenStopped = true
-                contentView.addSubview(footerSpinner)
+                body.addSubview(footerSpinner)
             }
             // Before the words, on the side they start from.
             let text = footerLabel.frame

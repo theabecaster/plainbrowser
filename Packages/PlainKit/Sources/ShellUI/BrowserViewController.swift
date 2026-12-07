@@ -1939,6 +1939,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     #if DEBUG
     /// `-PlainAnimationSpeed <share>`: Debug builds only, for the page sheet's frame strips.
     static let debugAnimationSpeed: Float? = debugNumber("-PlainAnimationSpeed").map { Float($0) }
+
+    /// Frame strips of any motion (`-PlainAnimationSpeed`): the window's animations and the
+    /// springs `SpringDriver` drives run at that share of their speed from launch.
+    public func debugSlowMotion() {
+        guard let speed = Self.debugAnimationSpeed else { return }
+        SpringDriver.debugTimeScale = Double(speed)
+        DispatchQueue.main.async { [weak self] in self?.view.window?.layer.speed = speed }
+    }
     /// `-PlainPageSheetCloseAfter <seconds>`: Debug builds only; the page sheet closes itself that
     /// long after it was asked for (a close mid-open for the frame strips).
     static let debugCloseAfter: TimeInterval? = debugNumber("-PlainPageSheetCloseAfter")

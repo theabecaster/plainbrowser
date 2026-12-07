@@ -9,6 +9,11 @@ import XCTest
 @MainActor
 final class PillMotionCaptureTests: XCTestCase {
     private var server: TestServer!
+    /// The inner screen: the largest (on a Duo the main screen is the outer one, off when open).
+    private lazy var innerScreen: XCUIScreen? = XCUIScreen.screens.max { a, b in
+        let x = a.screenshot().image.size, y = b.screenshot().image.size
+        return x.width * x.height < y.width * y.height
+    }
 
     override func setUp() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -24,7 +29,7 @@ final class PillMotionCaptureTests: XCTestCase {
     func testCaptureGoAndSidebar() throws {
         for layout in ["default", "left"] {
             let app = XCUIApplication.introSeen()
-            app.launchArguments += ["-PlainAnimationSpeed", "0.12"] + (layout == "default" ? [] : ["-PlainTabLayout", layout])
+            app.launchArguments += ["-PlainAnimationSpeed", "0.1"] + (layout == "default" ? [] : ["-PlainTabLayout", layout])
             app.launch()
             app.submit(server.address("/a"))
             app.waitForPage("Page A", timeout: 30)
@@ -37,6 +42,7 @@ final class PillMotionCaptureTests: XCTestCase {
             _ = field.waitFor(timeout: 10)
             pause(4)
             shot("\(layout)-editing")
+            _ = innerScreen
             // A host of another length, so the resting label's width changes with the text.
             field.typeText("http://a-longer-host-name.127.0.0.1.nip.io:\(server.port)/b\n")
             burst("\(layout)-go", seconds: 5)
@@ -56,11 +62,7 @@ final class PillMotionCaptureTests: XCTestCase {
 
     /// Screenshots back to back for `seconds`, numbered.
     private func burst(_ name: String, seconds: TimeInterval) {
-        // The inner screen: the largest (on a Duo the main screen is the outer one, off when open).
-        let screen = XCUIScreen.screens.max { a, b in
-            let x = a.screenshot().image.size, y = b.screenshot().image.size
-            return x.width * x.height < y.width * y.height
-        } ?? XCUIScreen.main
+        let screen = innerScreen ?? XCUIScreen.main
         let end = Date().addingTimeInterval(seconds)
         var frame = 0
         while Date() < end {

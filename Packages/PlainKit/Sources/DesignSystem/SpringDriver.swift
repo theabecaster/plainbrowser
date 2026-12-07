@@ -42,6 +42,11 @@ public final class SpringDriver {
     /// thread (the keyboard arriving or leaving) then stretches the motion a little instead of
     /// cutting to its end.
     private static let longestStep: TimeInterval = 1 / 30
+    #if DEBUG
+    /// Frame strips (`-PlainAnimationSpeed`, Debug builds): springs run at this share of their
+    /// speed, as the window's Core Animation does.
+    public static var debugTimeScale: Double = 1
+    #endif
     private var onFrame: ((CGFloat) -> Void)?
     private var completion: (() -> Void)?
 
@@ -150,7 +155,10 @@ public final class SpringDriver {
             startTime += time - previousTime - Self.longestStep
         }
         lastTime = max(time, startTime)
-        let elapsed = lastTime - startTime
+        var elapsed = lastTime - startTime
+        #if DEBUG
+        elapsed *= Self.debugTimeScale
+        #endif
         guard elapsed < duration else {
             finish(at: target)
             return

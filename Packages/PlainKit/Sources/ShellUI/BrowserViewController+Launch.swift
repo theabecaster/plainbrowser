@@ -38,6 +38,9 @@ final class LaunchUIState {
     /// A fresh search after time away is open over a page (state rules, "Launch and return"): a
     /// submitted search opens a new tab. Only this field does; the pill's loads in its tab.
     var isFreshSearch = false
+    /// The tab the restored session showed first on a launch to the last tab (the update intro's
+    /// launch screen, `isOnUntouchedLaunchScreen`).
+    var restoredTabID: UUID?
     /// Between the page and the open search sheet: the page shows through, sharp and dimmed.
     let frost = FrostView()
     /// What keeps the field's keyboard down at launch: the splash, and an update intro coming up
@@ -102,13 +105,29 @@ extension BrowserViewController {
 
     // MARK: Update intros (docs/research/update-intro.md §3.4, §3.5)
 
-    /// Validation step 5: still in the launch search as the launch left it, with nothing over
-    /// it: the field open and empty, no sheet, gallery or menu up. Typing, a link, closing the
-    /// field or a navigation all change one of these (the spec's launch-search token, read as
-    /// the state it stands for; docs/decisions.md, "Update intros").
+    /// Still in the launch search as the launch left it, with nothing over it: the field open and
+    /// empty, no sheet, gallery or menu up. Typing, a link, closing the field or a navigation all
+    /// change one of these (the spec's launch-search token, read as the state it stands for;
+    /// docs/decisions.md, "Update intros"). Focus comes back to it as the update intro closes.
     public var isInUntouchedLaunchSearch: Bool {
         launchOpensSearch && isEditingAddress && (pill.textField.text ?? "").isEmpty
             && presentedViewController == nil && !isShowingGallery
+    }
+
+    /// Validation step 5, for every opening (owner, 2026-12-07): the screen is as the launch left
+    /// it, with nothing over it (no sheet, gallery or menu) and no page load a tapped link or form
+    /// started. The launch search open and empty (or the empty search a gone last tab fell back
+    /// to), or the last tab's page with the bar resting, still the tab the restore showed. Typing,
+    /// closing the search, opening the bar, a new tab or another tab all change it.
+    public var isOnUntouchedLaunchScreen: Bool {
+        guard presentedViewController == nil, !isShowingGallery, session.pool.tappedNavigations == 0 else { return false }
+        if isEditingAddress { return (pill.textField.text ?? "").isEmpty }
+        // The launch search was closed.
+        guard !launchOpensSearch, let hint = launchUI.plan.hint else { return false }
+        // The last tab: its stand-in until the saved session is back, then the tab the restore
+        // showed (another one when the saved tab is gone).
+        guard let tab = currentTab else { return launchUI.placeholder != nil }
+        return tab.id == (launchUI.restoredTabID ?? hint.tabID)
     }
 
     /// Validation step 6: the launch's one tip slot (`FeatureTips`), so no tip follows the update
@@ -177,6 +196,7 @@ extension BrowserViewController {
     func launchSessionRestored(_ restored: Tab?) {
         let hint = launchUI.placeholder
         launchUI.placeholder = nil
+        if hint != nil { launchUI.restoredTabID = currentTab?.id }
         if let hint {
             if let tab = currentTab, tab.id == hint.tabID {
                 handOffLaunchCover(to: tab)

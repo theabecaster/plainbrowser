@@ -1379,6 +1379,8 @@ final class AddressPill: UIView {
             setNeedsLayout()
         }
         let bounds = content.bounds
+        // Physical sides: the leading end is the right one in right-to-left.
+        let rightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
         for view in content.subviews where view !== progressBar {
             guard morphing, sx > 0, sy > 0 else {
                 if view.transform != .identity { view.transform = .identity }
@@ -1393,10 +1395,11 @@ final class AddressPill: UIView {
                 let glyphs = (showsDarkPages ? Metrics.tapTarget : 0) + messagesReserve
                 let lead = glyphs > 0 ? Spacing.xxs + glyphs : hostLeading.constant
                 let rest = min(max(restWidth / 2, lead + w / 2), restWidth + hostTrailing.constant - w / 2)
-                shift = ((rest - restWidth / 2) - (x - bounds.midX) * sx) / sx
+                let offset = (rest - restWidth / 2) * (rightToLeft ? -1 : 1)
+                shift = (offset - (x - bounds.midX) * sx) / sx
             } else {
                 // Pinned to its edge: the leading or trailing end it sits at.
-                let edge = view === textField || x < bounds.midX ? bounds.minX : bounds.maxX
+                let edge = view === textField ? (rightToLeft ? bounds.maxX : bounds.minX) : x < bounds.midX ? bounds.minX : bounds.maxX
                 shift = (x - edge) * (1 - sx) / sx
             }
             view.transform = CGAffineTransform(translationX: shift, y: 0).scaledBy(x: 1 / sx, y: 1 / sy)

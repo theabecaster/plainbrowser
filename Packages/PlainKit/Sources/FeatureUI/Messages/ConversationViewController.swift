@@ -897,6 +897,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// after the menu has gone (beside the page, on the Duo's inner screen), and until then the
     /// field can't take it: a few short tries.
     private func restoreKeyboardAfterMenu(tries: Int) {
+        #if DEBUG
+        view.window?.accessibilityIdentifier = (view.window?.accessibilityIdentifier ?? "") + " | try\(tries) left=\(menuLeftConversation) win=\(view.window != nil) pres=\(presentedViewController.map { String(describing: type(of: $0)) } ?? "nil") ed=\(composer.textView.isEditable) fr=\(composer.textView.isFirstResponder) key=\(view.window?.isKeyWindow ?? false)"
+        #endif
         guard !menuLeftConversation, view.window != nil, presentedViewController == nil,
               composer.textView.isEditable, !composer.textView.isFirstResponder else { return }
         if composer.textView.becomeFirstResponder() || tries <= 1 { return }

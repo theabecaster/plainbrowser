@@ -8,6 +8,9 @@ import XCTest
 final class NearbyCaptureTests: XCTestCase {
     override func setUp() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // People Nearby moved from the Passport's drop-down into Add Friends (2026-12-07):
+        // AddFriendsCaptureTests captures its states there.
+        try XCTSkipIf(true, "People Nearby is a section of Add Friends now: AddFriendsCaptureTests")
         continueAfterFailure = true
     }
 

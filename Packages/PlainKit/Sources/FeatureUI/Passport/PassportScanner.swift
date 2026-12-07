@@ -396,7 +396,7 @@ struct PassportScannerView: View {
                     .padding(.trailing, Spacing.l)
             }
             .overlay(alignment: isShort ? .bottomTrailing : .bottom) {
-                capsule("My Code", "qrcode", id: "scannerMyCode") { showsMyCode = true }
+                capsule("My Code", Glyph.myCode.rawValue, id: "scannerMyCode") { showsMyCode = true }
                     .padding(.bottom, Spacing.xl)
                     .padding(.trailing, isShort ? Spacing.l : 0)
             }

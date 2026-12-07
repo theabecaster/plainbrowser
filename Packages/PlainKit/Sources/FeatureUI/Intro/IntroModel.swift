@@ -348,7 +348,7 @@ enum IntroMotion {
     /// When a step change has settled (for its signpost): the last part's arrival.
     static let stepSettle: Double = 0.72
     /// The Reduce Motion crossfade.
-    static let crossfade = Animation.easeInOut(duration: 0.2)
+    static let crossfade = Motion.crossfadeAnimation
     /// How far a part rises as it arrives, and how far a leaving step lifts.
     static let rise: CGFloat = 16
     static let lift: CGFloat = 10

@@ -42,7 +42,7 @@ public final class MessagesSafety {
 
     /// "Report…" for a menu: opens the report sheet over `presenter`.
     public func reportAction(for target: ReportTarget, presenter: @escaping () -> UIViewController?) -> UIAction {
-        let action = UIAction(title: String(localized: "Report…"), image: UIImage(systemName: "flag")) { [weak self] _ in
+        let action = UIAction(title: String(localized: "Report…"), image: UIImage(glyph: .report)) { [weak self] _ in
             guard let self, let presenter = presenter() else { return }
             presenter.present(self.reportSheet(for: target), animated: true)
         }
@@ -57,14 +57,14 @@ public final class MessagesSafety {
     public func blockAction(for person: Friend, presenter: (() -> UIViewController?)? = nil) -> UIAction {
         let action: UIAction
         if person.isBlocked {
-            action = UIAction(title: String(localized: "Unblock \(person.atHandle)"), image: UIImage(systemName: "hand.raised.slash")) { [weak self] sent in
+            action = UIAction(title: String(localized: "Unblock \(person.atHandle)"), image: UIImage(glyph: .unblock)) { [weak self] sent in
                 guard let self else { return }
                 let from = presenter?() ?? Self.presenter(for: sent.sender)
                 Task { await self.setBlocked(false, person: person, from: from) }
             }
         } else {
             action = UIAction(
-                title: String(localized: "Block \(person.atHandle)"), image: UIImage(systemName: "hand.raised"), attributes: .destructive
+                title: String(localized: "Block \(person.atHandle)"), image: UIImage(glyph: .block), attributes: .destructive
             ) { [weak self] sent in
                 guard let self, let from = presenter?() ?? Self.presenter(for: sent.sender) else { return }
                 self.confirmBlock(person, from: from)

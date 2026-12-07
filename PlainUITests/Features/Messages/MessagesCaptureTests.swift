@@ -181,9 +181,9 @@ final class MessagesCaptureTests: XCTestCase {
         let send = app.buttons["menu.sendInPlain"].firstMatch
         XCTAssertTrue(send.exists, "a page with someone to send to has Send in Plain")
         send.tap()
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "sendPage.recent").firstMatch.waitFor(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "sendPage.person").firstMatch.waitFor(timeout: 10))
         pause(1.2)
-        app.descendants(matching: .any).matching(identifier: "sendPage.recent").element(boundBy: 0).tap()
+        app.descendants(matching: .any).matching(identifier: "sendPage.person").element(boundBy: 0).tap()
         pause(0.8)
         shot("send-in-plain")
         app.buttons["sendPage.send"].firstMatch.tap()

@@ -394,65 +394,36 @@ struct PassportCard: View {
     }
 }
 
-/// The found card's small front (share-profile §6.5): the mark and the handle with its seal. The
-/// seal's place is kept from the first frame, so nothing moves when the verdict comes.
-struct PassportMiniCard: View {
-    var handle: String
-    var isVerified: Bool
-    var width: CGFloat
-
-    var body: some View {
-        let size = PassportCardMetrics.size(width: width)
-        let unit = width / 320
-        ZStack(alignment: .topLeading) {
-            CardGround()
-            StemMark(shadowed: false, icon: AppIcons.current)
-                .frame(width: 30 * unit * MarkGeometry.aspect, height: 30 * unit)
-                .padding(16 * unit)
-            HStack(spacing: 6 * unit) {
-                Text("@" + handle)
-                    .font(.system(size: 26 * unit, weight: .semibold, design: .serif))
-                    .foregroundStyle(Style.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                PassportSeal(size: 20 * unit).opacity(isVerified ? 1 : 0)
-            }
-            .padding(.horizontal, 18 * unit)
-            .padding(.bottom, 16 * unit)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            .animation(Motion.quick, value: isVerified)
-        }
-        .frame(width: size.width, height: size.height)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(isVerified ? "@\(handle), verified" : "@\(handle)")
-    }
-}
-
-/// The seal beside a verified person's name.
-struct PassportSeal: View {
-    var size: CGFloat
-
-    var body: some View {
-        Image(systemName: "checkmark.seal.fill")
-            .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(Style.accent)
-            .accessibilityLabel("Verified")
-    }
-}
-
-/// A person's picture: their photo, else their first letter on the lifted tile.
+/// A person's picture: their photo, else their first letter on the lifted tile. The photo is
+/// `photo` when given, else the one Messages holds for `accountID` (`ProfilePhotos`), so any row
+/// that knows the account shows it. Decoded off the main thread (`AvatarImages`).
 struct PassportAvatar: View {
     var photo: Data?
     var name: String
     var size: CGFloat = 44
-    /// The person's account id: their wash, the same one Messages gives them. Without it (the
-    /// user's own profile) the neutral letter fill.
+    /// The person's account id: their wash, the same one Messages gives them, and their photo.
+    /// Without it (the user's own profile) the neutral letter fill.
     var accountID: String?
 
+    @State private var decoded: (key: String, image: UIImage)?
+
     var body: some View {
-        Group {
-            if let photo, let image = UIImage(data: photo) {
-                Image(uiImage: image).resizable().scaledToFill()
+        let file = photo == nil ? ProfilePhotos.shared.file(for: accountID) : nil
+        let key = photo.map(AvatarImages.key(for:)) ?? file?.id
+        let pixels = AvatarImages.pixels(for: size)
+        // A new photo shows once decoded; the one before stays until then.
+        let shown: (key: String, image: UIImage)? = key.flatMap { key in
+            if let cached = AvatarImages.shared.cached(key, pixels: pixels) { return (key, cached) }
+            return decoded.map { ($0.key, $0.image) }
+        }
+        let ready = shown?.image
+        ZStack {
+            if let shown {
+                // One view per photo, so a new photo crossfades over the one before where it
+                // stands (a photo replacing a photo swapped in one frame: review, 2026-12-07).
+                Image(uiImage: shown.image).resizable().scaledToFill()
+                    .id(shown.key)
+                    .transition(.opacity)
             } else {
                 ZStack {
                     Color(uiColor: MessagesDesign.avatarTint(forAccount: accountID) ?? Palette.iconLetterFill)
@@ -460,15 +431,28 @@ struct PassportAvatar: View {
                         .font(Font(MessagesDesign.avatarInitialFont(side: size)))
                         .foregroundStyle(Style.ink)
                 }
+                .transition(.opacity)
             }
         }
         .frame(width: size, height: size)
         .clipShape(.circle)
         // The neutral fill is faint on paper: its edge draws the circle. A wash needs none.
         .overlay {
-            if photo == nil, MessagesDesign.avatarTint(forAccount: accountID) == nil {
+            if ready == nil, MessagesDesign.avatarTint(forAccount: accountID) == nil {
                 Circle().strokeBorder(Color(uiColor: Palette.iconTileEdge), lineWidth: 1)
             }
+        }
+        .animation(Motion.crossfadeAnimation, value: shown?.key)
+        .task(id: key) {
+            guard let key, decoded?.key != key else { return }
+            let image: UIImage? = if let photo {
+                await AvatarImages.shared.image(data: photo, key: key, pixels: pixels)
+            } else if let file {
+                await AvatarImages.shared.image(file: file, pixels: pixels)
+            } else {
+                nil
+            }
+            if let image, !Task.isCancelled { decoded = (key, image) }
         }
         .accessibilityHidden(true)
     }

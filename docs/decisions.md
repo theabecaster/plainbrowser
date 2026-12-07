@@ -10344,3 +10344,44 @@ Messages list, a link. Since the intros run Passport's flow in place on their Me
 intro opens that sheet, so the sheet now has no music and no glyph (`PassportFlow.hasMusic`).
 `PassportSoundtrack` and `FixedChoices.passportMusicOncePerLaunch` went with it. Found by the
 release check: the update path's Messages entry showed the music glyph in Passport's header.
+
+## People Nearby, second build: why it found nobody, and finding people without Local Network (2026-12-07, nearby-v2 lane)
+
+The owner's first real test (two iPhones, TestFlight 2612062316, one home Wi-Fi) stayed on
+"Looking…" forever. Evidence and design: `docs/research/nearby.md`, "The owner's test" and the
+sections after it; wire §8A.
+
+- **Cause.** Production's log shows both phones published (`PUT /v1/nearby` 200, 43 s together
+  on the view, both fresh installs) and **never asked `resolve`**, so neither heard the other.
+  Two simulators on the same code found each other in a second. The difference is Local Network
+  privacy, which the simulator lacks: iOS may refuse Bonjour while its first alert is still up
+  (TN3179), and the first build never made a refused browser or listener again. The most likely
+  cause, not seen on a phone yet: the device plan's step 1 checks it on a fresh install.
+- **Fixes.** Advertise only after the browser is ready (Local Network proven allowed); remake a
+  refused browser every 2 s and a failed, refused or unregistered listener; after 20 s with
+  nobody, say "No one nearby yet." with what to try instead of a pulse that never ends. The
+  transport now runs on small protocols over Network.framework (`BonjourStack`), so these rules
+  are tested against scripted parts; each test fails without its fix.
+- **Matched by network, no permission.** On Wi-Fi or wired (never cellular), the app asks
+  `POST /v1/nearby/around` with its live id; the server answers the other live rows that asked
+  from the same network (IPv4 address or IPv6 /64) in the last 15 s. The row keeps an HMAC of the
+  network under the rate key, never the address, and forgets it when the row ends or expires.
+  Those people show by handle (their card needs their token). Chosen over doing nothing on a
+  refusal: it costs no prompt and no data the server did not already see. Migration 0023 adds
+  two nullable columns, safe during the deploy overlap; an older server's 404 stops the asks.
+- **Location: evaluated, not built.** A server match on coarse location would cover people on
+  different networks whose phones can't reach each other over peer-to-peer Wi-Fi, a small gap.
+  It costs a second prompt, the account's whereabouts at the server while the view is open, and
+  strangers in a dense city; Telegram removed its People Nearby in 2024 after abuse. Revisit only
+  if the device plan shows two phones on different networks don't meet.
+- **Live adds.** Add sends `met` with the person's meet code (from their published id); their
+  phone shows "Wants to add you" with Accept while People Nearby is shown. Add on someone who
+  already added you accepts, so two people who both tap Add are friends. The adder sees Friends
+  when `request_accepted` arrives (`MessagesService.accepts`). Never "verified".
+- **One API for any screen** (`PassportNearby`: `setShown`, `relation`, `incoming`, `add`,
+  `accept`, `open`; `NearbySession`: `phase`, `people`, `isQuiet`, `onLocalNetwork`), so the
+  add-friends redesign (`add-friends-ux` lane) can put People Nearby on Add a Friend and a
+  presence line on the Passport without touching the transport. The Passport's drop-down stays
+  as it was, with the new row states.
+- **Two-simulator test**, `scripts/nearby-pair.sh`: two fresh dev accounts find each other, add
+  and accept. Debug only (the test sign-in is Debug only).

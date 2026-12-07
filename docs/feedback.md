@@ -4,6 +4,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **"Add to Apple Wallet" only downloaded the pass (2026-12-07):** fixed on branch
+  `wallet-passes`, a TestFlight hotfix. Owner: "I pressed the add to wallet button on a page and it
+  just downloaded the file and didn't add it to my wallet at all". Plain treated a pass (`.pkpass`,
+  `.pkpasses`) like any file WebKit can't show. Now a pass, known by its type or by its name
+  behind a generic type, downloads in the page's session, is read off the main thread and opens
+  the system's Add to Wallet sheet, as in Safari; the page stays, nothing goes to Downloads, and a
+  tab opened only for the pass closes after the sheet. A pass Wallet can't read is saved with a
+  toast that says so. Guarded by `WalletPassTests` (WebEngineTests and UI). The system sheet with
+  a real signed pass is left for the device pass: PassKit reads only passes Apple signed.
+  docs/decisions.md, "Wallet passes from pages".
 - **Signed out of App Store Connect after a while in the background (2026-12-07):** fixed on
   branch `keep-logins`, a TestFlight hotfix. Owner: "when I leave it in the background for a while
   and come back I'm not logged in anymore. I'm sure it happens for other pages too". WebKit keeps

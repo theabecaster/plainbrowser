@@ -248,7 +248,7 @@ import Testing
     }
 
     @Test func nearbyStaysPausedUntilEveryCoverHasGone() {
-        let nearby = nearby()
+        let nearby = makeNearby()
         let session = nearby.session
         let model = make(nearby: nearby)
         model.setShown(true)
@@ -263,7 +263,7 @@ import Testing
 
     // MARK: People Nearby
 
-    private func nearby() -> PassportNearby {
+    private func makeNearby() -> PassportNearby {
         PassportNearby(session: NearbySession(
             transport: ScriptedNearbyTransport(authorization: .allowed, radioOnStart: .ready), directory: ScriptedNearbyDirectory(),
             me: { NearbySession.Me(name: "Abe", handle: "abe", k: nil) }, runsTimer: false
@@ -273,7 +273,7 @@ import Testing
     /// On by default once iOS has answered; it runs only while the screen shows, and Turn Off
     /// is kept for the next screen.
     @Test func nearbyRunsWhileShownAndTurnsOff() {
-        let nearby = nearby()
+        let nearby = makeNearby()
         let session = nearby.session
         let defaults = Self.defaults()
         let model = make(nearby: nearby, defaults: defaults)
@@ -288,10 +288,10 @@ import Testing
         model.turnOffNearby()
         #expect(!session.isOpen)
         #expect(model.nearbyAsks)
-        let next = make(nearby: nearby(), defaults: defaults)
+        let next = make(nearby: makeNearby(), defaults: defaults)
         #expect(!next.nearbyOn)
         next.turnOnNearby()
-        #expect(make(nearby: nearby(), defaults: defaults).nearbyOn)
+        #expect(make(nearby: makeNearby(), defaults: defaults).nearbyOn)
         model.setShown(false)
     }
 }

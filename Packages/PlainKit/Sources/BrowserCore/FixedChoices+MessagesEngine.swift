@@ -157,3 +157,38 @@ extension FixedChoices {
     /// not go is kept with the pending sign-out and sent later. A few round trips fit.
     public static let messagesSignOutFlushWait: TimeInterval = 3
 }
+
+// Photos, videos and files in Messages (media-send, owner 2026-12-07).
+extension FixedChoices {
+    /// The edit and unsend windows as the interface offers them (protocol §9; `MessagesRules`,
+    /// which the engine enforces: a test keeps the two equal). As in iMessage: Undo Send for 2
+    /// minutes, Edit for 15 minutes, up to 5 times.
+    public static let messagesUnsendWindow: TimeInterval = 120
+    public static let messagesEditWindow: TimeInterval = 900
+    public static let messagesMaxEdits = 5
+    /// Photos and videos one message carries (protocol §9 `media`: 1 to 10).
+    public static let messagesMaxMediaItems = 10
+    /// A photo's long side once sent: 2,048 px is sharp on every iPhone screen full width and in
+    /// the viewer at 2x zoom, and keeps a photo near 0.5 MB (iMessage sends about the same).
+    public static let messagesPhotoMaxPixels = 2048
+    /// JPEG quality of a sent photo: the visible-loss threshold for photos on a phone.
+    public static let messagesPhotoQuality = 0.82
+    /// The largest object the server takes (wire §9): photos 25 MiB, videos and files 100 MiB,
+    /// encrypted. A file larger than this is refused at the pick with one line.
+    public static let messagesPhotoMaxBytes = 25 << 20
+    public static let messagesVideoMaxBytes = 100 << 20
+    /// Videos up to this size load by themselves on arrival; larger ones on a tap, with their
+    /// size shown (plan §8, storage S12.3). Photos always load by themselves.
+    public static let messagesAutoLoadVideoBytes = 25 << 20
+    /// Downloads at once (storage S12.3).
+    public static let messagesMaxDownloads = 3
+    /// An upload or download that fails for the network tries again on this ladder (seconds)
+    /// and on each reconnect; an upload past its last step marks the message Not Delivered.
+    public static let messagesTransferRetries: [TimeInterval] = [2, 10, 30, 120, 600]
+}
+
+extension FixedChoices {
+    /// One upload or download may run this long: a 100 MB video over a slow cellular link
+    /// (about 2 Mbit/s) takes about 7 minutes; past an hour it is stuck, and its retry starts over.
+    public static let messagesTransferTimeout: TimeInterval = 3600
+}

@@ -41,6 +41,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public private(set) var failure: ChatFailure?
 
     private var history: [UUID: [ChatMessage]] = [:]
+    /// Uploads and downloads in progress, by message.
+    private var transfers: [UUID: Double] = [:]
     private var membership: [UUID: [ChatMember]] = [:]
     private var drafts: [UUID: String] = [:]
     /// What a person sent while their key change waited, shown on Accept, by conversation.
@@ -112,6 +114,37 @@ public final class MessagesFixtureModel: MessagesUIModel {
         deliver(id, in: conversation, fails: text == "fail" || connection != .online)
         return id
     }
+
+    @discardableResult
+    public func send(text: String, attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID] {
+        // The fixtures show what was picked at once; the UI lane fills uploads in (transfer).
+        let media = attachments.filter { $0.kind != .file }
+        var ids: [UUID] = []
+        if !media.isEmpty {
+            let id = send(text: text, card: nil, replyingTo: replyingTo, in: conversation)
+            change(id, in: conversation) { message in
+                message.media = media.enumerated().map { index, draft in
+                    ChatMedia(
+                        id: "\(id.uuidString)/\(index)", index: index, kind: draft.kind == .video ? .video : .photo, aspect: draft.aspect ?? 1,
+                        thumb: draft.thumb, file: draft.file, durationSeconds: draft.durationSeconds
+                    )
+                }
+            }
+            ids.append(id)
+        }
+        for draft in attachments where draft.kind == .file {
+            let id = send(text: ids.isEmpty ? text : "", card: nil, replyingTo: ids.isEmpty ? replyingTo : nil, in: conversation)
+            change(id, in: conversation) {
+                $0.file = ChatFile(name: draft.name, mimeType: draft.typeIdentifier ?? "application/octet-stream", byteSize: draft.byteSize, file: draft.file)
+            }
+            ids.append(id)
+        }
+        return ids
+    }
+
+    public func transfer(of message: UUID) -> Double? { transfers[message] }
+
+    public func load(_ message: UUID, item index: Int, in conversation: UUID) {}
 
     public func retry(_ message: UUID, in conversation: UUID) {
         change(message, in: conversation) { $0.delivery = .sending }

@@ -10376,6 +10376,14 @@ release check: the update path's Messages entry showed the music glyph in Passpo
   sends its code's number as before), and a DM the Add created fresh lists at once as a request this
   account sent (`createDM(asksFirst:)`; every way to accept needs that DM, whose id is fixed).
   The request's one message is spent, so a typed "hi" waits for the accept, as after a scan.
+- **An online phone saw an Add as an empty conversation.** The server lists a DM's members as
+  accepted until the first message (api §8); a phone that read the DM's commit before the `met`
+  listed it as accepted, and a later request row never makes an accepted conversation a request.
+  Now a request row does move a DM the other side made that this account never answered (no
+  message of its own, its contact not accepted): nothing of the account's own is hidden by it
+  (`neverAnswered`). The same race hit any first message to an online phone (the live test
+  `twoAccountsTalk` failed on `messages` before). Replying in a DM request accepts it on the
+  device too, as the server does with that bundle.
 - **People Nearby moves into Add Friends** as a section, driven straight by `NearbySession`: off
   until Turn On (once; kept in `plain.addFriends.nearbyOff`), then on whenever Add Friends is on top
   and Plain in front, paused under a sheet over it (a person card, the scanner). The transport,

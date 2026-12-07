@@ -200,7 +200,8 @@ extension MessagesEngine {
         let scannedN = stagedCheck.scanned && n?.utf8.count == 22 ? n : nil
         let metN = scannedN ?? (stagedCheck.state == .new && isNew ? Base64URL.encode(Crypto.random32().prefix(16)) : nil)
         if let n = metN {
-            _ = try? await store.write { db in
+            // Its failure fails the Add (a request that never left must not read as Requested).
+            try await store.write { db in
                 guard let row = try Row.fetchOne(db, sql: "SELECT id, outgoing_request FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString]),
                       isNew || (row["outgoing_request"] as Int64) == 0
                 else { return }

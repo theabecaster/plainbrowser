@@ -520,7 +520,8 @@ public final class PassportFoundModel: Identifiable {
         switch check.state {
         case .new: return theirRequest != nil ? .accept : .add
         case .contact, .devicesChanged: return theirRequest != nil ? .accept : .message
-        case .identityChanged: return source == .scan ? .acceptKey : .message
+        // A link never changes trust: Message opens the conversation, whose notice has the choice.
+        case .identityChanged: return source == .scan ? .acceptKey : check.friend.conversationID != nil ? .message : nil
         case .blocked: return .unblock
         case .mismatch: return source == .scan ? .scanAgain : nil
         case .notReady: return .tryAgain
@@ -550,7 +551,7 @@ public final class PassportFoundModel: Identifiable {
             switch check.state {
             case .new, .contact, .devicesChanged: return nil
             // A changed key is the conversation's to show; a scan that matched the new one says so.
-            case .identityChanged: return source == .scan ? "\(person)'s identity changed." : nil
+            case .identityChanged: return source == .scan || check.friend.conversationID == nil ? "\(person)'s identity changed." : nil
             case .mismatch: return "This code doesn't match @\(handle)."
             case .notReady: return AddFriendsWording.notReady(handle)
             case .blocked: return AddFriendsWording.blocked(handle)
@@ -646,12 +647,16 @@ public final class PassportFoundModel: Identifiable {
                 guard let request = theirRequest else { return nil }
                 try await service.accept(request)
                 acceptedConversation = request.id
+                // A scan that matched still verifies them, with its number for their phone.
+                if source == .scan, check.verified { _ = try? await service.add(check, n: n) }
                 if ContinuousClock.now - started > .milliseconds(120) { Haptic.success.play() }
                 announceToVoiceOver(AddFriendsWording.friends)
                 return nil
             case .message:
                 if let requestedConversation { return isDismissed ? nil : requestedConversation }
                 if let acceptedConversation { return isDismissed ? nil : acceptedConversation }
+                // Never `add` for a changed identity: that would accept the new key unseen.
+                if check.state == .identityChanged { return isDismissed ? nil : check.friend.conversationID }
                 let conversation = try await service.add(check, n: nil)
                 return isDismissed ? nil : conversation
             case .add:

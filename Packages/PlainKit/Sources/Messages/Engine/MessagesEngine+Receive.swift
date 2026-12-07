@@ -332,7 +332,7 @@ extension MessagesEngine {
         case .conversationState(let r):
             let state: StoredConversationState = switch r.state { case .accepted: .active; case .request: .request; case .deleted: .deleted }
             let muted = r.mutedUntil, generation = r.generation
-            let ownAccount = own?.account
+            let ownAccount: ID16? = own.account
             let forget = try await store.write { db -> [ForgetTarget] in
                 var forget = [ForgetTarget]()
                 if let id = try db.conversationRowID(r.conversationID) {
@@ -645,23 +645,20 @@ extension MessagesEngine {
     }
 
     /// A DM listed as accepted only because the server reports a member as accepted until the
-    /// first message (api §8): the other side made it, and this account never answered (no
-    /// message of its own there, its contact not accepted). Its request row may then make it a
-    /// request; nothing of the account's own is hidden by that (add-friends-redesign §3.2: an
-    /// Add's request reached an online phone as an empty conversation).
+    /// first message (api §8): the other side made it, this account never accepted them (its
+    /// contact not accepted), and nothing is in it yet (the request row comes before the message
+    /// that starts the request). Only then may a request row make it a request: an empty
+    /// conversation has no history a server could hide (add-friends-redesign §3.2: an Add, or any
+    /// first message, reached an online phone as an accepted conversation).
     nonisolated static func neverAnswered(_ conversation: Int64, own: ID16?, in db: Database) throws -> Bool {
-        guard let own,
+        guard own != nil,
               let kind = try db.int("SELECT kind FROM conversation WHERE id = ?", [conversation]), kind == 0,
               let peerState = try db.int(
                   "SELECT p.state FROM conversation c JOIN contact p ON p.id = c.peer_contact_id WHERE c.id = ?", [conversation]
               ),
               peerState != 1
         else { return false }
-        let mine = try db.int(
-            "SELECT 1 FROM message m JOIN contact a ON a.id = m.author_id WHERE m.conversation_id = ? AND a.account_id = ? LIMIT 1",
-            [conversation, own.uuidString]
-        )
-        return mine == nil
+        return try db.int("SELECT 1 FROM message WHERE conversation_id = ? LIMIT 1", [conversation]) == nil
     }
 
     // MARK: Envelope rows (protocol §8 "Opening")

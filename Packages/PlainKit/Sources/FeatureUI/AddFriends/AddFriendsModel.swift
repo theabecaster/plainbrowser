@@ -71,7 +71,8 @@ public final class AddFriendsModel {
     /// Accounts whose Add has waited long enough to show a spinner.
     public private(set) var slowAdds: Set<String> = []
     private(set) var steps: [String: AddStep] = [:]
-    /// Requests answered here, kept so their rows stay ("Friends", Message) until the screen closes.
+    /// Requests answered here, by conversation, kept so their rows stay ("Friends" or "Joined",
+    /// Message or Open) until the screen closes.
     private(set) var accepted: [String: FriendRequest] = [:]
     public var showsAllRequests = false
     /// People Nearby is on: it runs whenever Add Friends is on top. Kept across launches.
@@ -88,7 +89,11 @@ public final class AddFriendsModel {
     @ObservationIgnored private var slowTask: Task<Void, Never>?
     @ObservationIgnored private var isShown = false
     @ObservationIgnored private var isActive = true
-    @ObservationIgnored private var isCovered = false
+    /// What covers Add Friends now (a person card, the scanner, the share sheet).
+    @ObservationIgnored private var covers: Set<String> = []
+    /// The username whose check the engine holds now: it keeps one check at a time, so an Add
+    /// for any other (a result cached earlier) checks again first.
+    @ObservationIgnored private var stagedHandle: String?
     /// Waits for tests: the pause before a lookup and the spinner's delay.
     @ObservationIgnored var lookupPause: Duration = .seconds(FixedChoices.addFriendsLookupPause)
     @ObservationIgnored var spinnerDelay: Duration = .seconds(FixedChoices.addFriendsSpinnerDelay)
@@ -183,6 +188,7 @@ public final class AddFriendsModel {
                 try await service.check(PassportCode(handle: handle), scanned: false)
             }
             next = .found(handle, check)
+            stagedHandle = handle
         } catch {
             next = Self.failure(PassportFailure(error, isOnline: isOnline()), handle: handle)
         }
@@ -217,7 +223,10 @@ public final class AddFriendsModel {
         case .failed(let line)?: return .failed(line)
         default: break
         }
-        if let request = accepted[account] { return .friends(conversationID: request.isGroup ? nil : request.id) }
+        // Only a DM makes friends; joining a group does not.
+        if let request = accepted.values.first(where: { !$0.isGroup && $0.from.id.lowercased() == account }) {
+            return .friends(conversationID: request.id)
+        }
         if friend.isBlocked || state == .blocked { return .blocked }
         if let request = service.requests.first(where: { $0.direction == .incoming && !$0.isGroup && $0.from.id.lowercased() == account }) {
             return .wantsYou(request)
@@ -246,6 +255,7 @@ public final class AddFriendsModel {
             return
         }
         guard steps[account] != .adding else { return }
+        let retrying: Bool = if case .failed? = steps[account] { true } else { false }
         steps[account] = .adding
         let interval = Signposts.signposter.beginInterval(Signposts.addFriendsAdd, "\(source)")
         let started = ContinuousClock.now
@@ -256,6 +266,15 @@ public final class AddFriendsModel {
             self.slowAdds.insert(account)
         }
         do {
+            var check = check
+            if retrying || stagedHandle != check.friend.handle {
+                let service = service
+                let code = PassportCode(handle: check.friend.handle)
+                check = try await withPassportTimeout(FixedChoices.scanCheckTimeout) { try await service.check(code, scanned: false) }
+                stagedHandle = check.friend.handle
+            }
+            // An Add spends the engine's check.
+            stagedHandle = nil
             let conversation = try await service.add(check, n: nil)
             steps[account] = .requested(conversationID: conversation)
             if ContinuousClock.now - started > .milliseconds(120) { Haptic.success.play() }
@@ -287,6 +306,7 @@ public final class AddFriendsModel {
             let check = try await withPassportTimeout(FixedChoices.scanCheckTimeout) {
                 try await service.check(code, scanned: false)
             }
+            stagedHandle = person.handle
             switch check.state {
             case .new, .contact:
                 steps[account] = nil
@@ -331,12 +351,12 @@ public final class AddFriendsModel {
     public var hiddenRequestCount: Int { showsAllRequests ? 0 : max(0, requests.count - FixedChoices.addFriendsRequestsShown) }
 
     /// True once the request was accepted here (its row says Friends or Joined).
-    public func isAccepted(_ request: FriendRequest) -> Bool { accepted[request.from.id.lowercased()]?.id == request.id }
+    public func isAccepted(_ request: FriendRequest) -> Bool { accepted[request.id] != nil }
 
     @discardableResult
     public func accept(_ request: FriendRequest) async -> Bool {
         guard await home.accept(request) else { return false }
-        accepted[request.from.id.lowercased()] = request
+        accepted[request.id] = request
         announceToVoiceOver(request.isGroup ? AddFriendsWording.joined : AddFriendsWording.friends)
         return true
     }
@@ -395,9 +415,10 @@ public final class AddFriendsModel {
         apply()
     }
 
-    /// A sheet over Add Friends (a person card, the scanner): People Nearby pauses; My Code keeps it.
-    public func setCovered(_ covered: Bool) {
-        isCovered = covered
+    /// A sheet over Add Friends (a person card, the scanner, the share sheet): People Nearby
+    /// pauses until every one has gone; My Code keeps it (showing a code is an in-person moment).
+    public func setCovered(_ covered: Bool, by cover: String = "sheet") {
+        if covered { covers.insert(cover) } else { covers.remove(cover) }
         apply()
     }
 
@@ -409,7 +430,7 @@ public final class AddFriendsModel {
 
     private func apply() {
         guard let nearby else { return }
-        if nearbyOn && isShown && isActive && !isCovered {
+        if nearbyOn && isShown && isActive && covers.isEmpty {
             nearby.open()
         } else {
             nearby.close()

@@ -309,7 +309,8 @@ struct AddFriendsView: View {
 
     private func share() {
         guard let link = home.myLink else { return }
-        linkAnchor.share(link, title: "@" + (home.handle ?? ""), kind: "link")
+        model.setCovered(true, by: "share")
+        linkAnchor.share(link, title: "@" + (home.handle ?? ""), kind: "link") { [model] _ in model.setCovered(false, by: "share") }
     }
 
     // MARK: Requested
@@ -368,7 +369,8 @@ struct AddFriendsView: View {
             }
         case .message(let conversation):
             if let conversation { return coordinator.open(conversation: conversation) }
-            guard let check else { return }
+            // A changed identity is the conversation's to accept: never through an add.
+            guard let check, check.state != .identityChanged else { return }
             Task {
                 if let conversation = try? await coordinator.service.add(check, n: nil) { coordinator.open(conversation: conversation) }
             }

@@ -222,6 +222,13 @@ public struct NotificationPicture: Equatable, Sendable {
     public let sha256: Bytes32
     public let size: UInt64
 
+    init(id: ID16, key: Data, sha256: Bytes32, size: UInt64) {
+        self.id = id
+        self.key = key
+        self.sha256 = sha256
+        self.size = size
+    }
+
     init?(_ body: Body) {
         guard case .media(let items, _) = body, let first = items.first, first.type != .mp4,
               first.size > 0, first.size <= UInt64(NotificationChoices.pictureMaxBytes)

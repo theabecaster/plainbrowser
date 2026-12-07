@@ -2,8 +2,10 @@ import AVFoundation
 import CoreGraphics
 import CoreVideo
 import Foundation
+import ImageIO
 @testable import Messages
 import MessagesCore
+import PlainSQLite
 import Testing
 
 /// Photos, videos and files between two real accounts on a real server with a real bucket: the
@@ -77,6 +79,27 @@ struct LiveMediaTests {
             #expect(p.attachment.mimeType == "image/jpeg" && max(p.attachment.width, p.attachment.height) == 2048)
         }
         #expect(await item(one, on: ben, in: conversation)?.text == "sunset")
+
+        // The notification extension's path for the same photo: the download URL with Ben's
+        // token, the bucket, the check and the opening, a downscaled picture for the row.
+        let store = try #require(await ben.engine.store)
+        let row = try #require(try await store.read { db in
+            try Row.fetchOne(
+                db, sql: "SELECT a.server_id, a.key, a.sha256, a.byte_size FROM attachment a JOIN message m ON m.id = a.message_id WHERE m.client_id = ?",
+                arguments: [try #require(ID16(uuidString: one)).bytes]
+            )
+        })
+        let serverID: String = try #require(row["server_id"]), key: Data = try #require(row["key"]), sha: Data = try #require(row["sha256"])
+        let picture = NotificationPicture(
+            id: try #require(ID16(uuidString: serverID)), key: key, sha256: try #require(Bytes32(sha)), size: UInt64(row["byte_size"] as Int64)
+        )
+        let token = try #require(try ben.secrets.read(.session))
+        let shown = try #require(await NotificationPictureLoad.load(
+            picture, api: url, token: token, client: "ios/1/1", transport: URLSessionTransport(), folder: picks.folder
+        ))
+        let source = try #require(CGImageSourceCreateWithURL(shown as CFURL, nil))
+        let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        #expect((properties[kCGImagePropertyPixelWidth] as? Int) == NotificationChoices.picturePixels)
 
         // Ten photos in one message, in the order picked.
         let ten = await send((0..<10).map { i in OutgoingAttachment(kind: .photo, file: picks.photo(1600 + i * 40, 1200)) }, from: ana, in: conversation)

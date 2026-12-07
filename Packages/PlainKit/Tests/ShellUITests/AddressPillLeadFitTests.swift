@@ -39,9 +39,17 @@ struct AddressPillLeadFitTests {
             let text = try shown(pill)
             // The words whole, or the reader's symbol (an attachment) then the host.
             #expect(text.hasPrefix("Reader — ") || text.hasPrefix("\u{FFFC} "), "\(width): \(text)")
-            #expect(text.hasSuffix("longwalk.example"), "the host stays whole at \(width)")
+            #expect(text.hasSuffix("walk.example"), "the host keeps its end at \(width)")
+            #expect(!text.contains("ader —") || text.hasPrefix("Reader —"), "\(width): \(text)")
             #expect(pill.restingHostFits, "\(width): \(text)")
         }
+    }
+
+    /// Room for the symbol and the whole host: the host is not cut.
+    @Test func aMidReaderPillKeepsTheWholeHost() throws {
+        let pill = pill(width: 300, reader: true)
+        let text = try shown(pill)
+        #expect(text.hasSuffix(" longwalk.example") && !text.contains("…"), "\(text)")
     }
 
     @Test func aWideReaderPillKeepsTheWords() throws {
@@ -53,7 +61,7 @@ struct AddressPillLeadFitTests {
         for (translated, notSecure) in [(true, false), (false, true)] {
             let pill = pill(width: 230, url: "http://longwalk.example/a", translated: translated, notSecure: notSecure)
             let text = try shown(pill)
-            #expect(text.hasSuffix("longwalk.example"), "\(text)")
+            #expect(text.hasSuffix("walk.example"), "\(text)")
             #expect(text.hasPrefix("Translated — ") || text.hasPrefix("Not Secure — ") || text.hasPrefix("\u{FFFC} "), "\(text)")
             #expect(pill.restingHostFits, "\(text)")
         }

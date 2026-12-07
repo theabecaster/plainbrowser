@@ -350,7 +350,15 @@ final class AddressPill: UIView {
             wanted = fit.result
         } else {
             // The label's own width follows its text, so measure against the capsule's room.
-            wanted = Self.width(of: full, font: hostLabel.font) > room ? compact : full
+            if Self.width(of: full, font: hostLabel.font) <= room {
+                wanted = full
+            } else if Self.width(of: compact, font: hostLabel.font) <= room {
+                wanted = compact
+            } else {
+                // Even the symbol and the whole host do not fit: the symbol stays and the host is
+                // cut at its head ("⚠ …walk.example"), keeping the end that names the site.
+                wanted = Self.headFitted(compact, keeping: Self.warningPrefixLength(compact), room: room, font: hostLabel.font)
+            }
             leadFit = (full, room, hostLabel.font, wanted)
         }
         if hostLabel.attributedText != wanted { hostLabel.attributedText = wanted }
@@ -444,6 +452,26 @@ final class AddressPill: UIView {
     static func warningPrefixLength(_ compact: NSAttributedString) -> Int {
         let space = (compact.string as NSString).range(of: " ")
         return space.location == NSNotFound ? 0 : NSMaxRange(space)
+    }
+
+    /// `text` cut at its head behind its first `keep` UTF-16 units, keeping as much of its end as
+    /// fits `room` (whole characters only); `text` when nothing need go, the shortest cut when
+    /// nothing fits.
+    static func headFitted(_ text: NSAttributedString, keeping keep: Int, room: CGFloat, font: UIFont?) -> NSAttributedString {
+        guard width(of: text, font: font) > room else { return text }
+        let string = text.string as NSString
+        var start = keep
+        var best: NSAttributedString?
+        while start < string.length {
+            start = NSMaxRange(string.rangeOfComposedCharacterSequence(at: start))
+            guard start < string.length else { break }
+            let rest = NSMutableAttributedString(attributedString: text.attributedSubstring(from: NSRange(location: start, length: string.length - start)))
+            rest.insert(NSAttributedString(string: "…", attributes: rest.attributes(at: 0, effectiveRange: nil)), at: 0)
+            if keep > 0 { rest.insert(text.attributedSubstring(from: NSRange(location: 0, length: keep)), at: 0) }
+            best = rest
+            if width(of: rest, font: font) <= room { return rest }
+        }
+        return best ?? text
     }
 
     /// The last lead fit (`fitHostText`): the full text, the room, and the answer.

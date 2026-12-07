@@ -19,13 +19,13 @@ final class MessagesMediaCaptureTests: XCTestCase {
     func testCapture1Conversation() throws {
         let app = launch()
         let history = onScreen(app.descendants(matching: .any).matching(identifier: "chat.messages"))
-        XCTAssertTrue(history.waitForExistence(timeout: 30), "the conversation opens")
+        XCTAssertTrue(history.waitFor(timeout: 30), "the conversation opens")
         pause(3)
         shot("media-conversation")
 
         // "Edited" opens the earlier versions.
         let edited = message(app, containing: "See you at 9")
-        if edited.waitForExistence(timeout: 5) {
+        if edited.waitFor(timeout: 5) {
             edited.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -40, dy: -6)).tap()
             pause(1.5)
             shot("media-edited-history")
@@ -57,7 +57,7 @@ final class MessagesMediaCaptureTests: XCTestCase {
 
         // The stack opens as a grid.
         let stack = message(app, containing: "4 Photos")
-        if stack.waitForExistence(timeout: 5) {
+        if stack.waitFor(timeout: 5) {
             stack.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap()
             pause(1.5)
             shot("media-grid")
@@ -70,7 +70,7 @@ final class MessagesMediaCaptureTests: XCTestCase {
             pause(1.2)
             shot("media-viewer-carousel")
             let close = app.buttons["viewer.close"].firstMatch
-            if close.waitForExistence(timeout: 3) { close.tap() }
+            if close.waitFor(timeout: 3) { close.tap() }
             pause(1.2)
         }
 
@@ -99,7 +99,7 @@ final class MessagesMediaCaptureTests: XCTestCase {
     /// The composer: the + menu, the tray, a send's upload ring, Undo Send, the unsent line.
     func testCapture2Composer() throws {
         let app = launch(extra: ["-PlainMediaTray"])
-        XCTAssertTrue(onScreen(app.descendants(matching: .any).matching(identifier: "chat.messages")).waitForExistence(timeout: 30))
+        XCTAssertTrue(onScreen(app.descendants(matching: .any).matching(identifier: "chat.messages")).waitFor(timeout: 30))
         pause(4)
         shot("media-tray")
         let field = app.textViews["chat.composer.field"].firstMatch
@@ -133,7 +133,7 @@ final class MessagesMediaCaptureTests: XCTestCase {
     /// the swipe down back into the bubble, and the grid closing (animations at 12% speed).
     func testCapture3MotionStrips() throws {
         let app = launch(extra: ["-PlainMediaWalk", "-PlainAnimationSpeed", "0.12"])
-        XCTAssertTrue(onScreen(app.descendants(matching: .any).matching(identifier: "chat.messages")).waitForExistence(timeout: 30))
+        XCTAssertTrue(onScreen(app.descendants(matching: .any).matching(identifier: "chat.messages")).waitFor(timeout: 30))
         // The walk's own start, which the app writes on its conversation (same wall clock).
         let marker = app.descendants(matching: .any)["chat.conversation"].firstMatch
         let began = (marker.value as? String).flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
@@ -161,7 +161,7 @@ final class MessagesMediaCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainMessagesDesign", "media", "-PlainMessagesOpen", "conversation:0"] + extra
         app.launch()
         let cancel = app.buttons["search.cancel"].firstMatch
-        if cancel.waitForExistence(timeout: 3), cancel.isHittable { cancel.tap() }
+        if cancel.waitFor(timeout: 3), cancel.isHittable { cancel.tap() }
         return app
     }
 
@@ -173,7 +173,7 @@ final class MessagesMediaCaptureTests: XCTestCase {
     /// The copy of an element whose frame is inside the screen's message area (cells scrolled
     /// out of view have no hit point, and asking them for one fails the test).
     private func onScreen(_ query: XCUIElementQuery, in app: XCUIApplication? = nil, timeout: TimeInterval = 10) -> XCUIElement {
-        _ = query.firstMatch.waitForExistence(timeout: timeout)
+        _ = query.firstMatch.waitFor(timeout: timeout)
         guard let app else { return query.firstMatch }
         let screen = app.windows.firstMatch.frame
         let visible = screen.insetBy(dx: 0, dy: 110)

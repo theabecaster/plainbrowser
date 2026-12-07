@@ -13,7 +13,7 @@ final class MessagesMediaPerfTests: XCTestCase {
         app.launchArguments += ["-PlainMessagesDesign", "media", "-PlainMessagesOpen", "conversation:1"]
         app.launch()
         let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
-        XCTAssertTrue(history.waitForExistence(timeout: 30), "the photo conversation opens")
+        XCTAssertTrue(history.waitFor(timeout: 30), "the photo conversation opens")
         // The made-up photos are written once; then the scroll is what is measured.
         RunLoop.current.run(until: Date().addingTimeInterval(3))
         let options = XCTMeasureOptions()

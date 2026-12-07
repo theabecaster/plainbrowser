@@ -123,6 +123,7 @@ struct AddFriendsView: View {
                 PersonRowLayout(name: "@" + handle, subtitle: AddFriendsWording.checking, avatar: { PassportAvatar(photo: nil, name: handle, size: 40) }) {
                     ProgressView().controlSize(.small)
                 }
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("addFriends.result")
             }
         case .found(_, let check):
@@ -133,12 +134,14 @@ struct AddFriendsView: View {
                 ) {
                     RowButton(title: AddFriendsWording.tryAgain, style: .plain) { model.retry() }
                 }
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("addFriends.result")
             } else {
                 PersonRow(friend: check.friend, relation: model.relation(of: check.friend, state: check.state),
                           isSlow: model.slowAdds.contains(check.friend.id.lowercased())) { action in
                     act(action, friend: check.friend, check: check)
                 }
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("addFriends.result")
             }
         case .own(let handle):
@@ -149,7 +152,8 @@ struct AddFriendsView: View {
             ) {
                 RowButton(title: AddFriendsWording.showMyCode, style: .plain) { coordinator.showsMyCode = true }
             }
-            .accessibilityIdentifier("addFriends.result")
+            .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("addFriends.result")
         case .notFound(let handle):
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(AddFriendsWording.noAccount(handle)).foregroundStyle(Style.ink)
@@ -162,7 +166,8 @@ struct AddFriendsView: View {
                     .accessibilityIdentifier("addFriends.notFoundShare")
             }
             .padding(.vertical, Spacing.xs)
-            .accessibilityIdentifier("addFriends.result")
+            .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("addFriends.result")
         case .failed(_, let line, let canRetry):
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(line).font(.subheadline).foregroundStyle(Style.inkSecondary)
@@ -174,7 +179,8 @@ struct AddFriendsView: View {
                 }
             }
             .padding(.vertical, Spacing.xs)
-            .accessibilityIdentifier("addFriends.result")
+            .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("addFriends.result")
         }
     }
 
@@ -257,6 +263,7 @@ struct AddFriendsView: View {
                     }
                 }
                 .transition(.opacity)
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("addFriends.nearbyPerson")
             }
             LookingRow(hasPeople: !model.nearbyPeople.isEmpty)
@@ -327,7 +334,8 @@ struct AddFriendsView: View {
                         RowButton(title: AddFriendsWording.message, style: .plain) { coordinator.open(conversation: request.id) }
                             .accessibilityLabel("\(AddFriendsWording.message) \(request.from.shownName)")
                     }
-                    .accessibilityIdentifier("addFriends.requested")
+                    .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("addFriends.requested")
                 }
             } header: {
                 Text(AddFriendsWording.requestedSection)
@@ -583,7 +591,8 @@ private struct RequestRow: View {
                     .accessibilityIdentifier("addFriends.requestFailure")
             }
         }
-        .accessibilityIdentifier("addFriends.request")
+        .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("addFriends.request")
     }
 
     private var menu: some View {
@@ -643,7 +652,8 @@ private struct NearbyAskRow: View {
                 .accessibilityIdentifier("addFriends.nearbyOn")
         }
         .padding(.vertical, Spacing.xs)
-        .accessibilityIdentifier("addFriends.nearbyAsk")
+        .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("addFriends.nearbyAsk")
     }
 }
 

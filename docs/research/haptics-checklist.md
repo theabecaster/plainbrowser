@@ -96,3 +96,11 @@ two-hit pattern. A *bump* is a faint soft impact, at most one a second.
 - [ ] `[run 1]` Scroll a long page with the chrome collapsing and coming back: nothing.
 - [ ] `[run 2]` Hardware keyboard shortcuts (⌘T, ⌘W, ⌘L, ⌘R, ⌘⇧T, Control-Command-S): nothing.
 - [ ] `[run 1]` Turn System Haptics off: nothing anywhere.
+
+## Messages: photos, videos and files (media-ui lane, 2026-12-07)
+
+- [ ] Swipe a stack of photos sideways past its line: one tick as the top card goes to the back; none when it settles back short of the line.
+- [ ] Save a photo in the viewer: the success double tap when it is in Photos; with Photos access off, the warning and "Couldn't save…".
+- [ ] Pick a file over 100 MB in Files: one bump and "Files up to 100 MB can be sent."
+- [ ] Open a photo, page the carousel, swipe it down: no haptic at any point.
+

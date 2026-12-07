@@ -91,6 +91,17 @@ final class ChatMessageCell: UICollectionViewCell {
         return view
     }()
     private var hasCardView = false
+    /// Photos, videos or a file (`ChatMediaView`), made the first time a row shows some.
+    private(set) lazy var mediaView: ChatMediaView = {
+        let view = ChatMediaView()
+        body.insertSubview(view, at: 0)
+        return view
+    }()
+    private var hasMediaView = false
+    /// The media view when this row has made one (never makes it).
+    var mediaViewIfLoaded: ChatMediaView? { hasMediaView ? mediaView : nil }
+    /// Earlier versions of an edited message ("Edited" opened them), reused.
+    private var editBubbles: [(bubble: UIView, label: UILabel)] = []
     let bubbleView = UIView()
     private let textLabel = UILabel()
     private let quoteRule = UIView()
@@ -146,6 +157,7 @@ final class ChatMessageCell: UICollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         setSwipe(reply: 0, armed: false, times: 0)
+        if hasMediaView { mediaView.setItemHidden(nil) }
         bubbleView.alpha = 1
         body.alpha = 1
         alpha = 1
@@ -157,7 +169,7 @@ final class ChatMessageCell: UICollectionViewCell {
         if case .bubble(_, let bubble) = layout?.row { bubble.message } else { nil }
     }
 
-    func configure(_ layout: ChatRowLayout, fonts: ChatFonts, pictures: ChatPictures) {
+    func configure(_ layout: ChatRowLayout, fonts: ChatFonts, pictures: ChatPictures, media: ChatMediaContext = .empty) {
         self.layout = layout
         let width = bounds.width
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
@@ -208,6 +220,43 @@ final class ChatMessageCell: UICollectionViewCell {
             picturedMessage = nil
         }
 
+        if let frame = layout.media, let mediaLayout = layout.mediaLayout {
+            hasMediaView = true
+            mediaView.isHidden = false
+            mediaView.frame = placed(frame)
+            mediaView.configure(
+                message, layout: mediaLayout, fonts: fonts, pictures: media.pictures, stackTop: media.stackTop(message.id),
+                transfer: media.transfer(message.id)
+            )
+        } else if hasMediaView {
+            mediaView.isHidden = true
+        }
+        for (index, edit) in layout.edits.enumerated() {
+            if editBubbles.count <= index {
+                let bubble = UIView()
+                bubble.layer.cornerCurve = .continuous
+                let label = UILabel()
+                label.numberOfLines = 0
+                body.addSubview(bubble)
+                body.addSubview(label)
+                editBubbles.append((bubble, label))
+            }
+            let (bubble, label) = editBubbles[index]
+            bubble.isHidden = false
+            label.isHidden = false
+            bubble.frame = placed(edit.bubble)
+            // Quieter than the message: the same bubble, faded, as Messages shows earlier versions.
+            bubble.backgroundColor = (own ? MessagesDesign.ownBubble : MessagesDesign.theirBubble).withAlphaComponent(own ? 0.45 : 0.6)
+            bubble.layer.cornerRadius = min(MessagesDesign.bubbleRadius, edit.bubble.height / 2)
+            label.frame = placed(edit.text)
+            label.attributedText = edit.string
+            label.alpha = 0.7
+        }
+        for index in layout.edits.count..<max(layout.edits.count, editBubbles.count) {
+            editBubbles[index].bubble.isHidden = true
+            editBubbles[index].label.isHidden = true
+        }
+
         bubbleView.isHidden = layout.bubble == nil
         if let frame = layout.bubble {
             bubbleView.frame = placed(frame)
@@ -252,13 +301,16 @@ final class ChatMessageCell: UICollectionViewCell {
         if let frame = layout.footer {
             footerLabel.frame = placed(frame)
             footerLabel.textAlignment = own != rtl ? .right : .left
-            footerLabel.attributedText = Self.footer(layout.footerText ?? "", retries: layout.footerRetries, warns: layout.footerWarns, fonts: fonts)
+            footerLabel.attributedText = Self.footer(
+                layout.footerText ?? "", retries: layout.footerRetries, warns: layout.footerWarns, edits: layout.footerEdits, fonts: fonts
+            )
         }
         // A message that did not leave is dimmed: it is not in the conversation yet.
         let failed = bubble.status == .failed
         // Lightly: its text keeps its contrast, and the red line under it says what happened.
         bubbleView.alpha = failed ? 0.82 : 1
         if hasCardView { cardView.alpha = failed ? 0.7 : 1 }
+        if hasMediaView { mediaView.alpha = failed ? 0.7 : 1 }
 
         timeLabel.text = layout.time
         timeLabel.sizeToFit()
@@ -269,10 +321,11 @@ final class ChatMessageCell: UICollectionViewCell {
         replyGlyph.center = CGPoint(x: rtl ? width - 24 : 24, y: focus.midY)
 
         isAccessibilityElement = true
-        accessibilityTraits = message.card != nil ? .button : .staticText
+        accessibilityTraits = message.card != nil || !message.media.isEmpty || message.file != nil ? .button : .staticText
         var spoken: [String] = [own ? MessagesWording.youName : message.sender.name]
         if let quote { spoken.append("\(MessagesWording.reply): \(quote.text ?? MessagesWording.originalGone)") }
         if hasCardView, !cardView.isHidden, let label = cardView.accessibilityLabel { spoken.append(label) }
+        if hasMediaView, !mediaView.isHidden { spoken.append(mediaView.spokenDescription) }
         if let text = layout.attributedText?.string { spoken.append(text) }
         if let reactionText = layout.reactionText { spoken.append(reactionText) }
         spoken.append(layout.time ?? "")
@@ -281,10 +334,17 @@ final class ChatMessageCell: UICollectionViewCell {
         accessibilityIdentifier = own ? "chat.bubble.own" : "chat.bubble.theirs"
     }
 
-    private static func footer(_ text: String, retries: Bool, warns: Bool, fonts: ChatFonts) -> NSAttributedString {
+    private static func footer(_ text: String, retries: Bool, warns: Bool, edits: Bool, fonts: ChatFonts) -> NSAttributedString {
         let attributed = NSMutableAttributedString(string: text, attributes: [
             .font: fonts.footer, .foregroundColor: retries || warns ? MessagesDesign.failed : Palette.inkSecondary,
         ])
+        if edits {
+            // "Edited" opens the earlier versions: the accent says it can be tapped, as in Messages.
+            for word in [MessagesWording.edited, MessagesWording.hideEdits] {
+                let range = (text as NSString).range(of: word)
+                if range.location != NSNotFound { attributed.addAttribute(.foregroundColor, value: Palette.accentOnPaper, range: range) }
+            }
+        }
         if retries || warns {
             // The footer's action: Retry on a failed send, Review on one held for a key change.
             let range = (text as NSString).range(of: retries ? MessagesWording.retry : MessagesWording.review, options: .backwards)
@@ -348,13 +408,17 @@ final class ChatMessageCell: UICollectionViewCell {
     // MARK: Hit testing
 
     /// What a touch at `point` (in the cell) is on.
-    enum Part { case card, bubble, quote, footer, link(URL), none }
+    enum Part { case card, bubble, quote, footer, link(URL), media(ChatMediaView.Part), none }
 
     func part(at point: CGPoint) -> Part {
         guard let layout, case .bubble = layout.row else { return .none }
         let inBody = convert(point, to: body)
         if !footerLabel.isHidden, footerLabel.frame.insetBy(dx: -12, dy: -14).contains(inBody) { return .footer }
         if hasCardView, !cardView.isHidden, cardView.frame.contains(inBody) { return .card }
+        if hasMediaView, !mediaView.isHidden, mediaView.frame.insetBy(dx: -4, dy: -4).contains(inBody) {
+            let part = mediaView.part(at: body.convert(inBody, to: mediaView))
+            if part != .none { return .media(part) }
+        }
         if !quoteText.isHidden, quoteAuthor.frame.union(quoteText.frame).insetBy(dx: -10, dy: -6).contains(inBody) { return .quote }
         if !textLabel.isHidden, textLabel.frame.insetBy(dx: -12, dy: -8).contains(inBody) {
             if let url = link(at: body.convert(inBody, to: textLabel)) { return .link(url) }
@@ -386,6 +450,8 @@ final class ChatMessageCell: UICollectionViewCell {
     /// The view a menu lifts and a reply swipe is about: the card, else the bubble, else the text.
     var focusView: UIView? {
         guard let layout, case .bubble = layout.row else { return nil }
+        if hasMediaView, !mediaView.isHidden, layout.bubble == nil { return mediaView }
+        if hasMediaView, !mediaView.isHidden, layout.media != nil { return mediaView }
         if hasCardView, !cardView.isHidden, layout.bubble == nil { return cardView }
         if layout.bubble != nil { return bubbleView }
         if hasCardView, !cardView.isHidden { return cardView }
@@ -413,6 +479,15 @@ final class ChatMessageCell: UICollectionViewCell {
         replyGlyph.transform = CGAffineTransform(scaleX: scale, y: scale)
     }
 
+    /// The user's upload or a download moved: only the ring changes, nothing is measured again.
+    func setTransfer(_ fraction: Double?) {
+        guard hasMediaView, !mediaView.isHidden else { return }
+        mediaView.setTransfer(fraction)
+    }
+
+    /// The caption's bubble, when a message with photos has one (a lifted message shows both).
+    var captionView: UIView? { layout?.media != nil && layout?.bubble != nil ? bubbleView : nil }
+
     /// A short pulse on the bubble a quote jumped to.
     func flash() {
         guard let view = focusView else { return }
@@ -422,6 +497,16 @@ final class ChatMessageCell: UICollectionViewCell {
             UIView.animate(withDuration: 0.3, delay: 0, options: [.allowUserInteraction]) { view.transform = .identity }
         }
     }
+}
+
+/// What a cell needs to show a message's photos beyond its row: the decoded pictures, which card
+/// tops each stack, and how far each transfer has come. The conversation owns them.
+struct ChatMediaContext {
+    var pictures: ChatMediaPictures
+    var stackTop: (UUID) -> Int
+    var transfer: (UUID) -> Double?
+
+    @MainActor static let empty = ChatMediaContext(pictures: ChatMediaPictures(), stackTop: { _ in 0 }, transfer: { _ in nil })
 }
 
 /// The conversation's layout: one column of rows whose heights came measured. Finding the rows

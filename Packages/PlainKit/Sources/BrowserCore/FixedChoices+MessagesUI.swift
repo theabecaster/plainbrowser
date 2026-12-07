@@ -77,3 +77,48 @@ extension FixedChoices {
     /// where the name and the first rows show, and it can be pulled up.
     public static let messagesInfoTallBelowHeight = 800.0
 }
+
+/// Photos, videos and files in a conversation (media-ui lane, owner 2026-12-07: "see how iOS
+/// stacks multiple and how previews look"). Sizes are points.
+extension FixedChoices {
+    /// One photo's bubble: at most this wide (a phone's bubble width caps it first) and this
+    /// tall; a tall photo narrows to keep its shape, never under `messagesMediaMinWidth`.
+    public static let messagesMediaMaxWidth = 260.0
+    public static let messagesMediaMaxHeight = 320.0
+    public static let messagesMediaMinWidth = 140.0
+    /// Shapes a photo's bubble keeps, width over height: past these it crops (a panorama, a
+    /// screenshot of a long page), as Messages does.
+    public static let messagesMediaAspects: ClosedRange<Double> = 0.5...2.0
+    /// Two or more photos stack as cards, Messages' way since iOS 17: the stack's box, and how
+    /// far the cards behind turn and peek out, so it reads as a pile at a glance.
+    public static let messagesStackWidth = 220.0
+    public static let messagesStackHeight = 250.0
+    public static let messagesStackTurn = 4.0
+    /// A sideways swipe of this many points on the stack's top card sends it to the back
+    /// (or a flick faster than `messagesStackFlick` points a second).
+    public static let messagesStackSwipe = 60.0
+    public static let messagesStackFlick = 400.0
+    /// The stack opened as a grid: two columns, the gap between tiles.
+    public static let messagesGridColumns = 2
+    public static let messagesGridGap = 3.0
+    /// A file's bubble: at most this wide; its icon's side.
+    public static let messagesFileMaxWidth = 280.0
+    public static let messagesFileIcon = 40.0
+    /// The composer's tray: a picked photo's side.
+    public static let messagesTrayThumb = 64.0
+    /// Decoded media pictures kept in memory (bubbles and grid tiles), in bytes: two screens of
+    /// photos at 3x. The rest decode again off the main thread when scrolled back to.
+    public static let messagesMediaCacheBytes = 64 * 1024 * 1024
+    /// A bubble's picture is decoded at most this many pixels on its long side: a 260 pt bubble
+    /// at 3x. The viewer decodes the full file itself.
+    public static let messagesMediaBubblePixels = 800
+    /// The viewer's swipe down: past this share of the screen's height, or faster than
+    /// `messagesViewerDismissFlick` points a second, it closes; the picture shrinks to at most
+    /// this scale as it is pulled (ui-motion §4.1, rule 7).
+    public static let messagesViewerDismissShare = 0.28
+    public static let messagesViewerDismissFlick = 500.0
+    public static let messagesViewerMinScale = 0.8
+    /// The viewer's deepest zoom, and a double tap's.
+    public static let messagesViewerMaxZoom = 4.0
+    public static let messagesViewerDoubleTapZoom = 2.5
+}

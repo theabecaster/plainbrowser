@@ -114,6 +114,19 @@ Every text field lays out on every screen Plain supports with the keyboard up
 - **A message's menu takes the screen from the keyboard**, as in Messages: a press on a message
   while typing puts the keyboard down for the menu, and the keyboard comes back when the menu
   closes, unless its action takes the field (Reply, Edit) or leaves the conversation (Open).
+- **Photos, videos and files in Messages (2026-12-07, owner: "should feel native to our app").**
+  + leads the composer's field (Photos, Camera, Files); what is picked waits in a tray above the
+  field and goes with the text as its caption. One photo is a rounded bubble at its own shape; two
+  or more stack as cards (Messages since iOS 17) that a sideways swipe goes through and a tap
+  opens as a grid. A tap on a photo zooms it out of its bubble into the viewer (ui-motion §4.1),
+  which pages through the conversation's photos and videos, pinches, double-taps, and swipes down
+  back into the bubble. Files are bubbles with their icon, name and size, opened in Quick Look.
+  Plain never asks to read the photo library: the system picker hands copies over, and Save adds
+  with add-only access.
+- **A message's actions are where Messages has them**: the long press (reactions on top, then
+  Reply, Copy, Save, Edit, Undo Send), a swipe toward the trailing edge to reply, a double tap on
+  its text for the reactions alone. Undo Send for 2 minutes and Edit for 15 (5 times), as in
+  iMessage; "Edited" under the bubble shows the earlier versions.
 - **iPad's number pad floats.** For the 6-digit code iPadOS shows a small floating number pad by
   the field, over the page and not under it: nothing moves for it, and the field and its line stay
   clear of it.

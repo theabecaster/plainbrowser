@@ -1007,18 +1007,32 @@ Each row names its signpost (`Signposts+MessagesUI.swift`).
 | Add a Friend (empty list) | The Passport's flow is connected | none (the Passport's) |
 | Back (conversation) | Full screen and pane | `messages.leaveConversation` |
 | Title (avatar, name) | Always; opens Info | `messages.info` |
-| Send | The field has text, or a link's card is ready | `messages.send` |
+| Send | The field has text, a link's card is ready, or the tray holds something (not while editing) | `messages.send`, `messages.sendMedia` |
+| + (attach, leading the field) | The composer can send (not read-only) and no edit is under way. Its menu: Photos (the system picker, up to what is left of 10), Camera (only where there is one, never on a simulator), Files (any type, several) | `messages.attach`, `messages.pick` |
+| Tray (above the field) | Something was picked and not sent: photos and videos as squares (a video with its length), files as chips (icon, name, size), each with ×. A link's card gives way to it | `messages.pick` |
+| Upload ring on a photo, video or file | The user's own message is sending: the ring fills with the upload (it turns while a video is made smaller), × cancels and the message goes (it never left) | `messages.cancelUpload` |
+| "↓ Tap to load" on a photo or video, "↓" before a file's size | The item is on the server only (a video over 25 MB, every file): a tap loads it, the ring shows the download | `messages.loadMedia` |
+| "No longer available" | The item expired on the server or failed for good | none (a state) |
+| A stack of photos (2 to 10) | A message with two or more photos and videos: the top card straight, two turned under it, "1 of 4". A sideways swipe sends the top card to the back (`selection` haptic); a tap opens the stack as a grid in place, whose stack glyph (top trailing) closes it | `messages.stack` |
+| Viewer: Close, title (sender, day), Save, Share | A photo or video is open full screen. A tap hides and shows the chrome. Save and Share need the item's file; Save adds to Photos with add-only access (`success`, or `failed` with "Couldn't save…") | `messages.viewer.open`, `messages.viewer.close`, `messages.viewer.page`, `messages.viewer.action` |
+| Viewer: Play | A video page; it hands over to the system's player and its controls | `messages.viewer.action` |
+| Viewer: swipe down | Not zoomed in, no video playing: the picture follows the finger and shrinks back into its bubble past 28% of the height or a 500 pt/s flick; else it returns. No haptic: the motion says it | `messages.viewer.close` |
+| Quick Look (a file) | A file that is here: a tap opens it. One still on the server loads first | `messages.loadMedia` |
 | Reply line, Editing line (above the field) | A reply or an edit is under way; × ends it | `messages.reply`, `messages.edit` |
 | Card preview (above the field) | The text holds a link that has sat 0.35 s; × sends the link as text | `messages.composerCard` |
 | Jump to latest | The newest message is more than 320 pt below; counts what arrived meanwhile | `messages.jumpToLatest` |
 | Message menu: reactions, Reply | A message that left | `messages.react`, `messages.reply` |
 | Message menu: Open, Open in <platform>, Copy Link | The message has a card | `messages.openPost`, `messages.copy` |
 | Message menu: Copy | The message has text | `messages.copy` |
-| Message menu: Edit, Unsend | The engine says the window is open | `messages.edit`, `messages.unsend` |
+| Message menu: Save | One photo or video that is here (a stack saves from the viewer) | `messages.viewer.action` |
+| Message menu: Edit | The user's own text or caption, within 15 minutes of its send and under 5 edits (`FixedChoices.messagesEditWindow`, read when the menu opens) | `messages.edit` |
+| Message menu: Undo Send | The user's own message, within 2 minutes of its send (`FixedChoices.messagesUnsendWindow`, read when the menu opens: it is gone from a menu opened after). Leaves "You unsent a message." in its place | `messages.unsend` |
+| "Edited" (under a bubble, in the accent) | The message was edited and earlier versions are known: a tap shows them above it, quieter, oldest first ("Hide Edits" closes them) | `messages.editHistory` |
+| Double tap on a message's text | The quick reactions on a card above the message (below it near the top); the user's own marked, a pick reacts or takes it back. Not on photos, cards or links, whose tap opens them at once | `messages.tapback` |
 | Message menu: Retry, Delete; "Not sent · Retry" line | The message did not leave | `messages.retry` |
 | "Not delivered to Leo · Review" line | A message held for someone's key change. Review (a tap, or VoiceOver's action) goes to the key change row with Accept, reading earlier pages until it is there (review N6) | `messages.jumpToKeyChange` |
 | The composer in a read-only chat | Left, removed or can't verify: the reason in the field ("Can't verify this group. Start a new one."), no text, no Send. A saved draft is dropped (review N11) | none (a state) |
-| Swipe a bubble toward the trailing edge | Reply (arms at 56 pt, `threshold` haptic; `selection` crossing back) | `messages.reply` |
+| Swipe a bubble toward the trailing edge | Reply (arms at 56 pt, `threshold` haptic; `selection` crossing back). On a single photo too; on a stack the swipe goes through the stack instead (Reply stays in its menu) | `messages.reply` |
 | Pull the history toward the leading edge | Each message's time | `messages.timestamps` |
 | A quote in a bubble | Tap jumps to the original, or says it is not available | `messages.jumpToQuote` |
 | Info: group name, Add People, Remove, Leave Group | A group, the data can manage groups, and (name, add, remove) the user is its admin | `messages.info` |

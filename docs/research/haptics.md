@@ -507,6 +507,18 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 | Tab dragged out to a new window (I) | none: the system's drag and new scene | — | system | I `TabDrag.swift` | I |
 | VoiceOver custom actions (bar swipe actions in G) | outcome haptics only. Wrap threshold-producing code paths with `withoutFeedback`, or call the commit path directly (G's actions already call `goBack`, `presentGallery`, …, which have no threshold haptics) | — | — | G `updatePillAccessibilityActions` | G |
 
+### 4.12a Messages: photos, videos and files (media-ui lane, 2026-12-07)
+
+| Interaction | Haptic | Exact moment | Strength | Where | Lane |
+|---|---|---|---|---|---|
+| A stack's top card swiped to the back | **add** `.selection`: a value changed in place (which photo is on top) | the release that commits (past 60 pt or a 400 pt/s flick); none when it settles back | selection | `FeatureUI/Messages/ConversationViewController.swift` `panned(_:)` | media-ui |
+| Save in the viewer or a photo's menu | **add** `.success` (it worked and the result is invisible), or `.failed` with "Couldn't save…" | when Photos answers | notification | `MediaViewerController.save()`, `ConversationViewController.saveAction(for:)` | media-ui |
+| A pick refused (a file over 100 MB, an item that can't be read, more than 10 photos) | **add** `.nothingThere` with its line | when the line shows | soft 0.5 | `ConversationViewController` `picking.onRefused` | media-ui |
+| A tap on "No longer available", a file still loading | **add** `.nothingThere` | the tap | soft 0.5 | `ConversationViewController.tappedMedia` | media-ui |
+| Bubble zooming into the viewer, the viewer's swipe down and its close, the carousel, the grid opening | none: the motion says it (ui-motion §4.1 rule 7, §4.5) | — | — | `MediaViewerController`, `ChatMediaView` | media-ui |
+| The + menu, the pickers, Quick Look, the message menu | none: system controls keep their own (rule 7) | — | system | `ChatComposerView`, `ChatAttachmentPicking` | media-ui |
+| Double tap: the quick reactions, a pick | none: a tap whose result shows on screen (rule 1) | — | — | `ChatTapbackView` | media-ui |
+
 ### 4.13 Counts
 
 **207 interactions** are listed in §4.1–§4.12. 96 of them get a haptic of ours:

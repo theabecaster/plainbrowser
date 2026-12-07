@@ -1167,6 +1167,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         collapseFloatingSidebar()
         focusUI.intent = nil
         focusUI.selectsAllOnOpen = true
+        // A field opening with a change of mode (New Private Tab, Leave Private): the pill becomes
+        // the field in the new mode from the first frame. Eased with the rest of the chrome, its
+        // glass kept the old mode while it rose and switched in one frame at the end.
+        if view.subviews.contains(where: { $0.tag == Self.modeCoverTag }) {
+            UIView.performWithoutAnimation { pill.setPrivate(pill.isPrivateTint) }
+        }
         updateFieldAccessory()
         pill.textField.text = pageAddress?.absoluteString ?? ""
         applyEditingLayout(true, animated: true)
